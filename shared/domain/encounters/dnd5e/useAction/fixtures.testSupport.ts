@@ -106,6 +106,22 @@ const spells = {
     description: "One creature that you can see within range must succeed on a Charisma saving throw or be transported to a harmless demiplane for the duration. While there, the target has the {@condition Incapacitated|XPHB} condition. When the spell ends, the target reappears in the space it left or in the nearest unoccupied space if that space is occupied.\n\nIf the target is an Aberration, a Celestial, an Elemental, a Fey, or a Fiend, the target doesn't return if the spell lasts for 1 minute. The target is instead transported to a random location on a plane (DM's choice) associated with its creature type.",
     higherLevels: "You can target one additional creature for each spell slot level above 4.",
   },
+  // Stand-in text for the next three: a test sets the definition's `text` to match.
+  command: {
+    id: 115, name: "Command", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Speak one word to a creature.",
+    higherLevels: "Stand-in text.",
+  },
+  calmEmotions: {
+    id: 116, name: "Calm Emotions", level: 2, range: "60 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "Stand-in text. Settle the Humanoids in an area.",
+    higherLevels: undefined,
+  },
+  dominatePerson: {
+    id: 117, name: "Dominate Person", level: 5, range: "60 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "Stand-in text. Take control of a Humanoid.",
+    higherLevels: "Stand-in text.",
+  },
   ray: {
     id: 104, name: "Ray of Sickness", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "You shoot a greenish ray at a creature within range. Make a ranged spell attack against the target. On a hit, the target takes 2d8 Poison damage and has the Poisoned condition until the end of your next turn.",

@@ -1,8 +1,11 @@
 import { expect, test } from "vitest";
+import { pcSpellMark } from "../pcSpellGrants.js";
+import { projectPcSheet } from "../pcSheet.js";
 import { spellDefinition } from "./definitions.js";
-import { CLERIC, feature, mira, spellRecord, WIZARD } from "./fixtures.testSupport.js";
+import { CLERIC, feature, mira, sheetSpell, spellRecord, WIZARD } from "./fixtures.testSupport.js";
 import { damageFeatures } from "./modifiers.js";
 import { bindPcUse, pcUseOffer } from "./sheet.js";
+import { spellRecordText } from "./source.js";
 
 test("Spells that deal the same damage type check modifiers from their own school", () => {
   const { build } = mira();
@@ -64,4 +67,36 @@ test("a melee hit rider matters to Thorn Whip and Chill Touch, without ruling ou
   expect(damageFeatures(build, "piercing", spellDefinition("xphb/thorn-whip")!)).toEqual(["Heavy hit"]);
   expect(damageFeatures(build, "necrotic", spellDefinition("xphb/chill-touch")!)).toEqual(["Heavy hit"]);
   expect(damageFeatures(build, "cold", spellDefinition("xphb/ray-of-frost")!)).toEqual([]);
+});
+
+/** A level 17 Bard with Dominate Person as a level choice, so every slot that changes its clock is there. */
+test("the slot picks how long Dominate Person lasts, and its enchantment riders are noted", () => {
+  spellDefinition("xphb/dominate-person")!.text = spellRecordText(spellRecord("dominatePerson"));
+  const spell = sheetSpell("dominatePerson", "dominate", { availability: "preparable" });
+  spell.details = { ...spell.details!, components: "V, S" };
+  const base = mira({ build: build => {
+    const owner = build.classes[0];
+    owner.level = 17;
+    owner.origin = { ...owner.origin, name: "Bard", applied: [pcSpellMark(spell.id, "level", 9, "classLevel")] };
+    build.classes = [owner];
+    build.spellSources = [{ ...build.spellSources[0], ability: "cha",
+      origin: { name: "Bard", book: "XPHB", catalogId: owner.origin.catalogId }, spells: [spell] }];
+    build.features.push(feature("split", "Split Enchantment", ""), feature("beguiling", "Beguiling Magic", ""));
+  } });
+  const sheet = { ...projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: base.context,
+    play: { ...base.play, preparedSpellIds: [spell.id] } }), featureCatalog: base.featureCatalog };
+  const source = { kind: "pcSpell", sourceId: CLERIC, spellId: spell.id } as const;
+  const cast = (level: number) => {
+    const bound = bindPcUse(sheet, source, { kind: "slot", poolId: `slot:${level}`, marked: false }, { from: "sheet" });
+    if (!bound.ok) throw new Error(bound.refusal.message);
+    return bound.use;
+  };
+  const variant = (level: number) => {
+    const { resolution } = cast(level);
+    return resolution.kind === "save" ? resolution.lasting?.variantKey : undefined;
+  };
+  expect([5, 6, 7, 8, 9].map(variant)).toEqual([undefined, "slot-6", "slot-7", "slot-8", "slot-8"]);
+  expect(cast(5).coverage).toMatchObject({ byHand: expect.arrayContaining([
+    expect.stringMatching(/Split Enchantment/), expect.stringMatching(/Beguiling Magic/),
+  ]) });
 });

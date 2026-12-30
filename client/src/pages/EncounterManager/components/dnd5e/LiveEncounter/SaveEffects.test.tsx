@@ -27,6 +27,7 @@ vi.mock("src/services/SocketService/socket.js", async () => (await import("src/t
 // The fixture has stand-in text for this spell, so the review accepts that text here.
 const wave = spellDefinition("xphb/destructive-wave")!;
 wave.text = spellRecordText(spellRecord("destructiveWave"));
+spellDefinition("xphb/calm-emotions")!.text = spellRecordText(spellRecord("calmEmotions"));
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const USE = "22222222-2222-4222-8222-222222222222";
@@ -43,6 +44,7 @@ const SPELLS = {
   flameStrike: { className: "Cleric", level: 11, components: "V, S, M (a pinch of sulfur)" },
   sunburst: { className: "Cleric", level: 15, components: "V, S, M (a piece of sunstone)" },
   energy: { className: "Cleric", level: 5, components: "V, S" },
+  calmEmotions: { className: "Cleric", level: 5, components: "V, S" },
 } satisfies Partial<Record<SpellKey, { className: string; level: number; components: string }>>;
 type Cast = keyof typeof SPELLS;
 
@@ -73,7 +75,7 @@ let commands: ProposalCommand[];
 
 /** Puts the caster, a Goblin and an Orc on the board, and optionally a request the player already sent. */
 function table(key: Cast, { goblin: goblinChanges = {}, sent }: {
-  goblin?: object; sent?: Partial<ActionProposal> & { damage: number; others?: number[] };
+  goblin?: object; sent?: Partial<ActionProposal> & { damage?: number; others?: number[]; choice?: string };
 } = {}) {
   const sheet = casterSheet(key);
   const pc = { ...sheet.entity, controllerRevision: 2, controllerUserIds: [player.id] };
@@ -82,13 +84,13 @@ function table(key: Cast, { goblin: goblinChanges = {}, sent }: {
   const board = [pc, goblin, orc];
   const member = (instanceId: number) => ({ instanceId, templateId: board[instanceId - PC].templateId });
   if (sent) {
-    const { damage, others, ...row } = sent;
+    const { damage, others, choice, ...row } = sent;
     const spell = sheet.calculated.spells[0];
     const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: CLERIC, spellId: spell.id },
       { kind: "slot", poolId: `slot:${spell.level}` as never, marked: false }, { kind: "save", damage, ...(others && { others }), marks: [] });
     proposals = [{ useId: USE, revision: 1, status: "pending", controllerRevision: pc.controllerRevision, dc: spell.dc!, castLevel: spell.level,
       ...row, intent: { ...intent, turn: { runId: RUN, turnGeneration: 0, slotId: `actor:${PC}` as never }, actor: member(PC),
-        targets: [member(GOBLIN), member(ORC)], ...(key === "destructiveWave" && { damageType: "radiant" as const }) } }];
+        targets: [member(GOBLIN), member(ORC)], ...(choice && { choice }), ...(key === "destructiveWave" && { damageType: "radiant" as const }) } }];
   }
   server.use(
     http.post("/api/dnd5e/encounters/7/history/:runId/proposals", async ({ request }) => {
@@ -301,4 +303,25 @@ test("a target immune to Incapacitated still reads as banished", async () => {
   await user.click(form.getByRole("button", { name: "Done" }));
   await user.click(row(form, /Goblin/).getByRole("button", { name: "Fail" }));
   expect(form.getByText(/Failed · Banished · Immune to Incapacitated/)).toBeVisible();
+});
+
+test("a returned Calm Emotions keeps the player's outcome, which the GM reads and cannot change", async () => {
+  table("calmEmotions", { sent: { choice: "indifference" } });
+  let user = open("gm");
+  let form = await openPending(user, "Calm Emotions");
+  expect(form.getByText("Indifference")).toBeVisible();
+  expect(form.queryByRole("radiogroup", { name: "Outcome" })).toBeNull();
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands).toHaveLength(1));
+
+  cleanup();
+  user = open("desktop");
+  form = await reopenReturned(user, "Calm Emotions");
+  const choice = within(form.getByRole("radiogroup", { name: "Outcome" }));
+  expect(choice.getByRole("radio", { name: "Indifference" })).toBeChecked();
+  await user.click(choice.getByRole("radio", { name: "Suppress charm and fear" }));
+  await user.click(form.getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(commands).toHaveLength(2));
+  expect(commands[1]).toMatchObject({ kind: "send", intent: { choice: "suppress-charm-and-fear" } });
 });

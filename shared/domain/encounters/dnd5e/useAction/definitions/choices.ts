@@ -12,6 +12,12 @@ export const SKILL_CHOICE: UseChoice = {
   label: "Skill", options: options(Object.keys(PC_SKILL_ABILITIES)), reminder: skill => `Add 1d4 to ${skill} checks.`,
 };
 
+export const COMMAND_CHOICE: UseChoice = { label: "Command word", options: options(["approach", "drop", "flee", "grovel", "halt"]) };
+
+export const CALM_CHOICE: UseChoice = { label: "Outcome", options: [
+  { key: "suppress-charm-and-fear", label: "Suppress charm and fear" }, { key: "indifference", label: "Indifference" },
+] };
+
 export const RESISTANCE_CHOICE: UseChoice = {
   label: "Damage type",
   options: options(["acid", "bludgeoning", "cold", "fire", "lightning", "necrotic", "piercing", "poison", "radiant", "slashing", "thunder"]),

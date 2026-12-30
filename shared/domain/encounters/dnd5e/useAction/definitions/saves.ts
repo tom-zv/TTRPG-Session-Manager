@@ -1,6 +1,7 @@
 import type { PcAbility } from "../../../../../DTO/pcSheets/types.js";
 import type { UseLasting } from "../types.js";
 import type { SpellDefinition } from "../definitions.js";
+import { CALM_CHOICE, COMMAND_CHOICE } from "./choices.js";
 
 /** One shared roll, an extra die per slot level, and the same type for damage and caster feature checks. */
 function saveForHalf(ability: PcAbility, damageType: "cold" | "fire" | "lightning" | "thunder" | "necrotic", count: number, sides: number, lasting?: UseLasting):
@@ -24,6 +25,7 @@ const IGNITION = "Flammable objects that nobody wears or carries start burning."
 
 const CHARM_TRAITS = "Check traits that help against Charmed, such as Fey Ancestry.";
 const CHARM_FIGHT = "A target has Advantage on the save if you or your allies are fighting it. The GM decides this and rolls that save by hand.";
+const DOMINATE = "Each time the target takes damage, it repeats the save: roll it by hand and end the effect on a success. Run your commands, and your Reaction to use its Reaction, at the table.";
 const CHARM_END = "Charmed lasts 1 hour and the target is Friendly to you. It ends for a target you or your allies damage: remove it from that target by hand. A target then knows you charmed it.";
 
 export const SAVE_SPELLS: readonly SpellDefinition[] = [
@@ -99,6 +101,19 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     ...saveForHalf("dex", "fire", 3, 6),
   },
   {
+    // PHB 2024 p. 249. The caster selects the preset variant in the draft.
+    key: "xphb/calm-emotions", revision: 1, name: "Calm Emotions", book: "XPHB", level: 2, text: "07eoddbqrm8", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Cleric"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Include Humanoids in a 20-foot-radius sphere centered within 60 feet. Concentration, up to 1 minute.",
+      "One outcome covers every creature that fails. For a mix, cast on the sheet and use Effect.",
+      "The app does not grant the immunity, suppress Charmed or Frightened, or end Indifference on damage. Do that by hand."],
+    school: "enchantment",
+    choice: CALM_CHOICE,
+    targeting: { who: "humanoid", max: null, facts: ["range", "area", "humanoid"] },
+    resolution: { kind: "save", ability: "cha", lasting: { preset: "core/spells/calm-emotions", conditions: [], concentration: true } },
+    checksCast: true,
+  },
+  {
     // PHB 2024 pp. 237, 250, 374
     key: "xphb/circle-of-death", revision: 1, name: "Circle of Death", book: "XPHB", level: 6, text: "0jlst9ju6ux", timing: "action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0glh4h23pad" },
@@ -134,6 +149,43 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     byHand: ["15-foot cone from the caster. The caster chooses whether to include the origin. Blinded ends at the end of the caster’s next turn."],
     targeting: { who: "creature", max: null, facts: ["area"] },
     resolution: { kind: "save", ability: "con", lasting: { preset: "core/spells/color-spray", conditions: ["blinded"], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 251. The caster selects the preset variant in the draft.
+    key: "xphb/command", revision: 1, name: "Command", book: "XPHB", level: 1, text: "28xztmnwcj7", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Cleric", "Paladin"], components: "1i84upx9yz5" },
+    byHand: ["Check V. Choose creatures you can see within 60 feet. Each that fails follows the word on its next turn.",
+      "One word covers every target. For different words, cast on the sheet and use Effect.",
+      "The app does not move anyone or make them drop things. For Grovel, add Prone by hand."],
+    school: "enchantment",
+    choice: COMMAND_CHOICE,
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/command", conditions: [], concentration: false } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 252
+    key: "xphb/compelled-duel", revision: 1, name: "Compelled Duel", book: "XPHB", level: 1, text: "1rew79qlqxb", timing: "bonus action", applies: true,
+    ordinaryClass: { classes: ["Paladin"], components: "1i84upx9yz5" },
+    byHand: ["Check V. Choose one creature you can see within 30 feet. Concentration, up to 1 minute.",
+      "The app does not enforce its Disadvantage or its 30-foot limit.",
+      "End it by hand if you attack another creature, cast a spell on another enemy, end your turn more than 30 feet away, or an ally damages the target."],
+    school: "enchantment",
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/compelled-duel", conditions: [], concentration: true } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 252
+    key: "xphb/compulsion", revision: 1, name: "Compulsion", book: "XPHB", level: 4, text: "0gpdjeng5pf", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose creatures you can see within 30 feet. " + CHARM_TRAITS,
+      "Concentration, up to 1 minute. Use a Bonus Action to pick a direction. The app does not move anyone.",
+      "After a Charmed target moves that way, it repeats the save: roll it by hand and remove it from the effect on a success."],
+    school: "enchantment",
+    targeting: { who: "creature", max: null, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/compulsion", conditions: ["charmed"], concentration: true } },
+    checksCast: true,
   },
   {
     // PHB 2024 pp. 253, 361, 364
@@ -182,6 +234,48 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "save", ability: "con", damage: splitDamage(["thunder", 5, 6, 0], ["radiant", 5, 6, 0], true),
       lasting: { preset: "core/spells/destructive-wave", conditions: ["prone"], concentration: false } },
     checks: ["thunder", "radiant", "necrotic"], school: "evocation", checksCast: true,
+  },
+  {
+    // PHB 2024 p. 265. The slot picks the preset variant.
+    key: "xphb/dominate-beast", revision: 1, name: "Dominate Beast", book: "XPHB", level: 4, text: "2e82wkgrnlm", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Druid", "Ranger", "Sorcerer"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose one Beast you can see within 60 feet. " + CHARM_TRAITS,
+      CHARM_FIGHT,
+      "Concentration, up to 1 minute, 10 minutes with a level 5 slot, 1 hour with 6, 8 hours with 7 or higher.",
+      DOMINATE],
+    school: "enchantment",
+    slotVariants: { 5: "slot-5", 6: "slot-6", 7: "slot-7" },
+    targeting: { who: "beast", max: { base: 1, perLevel: 0 }, facts: ["range", "sight", "beast"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/dominate-beast", conditions: ["charmed"], concentration: true } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 266. The slot picks the preset variant.
+    key: "xphb/dominate-monster", revision: 1, name: "Dominate Monster", book: "XPHB", level: 8, text: "14niks160vt", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose one creature you can see within 60 feet. " + CHARM_TRAITS,
+      CHARM_FIGHT,
+      "Concentration, up to 1 hour, 8 hours with a level 9 slot.",
+      DOMINATE],
+    school: "enchantment",
+    slotVariants: { 9: "slot-9" },
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/dominate-monster", conditions: ["charmed"], concentration: true } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 266. The slot picks the preset variant.
+    key: "xphb/dominate-person", revision: 1, name: "Dominate Person", book: "XPHB", level: 5, text: "0lwvw71vfm9", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose one Humanoid you can see within 60 feet. " + CHARM_TRAITS,
+      CHARM_FIGHT,
+      "Concentration, up to 1 minute, 10 minutes with a level 6 slot, 1 hour with 7, 8 hours with 8 or higher.",
+      DOMINATE],
+    school: "enchantment",
+    slotVariants: { 6: "slot-6", 7: "slot-7", 8: "slot-8" },
+    targeting: { who: "humanoid", max: { base: 1, perLevel: 0 }, facts: ["range", "sight", "humanoid"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/dominate-person", conditions: ["charmed"], concentration: true } },
+    checksCast: true,
   },
   {
     // PHB 2024 p. 271
@@ -270,6 +364,19 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     ...saveForHalf("dex", "lightning", 8, 6),
   },
   {
+    // PHB 2024 p. 296. The slot picks the preset variant.
+    key: "xphb/mass-suggestion", revision: 1, name: "Mass Suggestion", book: "XPHB", level: 6, text: "0cpk70ajggs", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "24t6aw2kjjr" },
+    byHand: ["Check V and M (a snake's tongue). Choose up to twelve creatures you can see within 60 feet that can hear and understand you. " + CHARM_TRAITS,
+      "Say the suggestion in 25 words or fewer. No concentration. It lasts 24 hours, 10 days with a level 7 slot, 30 days with 8, 366 days with 9.",
+      "Remove a target by hand when it finishes the task or when you or an ally damages it."],
+    school: "enchantment",
+    slotVariants: { 7: "slot-7", 8: "slot-8", 9: "slot-9" },
+    targeting: { who: "creature", max: { base: 12, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/mass-suggestion", conditions: ["charmed"], concentration: false } },
+    checksCast: true,
+  },
+  {
     // PHB 2024 p. 298
     key: "xphb/meteor-swarm", revision: 1, name: "Meteor Swarm", book: "XPHB", level: 9, text: "1lm6c474q4y", timing: "action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "17g64q4awoz" },
@@ -315,6 +422,18 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
       "Concentration, up to 1 minute. Apply the penalties at the table. Each affected creature repeats the Wisdom save at the end of each of its turns."],
     targeting: { who: "creature", max: { base: 6, perLevel: 0 }, facts: ["range", "area"] },
     resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/slow", conditions: [], concentration: true } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 321
+    key: "xphb/suggestion", revision: 1, name: "Suggestion", book: "XPHB", level: 2, text: "1bht7t0fxat", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "1186uxfsfd7" },
+    byHand: ["Check V and M (a drop of honey). Choose one creature you can see within 30 feet that can hear and understand you. " + CHARM_TRAITS,
+      "Say the suggestion in 25 words or fewer. Concentration, up to 8 hours.",
+      "End it by hand when the task is done or when you or an ally damages the target."],
+    school: "enchantment",
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/suggestion", conditions: ["charmed"], concentration: true } },
     checksCast: true,
   },
   {

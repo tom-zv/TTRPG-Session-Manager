@@ -368,12 +368,21 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     ["Charm Monster", 4, "Warlock", "cha", 8, "wis", [], "Wild Magic Surge"],
     ["Animal Friendship", 1, "Ranger", "wis", 10, "wis", [], "Tides of Chaos"],
     ["Banishment", 4, "Paladin", "cha", 10, "cha", [], "Boon of Spell Recall"],
+    ["Calm Emotions", 2, "Bard", "cha", 8, "cha", [], "Spell Recall"],
+    ["Command", 1, "Cleric", "wis", 8, "wis", [], "Tides of Chaos"],
+    ["Compelled Duel", 1, "Paladin", "cha", 10, "wis", [], "Spell Recall"],
+    ["Compulsion", 4, "Bard", "cha", 8, "wis", [], "Wild Magic Surge"],
+    ["Dominate Beast", 4, "Druid", "wis", 8, "wis", [], "Spell Recall"],
+    ["Dominate Person", 5, "Wizard", "int", 6, "wis", [], "Wild Magic Surge"],
+    ["Dominate Monster", 8, "Sorcerer", "cha", 6, "wis", [], "Tides of Chaos"],
+    ["Suggestion", 2, "Warlock", "cha", 8, "wis", [], "Boon of Spell Recall"],
+    ["Mass Suggestion", 6, "Bard", "cha", 8, "wis", [], "Wild Magic Surge"],
   ] as const)("%s asks its save from an ordinary rank %i %s choice", async (title, rank, name, ability, hitDie, save, dice, rider) => {
     const { sheet, spell, source, evidence, offer } = await classSpellChoice(title, name, ability, hitDie, rank);
     const castLevel = Math.max(3, rank);
     const poolId = sheet.calculated.pools.find(pool => pool.id === (name === "Warlock" ? `pact:${ID}` : `slot:${castLevel}`))!.id;
     const payment = { kind: "slot", poolId, marked: false } as const;
-    expect(offer).toMatchObject({ applies: true, timing: "action" });
+    expect(offer).toMatchObject({ applies: true, timing: title === "Compelled Duel" ? "bonus action" : "action" });
     const bound = bindPcUse(sheet, source, payment, evidence);
     if (!bound.ok) throw new Error(bound.refusal.message);
     expect(bound.use).toMatchObject({ castLevel, resolution: { kind: "save", ability: save, dc: spell.dc } });

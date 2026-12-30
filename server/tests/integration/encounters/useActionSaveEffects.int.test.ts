@@ -7,7 +7,8 @@ import { sheetIntent } from "shared/domain/encounters/dnd5e/useAction/fixtures.t
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { CAPTAIN, LIN, ORIN } from "../../fixtures/reactionTable.js";
 import { turnRequest } from "../../fixtures/encounters.js";
-import { pinned, marks, noDefense, preparedWizard } from "./useActionFixtures.js";
+import { asToken } from "../../support/http.js";
+import { pinned, marks, noDefense, preparedCaster, preparedWizard } from "./useActionFixtures.js";
 
 // Saving throw spells that leave something behind: concentration, conditions and repeat saves.
 
@@ -154,4 +155,56 @@ test.skipIf(!pinned)("Banishment takes over concentration and still holds a targ
   expect([CAPTAIN, ORIN].map(id => rows[id].conditions?.map(condition => condition.name))).toEqual([[], ["incapacitated"]]);
   await t.reverse(t.table.operations.at(-1)!.operationId, true);
   expect([await t.apps(), await t.left(5)]).toEqual([ward.apps, 1]);
+});
+
+test.skipIf(!pinned)("a level 6 Dominate Person lasts 10 minutes and keeps its damage reminder through Undo and Redo", async () => {
+  const t = await wizard("Dominate Person", 5, 11, { type: "humanoid" });
+  const standing = async () => [await t.apps(), await t.left(6),
+    (await t.stored()).entityStates[CAPTAIN].conditions?.map(condition => condition.name) ?? []];
+  const before = await standing();
+  expect(await t.apply(t.cast(6, [CAPTAIN], marks([CAPTAIN, "fail"])), t.table)).toEqual({ success: true });
+  const after = await standing();
+  expect(after).toMatchObject([[{ source: LIN, recipients: [{ instanceId: CAPTAIN }], snapshot: {
+    variant: { key: "slot-6" }, duration: { kind: "rounds", count: 100 }, concentration: true,
+    reminders: [{ context: "damage" }],
+  } }], 0, ["charmed"]]);
+  const { operationId } = t.table.operations.at(-1)!;
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(before);
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(after);
+});
+
+test.skipIf(!pinned)("a level 9 Mass Suggestion keeps its 366 days on the clock", async () => {
+  const t = await wizard("Mass Suggestion", 6, 17);
+  expect(await t.apply(t.cast(9, [CAPTAIN], marks([CAPTAIN, "fail"])), t.table)).toEqual({ success: true });
+  const count = 366 * 24 * 60 * 10;
+  expect(await t.apps()).toMatchObject([{ snapshot: { variant: { key: "slot-9" }, concentration: false, duration: { count } } }]);
+  // A full round brings the caster's next turn, which takes one round off.
+  for (let turn = 0; turn < 4; turn++) await t.advance();
+  expect(await t.apps()).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }], clock: { remaining: count - 1 } }]);
+});
+
+test.skipIf(!pinned)("the word of a Command is the player's through Send, Return and Apply", async () => {
+  const { t, grant, sheet } = await preparedCaster("Cleric", "Command", 1, 5);
+  const request = t.draft(sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+    { kind: "slot", poolId: "slot:1", marked: false }, { kind: "save", marks: [] }));
+  request.intent.targets = [t.copy(CAPTAIN)];
+  const { useId, controllerRevision, intent } = request;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const send = (revision: number, choice?: string) => asToken(t.http.post(url), t.mira.token)
+    .send({ kind: "send", useId, revision, controllerRevision, intent: { ...intent, choice } });
+  const approve = (proposalRevision: number, choice: string) => t.apply({ ...request, proposalRevision, saveDc: grant.dc,
+    intent: { ...intent, choice, rolls: { kind: "save", marks: [{ instanceId: CAPTAIN, mark: "fail" }] } } }, t.table);
+
+  await send(0).expect(409);
+  await send(0, "halt").expect(200);
+  expect(await approve(1, "flee")).toMatchObject({ success: false });
+  const review = { targets: intent.targets, rolls: { kind: "save", marks: [{ instanceId: CAPTAIN, mark: "fail" }] } };
+  await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the word.", review }).expect(200);
+  expect((await asToken(t.http.get(url), t.mira.token).expect(200)).body).toMatchObject({ proposals: [{ intent: { choice: "halt" } }] });
+  await send(2, "flee").expect(200);
+  expect(await approve(3, "flee")).toEqual({ success: true });
+  expect((await t.stored()).effects?.applications).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }],
+    snapshot: { name: "Command", variant: { key: "flee" } } }]);
 });

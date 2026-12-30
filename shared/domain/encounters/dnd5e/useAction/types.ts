@@ -24,6 +24,8 @@ export type UseSource =
 
 export type UseDefinitionKey =
   | "xphb/animal-friendship" | "xphb/banishment" | "xphb/charm-monster" | "xphb/charm-person" | "xphb/protection-from-poison"
+  | "xphb/calm-emotions" | "xphb/command" | "xphb/compelled-duel" | "xphb/compulsion"
+  | "xphb/dominate-beast" | "xphb/dominate-monster" | "xphb/dominate-person" | "xphb/mass-suggestion" | "xphb/suggestion"
   | "xphb/expeditious-retreat" | "xphb/glibness" | "xphb/see-invisibility" | "xphb/water-breathing" | "xphb/water-walk"
   | "xphb/fire-storm"
   | "xphb/enhance-ability" | "xphb/guidance" | "xphb/protection-from-energy" | "xphb/resistance" | "xphb/stoneskin" | "xphb/true-seeing"
@@ -185,7 +187,7 @@ export interface UseLasting {
   preset: string;
   conditions: StandardCondition[];
   concentration: boolean;
-  /** The preset's variant the caster chose. */
+  /** The preset's variant, from the caster's choice or the slot used. */
   variantKey?: string;
   /** Replaces the preset's reminders where they do not say what this cast does. */
   reminder?: string;

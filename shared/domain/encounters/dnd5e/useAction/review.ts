@@ -55,7 +55,7 @@ function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): Us
     const { resolution } = bound.use;
     const choice = spellDefinition(bound.use.definition.key)?.choice;
     const option = choice?.options.find(entry => entry.key === intent.choice);
-    if (!choice || !option || resolution.kind !== "buff" || intent.impairment !== undefined || intent.damageType !== undefined) {
+    if (!choice || !option || resolution.kind !== "buff" && resolution.kind !== "save" || !resolution.lasting || intent.impairment !== undefined || intent.damageType !== undefined) {
       return refused("changed", "This use does not offer that choice.");
     }
     const picked = choice.reminder ? { reminder: choice.reminder(option.label) } : { variantKey: option.key };

@@ -99,7 +99,9 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (features.has("Arcane Ward")) notes.push("A cast recharges a damaged Arcane Ward on the sheet. If you only marked the slot, update the ward there.");
     if (features.has("Abjuration Adept")) notes.push("Add Abjuration Adept's temporary HP by hand.");
   }
-  if (definition.school === "enchantment" && sheet.build.features.some(feature => feature.source.name.trim() === "Split Enchantment")) {
+  // Split Enchantment adds a second target to a spell for one creature that a higher slot improves.
+  const { max } = definition.targeting;
+  if (definition.school === "enchantment" && max?.base === 1 && (max.perLevel || definition.slotVariants) && sheet.build.features.some(feature => feature.source.name.trim() === "Split Enchantment")) {
     notes.push("For an extra target from Split Enchantment, cast on the sheet and use Effect.");
   }
   // PHB 2024 p. 123. It shares any spell cast on oneself, which leaves out the attacks and saves.
@@ -109,7 +111,9 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   if (definition.checksCast) for (const { source } of sheet.build.features) {
     const name = source.name.trim();
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
-    if (/^Beguiling Magic$/i.test(name) && /^xphb\/(?:animal-friendship|charm-monster|charm-person|confusion|fear|synaptic-static)$/.test(definition.key)) notes.push("Resolve Beguiling Magic with Effect.");
+    if (/^Beguiling Magic$/i.test(name) && (definition.school === "enchantment" || /^xphb\/(?:confusion|fear|synaptic-static)$/.test(definition.key))) {
+      notes.push("Resolve Beguiling Magic with Effect.");
+    }
   }
   if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter" || definition.key === "xphb/blight") {
     if (sheet.build.features.some(feature => feature.source.name === "Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
@@ -189,7 +193,7 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
 const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
   ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
 
-function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
+function spellResolution({ resolution, targeting, level, slotVariants }: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
   const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
   const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
   // One modifier per roll, including on a critical hit or a shared area roll.
@@ -221,8 +225,10 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
     case "save": {
       if (spell.dc === undefined) return missing;
       const { damage } = resolution;
+      const variantKey = Object.entries(slotVariants ?? {}).filter(([from]) => Number(from) <= level + above).at(-1)?.[1];
       return {
-        kind: "save", ability: resolution.ability, dc: spell.dc, ...invocation, ...(resolution.lasting && { lasting: resolution.lasting }),
+        kind: "save", ability: resolution.ability, dc: spell.dc, ...invocation,
+        ...(resolution.lasting && { lasting: { ...resolution.lasting, ...(variantKey && { variantKey }) } }),
         ...(damage && { damage: {
           damageType: damage.damageType, roll: roll(damage.dice, flat), onPass: damage.onPass,
           ...(damage.others && { others: damage.others.map(part => ({ damageType: part.damageType, roll: roll(part.dice) })) }),

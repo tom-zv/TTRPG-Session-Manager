@@ -59,6 +59,8 @@ export interface SpellDefinition extends Reviewed {
   /** Restricted to a class level choice with the reviewed components. `consumed`: the cast uses its material up. */
   ordinaryClass?: { classes: string[]; components: string; consumed?: true };
   choice?: UseChoice;
+  /** The preset's variant for the slot used, keyed by the lowest slot level it covers. */
+  slotVariants?: Record<number, string>;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];
   /** Where the damage type suggests another school, or an Abjuration cast can feed a ward. */

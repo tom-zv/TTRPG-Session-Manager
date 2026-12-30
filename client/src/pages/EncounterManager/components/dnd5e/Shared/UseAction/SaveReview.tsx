@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { targetType } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { spellDefinition, targetType } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { blightTarget, halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionRequest.js";
@@ -13,6 +13,7 @@ import { rollDice } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
 import { affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
+import { CastChoice } from "./CastChoice.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import { rollSave, savingThrow } from "./savingThrows.js";
@@ -38,6 +39,7 @@ export function SaveReview(props: ChoiceProps) {
   const { proposal, change, picking, returning, untimed } = handoff;
   const { payments, definition, fingerprint } = entry;
   const chooseCondition = definition?.key === "xphb/blindness-deafness";
+  const castChoice = definition && spellDefinition(definition.key)?.choice;
   const group = useId();
   const slot = needsSlot(entry);
   const pool = payments.find(option => option.payment.poolId === use.poolId);
@@ -63,6 +65,7 @@ export function SaveReview(props: ChoiceProps) {
     payment: pool ? { ...pool.payment, marked: !!use.prior } : { kind: "none" },
     ...(use.impairment && { impairment: use.impairment }),
     ...(use.damageType && { damageType: use.damageType }),
+    ...(use.choice && { choice: use.choice }),
     ...(consent?.replaces && { replaces: consent.replaces }),
   } : undefined;
   // Keep the roll and the saves in view without the slot. Only the earlier mark can enable Apply.
@@ -245,7 +248,8 @@ export function SaveReview(props: ChoiceProps) {
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, otherTotals: undefined }, "")}
     priorUse={locked || !pool ? undefined : { label: priorLabel, checked: !!use.prior, change: prior => change({ prior }) }}
     consent={consent?.consent}
-    modifiers={chooseCondition && <div className={s.cost} role="group" aria-label="Condition on a failed save">
+    modifiers={castChoice ? <CastChoice choice={castChoice} value={use.choice} locked={locked} change={choice => change({ choice })} />
+      : chooseCondition && <div className={s.cost} role="group" aria-label="Condition on a failed save">
       <span>On a failed save</span>
       {locked && use.impairment ? <strong>{conditionList([use.impairment])}</strong> :
         (["blinded", "deafened"] as const).map(impairment => <label key={impairment} className={s.tick}>
