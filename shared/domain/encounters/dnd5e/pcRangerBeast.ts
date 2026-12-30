@@ -82,6 +82,7 @@ const bonds = (grant: PrimalBeastGrant, beast: BondedBeast) => grant.printing ==
 
 /** The one companion of the character: the present one's right, else the first. */
 function companionOf({ ranger, play, build }: Pick<PcSheet, "ranger" | "play" | "build">) {
+  if (play.drake && drakeCompanion({ ranger, play, build })?.beast) return;
   const grants = ranger?.beasts ?? [];
   const { primalBeast, bondedBeast } = play;
   const summoned = primalBeast && grants.find(grant => holds(grant, primalBeast));
@@ -155,7 +156,7 @@ export function settleRangerPlay(
   // A use counted by a counter that goes with this save stays used.
   const spent = withOneBeastSpell(withOneBeastSpell(play, pools(stored)), pools(build));
   const kept = settlePrimalBeast(followBeastMastery(spent, stored, moved, build), grants, build);
-  return printed ? settleDrake(kept, stored, build, printed, !!grants.length) : kept;
+  return printed ? settleDrake(kept, stored, build, printed) : kept;
 }
 
 export function withoutPrimalBeast(play: PcPlayState): PcPlayState {

@@ -1,8 +1,7 @@
 import { useRef, useState } from "react";
 import { DRAKE_ESSENCES, type DrakeEssence } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
-import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
-import { drakeCompanion, drakeSlots, drakeStats } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
+import { drakeCompanion, drakeSlots, drakeStats, drakewardenUnableToAct } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
 import { primalBeastCasting } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -85,7 +84,7 @@ function Payment({ desk, allowance, stamp, breath }: { desk: BeastDesk; allowanc
   const free = sheet.calculated.pools.find(pool => pool.id === allowance)?.current;
   const slots = drakeSlots(sheet, breath ? 3 : 1);
   const paid = !free && slots.some(pool => pool.id === slot);
-  if (pcIncapacitated(sheet.vitals)) return <p>You can’t take an action right now.</p>;
+  if (drakewardenUnableToAct(sheet)) return <p>You can’t take an action right now.</p>;
   const submit = async () => {
     if (!element || (!free && !paid)) return;
     const cost = paid ? { poolId: slot } : {};

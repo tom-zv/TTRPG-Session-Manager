@@ -108,3 +108,13 @@ test("Short Rest shows drake healing and a watched replacement retires its rolls
   expect(await screen.findByText(/Your beast has changed/)).toBeVisible();
   expect(button("Finish short rest")).toBeDisabled();
 });
+
+test("a round of Stunned prevents Breath on the bound sheet while the drake can still take damage", async () => {
+  const context = structuredClone(boundNeris.context);
+  if (context.authority.kind !== "live") throw new Error("Expected a bound sheet");
+  context.authority.combat.conditions = [{ name: "Stunned", startedOnRound: 1, duration: 1 }];
+  const { user } = await open(reprojectSheet(present(11), { context }));
+  expect(screen.queryByRole("combobox", { name: "Breath damage" })).toBeNull();
+  await user.type(screen.getByRole("spinbutton", { name: "Amount" }), "5");
+  expect(button("Damage")).toBeEnabled();
+});

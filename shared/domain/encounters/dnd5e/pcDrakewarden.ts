@@ -16,9 +16,11 @@ export function drakeGrant(build: PcBuild, printed: BeastPrintings): DrakeGrant 
   if (!companion) return;
   const counter = (feature: PcFeature | undefined, key: string) => {
     if (!feature) return;
+    // Make manual removes scaling but keeps the award link and the server-owned resource key.
     const matches = build.pools.filter(pool => pool.source.catalogId === feature.source.catalogId
-      && pool.resourceKey === key && pool.scaling?.classId === classId && feature.poolIds?.includes(pool.id));
-    return matches.length === 1 ? matches[0].id : undefined;
+      && pool.resourceKey === key && feature.poolIds?.includes(pool.id));
+    const [pool] = matches;
+    if (matches.length === 1 && (!pool.scaling || pool.scaling.classId === classId)) return pool.id;
   };
   const perfected = held(printed.perfected, 15);
   return {
@@ -31,7 +33,9 @@ export function drakeGrant(build: PcBuild, printed: BeastPrintings): DrakeGrant 
 const maximum = (level: number) => 5 + 5 * level;
 
 export function drakeCompanion({ build, ranger, play }: Pick<PcSheet, "build" | "ranger" | "play">) {
-  return companionOf(build, play, ranger?.drake);
+  const companion = companionOf(build, play, ranger?.drake);
+  // On an older Ranger/Hunter pair the present body wins. Without one, keep the Beast Master fallback.
+  if (companion?.beast || !ranger?.beasts?.length) return companion;
 }
 
 function companionOf(build: PcBuild, play: PcPlayState, grant: DrakeGrant | undefined) {
@@ -57,9 +61,9 @@ export function drakeStats({ grant: { fang, perfected }, level }: Companion, pro
 
 /** A level loss clamps HP. Losing the award retires the body. Undo can also remove the counter itself:
  * remember its debit only until a Long Rest or until the new local counter takes it back. */
-export function settleDrake(play: PcPlayState, stored: PcBuild | null, build: PcBuild, printed: BeastPrintings, otherCompanion: boolean) {
+export function settleDrake(play: PcPlayState, stored: PcBuild | null, build: PcBuild, printed: BeastPrintings) {
   const before = stored && drakeGrant(stored, printed);
-  const grant = otherCompanion ? undefined : drakeGrant(build, printed);
+  const grant = drakeGrant(build, printed);
   if (!before && !grant && !play.drake) return play;
   let next = play;
   if (play.drake) {
@@ -93,13 +97,17 @@ export function settleDrake(play: PcPlayState, stored: PcBuild | null, build: Pc
 export const drakeSlots = (sheet: PcSheet, minimum: number) =>
   revivalSlots(sheet.calculated.pools).filter(pool => pool.current > 0 && pool.slotLevel! >= minimum);
 
+export function drakewardenUnableToAct({ context: { authority }, vitals }: Pick<PcSheet, "context" | "vitals">) {
+  return pcIncapacitated(vitals, authority.kind === "live" ? authority.combat.conditions ?? [] : []);
+}
+
 export function planDrake(sheet: PcSheet, { grant, level, beast }: Companion, action: PrimalBeastAction, spend: (id: PcPoolId) => BeastPlan): BeastPlan {
   const { play, vitals } = sheet;
   if (action.type === "summonDrake" || action.type === "breath") {
     const summon = action.type === "summonDrake";
     if (summon && sheet.context.authority.kind !== "persistent") return refuseBeast("Summon your drake after this encounter.", "liveAuthority");
     if (summon && action.stamp !== beast?.stamp) return refuseBeast(BEAST_GONE, "stale");
-    if (pcIncapacitated(vitals)) return refuseBeast("You can’t take an action right now.");
+    if (drakewardenUnableToAct(sheet)) return refuseBeast("You can’t take an action right now.");
     const id = summon ? grant.summon : grant.breath;
     const allowance = sheet.calculated.pools.find(pool => pool.id === id);
     if (!allowance) return refuseBeast("This action needs its Drakewarden feature and counter.");

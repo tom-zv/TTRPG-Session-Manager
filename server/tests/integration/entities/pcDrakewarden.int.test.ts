@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type { PcAcquireRequest, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcFeatureId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
@@ -163,6 +163,43 @@ describe.skipIf(!existsSync(pinnedData))("Drakewarden on the player's sheet", ()
     expect(left(await app.advance(15))).toEqual([1, 1, 5]);
   }, 90000);
 
+  test("Make manual keeps both spent counters through Update, paid actions and Undo with retake", async () => {
+    const app = await world();
+    await app.advance(11);
+    await app.act(summon);
+    const spent = await app.act(breath);
+    const { reconfigurePool } = await import(/* @vite-ignore */ `${CLIENT}/features/buildChanges.js`) as {
+      reconfigurePool(pool: PcPoolDefinition, config: { capacity: number; recovery: "long" }): PcPoolDefinition;
+    };
+    const { summon: bodyId, breath: breathId } = spent.ranger!.drake!;
+    const build = structuredClone(spent.build);
+    build.pools = build.pools.map(row => row.id === bodyId || row.id === breathId
+      ? reconfigurePool(row, { capacity: 1, recovery: "long" }) : row);
+    await app.save({ build, expectedRevision: spent.revisions.build }, app.owner.token).expect(200);
+    const manual = await app.read();
+    expect(manual.ranger?.drake).toEqual(spent.ranger?.drake);
+    expect(left(manual)).toEqual([0, 0, undefined]);
+    for (const id of [bodyId!, breathId!]) expect(manual.build.pools.find(row => row.id === id)!.scaling).toBeUndefined();
+    await app.refuse(breath);
+    await app.refuse({ ...summon, stamp: spent.play.drake!.stamp });
+    const paid = await app.act({ ...summon, stamp: spent.play.drake!.stamp, poolId: "slot:1" });
+    const both = await app.act({ ...breath, poolId: "slot:3" });
+    for (const level of [1, 3]) expect(slots(both, level)).toBe(slots(spent, level)! - 1);
+    for (const id of [bodyId!, breathId!]) {
+      const award = manual.build.features.find(row => row.poolIds?.includes(id))!;
+      await app.edit(award.source.catalogId!, { description: "Updated after editing uses." });
+      const updated = await app.run({ kind: "refreshOrigin", originRef: "feature:" + award.id });
+      expect(updated.play.drake).toEqual(paid.play.drake);
+      expect(left(updated)).toEqual([0, 0, undefined]);
+    }
+    await app.undo(3, app.options);
+    const retaken = await app.advance(11);
+    expect(retaken.play.drake).toBeUndefined();
+    expect(left(retaken)).toEqual([0, 0, undefined]);
+    await app.refuse(summon);
+    await app.refuse(breath);
+  }, 60000);
+
   test("a hidden award on an earlier save still works, a hand-linked substitute never does", async () => {
     const app = await world();
     const sheet = await app.advance(3);
@@ -196,6 +233,9 @@ describe.skipIf(!existsSync(pinnedData))("Drakewarden on the player's sheet", ()
     await app.refuse({ ...summon, stamp, poolId: "slot:1" });
     await app.command({ ...long, expected: (await app.read()).revisions }).expect(409);
     expect((await app.act({ type: "damage", stamp, amount: 5 })).play.drake?.hp).toBe(55);
+    await fight.board.send({ type: "setConditions", values: { targetId: 0, conditions: [{ name: "Stunned", duration: 1, startedOnRound: 1 }] } });
+    await app.refuse(breath);
+    await fight.board.send({ type: "setConditions", values: { targetId: 0, conditions: [] } });
     expect(left(await app.act(breath))).toEqual([0, 0, undefined]);
     await fight.board.send({ type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
     await fight.board.send({ type: "setDeathSaves", values: { targetId: 0, successes: 0, failures: 3 } });

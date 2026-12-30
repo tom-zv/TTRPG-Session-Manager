@@ -82,7 +82,7 @@ export function pcRangerGrants(build: PcBuild, printed: RangerPrintings): PcShee
   }
   const beasts = primalBeastGrants(build, printed);
   const beastSpellPools = linkedBeastPools(build, printed.petSpecialization);
-  const drake = !beasts.length && drakeGrant(build, printed);
+  const drake = drakeGrant(build, printed);
   if (drake) grants.drake = drake;
   if (drake || beasts.length || beastSpellPools.length) return { ...grants, ...(beasts.length && { beasts }), ...(beastSpellPools.length && { beastSpellPools }) };
   return grants.shortRest || grants.reserved.length || grants.marks.length ? grants : undefined;

@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 import type { PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
-import type { PcClassId, PcPoolId, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcManualPoolId, PcPoolId, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { drakeCompanion, drakeStats } from "./pcDrakewarden.js";
-import { drakewarden, favored, printed, rebuilt } from "./pcRanger.testSupport.js";
+import { primalCompanion, settleRangerPlay } from "./pcRangerBeast.js";
+import { companion, drakewarden, favored, petHunter, printed, rebuilt } from "./pcRanger.testSupport.js";
 import { applyPcSheetCommand } from "./pcResources.js";
 import { projectPcSheet } from "./pcSheet.js";
 
@@ -106,4 +107,84 @@ test("a namesake, an old Demon Hunter loan, a duplicate owner and a foreign pool
     expect(act(sheet, summon).ok).toBe(false);
     expect(act(sheet, { ...summon, poolId: first }).ok).toBe(false);
   }
+});
+
+test("Make manual keeps the award's own use but never borrows a namesake or chooses between two links", () => {
+  const base = drakewarden(3);
+  const build = structuredClone(base.build);
+  const counter = build.pools.find(row => row.resourceKey === "drake-companion")!;
+  const award = build.features.find(row => row.poolIds?.includes(counter.id))!;
+  delete counter.scaling;
+  counter.capacity = 1;
+  const manual = run(rebuilt(base, build), summon);
+  expect(manual.play.spent[counter.id]).toBe(1);
+  const duplicate = { ...counter, id: "duplicate" as PcManualPoolId };
+  build.pools.push(duplicate);
+  award.poolIds = [counter.id, duplicate.id];
+  expect(act(rebuilt(base, build), summon).ok).toBe(false);
+  award.poolIds = [duplicate.id];
+  duplicate.source = { ...counter.source, catalogId: printed.breath };
+  expect(act(rebuilt(base, build), summon).ok).toBe(false);
+});
+
+/** An older Ranger and Hunter pair, before new pairs were disallowed. */
+function pair(drakeFirst: boolean) {
+  const base = drakewarden(11);
+  const build = structuredClone(base.build);
+  const hunter = petHunter(3).build;
+  const id = "hunter" as PcClassId;
+  const entry = { ...hunter.classes[0], id };
+  build.classes = drakeFirst ? [...build.classes, entry] : [entry, ...build.classes];
+  const pet = hunter.features.find(row => row.id === companion)!;
+  build.features.push({ ...pet, classId: id, source: { ...pet.source, applied: ["award.class:" + id] } });
+  return build;
+}
+
+function save(sheet: PcSheet, build: PcSheet["build"]) {
+  const play = settleRangerPlay(sheet.play, { stored: sheet.build, moved: sheet.build, build }, printed);
+  return rebuilt(sheet, build, play);
+}
+
+const wolf = { type: "summon", family: "wolf", damage: "slashing" } as const;
+
+test.each([true, false])("a paid, wounded drake survives a second companion award in either class order (Ranger first %s)", drakeFirst => {
+  const firstBody = run(run(drakewarden(11), summon), breath);
+  const paid = run(firstBody, { ...summon, stamp: firstBody.play.drake!.stamp, poolId: first });
+  const stamp = paid.play.drake!.stamp;
+  const wounded = run(paid, { type: "damage", stamp, amount: 13 });
+  const both = save(wounded, pair(drakeFirst));
+  expect(both.play.drake).toEqual(wounded.play.drake);
+  expect(drakeCompanion(both)?.beast).toEqual(wounded.play.drake);
+  expect(both.play.spent).toEqual(wounded.play.spent);
+  expect(both.play.retiredDrakeUses).toBeUndefined();
+  expect(primalCompanion(both)).toBeUndefined();
+  expect(act(both, wolf).ok).toBe(false);
+  expect(act(both, breath).ok).toBe(false);
+  expect(rest(both, { kind: "long", completed: true, beast: { stamp, replace: "slashing", family: "wolf" } }).ok).toBe(false);
+  const fallen = run(both, { type: "damage", stamp, amount: 47 });
+  expect(drakeCompanion(fallen)).toBeUndefined();
+  expect(run(fallen, wolf).play.primalBeast?.family).toBe("wolf");
+  const healed = run(both, { type: "heal", stamp, amount: 1 });
+  expect(healed.play.drake?.hp).toBe(48);
+  const gone = save(healed, { ...both.build, features: both.build.features.filter(row => row.id !== wounded.play.drake!.featureId) });
+  expect(gone.play.drake).toBeUndefined();
+  expect(act(gone, { type: "damage", stamp, amount: 1 }).ok).toBe(false);
+  expect(run(gone, wolf).play.primalBeast?.family).toBe("wolf");
+  const retaken = save(gone, both.build);
+  expect(drakeCompanion(retaken)).toBeUndefined();
+  expect(retaken.play.spent).toEqual(wounded.play.spent);
+});
+
+test("an existing Hunter pet keeps the only action when the Ranger gains Drakewarden", () => {
+  const build = pair(true);
+  const hunter = rebuilt(drakewarden(11), { ...build, features: build.features.filter(row => row.id === companion) });
+  const pet = run(hunter, wolf);
+  const both = save(pet, build);
+  expect(primalCompanion(both)?.beast).toEqual(pet.play.primalBeast);
+  expect(drakeCompanion(both)).toBeUndefined();
+  expect(act(both, summon).ok).toBe(false);
+  expect(act(both, breath).ok).toBe(false);
+  const single = save(both, { ...build, features: build.features.filter(row => row.id !== companion) });
+  expect(single.play.primalBeast).toBeUndefined();
+  expect(run(single, summon).play.drake?.hp).toBe(60);
 });
