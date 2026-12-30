@@ -99,9 +99,10 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (features.has("Arcane Ward")) notes.push("A cast recharges a damaged Arcane Ward on the sheet. If you only marked the slot, update the ward there.");
     if (features.has("Abjuration Adept")) notes.push("Add Abjuration Adept's temporary HP by hand.");
   }
-  // Split Enchantment adds a second target to a spell for one creature that a higher slot improves.
+  // The 2014 feature adds a target to any spell for one creature. The later one needs a spell that gains targets with its slot.
   const { max } = definition.targeting;
-  if (definition.school === "enchantment" && max?.base === 1 && (max.perLevel || definition.slotVariants) && sheet.build.features.some(feature => feature.source.name.trim() === "Split Enchantment")) {
+  if (definition.school === "enchantment" && max && sheet.build.features.some(({ source }) =>
+    source.name.trim() === "Split Enchantment" && (source.book === "PHB" ? max.base === 1 : max.perLevel > 0))) {
     notes.push("For an extra target from Split Enchantment, cast on the sheet and use Effect.");
   }
   // PHB 2024 p. 123. It shares any spell cast on oneself, which leaves out the attacks and saves.

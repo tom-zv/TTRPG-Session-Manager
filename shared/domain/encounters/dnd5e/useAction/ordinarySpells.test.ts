@@ -81,7 +81,7 @@ test("the slot picks how long Dominate Person lasts, and its enchantment riders 
     build.classes = [owner];
     build.spellSources = [{ ...build.spellSources[0], ability: "cha",
       origin: { name: "Bard", book: "XPHB", catalogId: owner.origin.catalogId }, spells: [spell] }];
-    build.features.push(feature("split", "Split Enchantment", ""), feature("beguiling", "Beguiling Magic", ""));
+    build.features.push(feature("split", "Split Enchantment", "", { source: { name: "Split Enchantment", book: "PHB" } }), feature("beguiling", "Beguiling Magic", ""));
   } });
   const sheet = { ...projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: base.context,
     play: { ...base.play, preparedSpellIds: [spell.id] } }), featureCatalog: base.featureCatalog };
