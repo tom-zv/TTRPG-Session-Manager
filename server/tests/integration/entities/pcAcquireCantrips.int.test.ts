@@ -330,12 +330,10 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
           : { kind: "buff", lasting: { concentration: title === "Expeditious Retreat" } },
       },
     });
-    if (rider) {
-      const build = { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] };
-      expect(bindPcUse({ ...sheet, build }, source, { ...payment, marked: true }, evidence)).toMatchObject({
-        ok: false, refusal: { code: "modified" },
-      });
-    }
+    const build = rider ? { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] } : sheet.build;
+    const marked = bindPcUse({ ...sheet, build }, source, { ...payment, marked: true }, evidence);
+    expect(marked).toMatchObject(rider ? { ok: false, refusal: { code: "modified" } }
+      : { ok: true, use: { sheet: { kind: "alreadyMarked", poolId } } });
   });
 
   test.each([["Sorcerer", "cha"], ["Wizard", "int"]])("a %s uses the exact False Life grant even for an already marked slot", async (name, ability) => {
