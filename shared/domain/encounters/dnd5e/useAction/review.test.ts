@@ -13,6 +13,7 @@ import { creatureUseEntries, pcUseEntries } from "./entries.js";
 import { parseUseIntent } from "./intent.js";
 import { halfDamageTraits } from "./modifiers.js";
 import { reviewUse, useCommitIssue } from "./review.js";
+import { pcUseOffer } from "./sheet.js";
 import type { UseEvidence } from "./source.js";
 import {
   board, CLERIC, crawler, creature, creatureIntent, feature, mira, participant, PC, sheetIntent, sheetSpell, spellRecord, TENTACLES, WIND, WIND_USES,
@@ -418,6 +419,14 @@ describe("uses that leave a lasting effect", () => {
     });
     expect(preview.outcomes.map(({ effect }) => effect.kind)).toEqual(["none", "none", "none", "none"]);
     expect(useCommitIssue(preview)).toBeNull();
+  });
+
+  test("a Beast Master is told to share a benefit cast on oneself, but not an attack", () => {
+    const sheet = mira({ build: build => { build.features.push(feature("share", "Share Spells", "")); } });
+    const offer = (id: string) => pcUseOffer(sheet, spell(id), { from: "sheet" });
+    const shares = { coverage: { byHand: expect.arrayContaining([expect.stringContaining("Share Spells")]) } };
+    expect(offer("bless")).toMatchObject(shares);
+    expect(offer("ray")).not.toMatchObject(shares);
   });
 
   test("one enemy among the blessed sends the whole action to the GM", () => {

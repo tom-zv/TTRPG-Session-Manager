@@ -99,6 +99,10 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   if (definition.school === "enchantment" && sheet.build.features.some(feature => feature.source.name.trim() === "Split Enchantment")) {
     notes.push("For an extra target from Split Enchantment, cast on the sheet and use Effect.");
   }
+  // PHB 2024 p. 123. It shares any spell cast on oneself, which leaves out the attacks and saves.
+  if (/^(?:buff|heal|restore)$/.test(definition.resolution.kind) && sheet.build.features.some(feature => feature.source.name.trim() === "Share Spells")) {
+    notes.push("Cast on yourself, this can also affect your beast within 30 feet through Share Spells. Give the beast its part by hand.");
+  }
   if (definition.checksCast) for (const { source } of sheet.build.features) {
     const name = source.name.trim();
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
