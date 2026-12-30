@@ -301,8 +301,8 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
       const pool = sheet.calculated.pools.find(pool => pool.id === `slot:${castLevel}`)!;
       expect(pool.slotLevel).toBe(castLevel);
       const payment = { kind: "slot", poolId: pool.id, marked: false } as const;
-      expect(offer, `${row.name} (${spell.details?.components})`).toMatchObject({ applies: true, definition: { key } });
-      expect(bindPcUse(sheet, source, payment, evidence), row.name).toMatchObject({
+      expect(offer).toMatchObject({ applies: true, definition: { key } });
+      expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({
         ok: true, use: { castLevel, resolution: { kind: "save", ability: "con", dc: spell.dc,
           damage: { damageType, roll: { text: roll } } } },
       });
