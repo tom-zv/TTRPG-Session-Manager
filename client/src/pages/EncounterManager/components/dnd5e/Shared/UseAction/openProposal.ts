@@ -12,7 +12,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
   const kept = gm ? review : undefined;
   const { payment, rolls, replaces } = intent;
   const totals = rolls.kind === "attack" && rolls.damage?.by === "rolled" ? rolls.damage.totals.map(total => String(total ?? "")) : undefined;
-  const damage = rolls.kind === "save" ? rolls.damage : undefined;
+  const total = rolls.kind === "save" ? rolls.damage : rolls.kind === "heal" ? rolls.total : undefined;
   return {
     use: {
       proposal,
@@ -23,7 +23,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
       ...(kept?.rolls.kind === "save" && { marks: Object.fromEntries(kept.rolls.marks.map(({ instanceId, mark }) => [instanceId, mark])) }),
     },
     ids: (kept?.targets ?? intent.targets).map(target => target.instanceId),
-    input: totals?.[0] ?? (damage === undefined ? "" : String(damage)),
+    input: totals?.[0] ?? (total === undefined ? "" : String(total)),
     source: { kind: "combatant", instanceId: intent.actor.instanceId },
   };
 }

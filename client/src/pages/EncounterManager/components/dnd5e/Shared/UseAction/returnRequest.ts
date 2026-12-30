@@ -5,6 +5,10 @@ import { parseAmount } from "../amount.js";
 
 function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
   if (kind === "buff") return { kind };
+  if (kind === "heal") {
+    const total = parseAmount(input, true);
+    return { kind, ...(total !== null && { total }) };
+  }
   if (kind === "attack") {
     const grade = use.attack;
     const totals = [input, ...use.otherTotals ?? []].map(text => parseAmount(text, true));
@@ -22,7 +26,7 @@ function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly Us
 export function privateReview({ intent }: ActionProposal, targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview {
   return {
     targets: targets.map(({ instanceId, templateId }) => ({ instanceId, templateId })),
-    rolls: reviewRolls(intent.rolls.kind as ProposalReview["rolls"]["kind"], targets, use, input),
+    rolls: reviewRolls(intent.rolls.kind, targets, use, input),
   };
 }
 

@@ -48,10 +48,10 @@ function canPropose(state: DnD5eEncounterState, intent: UseIntent, profile: Enti
   throw unavailable();
 }
 
-/** Preserve the GM's selection for a slot-only change. Damage always comes from the new submission. */
+/** Preserve the GM's selection for a slot-only change. Totals always come from the new submission. */
 function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): ProposalReview | undefined {
   const old = previous.review;
-  if (!old || intent.rolls.kind === "heal") return;
+  if (!old) return;
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
   const marks = dc === previous.dc && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
@@ -65,7 +65,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   if (viewer.isGm || (previous && (previous.status !== "returned" || previous.requesterId !== viewer.userId ||
       !sameSource(previous.intent, intent))) ||
       (!previous && await actionModel.findUse(run, useId, db))) throw changed();
-  if (intent.source.kind !== "pcSpell" || intent.rolls.kind === "heal" || intent.turn.runId !== run.runId ||
+  if (intent.source.kind !== "pcSpell" || intent.turn.runId !== run.runId ||
       (intent.rolls.kind === "save" && intent.rolls.marks.length)) {
     throw new ValidationError("Send the action without saving throw results. The GM records saves.");
   }
@@ -81,7 +81,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   const { use, issues } = result.preview;
   const problem = issues.find(issue => issue.code !== "unanswered" || issue.instanceId === undefined);
   if (problem) throw new HttpError(409, problem.message);
-  if (!use.applies || use.resolution.kind === "heal" || use.castLevel === undefined) throw unavailable();
+  if (!use.applies || use.castLevel === undefined) throw unavailable();
   const dc = use.resolution.kind === "save" ? use.resolution.dc : undefined;
   const review = previous && carryReview(previous, intent, dc);
   return { useId, controllerRevision, intent, requesterId: viewer.userId, revision: command.revision + 1,
@@ -94,7 +94,7 @@ export type IncomingProposal = Exclude<ProposalCommand, { kind: "return" }> |
 
 function returnReview(original: UseIntent, input: Record<string, unknown>): ProposalReview {
   const parsed = parseUseIntent({ ...original, targets: input.targets, rolls: input.rolls });
-  if (!parsed.ok || parsed.value.rolls.kind === "heal" || parsed.value.rolls.kind !== original.rolls.kind) throw new ValidationError("Check the review.");
+  if (!parsed.ok || parsed.value.rolls.kind !== original.rolls.kind) throw new ValidationError("Check the review.");
   const { targets, rolls } = parsed.value;
   const ids = new Set(targets.map(row => row.instanceId));
   if (ids.size !== targets.length || (rolls.kind === "save" && rolls.marks.some(row => !ids.delete(row.instanceId)))) {

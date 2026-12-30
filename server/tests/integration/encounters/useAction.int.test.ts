@@ -929,3 +929,28 @@ test.skipIf(!pinned)("a cantrip attack refuses a forged slot and accepts a criti
   await t.reverse(t.table.operations.at(-1)!.operationId, true);
   expect([await t.hp(CAPTAIN), await t.left(1)]).toEqual([before, 0]);
 });
+
+test.skipIf(!pinned)("a mixed Mass Healing Word waits for one GM decision and uses the player's corrected total", async () => {
+  const t = await pinnedCast("Mass Healing Word", 5);
+  await t.send(damage(CAPTAIN, 6));
+  await t.send(damage(ORIN, 3));
+  const use = await t.cast(3, [ORIN, CAPTAIN], { kind: "heal", total: 4 });
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const send = { kind: "send", useId, revision: 0, controllerRevision, intent };
+  const state = () => Promise.all([t.hp(ORIN), t.hp(CAPTAIN), t.left(3)]);
+  const before = await state();
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  await asToken(t.http.post(url), t.mira.token).send(send).expect(200);
+  const review = { targets: [...intent.targets].reverse(), rolls: intent.rolls };
+  await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the total.", review }).expect(200);
+  intent.rolls = { kind: "heal", total: 7 };
+  await asToken(t.http.post(url), t.mira.token).send({ ...send, revision: 2 }).expect(200);
+  expect(await state()).toEqual(before);
+  const { body } = await asToken(t.http.get(url), t.gm.token).expect(200);
+  expect(body).toMatchObject({ proposals: [{ review: { ...review, rolls: intent.rolls } }] });
+  expect(await t.apply({ ...use, proposalRevision: 3, intent: { ...intent, targets: review.targets } }, t.table)).toEqual({ success: true });
+  expect(await state()).toEqual([before[0] + 3, before[1] + 6, before[2] - 1]);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect(await state()).toEqual(before);
+});
