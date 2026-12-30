@@ -443,7 +443,7 @@ test("Spare the Dying applies directly to a stable ally without rolls or a slot"
   await choose(user, form, /Goblin/);
   expectNoSlot(form);
   expect(form.getByText(/Stable at 0 HP/)).toBeVisible();
-  expect(form.getByText(/One living creature.*30 feet/)).toBeVisible();
+  expect(form.getByText(/One creature at 0 HP that isn’t dead.*30 feet/)).toBeVisible();
   expect(form.queryByRole("textbox")).toBeNull();
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(requests()[0]?.requestedEvents).toMatchObject([{ type: "useAction", values: { intent: {
