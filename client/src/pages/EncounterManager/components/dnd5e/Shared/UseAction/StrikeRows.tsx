@@ -1,7 +1,7 @@
 import { GiDiceSixFacesFive } from "react-icons/gi";
-import { hexDice, strikeDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
+import { hexDice, strikeDice, strikeLabel } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
 import { wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
-import type { UseParticipant, UseResolution } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { UseAttacks, UseParticipant } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
@@ -12,10 +12,8 @@ import s from "./ActionReview.module.css";
 
 const marks = { hit: "Hit", miss: "Miss", critical: "Critical" } as const;
 
-type Attacks = Extract<UseResolution, { kind: "attacks" }>;
-
 export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided, hexed, wards, change }: {
-  resolution: Attacks;
+  resolution: UseAttacks;
   rows: StrikeDraft[];
   targets: Recipient[];
   outcomes: Map<number, string>;
@@ -27,7 +25,7 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
 }) {
   const { unit, bonus, damage, each } = resolution;
   return rows.map((row, index) => {
-    const label = unit + " " + (index + 1);
+    const label = strikeLabel(unit, index);
     const selected = targets.find(t => t.instanceId === row.instanceId);
     const ward = selected && wards.get(selected.instanceId);
     const bladeWard = typeof ward === "number" ? ward : undefined;
@@ -47,10 +45,11 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
         <select aria-label={label + " target"} value={selected?.instanceId ?? ""}
           onChange={event => {
             const instanceId = Number(event.target.value);
-            change(rows.map((r, i) => i !== index ? r : ward !== undefined || wards.get(instanceId) !== undefined
+            // The one attack beside a save was rolled against its creature, so another one starts without answers.
+            change(rows.map((r, i) => i !== index ? r : unit === "Attack" || ward !== undefined || wards.get(instanceId) !== undefined
               ? { instanceId } : { ...r, instanceId, canceled: undefined }));
           }}>
-          <option value="" disabled>Choose target</option>
+          <option value="" disabled>{unit === "Attack" ? "Who is attacked?" : "Choose target"}</option>
           {targets.map(t => <option value={t.instanceId} key={t.instanceId}>{t.name}{t.detail && " · " + t.detail}</option>)}
         </select>
       </label>}

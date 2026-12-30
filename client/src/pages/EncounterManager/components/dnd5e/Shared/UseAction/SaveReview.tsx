@@ -2,21 +2,25 @@ import { useEffect, useId, useRef } from "react";
 import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { spellDefinition, targetType } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { saveOf, spellDefinition, targetType } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { blightTarget, halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
-import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionRequest.js";
-import type { UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
+import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import type { UseIntent, UseRolls, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { parseAmount } from "../amount.js";
 import { rollDice } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
-import { affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
+import { actionKind, affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
 import { CastChoice } from "./CastChoice.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import { rollSave, savingThrow } from "./savingThrows.js";
+import { StrikeRows } from "./StrikeRows.js";
+import { attackOn, signedTotal, strikeRolls } from "./strikes.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
@@ -27,7 +31,8 @@ const shown: Record<UseSaveMark, Mark> = { pass: "Pass", fail: "Fail" };
 
 /**
  * A use that asks everyone it reaches for a saving throw. A player gives targets and any damage total and sends it to
- * the GM. The GM records the saves, for a request or for a use of their own, and applies the whole of it once.
+ * the GM. The GM records the saves, for a request or for a use of their own, and applies the whole of it once. A use that
+ * attacks one of them first asks for that attack above the saves.
  */
 export function SaveReview(props: ChoiceProps) {
   const { actor, entry, subject, targets, board } = props;
@@ -54,14 +59,26 @@ export function SaveReview(props: ChoiceProps) {
     const mark = use.marks?.[instanceId];
     return mark ? [{ instanceId, mark }] : [];
   }) : [];
+  const attacks = !!definition && actionKind(definition.key) === "attackSave";
+  const ids = (rows: { instanceId: number }[] = []) => new Set(rows.map(row => row.instanceId));
+  const hexed = ids(factsOnBoard?.participants.filter(row => row.hexed));
+  const wards = new Map(factsOnBoard?.participants.map(row => [row.instanceId, row.bladeWard]));
+  const guided = ids(attacks ? picked.filter(member => spellRiders(roster?.effects, member.instanceId, "guidingBolt").length) : []);
+  const [entered] = attackOn(use.strikes, picked);
+  // An attack rolled before Blade Ward came or went is rolled again.
+  const wardChanged = entered.instanceId !== undefined && wards.get(entered.instanceId) !== entered.bladeWard;
+  const strike = wardChanged ? { instanceId: entered.instanceId } : entered;
+  const rolls: UseRolls = attacks
+    ? { kind: "attackSave", strike: strikeRolls([strike], picked, hexed)[0], marks, ...(damage !== null && { damage }) }
+    : { kind: "save", marks, ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
+      ...(damage !== null && { damage, ...(use.wounded !== undefined && { wounded: use.wounded }) }),
+      ...(others.some(total => total !== null) && { others }) };
   const unavailable = !!pool && !pool.available && !use.prior;
   const consent = definition && concentrationConsent({ board, definition: definition.key,
     held: factsOnBoard?.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
   const intent: UseIntent | undefined = definition && fingerprint && (pool || !slot) && factsOnBoard?.turn ? {
     version: 1, source: entry.source, definition, fingerprint, actor: copy(actor), turn: factsOnBoard.turn,
-    targets: picked.map(copy), rolls: { kind: "save", marks, ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
-      ...(damage !== null && { damage, ...(use.wounded !== undefined && { wounded: use.wounded }) }),
-      ...(others.some(total => total !== null) && { others }) },
+    targets: picked.map(copy), rolls,
     payment: pool ? { ...pool.payment, marked: !!use.prior } : { kind: "none" },
     ...(use.impairment && { impairment: use.impairment }),
     ...(use.damageType && { damageType: use.damageType }),
@@ -73,7 +90,7 @@ export function SaveReview(props: ChoiceProps) {
     ? { ...intent, payment: { ...pool.payment, marked: true } } : intent, subject, factsOnBoard);
   const preview = reviewed?.ok ? reviewed.preview : undefined;
   const resolution = preview?.use.resolution;
-  const save = resolution?.kind === "save" ? resolution : undefined;
+  const save = saveOf(resolution);
   const conditions = save?.lasting?.conditions ?? [];
   const choosesType = !!save?.damage?.choice;
 
@@ -95,6 +112,30 @@ export function SaveReview(props: ChoiceProps) {
     return row?.facts.status === "known" ? row.facts : undefined;
   });
 
+  // The attack is settled whole before anyone saves, so what it leaves decides whether its target still takes the rest.
+  const hits: NonNullable<UseActionRequest["attackDefenses"]> = [];
+  const struck = isGm ? preview?.outcomes.find(row => row.strike !== undefined) : undefined;
+  let attackIssue: string | undefined, attackResult: string | undefined, fell = false;
+  if (struck) {
+    const index = picked.findIndex(member => member.instanceId === struck.instanceId);
+    const member = picked[index], known = facts[index];
+    if (member.currentHp <= 0) attackIssue = `${name(member)} is at 0 HP. Attack another target or use Damage.`;
+    else if (struck.effect.kind === "damage" && known) {
+      hits.push(known);
+      const hit = resolveDamage({ ...struck.effect, mode: "rolled", targetId: known.targetId, defenses: known.defenses });
+      if (hit.status === "pending") attackIssue = "The attack’s damage needs a ruling. Use Damage to resolve this cast.";
+      else if (struck.result === "critical" && known.criticalProtection) attackIssue = "Review critical hit protection.";
+      else {
+        const amount = hit.status === "zero" ? 0 : hit.amount;
+        fell = amount >= member.currentHp + member.tempHp;
+        attackResult = [amount ? `${amount} damage` : "No damage", fell && "Drops before its save"].filter(Boolean).join(" · ");
+        if (fell && usesDeathSaves(member)) {
+          attackIssue = `The attack drops ${name(member)}, who makes death saves. Cast from the sheet and use Damage, so the table can rule on the save.`;
+        }
+      }
+    }
+  }
+
   const rulings: number[] = [];
   let specialSave: string | undefined;
   const outcomeOf = (member: DnD5eEntity, index: number) => {
@@ -103,7 +144,7 @@ export function SaveReview(props: ChoiceProps) {
       specialSave ??= `${name(member)} has ${traits.join(", ")}. Use the sheet and Damage to resolve this cast.`;
       return "Needs a ruling on the save";
     }
-    const outcome = preview?.outcomes.find(row => row.instanceId === member.instanceId);
+    const outcome = preview?.outcomes.find(row => row.strike === undefined && row.instanceId === member.instanceId);
     if (!outcome || choosesType && !use.damageType) return undefined;
     if (!save?.damage) {
       if (!outcome.affected) return "Saved · unaffected";
@@ -117,6 +158,7 @@ export function SaveReview(props: ChoiceProps) {
       return `Failed · ${affectedLabel(definition!.key, entry.name)} · ${label === "Immune" ? `Immune to ${conditionList(conditions)}` : label}`;
     }
     if (outcome.effect.kind !== "damage") return "Saved · no damage";
+    if (fell && member.instanceId === struck?.instanceId) return "Dropped by the attack · takes no more";
     const known = facts[index];
     if (!known) return undefined;
     const { portions, share } = outcome.effect;
@@ -155,7 +197,12 @@ export function SaveReview(props: ChoiceProps) {
       } : { detail: pc ? "Rolls at the table" : undefined }),
     };
   };
-  const listed = picked.map((member, index) => recipient(member, index));
+  const role = ({ instanceId }: DnD5eEntity) => !attacks || strike.instanceId === undefined ? undefined
+    : instanceId === strike.instanceId ? "Attacked · Also saves" : "Only saves";
+  const listed = picked.map((member, index) => {
+    const row = recipient(member, index);
+    return { ...row, detail: [role(member), row.detail].filter(Boolean).join(" · ") || undefined };
+  });
 
   const slotGone = pool && (pool.current > 0 ? "This slot is unavailable for a new cast." : `No ${pool.label.toLowerCase()} left.`);
   const priorLabel = "I already used this slot";
@@ -175,6 +222,9 @@ export function SaveReview(props: ChoiceProps) {
       : `${slotGone} If you marked one for ${entry.name}, check “${priorLabel}”. Otherwise choose another level.` :
     issue?.message ??
     (untimed ? "Check the new turn before applying." : undefined)));
+  if (attacks && strike.attackTotal?.trim() && signedTotal(strike.attackTotal) === null) blocked ??= "Attack: enter a whole attack total or leave it blank.";
+  // Said before the rest of the answers are in: it can end the cast as an app action.
+  if (attackIssue && (!blocked || issue?.code === "unanswered")) blocked = attackIssue;
   if (isGm && !blocked && preview) {
     if (specialSave) blocked = specialSave;
     else if (!known) blocked = defenses.status === "failed" ? "Could not check defenses. Use Damage to resolve it." : "Checking defenses…";
@@ -204,7 +254,7 @@ export function SaveReview(props: ChoiceProps) {
     if (!targets.actions || !save || preview?.status !== "ready" || unavailable) return;
     // An approval is of the request as it was sent, whoever has been given the character since.
     const request = { useId: handoff.useId, intent: preview.intent, controllerRevision: proposal?.controllerRevision ?? actor.controllerRevision ?? 0,
-      saveDc: save.dc, ...(save.damage && { saveDefenses: facts.map(row => row!) }), ...(proposal && { proposalRevision: proposal.revision }) };
+      saveDc: save.dc, ...(save.damage && { saveDefenses: facts.map(row => row!) }), ...(attacks && { attackDefenses: hits }), ...(proposal && { proposalRevision: proposal.revision }) };
     void targets.submit((_, version) => targets.actions!.combat.useAction(request, version), { runId: preview.intent.turn.runId, useId: handoff.useId });
   };
 
@@ -228,7 +278,7 @@ export function SaveReview(props: ChoiceProps) {
   const plant = isGm && definition?.key === "xphb/blight" && picked.length === 1 && blightTarget(picked[0].creatureType) === "plant";
   const who = preview && targetType(preview.use.targeting.who) || "creature";
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
-    subtitle={[save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : "Saving throw",
+    subtitle={[attacks && "Ranged spell attack, then", save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : "Saving throw",
       max != null && `Up to ${max} ${who}${max === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
     {...handoff.frame({ picked, handoff: !isGm, blocked, apply, intent: preview?.intent,
       onBack: () => targets.editUse({ actor: use.actor, retryId: use.retryId }, "") })}
@@ -248,7 +298,12 @@ export function SaveReview(props: ChoiceProps) {
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, otherTotals: undefined }, "")}
     priorUse={locked || !pool ? undefined : { label: priorLabel, checked: !!use.prior, change: prior => change({ prior }) }}
     consent={consent?.consent}
-    modifiers={castChoice ? <CastChoice choice={castChoice} value={use.choice} locked={locked}
+    modifiers={resolution?.kind === "attackSave" && picked.length ? <>
+      {wardChanged && <p className={s.alert}>Blade Ward changed. Enter the attack again.</p>}
+      <StrikeRows resolution={resolution.attack} rows={[strike]} targets={picked.map(member => recipient(member))}
+        outcomes={new Map(attackResult === undefined ? [] : [[0, attackResult]])} mocked={!!factsOnBoard?.actor.mocked} guided={guided} hexed={hexed} wards={wards}
+        change={strikes => change({ strikes })} />
+    </> : castChoice ? <CastChoice choice={castChoice} value={use.choice} locked={locked}
         change={choice => change({ choice, ...(use.choice && { marks: {}, rolled: {} }) })} />
       : chooseCondition && <div className={s.cost} role="group" aria-label="Condition on a failed save">
       <span>On a failed save</span>

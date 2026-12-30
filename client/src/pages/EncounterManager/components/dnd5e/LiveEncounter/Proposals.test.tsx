@@ -1245,7 +1245,7 @@ test("the GM rechecks a ray on a private warded target and cannot roll through a
 });
 
 /** Mira as a Wizard with one prepared level choice, whose stand-in text the definition accepts. */
-function withWizardSpell(key: "orb" | "acidArrow" | "vampiricTouch", definitionKey: UseDefinitionKey, level: number) {
+function withWizardSpell(key: "orb" | "acidArrow" | "vampiricTouch" | "iceKnife", definitionKey: UseDefinitionKey, level: number) {
   const definition = spellDefinition(definitionKey)!;
   definition.text = spellRecordText(spellRecord(key));
   definition.ordinaryClass!.components = fingerprintOf("V, S", "");
@@ -1306,11 +1306,11 @@ test("a phone sends a missed Acid Arrow with the damage to halve", async () => {
   expect(commands[0]).toMatchObject({ kind: "send", intent: { rolls: { kind: "attack", grade: "miss", damage: { by: "rolled", totals: [9] } } } });
 });
 
-async function reviewWizard({ current, source }: ReturnType<typeof withWizardSpell>, castLevel: number, rolls: UseRolls, name: string) {
+async function reviewWizard({ current, source }: ReturnType<typeof withWizardSpell>, castLevel: number, rolls: UseRolls, name: string, changes: Partial<ActionProposal> = {}) {
   const row = proposal();
   const intent = { ...sheetIntent(current, source, { kind: "slot", poolId: `slot:${castLevel}`, marked: false }, rolls),
     turn: row.intent.turn, actor: row.intent.actor, targets: row.intent.targets };
-  proposals = [{ ...row, intent, castLevel, dc: undefined }];
+  proposals = [{ ...row, intent, castLevel, dc: undefined, ...changes }];
   const user = open("gm");
   await user.click(await screen.findByRole("button", { name: /pending/i }));
   await user.click(await screen.findByRole("button", { name: new RegExp(`Review · .*${name}`) }));
@@ -1342,3 +1342,108 @@ test.each([[false, /Mira regains 5 HP/], [true, /Mira can’t regain HP until Ch
     expect(await form.findByText(text)).toBeVisible();
     await waitFor(() => expect(form.getByRole("button", { name: "Apply" })).toBeEnabled());
   });
+
+const HURLED: UseRolls = { kind: "attackSave", strike: { instanceId: GOBLIN, grade: "hit", attackTotal: 17, damage: 8 }, damage: 9, marks: [] };
+const member = (instanceId: number) => ({ instanceId, templateId: [pc, goblin, orc][instanceId - PC].templateId });
+
+/** The request on whatever board the test joined. */
+function reviewKnife(changes: Partial<ActionProposal> = {}) {
+  const wizard = withWizardSpell("iceKnife", "xphb/ice-knife", 1);
+  return reviewWizard(wizard, 1, HURLED, "Ice Knife", { dc: wizard.current.calculated.spells[0].dc, ...changes });
+}
+
+test("a phone sends an Ice Knife with its attack and Cold for one target, and never the saves", async () => {
+  withWizardSpell("iceKnife", "xphb/ice-knife", 1);
+  joined(false);
+  const user = open("phone");
+  const form = await openFromSheet(user, /Ice Knife.*Wizard/, "Ice Knife action");
+  await choose(user, form, /Goblin/);
+  const send = form.getByRole("button", { name: "Send to GM" });
+  await user.selectOptions(form.getByLabelText("Attack target"), String(GOBLIN));
+  await user.click(form.getByRole("button", { name: "Hit" }));
+  await type(user, form.getByLabelText("Attack damage"), "8");
+  expect(send).toBeDisabled();
+  await type(user, form.getByLabelText("Cold damage"), "9");
+  expect(form.queryByRole("button", { name: "Fail" })).toBeNull();
+  await user.click(send);
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "send", intent: { targets: [{ instanceId: GOBLIN }],
+    rolls: { kind: "attackSave", strike: { instanceId: GOBLIN, grade: "hit", damage: 8 }, damage: 9, marks: [] } } });
+});
+
+test("the GM who takes the attacked creature off an Ice Knife names another and starts its attack afresh", async () => {
+  const { user, form } = await reviewKnife();
+  const row = (name: RegExp) => within(form.getByRole("group", { name }));
+  expect(form.getByLabelText("Attack target")).toHaveValue(String(GOBLIN));
+  await choose(user, form, /Orc/);
+  // Adding a target leaves the attack where it was.
+  expect(form.getByLabelText("Attack target")).toHaveValue(String(GOBLIN));
+  expect(form.getByLabelText("Attack damage")).toHaveValue("8");
+  expect(form.getByText(/^Attacked · Also saves/).parentElement).toHaveTextContent("Goblin");
+  expect(form.getByText(/^Only saves/).parentElement).toHaveTextContent("Orc");
+  await user.click(row(/Orc/).getByRole("button", { name: "Fail" }));
+  await user.click(form.getByRole("button", { name: /Remove Goblin/ }));
+  expect(form.getByLabelText("Attack target")).toHaveValue("");
+  expect(form.queryByLabelText("Attack damage")).toBeNull();
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.selectOptions(form.getByLabelText("Attack target"), String(ORC));
+  expect(form.getByLabelText("Attack attack total")).toHaveValue("");
+  await user.click(within(form.getByRole("group", { name: "Attack" })).getByRole("button", { name: "Miss" }));
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: { attackDefenses: [], saveDefenses: [{ targetId: ORC }],
+    intent: { targets: [{ instanceId: ORC }], rolls: { strike: { instanceId: ORC, grade: "miss" }, damage: 9, marks: [{ instanceId: ORC, mark: "fail" }] } } } }]);
+});
+
+test("the GM who moves an Ice Knife's attack to another target rolls it again", async () => {
+  const { user, form } = await reviewKnife();
+  await choose(user, form, /Orc/);
+  await user.selectOptions(form.getByLabelText("Attack target"), String(ORC));
+  expect(form.getByLabelText("Attack attack total")).toHaveValue("");
+  expect(form.queryByLabelText("Attack damage")).toBeNull();
+  expect(form.getByLabelText("Cold damage")).toHaveValue("9");
+  expect(form.getByText(/^Attacked · Also saves/).parentElement).toHaveTextContent("Orc");
+});
+
+test.each([
+  ["creature", "Dropped by the attack · takes no more", false], ["npc", /drops Goblin, who makes death saves/, true],
+])("the GM reads that an Ice Knife drops a %s before it saves, and whether the app can go on", async (role, text, disabled) => {
+  const block = { ...goblin, role, settings: { combat: { deathSaves: true } } };
+  const encounter = joined(false, block);
+  encounter.entityStates[1].currentHp = 8;
+  const { user, form } = await reviewKnife();
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Fail" }));
+  expect(await form.findByText(/8 damage · Drops before its save/)).toBeVisible();
+  expect(form.getByText(text)).toBeVisible();
+  await waitFor(() => expect(form.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", disabled));
+});
+
+test("the GM reopens their own Ice Knife answers and returns them as they changed them", async () => {
+  const { user, form } = await reviewKnife({ review: { targets: [ORC, GOBLIN].map(member), rolls: { kind: "attackSave",
+    strike: { instanceId: GOBLIN, grade: "critical", damage: 15 }, damage: 7, marks: [{ instanceId: ORC, mark: "fail" }] } } });
+  expect(form.getByLabelText("Attack damage")).toHaveValue("15");
+  await user.click(within(form.getByRole("group", { name: /Goblin/ })).getByRole("button", { name: "Pass" }));
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "return", review: { targets: [{ instanceId: ORC }, { instanceId: GOBLIN }],
+    rolls: { strike: { instanceId: GOBLIN, grade: "critical", damage: 15 }, damage: 7,
+      marks: [{ instanceId: ORC, mark: "fail" }, { instanceId: GOBLIN, mark: "pass" }] } } }]));
+});
+
+test("a player corrects a returned Ice Knife from their own answers", async () => {
+  const wizard = withWizardSpell("iceKnife", "xphb/ice-knife", 1);
+  joined(false);
+  const row = proposal({ status: "returned", revision: 2, note: "Reroll the Cold", castLevel: 1 });
+  proposals = [{ ...row, dc: wizard.current.calculated.spells[0].dc, intent: { ...sheetIntent(wizard.current, wizard.source,
+    { kind: "slot", poolId: "slot:1" as never, marked: false }, HURLED), turn: row.intent.turn, actor: row.intent.actor, targets: row.intent.targets } }];
+  const user = open("desktop");
+  await user.click(await screen.findByRole("button", { name: "Fix Ice Knife" }));
+  const form = within(await screen.findByRole("region", { name: "Ice Knife action" }));
+  expect(form.getByLabelText("Attack target")).toHaveValue(String(GOBLIN));
+  expect(form.getByLabelText("Attack damage")).toHaveValue("8");
+  await user.clear(form.getByLabelText("Cold damage"));
+  await type(user, form.getByLabelText("Cold damage"), "6");
+  await user.click(form.getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", revision: 2,
+    intent: { rolls: { strike: { instanceId: GOBLIN, grade: "hit", attackTotal: 17, damage: 8 }, damage: 6, marks: [] } } }]));
+});

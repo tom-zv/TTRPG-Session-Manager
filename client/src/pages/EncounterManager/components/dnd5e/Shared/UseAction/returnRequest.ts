@@ -2,7 +2,7 @@ import type { ActionProposal, ProposalCommand, ProposalReview, SaveAnswers } fro
 import { damagesOnMiss, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { ActionDraft } from "../../../../hooks/combatDraft.js";
-import { attackNote, hexNote, strikeRolls } from "./strikes.js";
+import { attackNote, attackOn, hexNote, strikeRolls } from "./strikes.js";
 import { parseAmount } from "../amount.js";
 import { healAmounts } from "./healAmounts.js";
 
@@ -35,6 +35,11 @@ function reviewRolls({ definition, rolls }: ActionProposal["intent"], targets: r
     return mark ? [{ instanceId, mark }] : [];
   });
   const others = use.otherTotals?.map(text => parseAmount(text, true));
+  if (kind === "attackSave") {
+    // Without its creature among the targets the attack has no answers left to keep.
+    const [strike] = attackOn(use.strikes, targets);
+    return { kind, strike: strikeRolls([strike], targets)[0], marks, ...(damage !== null && { damage }) };
+  }
   return { kind, marks, ...(others && { others }), ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
     ...(damage !== null && { damage, ...(use.wounded !== undefined && { wounded: use.wounded }) }) };
 }

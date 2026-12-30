@@ -20,6 +20,8 @@ export function proposalLine({ intent, castLevel }: ActionProposal) {
     rolls.kind === "restore" && rolls.cause && `End ${conditionList([rolls.cause.condition])}`,
     rolls.kind === "attacks" && `${rolls.attacks.length} attack${rolls.attacks.length === 1 ? "" : "s"}`,
     rolls.kind === "attack" && rolls.grade && GRADES[rolls.grade],
+    rolls.kind === "attackSave" && rolls.strike.grade && [GRADES[rolls.strike.grade], rolls.strike.damage].filter(part => part !== undefined).join(" "),
+    rolls.kind === "attackSave" && rolls.damage !== undefined && `${rolls.damage} on a failed save`,
     rolled !== undefined && `${rolled} rolled`,
     rolls.kind === "attack" && rolls.grade !== "miss" && drainsTarget(intent.definition.key) && "Heals half the damage dealt",
     divided !== undefined && `${divided} ${grantsTempHp(intent.definition.key) ? "temporary " : ""}HP divided`,

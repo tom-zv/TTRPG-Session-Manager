@@ -47,6 +47,12 @@ export function hexNote({ grade, hex }: Pick<StrikeDraft, "grade" | "hex">, hexe
   return total === null ? undefined : { hex: total };
 }
 
+/** The one attack beside a save, kept while the creature it names is a target. Any other choice starts it anew. */
+export const attackOn = (rows: StrikeDraft[] | undefined, targets: readonly UseMember[]): [StrikeDraft] => {
+  const own = rows?.[0];
+  return [own && targets.some(target => target.instanceId === own.instanceId) ? own : {}];
+};
+
 /** Without `hexed` a typed Hex die is kept as it is, for a review that will be opened again. */
 export function strikeRolls(rows: StrikeDraft[], targets: readonly UseMember[], hexed?: ReadonlySet<number>): UseStrike[] {
   return rows.map(({ instanceId, grade, attackTotal, damage, hex, agonizing, bladeWard }) => {

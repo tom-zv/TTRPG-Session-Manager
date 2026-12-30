@@ -101,7 +101,8 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
   const selected = options.find(entry => sent ? sameJson(entry.source, sent.source) && entry.fingerprint === sent.fingerprint
     : entry.key === use?.key && entry.fingerprint === use.fingerprint);
   if (selected) {
-    return actionKind(selected.definition!.key) === "save"
+    const kind = actionKind(selected.definition!.key);
+    return kind === "save" || kind === "attackSave"
       ? <SaveReview {...props} entry={selected} subject={subject} /> : <ReviewUse {...props} entry={selected} subject={subject} />;
   }
   const name = memberLabel(actor, board.viewer.isGm);
