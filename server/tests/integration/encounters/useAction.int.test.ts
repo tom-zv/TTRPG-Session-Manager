@@ -1610,7 +1610,8 @@ test.skipIf(!pinned)("a single Blindness/Deafness choice follows both failures, 
 
 test.skipIf(!pinned)("the GM keeps a hidden target but cannot change the caster’s condition, even with a prior mark at zero", async () => {
   const t = await wizardSave("Blindness/Deafness", 2, { conditionImmune: ["blinded"] });
-  await t.command({ kind: "spendPool", poolId: "slot:7", amount: 1 });
+  const spend = { kind: "spendPool", poolId: "slot:7", amount: 1 } as const;
+  await t.command(spend);
   await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
   const use = t.save([ORIN], marks(), 7, true);
   const { useId, controllerRevision, intent } = use;
