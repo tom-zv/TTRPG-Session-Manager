@@ -5,7 +5,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { directBenefitTarget, restorationCause } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { controlsEntity, hpDisplayFor, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
@@ -335,6 +335,14 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const paladins = holy(restored);
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
+  // A separate effect can appear without touching the original application's history.
+  // Check the would-be original board on both sides of a selective correction.
+  const intent = first.actionUse?.request.intent;
+  if (targets.length === 1 && intent?.rolls.kind === "restore") {
+    const cause = restorationCause(rosterState(redo ? state : restored), intent.targets[0].instanceId,
+      id => context.profilesByTemplateId.get(id));
+    if (!cause || !isDeepStrictEqual(cause, intent.rolls.cause)) return refuse("dependency");
+  }
   if (!viewer.isGm && !playerAllowed(context, first, redo ? state : restored)) return refuse("forbidden");
   if (leavesReminderBehind(state, restored, targets, redo)) return refuse("reminder");
   const preview: ReversalPreview = {

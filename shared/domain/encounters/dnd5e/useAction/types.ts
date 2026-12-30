@@ -24,7 +24,7 @@ export type UseSource =
 
 export type UseDefinitionKey =
   | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
-  | "xphb/spare-the-dying"
+  | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
   | "xphb/guiding-bolt" | "xphb/shocking-grasp"
   | "xphb/chill-touch" | "xphb/ray-of-frost" | "xphb/starry-wisp" | "xphb/thorn-whip"
@@ -92,8 +92,17 @@ export interface UseStrike {
   damage?: number;
 }
 
+/** The exact cause chosen for one recipient, including the variant and the reviewed revision. */
+export interface RestorationCause {
+  applicationId: number;
+  recipientId: number;
+  revision: number;
+  condition: "blinded" | "deafened";
+}
+
 /** Entered results. A missing one is unanswered, never a miss, a pass or a zero. */
 export type UseRolls =
+  | { kind: "restore"; cause?: RestorationCause }
   | { kind: "stabilize" }
   | { kind: "heal"; total?: number }
   | { kind: "attacks"; attacks: UseStrike[] }
@@ -157,6 +166,7 @@ export interface UseLasting {
 }
 
 export type UseResolution =
+  | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; range: number; lasting?: never }
   | { kind: "heal"; roll: UseRoll }
   | {
@@ -254,6 +264,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   wounded?: boolean;
   /** Absent when only the GM can judge the target. */
   canStabilize?: boolean;
+  /** Only for an unambiguous public effect. */
+  restoration?: RestorationCause;
 }
 
 export interface UseActor extends UseParticipant, Pick<DnD5eEntityState, "currentHp"> {
@@ -300,6 +312,7 @@ export type UseOutcome = UseMember & {
   result?: UseAttackGrade | UseSaveMark;
   effect:
     | { kind: "none" }
+    | { kind: "restore"; cause: RestorationCause }
     | { kind: "stabilize" }
     | { kind: "heal"; amount: number }
     /** Whole portions with the share to take of each, as the damage review reads them. */

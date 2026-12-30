@@ -85,7 +85,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     return typeof value === "boolean" ? value : undefined;
   };
   const readRolls = (raw: unknown): UseRolls => {
-    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "attacks", "save", "buff", "stabilize"]);
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "attacks", "save", "buff", "stabilize", "restore"]);
     switch (kind) {
       case "heal": {
         const { total } = object(raw, "rolls", ["kind", "total"]);
@@ -127,6 +127,15 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
             const { instanceId, mark } = object(entry, path, ["instanceId", "mark"]);
             return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };
           }) };
+      }
+      case "restore": {
+        const { cause } = object(raw, "rolls", ["kind", "cause"]);
+        if (cause === undefined) return { kind };
+        const row = object(cause, "rolls.cause", ["applicationId", "recipientId", "revision", "condition"]);
+        return { kind, cause: {
+          applicationId: whole(row.applicationId, "rolls.cause.applicationId"), recipientId: whole(row.recipientId, "rolls.cause.recipientId"),
+          revision: whole(row.revision, "rolls.cause.revision"), condition: oneOf(row.condition, "rolls.cause.condition", ["blinded", "deafened"]),
+        } };
       }
       case "stabilize":
       case "buff":

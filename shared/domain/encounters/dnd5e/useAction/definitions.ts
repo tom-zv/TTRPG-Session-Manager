@@ -14,6 +14,7 @@ interface SpellDice {
 }
 
 type SpellResolution =
+  | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; lasting?: never }
   | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
   | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
@@ -254,6 +255,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     byHand: ["Choose willing creatures. For 1 minute, each can use 10 feet of movement to jump up to 30 feet once on each of its turns."],
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/jump", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 pp. 248, 291
+    key: "xphb/lesser-restoration", revision: 1, name: "Lesser Restoration", book: "XPHB", level: 2, text: "2f1xu98ddpr", timing: "bonus action", applies: true,
+    ordinarySlot: { classes: ["Bard", "Cleric", "Druid", "Paladin", "Ranger"], components: "17g64q4awoz" },
+    byHand: ["Only a single effect from Blindness/Deafness is supported. Use the sheet and Effect for other causes or special cures."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "restore" },
   },
   {
     // PHB 2024 p. 292

@@ -1,6 +1,6 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import type { UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { RestorationCause, UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { BoardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -27,6 +27,7 @@ export interface ActionDraft {
   canceled?: import("../components/dnd5e/Shared/UseAction/strikes.js").AttackModifier;
   agonizing?: boolean;
   impairment?: UseIntent["impairment"];
+  cure?: RestorationCause;
   /** HP category when the GM entered a variable damage roll. */
   wounded?: boolean;
   strikes?: import("../components/dnd5e/Shared/UseAction/strikes.js").StrikeDraft[];
@@ -231,6 +232,8 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
   const { damage, again, ...rest } = joins ? { ...latest, ...single.was, single: undefined } : { ...latest, single };
   return singleTarget({
     ...rest, dirty: true, ...selection,
+    ...(rest.use?.cure && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
+      { use: { ...rest.use, cure: undefined } }),
     ...(rest.use?.marks && { use: { ...rest.use, marks: keepOnly(rest.use.marks, selection.ids), rolled: keepOnly(rest.use.rolled, selection.ids) } }),
     ...(rest.use?.wounded !== undefined && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
       { input: "", use: { ...rest.use, wounded: undefined, marks: {}, rolled: {} } }),
@@ -273,6 +276,7 @@ export function withoutDeparted(value: Draft, away: (id: number) => boolean, gm:
   const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
   return { ...value, ids: here(value.ids), left: lost(value),
     ...(value.ids.some(id => gone.includes(id)) && clearAttack(value.use)),
+    ...(value.use?.cure && { use: { ...value.use, cure: undefined } }),
     ...(value.use?.marks && { use: { ...value.use, marks: keepOthers(value.use.marks, gone), rolled: keepOthers(value.use.rolled, gone) } }), listed: value.listed && here(value.listed),
     was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
     damage: without(value.damage, gone), before: without(value.before, gone), choices: keepOthers(value.choices, gone),

@@ -156,6 +156,16 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       (!("agonizing" in resolution) || !resolution.agonizing || rolls.kind === "attack" && (!rolls.grade || rolls.grade === "miss"))) {
     issues.block("answer", "Agonizing Blast does not apply to this roll.");
   }
+  if (resolution.kind === "restore" && rolls.kind === "restore") {
+    if (targets.length !== 1) return none;
+    const [target] = targets;
+    const cause = target.restoration;
+    if (!cause) issues.block("targetKind", "Choose a target with one supported effect or resolve this cure manually.");
+    else if (!rolls.cause) issues.ask("Choose the condition to end.");
+    else if (!sameJson(cause, rolls.cause)) issues.block("answer", "The effect changed. Check the condition again.");
+    else return { rolls, outcomes: [{ ...member(target), effect: { kind: "restore", cause }, affected: false }] };
+    return none;
+  }
   if (resolution.kind === "stabilize" && rolls.kind === "stabilize") {
     for (const target of targets) {
       if (target.canStabilize === false || seat === "gm" && target.canStabilize === undefined) {
@@ -303,7 +313,7 @@ function routeOf(use: BoundUse, board: UseBoard, chosen: readonly UseMember[], t
   const friendly = targets.length === chosen.length && targets.every(target => sameMember(target, board.actor)
     || target.affiliation === "party" || target.affiliation === "ally");
   if (use.resolution.kind === "stabilize") return friendly && targets.every(row => row.canStabilize !== undefined) ? "direct" : "gm";
-  return (use.resolution.kind === "heal" || use.resolution.kind === "buff") && friendly ? "direct" : "gm";
+  return (use.resolution.kind === "heal" || use.resolution.kind === "buff" || use.resolution.kind === "restore") && friendly ? "direct" : "gm";
 }
 
 /**

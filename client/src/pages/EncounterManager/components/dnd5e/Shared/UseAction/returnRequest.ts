@@ -6,6 +6,7 @@ import { parseAmount } from "../amount.js";
 
 function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
   if (kind === "attacks") return { kind, attacks: strikeRolls(use.strikes ?? [], targets) };
+  if (kind === "restore") return { kind, ...(use.cure && { cause: use.cure }) };
   if (kind === "buff" || kind === "stabilize") return { kind };
   if (kind === "heal") {
     const total = parseAmount(input, true);

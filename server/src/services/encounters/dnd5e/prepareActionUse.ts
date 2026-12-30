@@ -184,7 +184,8 @@ export async function prepareActionUse(
     throw new Error("Review the actor and target on the current board.");
   }
   const roster = rosterState(state);
-  const board = actionBoardFacts(roster, runId, viewer.isGm, member, recipients, id => profiles.get(id));
+  const board = actionBoardFacts(roster, runId, viewer.isGm, member, recipients, id => profiles.get(id),
+    intent.rolls.kind === "restore" ? targets[0].instanceId : undefined);
   const templates = new Map<number, DnD5eEntityDetails>();
   const definition = spellDefinition(intent.definition.key);
   const rule = definition?.resolution;
@@ -247,9 +248,11 @@ export async function prepareActionUse(
   }, { row: before });
   if (!resolved) throw new Error("Missing action outcome.");
   const { outcomes, use: { name: label, sheet, castLevel, resolution } } = resolved;
+  const cure = outcomes[0]?.effect;
+  const ended = cure?.kind === "restore" ? ` · End ${cure.cause.condition === "blinded" ? "Blinded" : "Deafened"}` : "";
   const action = intent.impairment ? `${label} · ${intent.impairment === "blinded" ? "Blinded" : "Deafened"}` : label;
   const record: NonNullable<NewAction["actionUse"]> = {
-    request, label: castLevel ? `${action} · level ${castLevel} slot` : action, ...(requestedBy !== undefined && { requestedBy }),
+    request, label: castLevel ? `${action}${ended} · level ${castLevel} slot` : action, ...(requestedBy !== undefined && { requestedBy }),
   };
   const lasting = await prepareActionEffect(db, owner, resolved, immunities);
   let prepared: Prepared = { record, lasting };

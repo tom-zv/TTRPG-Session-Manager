@@ -28,6 +28,8 @@ export interface EffectApplication {
   /** The verified cast that put it here, set by the server alone. An edit keeps it. */
   readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };
+  /** Blindness/Deafness still has the original tracking. Clocks and saves also advance revision. */
+  originalTracking?: true;
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
   /** Frozen on application. Older entries always included the standard implications. */

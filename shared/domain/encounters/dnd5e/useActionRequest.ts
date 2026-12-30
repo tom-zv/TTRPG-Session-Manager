@@ -1,8 +1,9 @@
 import { publicIdentityOf, type IdentityProfile } from "./publicIdentity.js";
 import { usesDeathSaves, type EntitySettings } from "./settings.js";
-import { hpDisplayFor } from "./view.js";
+import { hpDisplayFor, isInPlay } from "./view.js";
 import type { DnD5eEntity, DnD5eEntityState } from "./entity.js";
-import type { UseIntent, UseBoard } from "./useAction/types.js";
+import { LESSER_RESTORATION } from "../../../DTO/pcSheets/paladin.js";
+import type { RestorationCause, UseIntent, UseBoard } from "./useAction/types.js";
 import { currentSlot, turnToken } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
 import { heldConcentration, projectEffects, spellRiders } from "./combat/applications.js";
@@ -64,11 +65,42 @@ export function isBlindnessDeafness({ cast, snapshot }: EffectApplication) {
     snapshot.variant?.key === "blinded" || snapshot.variant?.key === "deafened";
 }
 
+/** Never infer the spell from a badge or a matching name. Only the recipient of a
+ * verified, unchanged cast can be removed without also ending an unrelated rule. */
+export function restorationCause(board: RosterState, instanceId: number,
+  profileOf: (id: number) => IdentityProfile | undefined): RestorationCause | undefined {
+  const state = normalizeEffects(board);
+  const { badges } = projectEffects(state, instanceId);
+  const causes = [...badges].flatMap(([key, rows]) =>
+    LESSER_RESTORATION.some(name => name.toLowerCase() === key.trim()) ? rows : []);
+  const [cause] = causes;
+  if (causes.length !== 1 || cause === "fall" || !("applicationId" in cause)) return;
+  const app = state.applications.find(row => row.id === cause.applicationId);
+  // An older verified cast without tracking provenance is safe only at its initial revision.
+  if (app?.cast?.name !== "blindnessDeafness" || app.cast.printing !== "revised" ||
+      !app.originalTracking && app.revision !== 1 || app.formerSources?.length || app.boundTo !== undefined) return;
+  const source = board.entityStates.find(row => row.instanceId === app.source);
+  if (!source || !isInPlay(source) || profileOf(source.templateId)?.role !== "pc") return;
+  const { variant, conditions, concentration, saves, duration, suppress, damageTiming, endsWhen } = app.snapshot;
+  const condition = variant?.key;
+  const [save] = saves;
+  if ((condition !== "blinded" && condition !== "deafened") || conditions.length !== 1 ||
+      conditions[0].name !== condition || conditions[0].dependsOn || concentration || suppress.length || damageTiming || endsWhen?.length ||
+      duration.kind !== "rounds" || duration.count !== 10 || duration.anchor !== "source" || duration.boundary !== "start" ||
+      saves.length !== 1 || save.ability !== "con" || save.dc === null || save.anchor !== "target" || save.boundary !== "end" ||
+      save.onSuccess !== "endRecipient" || save.onFailure !== "continue") return;
+  // Even a suppressed second casting can outlast this one.
+  if (state.applications.some(other => other !== app && isBlindnessDeafness(other) &&
+      other.recipients.some(row => row.instanceId === instanceId && !row.dormant))) return;
+  return { ...cause, revision: app.revision, condition };
+}
+
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
   members: readonly (DnD5eEntityState & Pick<DnD5eEntity, "identity">)[],
   profileOf: (id: number) => IdentityProfile & { settings?: EntitySettings; creatureType?: string | null } | undefined,
+  restoreTarget?: number,
 ): UseBoard {
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
@@ -91,6 +123,7 @@ export function actionBoardFacts(
         ...(visible && { canStabilize: row.currentHp === 0 && usesDeathSaves(profile) && !deadForHealing(board, row) }),
         ...(gm && { wounded: row.currentHp < row.maxHp }),
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
+        ...(row.instanceId === restoreTarget && { restoration: restorationCause(board, row.instanceId, profileOf) }),
         ...(impairments?.has(row.instanceId) && { hasBlindnessDeafness: true }),
         ...(riders?.has(row.instanceId) && { hitRider: riders.get(row.instanceId) }),
       };

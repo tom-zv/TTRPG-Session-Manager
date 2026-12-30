@@ -13,6 +13,7 @@ export function proposalLine({ intent, castLevel }: ActionProposal) {
   return [
     `${targets.length} ${targets.length === 1 ? "target" : "targets"}`,
     intent.impairment && conditionList([intent.impairment]),
+    rolls.kind === "restore" && rolls.cause && `End ${conditionList([rolls.cause.condition])}`,
     rolls.kind === "attacks" && `${rolls.attacks.length} attack${rolls.attacks.length === 1 ? "" : "s"}`,
     rolls.kind === "attack" && rolls.grade && GRADES[rolls.grade],
     rolled !== undefined && `${rolled} rolled`,

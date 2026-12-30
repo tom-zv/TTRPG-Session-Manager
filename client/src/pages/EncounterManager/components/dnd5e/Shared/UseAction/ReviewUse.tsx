@@ -1,4 +1,5 @@
 import { FiZap } from "react-icons/fi";
+import { sameJson } from "shared/domain/sameJson.js";
 import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -10,7 +11,7 @@ import { rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, AttackModifiers, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
-import { actionKind, affectedLabel, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
+import { actionKind, affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
@@ -62,7 +63,7 @@ export function ReviewUse(props: ChoiceProps) {
   const facts = row?.facts.status === "known" && row.recipient.instanceId === target?.instanceId &&
     row.recipient.templateId === target.templateId ? row.facts : undefined;
   const factsOnBoard = roster && run ? actionBoardFacts(roster, run, isGm, actor, targets.members,
-    id => targets.members.find(member => member.templateId === id)) : undefined;
+    id => targets.members.find(member => member.templateId === id), kind === "restore" ? target?.instanceId : undefined) : undefined;
   const back = () => targets.editUse({ actor: use.actor, retryId: use.retryId }, "");
   const leave = () => targets.cancel();
   if (!definition || !fingerprint || !run || !factsOnBoard?.turn || ((slot || entry.source.kind === "pcFeature") && !pool && !proposal)) {
@@ -74,6 +75,7 @@ export function ReviewUse(props: ChoiceProps) {
   const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked) } : attacking
     ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals },
       ...(use.agonizing !== undefined && { agonizing: use.agonizing }) }) }
+    : kind === "restore" ? { kind, ...(use.cure && { cause: use.cure }) }
     : kind === "stabilize" || kind === "buff" ? { kind } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
   const consent = concentrationConsent({ board, definition: definition.key,
@@ -101,7 +103,7 @@ export function ReviewUse(props: ChoiceProps) {
   const actorName = name(actor);
   const unfriendly = !isGm && picked.some(member => (kind === "heal" || member.instanceId !== actor.instanceId) && !canReceiveBenefit(member));
   // A returned request still goes back to the GM even if its new targets are all allies.
-  const benefit = buff || kind === "stabilize" || kind === "heal" && entry.source.kind === "pcSpell";
+  const benefit = buff || kind === "restore" || kind === "stabilize" || kind === "heal" && entry.source.kind === "pcSpell";
   const sending = !isGm && (!!proposal || attacking || repeated || benefit && (unfriendly || preview?.route === "gm"));
   const issue = kind === "heal" && roster && picked.some(member => board.hpDisplay(member) === "exact" && deadForHealing(roster, member))
     ? "Choose a living creature."
@@ -116,6 +118,16 @@ export function ReviewUse(props: ChoiceProps) {
       (attacking || self) && picked.length !== 1 ? "Choose one target." :
       !sending && preview?.route !== "direct" ? "The GM resolves this action." :
       preview?.issues[0]?.message ?? (untimed ? "Check the new turn before applying." : undefined)));
+  const cause = target && factsOnBoard.participants.find(row => row.instanceId === target.instanceId)?.restoration;
+  const sent = isGm && proposal?.intent.rolls.kind === "restore" ? proposal.intent.rolls.cause : undefined;
+  const original = sent && target && proposal?.intent.targets[0]?.instanceId === target.instanceId;
+  const mismatch = cause && sent && (cause.condition !== sent.condition || original && !sameJson(cause, sent));
+  if (mismatch) blocked = "This target no longer matches the requested cure. Choose another or send it back.";
+  const cure = cause && !mismatch ? {
+    label: `End ${conditionList([cause.condition])} and its repeat saves`,
+    checked: sameJson(use.cure, cause),
+    change: (checked: boolean) => change({ cure: checked ? cause : undefined }),
+  } : undefined;
   const attackDefenses: NonNullable<UseActionRequest["attackDefenses"]> = [];
   const outcomes = new Map<number, string>();
   if (resolution?.kind === "attacks") {
@@ -221,6 +233,7 @@ export function ReviewUse(props: ChoiceProps) {
     : undefined;
   const subtitle = resolution?.kind === "attacks"
     ? `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
+    : resolution?.kind === "restore" ? `Touch · One creature${sent ? " · End " + conditionList([sent.condition]) : ""}`
     : resolution?.kind === "stabilize" ? `One creature at 0 HP that isn’t dead · Within ${resolution.range} feet · No healing`
     : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
@@ -258,7 +271,7 @@ export function ReviewUse(props: ChoiceProps) {
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, otherTotals: undefined }, "")}
     priorUse={pool && !locked ? { label: slot ? "I already used this slot" : "Already marked on my sheet", checked: !!use.prior,
       change: prior => change({ prior }) } : undefined}
-    consent={consent.consent}
+    consent={cure ?? consent.consent}
     timing={notes || (weapon || kind !== "heal" ? undefined : "For extra healing from other effects or items, use Heal instead.")}
     alert={handoff.alert}
     reason={picking || returning ? undefined : !sending ? slotHint : !slot ? "The GM applies this." : use.prior ? "The GM applies this. Your slot is already marked."

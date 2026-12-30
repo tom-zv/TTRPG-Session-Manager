@@ -633,6 +633,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     }
     // Restoring a dismissed casting cannot create an overlap that the next cast ruled out.
     const { impairment, rolls } = actionUse.request.intent;
+    if (rolls.kind === "restore") {
+      const { actor, targets: [target] } = actionUse.request.intent;
+      read.add("turn").add(`zeroHp:${actor.instanceId}`).add(`conditions:${actor.instanceId}`).add(`exhaustion:${actor.instanceId}`);
+      read.add(`linkEdit:blindnessDeafness:${target.instanceId}`).add(`conditions:${target.instanceId}`);
+      if (!recordedBy.isGm) read.add(`metadata:${target.instanceId}`);
+    }
     if (impairment && rolls.kind === "save") {
       for (const mark of rolls.marks) if (mark.mark === "fail") read.add(`linkEdit:blindnessDeafness:${mark.instanceId}`);
     }

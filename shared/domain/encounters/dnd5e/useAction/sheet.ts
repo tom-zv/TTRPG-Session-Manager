@@ -6,7 +6,7 @@ import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { damageFeatures, healingFeatures, secondWindFeatures, stabilizationChanges } from "./modifiers.js";
+import { damageFeatures, healingFeatures, restorationChanges, secondWindFeatures, stabilizationChanges } from "./modifiers.js";
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, sameComponents, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
@@ -73,7 +73,7 @@ function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evid
     if (!record || record.id !== owner.origin.catalogId || record.kind !== "class" || record.origin !== "imported" ||
         record.name !== owner.origin.name || record.source !== owner.origin.book) return false;
   } else if ((sheet.catalogStates?.[`class:${owner.id}`] ?? "current") !== "current") return false;
-  const ability = owner.origin.name === "Wizard" ? "int" : owner.origin.name === "Druid" || owner.origin.name === "Cleric" ? "wis" : "cha";
+  const ability = owner.origin.name === "Wizard" ? "int" : ["Cleric", "Druid", "Ranger"].includes(owner.origin.name) ? "wis" : "cha";
   return spell.availability !== "alwaysPrepared" && !spell.atWill && spell.withSlot !== false && spell.castLevel === undefined &&
     !spell.druidGrant && spell.ability === ability && classCasting(owner).ability === ability && spell.dcOverride === undefined && source.dcOverride === undefined;
 }
@@ -83,7 +83,8 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
   if (definition.ordinarySlot && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
-    notes.push(definition.key === "xphb/blindness-deafness"
+    notes.push(definition.resolution.kind === "restore" ? "Use the sheet and Effect for Metamagic."
+      : definition.key === "xphb/blindness-deafness"
       ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
       : "Use the sheet and Damage for Innate Sorcery or Metamagic.");
   }
@@ -200,6 +201,7 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
         } }),
       };
     }
+    case "restore": return resolution;
     case "stabilize": return { kind: "stabilize", range: spareRange(above) };
     case "buff": return { kind: "buff", lasting: resolution.lasting };
   }
@@ -211,6 +213,9 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   const held = resolution.kind !== "heal" && resolution.lasting?.concentration ? sheetConcentration(sheet) : undefined;
   if (held) {
     return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
+  }
+  if (resolution.kind === "restore" && restorationChanges(sheet.build)) {
+    return refuse("modified", "A ward or other feature can change this cast. Use the sheet and Effect.");
   }
   if (!checks) return null;
   // The invocation only modifies a chosen cantrip. blastBonus already checked that choice.

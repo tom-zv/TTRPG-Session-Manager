@@ -12,7 +12,7 @@ import { buildPack as monsters } from "src/imports/5etools/encounterEffects/mons
 
 type Apply = Extract<EffectChange, { type: "apply" }>;
 export type ActionEffect = {
-  change: Apply | Extract<EffectChange, { type: "endConcentration" }>;
+  change: Apply | Extract<EffectChange, { type: "endConcentration" | "remove" }>;
   context?: EffectContext;
 };
 
@@ -62,6 +62,12 @@ async function actionPreset(db: PoolConnection, viewer: EffectViewer, key: strin
 export async function prepareActionEffect(db: PoolConnection, viewer: EffectViewer, preview: UsePreview,
   byRecipient?: ReadonlyMap<number, PcSheet["calculated"]["defenses"]["conditionImmune"]>): Promise<ActionEffect | undefined> {
   const { lasting, intent, use: { resolution } } = preview;
+  if (resolution.kind === "restore") {
+    const effect = preview.outcomes[0]?.effect;
+    if (preview.outcomes.length !== 1 || effect?.kind !== "restore") throw new Error("Review the condition to end.");
+    const { applicationId, recipientId, revision } = effect.cause;
+    return { change: { type: "remove", applicationId, recipientId, revision } };
+  }
   const source = intent.actor.instanceId;
   const targets: Apply["targets"] = [];
   if (lasting) for (const { instanceId } of lasting.recipients) {

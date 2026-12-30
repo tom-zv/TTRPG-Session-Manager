@@ -73,6 +73,11 @@ function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): 
   if (!old) return;
   if (intent.rolls.kind === "attacks") return carryAttacks(previous.intent, old, intent);
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
+  if (intent.rolls.kind === "restore" && !sameJson(targets, intent.targets)) {
+    // A private replacement needs its own recipient ID. Never copy the player's cause onto it.
+    const keep = old.rolls.kind === "restore" && old.rolls.cause?.condition === intent.rolls.cause?.condition;
+    return { targets, rolls: keep ? old.rolls : { kind: "restore" } };
+  }
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
   const sameSave = dc === previous.dc && previous.intent.impairment === intent.impairment;
   const marks = sameSave && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
@@ -98,12 +103,19 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   }
   const id = intent.actor.templateId;
   const ids = new Set([id, ...intent.targets.map(target => target.templateId)]);
+  const { rolls } = intent;
+  const restoreTarget = rolls.kind === "restore" ? intent.targets[0]?.instanceId : undefined;
+  if (rolls.kind === "restore") {
+    const source = state.effects?.applications.find(app => app.id === rolls.cause?.applicationId)?.source;
+    const caster = state.entityStates.find(row => row.instanceId === source);
+    if (caster) ids.add(caster.templateId);
+  }
   const profiles = new Map((await getCombatProfiles([...ids], db)).map(profile => [profile.id, profile]));
   const member = canPropose(state, intent, profiles.get(id), viewer.userId, controllerRevision);
   const sheet = await readScopedSheet(db, id, viewer);
   if (!sheet || sheet.context.authority.kind !== "live" || sheet.context.authority.encounterId !== state.id) throw unavailable();
   const evidence = await evidenceFor(db, viewer, sheet, intent.source);
-  const board = actionBoardFacts(rosterState(state), run.runId, false, member, state.entityStates, id => profiles.get(id));
+  const board = actionBoardFacts(rosterState(state), run.runId, false, member, state.entityStates, id => profiles.get(id), restoreTarget);
   const result = reviewUse(intent, { kind: "pc", sheet, evidence }, board);
   if (!result.ok) throw new HttpError(409, result.refusal.message);
   const { use, issues } = result.preview;
@@ -173,6 +185,11 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
       !sameSource(row.intent, intent) || row.intent.impairment !== intent.impairment || !sameJson(row.intent.payment, intent.payment) ||
       !sameJson(row.intent.replaces, intent.replaces) || row.dc !== request.saveDc) throw changed();
+  if (row.intent.rolls.kind === "restore") {
+    // The GM can move the cure, but only the player can replace their chosen cause on the same target.
+    if (intent.rolls.kind !== "restore" || row.intent.rolls.cause?.condition !== intent.rolls.cause?.condition ||
+        (sameJson(row.intent.targets, intent.targets) && !sameJson(row.intent.rolls, intent.rolls))) throw changed();
+  }
   const { requesterId } = row;
   const { selected } = await readCampaignAndCurrentEncounter(db, campaignId);
   if (selected !== state.id || !await lockCampaignMembership(db, campaignId, requesterId)) throw unavailable();

@@ -11,6 +11,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
   const { intent, review } = proposal;
   const kept = gm ? review : undefined;
   const { payment, rolls, replaces } = intent;
+  const cure = kept?.rolls.kind === "restore" ? kept.rolls : rolls;
   const attacks = kept?.rolls.kind === "attacks" ? kept.rolls : rolls;
   const totals = rolls.kind === "attack" && rolls.damage?.by === "rolled" ? rolls.damage.totals.map(total => String(total ?? "")) : undefined;
   const save = kept?.rolls.kind === "save" ? kept.rolls : rolls.kind === "save" ? rolls : undefined;
@@ -18,6 +19,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
   return {
     use: {
       proposal,
+      ...(cure.kind === "restore" && cure.cause && { cure: cure.cause }),
       ...(intent.impairment && { impairment: intent.impairment }),
       actor: { ...intent.actor, controllerRevision: actor?.controllerRevision ?? proposal.controllerRevision },
       ...(payment.kind !== "none" && { poolId: payment.poolId, prior: payment.marked }),

@@ -50,6 +50,13 @@ export function stabilizationChanges(build: PcBuild) {
       texts(feature).some(text => /\bspare the dying\b/i.test(useWords(text))));
 }
 
+/** An Abjuration spell can also raise a ward, even when cast through another class. */
+export function restorationChanges(build: PcBuild) {
+  return build.classes.some(row => /^(?:Abjurer|School of Abjuration|Abjuration)$/i.test(row.subclass?.name.trim() ?? "")) ||
+    build.features.some(feature => /^(?:Arcane Ward|Abjuration Adept|Protective Ward)$/i.test(feature.source.name.trim()) ||
+      texts(feature).some(text => /\bcast\b[^.]*\bAbjuration\b|\bwhen(?:ever)? you cast (?:the )?Lesser Restoration\b/i.test(useWords(text))));
+}
+
 /** Features that add something for others or a move when Second Wind heals. Its own healing stays the same. */
 export const secondWindFeatures = (build: PcBuild, wind: PcFeature) =>
   named(build, sentence => /\bwhen(?:ever)? you (?:use|activate) your Second Wind\b/i.test(sentence), wind);
