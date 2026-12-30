@@ -7,6 +7,8 @@ import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/p
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
 import { sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { spellCopyText, spellRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
+import { damageFeatures } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { bindPcUse, pcUseOffer } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { evidenceFor } from "src/services/encounters/dnd5e/prepareActionUse.js";
 import { dnd5ePool } from "src/db.js";
@@ -172,7 +174,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     });
   });
 
-  test("a Sea Druid prepares Ray of Frost as a Druid spell", async () => {
+  test("a Sea Druid prepares Ray of Frost and Shatter as Druid spells", async () => {
     const app = await pinnedWorld({ classFile: pinnedClasses(["druid", "XPHB", "Sea|XPHB"]), throughLevel: 3 });
     const druid = await app.option("class", "Druid");
     const sea = await app.option("subclass", "Circle of the Sea");
@@ -183,6 +185,9 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     build.classes[0].subclass = pcBuildOrigin(sea);
     const sheet = await app.saved([...acquire, app.asks({ ...start, build }, sea)], { build });
     const source = sheet.build.spellSources.find(row => row.classId === ID)!;
+    const shatter = sheet.calculated.spells.find(row => row.spellId === id("Shatter"))!;
+    expect(shatter).toMatchObject({ sourceId: source.id, ability: "wis", druidGrant: "circle", prepared: true });
+    expect(damageFeatures(sheet.build, "thunder", false, false)).toEqual([]);
     expect(await use(app, sheet, "Ray of Frost")).toMatchObject({ kind: "attack", damage: [{ damageType: "cold" }] });
     expect(sheet.calculated.spells.find(row => row.spellId === id("Ray of Frost"))).toMatchObject({
       sourceId: source.id, ability: "wis", prepared: true, magic: { school: "evocation", damage: ["cold"], attack: true },
@@ -191,6 +196,60 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
 });
 
 describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
+  test.each(["Warlock", "Wizard", "Bard"] as const)("%s pays for an imported area spell", async name => {
+    const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel: 5 });
+    const klass = await app.option("class", name);
+    const pact = name === "Warlock";
+    const id = await spells("Shatter", ...(pact ? ["Arms of Hadar", "Thunderclap", "Gust of Wind"] : []));
+    const start = await app.read();
+    const { build, acquire: levels } = app.levelTo(start, klass, 5);
+    const acquire: PcAcquireRequest[] = [...levels];
+    build.classes[0].origin = pcBuildOrigin(klass);
+    build.classes[0].hitDie = name === "Wizard" ? 6 : 8;
+    const sourceId = "class-list" as PcSpellSourceId;
+    const titles = pact ? ["Arms of Hadar", "Shatter"] : ["Shatter"];
+    const rows = titles.map(title => ({ id: (title === "Shatter" ? "shatter" : "arms") as PcSpellId,
+      spellId: id(title), name: title, level: title === "Shatter" ? 2 : 1, availability: "preparable" as const,
+      ...(name === "Wizard" ? { inSpellbook: true } : {}) }));
+    build.spellSources.push({ id: sourceId, classId: ID, origin: pcCatalogOrigin(klass), spells: rows });
+    const picked = { ...build, levels: build.levels.map(entry => ({ ...entry,
+      spells: rows.filter(row => entry.level === (row.level === 1 ? 1 : 3)).map(row => row.spellId) })) };
+    if (pact) {
+      // Revised Warlocks need a list expansion for Shatter. The feat's Wisdom belongs to its own spells.
+      await app.refused(acquire, { build: picked });
+      await app.load({ feats: fromBook("EFA", "feats.json", "feat", "Mark of Storm") });
+      const mark = await app.option("feat", "Mark of Storm");
+      acquire.push(app.asks({ ...start, build: picked }, mark, [picks("spellcasting-ability", ["wis", "Wisdom"])]));
+    }
+    let sheet = await app.saved(acquire, { build: picked });
+    for (const row of rows) {
+      const target = { sourceId, spellId: row.id };
+      const spell = sheet.calculated.spells.find(spell => spell.id === row.id)!;
+      const damage = row.level === 1 ? "necrotic" : "thunder";
+      expect(spell).toMatchObject({
+        sourceId, spellId: row.spellId, source: "XPHB", eligible: true, ability: name === "Wizard" ? "int" : "cha",
+        magic: { school: row.level === 1 ? "conjuration" : "evocation", damage: [damage] },
+      });
+      expect(damageFeatures(sheet.build, damage, false, false)).toEqual([]);
+      if (!spell.prepared) {
+        await app.command({ kind: "setPrepared", ...target, prepared: true, expected: sheet.revisions }).expect(200);
+        sheet = await app.read();
+      }
+      const { evidence } = await binding(app, sheet, row.name, sourceId);
+      if (!("spell" in evidence) || !evidence.spell) throw new Error("Expected an imported spell");
+      expect(spellCopyText(spell)).toBe(spellRecordText(evidence.spell));
+      const poolId = pact ? `pact:${ID}` : name === "Wizard" ? "slot:3" : "slot:2";
+      expect(sheet.calculated.pools.find(pool => pool.id === poolId)?.slotLevel).toBe(name === "Bard" ? 2 : 3);
+      const cast = { kind: "cast", ...target, expected: sheet.revisions };
+      if (!pact) await app.command({ ...cast, payment: { kind: "slot", poolId: "slot:1" } }).expect(409);
+      await app.command({ ...cast, payment: { kind: "slot", poolId } }).expect(200);
+      const left = (current: PcSheet) => current.calculated.pools.find(pool => pool.id === poolId)!.current;
+      const paid = await app.read();
+      expect(left(paid)).toBe(left(sheet) - 1);
+      sheet = paid;
+    }
+  });
+
   async function ordinary(name: "Wizard" | "Cleric", cantrip: string) {
     const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel: 1 });
     const klass = await app.option("class", name);
