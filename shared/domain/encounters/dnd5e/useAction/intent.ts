@@ -3,7 +3,7 @@ import type { WriteIssue, WriteValidation } from "../../../writeValidation.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { SlotId } from "../combat/rosterTypes.js";
 import { isPlainObject } from "../../settings.js";
-import type { UseDefinitionKey, UseIntent, UseMember, UsePayment, UseRolls, UseSource } from "./types.js";
+import type { UseDefinitionKey, UseIntent, UseMember, UsePayment, UseRolls, UseSource, UseStrike } from "./types.js";
 
 const MAX_TARGETS = 200;
 const MAX_TEXT = 256;
@@ -91,8 +91,24 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     if (value !== undefined && typeof value !== "boolean") fail(`rolls.${field}`, "Must be true or false.");
     return typeof value === "boolean" ? value : undefined;
   };
+  const readStrike = (entry: unknown, path: string): UseStrike => {
+    const { instanceId, attackTotal, bladeWard, grade, damage, agonizing, hex } = object(entry, path, ["instanceId", "attackTotal", "bladeWard", "grade", "damage", "agonizing", "hex"]);
+    if (agonizing !== undefined && typeof agonizing !== "boolean") fail(`${path}.agonizing`, "Must be true or false.");
+    return {
+      ...(instanceId !== undefined && { instanceId: whole(instanceId, `${path}.instanceId`) }),
+      ...attackNote(attackTotal, bladeWard, path),
+      ...(typeof agonizing === "boolean" && { agonizing }),
+      ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"] as const) }),
+      ...(damage !== undefined && { damage: whole(damage, `${path}.damage`) }),
+      ...(hex !== undefined && { hex: whole(hex, `${path}.hex`) }),
+    };
+  };
+  const readMarks = (raw: unknown) => list(raw, "rolls.marks", MAX_TARGETS, (entry, path) => {
+    const { instanceId, mark } = object(entry, path, ["instanceId", "mark"]);
+    return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };
+  });
   const readRolls = (raw: unknown): UseRolls => {
-    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["tempHp", "heal", "attack", "attacks", "save", "buff", "stabilize", "restore"]);
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["tempHp", "heal", "attack", "attacks", "save", "attackSave", "buff", "stabilize", "restore"]);
     switch (kind) {
       case "tempHp": {
         const { total, expected, choice } = object(raw, "rolls", ["kind", "expected", "total", "choice"]);
@@ -110,18 +126,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
       }
       case "attacks": {
         const { attacks } = object(raw, "rolls", ["kind", "attacks"]);
-        return { kind, attacks: list(attacks, "rolls.attacks", MAX_ATTACKS, (entry, path) => {
-          const { instanceId, attackTotal, bladeWard, grade, damage, agonizing, hex } = object(entry, path, ["instanceId", "attackTotal", "bladeWard", "grade", "damage", "agonizing", "hex"]);
-          if (agonizing !== undefined && typeof agonizing !== "boolean") fail(`${path}.agonizing`, "Must be true or false.");
-          return {
-            ...(instanceId !== undefined && { instanceId: whole(instanceId, `${path}.instanceId`) }),
-            ...attackNote(attackTotal, bladeWard, path),
-            ...(typeof agonizing === "boolean" && { agonizing }),
-            ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"] as const) }),
-            ...(damage !== undefined && { damage: whole(damage, `${path}.damage`) }),
-            ...(hex !== undefined && { hex: whole(hex, `${path}.hex`) }),
-          };
-        }) };
+        return { kind, attacks: list(attacks, "rolls.attacks", MAX_ATTACKS, readStrike) };
       }
       case "attack": {
         const { grade, damage, agonizing, attackTotal, bladeWard, hex } = object(raw, "rolls", ["kind", "grade", "damage", "agonizing", "attackTotal", "bladeWard", "hex"]);
@@ -143,10 +148,11 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
           ...(others !== undefined && { others: list(others, "rolls.others", MAX_PARTS, (entry, path) => entry === null ? null : whole(entry, path)) }),
           ...(agonizing !== undefined && { agonizing: optionalFlag(agonizing, "agonizing") }),
           ...(wounded !== undefined && { wounded: optionalFlag(wounded, "wounded") }),
-          marks: list(marks, "rolls.marks", MAX_TARGETS, (entry, path) => {
-            const { instanceId, mark } = object(entry, path, ["instanceId", "mark"]);
-            return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };
-          }) };
+          marks: readMarks(marks) };
+      }
+      case "attackSave": {
+        const { strike, damage, marks } = object(raw, "rolls", ["kind", "strike", "damage", "marks"]);
+        return { kind, strike: readStrike(strike, "rolls.strike"), ...(damage !== undefined && { damage: whole(damage, "rolls.damage") }), marks: readMarks(marks) };
       }
       case "restore": {
         const { cause } = object(raw, "rolls", ["kind", "cause"]);

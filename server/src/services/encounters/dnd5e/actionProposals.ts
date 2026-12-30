@@ -4,7 +4,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import { actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
-import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { saveOf, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -89,6 +89,25 @@ function carryStrikes(previous: UseIntent, review: ProposalReview, intent: UseIn
   }) } };
 }
 
+/** The attack stays with the creature it names. The GM's own answers and targets stand wherever the player left theirs alone. */
+function carryAttackSave(previous: StoredProposal, review: ProposalReview, intent: UseIntent, dc?: number): ProposalReview {
+  const before = previous.intent, kept = review.rolls, sent = intent.rolls;
+  if (before.rolls.kind !== "attackSave" || kept.kind !== "attackSave" || sent.kind !== "attackSave") return { targets: intent.targets, rolls: sent };
+  const has = (rows: ProposalReview["targets"], target: ProposalReview["targets"][number]) => rows.some(row => sameJson(row, target));
+  const targets = [
+    ...review.targets.filter(target => has(intent.targets, target) || !has(before.targets, target)),
+    ...intent.targets.filter(target => !has(before.targets, target) && !has(review.targets, target)),
+  ];
+  const attacked = (id?: number) => targets.some(target => target.instanceId === id);
+  const strike = sameJson(before.rolls.strike, sent.strike) && attacked(kept.strike.instanceId) ? kept.strike : sent.strike;
+  const own = intent.targets.find(target => target.instanceId === strike.instanceId);
+  if (own && !attacked(strike.instanceId)) targets.push(own);
+  const damage = before.rolls.damage === sent.damage && sameJson(before.payment, intent.payment) ? kept.damage : sent.damage;
+  const marks = dc === previous.dc ? kept.marks.filter(({ instanceId }) =>
+    review.targets.some(target => target.instanceId === instanceId && has(targets, target))) : [];
+  return { targets, rolls: { kind: "attackSave", strike, ...(damage !== undefined && { damage }), marks } };
+}
+
 /** A divided heal keeps the GM's answer, even a cleared one, for each target whose own amount the player left as it was. */
 function carryAmounts(previous: UseIntent, review: ProposalReview, intent: UseIntent, targets: ProposalReview["targets"]): ProposalReview {
   const amountsOf = (rolls: UseIntent["rolls"]) => new Map(rolls.kind === "heal" ? rolls.amounts?.map(row => [row.instanceId, row.amount]) : []);
@@ -109,6 +128,7 @@ function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): 
     const rule = spellDefinition(intent.definition.key)?.resolution;
     return (rule?.kind === "attacks" && rule.each ? carryStrikes : carryAttacks)(previous.intent, old, intent);
   }
+  if (intent.rolls.kind === "attackSave") return carryAttackSave(previous, old, intent, dc);
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
   if (intent.rolls.kind === "restore" && !sameJson(targets, intent.targets)) {
     // A private replacement needs its own recipient ID. Never copy the player's cause onto it.
@@ -137,7 +157,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
       !sameSource(previous.intent, intent))) ||
       (!previous && await actionModel.findUse(run, useId, db))) throw changed();
   if (intent.source.kind !== "pcSpell" || intent.turn.runId !== run.runId ||
-      (intent.rolls.kind === "save" && intent.rolls.marks.length)) {
+      ((intent.rolls.kind === "save" || intent.rolls.kind === "attackSave") && intent.rolls.marks.length)) {
     throw new ValidationError("Send the action without saving throw results. The GM records saves.");
   }
   const id = intent.actor.templateId;
@@ -163,7 +183,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   const problem = issues.find(issue => issue.code !== "unanswered" || issue.instanceId === undefined);
   if (problem) throw new HttpError(409, problem.message);
   if (!use.applies || use.castLevel === undefined) throw unavailable();
-  const dc = use.resolution.kind === "save" ? use.resolution.dc : undefined;
+  const dc = saveOf(use.resolution)?.dc;
   const review = previous && carryReview(previous, intent, dc);
   return { useId, controllerRevision, intent, requesterId: viewer.userId, revision: command.revision + 1,
     status: "pending", dc, castLevel: use.castLevel, ...(review && { review }) };
@@ -178,7 +198,8 @@ function returnReview(original: UseIntent, input: Record<string, unknown>): Prop
   if (!parsed.ok || parsed.value.rolls.kind !== original.rolls.kind) throw new ValidationError("Check the review.");
   const { targets, rolls } = parsed.value;
   const ids = new Set(targets.map(row => row.instanceId));
-  if (ids.size !== targets.length || (rolls.kind === "save" && rolls.marks.some(row => !ids.delete(row.instanceId))) ||
+  if (ids.size !== targets.length || (rolls.kind === "attackSave" && rolls.strike.instanceId !== undefined && !ids.has(rolls.strike.instanceId)) ||
+      ((rolls.kind === "save" || rolls.kind === "attackSave") && rolls.marks.some(row => !ids.delete(row.instanceId))) ||
       (rolls.kind === "heal" && rolls.amounts?.some(row => !ids.delete(row.instanceId))) ||
       (rolls.kind === "attacks" && rolls.attacks.some(row => row.instanceId !== undefined && !ids.has(row.instanceId)))) {
     throw new ValidationError("Check the review targets.");
@@ -215,7 +236,7 @@ export async function changeProposal(db: PoolConnection, run: ActionRun, state: 
   return next.requesterId;
 }
 
-export type ApprovedProposal = Pick<StoredProposal, "requesterId" | "castLevel">;
+export type ApprovedProposal = Pick<StoredProposal, "requesterId" | "castLevel"> & { targets: number[] };
 
 /** Called after the campaign and actor locks. Any later refusal rolls back this transition too. */
 export async function approveProposal(db: PoolConnection, state: DnD5eEncounterState, profiles: ReadonlyMap<number, EntityCombatProfile>,
@@ -238,5 +259,5 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   if (selected !== state.id || !await lockCampaignMembership(db, campaignId, requesterId)) throw unavailable();
   canPropose(state, intent, profiles.get(intent.actor.templateId), requesterId, controllerRevision);
   await proposals.save(db, run, { ...row, revision: row.revision + 1, status: "applied" });
-  return { requesterId, castLevel: row.castLevel };
+  return { requesterId, castLevel: row.castLevel, targets: row.intent.targets.map(target => target.instanceId) };
 }

@@ -7,12 +7,12 @@ import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
 import { blightTarget } from "./modifiers.js";
 import { spellDefinition, targetType } from "./definitions.js";
-import { hexDice, inRoll, rollIssue, strikeDice } from "./rolls.js";
+import { hexDice, inRoll, rollIssue, strikeDice, strikeLabel } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
 import type {
   BoundUse, UseBinding, UseBoard, UseIntent, UseIssue, UseIssueCode, UseMember, UseOutcome, UseParticipant, UsePreview, UseRefusal, UseReview,
-  UseResolution, UseRoll, UseRolls, UseStrike,
+  UseAttacks, UseResolution, UseRoll, UseRolls, UseSave, UseStrike,
 } from "./types.js";
 
 /** Whose use it is, as the caller read it. */
@@ -270,6 +270,97 @@ function settleHeal(resolution: Extract<UseResolution, { kind: "heal" }>, rolls:
 
 // ─── What follows ─────────────────────────────────────────────────────────────
 
+/** One attack of a cast against its own target. Nothing comes back while an answer is missing. */
+function settleStrike(resolution: UseAttacks, strike: UseStrike, index: number, targets: readonly UseParticipant[], issues: Issues, earlierHit = false): UseOutcome[] {
+  const { unit, damage } = resolution;
+  const { instanceId, grade, damage: total, agonizing, hex: hexTotal } = strike;
+  const label = strikeLabel(unit, index);
+  const target = targets.find(row => row.instanceId === instanceId);
+  if (instanceId === undefined) issues.ask(`${label}: choose a target.`);
+  else if (!target) issues.block("targetUnavailable", `${label}: choose an available target.`);
+  else checkWard(issues, target, strike, earlierHit);
+  if (!grade) issues.ask(`${label}: mark a hit, a miss or a critical hit.`);
+  if (agonizing !== undefined && (!resolution.agonizing || !grade || grade === "miss")) {
+    issues.block("answer", `${label}: Agonizing Blast does not apply to this attack.`);
+  }
+  if (grade === "miss" && (total !== undefined || hexTotal !== undefined)) issues.block("answer", `${label}: a miss deals no damage.`);
+  if (!target || !grade) return [];
+  const result = { ...member(target), result: grade, strike: index, affected: false };
+  if (grade === "miss") return [{ ...result, effect: { kind: "none" } }];
+  if (target.hitRider) issues.block("answer", `${label}: ${target.hitRider} can add damage. Resolve the cast and each hit with the manual tools.`);
+  const { roll } = strikeDice(resolution, { grade, agonizing });
+  if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
+  else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
+  const hex = hexDamage(!!target.hexed, { grade, hex: hexTotal }, issues, `${label}: `);
+  if (total === undefined || !inRoll(total, roll) || hex === undefined) return [];
+  return [{ ...result, effect: { kind: "damage", portions: withHex([{ damageType: damage.damageType, amount: total }], hex), share: "full" } }];
+}
+
+function settleSave(use: BoundUse, resolution: UseSave, rolls: Extract<UseRolls, { kind: "save" }>, targets: readonly UseParticipant[],
+  intended: readonly UseMember[], issues: Issues, seat: UseBoard["seat"]): Settled & { rolls: { kind: "save" } } {
+  const marks = new Map<number, (typeof rolls.marks)[number]>();
+  for (const entry of rolls.marks) {
+    const { instanceId } = entry;
+    if (marks.has(instanceId) || !intended.some(target => target.instanceId === instanceId)) issues.block("answer", "A save is marked for someone who is not a target.", { instanceId });
+    marks.set(instanceId, entry);
+  }
+  const { damage } = resolution;
+  if (!damage && rolls.damage !== undefined) issues.block("answer", "This use deals no damage.");
+  const others = damage?.others ?? [];
+  if (rolls.others && rolls.others.length !== others.length) issues.block("answer", "Enter one total for each kind of damage.");
+  const allSaved = damage?.onPass === "zero" && targets.length > 0 && targets.every(t => marks.get(t.instanceId)?.mark === "pass");
+  // The player sends a target without a total. Even a total in both ranges must
+  // be re-entered if the GM changes to a target that needs a different die.
+  let dice = damage?.roll;
+  if (damage?.woundedRoll) {
+    const wounded = targets.length === 1 && seat === "gm" ? targets[0].wounded : undefined;
+    if (wounded === undefined) {
+      dice = undefined;
+      if (rolls.damage !== undefined || rolls.wounded !== undefined) issues.block("answer", "The GM enters this damage.");
+      if (seat === "gm" && targets.length === 1) issues.block("answer", "Check the target’s current HP.");
+    } else {
+      if (wounded) dice = damage.woundedRoll;
+      if (rolls.damage !== undefined && rolls.wounded !== wounded) issues.block("answer", "The damage dice changed. Enter a new total.");
+    }
+  } else if (rolls.wounded !== undefined) issues.block("answer", "This damage does not depend on HP.");
+  const total = damage && dice && (!allSaved || rolls.damage !== undefined)
+    ? checkTotal(rolls.damage, dice, issues, `the ${damage.damageType} damage`, others.length ? 0 : undefined) : undefined;
+  const totals = [total, ...others.map((part, index) =>
+    checkTotal(rolls.others?.[index], part.roll, issues, `the ${part.damageType} damage`, index + 1))];
+  const portions = damage && totals.every(amount => amount !== undefined)
+    ? [damage, ...others].map((part, index) => ({ amount: totals[index]!, damageType: part.damageType })) : undefined;
+  const outcomes = targets.flatMap((target): UseOutcome[] => {
+    const { instanceId } = target;
+    const mark = marks.get(instanceId)?.mark;
+    if (!mark) {
+      issues.ask("Mark this target's save.", { instanceId });
+      return [];
+    }
+    if (seat === "gm" && damage && spellDefinition(use.definition.key)?.checksCast && target.petrified) {
+      issues.block("answer", "Petrification grants Resistance to damage. Resolve this cast with the sheet and Damage.", { instanceId });
+      return [];
+    }
+    if (seat === "gm" && use.definition.key === "xphb/blight" && mark === "pass" && blightTarget(target.creatureType) === "plant") {
+      issues.block("answer", "Plants automatically fail against Blight. Resolve exceptions such as Legendary Resistance with the sheet and Damage.", { instanceId });
+      return [];
+    }
+    if (seat === "gm" && use.definition.key === "xphb/blindness-deafness" && mark === "fail" && target.hasBlindnessDeafness) {
+      issues.block("answer", "Blindness/Deafness is already on this target. Resolve overlapping casts manually.", { instanceId });
+      return [];
+    }
+    const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";
+    if (damage && share !== "zero" && !portions) return [];
+    return [{
+      ...member(target), result: mark, affected: mark === "fail" && !!resolution.lasting,
+      effect: portions && share !== "zero" ? { kind: "damage", portions, share } : { kind: "none" },
+    }];
+  });
+  return {
+    rolls: { ...rolls, marks: intended.flatMap(({ instanceId }) => marks.get(instanceId) ?? []) },
+    outcomes,
+  };
+}
+
 function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues, { seat, actor }: UseBoard): Settled {
   const { resolution } = use;
   const none = { rolls, outcomes: [] };
@@ -319,7 +410,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "none" }, affected: true })) };
   }
   if (resolution.kind === "attacks" && rolls.kind === "attacks") {
-    const { count, unit, damage, each } = resolution;
+    const { count, unit, each } = resolution;
     if (rolls.attacks.length !== (each ? intended.length : count)) {
       issues.block("answer", each ? `Make one ${unit.toLowerCase()} against each target.`
         : `Assign exactly ${count} ${unit.toLowerCase()}${count === 1 ? "" : "s"} for this cast.`);
@@ -327,32 +418,18 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     }
     const assigned = new Set<number>();
     const hit = new Set<number>();
-    const outcomes = rolls.attacks.flatMap(({ instanceId, grade, damage: total, agonizing, hex: hexTotal }, strike): UseOutcome[] => {
-      const label = `${unit} ${strike + 1}`;
-      const target = targets.find(row => row.instanceId === instanceId);
-      if (instanceId === undefined) issues.ask(`${label}: choose a target.`);
-      else if (!target) issues.block("targetUnavailable", `${label}: choose an available target.`);
-      else {
-        if (each && assigned.has(instanceId)) issues.block("repeatedTarget", `${label}: each target takes one ${unit.toLowerCase()}.`, { instanceId });
+    const outcomes = rolls.attacks.flatMap((strike, index) => {
+      const { instanceId, grade } = strike;
+      const label = strikeLabel(unit, index);
+      if (each && instanceId !== undefined && assigned.has(instanceId)) {
+        issues.block("repeatedTarget", `${label}: each target takes one ${unit.toLowerCase()}.`, { instanceId });
+      }
+      const outcome = settleStrike(resolution, strike, index, targets, issues, instanceId !== undefined && hit.has(instanceId));
+      if (instanceId !== undefined && targets.some(row => row.instanceId === instanceId)) {
         assigned.add(instanceId);
-        checkWard(issues, target, rolls.attacks[strike], hit.has(instanceId));
         if (grade && grade !== "miss") hit.add(instanceId);
       }
-      if (!grade) issues.ask(`${label}: mark a hit, a miss or a critical hit.`);
-      if (agonizing !== undefined && (!resolution.agonizing || !grade || grade === "miss")) {
-        issues.block("answer", `${label}: Agonizing Blast does not apply to this attack.`);
-      }
-      if (grade === "miss" && (total !== undefined || hexTotal !== undefined)) issues.block("answer", `${label}: a miss deals no damage.`);
-      if (!target || !grade) return [];
-      const result = { ...member(target), result: grade, strike, affected: false };
-      if (grade === "miss") return [{ ...result, effect: { kind: "none" } }];
-      if (target.hitRider) issues.block("answer", `${label}: ${target.hitRider} can add damage. Resolve the cast and each hit with the manual tools.`);
-      const { roll } = strikeDice(resolution, { grade, agonizing });
-      if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
-      else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
-      const hex = hexDamage(!!target.hexed, { grade, hex: hexTotal }, issues, `${label}: `);
-      if (total !== undefined && inRoll(total, roll) && hex !== undefined) return [{ ...result, effect: { kind: "damage", portions: withHex([{ damageType: damage.damageType, amount: total }], hex), share: "full" } }];
-      return [];
+      return outcome;
     });
     if (targets.some(target => !assigned.has(target.instanceId)) && rolls.attacks.every(row => row.instanceId !== undefined)) {
       issues.block("answer", "Assign an attack to each selected target or remove the unused targets.");
@@ -407,68 +484,14 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
           ...(resolution.drains && { drained: portions }) } })),
     };
   }
-  if (resolution.kind === "save" && rolls.kind === "save") {
-    const marks = new Map<number, (typeof rolls.marks)[number]>();
-    for (const entry of rolls.marks) {
-      const { instanceId } = entry;
-      if (marks.has(instanceId) || !intended.some(target => target.instanceId === instanceId)) issues.block("answer", "A save is marked for someone who is not a target.", { instanceId });
-      marks.set(instanceId, entry);
-    }
-    const { damage } = resolution;
-    if (!damage && rolls.damage !== undefined) issues.block("answer", "This use deals no damage.");
-    const others = damage?.others ?? [];
-    if (rolls.others && rolls.others.length !== others.length) issues.block("answer", "Enter one total for each kind of damage.");
-    const allSaved = damage?.onPass === "zero" && targets.length > 0 && targets.every(t => marks.get(t.instanceId)?.mark === "pass");
-    // The player sends a target without a total. Even a total in both ranges must
-    // be re-entered if the GM changes to a target that needs a different die.
-    let dice = damage?.roll;
-    if (damage?.woundedRoll) {
-      const wounded = targets.length === 1 && seat === "gm" ? targets[0].wounded : undefined;
-      if (wounded === undefined) {
-        dice = undefined;
-        if (rolls.damage !== undefined || rolls.wounded !== undefined) issues.block("answer", "The GM enters this damage.");
-        if (seat === "gm" && targets.length === 1) issues.block("answer", "Check the target’s current HP.");
-      } else {
-        if (wounded) dice = damage.woundedRoll;
-        if (rolls.damage !== undefined && rolls.wounded !== wounded) issues.block("answer", "The damage dice changed. Enter a new total.");
-      }
-    } else if (rolls.wounded !== undefined) issues.block("answer", "This damage does not depend on HP.");
-    const total = damage && dice && (!allSaved || rolls.damage !== undefined)
-      ? checkTotal(rolls.damage, dice, issues, `the ${damage.damageType} damage`, others.length ? 0 : undefined) : undefined;
-    const totals = [total, ...others.map((part, index) =>
-      checkTotal(rolls.others?.[index], part.roll, issues, `the ${part.damageType} damage`, index + 1))];
-    const portions = damage && totals.every(amount => amount !== undefined)
-      ? [damage, ...others].map((part, index) => ({ amount: totals[index]!, damageType: part.damageType })) : undefined;
-    const outcomes = targets.flatMap((target): UseOutcome[] => {
-      const { instanceId } = target;
-      const mark = marks.get(instanceId)?.mark;
-      if (!mark) {
-        issues.ask("Mark this target's save.", { instanceId });
-        return [];
-      }
-      if (seat === "gm" && damage && spellDefinition(use.definition.key)?.checksCast && target.petrified) {
-        issues.block("answer", "Petrification grants Resistance to damage. Resolve this cast with the sheet and Damage.", { instanceId });
-        return [];
-      }
-      if (seat === "gm" && use.definition.key === "xphb/blight" && mark === "pass" && blightTarget(target.creatureType) === "plant") {
-        issues.block("answer", "Plants automatically fail against Blight. Resolve exceptions such as Legendary Resistance with the sheet and Damage.", { instanceId });
-        return [];
-      }
-      if (seat === "gm" && use.definition.key === "xphb/blindness-deafness" && mark === "fail" && target.hasBlindnessDeafness) {
-        issues.block("answer", "Blindness/Deafness is already on this target. Resolve overlapping casts manually.", { instanceId });
-        return [];
-      }
-      const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";
-      if (damage && share !== "zero" && !portions) return [];
-      return [{
-        ...member(target), result: mark, affected: mark === "fail" && !!resolution.lasting,
-        effect: portions && share !== "zero" ? { kind: "damage", portions, share } : { kind: "none" },
-      }];
-    });
-    return {
-      rolls: { ...rolls, marks: intended.flatMap(({ instanceId }) => marks.get(instanceId) ?? []) },
-      outcomes,
-    };
+  if (resolution.kind === "save" && rolls.kind === "save") return settleSave(use, resolution, rolls, targets, intended, issues, seat);
+  if (resolution.kind === "attackSave" && rolls.kind === "attackSave") {
+    const { strike, damage, marks } = rolls;
+    // The attack belongs to its creature, never to a place in the list, so one that is no longer a target leaves it open.
+    if (strike.instanceId === undefined) issues.ask("Choose which target the attack is against.");
+    const struck = strike.instanceId === undefined ? [] : settleStrike(resolution.attack, strike, 0, targets, issues);
+    const saves = settleSave(use, resolution.save, { kind: "save", marks, ...(damage !== undefined && { damage }) }, targets, intended, issues, seat);
+    return { rolls: { ...rolls, marks: saves.rolls.marks }, outcomes: [...struck, ...saves.outcomes] };
   }
   return none;
 }

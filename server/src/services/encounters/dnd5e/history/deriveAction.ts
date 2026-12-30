@@ -676,7 +676,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (actionUse.strikes) {
       read.add(`vitals:${actionUse.request.intent.actor.instanceId}`);
       for (const [index, { targetId, attack }] of actionUse.strikes.entries()) {
-        observeAttack(targetId, attack !== "miss", rolls.kind === "attacks" ? rolls.attacks[index]?.bladeWard : undefined);
+        observeAttack(targetId, attack !== "miss", (rolls.kind === "attackSave" ? rolls.strike : rolls.kind === "attacks" ? rolls.attacks[index] : undefined)?.bladeWard);
         read.add(`vitals:${targetId}`);
       }
     }

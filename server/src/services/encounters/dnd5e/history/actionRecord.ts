@@ -117,8 +117,12 @@ export interface NewAction extends ActionRun, EncounterOperation {
     attack?: "hit" | "critical" | "miss";
     /** In casting order. Misses have no damage review, prevented hits have a zero outcome. */
     strikes?: ({ targetId: number; attack: "miss" } | { targetId: number; attack: "hit" | "critical"; damage: ReviewedDamage })[];
+    /** What the save after the attack dealt, to everyone who failed and was still up. Absent when it reached nobody. */
+    blast?: ReviewedDamage;
     /** The player whose submission the GM approved. Private. */
     requestedBy?: number;
+    /** The targets that submission named, for a use whose other targets the player is never told. */
+    requestedTargets?: number[];
   };
   /** Exact sheet counters changed by a reaction or action. */
   sheetUse?: SheetUse;

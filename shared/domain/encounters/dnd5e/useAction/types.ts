@@ -39,7 +39,7 @@ export type UseDefinitionKey =
   | "xphb/flame-strike" | "xphb/ice-storm" | "xphb/meteor-swarm" | "xphb/destructive-wave"
   | "xphb/heal" | "xphb/mass-heal" | "xphb/power-word-heal" | "xphb/armor-of-agathys"
   | "xphb/power-word-fortify" | "xphb/steel-wind-strike" | "xphb/chromatic-orb" | "xphb/sorcerous-burst" | "xphb/witch-bolt"
-  | "xphb/melfs-acid-arrow" | "xphb/vampiric-touch"
+  | "xphb/melfs-acid-arrow" | "xphb/vampiric-touch" | "xphb/ice-knife"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
@@ -148,6 +148,9 @@ export type UseRolls =
   }
   /** `others`: one total for each further damage type, in printed order. */
   | { kind: "save"; damage?: number; others?: (number | null)[]; agonizing?: boolean; wounded?: boolean; marks: { instanceId: number; mark: UseSaveMark }[] }
+  /** `strike.instanceId` names the attacked creature, wherever it stands among the targets. `damage` is the roll that
+   * everyone who fails takes, and `marks` are the saves of all targets, the attacked one's included. */
+  | { kind: "attackSave"; strike: UseStrike; damage?: number; marks: { instanceId: number; mark: UseSaveMark }[] }
   /** Nothing to roll or mark. Every target takes the lasting effect. */
   | { kind: "buff" };
 
@@ -225,6 +228,20 @@ export interface UseChoice {
   reminder?: (label: string) => string;
 }
 
+export interface UseAttacks {
+  /** `each`: one attack for every chosen target, at most `count`, and no target twice. */
+  kind: "attacks"; count: number; unit: "Ray" | "Beam" | "Strike" | "Attack"; bonus: number; damage: UseDamagePart; lasting?: never;
+  each?: true; melee?: boolean;
+  agonizing?: { modifier: number; roll: UseRoll; critical: UseRoll };
+}
+
+export interface UseSave {
+  kind: "save"; ability: PcAbility; dc: number; agonizing?: number;
+  /** Each type in `others` has its own roll, share and defenses. `choice`: the caster names the last one. */
+  damage?: { damageType: string; roll: UseRoll; woundedRoll?: UseRoll; others?: { damageType: string; roll: UseRoll }[]; choice?: boolean; onPass: "half" | "zero" };
+  lasting?: UseLasting;
+}
+
 export type UseResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; range: number; lasting?: never }
@@ -237,21 +254,13 @@ export type UseResolution =
     /** Up to `total`, divided among the targets. `temporary`: temporary HP, which a target with as many keeps its own of. */
     | { by: "pool"; total: number; temporary?: true }
   ))
-  | {
-    /** `each`: one attack for every chosen target, at most `count`, and no target twice. */
-    kind: "attacks"; count: number; unit: "Ray" | "Beam" | "Strike"; bonus: number; damage: UseDamagePart; lasting?: never;
-    each?: true; melee?: boolean;
-    agonizing?: { modifier: number; roll: UseRoll; critical: UseRoll };
-  }
+  | UseAttacks
   /** `chosen`: the caster names the damage type with `UseIntent.choice`. The parts have none until then.
    * `onMiss`: a miss rolls the ordinary damage too and deals this share of it. `drains`: see `drainedHealing`. */
   | { kind: "attack"; melee?: boolean; agonizing?: number; chosen?: true; onMiss?: "half"; drains?: true; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
-  | {
-    kind: "save"; ability: PcAbility; dc: number; agonizing?: number;
-    /** Each type in `others` has its own roll, share and defenses. `choice`: the caster names the last one. */
-    damage?: { damageType: string; roll: UseRoll; woundedRoll?: UseRoll; others?: { damageType: string; roll: UseRoll }[]; choice?: boolean; onPass: "half" | "zero" };
-    lasting?: UseLasting;
-  }
+  | UseSave
+  /** One attack against one of the targets, then a save by all of them, that one included. The attack is settled whole first. */
+  | { kind: "attackSave"; attack: UseAttacks; save: UseSave; lasting?: never }
   | { kind: "buff"; lasting: UseLasting };
 
 /** What only the table can see. Shown, never asked back. */
@@ -389,7 +398,7 @@ type RolledShare = Extract<DamageInput, { mode: "rolled" }>["share"];
 
 /** One target's part, before its own HP, defenses and immunities. */
 export type UseOutcome = UseMember & {
-  /** Zero-based index for a spell with independent attacks. */
+  /** Zero-based index for a spell with independent attacks. Beside a save, it tells the attack from the target's save. */
   strike?: number;
   result?: UseAttackGrade | UseSaveMark;
   effect:

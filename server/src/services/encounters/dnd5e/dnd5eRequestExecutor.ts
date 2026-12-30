@@ -38,7 +38,7 @@ import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import { approveProposal } from "./actionProposals.js";
 import type { ActionEffect } from "./actionEffects.js";
-import { assertNoSurvivalChoice, prepareActionUse, type PreparedStrike } from "./prepareActionUse.js";
+import { assertNoSurvivalChoice, prepareActionUse, type PreparedBlast, type PreparedStrike } from "./prepareActionUse.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
@@ -242,6 +242,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** What the caster regains from the damage of its own hit. */
     private drain?: Extract<DnD5eEncounterEvent, { type: "heal" }>;
     private strikes?: PreparedStrike[];
+    /** The save that follows the attack, for a use that asks for both. */
+    private blast?: PreparedBlast;
     /** Who holds a Hunter's Mark that damage cannot end, as the request found them. No hit of a request starts another focus. */
     private relentless: ReadonlySet<number> = new Set();
     private reviewer?: UserDB;
@@ -480,6 +482,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             } else if ("strikes" in prepared) {
                 this.reviewer = user;
                 this.strikes = prepared.strikes;
+                this.blast = prepared.blast;
             } else if (prepared.hit) {
                 this.reviewer = user;
                 this.reviewedDamage = await this.prepareDamage(this.transaction, this.state,
@@ -877,7 +880,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (this.actionUse.attack || this.strikes) {
                 const { actor, targets } = this.actionUse.request.intent;
                 this.spendAttackRider("viciousMockery", actor.instanceId, applied);
-                if (this.strikes) return [...applied, ...this.applySpellAttacks(this.actionUse, this.strikes)];
+                if (this.strikes) {
+                    applied.push(...this.applySpellAttacks(this.actionUse, this.strikes));
+                    const damage = this.blast?.(id => this.findEntity(id));
+                    if (damage) {
+                        this.actionUse.blast = { command: damage.history, outcomes: damage.results };
+                        applied.push(...this.applyReviewedDamage(damage));
+                    }
+                    return applied;
+                }
                 this.spendAttackRider("guidingBolt", targets[0].instanceId, applied);
                 if (this.actionUse.attack === "miss" && !this.afterHit && !this.reviewedDamage) return applied;
             }

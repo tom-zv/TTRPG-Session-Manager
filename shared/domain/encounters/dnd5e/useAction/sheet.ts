@@ -115,7 +115,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   if (who !== "other" && shared && sheet.build.features.some(feature => feature.source.name.trim() === "Share Spells")) {
     notes.push("Cast on yourself, this can also affect your beast within 30 feet through Share Spells. Give the beast its part by hand.");
   }
-  if (definition.checksCast && definition.resolution.kind === "save") for (const { source } of sheet.build.features) {
+  if (definition.checksCast && (definition.resolution.kind === "save" || definition.resolution.kind === "attackSave")) for (const { source } of sheet.build.features) {
     const name = source.name.trim();
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
   }
@@ -124,13 +124,13 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     notes.push("Words of Creation can target a second creature within 10 feet of the first. Give it its healing and endings by hand.");
   }
   // Spells whose damage features can add to after the roll, which the attack's own total leaves out.
-  if (definition.resolution.kind === "attacks" && definition.resolution.each ||
+  if (definition.resolution.kind === "attacks" && definition.resolution.each || definition.resolution.kind === "attackSave" ||
       definition.resolution.kind === "attack" && definition.ordinaryClass) {
     for (const name of ["Fire's Burn", "Frost's Chill", "Celestial Revelation"]) {
       if (has(name)) notes.push(`Add ${name}'s extra damage with Damage.`);
     }
-    const melee = !!definition.resolution.melee;
-    if (definition.level > 0 && definition.resolution.kind === "attack") {
+    const melee = definition.resolution.kind !== "attackSave" && !!definition.resolution.melee;
+    if (definition.level > 0 && definition.resolution.kind !== "attacks") {
       if (!melee && has("Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
       if (has("Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
     }
@@ -225,7 +225,8 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
 const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
   ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
 
-function spellResolution({ resolution, targeting, level, slotVariants, slotReminder }: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
+function spellResolution(definition: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
+  const { resolution, targeting, level, slotVariants, slotReminder } = definition;
   const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
   const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
   // One modifier per roll, including on a critical hit or a shared area roll.
@@ -285,6 +286,12 @@ function spellResolution({ resolution, targeting, level, slotVariants, slotRemin
         } }),
       };
     }
+    case "attackSave": {
+      const part = (of: SpellDefinition["resolution"]) =>
+        spellResolution({ ...definition, resolution: of, targeting: { ...targeting, max: { base: 1, perLevel: 0 } } }, spell, above, bonus, agonizing);
+      const attack = part(resolution.attack), save = part(resolution.save);
+      return "code" in attack || attack.kind !== "attacks" || "code" in save || save.kind !== "save" ? missing : { kind: "attackSave", attack, save };
+    }
     case "restore": return resolution;
     case "stabilize": return { kind: "stabilize", range: spareRange(above) };
     case "buff": return { kind: "buff", lasting: { ...resolution.lasting, ...slotted } };
@@ -323,7 +330,8 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
     ? /^(?:Enhanced Bond|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : undefined;
   const fiery = definition.choice && [checks].flat().includes("fire");
-  const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
+  const riders = key === "xphb/ice-knife" ? /^(?:Piercer|Overchannel|Spell Overload|Elemental Affinity|Elemental Adept|Careful Spell)$/i
+    : key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
     : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
     : attackRiders && (resolution.kind === "attack" || resolution.kind === "attacks") ? attackRiders
     : definition.checksCast ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i

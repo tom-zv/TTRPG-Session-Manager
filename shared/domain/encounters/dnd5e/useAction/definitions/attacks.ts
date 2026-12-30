@@ -165,4 +165,17 @@ export const ATTACK_SPELLS: readonly SpellDefinition[] = [
       lasting: { preset: "core/spells/vampiric-touch", conditions: [], concentration: true, evenOnMiss: true, onCaster: true },
     }, checks: "necrotic",
   },
+  {
+    // PHB 2024 p. 287
+    key: "xphb/ice-knife", revision: 1, name: "Ice Knife", book: "XPHB", level: 1, text: "1uosl3645hr", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Druid", "Sorcerer", "Wizard"], components: "2es25oag3bu" },
+    school: "conjuration", checksCast: true,
+    byHand: ["Check S and M (water, ice or a focus). Ranged attack within 60 feet. Hit or miss, include every creature within 5 feet of the attacked one. A critical hit doubles only the Piercing dice."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: {
+      kind: "attackSave",
+      attack: { kind: "attacks", unit: "Attack", damageType: "piercing", dice: { count: 1, sides: 10 } },
+      save: { kind: "save", ability: "dex", damage: { damageType: "cold", dice: { sides: 6, count: 2, perLevel: 1 }, onPass: "zero" } },
+    }, checks: ["piercing", "cold"],
+  },
 ];

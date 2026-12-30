@@ -8,12 +8,13 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { preventsZero, type DeathPrevention } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
+import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { PcAbility, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
-import { choiceName, spellDefinition, targetType, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { choiceName, saveOf, spellDefinition, targetType, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { agonizingBlast, tomeGrant } from "shared/domain/encounters/dnd5e/useAction/invocations.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -41,7 +42,8 @@ type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetU
   | { grants: Extract<DnD5eEncounterEvent, { type: "setTempHp" }>[] }
   /** `drain`: what the caster regains from the hit, unless something keeps it from regaining HP by then. */
   | { hit?: DamageRequest; drain?: Extract<DnD5eEncounterEvent, { type: "heal" }> }
-  | { strikes: PreparedStrike[] }
+  /** `blast`: what the save after the attack deals, once the attack is settled. */
+  | { strikes: PreparedStrike[]; blast?: PreparedBlast }
 );
 
 /** The sheet names the record. The submitter still needs access to that exact printing. */
@@ -164,6 +166,41 @@ async function prepareStrikes(
   });
 }
 
+/** Settles the damage of a save that follows an attack. It throws when the board no longer fits what the GM reviewed. */
+export type PreparedBlast = (current: (instanceId: number) => DnD5eEntityState) => PreparedDamage | null;
+
+/**
+ * The whole area at once, on the board the attack left: one roll, and each recipient's own defenses read before anyone takes
+ * any of it. A creature the attack dropped takes no more. One that makes death saves would, which is for the table.
+ */
+async function prepareBlast(
+  db: PoolConnection, state: DnD5eEncounterState, profiles: ReadonlyMap<number, EntityCombatProfile>, authority: PcEncounterAuthority,
+  viewer: PcSheetViewer, request: UseActionRequest, outcomes: UseOutcome[], attackedId: number,
+): Promise<PreparedBlast> {
+  const { saveDefenses, intent: { actor, targets, turn: { runId } } } = request;
+  if (!viewer.isGm || !saveDefenses || outcomes.length !== targets.length) throw new Error("The GM resolves this action.");
+  const facts = await loadDamageDefenses(db, state, viewer, saveDefenses.map(row => row.targetId), authority);
+  const offers = await readMasteries(db, viewer, state.id, targets.map((recipient, index) => ({ recipient, facts: saveDefenses[index] })));
+  return current => {
+    const attacked = current(attackedId);
+    const fell = attacked.currentHp <= 0 || attacked.inGrave;
+    if (fell && usesDeathSaves(profiles.get(attacked.templateId)!)) {
+      throw new Error("The attack drops a creature that makes death saves, before its save. Cast from the sheet and use Damage.");
+    }
+    const reached = outcomes.map(outcome => fell && outcome.instanceId === attackedId ? { ...outcome, effect: { kind: "none" } as const } : outcome);
+    const damage = reached.find(row => row.effect.kind === "damage")?.effect;
+    if (damage?.kind !== "damage") return null;
+    const recipients = saveRecipients(reached, saveDefenses);
+    const prepared = prepareDamageRequest({
+      encounterId: state.id, runId, source: actor, actionSource: { kind: "combatant", instanceId: actor.instanceId }, mode: "rolled",
+      expression: String(damage.portions.reduce((sum, part) => sum + part.amount, 0)), portions: damage.portions, recipients,
+    }, { encounterId: state.id, runId, source: actor, recipients: recipients.map(({ recipient }) => ({ recipient, facts: facts(recipient.instanceId) })) });
+    if (!prepared) throw new Error("Defenses changed. Review the saves or use Damage for an attack that changes them.");
+    for (const { targetId, amount } of prepared.hits) checkSurvival(offers.get(targetId)?.offer, amount, current(targetId));
+    return prepared;
+  };
+}
+
 /**
  * Only the locked copy and exact grant decide what to mark. Never accept a client HP or sheet command.
  * `viewer` judges the targets and the route. For an approved submission the sheet and its records are
@@ -216,8 +253,8 @@ export async function prepareActionUse(
     const problem = useCommitIssue(result.preview);
     if (problem) throw new Error(result.preview.issues[0]?.message ?? problem.message);
     if (result.preview.route !== "direct") throw new Error("The GM resolves this action.");
-    const { resolution } = result.preview.use;
-    if (resolution.kind === "save" && saveDc !== resolution.dc) throw new Error(`The save DC is ${resolution.dc}. Check the saves against it.`);
+    const save = saveOf(result.preview.use.resolution);
+    if (save && saveDc !== save.dc) throw new Error(`The save DC is ${save.dc}. Check the saves against it.`);
     return result.preview;
   };
   if (pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0, conditions: board.actor.conditions })) {
@@ -261,6 +298,7 @@ export async function prepareActionUse(
     : intent.impairment ? `${label} · ${intent.impairment === "blinded" ? "Blinded" : "Deafened"}` : label;
   const record: NonNullable<NewAction["actionUse"]> = {
     request, label: castLevel ? `${action}${ended} · level ${castLevel} slot` : action, ...(requestedBy !== undefined && { requestedBy }),
+    ...(approval && resolution.kind === "attackSave" && { requestedTargets: approval.targets }),
   };
   const lasting = await prepareActionEffect(db, owner, resolved, immunities);
   let prepared: Prepared = { record, lasting };
@@ -278,6 +316,11 @@ export async function prepareActionUse(
     }
   } else if (resolution.kind === "attacks") {
     prepared = { record, strikes: await prepareStrikes(db, state, authority, viewer, request, outcomes) };
+  } else if (resolution.kind === "attackSave" && intent.rolls.kind === "attackSave") {
+    const [strikes, saves] = [outcomes.filter(row => row.strike !== undefined), outcomes.filter(row => row.strike === undefined)];
+    if (strikes.length !== 1) throw new Error("Missing attack outcome.");
+    prepared = { record, strikes: await prepareStrikes(db, state, authority, viewer, request, strikes),
+      blast: await prepareBlast(db, state, profiles, authority, viewer, request, saves, strikes[0].instanceId) };
   } else if (resolution.kind === "attack") {
     const { attack, hit } = attackOutcome(state, request, outcomes[0]);
     record.attack = attack;
@@ -332,7 +375,7 @@ export async function prepareActionUse(
   const cast = row.play && reactionCast(input.play, row.play, input.revisions.build);
   const sheetUse = { entityId: actor.templateId, use: { name: label, spell, costs }, pools,
     ...(monk && { monk }), ...(cast && { cast }) };
-  const hits = "strikes" in prepared ? prepared.strikes.some(strike => strike.attack !== "miss") : "hit" in prepared && !!prepared.hit;
+  const hits = "strikes" in prepared ? prepared.strikes.some(strike => strike.attack !== "miss") || !!prepared.blast && outcomes.some(row => row.effect.kind === "damage") : "hit" in prepared && !!prepared.hit;
   const grant = "benefits" in prepared && prepared.benefits.some(event => event.type === "setTempHp") ||
     "grants" in prepared && prepared.grants.length > 0;
   authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences: hits || grant });

@@ -146,6 +146,17 @@ function reminderOf(command: ScheduleCommand, { changes }: ActionRecord, schedul
     : [...slices.flatMap(slice => slice.due), ...schedule.due].find(row => row.id === command.dueId)?.text;
 }
 
+/** What its attack left, who the GM added and who saved are the GM's. A player's row says only what was cast and how the
+ * attack went, so it reads the same whatever followed. */
+const savesAfterAttack = ({ actionUse }: ActionRecord) => actionUse?.request.intent.rolls.kind === "attackSave";
+
+/** Whom a player is told such an action was for: the targets their own request named, or the one attacked. */
+function toldTargets({ actionUse }: ActionRecord): Set<number> {
+  const rolls = actionUse?.request.intent.rolls;
+  const attacked = rolls?.kind === "attackSave" ? rolls.strike.instanceId : undefined;
+  return new Set(actionUse?.requestedTargets ?? (attacked === undefined ? [] : [attacked]));
+}
+
 // Never format a payload, custom label, or dependency key. Even a single operation
 // can include several intentions and replay-only consequences.
 function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule, own: boolean): string | null {
@@ -153,6 +164,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
   const strikes = action.actionUse?.strikes;
+  const secret = !gm && savesAfterAttack(action);
   // A target that kept its own temporary HP left no event, so the row reads the same with or without one.
   const divided = !!action.actionUse && grantsTempHp(action.actionUse.request.intent.definition.key);
   // Whether and how much a hit healed its caster would tell what the target's defenses left of it.
@@ -170,9 +182,14 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
         if (strike.attack === "miss") return "Miss";
         const grade = strike.attack === "critical" ? "Critical hit" : "Hit";
         const outcome = strike.damage.outcomes[0];
-        return exact ? `${grade} ${outcome.status === "zero" ? 0 : outcome.amount}` : grade;
+        return exact && !secret ? `${grade} ${outcome.status === "zero" ? 0 : outcome.amount}` : grade;
       }).join(" / "));
     } else if (attack || strikes) labels.add("Attack");
+    if (secret) return [...labels].join(", ");
+    if (savesAfterAttack(action)) {
+      const { blast } = action.actionUse;
+      labels.add(blast ? `Damage after saves ${blast.outcomes.map(result => result.status === "zero" ? 0 : result.amount).join(" / ")}` : "No damage after saves");
+    }
   }
   if (divided) labels.add("Temporary HP divided");
   let added = 0;
@@ -257,10 +274,10 @@ function actionResults(action: ActionRecord, recorded: CombatEventRecord[], name
   const strikes = action.actionUse?.strikes;
   if (strikes) {
     let index = 0;
-    return strikes.flatMap((strike): HistoryResult[] => {
-      if (strike.attack === "miss") return [];
-      const instanceId = strike.targetId;
-      const event = strike.damage.outcomes[0].status === "zero" ? null : recorded[index++];
+    // The damage of a save after the attack comes last, one event for each recipient that took any.
+    const outcomes = [...strikes.flatMap(strike => strike.attack === "miss" ? [] : strike.damage.outcomes[0]), ...action.actionUse?.blast?.outcomes ?? []];
+    return outcomes.flatMap(({ targetId: instanceId, status }): HistoryResult[] => {
+      const event = status === "zero" ? null : recorded[index++];
       const row = action.participants.find(row => row.instanceId === instanceId);
       if (!row || (event !== null && event?.targetInstanceId !== instanceId)) return [];
       return [{ instanceId, name: nameOf(row), event }];
@@ -331,9 +348,10 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     if (!summary) continue;
     // deriveAction records recipients first in outcome order, including Zero without an HP event.
     // A controller observed solely to authorize a hit is not a recipient.
-    const affected = recipientsOf(action);
+    const secret = !viewer.isGm && savesAfterAttack(action);
+    const affected = secret ? toldTargets(action) : recipientsOf(action);
     const recorded = eventsByVersion.get(action.version) ?? [];
-    const results = exact ? actionResults(action, recorded, nameOf).filter(row => viewer.isGm || !row.event?.isVoided) : [];
+    const results = exact && !secret ? actionResults(action, recorded, nameOf).filter(row => viewer.isGm || !row.event?.isVoided) : [];
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,

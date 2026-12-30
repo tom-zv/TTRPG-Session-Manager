@@ -135,15 +135,16 @@ function damageRiders(build: PcBuild, type: keyof typeof DAMAGE_TYPES, changes: 
 
 /** Use the matching school and distinguish an attack rider from a change to a save. */
 export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, { resolution, level, ...definition }: SpellDefinition) {
-  const attack = resolution.kind === "attack" || resolution.kind === "attacks";
-  const melee = attack && !!resolution.melee;
+  const both = resolution.kind === "attackSave";
+  const attack = both || resolution.kind === "attack" || resolution.kind === "attacks";
+  const melee = attack && !both && !!resolution.melee;
   const cantrip = level === 0;
   // The damage type alone cannot distinguish Arms of Hadar from Inflict Wounds.
   const school = definition.school ? new RegExp(`\\b${definition.school}\\b`, "i")
     : type === "piercing" ? /\btransmutation\b/i : type === "psychic" ? /\benchantment\b/i
     : type === "necrotic" || type === "poison" ? /\bnecromancy\b/i : /\bevocation\b/i;
   const changes = named(build, sentence => {
-    const rider = attack ? raisesAnyHit(sentence, melee) : sparesOnSave(sentence);
+    const rider = attack && raisesAnyHit(sentence, melee) || (both || !attack) && sparesOnSave(sentence);
     const changesCantrip = cantrip && /\bcantrips?\b/i.test(sentence) && /\bdamage\b/i.test(sentence)
       && (CHANGES.test(sentence) || /\b(?:half|also deal)\b/i.test(sentence));
     return (rider || changesCantrip || changesDamageSpell(sentence, DAMAGE_TYPES[type], school)) && !keepsRange(sentence);

@@ -1,4 +1,4 @@
-import type { UseResolution, UseRoll, UseStrike } from "./types.js";
+import type { UseAttacks, UseRoll, UseStrike } from "./types.js";
 
 /** Dice with a flat part. No total goes below zero. */
 export function useRoll(count: number, sides: number, flat = 0): UseRoll {
@@ -27,8 +27,11 @@ export const rollIssue = ({ text, min, max }: UseRoll, what?: string) =>
   `Enter ${min === max ? min : `${min} to ${max}`}${what ? ` for ${what}` : ""}${min === max ? "" : ` (${text})`}.`;
 export const inRoll = (total: number, { min, max }: UseRoll) => Number.isInteger(total) && total >= min && total <= max;
 
+/** "Ray 2". The one attack beside a save needs no number. */
+export const strikeLabel = (unit: UseAttacks["unit"], index: number) => unit === "Attack" ? unit : `${unit} ${index + 1}`;
+
 /** Agonizing Blast is optional on each hit. Use a helpful modifier by default and never assume a penalty. */
-export function strikeDice({ damage, agonizing }: Extract<UseResolution, { kind: "attacks" }>, strike: Pick<UseStrike, "grade" | "agonizing">) {
+export function strikeDice({ damage, agonizing }: Pick<UseAttacks, "damage" | "agonizing">, strike: Pick<UseStrike, "grade" | "agonizing">) {
   const applied = agonizing && (strike.agonizing ?? agonizing.modifier > 0);
   const dice = applied ? agonizing : damage;
   return { roll: strike.grade === "critical" ? dice.critical : dice.roll, applied: !!applied };

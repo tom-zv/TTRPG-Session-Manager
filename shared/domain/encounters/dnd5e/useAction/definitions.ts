@@ -1,5 +1,5 @@
 import type { PcAbility } from "../../../../DTO/pcSheets/types.js";
-import type { BoundUse, UseChoice, UseDefinitionKey, UseDefinitionRef, UseLasting, UseTableFact, UseTargeting } from "./types.js";
+import type { BoundUse, UseAttacks, UseChoice, UseDefinitionKey, UseDefinitionRef, UseLasting, UseResolution, UseSave, UseTableFact, UseTargeting } from "./types.js";
 import { ATTACK_SPELLS } from "./definitions/attacks.js";
 import { BUFF_SPELLS } from "./definitions/buffs.js";
 import { RECOVERY_SPELLS } from "./definitions/recovery.js";
@@ -32,6 +32,9 @@ interface SaveDamage {
 
 type DamageCheck = "bludgeoning" | "cold" | "piercing" | "psychic" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
 
+interface SpellAttacks { kind: "attacks"; unit: UseAttacks["unit"]; damageType: string; dice: { count: number; sides: number }; each?: true; melee?: boolean; lasting?: never }
+interface SpellSave { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
+
 type SpellResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; lasting?: never }
@@ -42,11 +45,13 @@ type SpellResolution =
     | { by: "full" }
     | { by: "pool"; total: number; temporary?: true }
   ))
-  | { kind: "attacks"; unit: "Ray" | "Beam" | "Strike"; damageType: string; dice: { count: number; sides: number }; each?: true; melee?: boolean; lasting?: never }
+  | SpellAttacks
   /** `chosen`: `damageType` is empty and the definition's `choice` names it. `burst`: see `UseRoll.burst`.
    * `onMiss` and `drains`: see the bound attack. */
   | { kind: "attack"; melee?: boolean; damageType: string; chosen?: true; burst?: true; onMiss?: "half"; drains?: true; dice: SpellDice; lasting?: UseLasting }
-  | { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
+  | SpellSave
+  /** See the bound one. */
+  | { kind: "attackSave"; attack: SpellAttacks; save: SpellSave; lasting?: never }
   | { kind: "buff"; lasting: UseLasting };
 
 interface Reviewed {
@@ -105,6 +110,10 @@ const attackOf = (key: UseDefinitionKey) => {
 export const damagesOnMiss = (key: UseDefinitionKey) => !!attackOf(key)?.onMiss;
 /** A hit heals the caster for half the damage it deals. */
 export const drainsTarget = (key: UseDefinitionKey) => !!attackOf(key)?.drains;
+
+/** The save a use asks for, on its own or after an attack. */
+export const saveOf = (resolution?: UseResolution): UseSave | undefined =>
+  resolution?.kind === "save" ? resolution : resolution?.kind === "attackSave" ? resolution.save : undefined;
 
 export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
 

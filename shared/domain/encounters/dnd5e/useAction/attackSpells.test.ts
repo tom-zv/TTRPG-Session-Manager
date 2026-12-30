@@ -12,7 +12,7 @@ import type { UseDefinitionKey, UsePayment, UseRolls } from "./types.js";
 const KEYS = {
   fortify: "xphb/power-word-fortify", windStrike: "xphb/steel-wind-strike", orb: "xphb/chromatic-orb",
   burst: "xphb/sorcerous-burst", witchBolt: "xphb/witch-bolt",
-  acidArrow: "xphb/melfs-acid-arrow", vampiricTouch: "xphb/vampiric-touch",
+  acidArrow: "xphb/melfs-acid-arrow", vampiricTouch: "xphb/vampiric-touch", iceKnife: "xphb/ice-knife",
 } as const satisfies Partial<Record<SpellKey, UseDefinitionKey>>;
 
 // The fixtures have stand-in text and components, so the review accepts those here.
@@ -50,7 +50,8 @@ function cast(key: keyof typeof KEYS, className: "Cleric" | "Sorcerer" | "Wizard
   const { sheet, source } = caster(key, className, level);
   const payment: UsePayment = slot ? { kind: "slot", poolId: `slot:${slot}`, marked: false } : { kind: "none" };
   const kind = key === "fortify" ? "heal" : key === "windStrike" ? "attacks" : "attack";
-  const intent = sheetIntent(sheet, source, payment, (kind === "attacks" ? { kind, attacks: [] } : { kind }) as UseRolls, targets);
+  const blank: UseRolls = key === "iceKnife" ? { kind: "attackSave", strike: {}, marks: [] } : kind === "attacks" ? { kind, attacks: [] } : { kind } as UseRolls;
+  const intent = sheetIntent(sheet, source, payment, blank, targets);
   return (rolls: UseRolls, changes: Partial<typeof intent> = {}, seat: "gm" | "player" = "gm", hexed = false) => {
     const result = reviewUse({ ...intent, ...changes, rolls }, { kind: "pc", sheet, evidence: { from: "sheet" } },
       board(seat, hexed ? others.map(row => ({ ...row, hexed: true })) : others));
@@ -148,6 +149,50 @@ test("Vampiric Touch leaves its concentration on the caster, hit or miss, and re
   expect(cast("vampiricTouch", "Wizard", 5, 3, [self], [])(hit(10)).status).toBe("blocked");
 });
 
+type Knife = Extract<UseRolls, { kind: "attackSave" }>;
+const knife = (strike: Knife["strike"], damage: number | undefined, ...marks: [number, "pass" | "fail"][]): Knife =>
+  ({ kind: "attackSave", strike, ...(damage !== undefined && { damage }), marks: marks.map(([instanceId, mark]) => ({ instanceId, mark })) });
+
+test("an Ice Knife critical doubles the Piercing alone, and a higher slot adds to the Cold alone", () => {
+  // A level 3 slot: 1d10, and 4d6.
+  const review = cast("iceKnife", "Wizard", 5, 3, [A, B]);
+  const thrown = (grade: "hit" | "critical", piercing: number, cold: number) =>
+    review(knife({ instanceId: 2, grade, damage: piercing }, cold, [2, "fail"], [3, "fail"])).status;
+  expect([thrown("hit", 10, 24), thrown("hit", 11, 24), thrown("critical", 20, 24), thrown("critical", 21, 24), thrown("critical", 20, 25)])
+    .toEqual(["ready", "blocked", "ready", "blocked", "blocked"]);
+  const ready = review(knife({ instanceId: 2, grade: "hit", damage: 7 }, 15, [3, "pass"], [2, "fail"]));
+  expect(ready.outcomes).toMatchObject([
+    { instanceId: 2, strike: 0, result: "hit", effect: { portions: [{ damageType: "piercing", amount: 7 }] } },
+    { instanceId: 2, result: "fail", effect: { portions: [{ damageType: "cold", amount: 15 }], share: "full" } },
+    { instanceId: 3, result: "pass", effect: { kind: "none" } },
+  ]);
+  expect(parseUseIntent(ready.intent)).toEqual({ ok: true, value: ready.intent });
+});
+
+test("Ice Knife's attack stays with the creature it names, wherever that one stands, and is asked for again once it is gone", () => {
+  const review = cast("iceKnife", "Wizard", 1, 1, [A, B]);
+  const rolls = knife({ instanceId: 3, grade: "hit", damage: 7 }, 9, [2, "fail"], [3, "fail"]);
+  const struck = (targets: typeof A[]) => {
+    const marks = rolls.marks.filter(row => targets.some(target => target.instanceId === row.instanceId));
+    const { status, outcomes } = review({ ...rolls, marks }, { targets: targets.map(({ instanceId, templateId }) => ({ instanceId, templateId })) });
+    return [status, outcomes.find(row => row.strike === 0)?.instanceId];
+  };
+  expect([struck([A, B]), struck([B, A])]).toEqual([["ready", 3], ["ready", 3]]);
+  // Its answers never pass to whoever is left.
+  expect(struck([A])).toEqual(["blocked", undefined]);
+  expect(review(knife({}, 9, [2, "fail"], [3, "fail"]))).toMatchObject({ status: "incomplete", issues: [{ code: "unanswered" }] });
+});
+
+test("an Ice Knife that misses deals no Piercing and still asks every target for its save", () => {
+  const review = cast("iceKnife", "Wizard", 1, 1, [A, B]);
+  expect(review(knife({ instanceId: 2, grade: "miss" }, 9, [3, "fail"]))).toMatchObject({ status: "incomplete", issues: [{ instanceId: 2 }] });
+  expect(review(knife({ instanceId: 2, grade: "miss" }, undefined, [2, "fail"], [3, "pass"])).status).toBe("incomplete");
+  expect(review(knife({ instanceId: 2, grade: "miss" }, 9, [2, "fail"], [3, "pass"]))).toMatchObject({ status: "ready",
+    outcomes: [{ strike: 0, result: "miss", effect: { kind: "none" } }, { result: "fail", effect: { kind: "damage" } }, { result: "pass" }] });
+  // The player sends it without a save, and only the GM settles it.
+  expect(review(knife({ instanceId: 2, grade: "miss" }, 9), {}, "player")).toMatchObject({ route: "gm", status: "incomplete" });
+});
+
 test("Power Word Fortify divides 120 temporary HP and reads no balance", () => {
   const review = cast("fortify", "Cleric", 13, 7, [A, B]);
   const shares = (a: number, b: number) => review({ kind: "heal", amounts: [{ instanceId: 2, amount: a }, { instanceId: 3, amount: b }] }, {}, "player");
@@ -158,7 +203,8 @@ test("Power Word Fortify divides 120 temporary HP and reads no balance", () => {
 });
 
 test.each([["orb", "Wizard", "Elemental Affinity"], ["windStrike", "Wizard", "Overchannel"], ["fortify", "Cleric", "Wild Magic Surge"],
-  ["acidArrow", "Wizard", "Empowered Evocation"], ["vampiricTouch", "Wizard", "Overchannel"], ["vampiricTouch", "Wizard", "Undead Vitality"]] as const)(
+  ["acidArrow", "Wizard", "Empowered Evocation"], ["vampiricTouch", "Wizard", "Overchannel"], ["vampiricTouch", "Wizard", "Undead Vitality"],
+  ["iceKnife", "Wizard", "Piercer"], ["iceKnife", "Sorcerer", "Elemental Affinity"], ["iceKnife", "Sorcerer", "Careful Spell"], ["iceKnife", "Wizard", "Overchannel"]] as const)(
   "%s is left to the table for a sheet with %s's %s", (key, className, name) => {
     const { sheet, source } = caster(key, className, 17, [name]);
     expect(pcUseOffer(sheet, source, { from: "sheet" })).toMatchObject({ code: "modified" });

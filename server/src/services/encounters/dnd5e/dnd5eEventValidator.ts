@@ -342,6 +342,15 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
           Array.isArray(attackDefenses) && attackDefenses.length === hits.length &&
           hits.every(({ instanceId }, i) => instanceId !== undefined && knownDefenseFacts(attackDefenses[i], instanceId));
       }
+      if (rolls.kind === "attackSave") {
+        // The attack's defenses only for a hit, and everyone's for the save.
+        const { instanceId, grade } = rolls.strike;
+        const hits = grade === "miss" ? 0 : 1;
+        return defenses === undefined && id(saveDc) && instanceId !== undefined && targets.some(target => target.instanceId === instanceId) &&
+          Array.isArray(attackDefenses) && attackDefenses.length === hits && (!hits || knownDefenseFacts(attackDefenses[0], instanceId)) &&
+          Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
+          targets.every((target, index) => knownDefenseFacts(saveDefenses[index], target.instanceId));
+      }
       if (attackDefenses !== undefined) return false;
       if (rolls.kind === "save") {
         if (defenses !== undefined || !id(saveDc)) return false;
