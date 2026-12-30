@@ -69,7 +69,7 @@ function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
 }
 
 const reversible = new Set<DnD5eEncounterEvent["type"]>([
-  "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setReactionUsed", "namedReaction", "setConditions",
+  "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "stabilize", "setReactionUsed", "namedReaction", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
   "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
   "schedule", "remindersPlanned", "remindersDue",
@@ -106,8 +106,13 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
   if (action.source !== "player" || action.actorUserId !== viewer.userId) return false;
   let board = before;
   // The GM's reminders ride on the turn that passed them. They are no part of what the player did.
-  const appliedEvents = action.appliedEvents.filter((event, index) =>
-    event.type !== "remindersDue" && !removedGuardianGrant(action, index) && !wizardConsequence(action, index));
+  const appliedEvents = action.appliedEvents.filter((event, index, events) => {
+    // Authorize the actual third save below, including any concentration loss that followed it.
+    const prior = events[index - 1];
+    if (event.type === "stabilize" && prior?.type === "setDeathSaves" && prior.values.targetId === event.values.targetId &&
+        prior.values.successes === 3 && prior.values.failures < 3) return false;
+    return event.type !== "remindersDue" && !removedGuardianGrant(action, index) && !wizardConsequence(action, index);
+  });
   const entity = (id: number) => board.entityStates.find(row => row.instanceId === id);
   const profile = (id: number) => {
     const row = entity(id);
@@ -213,6 +218,15 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         (consequence && (consequence.type !== "effectChange" || consequence.values.kind !== "turn")) ||
         !turnAccess(rosterState(before), viewer,
         id => profilesByTemplateId.get(id))?.eligible) return false;
+      continue;
+    }
+    if (event.type === "stabilize") {
+      // A direct cast needs control of the caster and a visible, eligible ally, checked above and here.
+      const intent = action.actionUse?.request.intent;
+      const { targetId } = event.values;
+      const target = profile(targetId);
+      if (intent?.rolls.kind !== "stabilize" || intent.targets[0]?.instanceId !== targetId ||
+          !target || !usesDeathSaves(target) || hpDisplay(targetId) !== "exact") return false;
       continue;
     }
     if (event.type === "setDeathSaves") {

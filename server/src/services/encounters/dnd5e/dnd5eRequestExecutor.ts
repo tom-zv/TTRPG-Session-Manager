@@ -468,6 +468,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if ("heals" in prepared) {
                 for (const heal of prepared.heals) this.authorizeEvent(heal, user);
                 this.sheetEvents = prepared.heals;
+            } else if ("stabilize" in prepared) {
+                // Only the locked Use review can authorize this benefit on another player's ally.
+                this.sheetEvents = [prepared.stabilize];
             } else if ("strikes" in prepared) {
                 this.reviewer = user;
                 this.strikes = prepared.strikes;
@@ -998,6 +1001,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } }
             : end || (event.type === "resetEncounter" ? { type: event.type, values: {} } : event);
         const applied = [...lead, recorded, ...generated];
+        // Keep the actual save in replay for statistics, then clear the counters in a separate step.
+        if (event.type === "setDeathSaves" && event.values.successes === 3 && event.values.failures < 3) {
+            const stable = { type: "stabilize", values: { targetId: event.values.targetId } } as const;
+            this.applyEvent(stable);
+            applied.push(stable);
+        }
         if (before && (isPlacement(event) || opensTurn(event, before, rosterState(this.state)))) {
             this.reconcilePlacement(before, event, applied);
         }

@@ -93,7 +93,7 @@ function fight(overrides: Record<number, Partial<DnD5eEntityState>> = {}) {
     history.push({ ...history[0], operationId, version: ++context.state.version, kind, appliedEvents: [], changes: [],
       isEffective: true, lastReversalId: null, reversal: { kind, targets: plan.preview.targets } });
   }
-  return { context, record, act, effect, apply, nextTurn, hit, compare, commit };
+  return { context, record, act, effect, apply, nextTurn, hit, compare, commit, profilesByTemplateId };
 }
 
 const line = ({ kind, name, subject, before, after }: HistoryOutcome) =>
@@ -136,6 +136,10 @@ const looked: [string, (game: Fight) => ActionRecord, string[]][] = [
     game.act(damage(1, 10));
     return game.act({ type: "setDeathSaves", values: { targetId: 1, successes: 0, failures: 3 } });
   }, ["deathSaves · Orin · 0/3 → 0/0", "life · Orin · dead → down"]],
+  ["a third successful death save", game => {
+    game.act(damage(1, 10), { type: "setDeathSaves", values: { targetId: 1, successes: 2, failures: 1 } });
+    return game.act({ type: "setDeathSaves", values: { targetId: 1, successes: 3, failures: 1 } }, { type: "stabilize", values: { targetId: 1 } });
+  }, ["deathSaves · Orin · 0/0 → 2/1", "life · Orin · stable → down"]],
   ["maximum HP", game => game.act({ type: "setHp", values: { targetId: 1, hp: 14 } }), ["hp · Orin · 14 → 10", "maxHp · Orin · 14 → 10"]],
   ["initiative", game => game.act({ type: "rosterChange", values: { type: "initiative", instanceId: 3, initiative: 25 } }),
     ["initiative · Goblin 2 · 25 → 17", "order · null → null"]],
@@ -469,6 +473,21 @@ test("A rewind is reviewed as one, with the net result of every action it covers
 });
 
 describe("a player", () => {
+  test("sees stability on a correction only for an undisguised recipient with exact HP", () => {
+    for (const disguised of [false, true]) {
+      const game = fight({ 2: { currentHp: 0, publicIdentity: { disguised } } });
+      const { state } = game.context;
+      game.profilesByTemplateId.set(102, combatProfile(102, { role: "npc", settings: { combat: { deathSaves: true } } }));
+      state.settings = { ...state.settings, visibility: { monsterHp: "exact" } };
+      const action = game.act({ type: "stabilize", values: { targetId: 2 } });
+      expect(read(game.compare("undo", action, player))).toEqual({
+        review: true, lines: disguised ? [] : ["life · Goblin 1 · stable → down"],
+      });
+      state.settings = { ...state.settings, visibility: { monsterHp: "status" } };
+      expect(game.compare("undo", action, player).outcomes).toEqual([]);
+    }
+  });
+
   test("reads numbers only where the board shows them, and nothing of anyone out of sight", () => {
     const game = fight({ 3: { hidden: true } });
     const hit = game.act(damage(0, 2), damage(2, 10), damage(3, 4), { type: "setReactionUsed", values: { targetId: 3, used: true } });

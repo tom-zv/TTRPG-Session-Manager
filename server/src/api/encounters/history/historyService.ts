@@ -189,6 +189,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "setCurrentHp": labels.add(exact ? `HP set to ${event.values.hp}` : "HP updated"); break;
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;
+      case "stabilize": if (exact) labels.add("Stabilized"); break;
       case "setReactionUsed": labels.add(event.values.used ? "Reaction used" : "Reaction ready"); break;
       case "namedReaction": labels.add(action.sheetUse ? reactionUseText(action.sheetUse.use) : "Reaction used"); break;
       case "setConditions": labels.add("Conditions updated"); break;
@@ -304,12 +305,16 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     }
     if (!viewer.isGm && action.reversal && !isTold(action.reversal.targets)) continue;
     if (action.participants.some(row => !isVisibleTo(viewer, row) || hidden.has(row.instanceId))) continue;
+    // Even the spell's name would confirm the target was alive at zero HP and uses death saves.
+    const stabilizes = action.appliedEvents.some(event => event.type === "stabilize");
     const exact = viewer.isGm || action.participants.every(row => {
+      if (stabilizes && (row.identity?.disguised || run.identity(row.instanceId)?.disguised)) return false;
       const profile = profilesByTemplateId.get(row.templateId);
       return row.role && profile && hpDisplayFor(viewer, { role: row.role },
         { ...state.settings, visibility: action.visibility }) === "exact" &&
         hpDisplayFor(viewer, profile, state.settings) === "exact";
     });
+    if (stabilizes && action.actionUse && !exact) continue;
     const own = action.actorUserId === viewer.userId || action.actionUse?.requestedBy === viewer.userId;
     const summary = describe(action, viewer.isGm, exact, schedule, own);
     if (!summary) continue;

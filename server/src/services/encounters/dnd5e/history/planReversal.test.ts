@@ -13,7 +13,7 @@ import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import type { PcClassId, PcFeatureId, PcPoolId, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcPoolId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { expireVolumeTriggers } from "shared/domain/encounters/dnd5e/pcWizard/volumePowers.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { classId as arcane, wizardBuild, wizardPlay, wizardSheet } from "shared/domain/encounters/dnd5e/pcWizard/fixtures.testSupport.js";
@@ -48,7 +48,7 @@ function table() {
     viewer: { userId: 1, isGm: true, isCurrentMember: true }, profilesByTemplateId,
   };
   function record(...appliedEvents: DnD5eEncounterEvent[]) {
-    return journal(appliedEvents);
+    return journal(appliedEvents).row;
   }
   /** A reviewed hit of 14, by a combatant or uncredited, with a share for each recipient. */
   function review(sourceId: number | null, shares: [number, "full" | "half" | "zero"][]) {
@@ -62,18 +62,18 @@ function table() {
     const command: DamageRequest = { encounterId: 12, runId: null, ...source, mode: "resolved", expression: "14", amount: 14, recipients };
     const prepared = prepareDamageRequest(command, { encounterId: 12, runId: null, source: source.source, recipients });
     if (!prepared) throw new Error("Refused");
-    return journal(prepared.hits.map(hit => damage(hit.targetId, hit.amount)), prepared);
+    return journal(prepared.hits.map(hit => damage(hit.targetId, hit.amount)), prepared).row;
   }
-  function journal(appliedEvents: DnD5eEncounterEvent[], reviewed?: PreparedDamage) {
+  function journal(appliedEvents: DnD5eEncounterEvent[], reviewed?: PreparedDamage, actionUse?: ActionRecord["actionUse"]) {
     const { state, runId, encounterId, viewer } = context;
-    const { action } = deriveAction(state, {
+    const { action, combatEvents } = deriveAction(state, {
       appliedEvents, version: state.version + 1, operationId: crypto.randomUUID(), encounterId, createdAt: new Date().toISOString(),
-    }, { recordedBy: viewer, profilesByTemplateId, campaignId: 1, damage: reviewed });
+    }, { recordedBy: viewer, profilesByTemplateId, campaignId: 1, damage: reviewed, actionUse });
     for (const event of appliedEvents) DnD5eEventProcessor.applyEvent(state, event);
     state.version++;
     const row: ActionRecord = { ...action, runId, pcAuthority: [], isEffective: true, lastReversalId: null };
     history.push(row);
-    return row;
+    return { row, combatEvents };
   }
   function preview(kind: ActionReversal["kind"], action: ActionRecord) {
     const result = previewReversal(context, kind, action.operationId);
@@ -108,7 +108,7 @@ function table() {
     });
     return plan.statistics;
   }
-  return { context, record, review, preview, commit, profilesByTemplateId };
+  return { context, record, review, preview, commit, profilesByTemplateId, journal };
 }
 
 /** Two characters with two counters each. A use pays one, as the server records it. */
@@ -1072,6 +1072,53 @@ test("A player can correct a batch that reaches zero before setting death saves"
   const batch = record(damage(0, 10), { type: "setDeathSaves", values: { targetId: 0, successes: 1, failures: 0 } });
   commit(preview("undo", batch));
   expect(context.state.entityStates[0]).toMatchObject({ currentHp: 10, deathSaveSuccesses: 0 });
+});
+
+test("A player can undo and redo a third save but cannot reverse an unpaired stabilization", () => {
+  const { context, record, preview, commit } = table();
+  context.viewer = player;
+  Object.assign(context.state.entityStates[0], { currentHp: 0, deathSaveSuccesses: 2, deathSaveFailures: 1 });
+  const stable = { type: "stabilize", values: { targetId: 0 } } as const;
+  const third = record({ type: "setDeathSaves", values: { targetId: 0, successes: 3, failures: 1 } }, stable);
+  commit(preview("undo", third));
+  expect(context.state.entityStates[0]).toMatchObject({ deathSaveSuccesses: 2, deathSaveFailures: 1 });
+  expect(context.state.entityStates[0].stable).toBeUndefined();
+  commit(preview("redo", third));
+  expect(context.state.entityStates[0]).toMatchObject({ stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
+  expect(previewReversal(context, "undo", record(stable).operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+});
+
+test("A player's Spare the Dying on an ally reverses with both counters, and a repeat cast protects the first", () => {
+  const { context, journal, preview, commit, profilesByTemplateId, record } = table();
+  context.viewer = player;
+  profilesByTemplateId.set(101, combatProfile(101, { role: "pc" }));
+  Object.assign(context.state.entityStates[1], { currentHp: 0, affiliation: "ally", deathSaveSuccesses: 1, deathSaveFailures: 2 });
+  const cast = () => journal([{ type: "stabilize", values: { targetId: 1 } }], undefined, {
+    label: "Spare the Dying", request: { useId: crypto.randomUUID(), controllerRevision: 0, intent: {
+      version: 1, actor: { instanceId: 0, templateId: 100 }, targets: [{ instanceId: 1, templateId: 101 }],
+      source: { kind: "pcSpell", spellId: "spare" as PcSpellId, sourceId: "cleric" as PcSpellSourceId },
+      definition: { key: "xphb/spare-the-dying", revision: 1 }, fingerprint: "spell", payment: { kind: "none" },
+      turn: turnToken(rosterState(context.state), context.runId)!, rolls: { kind: "stabilize" },
+    } },
+  });
+  const { row: first, combatEvents } = cast();
+  const { row: again, combatEvents: repeated } = cast();
+  expect([...combatEvents, ...repeated]).toEqual([]);
+  expect(previewReversal(context, "undo", first.operationId)).toMatchObject({ reason: "dependency", blockerId: again.operationId });
+  commit(preview("undo", again));
+  expect(context.state.entityStates[1].stable).toBe(true);
+  commit(preview("undo", first));
+  expect(context.state.entityStates[1]).toMatchObject({ deathSaveSuccesses: 1, deathSaveFailures: 2 });
+  expect(context.state.entityStates[1].stable).toBeUndefined();
+  commit(preview("redo", first));
+  expect(context.state.entityStates[1]).toMatchObject({ stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
+  commit(preview("redo", again));
+  const hit = record(damage(1, 1));
+  expect(previewReversal(context, "undo", again.operationId)).toMatchObject({ reason: "dependency", blockerId: hit.operationId });
+  commit(preview("undo", hit));
+  expect(context.state.entityStates[1].stable).toBe(true);
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc" }));
+  expect(previewReversal(context, "undo", again.operationId)).toMatchObject({ reason: "forbidden" });
 });
 
 test("Undo and redo restore the interrupted schedule and invalidate each previous grant exactly once", () => {

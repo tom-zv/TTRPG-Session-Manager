@@ -34,7 +34,7 @@ import { payMastery, type SurvivalPayment } from "./monkMastery.js";
 import { enterMonkRound } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { isStable, type DnD5eEntityDetails, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { openingPartyPcs } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import type { DnD5eEncounterEvent, OpeningHp } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dnd5e/openingHp.js";
@@ -91,7 +91,7 @@ function lastingConditions(instance: DnD5eEntityState, now = Date.now()): PcCond
 
 function combatProjection(instance: DnD5eEntityState) {
   const { conditions, deathSaveSuccesses, deathSaveFailures, reactionUsed, isConcentrating } = instance;
-  return { conditions, deathSaveSuccesses, deathSaveFailures, reactionUsed, isConcentrating };
+  return { conditions, deathSaveSuccesses, deathSaveFailures, ...(isStable(instance) && { stable: true as const }), reactionUsed, isConcentrating };
 }
 
 function boardArmor(row: PcSheetRow) {

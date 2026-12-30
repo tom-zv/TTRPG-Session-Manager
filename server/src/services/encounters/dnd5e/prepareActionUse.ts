@@ -35,6 +35,7 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse; lasting?: ActionEffect } & (
   | { heals: Extract<DnD5eEncounterEvent, { type: "heal" }>[] }
+  | { stabilize: Extract<DnD5eEncounterEvent, { type: "stabilize" }> }
   | { hit?: DamageRequest }
   | { strikes: PreparedStrike[] }
 );
@@ -262,6 +263,10 @@ export async function prepareActionUse(
     const { attack, hit } = attackOutcome(state, request, outcomes[0]);
     record.attack = attack;
     prepared.hit = hit;
+  } else if (resolution.kind === "stabilize") {
+    const [outcome] = outcomes;
+    if (outcomes.length !== 1 || outcome.effect.kind !== "stabilize") throw new Error("Missing stabilization outcome.");
+    prepared = { record, stabilize: { type: "stabilize", values: { targetId: outcome.instanceId } } };
   } else if (resolution.kind === "heal") {
     if (outcomes.length !== targets.length) throw new Error("Missing healing outcome.");
     const heals = outcomes.map(({ instanceId, effect }) => {

@@ -286,7 +286,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
     if (event.type === "heal" || (event.type === "damage" && typeof event.values.stayAtOne === "object")) {
       read.add(`linkEdit:chillTouch:${id}`);
     }
-    if (isCombatRecordingEvent(event) || event.type === "moveToGrave" || event.type === "seedPcVitals") {
+    if (isCombatRecordingEvent(event) || event.type === "stabilize" || event.type === "moveToGrave" || event.type === "seedPcVitals") {
       read.add(`vitals:${id}`);
       write.add(`vitals:${id}`);
     }
@@ -619,6 +619,15 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (actionUse) {
     for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
+    if (actionUse.request.intent.rolls.kind === "stabilize") {
+      // The caster could act, and the recipient was alive even if already stable.
+      const { actor, targets } = actionUse.request.intent;
+      read.add("turn").add(`zeroHp:${actor.instanceId}`);
+      for (const { instanceId } of [actor, ...targets]) {
+        read.add(`conditions:${instanceId}`).add(`exhaustion:${instanceId}`);
+      }
+      if (!recordedBy.isGm) read.add("settings:visibility").add(`metadata:${targets[0].instanceId}`);
+    }
     // A miss still depends on earlier rolls having spent the attacker's Disadvantage
     // and any Advantage against this particular target.
     if (actionUse.attack || actionUse.strikes) read.add(`linkEdit:viciousMockery:${actionUse.request.intent.actor.instanceId}`);

@@ -353,22 +353,30 @@ test("Replaying authoritative template-rewritten and generated burial events rep
   expect(replay).toEqual(engine.snapshot());
 });
 
-test("Death-save counters can be set for an unburied zero-HP PC or opted-in NPC, and reaching three does not automatically bury it.", async () => {
+test("A third success stabilizes a PC or opted-in NPC after counting the actual save once. Three failures still take precedence.", async () => {
   for (const role of ["pc", "npc"] as const) {
     const profile = combatProfile(100, { role, settings: role === "pc" ? {} : { combat: { deathSaves: true } } });
     const engine = new RecordingEncounterEngine(
-      encounterState([encounterEntity(0, { currentHp: 0 })], { settings: auto }), async () => [profile],
+      encounterState([encounterEntity(0, { currentHp: 0, deathSaveSuccesses: 2, deathSaveFailures: 1 })], { settings: auto }), async () => [profile],
     );
 
-    for (const [successes, failures] of [[3, 0], [0, 3]]) {
-      const event = saves(successes, failures);
-      expect((await engine.dispatch(encounterRequest([event]), gm)).appliedEvents).toEqual([event]);
-      expect(engine.snapshot()).toMatchObject({
-        initiativeOrder: [0],
-        entityStates: [{ inGrave: false, currentHp: 0, deathSaveSuccesses: successes, deathSaveFailures: failures }],
-      });
-      expect(engine.snapshots.at(-1)).toEqual(engine.snapshot());
-    }
+    const third = saves(3, 1);
+    const request = encounterRequest([third]);
+    const operation = await engine.dispatch(request, gm);
+    expect(await engine.dispatch(request, gm)).toEqual(operation);
+    expect(operation.appliedEvents).toEqual([third, { type: "stabilize", values: { targetId: 0 } }]);
+    expect(engine.combatEvents).toMatchObject([{ event_type: "death_save", death_save_outcome: "success" }]);
+    expect(engine.snapshot()).toMatchObject({
+      initiativeOrder: [0],
+      entityStates: [{ inGrave: false, currentHp: 0, stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 }],
+    });
+    expect(engine.snapshots.at(-1)).toEqual(engine.snapshot());
+
+    const correction = saves(3, 3);
+    expect((await engine.dispatch(encounterRequest([correction]), gm)).appliedEvents).toEqual([correction]);
+    const [target] = engine.snapshot().entityStates;
+    expect(target).toMatchObject({ inGrave: false, currentHp: 0, deathSaveSuccesses: 3, deathSaveFailures: 3 });
+    expect(target.stable).toBeUndefined();
   }
 });
 

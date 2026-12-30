@@ -96,12 +96,13 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
     throw new ValidationError("Send the action without saving throw results. The GM records saves.");
   }
   const id = intent.actor.templateId;
-  const [profile] = await getCombatProfiles([id], db);
-  const member = canPropose(state, intent, profile, viewer.userId, controllerRevision);
+  const ids = new Set([id, ...intent.targets.map(target => target.templateId)]);
+  const profiles = new Map((await getCombatProfiles([...ids], db)).map(profile => [profile.id, profile]));
+  const member = canPropose(state, intent, profiles.get(id), viewer.userId, controllerRevision);
   const sheet = await readScopedSheet(db, id, viewer);
   if (!sheet || sheet.context.authority.kind !== "live" || sheet.context.authority.encounterId !== state.id) throw unavailable();
   const evidence = await evidenceFor(db, viewer, sheet, intent.source);
-  const board = actionBoardFacts(rosterState(state), run.runId, false, member, state.entityStates, () => undefined);
+  const board = actionBoardFacts(rosterState(state), run.runId, false, member, state.entityStates, id => profiles.get(id));
   const result = reviewUse(intent, { kind: "pc", sheet, evidence }, board);
   if (!result.ok) throw new HttpError(409, result.refusal.message);
   const { use, issues } = result.preview;

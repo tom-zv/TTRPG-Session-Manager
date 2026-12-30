@@ -246,6 +246,7 @@ describe("validateDnD5eEvent accepts a well-formed request and refuses each sing
   });
 
   test("Events only the server may produce are refused when a client sends them", () => {
+    expect(() => validateDnD5eEvent(event("stabilize", { targetId: 1 }))).toThrow(REFUSAL);
     for (const type of ["effectChange", "rosterChange", "restoreCombat", "nextTurn", "markSecondaryPc", "seedPcVitals", "nonsense"]) {
       expect(() => validateDnD5eEvent(event(type, { targetId: 1, templateId: 1 }))).toThrow(REFUSAL);
     }

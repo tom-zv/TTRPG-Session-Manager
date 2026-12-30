@@ -206,6 +206,7 @@ const DND5E_EVENT_AUTH_RULES = {
   setHidden: gmOnly,
   setConditions: gmOnly,
   seedPcVitals: () => false,
+  stabilize: () => false,
   markSecondaryPc: () => false,
   restoreCombat: () => false,
   // The locked planner also checks the actor and every original action.
