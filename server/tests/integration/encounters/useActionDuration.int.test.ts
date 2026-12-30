@@ -179,3 +179,38 @@ test.skipIf(!pinned).each([
   await t.reverse(operationId, true);
   expect(await t.apps()).toEqual(applied);
 });
+
+test.skipIf(!pinned)("Alter Self records the option chosen for it on the caster, and Undo takes it back", async () => {
+  const t = await caster("Alter Self", 2);
+  const use = t.cast([LIN]);
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  use.intent.choice = "natural-weapons";
+  expect(await t.apply(use)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ source: LIN, recipients: [{ instanceId: LIN }],
+    snapshot: { name: "Alter Self", concentration: true, variant: { key: "natural-weapons" }, reminders: [{ context: "active" }] } }]);
+  expect(await t.left()).toBe(1);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.apps(), await t.left()]).toEqual([[], 2]);
+});
+
+test.skipIf(!pinned)("an aura sits on its caster alone, replaces their concentration and comes back off with Undo", async () => {
+  const t = await caster("Aura of Life", 4, "Cleric");
+  const ward = await t.ward();
+  expect(await t.apply(t.cast([ORIN]))).toMatchObject({ success: false });
+  const use = t.cast([LIN]);
+  use.intent.replaces = ward.held;
+  expect(await t.apply(use)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ source: LIN, recipients: [{ instanceId: LIN }],
+    snapshot: { name: "Aura of Life", concentration: true, duration: { kind: "rounds", count: 100 } } }]);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect(await t.apps()).toEqual(ward.apps);
+});
+
+test.skipIf(!pinned)("a player wards an ally with Sanctuary directly, beside a held concentration", async () => {
+  const t = await caster("Sanctuary", 1, "Cleric");
+  const ward = await t.ward();
+  expect(await t.apply(t.cast([ORIN]))).toEqual({ success: true });
+  expect(await t.apps()).toEqual([...ward.apps, expect.objectContaining({ source: LIN,
+    recipients: [expect.objectContaining({ instanceId: ORIN })] })]);
+  expect((await t.apps()).at(-1)!.snapshot).toMatchObject({ name: "Sanctuary", duration: { kind: "rounds", count: 10 } });
+});

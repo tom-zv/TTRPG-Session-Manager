@@ -1,13 +1,54 @@
 import type { SpellDefinition } from "../definitions.js";
-import { ABILITY_CHOICE, ENERGY_CHOICE, RESISTANCE_CHOICE, SKILL_CHOICE } from "./choices.js";
+import { ABILITY_CHOICE, ALTER_SELF_CHOICE, ENERGY_CHOICE, FIRE_SHIELD_CHOICE, RESISTANCE_CHOICE, SKILL_CHOICE } from "./choices.js";
 
 export const BUFF_SPELLS: readonly SpellDefinition[] = [
+  {
+    // PHB 2024 p. 239
+    key: "xphb/alter-self", revision: 1, name: "Alter Self", book: "XPHB", level: 2, text: "1w7zsoke4ji", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    choice: ALTER_SELF_CHOICE,
+    byHand: ["Check V and S. Concentration, up to 1 hour. Apply the chosen option at the table.",
+      "A Magic action replaces the option. The record keeps the one chosen now, so note the change at the table."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/alter-self", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 244
+    key: "xphb/aura-of-life", revision: 1, name: "Aura of Life", book: "XPHB", level: 4, text: "18n4gc8xons", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Paladin"], components: "1i84upx9yz5" },
+    school: "abjuration",
+    byHand: ["Check V. Concentration, up to 10 minutes. The record sits on you. You and your allies have the benefit while within 30 feet of you, and the aura moves with you.",
+      "Apply at the table: Resistance to Necrotic damage, Hit Point maximums that can’t be reduced, and 1 Hit Point for an ally at 0 HP that starts its turn in the aura."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/aura-of-life", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 244
+    key: "xphb/aura-of-purity", revision: 1, name: "Aura of Purity", book: "XPHB", level: 4, text: "1p72iykxrbr", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Paladin"], components: "1i84upx9yz5" },
+    school: "abjuration",
+    byHand: ["Check V. Concentration, up to 10 minutes. The record sits on you. You and your allies have the benefit while within 30 feet of you, and the aura moves with you.",
+      "Apply at the table: Resistance to Poison damage, and Advantage on saves to avoid or end Blinded, Charmed, Deafened, Frightened, Paralyzed, Poisoned or Stunned."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/aura-of-purity", conditions: [], concentration: true } },
+  },
   {
     // PHB 2024 p. 245
     key: "xphb/barkskin", revision: 1, name: "Barkskin", book: "XPHB", level: 2, text: "0dkq2c2nev8", timing: "bonus action", applies: true,
     byHand: ["Choose a willing creature. For 1 hour, use AC 17 if its AC is lower."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/barkskin", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 245
+    key: "xphb/beacon-of-hope", revision: 1, name: "Beacon of Hope", book: "XPHB", level: 3, text: "1y69kiylbvl", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric"], components: "17g64q4awoz" },
+    school: "abjuration",
+    byHand: ["Check V and S. Choose any number of creatures within 30 feet. Concentration, up to 1 minute.",
+      "Each has Advantage on Wisdom saves and Death Saving Throws and regains the most Hit Points any healing can give. Enter the maximum when you heal one."],
+    targeting: { who: "creature", max: null, facts: ["range"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/beacon-of-hope", conditions: [], concentration: true,
+      reminder: "Advantage on Wisdom saves and Death Saving Throws. Healing restores the most it can." } },
   },
   {
     // PHB 2024 p. 247
@@ -23,6 +64,44 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Each target adds 1d4 to its attack rolls and saving throws."],
     targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/bless", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 248
+    key: "xphb/blur", revision: 1, name: "Blur", book: "XPHB", level: 2, text: "193ywe0y3bq", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "1i84upx9yz5" },
+    school: "illusion",
+    byHand: ["Check V. Concentration, up to 1 minute. Attack rolls against you have Disadvantage unless the attacker has Blindsight or Truesight. Use does not apply it."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/blur", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 250
+    key: "xphb/circle-of-power", revision: 1, name: "Circle of Power", book: "XPHB", level: 5, text: "127i28zpe49", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Paladin", "Wizard"], components: "1i84upx9yz5" },
+    school: "abjuration",
+    byHand: ["Check V. Concentration, up to 10 minutes. The record sits on you. You and your allies have the benefit while within 30 feet of you, and the aura moves with you.",
+      "Apply at the table: Advantage on saves against spells and magical effects, and no damage instead of half on a successful save. The damage review does not apply it."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/circle-of-power", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 252
+    key: "xphb/comprehend-languages", revision: 1, name: "Comprehend Languages", book: "XPHB", level: 1, text: "24fr0cexjgm", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "0tmkxntry4s" },
+    school: "divination",
+    byHand: ["Check V, S and M (soot and salt, or a focus). For 1 hour, you understand spoken and signed languages, and written ones while you touch the surface. Cast a ritual from the sheet."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/comprehend-languages", conditions: [], concentration: false,
+      reminder: "Understands spoken and signed languages, and written ones while touching the surface." } },
+  },
+  {
+    // PHB 2024 p. 259
+    key: "xphb/crusaders-mantle", revision: 1, name: "Crusader's Mantle", book: "XPHB", level: 3, text: "1f5ixdt02pt", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Paladin"], components: "1i84upx9yz5" },
+    byHand: ["Check V. Concentration, up to 1 minute. The record sits on you. You and your allies have the benefit while within 30 feet of you, and the aura moves with you.",
+      "Each adds 1d4 Radiant damage to weapon and Unarmed Strike hits, by hand."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/crusader-s-mantle", conditions: [], concentration: true } },
   },
   {
     // PHB 2024 p. 260
@@ -41,6 +120,25 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/death-ward", conditions: [], concentration: false } },
   },
   {
+    // PHB 2024 p. 262
+    key: "xphb/disguise-self", revision: 1, name: "Disguise Self", book: "XPHB", level: 1, text: "0lt7s3790ho", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    school: "illusion",
+    byHand: ["Check V and S. For 1 hour, you look different. Your token and statistics do not change.",
+      "Physical contact gives it away. A creature that takes the Study action and succeeds on Intelligence (Investigation) against your spell save DC sees the disguise."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/disguise-self", conditions: [], concentration: false,
+      reminder: "Looks different. Touch gives it away, and a Study action with Investigation against the spell save DC sees through." } },
+  },
+  {
+    // PHB 2024 p. 265
+    key: "xphb/divine-favor", revision: 1, name: "Divine Favor", book: "XPHB", level: 1, text: "0opyrrjf4b0", timing: "bonus action", applies: true,
+    ordinaryClass: { classes: ["Paladin"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. For 1 minute, add 1d4 Radiant damage to each of your weapon hits. The app does not add it."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/divine-favor", conditions: [], concentration: false } },
+  },
+  {
     // PHB 2024 p. 268
     key: "xphb/enhance-ability", revision: 1, name: "Enhance Ability", book: "XPHB", level: 2, text: "1m86sglcl26", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Cleric", "Druid", "Ranger", "Sorcerer", "Wizard"], components: "26zd0wqzc0p" },
@@ -56,6 +154,16 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Check V and S. Take the Dash action now. Concentration, up to 10 minutes. Until it ends, you can Dash again as a Bonus Action."],
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/expeditious-retreat", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 274
+    key: "xphb/fire-shield", revision: 1, name: "Fire Shield", book: "XPHB", level: 4, text: "0egyadnf6fh", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Druid", "Sorcerer", "Wizard"], components: "1gyvr3qjli1" },
+    choice: FIRE_SHIELD_CHOICE,
+    byHand: ["Check V, S and M (phosphorus, a firefly or a focus). 10 minutes, no concentration. You shed Bright Light for 10 feet and Dim Light 10 feet more.",
+      "Apply the Resistance at the table. A creature within 5 feet that hits you with a melee attack roll takes 2d8 damage: apply it by hand."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/fire-shield", conditions: [], concentration: false } },
   },
   {
     // PHB 2024 p. 276
@@ -93,6 +201,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 281
     key: "xphb/greater-invisibility", revision: 1, name: "Greater Invisibility", book: "XPHB", level: 4, text: "0t2qebvcyxk", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    school: "illusion",
     byHand: ["Check V, S and touch. Concentration, up to 1 minute; attacking or casting does not end it."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/greater-invisibility", conditions: ["invisible"], concentration: true } },
@@ -107,9 +216,21 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/guidance", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 286
+    key: "xphb/holy-aura", revision: 1, name: "Holy Aura", book: "XPHB", level: 8, text: "1zszudoa9lo", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric"], components: "1a2mf5q1f2h" },
+    school: "abjuration",
+    byHand: ["Check V, S and M (a reliquary worth 1,000+ GP). The cast keeps it. Concentration, up to 1 minute.",
+      "The record sits on you and the aura moves with you. Creatures you choose have the benefit while within 30 feet of you: Advantage on all saves, and other creatures have Disadvantage attacking them.",
+      "A Fiend or Undead that hits one with a melee attack roll makes a Constitution save or is Blinded until the end of its next turn. Roll it and use Effect."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/holy-aura", conditions: [], concentration: true } },
+  },
+  {
     // PHB 2024 p. 289
     key: "xphb/invisibility", revision: 1, name: "Invisibility", book: "XPHB", level: 2, text: "047vazsgcg3", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "00x89tc68gk" },
+    school: "illusion",
     byHand: ["Check V, S, M (an eyelash in gum arabic or a focus) and touch. Concentration, up to 1 hour; it ends for a creature after it makes an attack roll, deals damage or casts a spell."],
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/invisibility", conditions: ["invisible"], concentration: true } },
@@ -147,6 +268,26 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/mind-blank", conditions: [], concentration: false } },
   },
   {
+    // PHB 2024 p. 299
+    key: "xphb/mirror-image", revision: 1, name: "Mirror Image", book: "XPHB", level: 2, text: "0k130kgbxvn", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    school: "illusion",
+    byHand: ["Check V and S. 1 minute, no concentration. Each time an attack roll hits you, roll 1d6 per duplicate left. On any 3 or higher a duplicate takes the hit and is destroyed. A Blinded attacker or one with Blindsight or Truesight ignores them.",
+      "The app does not count duplicates or stop the hit. End the spell when all three are gone."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/mirror-image", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 303
+    key: "xphb/pass-without-trace", revision: 1, name: "Pass without Trace", book: "XPHB", level: 2, text: "0nrag6xzss6", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Druid", "Ranger"], components: "1xkwf50r1z0" },
+    school: "abjuration",
+    byHand: ["Check V, S and M (ashes of burned mistletoe, or a focus). Concentration, up to 1 hour. The record sits on you and the aura moves with you.",
+      "You and each creature you choose have +10 to Dexterity (Stealth) checks and leave no tracks while within 30 feet of you. Add it by hand."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/pass-without-trace", conditions: [], concentration: true } },
+  },
+  {
     // PHB 2024 p. 309
     key: "xphb/protection-from-energy", revision: 1, name: "Protection from Energy", book: "XPHB", level: 3, text: "1kvp7fje9so", timing: "action", applies: true,
     ordinaryClass: { classes: ["Cleric", "Druid", "Ranger", "Sorcerer", "Wizard"], components: "17g64q4awoz" },
@@ -154,6 +295,16 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Check V, S, touch and willingness. Concentration, up to 1 hour; apply Resistance to the chosen damage type at the table."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/protection-from-energy", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 309
+    key: "xphb/protection-from-evil-and-good", revision: 1, name: "Protection from Evil and Good", book: "XPHB", level: 1, text: "1771cb2stcp", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Druid", "Paladin", "Warlock", "Wizard"], components: "0jtgirlft48", consumed: true },
+    school: "abjuration",
+    byHand: ["Check V, S, M (Holy Water worth 25+ GP), touch and willingness. The cast consumes the water, so take it off the sheet’s inventory.",
+      "Concentration, up to 10 minutes. Apply its protections against Aberrations, Celestials, Elementals, Fey, Fiends and Undead at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/protection-from-evil-and-good", conditions: [], concentration: true } },
   },
   {
     // PHB 2024 p. 310
@@ -175,6 +326,17 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/resistance", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 313
+    key: "xphb/sanctuary", revision: 1, name: "Sanctuary", book: "XPHB", level: 1, text: "0h9qkwwrv2t", timing: "bonus action", applies: true,
+    ordinaryClass: { classes: ["Cleric"], components: "232bugw97wr" },
+    school: "abjuration",
+    byHand: ["Check V, S and M (a shard of mirror glass, or a focus). Choose one creature within 30 feet. 1 minute, no concentration.",
+      "The app does not stop anyone. Before an attack roll or damaging spell against it, the attacker makes a Wisdom save against your DC or picks a new target or loses it. Areas still affect it.",
+      "Remove it by hand when the warded creature makes an attack roll, casts a spell or deals damage."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/sanctuary", conditions: [], concentration: false } },
+  },
+  {
     // PHB 2024 p. 314
     key: "xphb/see-invisibility", revision: 1, name: "See Invisibility", book: "XPHB", level: 2, text: "1os7igsjvi9", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "1bbfjd2c9cg" },
@@ -188,6 +350,15 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Choose one creature within 60 feet. Add 2 to its AC. Concentration, up to 10 minutes. Use the sheet for the Channel Divinity version."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/shield-of-faith", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 318
+    key: "xphb/speak-with-animals", revision: 1, name: "Speak with Animals", book: "XPHB", level: 1, text: "2fqtdoeiu9r", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Druid", "Ranger", "Warlock"], components: "17g64q4awoz" },
+    school: "divination",
+    byHand: ["Check V and S. For 10 minutes, you can talk with Beasts and use Influence with them. Cast a ritual from the sheet."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/speak-with-animals", conditions: [], concentration: false } },
   },
   {
     // PHB 2024 p. 319

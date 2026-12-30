@@ -6,6 +6,13 @@ const options = (keys: readonly string[]) =>
 
 export const ENERGY_CHOICE: UseChoice = { label: "Damage type", options: options(["acid", "cold", "fire", "lightning", "thunder"]) };
 
+export const FIRE_SHIELD_CHOICE: UseChoice = { label: "Shield", options: options(["warm", "chill"]) };
+
+export const ALTER_SELF_CHOICE: UseChoice = { label: "Form", options: [
+  { key: "aquatic-adaptation", label: "Aquatic Adaptation" }, { key: "change-appearance", label: "Change Appearance" },
+  { key: "natural-weapons", label: "Natural Weapons" },
+] };
+
 export const ABILITY_CHOICE: UseChoice = { label: "Ability", options: options(["strength", "dexterity", "intelligence", "wisdom", "charisma"]) };
 
 export const SKILL_CHOICE: UseChoice = {

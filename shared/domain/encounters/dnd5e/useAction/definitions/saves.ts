@@ -226,6 +226,18 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     checks: "force",
   },
   {
+    // PHB 2024 p. 259
+    key: "xphb/crown-of-madness", revision: 1, name: "Crown of Madness", book: "XPHB", level: 2, text: "234utxolcv3", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose one Humanoid you can see within 120 feet. " + CHARM_TRAITS,
+      "Concentration, up to 1 minute. Before moving on each of its turns, the target uses its action for a melee attack on a creature you pick. Run that at the table.",
+      "Take the Magic action on each of your later turns, or end the spell by hand."],
+    school: "enchantment",
+    targeting: { who: "humanoid", max: { base: 1, perLevel: 0 }, facts: ["range", "sight", "humanoid"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/crown-of-madness", conditions: ["charmed"], concentration: true } },
+    checksCast: true,
+  },
+  {
     // PHB 2024 p. 261
     key: "xphb/destructive-wave", revision: 1, name: "Destructive Wave", book: "XPHB", level: 5, text: "0gvo8chujpa", timing: "action", applies: true,
     ordinaryClass: { classes: ["Paladin"], components: "1i84upx9yz5" },
@@ -339,6 +351,18 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/hold-person", revision: 1, name: "Hold Person", book: "XPHB", level: 2, text: "0zirh3vxw67", timing: "action", applies: true,
     targeting: { who: "humanoid", max: { base: 1, perLevel: 1 }, facts: ["range", "sight", "humanoid"] },
     resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/hold-person", conditions: ["paralyzed"], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 287
+    key: "xphb/hypnotic-pattern", revision: 1, name: "Hypnotic Pattern", book: "XPHB", level: 3, text: "19qobdwchoa", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "075rcjh7dv6" },
+    byHand: ["Check S and M (a pinch of confetti). There is no V. Include each creature in a 30-foot Cube within 120 feet that can see the pattern. " + CHARM_TRAITS,
+      "Concentration, up to 1 minute. A Charmed creature is Incapacitated with Speed 0, and there is no repeat save. One immune to Charmed is unaffected.",
+      "The app does not end it on damage or a shake. Remove that creature from the effect by hand."],
+    school: "illusion",
+    targeting: { who: "creature", max: null, facts: ["range", "area", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/hypnotic-pattern", conditions: ["charmed", "incapacitated"], concentration: true } },
+    checksCast: true,
   },
   {
     // PHB 2024 p. 287

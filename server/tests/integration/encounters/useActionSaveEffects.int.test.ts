@@ -210,3 +210,34 @@ test.skipIf(!pinned)("the word of a Command is the player's through Send, Return
   expect((await t.stored()).effects?.applications).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }],
     snapshot: { name: "Command", variant: { key: "flee" } } }]);
 });
+
+test.skipIf(!pinned)("Crown of Madness charms until its target saves at the end of a turn", async () => {
+  const t = await wizard("Crown of Madness", 2, 3);
+  const use = t.cast(2, [ORIN], marks([ORIN, "fail"]));
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const charmed = async () => (await t.stored()).entityStates[ORIN].conditions?.map(condition => condition.name) ?? [];
+  expect(await charmed()).toEqual(["charmed"]);
+
+  await t.advance();
+  const board = await t.stored();
+  const due = pendingForTurn(rosterState(board));
+  expect(due).toMatchObject([{ instanceId: ORIN, reason: "repeat", save: { dc: use.saveDc } }]);
+  const [{ controllerUserIds, controllerRevision }] = await getCombatProfiles([t.orin]);
+  const { values } = turnRequest(board, use.intent.turn.runId, [{ controllerUserIds, controllerRevision }]);
+  await t.send({ type: "advanceTurn", values: { ...values, pendingIds: [String(due[0].id)],
+    resolutions: [{ pendingId: due[0].id, revision: due[0].revision, outcome: "success" }] } });
+  expect([await charmed(), await t.apps()]).toEqual([[], []]);
+});
+
+test.skipIf(!pinned).each([
+  ["charmed", [ORIN], []],
+  ["incapacitated", [CAPTAIN, ORIN], ["charmed"]],
+] as const)("Hypnotic Pattern on a target immune to %s only leaves what it can", async (immunity, affected, held) => {
+  const t = await wizard("Hypnotic Pattern", 3, 5, { conditionImmune: [immunity] });
+  expect(await t.apply(t.cast(3, [CAPTAIN, ORIN], marks([CAPTAIN, "fail"], [ORIN, "fail"])), t.table)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ source: LIN, recipients: affected.map(instanceId => ({ instanceId })),
+    snapshot: { name: "Hypnotic Pattern", concentration: true } }]);
+  const rows = (await t.stored()).entityStates;
+  const names = (id: number) => (rows[id].conditions ?? []).map(condition => condition.name).sort();
+  expect([names(CAPTAIN), names(ORIN)]).toEqual([held, ["charmed", "incapacitated"]]);
+});
