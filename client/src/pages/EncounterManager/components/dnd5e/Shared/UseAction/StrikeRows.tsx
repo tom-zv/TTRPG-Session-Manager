@@ -34,11 +34,11 @@ export function StrikeRows({ resolution, rows, targets, outcomes, change }: {
         </select>
       </label>
       <div className={s.amount}>
-        <div className={s.identity}><strong>Attack total</strong><span>1d20{bonus >= 0 && "+"}{bonus} · Optional</span></div>
+        <div className={s.identity}><strong>Attack total</strong><span>1d20{bonus >= 0 && "+"}{bonus} · Optional note</span></div>
         <AmountField inline brief aria-label={label + " attack total"} placeholder="Total" title="Optional signed whole number"
           value={row.attackTotal ?? ""} amount={signedTotal(row.attackTotal ?? "")} onChange={e => edit({ attackTotal: e.target.value })} />
         <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + label + " attack"}
-          onClick={() => edit({ attackTotal: String(rollDie(20) + bonus) })}>Roll</Button>
+          onClick={() => edit({ attackTotal: String(rollDie(20) + bonus), grade: undefined, damage: undefined })}>Roll</Button>
       </div>
       <div className={s.marks}>
         {(["hit", "miss", "critical"] as const).map(grade => <button type="button" key={grade}

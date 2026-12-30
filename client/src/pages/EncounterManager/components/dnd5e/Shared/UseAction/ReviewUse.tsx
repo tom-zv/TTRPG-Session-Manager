@@ -115,10 +115,16 @@ export function ReviewUse(props: ChoiceProps) {
   const attackDefenses: NonNullable<UseActionRequest["attackDefenses"]> = [];
   const outcomes = new Map<number, string>();
   if (resolution?.kind === "attacks") {
-    const invalid = strikes.findIndex(row => row.attackTotal && signedTotal(row.attackTotal) === null);
+    const invalid = strikes.findIndex(row => row.attackTotal?.trim() && signedTotal(row.attackTotal) === null);
     if (invalid >= 0) blocked ??= `${resolution.unit} ${invalid + 1}: enter a whole attack total or leave it blank.`;
+    // Only the GM can see when an earlier hit leaves a later attack without a standing target.
+    const hp = new Map(picked.map(t => [t.instanceId, t.currentHp > 0 ? t.currentHp + t.tempHp : 0]));
     if (isGm && preview) for (const { strike, instanceId, templateId, effect, result } of preview.outcomes) {
-      if (strike === undefined || effect.kind !== "damage") continue;
+      if (strike === undefined) continue;
+      if ((hp.get(actor.instanceId) ?? 1) <= 0) blocked ??= "The caster drops before all attacks finish. Resolve the cast with Damage.";
+      const left = hp.get(instanceId) ?? 0;
+      if (left <= 0) blocked ??= `${resolution.unit} ${strike + 1} targets a creature at 0 HP. Choose another target or use Damage.`;
+      if (effect.kind !== "damage") continue;
       const read = defenses.status === "ready" && defenses.preview.recipients.find(r =>
         r.recipient.instanceId === instanceId && r.recipient.templateId === templateId)?.facts;
       if (!read || read.status !== "known" || read.targetId !== instanceId) {
@@ -129,7 +135,10 @@ export function ReviewUse(props: ChoiceProps) {
       const hit = resolveDamage({ ...effect, mode: "rolled", targetId: instanceId, defenses: read.defenses });
       if (hit.status === "pending") blocked ??= "This hit needs a ruling. Use Damage to resolve it.";
       else if (result === "critical" && read.criticalProtection) blocked ??= "Review critical hit protection.";
-      else outcomes.set(strike, hit.status === "zero" ? "No damage" : hit.amount + " damage");
+      else {
+        outcomes.set(strike, hit.status === "zero" ? "No damage" : hit.amount + " damage");
+        if (hit.status !== "zero") hp.set(instanceId, left - hit.amount);
+      }
     }
   }
   const effect = preview?.outcomes[0]?.effect;

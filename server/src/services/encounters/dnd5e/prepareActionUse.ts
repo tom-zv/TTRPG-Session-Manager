@@ -44,7 +44,7 @@ export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, she
   if (source.kind === "pcSpell") {
     const spell = sheet.calculated.spells.find(s => s.sourceId === source.sourceId && s.id === source.spellId);
     const row = spell?.spellId && await fetchSpellById(db, spell.spellId, viewer);
-    const optionId = spell?.name === "Eldritch Blast" ? sheet.build.features.find(agonizingBlast)?.source.catalogId : undefined;
+    const optionId = spell?.name.trim().toLowerCase() === "eldritch blast" ? sheet.build.features.find(agonizingBlast)?.source.catalogId : undefined;
     const agonizing = optionId && await readPcCatalogOption({ campaignId: viewer.campaignId, includeHidden: viewer.isGm, optionId }, db);
     return { from: "record", spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null, ...(agonizing && { agonizing }) };
   }
@@ -143,7 +143,7 @@ async function prepareStrikes(
       const damage = prepareDamageRequest(hit, {
         encounterId: state.id, runId, source: actor, recipients: [{ recipient, facts: facts(targetId) }],
       });
-      if (!damage) throw new Error("The hit changed. Review the attacks and try again.");
+      if (!damage) throw new Error("Defenses changed. Review the attacks or use Damage for hits that change defenses mid-cast.");
       if (damage.hits.length) checkSurvival(offers.get(targetId)?.offer, damage.hits[0].amount, target);
       return damage;
     } };

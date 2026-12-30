@@ -6,6 +6,9 @@ import type { UseRefusal } from "./types.js";
 const AGONIZING = "06tysz51r3w";
 export const agonizingBlast = (feature: PcFeature) => /^agonizing blast$/i.test(feature.source.name.trim());
 
+export const printedAgonizingBlast = (feature: PcFeature) => agonizingBlast(feature) && feature.source.catalogId !== undefined &&
+  !feature.sourceParagraphs && featureCopyText(feature) === AGONIZING;
+
 /** The same invocation can be acquired several times, each for a different known cantrip. */
 export function blastBonus(sheet: PcSheet, spell: PcSpellView, evidence: UseEvidence): number | UseRefusal {
   const manual = refuse("modified", "Check the Agonizing Blast choice on the sheet and resolve the beams with Damage.");
@@ -15,7 +18,7 @@ export function blastBonus(sheet: PcSheet, spell: PcSpellView, evidence: UseEvid
   for (const feature of sheet.build.features.filter(agonizingBlast)) {
     const id = feature.source.catalogId;
     const [choice] = feature.choices;
-    if (id === undefined || feature.sourceParagraphs || featureCopyText(feature) !== AGONIZING ||
+    if (id === undefined || !printedAgonizingBlast(feature) ||
       feature.choices.length !== 1 || choice.key !== "spell-rule-1-1" || choice.selections.length !== 1 ||
       choice.selections[0].spellId === undefined) return manual;
     if (evidence.from === "sheet") {

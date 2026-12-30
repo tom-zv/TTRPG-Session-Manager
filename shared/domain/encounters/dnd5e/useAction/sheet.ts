@@ -5,7 +5,7 @@ import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
 import { damageFeatures, healingFeatures, secondWindFeatures } from "./modifiers.js";
-import { agonizingBlast, blastBonus } from "./invocations.js";
+import { blastBonus, printedAgonizingBlast } from "./invocations.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
@@ -123,9 +123,9 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: Spell
     return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
   }
   if (!checks) return null;
-  // The chosen invocation has already been checked against the spell copy.
-  const build = resolution.kind === "attacks" && resolution.unit === "Beam"
-    ? { ...sheet.build, features: sheet.build.features.filter(feature => !agonizingBlast(feature)) } : sheet.build;
+  // The printed invocation modifies only a chosen cantrip. For beams, blastBonus already checked that choice.
+  const build = level > 0 || resolution.kind === "attacks" && resolution.unit === "Beam"
+    ? { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)) } : sheet.build;
   const changes = checks === "healing" ? healingFeatures(build, name)
     : damageFeatures(build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0);
   if (!changes.length) return null;

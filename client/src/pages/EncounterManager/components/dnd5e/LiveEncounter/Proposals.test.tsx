@@ -666,6 +666,11 @@ test("a phone sends independent beams with a corrected roll, a signed attack tot
   expectNoSlot(form);
   const first = within(form.getByRole("group", { name: "Beam 1" }));
   const second = within(form.getByRole("group", { name: "Beam 2" }));
+  await user.click(first.getByRole("button", { name: "Hit" }));
+  await type(user, first.getByLabelText("Beam 1 damage"), "7");
+  await user.click(first.getByRole("button", { name: "Roll Beam 1 attack" }));
+  expect(first.queryByLabelText("Beam 1 damage")).toBeNull();
+  await user.clear(first.getByLabelText("Beam 1 attack total"));
   await user.click(first.getByRole("button", { name: "Critical" }));
   expect(first.getByText("2d10")).toBeVisible();
   const damage = first.getByLabelText("Beam 1 damage");
@@ -734,6 +739,22 @@ async function reviewRays() {
   expect(form.queryByLabelText("Spell slot")).toBeNull();
   return { user, form };
 }
+
+test("the GM can reassign a later ray before applying two hits that drop the original target", async () => {
+  const row = rays();
+  row.intent.rolls = { kind: "attacks", attacks: [
+    { instanceId: GOBLIN, grade: "critical", damage: 22 }, { instanceId: GOBLIN, grade: "critical", damage: 18 },
+    { instanceId: GOBLIN, grade: "miss" },
+  ] };
+  proposals = [row];
+  const { user, form } = await reviewRays();
+  expect(await form.findByText(/Ray 3 targets a creature at 0 HP/)).toBeVisible();
+  const apply = form.getByRole("button", { name: "Apply" });
+  expect(apply).toBeDisabled();
+  await choose(user, form, /Orc/);
+  await user.selectOptions(form.getByLabelText("Ray 3 target"), String(ORC));
+  await waitFor(() => expect(apply).toBeEnabled());
+});
 
 test("the GM can privately reassign a miss and keep the other rays in order on return", async () => {
   proposals = [rays()];

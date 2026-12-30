@@ -186,6 +186,11 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     if (grade === "miss") {
       return { rolls: { kind: "attack", grade }, outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected: false })) };
     }
+    if (use.source.kind === "pcSpell") {
+      for (const target of targets) {
+        if (target.hitRider) issues.block("answer", `${target.hitRider} can add damage. Resolve the cast and hit with the manual tools.`);
+      }
+    }
     const parts = resolution.damage;
     const totals: (number | undefined)[] = [];
     if (damage?.by === "average") {

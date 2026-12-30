@@ -86,3 +86,14 @@ test.each(["Hex", "Hunter's Mark"])("%s needs a GM ruling only when its caster h
   expect(check(true, 1, 3)).toMatchObject({ preview: { status: "ready" } });
   expect(check(true, 1, 2)).toMatchObject({ preview: { status: "blocked", issues: [{ code: "answer" }, { code: "answer" }] } });
 });
+
+test("a single spell hit also needs a ruling for Hex, while a miss can proceed", () => {
+  const bolt = sheetSpell("fireBolt", "bolt");
+  const sheet = mira({ build: build => build.spellSources[0].spells.push(bolt) });
+  const intent = sheetIntent(sheet, { kind: "pcSpell", spellId: bolt.id, sourceId: CLERIC }, { kind: "none" },
+    { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } }, [a]);
+  const subject = { kind: "pc", sheet, evidence: { from: "record", spell: spellRecord("fireBolt") } } as const;
+  const gm = board("gm", [{ ...a, hitRider: "Hex" }]);
+  expect(reviewUse(intent, subject, gm)).toMatchObject({ preview: { status: "blocked", issues: [{ code: "answer" }] } });
+  expect(reviewUse({ ...intent, rolls: { kind: "attack", grade: "miss" } }, subject, gm)).toMatchObject({ preview: { status: "ready" } });
+});
