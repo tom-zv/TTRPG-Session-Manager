@@ -26,6 +26,7 @@ const IGNITION = "Flammable objects that nobody wears or carries start burning."
 const CHARM_TRAITS = "Check traits that help against Charmed, such as Fey Ancestry.";
 const CHARM_FIGHT = "A target has Advantage on the save if you or your allies are fighting it. The GM decides this and rolls that save by hand.";
 const DOMINATE = "Each time the target takes damage, it repeats the save: roll it by hand and end the effect on a success. Run your commands, and your Reaction to use its Reaction, at the table.";
+const SUGGESTION = "Say the suggestion in 25 words or fewer. It must sound achievable and not obviously hurt a target or its allies.";
 const CHARM_END = "Charmed lasts 1 hour and the target is Friendly to you. It ends for a target you or your allies damage: remove it from that target by hand. A target then knows you charmed it.";
 
 export const SAVE_SPELLS: readonly SpellDefinition[] = [
@@ -106,7 +107,7 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     ordinaryClass: { classes: ["Bard", "Cleric"], components: "17g64q4awoz" },
     byHand: ["Check V and S. Include Humanoids in a 20-foot-radius sphere centered within 60 feet. Concentration, up to 1 minute.",
       "One outcome covers every creature that fails. For a mix, cast on the sheet and use Effect.",
-      "The app does not grant the immunity, suppress Charmed or Frightened, or end Indifference on damage. Do that by hand."],
+      "The app does not grant the immunity, suppress Charmed or Frightened, or end Indifference when a target is damaged or sees its allies damaged. Do that by hand."],
     school: "enchantment",
     choice: CALM_CHOICE,
     targeting: { who: "humanoid", max: null, facts: ["range", "area", "humanoid"] },
@@ -180,7 +181,7 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/compulsion", revision: 1, name: "Compulsion", book: "XPHB", level: 4, text: "0gpdjeng5pf", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard"], components: "17g64q4awoz" },
     byHand: ["Check V and S. Choose creatures you can see within 30 feet. " + CHARM_TRAITS,
-      "Concentration, up to 1 minute. Use a Bonus Action to pick a direction. The app does not move anyone.",
+      "Concentration, up to 1 minute. Use a Bonus Action to pick a horizontal direction. On its next turn, each target moves that way as far as it can by the safest route. The app does not move anyone.",
       "After a Charmed target moves that way, it repeats the save: roll it by hand and remove it from the effect on a success."],
     school: "enchantment",
     targeting: { who: "creature", max: null, facts: ["range", "sight"] },
@@ -368,7 +369,7 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/mass-suggestion", revision: 1, name: "Mass Suggestion", book: "XPHB", level: 6, text: "0cpk70ajggs", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "24t6aw2kjjr" },
     byHand: ["Check V and M (a snake's tongue). Choose up to twelve creatures you can see within 60 feet that can hear and understand you. " + CHARM_TRAITS,
-      "Say the suggestion in 25 words or fewer. No concentration. It lasts 24 hours, 10 days with a level 7 slot, 30 days with 8, 366 days with 9.",
+      SUGGESTION + " No concentration. It lasts 24 hours, 10 days with a level 7 slot, 30 days with 8, 366 days with 9.",
       "Remove a target by hand when it finishes the task or when you or an ally damages it."],
     school: "enchantment",
     slotVariants: { 7: "slot-7", 8: "slot-8", 9: "slot-9" },
@@ -429,7 +430,7 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/suggestion", revision: 1, name: "Suggestion", book: "XPHB", level: 2, text: "1bht7t0fxat", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "1186uxfsfd7" },
     byHand: ["Check V and M (a drop of honey). Choose one creature you can see within 30 feet that can hear and understand you. " + CHARM_TRAITS,
-      "Say the suggestion in 25 words or fewer. Concentration, up to 8 hours.",
+      SUGGESTION + " Concentration, up to 8 hours.",
       "End it by hand when the task is done or when you or an ally damages the target."],
     school: "enchantment",
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },

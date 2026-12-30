@@ -125,7 +125,7 @@ function checkTiming(intent: UseIntent, subject: UseSubject, board: UseBoard, us
 }
 
 /** The chosen targets that can be affected. Nothing is dropped from the intent: an excess or a lost target is reported. */
-function checkTargets(targets: readonly UseMember[], board: UseBoard, { targeting }: BoundUse, issues: Issues): UseParticipant[] {
+function checkTargets(targets: readonly UseMember[], { rolls }: UseIntent, board: UseBoard, { targeting }: BoundUse, issues: Issues): UseParticipant[] {
   const { who, max } = targeting;
   const type = targetType(who);
   if (!targets.length) issues.ask("Choose a target.", {}, "noTarget");
@@ -151,8 +151,10 @@ function checkTargets(targets: readonly UseMember[], board: UseBoard, { targetin
       return [];
     }
     // A player is told to check it at the table, whatever the board knows. A swarm is typed by its members, in the plural.
-    if (type && board.seat === "gm" && found.creatureType && !new RegExp(`\\b${type}s?\\b`, "i").test(found.creatureType)) {
-      issues.block("targetKind", `This target is not a ${type}.`, { instanceId });
+    // The wrong type spends the cast and looks like a passed save (PHB 2024 p. 238), so a pass goes through.
+    const passed = rolls.kind === "save" && rolls.marks.some(entry => entry.instanceId === instanceId && entry.mark === "pass");
+    if (type && !passed && board.seat === "gm" && found.creatureType && !new RegExp(`\\b${type}s?\\b`, "i").test(found.creatureType)) {
+      issues.block("targetKind", `This target is not a ${type}. Remove it, or mark Pass to use the cast with no effect on it.`, { instanceId });
       return [];
     }
     return [found];
@@ -397,7 +399,7 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   if (use.definition.key === "xphb/blindness-deafness" && !intent.impairment) issues.ask("Choose Blinded or Deafened for this cast.");
   if (use.resolution.kind === "save" && use.resolution.damage?.choice && !intent.damageType) issues.ask("Choose Radiant or Necrotic damage for this cast.");
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
-  const targets = checkTargets(chosen, board, use, issues);
+  const targets = checkTargets(chosen, intent, board, use, issues);
   checkConcentration(intent, board, use, issues);
   const choice = spellDefinition(use.definition.key)?.choice;
   if (choice && intent.choice === undefined) issues.ask(`Choose the ${choice.label.toLowerCase()} for this cast.`);

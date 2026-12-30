@@ -470,11 +470,13 @@ describe("uses that leave a lasting effect", () => {
     expect(preview).toMatchObject({ status: "ready", lasting: null, use: { sheet: { kind: "command" } } });
   });
 
-  test("only the GM is told that a target is not a Humanoid", () => {
+  test("only the GM is told that a target is not a Humanoid, and a pass still uses the cast", () => {
     const sheet = mira();
     const beast = participant(3, { creatureType: "beast" });
     const intent = sheetIntent(sheet, spell("hold"), slot(2), { kind: "save", marks: [{ instanceId: 3, mark: "fail" }] }, [beast]);
     expect(codes(previewOf(reviewSheet(sheet, intent, board("gm", [beast]))))).toContain("targetKind");
+    const passed = sheetIntent(sheet, spell("hold"), slot(2), { kind: "save", marks: [{ instanceId: 3, mark: "pass" }] }, [beast]);
+    expect(previewOf(reviewSheet(sheet, passed, board("gm", [beast])))).toMatchObject({ status: "ready", lasting: null, use: { sheet: { kind: "command" } } });
     const player = previewOf(reviewSheet(sheet, intent, board("player", [beast])));
     expect(player.issues).toEqual([]);
     expect(player.use.targeting.facts).toContain("humanoid");
@@ -493,7 +495,7 @@ describe("uses that leave a lasting effect", () => {
     const seen = [participant(3, { creatureType: "Swarm of Tiny Beasts" }), participant(4, { creatureType: "humanoid" })];
     const intent = sheetIntent(sheet, spell("friend"), slot(2), { kind: "save", marks: seen.map(({ instanceId }) => ({ instanceId, mark: "fail" })) }, seen);
     const review = (seat: "gm" | "player") => previewOf(reviewUse(intent, { kind: "pc", sheet, evidence: { from: "sheet" } }, board(seat, seen)));
-    expect(review("gm").issues).toEqual([{ code: "targetKind", message: "This target is not a Beast.", instanceId: 4 }]);
+    expect(review("gm").issues).toEqual([{ code: "targetKind", message: "This target is not a Beast. Remove it, or mark Pass to use the cast with no effect on it.", instanceId: 4 }]);
     const player = review("player");
     expect(player.issues).toEqual([]);
     expect(player.use.targeting).toMatchObject({ who: "beast", max: 2, facts: expect.arrayContaining(["beast"]) });
