@@ -95,7 +95,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
           return {
             ...(instanceId !== undefined && { instanceId: whole(instanceId, `${path}.instanceId`) }),
             ...(typeof attackTotal === "number" && { attackTotal }),
-            ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"]) }),
+            ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"] as const) }),
             ...(damage !== undefined && { damage: whole(damage, `${path}.damage`) }),
           };
         }) };
