@@ -208,7 +208,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     const { build, acquire: levels } = app.levelTo(start, klass, 5);
     const acquire: PcAcquireRequest[] = [...levels];
     build.classes[0].origin = pcBuildOrigin(klass);
-    build.classes[0].hitDie = name === "Wizard" || name === "Sorcerer" ? 6 : 8;
+    build.classes[0].hitDie = name === "Wizard" ? 6 : 8;
     const sourceId = "class-list" as PcSpellSourceId;
     const titles = pact ? ["Arms of Hadar", "Shatter"] : ["Shatter"];
     const rows = titles.map(title => ({ id: (title === "Shatter" ? "shatter" : "arms") as PcSpellId,

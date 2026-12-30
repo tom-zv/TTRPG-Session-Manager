@@ -106,13 +106,13 @@ export function restorationCause(board: RosterState, instanceId: number,
 }
 
 /** A manual preset is a table reminder. Never infer a penalty from its display name. */
-function bladeWard(state: EffectsState, id: number) {
+function bladeWard(state: EffectsState, id: number, gm: boolean) {
   const wards = spellRiders(state, id, "bladeWard");
   if (!wards.length) return;
   const [ward] = wards;
   if (wards.length !== 1 || !ward.originalTracking || ward.source !== id || ward.formerSources?.length ||
-      !ward.snapshot.concentration || ward.recipients.length !== 1) return "edited";
-  if (state.pending.some(check => check.reason === "concentration" && check.instanceId === id)) return "pending";
+      !ward.snapshot.concentration || ward.recipients.length !== 1) return gm ? "edited" : "ruling";
+  if (state.pending.some(check => check.reason === "concentration" && check.instanceId === id)) return gm ? "pending" : "ruling";
   return ward.id;
 }
 
@@ -140,7 +140,7 @@ export function actionBoardFacts(
       const visible = exact && (gm || !(row.identity ?? publicIdentityOf(row, profile)).disguised);
       return {
         instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
-        bladeWard: bladeWard(state, row.instanceId),
+        bladeWard: bladeWard(state, row.instanceId, gm),
         affiliation: directBenefitTarget(row, profile) ? "ally" : row.affiliation,
         ...(visible && { canStabilize: row.currentHp === 0 && usesDeathSaves(profile) && !deadForHealing(board, row) }),
         ...(gm && { wounded: row.currentHp < row.maxHp }),

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { changeEffects } from "../combat/applications.js";
+import { afterDamage } from "../combat/triggers.js";
 import { normalizeEffects } from "../combat/legacyConditions.js";
 import { normalizeRoster } from "../combat/roster.js";
 import { state } from "../testSupport.js";
@@ -119,5 +120,25 @@ test("each ray needs the current Blade Ward, and only a miss lets another ray us
     expect(check([wardedHit, miss, wardedMiss])).toMatchObject({ preview: { status: "blocked", issues: [{ code: "concentration" }] } });
     expect(check([wardedMiss, miss, hit])).toMatchObject({ preview: { status: "blocked" } });
     expect(check([wardedMiss, { ...miss, bladeWard }, wardedHit])).toMatchObject({ preview: { status: "blocked" } });
+  }
+});
+
+test("pending checks and source edits stop the attack without showing a private ruling to the player", () => {
+  const roster = normalizeRoster(state(4));
+  const ward = changeEffects(normalizeEffects(roster), roster, {
+    type: "apply", source: 2, targets: [{ instanceId: 2 }], preset: { name: "Ward", concentration: true },
+    cast: { name: "bladeWard", printing: "revised" },
+  })!;
+  const { id: bladeWard, revision } = ward.applications[0];
+  const { intent, subject } = cast("scorchingRay", [{ ...miss, instanceId: 2, bladeWard }, miss, miss]);
+  const pending = afterDamage(ward, 2, 3, false);
+  const edited = changeEffects(ward, roster, { type: "edit", applicationId: bladeWard, revision, source: 3 })!;
+  for (const effects of [pending, edited]) {
+    const check = (gm: boolean) => {
+      const { participants } = actionBoardFacts({ ...roster, effects }, "run", gm, roster.entityStates[1], roster.entityStates, () => undefined);
+      return reviewUse(intent, subject, board(gm ? "gm" : "player", [...participants]));
+    };
+    expect(check(true)).toMatchObject({ preview: { status: "blocked", issues: [{ message: expect.stringMatching(/Blade Ward/) }] } });
+    expect(check(false)).toMatchObject({ preview: { status: "blocked", issues: [{ message: expect.not.stringMatching(/concentration|edited/i) }] } });
   }
 });

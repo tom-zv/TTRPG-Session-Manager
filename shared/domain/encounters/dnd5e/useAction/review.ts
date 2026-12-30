@@ -78,6 +78,7 @@ class Issues {
 
 /** A cast is atomic. There is no opportunity to settle a concentration save between its hits. */
 export function wardRuling(ward: UseParticipant["bladeWard"], earlierHit = false) {
+  if (ward === "ruling") return "Check this attack with the GM before rolling.";
   if (ward === "edited") return "Blade Ward was edited. Resolve this attack manually.";
   if (ward === "pending") return "Resolve the pending Blade Ward concentration save before attacking.";
   if (ward !== undefined && earlierHit) return "An earlier hit could end Blade Ward. Resolve this cast manually, checking concentration between attacks.";

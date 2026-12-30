@@ -264,7 +264,7 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   /** GM only. A spell hit on this recipient may need extra damage. */
   hitRider?: string;
   /** Only a verified self-cast can adjust the attack. */
-  bladeWard?: number | "pending" | "edited";
+  bladeWard?: number | "pending" | "edited" | "ruling";
   /** GM only. Another casting could still be running, even with a different choice. */
   hasBlindnessDeafness?: boolean;
   /** GM only. Compare current and maximum HP, ignoring temporary HP. */
