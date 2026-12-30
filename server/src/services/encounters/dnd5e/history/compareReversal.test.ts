@@ -475,13 +475,13 @@ test("A rewind is reviewed as one, with the net result of every action it covers
 describe("a player", () => {
   test("sees stability on a correction only for an undisguised recipient with exact HP", () => {
     for (const disguised of [false, true]) {
-      const game = fight({ 2: { currentHp: 0, publicIdentity: { disguised } } });
+      const game = fight({ 2: { currentHp: 0, deathSaveSuccesses: 1, deathSaveFailures: 2, publicIdentity: { disguised } } });
       const { state } = game.context;
       game.profilesByTemplateId.set(102, combatProfile(102, { role: "npc", settings: { combat: { deathSaves: true } } }));
       state.settings = { ...state.settings, visibility: { monsterHp: "exact" } };
       const action = game.act({ type: "stabilize", values: { targetId: 2 } });
       expect(read(game.compare("undo", action, player))).toEqual({
-        review: true, lines: disguised ? [] : ["life · Goblin 1 · stable → down"],
+        review: true, lines: disguised ? [] : ["deathSaves · Goblin 1 · 0/0 → 1/2", "life · Goblin 1 · stable → down"],
       });
       state.settings = { ...state.settings, visibility: { monsterHp: "status" } };
       expect(game.compare("undo", action, player).outcomes).toEqual([]);

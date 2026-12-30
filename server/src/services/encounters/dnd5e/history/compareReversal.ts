@@ -65,9 +65,9 @@ const FOLLOWS = new Set<keyof DnD5eEntityState>(["burial", "copyNumber", "group"
 const ORDER: readonly string[] = ["currentHp", "maxHp", "tempHp", "deathSaveSuccesses", "deathSaveFailures", "reactionUsed", "isConcentrating"];
 const rank = (key: string) => (ORDER.indexOf(key) + ORDER.length + 1) % (ORDER.length + 1);
 
-const lifeOf = (member: DnD5eEntityState, showStability: boolean) =>
-  member.inGrave ? "grave" : member.deathSaveFailures >= 3 ? "dead" :
-    showStability && isStable(member) ? "stable" : member.currentHp <= 0 ? "down" : "up";
+const lifeOf = (member: DnD5eEntityState, showDeathSaves: boolean) =>
+  member.inGrave ? "grave" : showDeathSaves && member.deathSaveFailures >= 3 ? "dead" :
+    showDeathSaves && isStable(member) ? "stable" : member.currentHp <= 0 ? "down" : "up";
 const givenName = ({ displayName, displayNameSource }: DnD5eEntityState) =>
   displayNameSource === "automatic" ? undefined : displayName?.trim() || undefined;
 
@@ -139,7 +139,7 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     const changed = new Set((Object.keys({ ...was, ...is }) as (keyof DnD5eEntityState)[])
       .filter(key => !FOLLOWS.has(key) && !sameValue(was[key], is[key])).sort((a, b) => rank(a) - rank(b)));
     const hp = hpShown(is);
-    const showStability = viewer.isGm || (hp === "exact" && !shownBefore.get(id)?.disguised && !shownAfter.get(id)?.disguised &&
+    const showDeathSaves = viewer.isGm || (hp === "exact" && !shownBefore.get(id)?.disguised && !shownAfter.get(id)?.disguised &&
       !targets.some(action => action.participants.some(row => row.instanceId === id && row.identity?.disguised)));
     const number = (kind: OutcomeKind, was: HistoryOutcome["before"], is: HistoryOutcome["after"]) => {
       if (hp === "exact") add(kind, id, was, is);
@@ -159,14 +159,15 @@ export function compareReversal({ before, after, targets, history, viewer, profi
           }
           break;
         case "deathSaveSuccesses": case "deathSaveFailures":
-          if (key === "deathSaveSuccesses" || !changed.has("deathSaveSuccesses")) {
+          if (!showDeathSaves) unspoken(id);
+          else if (key === "deathSaveSuccesses" || !changed.has("deathSaveSuccesses")) {
             number("deathSaves", `${was.deathSaveSuccesses}/${was.deathSaveFailures}`, `${is.deathSaveSuccesses}/${is.deathSaveFailures}`);
           }
           break;
         case "privateLabel": if (viewer.isGm) add("label", id, was.privateLabel ?? null, is.privateLabel ?? null); break;
         case "affiliation": if (viewer.isGm) add("side", id, was.affiliation ?? null, is.affiliation ?? null); break;
         // Told by their own lines below, or by the place above.
-        case "stable": if (!showStability) unspoken(id); break;
+        case "stable": if (!showDeathSaves) unspoken(id); break;
         case "inGrave": case "inReserve": case "hidden": case "displayName": case "publicIdentity": break;
         case "conditions": if (!before.effects) add("effect", id, true, true, "Conditions"); break;
         default:
@@ -174,7 +175,7 @@ export function compareReversal({ before, after, targets, history, viewer, profi
           else unspoken(id);
       }
     }
-    const life = [lifeOf(was, showStability), lifeOf(is, showStability)] as const;
+    const life = [lifeOf(was, showDeathSaves), lifeOf(is, showDeathSaves)] as const;
     if (life[0] !== life[1] && (hp !== "hidden" || life.includes("grave"))) add("life", id, ...life);
     const renamed = givenName(was) !== givenName(is);
     if (viewer.isGm && (renamed || (["hidden", "displayName", "publicIdentity"] as const).some(key => changed.has(key)))) {

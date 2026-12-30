@@ -422,6 +422,7 @@ function spareTheDying() {
   });
   const base = mira({ instanceId: PC, build: build => {
     build.classes[0].origin.applied = [pcSpellMark(spell.id, "level", 1, "classLevel")];
+    build.spellSources[0].origin = { name: "Cleric", book: "XPHB", catalogId: build.classes[0].origin.catalogId };
     build.playChoices = { actions: { [`spell:${CLERIC}:${spell.id}`]: true } };
     build.spellSources[0].spells.push(spell);
   } });

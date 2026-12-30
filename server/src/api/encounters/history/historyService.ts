@@ -306,15 +306,15 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     if (!viewer.isGm && action.reversal && !isTold(action.reversal.targets)) continue;
     if (action.participants.some(row => !isVisibleTo(viewer, row) || hidden.has(row.instanceId))) continue;
     // Even the spell's name would confirm the target was alive at zero HP and uses death saves.
-    const stabilizes = action.appliedEvents.some(event => event.type === "stabilize");
+    const saves = action.appliedEvents.some(event => event.type === "stabilize" || event.type === "setDeathSaves");
     const exact = viewer.isGm || action.participants.every(row => {
-      if (stabilizes && (row.identity?.disguised || run.identity(row.instanceId)?.disguised)) return false;
+      if (saves && (row.identity?.disguised || run.identity(row.instanceId)?.disguised)) return false;
       const profile = profilesByTemplateId.get(row.templateId);
       return row.role && profile && hpDisplayFor(viewer, { role: row.role },
         { ...state.settings, visibility: action.visibility }) === "exact" &&
         hpDisplayFor(viewer, profile, state.settings) === "exact";
     });
-    if (stabilizes && action.actionUse && !exact) continue;
+    if (saves && action.actionUse && !exact) continue;
     const own = action.actorUserId === viewer.userId || action.actionUse?.requestedBy === viewer.userId;
     const summary = describe(action, viewer.isGm, exact, schedule, own);
     if (!summary) continue;
