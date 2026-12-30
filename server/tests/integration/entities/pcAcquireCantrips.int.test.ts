@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { PcAcquireRequest, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
@@ -186,5 +187,87 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     expect(sheet.calculated.spells.find(row => row.spellId === id("Ray of Frost"))).toMatchObject({
       sourceId: source.id, ability: "wis", prepared: true, magic: { school: "evocation", damage: ["cold"], attack: true },
     });
+  });
+});
+
+describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
+  async function ordinary(name: "Wizard" | "Cleric", cantrip: string) {
+    const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel: 1 });
+    const klass = await app.option("class", name);
+    const id = await spells(...(name === "Wizard" ? [cantrip] : [cantrip, "Guiding Bolt"]));
+    const { build, acquire } = app.levelTo(await app.read(), klass, 1);
+    build.classes[0].origin = pcBuildOrigin(klass);
+    build.classes[0].hitDie = name === "Wizard" ? 6 : 8;
+    const sourceId = "class-list" as PcSpellSourceId;
+    const rows = [{ id: "known" as PcSpellId, spellId: id(cantrip), name: cantrip, level: 0, availability: "learned" as const },
+      ...(name === "Cleric" ? [{ id: "bolt" as PcSpellId, spellId: id("Guiding Bolt"), name: "Guiding Bolt", level: 1, availability: "preparable" as const }] : [])];
+    build.spellSources.push({ id: sourceId, classId: ID, origin: pcCatalogOrigin(klass), spells: rows });
+    const sheet = await app.saved(acquire, { build: { ...build, levels: [{ level: 1, classId: ID, spells: rows.map(row => row.spellId) }] } });
+    const marks = pcSpellMarks(sheet.build.classes[0].origin);
+    for (const row of rows) {
+      expect(marks.find(mark => mark.id === row.id)).toMatchObject({ line: "level", classLevel: true, level: 1 });
+      expect(sheet.calculated.spells.find(spell => spell.id === row.id)).toMatchObject({
+        ...row, sourceId, source: "XPHB", eligible: true, ability: name === "Wizard" ? "int" : "wis",
+      });
+    }
+    await app.command({ kind: "cast", sourceId, spellId: rows[0].id, expected: sheet.revisions, payment: { kind: "atWill" } }).expect(200);
+    return { app, sourceId, cantrip: sheet.calculated.spells.find(spell => spell.id === rows[0].id)! };
+  }
+
+  test("a Wizard casts Shocking Grasp at will from the level-one choice", async () => {
+    const { cantrip } = await ordinary("Wizard", "Shocking Grasp");
+    expect(cantrip.magic).toMatchObject({ attack: true, damage: ["lightning"] });
+  });
+
+  test("a Cleric casts Spare the Dying at will but must prepare Guiding Bolt and pay a slot", async () => {
+    const { app, sourceId } = await ordinary("Cleric", "Spare the Dying");
+    const target = { sourceId, spellId: "bolt" };
+    const before = await app.read();
+    const cast = { kind: "cast", ...target, payment: { kind: "slot", poolId: "slot:1" } };
+    await app.command({ ...cast, expected: before.revisions }).expect(409);
+    await app.command({ kind: "setPrepared", ...target, prepared: true, expected: before.revisions }).expect(200);
+    const prepared = await app.read();
+    await app.command({ ...cast, expected: prepared.revisions }).expect(200);
+    const left = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.id === "slot:1")!.current;
+    expect(left(await app.read())).toBe(left(before) - 1);
+  });
+
+  async function subclass(name: "Druid" | "Cleric", key: string, title: string, spellName: string, ...others: string[]) {
+    const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB", key]), throughLevel: 3 });
+    const klass = await app.option("class", name);
+    const sub = await app.option("subclass", title);
+    const id = await spells(spellName, ...others);
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, klass, 3);
+    build.classes[0].origin = pcBuildOrigin(klass);
+    build.classes[0].subclass = pcBuildOrigin(sub);
+    const sheet = await app.saved([...acquire, app.asks({ ...start, build }, sub)], { build });
+    const spell = sheet.calculated.spells.find(row => row.spellId === id(spellName))!;
+    expect(pcSpellMarks(sheet.build.classes[0].subclass)).toContainEqual(expect.objectContaining({ id: spell.id, level: 3 }));
+    expect(sheet.build.spellSources.find(row => row.id === spell.sourceId)?.classId).toBe(ID);
+    expect(spell).toMatchObject({ ability: "wis", prepared: true, eligible: true, source: "XPHB" });
+    return { app, sheet, spell };
+  }
+
+  test("Star Map lets the same Guiding Bolt spend either its free use or a higher slot independently", async () => {
+    const { app, sheet, spell } = await subclass("Druid", "Stars|XPHB", "Circle of the Stars", "Guiding Bolt", "Guidance");
+    expect(spell).toMatchObject({ druidGrant: "circle", binding: { kind: "limited" }, rights: { withSlot: true } });
+    const poolId = spell.rights!.poolId!;
+    const balances = (current: PcSheet) => [poolId, "slot:2"].map(id => current.calculated.pools.find(pool => pool.id === id)!.current);
+    const cast = { kind: "cast", sourceId: spell.sourceId, spellId: spell.id };
+    const [free, slots] = balances(sheet);
+    await app.command({ ...cast, expected: sheet.revisions, payment: { kind: "freeUse", poolId } }).expect(200);
+    const paid = await app.read();
+    expect(balances(paid)).toEqual([free - 1, slots]);
+    await app.command({ ...cast, expected: paid.revisions, payment: { kind: "slot", poolId: "slot:2" } }).expect(200);
+    expect(balances(await app.read())).toEqual([free - 1, slots - 1]);
+  });
+
+  test("Grave Domain grants the XPHB Spare the Dying on the Cleric source with ordinary action timing in the spell record", async () => {
+    const { app, sheet, spell } = await subclass("Cleric", "Grave|RHW", "Grave Domain", "Spare the Dying",
+      "Detect Evil and Good", "False Life", "Gentle Repose", "Ray of Enfeeblement");
+    expect(sheet.build.classes[0].subclass).toMatchObject({ name: "Grave Domain", book: "RHW" });
+    expect(spell.details?.castingTime).toBe("1 action");
+    await app.command({ kind: "cast", sourceId: spell.sourceId, spellId: spell.id, expected: sheet.revisions, payment: { kind: "atWill" } }).expect(200);
   });
 });
