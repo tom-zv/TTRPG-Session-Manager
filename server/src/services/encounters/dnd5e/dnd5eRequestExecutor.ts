@@ -880,6 +880,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (this.actionUse.attack === "miss") return applied;
             }
             if (this.reviewedDamage) {
+                // Casting ends the earlier concentration before the save, even if everyone saves
+                // or this damage buries every creature the new effect was meant for.
+                const { actor, replaces } = this.actionUse.request.intent;
+                if (replaces) {
+                    const change = { type: "endConcentration", instanceId: actor.instanceId } as const;
+                    this.effect = this.resolveEffect(change);
+                    applied.push(...this.applyBoardStep({ type: "effect", values: change }));
+                }
                 applied.push(...this.applyReviewedDamage());
                 const rider = this.afterHit;
                 if (rider?.change.type === "apply") {

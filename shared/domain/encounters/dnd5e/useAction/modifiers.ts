@@ -51,18 +51,19 @@ export function stabilizationChanges(build: PcBuild) {
 }
 
 /** A free grant, slot recovery or a different target set needs its own resolution. */
-export function slotCastChanges(build: PcBuild, { key, level, resolution, ordinaryClass }: SpellDefinition) {
+export function slotCastChanges(build: PcBuild, { key, level, resolution, ordinaryClass, checksCast }: SpellDefinition) {
   const buff = ordinaryClass && level > 0 && resolution.kind === "buff";
-  if (!buff && key !== "xphb/fire-storm") return false;
+  if (!buff && !checksCast) return false;
   if (build.classes.some(row => row.origin.name === "Sorcerer" && /^Wild Magic(?: Sorcery)?$/i.test(row.subclass?.name.trim() ?? ""))) return true;
   return build.features.some(feature => {
     const name = feature.source.name.trim();
     if (/^(?:Wild Magic Surge|Tides of Chaos)$/i.test(name)) return true;
     if (level <= 4 && /^(?:Boon of )?Spell Recall$/i.test(name)) return true;
+    if (key === "xphb/mind-spike" && /^Expert Divination$/i.test(name)) return true;
     if (key === "xphb/see-invisibility") return /^(?:Expert Divination|The Third Eye|Mark of Detection)$/i.test(name);
     if (key === "xphb/water-breathing" && /^Gift of the Depths$/i.test(name)) return true;
-    return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk")
-      && /^Empowered Transmutation$/i.test(name);
+    return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk" || key === "xphb/slow")
+      && /^(?:Empowered Transmutation|Transmutation Adept)$/i.test(name);
   });
 }
 
@@ -109,7 +110,7 @@ const raisesAnyHit = (sentence: string, melee: boolean) => /\byou\b[^.]*\bhits?\
   && !(melee ? /\branged\b/i : /\bmelee\b/i).test(sentence);
 
 const DAMAGE_TYPES = {
-  cold: /\bcold\b/i, piercing: /\bpiercing\b/i, psychic: /\bpsychic\b/i,
+  bludgeoning: /\bbludgeoning\b/i, cold: /\bcold\b/i, piercing: /\bpiercing\b/i, psychic: /\bpsychic\b/i,
   acid: /\bacid\b/i, radiant: /\bradiant\b/i, poison: /\bpoison\b/i,
   fire: /\bfire\b/i, force: /\bforce\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i,
 };
@@ -128,12 +129,12 @@ function damageRiders(build: PcBuild, type: keyof typeof DAMAGE_TYPES, changes: 
 }
 
 /** Use the matching school and distinguish an attack rider from a change to a save. */
-export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, { key, resolution, level }: SpellDefinition) {
+export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, { resolution, level, ...definition }: SpellDefinition) {
   const attack = resolution.kind === "attack" || resolution.kind === "attacks";
   const melee = resolution.kind === "attack" && !!resolution.melee;
   const cantrip = level === 0;
   // The damage type alone cannot distinguish Arms of Hadar from Inflict Wounds.
-  const school = key === "xphb/arms-of-hadar" || key === "xphb/conjure-barrage" || key === "xphb/conjure-volley" ? /\bconjuration\b/i
+  const school = definition.school ? new RegExp(`\\b${definition.school}\\b`, "i")
     : type === "piercing" ? /\btransmutation\b/i : type === "psychic" ? /\benchantment\b/i
     : type === "necrotic" || type === "poison" ? /\bnecromancy\b/i : /\bevocation\b/i;
   const changes = named(build, sentence => {

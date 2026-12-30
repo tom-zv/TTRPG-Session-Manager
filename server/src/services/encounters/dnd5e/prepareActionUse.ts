@@ -251,7 +251,8 @@ export async function prepareActionUse(
   const { outcomes, use: { name: label, sheet, castLevel, resolution } } = resolved;
   const cure = outcomes[0]?.effect;
   const ended = cure?.kind === "restore" ? ` · End ${conditionLabel(cure.cause.condition)}` : "";
-  const action = intent.impairment ? `${label} · ${intent.impairment === "blinded" ? "Blinded" : "Deafened"}` : label;
+  const action = intent.damageType ? `${label} · ${intent.damageType === "radiant" ? "Radiant" : "Necrotic"}`
+    : intent.impairment ? `${label} · ${intent.impairment === "blinded" ? "Blinded" : "Deafened"}` : label;
   const record: NonNullable<NewAction["actionUse"]> = {
     request, label: castLevel ? `${action}${ended} · level ${castLevel} slot` : action, ...(requestedBy !== undefined && { requestedBy }),
   };

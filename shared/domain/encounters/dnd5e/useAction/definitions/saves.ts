@@ -11,6 +11,15 @@ function saveForHalf(ability: PcAbility, damageType: "cold" | "fire" | "lightnin
   };
 }
 
+/** Two rolls with one save. Each type is halved and meets its defenses on its own. */
+const splitDamage = (first: [damageType: string, count: number, sides: number, perLevel: number], second: typeof first, choice?: true):
+  Extract<SpellDefinition["resolution"], { kind: "save" }>["damage"] => {
+  const [damageType, count, sides, perLevel] = first;
+  return { damageType, dice: { count, sides, perLevel }, ...(choice && { choice }), onPass: "half",
+    others: [{ damageType: second[0], dice: { count: second[1], sides: second[2], perLevel: second[3] } }] };
+};
+
+const COVER = "Mark saves by hand for cover, Dodge or Corona of Light.";
 const IGNITION = "Flammable objects that nobody wears or carries start burning.";
 
 export const SAVE_SPELLS: readonly SpellDefinition[] = [
@@ -26,6 +35,7 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 pp. 243, 366
     key: "xphb/arms-of-hadar", revision: 1, name: "Arms of Hadar", book: "XPHB", level: 1, text: "1p2bmzc0mvt", timing: "action", applies: true,
     byHand: ["Include every creature in the 10-foot Emanation. The caster can include themselves. A failed save prevents Reactions until that creature’s next turn starts."],
+    school: "conjuration",
     targeting: { who: "creature", max: null, facts: ["area"] },
     ...saveForHalf("str", "necrotic", 2, 6, { preset: "core/spells/arms-of-hadar", conditions: [], concentration: false }),
   },
@@ -86,9 +96,20 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     ...saveForHalf("con", "cold", 8, 8),
   },
   {
+    // PHB 2024 p. 253
+    key: "xphb/confusion", revision: 1, name: "Confusion", book: "XPHB", level: 4, text: "26zaqvuy7ik", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Druid", "Sorcerer", "Wizard"], components: "1w25orgl3om" },
+    byHand: ["Include every creature in the sphere within 90 feet. Its radius is 10 feet, plus 5 per slot level above 4.",
+      "Concentration, up to 1 minute. Roll 1d10 for behavior at the start of each affected creature’s turn. It repeats the Wisdom save at the end of each of its turns."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/confusion", conditions: [], concentration: true } },
+    checksCast: true,
+  },
+  {
     // PHB 2024 p. 254
     key: "xphb/conjure-barrage", revision: 1, name: "Conjure Barrage", book: "XPHB", level: 3, text: "2dcozo05pae", timing: "action", applies: true,
     byHand: ["Brandish a melee or ranged weapon worth at least 1 CP. Ammunition or a focus alone won’t do. Choose creatures you can see in a 60-foot cone from you."],
+    school: "conjuration",
     targeting: { who: "creature", max: null, facts: ["area", "sight"] },
     resolution: { kind: "save", ability: "dex", damage: { damageType: "force", dice: { sides: 8, count: 5, perLevel: 1 }, onPass: "half" } },
     checks: "force",
@@ -97,16 +118,42 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 255
     key: "xphb/conjure-volley", revision: 1, name: "Conjure Volley", book: "XPHB", level: 5, text: "0a1fyiyd5x6", timing: "action", applies: true,
     byHand: ["Brandish a melee or ranged weapon worth at least 1 CP. Ammunition or a focus alone won’t do. Choose creatures you can see in a cylinder 40 feet in radius and 20 feet high, centered within 150 feet."],
+    school: "conjuration",
     targeting: { who: "creature", max: null, facts: ["range", "area", "sight"] },
     resolution: { kind: "save", ability: "dex", damage: { damageType: "force", dice: { sides: 8, count: 8, perLevel: 0 }, onPass: "half" } },
     checks: "force",
   },
   {
-    // PHB 2024 p. 274
-    key: "xphb/fireball", revision: 1, name: "Fireball", book: "XPHB", level: 3, text: "1lmehwqb0lo", timing: "action", applies: true,
-    byHand: [IGNITION],
+    // PHB 2024 p. 261
+    key: "xphb/destructive-wave", revision: 1, name: "Destructive Wave", book: "XPHB", level: 5, text: "0gvo8chujpa", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Paladin"], components: "1i84upx9yz5" },
+    byHand: ["Choose creatures in the 30-foot Emanation. Enter each damage roll on its own.",
+      "Prone lasts until the creature stands."],
+    targeting: { who: "creature", max: null, facts: ["area"] },
+    resolution: { kind: "save", ability: "con", damage: splitDamage(["thunder", 5, 6, 0], ["radiant", 5, 6, 0], true),
+      lasting: { preset: "core/spells/destructive-wave", conditions: ["prone"], concentration: false } },
+    checks: ["thunder", "radiant", "necrotic"], school: "evocation", checksCast: true,
+  },
+  {
+    // PHB 2024 p. 271
+    key: "xphb/faerie-fire", revision: 1, name: "Faerie Fire", book: "XPHB", level: 1, text: "25sji567hjv", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Druid"], components: "1i84upx9yz5" },
+    byHand: ["Include every creature in a 20-foot Cube within 60 feet. Objects there are outlined without a save.",
+      COVER,
+      "Concentration, up to 1 minute. Affected creatures shed Dim Light in a 10-foot radius and gain nothing from Invisible. Attackers who can see them have Advantage."],
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
-    ...saveForHalf("dex", "fire", 8, 6),
+    resolution: { kind: "save", ability: "dex", lasting: { preset: "core/spells/faerie-fire", conditions: [], concentration: true } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 271
+    key: "xphb/fear", revision: 1, name: "Fear", book: "XPHB", level: 3, text: "10fpq8zq6bj", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "0mxwkqmibfx" },
+    byHand: ["Include every creature in the 30-foot cone from the caster. Check traits that help against Frightened.",
+      "Concentration, up to 1 minute. A creature that fails drops what it holds, then Dashes away on its turns. It repeats the Wisdom save only after ending a turn without line of sight to the caster."],
+    targeting: { who: "creature", max: null, facts: ["area"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/fear", conditions: ["frightened"], concentration: true } },
+    checksCast: true,
   },
   {
     // PHB 2024 p. 275
@@ -117,6 +164,24 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     resolution: { kind: "save", ability: "dex", damage: { damageType: "fire", dice: { sides: 10, count: 7, perLevel: 0 }, onPass: "half" } },
     checks: "fire",
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 274
+    key: "xphb/fireball", revision: 1, name: "Fireball", book: "XPHB", level: 3, text: "1lmehwqb0lo", timing: "action", applies: true,
+    byHand: [IGNITION],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    ...saveForHalf("dex", "fire", 8, 6),
+  },
+  {
+    // PHB 2024 p. 275
+    key: "xphb/flame-strike", revision: 1, name: "Flame Strike", book: "XPHB", level: 5, text: "146lotwd63i", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric"], components: "28815t4j7yn" },
+    byHand: ["Include every creature in a cylinder 10 feet in radius and 40 feet high, centered within 60 feet. Enter each damage roll on its own.",
+      COVER],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "dex", damage: splitDamage(["fire", 5, 6, 1], ["radiant", 5, 6, 1]) },
+    checks: ["fire", "radiant"], checksCast: true,
   },
   {
     // PHB 2024 p. 285
@@ -132,6 +197,17 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/hold-person", conditions: ["paralyzed"], concentration: true } },
   },
   {
+    // PHB 2024 p. 287
+    key: "xphb/ice-storm", revision: 1, name: "Ice Storm", book: "XPHB", level: 4, text: "196pysksisz", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Druid", "Sorcerer", "Wizard"], components: "1dd9n7fasgh" },
+    byHand: ["Include every creature in a cylinder 20 feet in radius and 40 feet high, centered within 300 feet. Enter each damage roll on its own.",
+      COVER,
+      "The ground there is Difficult Terrain until the end of the caster’s next turn."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "dex", damage: splitDamage(["bludgeoning", 2, 10, 1], ["cold", 4, 6, 0]) },
+    checks: ["bludgeoning", "cold"], checksCast: true,
+  },
+  {
     // PHB 2024 p. 288
     key: "xphb/inflict-wounds", revision: 1, name: "Inflict Wounds", book: "XPHB", level: 1, text: "01vyatwlqka", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
@@ -143,6 +219,28 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Line from the caster, 100 feet long and 5 feet wide. The caster chooses whether to include the origin."],
     targeting: { who: "creature", max: null, facts: ["area"] },
     ...saveForHalf("dex", "lightning", 8, 6),
+  },
+  {
+    // PHB 2024 p. 298
+    key: "xphb/meteor-swarm", revision: 1, name: "Meteor Swarm", book: "XPHB", level: 9, text: "1lm6c474q4y", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Choose four points you can see within 1 mile. Include every creature within 40 feet of any of them, once each. Enter each damage roll on its own.",
+      COVER,
+      "Nonmagical objects nobody wears or carries take the damage too, and flammable ones start burning."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "dex", damage: splitDamage(["fire", 20, 6, 0], ["bludgeoning", 20, 6, 0]) },
+    checks: ["fire", "bludgeoning"], checksCast: true,
+  },
+  {
+    // PHB 2024 p. 298
+    key: "xphb/mind-spike", revision: 1, name: "Mind Spike", book: "XPHB", level: 2, text: "2f6uexftt7x", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Warlock", "Wizard"], components: "1srosdzz09n" },
+    byHand: ["Choose a creature you can see within 120 feet. Nondetection prevents the cast. Mind Blank prevents the damage and the tracking. Check both at the table.",
+      "Concentration, up to 1 hour. After a failed save the caster knows where the target is on the same plane. It can’t hide from the caster or benefit from Invisible against them."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { count: 3, sides: 8, perLevel: 1 }, onPass: "half" },
+      lasting: { preset: "core/spells/mind-spike", conditions: [], concentration: true } },
+    checks: "psychic", school: "divination", checksCast: true,
   },
   {
     // PHB 2024 p. 313
@@ -159,6 +257,40 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
       "At the table, apply full damage to nonmagical objects nobody wears or carries."],
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     ...saveForHalf("con", "thunder", 3, 8),
+  },
+  {
+    // PHB 2024 p. 318
+    key: "xphb/slow", revision: 1, name: "Slow", book: "XPHB", level: 3, text: "006lgv715od", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "1v5vrpjpm51" },
+    byHand: ["Choose up to six creatures in a 40-foot Cube within 120 feet.",
+      "Concentration, up to 1 minute. Apply the penalties at the table. Each affected creature repeats the Wisdom save at the end of each of its turns."],
+    targeting: { who: "creature", max: { base: 6, perLevel: 0 }, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/slow", conditions: [], concentration: true } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 329
+    key: "xphb/sunburst", revision: 1, name: "Sunburst", book: "XPHB", level: 8, text: "0hb71wfrzzq", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Druid", "Sorcerer", "Wizard"], components: "1okjah3j0mu" },
+    byHand: ["Include every creature in a 60-foot-radius sphere centered within 150 feet. Check Corona of Light by hand.",
+      "Blinded lasts up to 1 minute. Each Blinded creature repeats the Constitution save at the end of each of its turns.",
+      "End magical Darkness in the area."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "con", damage: { damageType: "radiant", dice: { count: 12, sides: 6, perLevel: 0 }, onPass: "half" },
+      lasting: { preset: "core/spells/sunburst", conditions: ["blinded"], concentration: false } },
+    checks: "radiant", checksCast: true,
+  },
+  {
+    // PHB 2024 p. 330
+    key: "xphb/synaptic-static", revision: 1, name: "Synaptic Static", book: "XPHB", level: 5, text: "27sxqtwj7q2", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Include every creature in a 20-foot-radius sphere centered within 120 feet.",
+      "For up to 1 minute a creature that fails subtracts 1d6 from attack rolls, ability checks and concentration saves, by hand. It repeats the Intelligence save at the end of each of its turns.",
+      "The GM rules whether the penalty reaches a concentration save from this same damage."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "int", damage: { damageType: "psychic", dice: { count: 8, sides: 6, perLevel: 0 }, onPass: "half" },
+      lasting: { preset: "core/spells/synaptic-static", conditions: [], concentration: false } },
+    checks: "psychic", checksCast: true,
   },
   {
     // PHB 2024 pp. 333, 366

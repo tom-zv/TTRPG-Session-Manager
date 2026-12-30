@@ -4,6 +4,7 @@ import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
 import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
 import { blightTarget } from "./modifiers.js";
+import { spellDefinition } from "./definitions.js";
 import { inRoll, rollIssue, strikeDice } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
@@ -58,6 +59,15 @@ function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): Us
     // The definition is shared by all drafts. Only this cast gets the selected condition.
     const lasting = { ...resolution.lasting, conditions: [intent.impairment] };
     return { ok: true, use: { ...bound.use, resolution: { ...resolution, lasting } } };
+  }
+  if (intent.damageType !== undefined) {
+    const { resolution } = bound.use;
+    if (resolution.kind !== "save" || !resolution.damage?.choice || !resolution.damage.others) {
+      return refused("changed", "This use has no choice of damage type.");
+    }
+    const { damage } = resolution;
+    const others = resolution.damage.others.map((part, index, all) => index === all.length - 1 ? { ...part, damageType: intent.damageType! } : part);
+    return { ok: true, use: { ...bound.use, resolution: { ...resolution, damage: { ...damage, others } } } };
   }
   return bound;
 }
@@ -296,6 +306,8 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     }
     const { damage } = resolution;
     if (!damage && rolls.damage !== undefined) issues.block("answer", "This use deals no damage.");
+    const others = damage?.others ?? [];
+    if (rolls.others && rolls.others.length !== others.length) issues.block("answer", "Enter one total for each kind of damage.");
     const allSaved = damage?.onPass === "zero" && targets.length > 0 && targets.every(t => marks.get(t.instanceId)?.mark === "pass");
     // The player sends a target without a total. Even a total in both ranges must
     // be re-entered if the GM changes to a target that needs a different die.
@@ -312,7 +324,11 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       }
     } else if (rolls.wounded !== undefined) issues.block("answer", "This damage does not depend on HP.");
     const total = damage && dice && (!allSaved || rolls.damage !== undefined)
-      ? checkTotal(rolls.damage, dice, issues, `the ${damage.damageType} damage`) : undefined;
+      ? checkTotal(rolls.damage, dice, issues, `the ${damage.damageType} damage`, others.length ? 0 : undefined) : undefined;
+    const totals = [total, ...others.map((part, index) =>
+      checkTotal(rolls.others?.[index], part.roll, issues, `the ${part.damageType} damage`, index + 1))];
+    const portions = damage && totals.every(amount => amount !== undefined)
+      ? [damage, ...others].map((part, index) => ({ amount: totals[index]!, damageType: part.damageType })) : undefined;
     const outcomes = targets.flatMap((target): UseOutcome[] => {
       const { instanceId } = target;
       const mark = marks.get(instanceId)?.mark;
@@ -320,7 +336,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         issues.ask("Mark this target's save.", { instanceId });
         return [];
       }
-      if (seat === "gm" && use.definition.key === "xphb/fire-storm" && target.petrified) {
+      if (seat === "gm" && damage && spellDefinition(use.definition.key)?.checksCast && target.petrified) {
         issues.block("answer", "Petrification grants Resistance to damage. Resolve this cast with the sheet and Damage.", { instanceId });
         return [];
       }
@@ -333,10 +349,10 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         return [];
       }
       const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";
-      if (damage && share !== "zero" && total === undefined) return [];
+      if (damage && share !== "zero" && !portions) return [];
       return [{
         ...member(target), result: mark, affected: mark === "fail" && !!resolution.lasting,
-        effect: damage && share !== "zero" ? { kind: "damage", portions: [{ amount: total!, damageType: damage.damageType }], share } : { kind: "none" },
+        effect: portions && share !== "zero" ? { kind: "damage", portions, share } : { kind: "none" },
       }];
     });
     return {
@@ -368,6 +384,7 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const issues = new Issues();
   checkTiming(intent, subject, board, use, issues);
   if (use.definition.key === "xphb/blindness-deafness" && !intent.impairment) issues.ask("Choose Blinded or Deafened for this cast.");
+  if (use.resolution.kind === "save" && use.resolution.damage?.choice && !intent.damageType) issues.ask("Choose Radiant or Necrotic damage for this cast.");
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
   const targets = checkTargets(chosen, board, use, issues);
   checkConcentration(intent, board, use, issues);

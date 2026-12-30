@@ -30,6 +30,7 @@ export interface ActionDraft {
   canceled?: import("../components/dnd5e/Shared/UseAction/strikes.js").AttackModifier;
   agonizing?: boolean;
   impairment?: UseIntent["impairment"];
+  damageType?: UseIntent["damageType"];
   cure?: RestorationCause;
   /** HP category when the GM entered a variable damage roll. */
   wounded?: boolean;

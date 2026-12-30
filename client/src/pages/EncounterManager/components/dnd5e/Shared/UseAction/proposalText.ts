@@ -8,11 +8,12 @@ const GRADES = { hit: "Hit", miss: "Miss", critical: "Critical hit" } as const;
 /** "3 targets · 29 rolled · Level 3 slot on Apply": what was sent, in one line. */
 export function proposalLine({ intent, castLevel }: ActionProposal) {
   const { targets, rolls, payment, replaces } = intent;
-  const rolled = rolls.kind === "heal" ? rolls.total : rolls.kind === "save" ? rolls.damage : rolls.kind === "attack" && rolls.damage?.by === "rolled"
+  const rolled = rolls.kind === "heal" ? rolls.total : rolls.kind === "save" ? rolls.damage === undefined ? undefined
+    : (rolls.others ?? []).reduce<number>((sum, total) => sum + (total ?? 0), rolls.damage) : rolls.kind === "attack" && rolls.damage?.by === "rolled"
     ? rolls.damage.totals.reduce<number>((sum, total) => sum + (total ?? 0), 0) : undefined;
   return [
     `${targets.length} ${targets.length === 1 ? "target" : "targets"}`,
-    intent.impairment && conditionList([intent.impairment]),
+    (intent.impairment || intent.damageType) && conditionList([intent.impairment ?? intent.damageType!]),
     rolls.kind === "restore" && rolls.cause && `End ${conditionList([rolls.cause.condition])}`,
     rolls.kind === "attacks" && `${rolls.attacks.length} attack${rolls.attacks.length === 1 ? "" : "s"}`,
     rolls.kind === "attack" && rolls.grade && GRADES[rolls.grade],

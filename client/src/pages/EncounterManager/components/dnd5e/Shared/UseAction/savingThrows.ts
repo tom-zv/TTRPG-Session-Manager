@@ -1,6 +1,7 @@
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { blightTarget } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
+import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseDefinitionKey, UseResolution } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { rollDie, type Die } from "../dice.js";
 
@@ -24,8 +25,7 @@ export function savingThrow(member: DnD5eEntity, key: UseDefinitionKey, { abilit
   const construct = shatter && /\bconstruct\b/i.test(member.creatureType ?? "");
   const restrained = ability === "dex" && member.conditions?.some(row => /^restrained$/i.test(row.name.trim()));
   const penalty = construct ? "Construct" : restrained ? "Restrained" : undefined;
-  const checksResistance = physical || shatter || key === "xphb/cone-of-cold" || key === "xphb/circle-of-death" ||
-    key === "xphb/blight" || key === "xphb/blindness-deafness";
+  const checksResistance = physical || shatter || !!spellDefinition(key)?.ordinaryClass;
   const resistance = checksResistance && member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim()));
   const keep = penalty && !resistance ? "lower" : resistance && !penalty ? "higher" : undefined;
   const rule = penalty && resistance ? `${penalty} and Magic Resistance cancel · 1d20`

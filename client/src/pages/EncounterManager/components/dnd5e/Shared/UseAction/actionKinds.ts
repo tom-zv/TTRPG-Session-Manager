@@ -45,6 +45,11 @@ export function affectedLabel(key: UseDefinitionKey, name: string) {
     case "xphb/bless": return `+1d4 from ${name}`;
     case "xphb/ray-of-frost": return "Speed −10 ft";
     case "xphb/starry-wisp": return "Dim Light · No Invisible benefits";
+    case "xphb/synaptic-static": return "−1d6 on attacks, checks and concentration saves";
+    case "xphb/mind-spike": return "Location known to the caster";
+    case "xphb/faerie-fire": return "Outlined · No Invisible benefits";
+    case "xphb/slow": return "Slowed";
+    case "xphb/confusion": return "Confused";
     case "xphb/chill-touch": return "Can’t regain HP";
     case "xphb/vicious-mockery": return "Disadvantage on next attack";
     default: return `Affected by ${name}`;

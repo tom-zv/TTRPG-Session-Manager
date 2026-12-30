@@ -88,7 +88,13 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
       : definition.resolution.kind === "restore" || definition.resolution.kind === "buff" ? "Use the sheet and Effect for Metamagic."
       : definition.key === "xphb/blindness-deafness"
       ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
+      : definition.resolution.kind === "save" && !definition.resolution.damage ? "Use the sheet and Effect for Innate Sorcery or Metamagic."
       : "Use the sheet and Damage for Innate Sorcery or Metamagic.");
+  }
+  if (definition.checksCast) for (const { source } of sheet.build.features) {
+    const name = source.name.trim();
+    if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
+    if (/^Beguiling Magic$/i.test(name) && /^xphb\/(?:confusion|fear|synaptic-static)$/.test(definition.key)) notes.push("Resolve Beguiling Magic with Effect.");
   }
   if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter" || definition.key === "xphb/blight") {
     if (sheet.build.features.some(feature => feature.source.name === "Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
@@ -203,6 +209,8 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
         kind: "save", ability: resolution.ability, dc: spell.dc, ...invocation, ...(resolution.lasting && { lasting: resolution.lasting }),
         ...(damage && { damage: {
           damageType: damage.damageType, roll: roll(damage.dice, flat), onPass: damage.onPass,
+          ...(damage.others && { others: damage.others.map(part => ({ damageType: part.damageType, roll: roll(part.dice) })) }),
+          ...(damage.choice && { choice: true }),
           ...(damage.woundedSides && { woundedRoll: roll({ ...damage.dice, sides: damage.woundedSides }, flat) }),
         } }),
       };
@@ -233,10 +241,10 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   // The invocation only modifies a chosen cantrip. blastBonus already checked that choice.
   const build = { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)) };
   const changes = checks === "healing" ? healingFeatures(build, name)
-    : damageFeatures(build, checks, definition);
+    : [...new Set([checks].flat().flatMap(type => damageFeatures(build, type, definition)))];
   const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
     : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
-    : key === "xphb/fire-storm" ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Elemental Affinity|Elemental Adept|Careful Spell)$/i
+    : definition.checksCast ? /^(?:Enhanced Bond|Radiant Soul|Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : key === "xphb/blight" ? /^(?:Overchannel|Careful Spell)$/i
     : key === "xphb/circle-of-death" ? /^Careful Spell$/i
     : key === "xphb/shatter" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel)$/i : undefined;

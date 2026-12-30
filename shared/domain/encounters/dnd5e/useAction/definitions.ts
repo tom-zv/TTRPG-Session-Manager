@@ -17,6 +17,19 @@ interface SpellDice {
   perLevel: number;
 }
 
+interface SaveDamage {
+  damageType: string;
+  dice: SpellDice;
+  /** Further types, each with its own roll and scaling. */
+  others?: { damageType: string; dice: SpellDice }[];
+  /** The caster names the last type. The one listed stands in until then. */
+  choice?: boolean;
+  woundedSides?: number;
+  onPass: "half" | "zero";
+}
+
+type DamageCheck = "bludgeoning" | "cold" | "piercing" | "psychic" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
+
 type SpellResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; lasting?: never }
@@ -24,7 +37,7 @@ type SpellResolution =
   | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
   | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
   | { kind: "attack"; melee?: boolean; damageType: string; dice: SpellDice; lasting?: UseLasting }
-  | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SpellDice; woundedSides?: number; onPass: "half" | "zero" }; lasting?: UseLasting }
+  | { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
   | { kind: "buff"; lasting: UseLasting };
 
 interface Reviewed {
@@ -46,7 +59,11 @@ export interface SpellDefinition extends Reviewed {
   /** Restricted to a class level choice with the reviewed components. */
   ordinaryClass?: { classes: string[]; components: string };
   /** Other features change its amount or its save, so each is looked for before it is offered. */
-  checks?: "healing" | "cold" | "piercing" | "psychic" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
+  checks?: "healing" | DamageCheck | DamageCheck[];
+  /** Where the damage type suggests another school. */
+  school?: "conjuration" | "divination" | "evocation";
+  /** Also look for a surge, a recovered slot, a school feature and a target whose own defense changes the whole result. */
+  checksCast?: true;
 }
 
 export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [

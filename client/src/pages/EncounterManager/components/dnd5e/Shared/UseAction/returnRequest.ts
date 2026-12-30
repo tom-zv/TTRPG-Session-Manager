@@ -24,7 +24,8 @@ function reviewRolls(rolls: ProposalReview["rolls"], targets: readonly UseMember
     const mark = use.marks?.[instanceId];
     return mark ? [{ instanceId, mark }] : [];
   });
-  return { kind, marks, ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
+  const others = use.otherTotals?.map(text => parseAmount(text, true));
+  return { kind, marks, ...(others && { others }), ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
     ...(damage !== null && { damage, ...(use.wounded !== undefined && { wounded: use.wounded }) }) };
 }
 

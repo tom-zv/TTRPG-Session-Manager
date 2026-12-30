@@ -25,6 +25,8 @@ export type UseSource =
 export type UseDefinitionKey =
   | "xphb/expeditious-retreat" | "xphb/glibness" | "xphb/see-invisibility" | "xphb/water-breathing" | "xphb/water-walk"
   | "xphb/fire-storm"
+  | "xphb/sunburst" | "xphb/synaptic-static" | "xphb/mind-spike" | "xphb/faerie-fire" | "xphb/slow" | "xphb/confusion" | "xphb/fear"
+  | "xphb/flame-strike" | "xphb/ice-storm" | "xphb/meteor-swarm" | "xphb/destructive-wave"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
@@ -122,9 +124,12 @@ export type UseRolls =
     /** `rolled`: one total for each printed damage part, in order, a critical hit's doubled dice included. */
     damage?: { by: "rolled"; totals: (number | null)[] } | { by: "average" };
   }
-  | { kind: "save"; damage?: number; agonizing?: boolean; wounded?: boolean; marks: { instanceId: number; mark: UseSaveMark }[] }
+  /** `others`: one total for each further damage type, in printed order. */
+  | { kind: "save"; damage?: number; others?: (number | null)[]; agonizing?: boolean; wounded?: boolean; marks: { instanceId: number; mark: UseSaveMark }[] }
   /** Nothing to roll or mark. Every target takes the lasting effect. */
   | { kind: "buff" };
+
+export type UseDamageChoice = "radiant" | "necrotic";
 
 /** One action as a draft holds it and a request carries it. The use's own ID belongs to the request. */
 export interface UseIntent {
@@ -137,6 +142,8 @@ export interface UseIntent {
   payment: UsePayment;
   /** The caster's choice for every failed save in this Blindness/Deafness cast. */
   impairment?: "blinded" | "deafened";
+  /** The caster's choice for the second damage roll of Destructive Wave. */
+  damageType?: UseDamageChoice;
   /** The turn it is used on. Another turn needs a fresh look. */
   turn: TurnToken;
   /** In the order chosen. Empty for a use on oneself is filled in. */
@@ -186,7 +193,8 @@ export type UseResolution =
   | { kind: "attack"; melee?: boolean; agonizing?: number; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
   | {
     kind: "save"; ability: PcAbility; dc: number; agonizing?: number;
-    damage?: { damageType: string; roll: UseRoll; woundedRoll?: UseRoll; onPass: "half" | "zero" };
+    /** Each type in `others` has its own roll, share and defenses. `choice`: the caster names the last one. */
+    damage?: { damageType: string; roll: UseRoll; woundedRoll?: UseRoll; others?: { damageType: string; roll: UseRoll }[]; choice?: boolean; onPass: "half" | "zero" };
     lasting?: UseLasting;
   }
   | { kind: "buff"; lasting: UseLasting };

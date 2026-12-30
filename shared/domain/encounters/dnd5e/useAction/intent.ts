@@ -132,8 +132,9 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
           : { by, totals: list(totals, "rolls.damage.totals", MAX_PARTS, (entry, path) => entry === null ? null : whole(entry, path)) } };
       }
       case "save": {
-        const { damage, marks, agonizing, wounded } = object(raw, "rolls", ["kind", "damage", "marks", "agonizing", "wounded"]);
+        const { damage, others, marks, agonizing, wounded } = object(raw, "rolls", ["kind", "damage", "others", "marks", "agonizing", "wounded"]);
         return { kind, ...(damage !== undefined && { damage: whole(damage, "rolls.damage") }),
+          ...(others !== undefined && { others: list(others, "rolls.others", MAX_PARTS, (entry, path) => entry === null ? null : whole(entry, path)) }),
           ...(agonizing !== undefined && { agonizing: optionalFlag(agonizing, "agonizing") }),
           ...(wounded !== undefined && { wounded: optionalFlag(wounded, "wounded") }),
           marks: list(marks, "rolls.marks", MAX_TARGETS, (entry, path) => {
@@ -168,7 +169,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     };
   };
 
-  const input = object(value, "", ["version", "definition", "source", "fingerprint", "actor", "payment", "turn", "targets", "rolls", "replaces", "impairment"]);
+  const input = object(value, "", ["version", "definition", "source", "fingerprint", "actor", "payment", "turn", "targets", "rolls", "replaces", "impairment", "damageType"]);
   if (input.version !== 1) fail("version", "Must be 1.");
   const definition = object(input.definition, "definition", ["key", "revision"]);
   const turn = object(input.turn, "turn", ["runId", "turnGeneration", "slotId"]);
@@ -184,6 +185,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     targets: list(input.targets, "targets", MAX_TARGETS, member),
     rolls: readRolls(input.rolls),
     ...(input.impairment !== undefined && { impairment: oneOf(input.impairment, "impairment", ["blinded", "deafened"] as const) }),
+    ...(input.damageType !== undefined && { damageType: oneOf(input.damageType, "damageType", ["radiant", "necrotic"] as const) }),
     ...(input.replaces !== undefined && { replaces: readHeld(input.replaces) }),
   };
   return issues.length ? { ok: false, issues } : { ok: true, value: intent };
