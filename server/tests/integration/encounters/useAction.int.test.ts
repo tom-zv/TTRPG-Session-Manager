@@ -966,7 +966,7 @@ test.skipIf(!pinned)("a slotless Acid Splash proposal records the first save and
 
 test.skipIf(!pinned)("a successful save against Sacred Flame is recorded without a hit or slot", async () => {
   const t = await pinnedCast("Sacred Flame", 5);
-  const use = await t.cast(0, [CAPTAIN], { kind: "save", damage: 11, marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
+  const use = await t.cast(0, [CAPTAIN], { kind: "save", marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
   const before = await t.hp(CAPTAIN);
   const request = { ...use, saveDefenses: [{ targetId: CAPTAIN, status: "known" as const, defenses: [] }] };
   expect(await t.apply(request, t.table)).toEqual({ success: true });

@@ -1,4 +1,5 @@
 import type { PcFeature, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import { castingTools } from "../artificer/casting.js";
 import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
@@ -112,6 +113,8 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: Spell
 
 /** A reviewed cantrip still needs the sheet's permission and casting time, even with no counter. */
 function cantripCommand(sheet: PcSheet, spell: PcSpellView): UseSheetCommand | UseRefusal {
+  // Normal sheet previews defer choosing a focus until after the casting method.
+  if (castingTools(sheet, spell)?.artificer) return refuse("modified", "Choose your Artificer focus on the sheet, then use Damage.");
   const command: UseSheetCommand = {
     kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "atWill" }, expected: expected(sheet),
   };

@@ -93,9 +93,17 @@ export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, 
   const changes = named(build, sentence => {
     const rider = attack ? raisesAnyHit(sentence) : sparesOnSave(sentence);
     const changesCantrip = cantrip && /\bcantrips?\b/i.test(sentence) && /\bdamage\b/i.test(sentence)
-      && (CHANGES.test(sentence) || /\bhalf\b/i.test(sentence));
+      && (CHANGES.test(sentence) || /\b(?:half|also deal)\b/i.test(sentence));
     return (rider || changesCantrip || changesDamageSpell(sentence, DAMAGE_TYPES[type], school)) && !keepsRange(sentence);
   });
+  // An optional rider can be described in a separate sentence from the cantrip that triggers it.
+  if (cantrip) {
+    for (const { name, source } of build.features) {
+      const potent = /^(?:Potent Cantrip|Potent Spellcasting)$/i.test(name);
+      const legacyStrike = source.book === "TCE" && name === "Blessed Strikes";
+      if ((potent || legacyStrike) && !changes.includes(name)) changes.push(name);
+    }
+  }
   return damageRiders(build, type, changes);
 }
 

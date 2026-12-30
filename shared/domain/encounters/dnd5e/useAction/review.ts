@@ -188,7 +188,9 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     }
     const { damage } = resolution;
     if (!damage && rolls.damage !== undefined) issues.block("answer", "This use deals no damage.");
-    const total = damage && checkTotal(rolls.damage, damage.roll, issues, `the ${damage.damageType} damage`);
+    const allSaved = damage?.onPass === "zero" && targets.length > 0 && targets.every(t => marks.get(t.instanceId)?.mark === "pass");
+    const total = damage && (!allSaved || rolls.damage !== undefined)
+      ? checkTotal(rolls.damage, damage.roll, issues, `the ${damage.damageType} damage`) : undefined;
     const outcomes = targets.flatMap((target): UseOutcome[] => {
       const { instanceId } = target;
       const mark = marks.get(instanceId)?.mark;
@@ -197,7 +199,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         return [];
       }
       const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";
-      if (damage && total === undefined) return [];
+      if (damage && share !== "zero" && total === undefined) return [];
       return [{
         ...member(target), result: mark, affected: mark === "fail" && !!resolution.lasting,
         effect: damage && share !== "zero" ? { kind: "damage", portions: [{ amount: total!, damageType: damage.damageType }], share } : { kind: "none" },

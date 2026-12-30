@@ -675,6 +675,24 @@ describe("casting without a slot", () => {
     expect(check(cantrip(5, { commands: [] }), atWill)).toMatchObject({ ok: false, refusal: { code: "resource" } });
   });
 
+  test("a cast that needs an Artificer focus stays on the sheet before a GM request is sent", () => {
+    const sheet = cantrip(5, { build: build => {
+      build.classes[0].origin = { name: "Artificer", book: "EFA", catalogId: 1, choices: [] };
+    } });
+    expect(pcUseEntries(sheet).find(entry => entry.name === "Fire Bolt")?.coverage).toMatchObject({
+      status: "manual", reason: { code: "modified", message: expect.stringContaining("focus") },
+    });
+  });
+
+  test("legacy Blessed Strikes can add damage to a cantrip even without a copied rule paragraph", () => {
+    const sheet = cantrip(9, { build: build => {
+      build.features.push(feature("strikes", "Blessed Strikes", "", { source: { name: "Blessed Strikes", book: "TCE" } }));
+    } });
+    expect(pcUseEntries(sheet).find(entry => entry.name === "Sacred Flame")?.coverage).toMatchObject({
+      status: "manual", reason: { code: "modified", message: expect.stringContaining("Blessed Strikes") },
+    });
+  });
+
   test("a feature that still damages a creature on a successful cantrip save leaves it to the table", () => {
     const sheet = cantrip(6, { build: build => { build.features.push(feature("potent", "Potent Cantrip",
       "When a creature succeeds on its save against your cantrip, it takes half damage.")); } });
