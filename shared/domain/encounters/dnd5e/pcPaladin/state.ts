@@ -22,8 +22,14 @@ export function currentPaladinState(play: PcPlayState, paladin: Paladin): Paladi
 
 /** A past spell can now be private. Only the server consumes the history to unwind a level. */
 export function paladinView(play: PcPlayState | null): PcPlayState | null {
-  if (!play?.paladin?.buried && !play?.paladin?.styleUndo && !play?.paladin?.turnRevision && !play?.paladin?.slotRevision) return play;
+  if (!play?.paladin) return play;
+  const { buried, styleUndo, turnRevision, slotRevision, attacks } = play.paladin;
+  if (!buried && !styleUndo && !turnRevision && !slotRevision && !attacks?.revision) return play;
   const paladin = { ...play.paladin };
+  if (attacks) {
+    paladin.attacks = { ...attacks };
+    delete paladin.attacks.revision;
+  }
   delete paladin.buried;
   delete paladin.styleUndo;
   delete paladin.slotRevision;

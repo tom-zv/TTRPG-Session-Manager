@@ -81,6 +81,7 @@ export function takeAttack({ sheet, state }: Pick<Context, "sheet" | "state">, a
   if (state.turn && attacksSpent({ sheet, state }, attacks.count) >= limit) return refuse("No attacks remain in this Attack action.");
   const first = !attacks.count && state.turn && state.turn.action !== PALADIN_TRAITS.sacredWeapon.name
     && state.turn.action !== PALADIN_TRAITS.vow.name;
+  if (!attacks.count) attacks.revision = sheet.revisions.play + 1;
   attacks.count++;
   if (state.turn) lines.push(`Attack ${attacksSpent({ sheet, state }, attacks.count)} of ${limit}`);
   return first ? "action" : "other";

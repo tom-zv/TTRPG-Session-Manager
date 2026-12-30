@@ -97,6 +97,8 @@ export interface PaladinAttack {
 
 export interface PaladinAttacks {
   count: number;
+  /** Private. The play revision that began this Attack action. An equal count can belong to another one. */
+  revision?: number;
   light?: string[];
   lightUsed?: boolean;
   unholy?: boolean;

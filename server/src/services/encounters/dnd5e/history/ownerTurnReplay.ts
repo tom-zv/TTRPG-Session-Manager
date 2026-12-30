@@ -46,11 +46,12 @@ function bought(left: TurnCosts, now: TurnCosts): TurnCosts {
   return { bonus: now.bonus && !left.bonus, action: now.action && fresh, attacking: attacks > 0 || now.attacking && fresh, attacks };
 }
 
-/** Attacks already recorded count from the moment tracking starts, so they are no new payment then. Tracking that was
- * stopped and started again remembers nothing from before. */
+/** Only what is still the same payment was there before: the same tracked turn, and the same Attack action whether it was
+ * tracked or not. Attacks already recorded are no new payment when tracking starts. */
 function paladinBought(left: Claims | undefined, now: Claims | undefined) {
-  const restarted = left?.turn && left.turnRevision !== now?.turnRevision;
-  return bought(left && !restarted ? paladinCosts({ ...left, turn: left.turn ?? {} }) : nothing, paladinCosts(now));
+  const turn = left?.turn && left.turnRevision === now?.turnRevision ? left.turn : {};
+  const attacks = left?.attacks && left.attacks.revision === now?.attacks?.revision ? left.attacks : undefined;
+  return bought(paladinCosts({ turn, attacks }), paladinCosts(now));
 }
 
 const clashes = (step: TurnCosts, other: TurnCosts) =>

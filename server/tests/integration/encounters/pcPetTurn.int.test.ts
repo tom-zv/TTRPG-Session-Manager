@@ -489,6 +489,35 @@ describe.skipIf(!existsSync(pinnedData))("a Hunter whose Paladin turn is tracked
     await expect(t.group(trade, "redo")).rejects.toThrow("resource");
   }, 60_000);
 
+  test.each([
+    ["the attack kept from the later turn is only counted", ["track"], "restored"],
+    ["the kept attack is counted, then Lay on Hands is paid", ["track", "hands"], "restored"],
+    ["an untracked attack replaces the kept one, then tracking starts", ["attack", "track"], "resource"],
+    ["tracking restarts before a tracked attack", ["track", "stop", "track", "attack"], "resource"],
+    ["tracking stops, an untracked attack is made and tracking starts", ["track", "stop", "attack", "track"], "resource"],
+    ["an attack is made and tracking stays off", ["attack"], "restored"],
+  ] as const)("a sole attack traded without tracking, after Rewind over a later attack: %s", async (_, steps, outcome) => {
+    const t = await crusader("survival", 3, 1, false);
+    expect(await t.act(t.trade)).toEqual(ok);
+    const trade = (await t.history())[0].operationId;
+    await nextTurn(t);
+    await t.attack();
+    await t.group(trade, "rewind");
+    const act = {
+      attack: () => t.attack(), hands: () => t.hands(),
+      track: () => t.paladin({ kind: "turn", step: "start" }), stop: () => t.paladin({ kind: "turn", step: "stop" }),
+    };
+    for (const step of steps) {
+      reload(t);
+      await act[step]();
+    }
+    const before = await t.costs();
+    expect(before.attacks).toBe(1);
+    expect(JSON.stringify((await t.app.read()).play.paladin)).not.toMatch(/revision/i);
+    expect(await t.group(trade, "redo").then(() => "restored", (error: Error) => error.message)).toContain(outcome);
+    expect(await t.costs()).toEqual(before);
+  }, 60_000);
+
   test("orders on two turns come back over a later turn's payment", async () => {
     const t = await crusader("mastery", 7, 1);
     expect(await t.act(haste(t))).toEqual(ok);

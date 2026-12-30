@@ -56,6 +56,7 @@ const later = { turn: bonus, turnRevision: 2 };
 const early = { turn: {}, turnRevision: 1 };
 const fresh = { turn: {}, turnRevision: 2 };
 const twice = { turn: mace.turn, turnRevision: 2, attacks: { count: 2 } };
+const untracked = (revision: number) => ({ attacks: { count: 1, revision } });
 const next = (pet: BeastTurn, holy: Claims = early): Step => ({ advance: true, pet: [pet, undefined], holy: [holy, fresh] });
 
 test.each<[string, boolean, Parameters<typeof redoFrom>]>([
@@ -75,6 +76,17 @@ test.each<[string, boolean, Parameters<typeof redoFrom>]>([
     [{ holy: early }, help, early, { holy: [early, { ...early, turn: bonus }] }, { advance: true, holy: [{ ...early, turn: bonus }, fresh] }]],
   ["a revival beside an attack counted when tracking began", true,
     [{ holy: { attacks: { count: 1 } } }, {}, { turn: { action: "Attack" }, attacks: { count: 1 } }, { pet: [{}, { action: "magic" }] }]],
+  ["a trade over an attack made after tracking restarted, with the later turn's untracked count", false,
+    [{ holy: untracked(5) }, {}, { turn: mace.turn, turnRevision: 9, ...untracked(8) }, { pet: [{}, strike] }, next(strike)]],
+  ["a trade over an untracked attack that replaced the later one before tracking", false,
+    [{ holy: untracked(5) }, {}, { turn: { action: "Attack" }, turnRevision: 9, ...untracked(8) }, { pet: [{}, strike] }, next(strike)]],
+  ["a trade when tracking only found the later turn's attack", true,
+    [{ holy: untracked(5) }, {}, { turn: { action: "Attack" }, turnRevision: 9, ...untracked(5) }, { pet: [{}, strike] }, next(strike)]],
+  ["a trade over another action taken after tracking restarted", false,
+    [{ holy: untracked(5) }, {}, { turn: { action: "Abjure Foes" }, turnRevision: 9 }, { pet: [{}, strike] }, next(strike)]],
+  ["a trade whose later attack ended with its turn", true,
+    [{ holy: { ...twice, ...untracked(5) } }, {}, { turn: mace.turn, turnRevision: 2 }, { pet: [{}, strike] }, next(strike)]],
+  ["a trade beside untracked attacks while tracking stays off", true, [{ holy: untracked(5) }, {}, untracked(8), { pet: [{}, strike] }, next(strike)]],
   ["an order when tracking first began after the correction", false, [{}, {}, later, { pet: [{}, help] }, next(help)]],
   ["an order when a later turn's tracking stopped since", true, [{ holy: later }, {}, {}, { pet: [{}, help] }, next(help)]],
 ])("Redo after a correction, of %s: %s", (_, allowed, input) => {
