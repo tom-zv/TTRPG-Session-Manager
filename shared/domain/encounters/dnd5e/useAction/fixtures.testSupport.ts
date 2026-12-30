@@ -11,6 +11,16 @@ import type { UseActor, UseBoard, UseIntent, UseParticipant, UsePayment, UseRoll
 
 // The revised wording as the import writes it (SRD 5.2), rule links included where it writes them.
 const spells = {
+  eldritchBlast: {
+    id: 509, name: "Eldritch Blast", level: 0, range: "120 feet", duration: "Instantaneous", concentration: false,
+    description: "You hurl a beam of crackling energy. Make a ranged spell attack against one creature or object in range. On a hit, the target takes 1d10 Force damage.",
+    higherLevels: "The spell creates two beams at level 5, three beams at level 11, and four beams at level 17. You can direct the beams at the same target or at different ones. Make a separate attack roll for each beam.",
+  },
+  scorchingRay: {
+    id: 510, name: "Scorching Ray", level: 2, range: "120 feet", duration: "Instantaneous", concentration: false,
+    description: "You hurl three fiery rays. You can hurl them at one target within range or at several. Make a ranged spell attack for each ray. On a hit, the target takes 2d6 Fire damage.",
+    higherLevels: "You create one additional ray for each spell slot level above 2.",
+  },
   fireBolt: {
     id: 503, name: "Fire Bolt", level: 0, range: "120 feet", duration: "Instantaneous", concentration: false,
     description: "You hurl a mote of fire at a creature or an object within range. Make a ranged spell attack against the target. On a hit, the target takes 1d10 Fire damage. A flammable object hit by this spell starts burning if it isn't being worn or carried.",
