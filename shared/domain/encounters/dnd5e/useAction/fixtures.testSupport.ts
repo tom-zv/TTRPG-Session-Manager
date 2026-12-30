@@ -71,10 +71,20 @@ const spells = {
     description: "Choose a Humanoid that you can see within range. The target must succeed on a Wisdom saving throw or have the {@condition Paralyzed|XPHB} condition for the duration. At the end of each of its turns, the target repeats the save, ending the spell on itself on a success.",
     higherLevels: "You can target one additional Humanoid for each spell slot level above 2.",
   },
+  destructiveWave: {
+    id: 110, name: "Destructive Wave", level: 5, range: "Self (30-foot emanation)", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. The printed wording is not in the SRD.",
+    higherLevels: undefined,
+  },
   flameStrike: {
     id: 111, name: "Flame Strike", level: 5, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "A vertical column of brilliant fire roars down from above. Each creature in a 10-foot-radius, 40-foot-high Cylinder centered on a point within range makes a Dexterity saving throw, taking 5d6 Fire damage and 5d6 Radiant damage on a failed save or half as much damage on a successful one.",
     higherLevels: "The Fire damage and the Radiant damage increase by 1d6 for each spell slot level above 5.",
+  },
+  sunburst: {
+    id: 112, name: "Sunburst", level: 8, range: "150 feet", duration: "Instantaneous", concentration: false,
+    description: "Brilliant sunlight flashes in a 60-foot-radius Sphere centered on a point you choose within range. Each creature in the Sphere makes a Constitution saving throw. On a failed save, a creature takes 12d6 Radiant damage and has the Blinded condition for 1 minute. On a successful save, it takes half as much damage only.\n\nA creature Blinded by this spell makes another Constitution saving throw at the end of each of its turns, ending the effect on itself on a success.\n\nThis spell dispels Darkness in its area that was created by any spell.",
+    higherLevels: undefined,
   },
   ray: {
     id: 104, name: "Ray of Sickness", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,

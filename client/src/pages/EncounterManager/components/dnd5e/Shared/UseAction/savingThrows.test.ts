@@ -71,3 +71,15 @@ test("Restrained gives Disadvantage on Dexterity saves and cancels Magic Resista
   expect(both.detail).toMatch(/cancel/);
   expect(savingThrow({ ...construct, conditions }, "xphb/arms-of-hadar", { ability: "str" }, false).dice?.keep).toBeUndefined();
 });
+
+test.each([
+  ["xphb/mind-spike", "wis", "higher"],
+  ["xphb/synaptic-static", "int", "higher"],
+  ["xphb/sunburst", "con", "higher"],
+  ["xphb/hold-person", "wis", undefined],
+] as const)("%s offers a Magic Resistant creature’s %s save with %s die", (key, ability, keep) => {
+  const save = savingThrow({ ...resistant, saves: { [ability]: "+2" } }, key, { ability }, false);
+  expect(save.dice).toBeDefined();
+  expect(save.dice?.keep).toBe(keep);
+  expect(/magic resistance/i.test(save.detail ?? "")).toBe(keep !== undefined);
+});
