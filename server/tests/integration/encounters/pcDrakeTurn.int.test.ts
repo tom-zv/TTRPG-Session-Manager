@@ -104,6 +104,7 @@ describe.skipIf(!existsSync(pinnedData))("a Drakewarden's turn on the live board
     await t.denied(acts("strike"));
     await t.board({ type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
     await t.does(acts("strike"));
+    expect((await t.costs()).pet).toEqual({ due: { acted: "strike" } });
     await t.denied(acts("strike"));
     await t.board({ type: "setCurrentHp", values: { targetId: 0, hp: 5 } });
     await t.does(reaction);

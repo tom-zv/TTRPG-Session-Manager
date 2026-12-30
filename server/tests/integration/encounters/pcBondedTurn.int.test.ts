@@ -108,6 +108,20 @@ describe.skipIf(!existsSync(pinnedData))("a 2014 Ranger's Companion on the live 
     expect(await t.costs()).toEqual(spent);
   }, 60_000);
 
+  test("rewinding the end of a turn never returns an order whose action a later spell holds", async () => {
+    const t = await olderTable("phb", { paladin: 1 });
+    await t.does(helpAction);
+    await t.advance();
+    const passed = await t.last();
+    await t.advance();
+    await t.advance();
+    await t.spell("cure");
+    const { pet } = await t.costs();
+    expect(pet.action).toBe("spell");
+    await t.group(passed, "rewind");
+    expect((await t.costs()).pet).toEqual(pet);
+  }, 60_000);
+
   test("a spell counts once in both records, before and after an order", async () => {
     const t = await olderTable("phb", { paladin: 1 });
     await t.spell("word");
@@ -170,6 +184,7 @@ describe.skipIf(!existsSync(pinnedData))("a 2014 Ranger's Companion on the live 
     await t.board({ type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
     await t.denied(strike, help);
     await t.does(alone);
+    expect((await t.costs()).pet).toEqual({ order: "strike", cost: "free" });
     await t.board({ type: "setCurrentHp", values: { targetId: 0, hp: 9 } });
     await t.does({ type: "reaction" });
   }, 60_000);

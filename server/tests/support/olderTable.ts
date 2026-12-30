@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PaladinAction } from "shared/DTO/pcSheets/paladin.js";
-import type { BondedBeast, PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
+import type { BeastTurn, BondedBeast, DrakeTurn, PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
 import type { PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { HANDS, knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
@@ -66,7 +66,8 @@ export async function olderTable(kind: OlderCompanion, { parent = "Ranger", leve
   /** Everything that a payment of either record can move. */
   const costs = async () => {
     const { play } = await app.read();
-    const { classId: _, featureId: __, ...pet } = { classId: undefined, featureId: undefined, ...companionTurn(play) };
+    // A drake's turn also names its owner.
+    const pet = Object.fromEntries(Object.entries(companionTurn(play) ?? {}).filter(([key]) => key !== "classId" && key !== "featureId")) as BeastTurn & Pick<DrakeTurn, "due">;
     const { action, "bonus action": bonus } = play.paladin?.turn ?? {};
     return { pet, action, bonus, attacks: play.paladin?.attacks?.count ?? 0, spent: Object.fromEntries(Object.entries(play.spent).filter(([, count]) => count)) };
   };

@@ -237,7 +237,7 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
         // A turn refresh can also clear a paid order. Restore the cost with it.
         if (part === "order") {
           const cost = before.beast.turn?.cost ?? after.beast.turn?.cost;
-          if (cost === "attack" || cost === "bonus") step.pair(field(cost === "attack" ? "action" : "bonus"));
+          if (cost && cost !== "free") step.pair(field(cost === "bonus" ? "bonus" : "action"));
         }
         edits.push(() => {
           if (step.kept) return;

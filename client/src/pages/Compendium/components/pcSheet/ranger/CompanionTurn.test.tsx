@@ -138,8 +138,8 @@ test.each<[string, Omit<DrakeTurn, "classId" | "featureId">, boolean, string]>([
 ])("right after its Ranger the drake takes %s", async (_, turn, fallen, order) => {
   const sheet = drake(11, turn);
   const { user, sent } = await open(fallen ? down(sheet) : sheet, DRAKE, { own: false, round: 1, locked: false });
+  expect(!!screen.queryByRole("combobox", { name: "Drake action" })).toBe(fallen);
   if (fallen) await pick(user, "Drake action", "Dash");
-  else expect(screen.queryByRole("combobox", { name: "Drake action" })).toBeNull();
   missing("Command · Bonus Action");
   await user.click(button(/^Drake acts ·/));
   await user.click(button("Use drake reaction"));
