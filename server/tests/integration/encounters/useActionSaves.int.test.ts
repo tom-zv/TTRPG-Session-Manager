@@ -116,8 +116,8 @@ test("a player, another DC, a missing answer, a wrong total and an Evasion leave
   expect(await t.apply(good, t.table)).toEqual({ success: true });
 });
 
-test("only the failed Humanoid is held and its successful repeat save ends the effect", async () => {
-  const t = await magicTable();
+test("only the failed Humanoid is held beside a Beast that passes, and its successful repeat save ends the effect", async () => {
+  const t = await magicTable({ type: "beast" });
   const use = await t.hold([[CAPTAIN, "pass"], [ORIN, "fail"]]);
   expect(await t.apply(use, t.table)).toEqual({ success: true });
   expect((await t.apps())[0].recipients.map(r => r.instanceId)).toEqual([ORIN]);
@@ -133,7 +133,7 @@ test("only the failed Humanoid is held and its successful repeat save ends the e
   expect(await t.third()).toBe(1);
 });
 
-test("a known Beast cannot be included even by the GM", async () => {
+test("the GM cannot apply a failed save to a known Beast", async () => {
   const t = await magicTable({ type: "beast" });
   expect(await t.apply(await t.hold([[CAPTAIN, "fail"]]), t.table)).toMatchObject({ success: false });
   expect(await t.third()).toBe(2);
