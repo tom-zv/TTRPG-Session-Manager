@@ -137,6 +137,22 @@ test("a GM sees the post-replacement HP and concentration check before applying 
   expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: { recipients: [{ mastery }] } }] });
 });
 
+test("the hit preview promises no concentration check for a mark that damage cannot end, but still its end at 0 HP", async () => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates[0], { currentHp: 5, tempHp: 0, isConcentrating: true });
+  const user = await board(snapshot);
+  server.use(http.get("/api/dnd5e/encounters/7/damage-preview", () => json({
+    encounterId: 7, version: snapshot.version, runId: fightId, source: null,
+    recipients: [{ recipient: { instanceId: 0, templateId: 101 }, facts: { targetId: 0, status: "known", defenses: [] }, keepsConcentration: true }],
+  })));
+  button("Seren").focus();
+  await user.keyboard("d3");
+  expect(await screen.findByText(/2 HP/)).toBeVisible();
+  expect(screen.queryByText(/concentration/)).toBeNull();
+  fireEvent.change(amount(), { target: { value: "9" } });
+  expect(await screen.findByText(/0 HP · concentration ends/)).toBeVisible();
+});
+
 test("only current name or tile number focus supplies a fallback, and an explicit selection wins", async () => {
   const user = await board();
   await user.keyboard("pdhe");

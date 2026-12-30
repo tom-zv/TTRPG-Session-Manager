@@ -29,6 +29,7 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PoolConnection } from "mysql2/promise";
 import { holdsMark, movableMark, moveMark, recordMarkDrop, withoutLostMarks } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { readRelentlessHunters } from "./rangerFocus.js";
 import { payForMark } from "src/api/pcSheets/pcRangerUse.js";
 import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
@@ -238,6 +239,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** The accepted review. Private: the operation carries only the damage it causes. */
     reviewedDamage?: PreparedDamage;
     private afterHit?: ActionEffect;
+    /** Who holds a Hunter's Mark that damage cannot end, as the request found them. No hit of a request starts another focus. */
+    private relentless: ReadonlySet<number> = new Set();
     private reviewer?: UserDB;
     /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
     actionUse?: NewAction["actionUse"];
@@ -441,6 +444,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
+        if (this.transaction && (action || review || events.some(event => event.type === "damage"))) {
+            this.relentless = await readRelentlessHunters(this.transaction, this.state);
+        }
         if (action) {
             this.authorizeEvent(action, user);
             if (!this.transaction || !this.campaign?.active || !this.pcAuthority) throw new Error("No active encounter.");
@@ -1097,7 +1103,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private checkConcentration(id: number, damage: number, down: boolean, applied: DnD5eEncounterEvent[], marked?: EffectsState) {
         const effects = this.state.effects;
         if (this.state.phase !== "running" || !effects) return;
-        const values = effectReplay(effects, afterDamage(marked ?? effects, id, damage, down, this.state.settings.automation));
+        // Damage that cannot end the mark asks for no check. Dropping to 0 HP still ends it.
+        const values = effectReplay(effects, afterDamage(marked ?? effects, id, this.relentless.has(id) ? 0 : damage, down, this.state.settings.automation));
         if (values) this.applyEffects({ ...values, kind: "hit" }, applied);
     }
 

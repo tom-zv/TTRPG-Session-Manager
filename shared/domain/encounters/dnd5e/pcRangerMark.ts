@@ -108,10 +108,10 @@ const reminders = {
 };
 
 /** Both printings last longer from a level 3 and a level 5 slot. */
-export function markEffect(castLevel: number, printing: MarkPrinting): EffectPreset {
+export function markEffect(castLevel: number, printing: MarkPrinting, die: "1d6" | "1d10" = "1d6"): EffectPreset {
   return {
     name: "Hunter's Mark", concentration: true,
     duration: { kind: "minutes", count: castLevel >= 5 ? 1440 : castLevel >= 3 ? 480 : 60, anchor: "source", boundary: "start" },
-    reminders: [{ context: "active", text: reminders[printing] }],
+    reminders: [{ context: "active", text: reminders[printing].replace("1d6", die) }],
   };
 }

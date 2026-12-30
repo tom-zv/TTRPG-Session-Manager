@@ -8,6 +8,7 @@ import type { UserDB } from "src/api/users/types.js";
 import { corePool, type SqlExecutor, withReadSnapshot } from "src/db.js";
 import { readDamageDefenses } from "src/services/encounters/dnd5e/damageDefenses.js";
 import { damageParticipants } from "src/services/encounters/dnd5e/prepareReviewedDamage.js";
+import { readRelentlessHunters } from "src/services/encounters/dnd5e/rangerFocus.js";
 import { readMasteries } from "src/services/encounters/dnd5e/monkMastery.js";
 import encounterModel from "../encounterModel.js";
 import { ENCOUNTER_NOT_FOUND } from "../encounterService.js";
@@ -74,7 +75,9 @@ async function readDamagePreview(request: DamagePreviewRequest): Promise<DamageP
     const facts = await readDamageDefenses(db, board, reader, targetIds);
     const rows: DamagePreview["recipients"] = recipients.map((recipient, index) => ({ recipient, facts: facts[index] }));
     const masteries = await readMasteries(db, reader, encounterId, rows);
+    const relentless = await readRelentlessHunters(db, board);
     for (const row of rows) {
+      if (row.facts.status === "known" && relentless.has(row.recipient.instanceId)) row.keepsConcentration = true;
       const mastery = masteries.get(row.recipient.instanceId);
       if (mastery) row.masteryOffer = mastery.offer;
     }

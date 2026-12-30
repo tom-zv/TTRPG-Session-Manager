@@ -66,7 +66,7 @@ function calculateRolledHit(preview: DamagePreview, expression: string, edits: D
     if (remaining > 0) portions.push({ amount: remaining, ...(edits.remainder !== undefined && { damageType: edits.remainder }) });
   }
 
-  const rows = preview.recipients.map(({ recipient, facts }) => {
+  const rows = preview.recipients.map(({ recipient, facts, keepsConcentration }) => {
     const id = recipient.instanceId;
     const share = edits.shares?.[id] ?? "full";
     const participants = { source, recipient, facts };
@@ -79,7 +79,7 @@ function calculateRolledHit(preview: DamagePreview, expression: string, edits: D
     const review = { hit, ...answers };
     const result = reviewDamage(review, hit);
     const questions = reviewDamage({ hit }, hit);
-    return { id, share, review, result, questions, entry: { recipient, facts, share, ...answers } };
+    return { id, share, review, result, questions, keepsConcentration, entry: { recipient, facts, share, ...answers } };
   });
   const command = {
     encounterId, runId, source, actionSource, expression,
@@ -113,7 +113,7 @@ export function calculateTableHit(preview: DamagePreview, expression: string, ed
     const hit: DamageHit = { source, recipient, facts, mode: "settled" };
     const review = { hit, ...(settled !== undefined && { settledAmount: settled }) };
     return {
-      id, share, review, result: reviewDamage(review, hit), questions: reviewDamage({ hit }, hit),
+      id, share, review, result: reviewDamage(review, hit), questions: reviewDamage({ hit }, hit), keepsConcentration: undefined,
       entry: { recipient, facts, share, ...(settled !== undefined && { settledAmount: settled }) },
     };
   });

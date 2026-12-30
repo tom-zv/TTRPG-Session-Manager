@@ -26,5 +26,9 @@ export interface DamagePreview {
   /** Null when the request asked for no combatant as source. */
   source: DamageHit["source"];
   /** In the order asked. A `settled` recipient looks the same whatever defenses it has. */
-  recipients: (Pick<DamageHit, "recipient" | "facts"> & { masteryOffer?: DeathPrevention })[];
+  recipients: (Pick<DamageHit, "recipient" | "facts"> & {
+    masteryOffer?: DeathPrevention;
+    /** Damage raises no check of what it concentrates on. Said only to who may read its rules. */
+    keepsConcentration?: true;
+  })[];
 }

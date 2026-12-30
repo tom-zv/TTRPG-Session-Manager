@@ -215,7 +215,7 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
         </details>}
       </div>)}
     </div>;
-  const outcomes = rows.map(({ id, review, result, share }) => {
+  const outcomes = rows.map(({ id, review, result, share, keepsConcentration }) => {
     const m = member(id);
     const total = result.status === "damage" ? result.amount : result.status === "zero" ? 0 : undefined;
     const shown = readable(id);
@@ -223,7 +223,7 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
     const after = shown && valid && total !== undefined ? applyDamage(m, total, staysAtOne(hit, id)) : undefined;
     const concentration = after && total && m.isConcentrating
       ? !after.currentHp && automation?.concentrationLoss !== false ? " · concentration ends"
-        : automation?.concentrationChecks !== false ? " · concentration check" : ""
+        : automation?.concentrationChecks !== false && !keepsConcentration ? " · concentration check" : ""
       : "";
     // The GM's editor says this once for every kind of change, above the form.
     const original = display && draft.hp?.get(id);

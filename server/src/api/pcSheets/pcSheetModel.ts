@@ -365,6 +365,7 @@ export async function readRangerPrintings(db: SqlExecutor) {
   const options = {
     ranger: "class:ranger|xphb", hunter: "class:hunter|wow", demon: "class:demon hunter|wow", legacy: "class:ranger|phb",
     tireless: "classFeature:tireless|ranger|xphb|10|xphb",
+    relentless: "classFeature:relentless hunter|ranger|xphb|13|xphb", foeSlayer: "classFeature:foe slayer|ranger|xphb|20|xphb",
     beastMaster: "subclass:beast master|ranger|xphb|xphb", beastHeading: "subclassFeature:beast master|ranger|xphb|beast master|xphb|3|xphb", companion: "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb",
     beastMastery: "subclass:beast master|hunter|wow|wow", petSpecialization: "classFeature:pet specialization|ranger|xphb|6|wow",
     original: "subclass:fey wanderer|ranger|phb|tce", inherited: "subclass:fey wanderer|ranger|xphb|tce",
@@ -388,6 +389,7 @@ export async function readRangerPrintings(db: SqlExecutor) {
     classes: new Set([id("ranger"), id("hunter"), id("demon")].filter(value => value !== undefined)),
     beastMaster: id("beastMaster"), heading: id("beastHeading"), companion: id("companion"), beastMastery: id("beastMastery"), petSpecialization: id("petSpecialization"), tireless: id("tireless"), mark: byKey.get(spells.mark),
     ranger: id("ranger"), hunter: id("hunter"), legacy: id("legacy"),
+    relentless: id("relentless"), foeSlayer: id("foeSlayer"),
     original: id("original"), inherited: id("inherited"), revised: id("revised"),
     misty: id("misty"), revisedMisty: id("revisedMisty"),
     summon: byKey.get(spells.summon), olderSummon: byKey.get(spells.olderSummon),
