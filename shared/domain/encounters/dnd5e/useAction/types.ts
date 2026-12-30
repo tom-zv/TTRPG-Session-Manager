@@ -23,6 +23,8 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
+  | "xphb/expeditious-retreat" | "xphb/glibness" | "xphb/see-invisibility" | "xphb/water-breathing" | "xphb/water-walk"
+  | "xphb/fire-storm"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
