@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { PcAcquireRequest, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcFeatureId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
@@ -262,6 +262,102 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
       expect(left(paid)).toBe(left(sheet) - 1);
       sheet = paid;
     }
+  });
+
+  test("a Wizard prepares imported damage spells and spends higher slots from the class list", async () => {
+    const app = await pinnedWorld({ classFile: pinnedClasses(["wizard", "XPHB"]), throughLevel: 13 });
+    const wizard = await app.option("class", "Wizard");
+    const cases = [
+      { name: "Blight", level: 4, key: "xphb/blight", damageType: "necrotic", roll: "9d8" },
+      { name: "Cone of Cold", level: 5, key: "xphb/cone-of-cold", damageType: "cold", roll: "9d8" },
+      { name: "Circle of Death", level: 6, key: "xphb/circle-of-death", damageType: "necrotic", roll: "10d8" },
+    ];
+    const id = await spells(...cases.map(entry => entry.name));
+    const { build, acquire } = app.levelTo(await app.read(), wizard, 13);
+    build.classes[0].origin = pcBuildOrigin(wizard);
+    build.classes[0].hitDie = 6;
+    const sourceId = "class-list" as PcSpellSourceId;
+    const rows = cases.map(({ name, level }) => ({ id: `pick-${level}` as PcSpellId, spellId: id(name), name, level,
+      availability: "preparable" as const, inSpellbook: true }));
+    build.spellSources.push({ id: sourceId, classId: ID, origin: pcCatalogOrigin(wizard), spells: rows });
+    let sheet = await app.saved(acquire, { build: { ...build, levels: build.levels.map(entry => ({ ...entry,
+      spells: rows.filter(row => entry.level === row.level * 2 - 1).map(row => row.spellId) })) } });
+    const marks = pcSpellMarks(sheet.build.classes[0].origin);
+    for (const [index, row] of rows.entries()) {
+      const { key, damageType, roll } = cases[index];
+      expect(marks.find(mark => mark.id === row.id)).toMatchObject({ line: "level", classLevel: true, level: row.level * 2 - 1 });
+      const target = { sourceId, spellId: row.id };
+      if (!sheet.calculated.spells.find(spell => spell.id === row.id)!.prepared) {
+        await app.command({ kind: "setPrepared", ...target, prepared: true, expected: sheet.revisions }).expect(200);
+        sheet = await app.read();
+      }
+      const spell = sheet.calculated.spells.find(spell => spell.id === row.id)!;
+      expect(spell).toMatchObject({ sourceId, spellId: row.spellId, source: "XPHB", eligible: true, prepared: true,
+        ability: "int", magic: { school: damageType === "cold" ? "evocation" : "necromancy", damage: [damageType] } });
+      const { source, offer, evidence } = await binding(app, sheet, row.name, sourceId);
+      if (!("spell" in evidence) || !evidence.spell) throw new Error("Expected an imported spell");
+      expect(spellCopyText(spell)).toBe(spellRecordText(evidence.spell));
+      const castLevel = row.level + 1;
+      const pool = sheet.calculated.pools.find(pool => pool.id === `slot:${castLevel}`)!;
+      expect(pool.slotLevel).toBe(castLevel);
+      const payment = { kind: "slot", poolId: pool.id, marked: false } as const;
+      expect.soft(offer, `${row.name} (${spell.details?.components})`).toMatchObject({ applies: true, definition: { key } });
+      expect.soft(bindPcUse(sheet, source, payment, evidence), row.name).toMatchObject({
+        ok: true, use: { castLevel, resolution: { kind: "save", ability: "con", dc: spell.dc,
+          damage: { damageType, roll: { text: roll } } } },
+      });
+      const other = { ...spell, sourceId: "another-grant" as PcSpellSourceId };
+      const mixed = { ...sheet, calculated: { ...sheet.calculated, spells: [...sheet.calculated.spells, other] } };
+      expect.soft(pcUseOffer(mixed, source, { from: "sheet" })).toMatchObject({ code: "ambiguous" });
+      expect.soft(bindPcUse(mixed, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
+      if (row.name === "Circle of Death") {
+        const record = evidence.spell;
+        for (const edit of [{ materialCostCp: 100 }, { materialConsumed: !record.materialConsumed }]) {
+          expect.soft(bindPcUse(sheet, source, payment, { ...evidence, spell: { ...record, ...edit } })).toMatchObject({
+            ok: false, refusal: { code: "edited" },
+          });
+        }
+        const changed = { ...spell, details: { ...spell.details!, materialCost: "worth 1 GP" } };
+        const copies = sheet.calculated.spells.map(entry => entry === spell ? changed : entry);
+        expect.soft(pcUseOffer({ ...sheet, calculated: { ...sheet.calculated, spells: copies } }, source, { from: "sheet" }))
+          .toMatchObject({ code: "edited" });
+      }
+      if (row.name === "Cone of Cold") {
+        const features = [...sheet.build.features, { id: "sculpt" as PcFeatureId, name: "Safe targets",
+          source: { name: "Sculpt Spells", book: "XPHB" }, category: "subclass" as const, choices: [], paragraphs: [] }];
+        const sculptor = { ...sheet, build: { ...sheet.build, features } };
+        expect.soft(bindPcUse(sculptor, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
+      }
+      const cast = { kind: "cast", ...target, expected: sheet.revisions };
+      await app.command({ ...cast, payment: { kind: "slot", poolId: `slot:${row.level - 1}` } }).expect(409);
+      await app.command({ ...cast, payment: { kind: "slot", poolId: pool.id } }).expect(200);
+      sheet = await app.read();
+      expect(sheet.calculated.pools.find(entry => entry.id === pool.id)!.current).toBe(pool.current - 1);
+    }
+  });
+
+  test("a Warlock's imported Circle of Death uses Mystic Arcanum without offering a slot cast", async () => {
+    const app = await pinnedWorld({ classFile: pinnedClasses(["warlock", "XPHB"]), throughLevel: 11 });
+    const warlock = await app.option("class", "Warlock");
+    const name = "Circle of Death";
+    const id = await spells(name);
+    const { build, acquire } = app.levelTo(await app.read(), warlock, 11);
+    build.classes[0].origin = pcBuildOrigin(warlock);
+    const sourceId = "pact" as PcSpellSourceId;
+    const row = { id: "arcanum" as PcSpellId, spellId: id(name), name, level: 6, availability: "alwaysPrepared" as const, withSlot: false };
+    build.spellSources.push({ id: sourceId, classId: ID, origin: pcCatalogOrigin(warlock), spells: [row] });
+    const sheet = await app.saved(acquire, { build: { ...build, levels: build.levels.map(entry =>
+      entry.level === 11 ? { ...entry, spells: [row.spellId] } : entry) } });
+    const spell = sheet.calculated.spells.find(spell => spell.id === row.id)!;
+    expect(pcSpellMarks(sheet.build.classes[0].origin).find(mark => mark.id === row.id)).toMatchObject({
+      line: "fixed", classLevel: true, level: 11,
+    });
+    expect(spell).toMatchObject({ withSlot: false, prepared: true, eligible: true, freeUsePoolId: expect.any(String) });
+    const { source, offer, evidence } = await binding(app, sheet, name, sourceId);
+    expect(offer).not.toHaveProperty("applies", true);
+    expect(bindPcUse(sheet, source, { kind: "slot", poolId: `pact:${ID}`, marked: false }, evidence)).toMatchObject({ ok: false });
+    await app.command({ kind: "cast", sourceId, spellId: row.id, expected: sheet.revisions,
+      payment: { kind: "freeUse", poolId: spell.freeUsePoolId! } }).expect(200);
   });
 
   async function ordinary(name: "Wizard" | "Cleric" | "Druid", cantrip: string) {
