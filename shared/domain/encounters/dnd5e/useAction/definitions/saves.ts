@@ -62,6 +62,7 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 245
     key: "xphb/bane", revision: 1, name: "Bane", book: "XPHB", level: 1, text: "1n0tb1ccf37", timing: "action", applies: true,
     byHand: ["Within 30 feet. Concentration, up to 1 minute. Each affected creature subtracts 1d4 from attack rolls and saving throws."],
+    school: "enchantment",
     targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range", "sight"] },
     resolution: { kind: "save", ability: "cha", lasting: { preset: "core/spells/bane", conditions: [], concentration: true } },
   },
@@ -343,12 +344,14 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 285
     key: "xphb/hold-monster", revision: 1, name: "Hold Monster", book: "XPHB", level: 5, text: "0nz7summc3x", timing: "action", applies: true,
     byHand: ["Within 90 feet. Concentration, up to 1 minute. Each Paralyzed creature repeats the Wisdom save at the end of each of its turns."],
+    school: "enchantment",
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range", "sight"] },
     resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/hold-monster", conditions: ["paralyzed"], concentration: true } },
   },
   {
     // PHB 2024 p. 286
     key: "xphb/hold-person", revision: 1, name: "Hold Person", book: "XPHB", level: 2, text: "0zirh3vxw67", timing: "action", applies: true,
+    school: "enchantment",
     targeting: { who: "humanoid", max: { base: 1, perLevel: 1 }, facts: ["range", "sight", "humanoid"] },
     resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/hold-person", conditions: ["paralyzed"], concentration: true } },
   },

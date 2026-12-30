@@ -62,6 +62,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 247
     key: "xphb/bless", revision: 1, name: "Bless", book: "XPHB", level: 1, text: "0v1k69fqzql", timing: "action", applies: true,
     byHand: ["Each target adds 1d4 to its attack rolls and saving throws."],
+    school: "enchantment",
     targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/bless", conditions: [], concentration: true } },
   },
@@ -194,6 +195,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/glibness", revision: 1, name: "Glibness", book: "XPHB", level: 8, text: "0cer8wdswp7", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard"], components: "1i84upx9yz5" },
     byHand: ["Check V. For 1 hour, on a Charisma check you may replace the number you roll with 15. Magic that tests truth reads you as truthful. Cast a Mystic Arcanum from the sheet."],
+    school: "enchantment",
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/glibness", conditions: [], concentration: false } },
   },

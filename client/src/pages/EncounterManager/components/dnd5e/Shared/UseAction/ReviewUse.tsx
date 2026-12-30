@@ -270,7 +270,7 @@ export function ReviewUse(props: ChoiceProps) {
     : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"
-    : buff ? `Up to ${max ?? "several"} creature${max === 1 ? "" : "s"}` : attacking ?
+    : buff ? max == null ? "Any number of creatures" : `Up to ${max} creature${max === 1 ? "" : "s"}` : attacking ?
       resolution?.kind === "attack" && resolution.melee ? "Melee spell attack · One creature" : "Ranged spell attack · One creature"
       : "Touch · One creature within reach";
   return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}

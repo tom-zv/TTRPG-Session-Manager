@@ -298,7 +298,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
 
   // Who a cast at the chosen slot reaches, and what follows.
   const self = { who: "self", max: 1 }, one = { who: "creature", max: 1 }, two = { who: "creature", max: 2 };
-  const ten = { who: "creature", max: 10 }, anyNumber = { who: "creature", max: null }, area = { who: "creature", max: null };
+  const ten = { who: "creature", max: 10 }, area = { who: "creature", max: null };
   const lasts = { kind: "buff", lasting: { concentration: false } }, held = { kind: "buff", lasting: { concentration: true } };
   const storm = { kind: "save", damage: { roll: { text: "7d10" } } };
   // Said to a character with an Abjurer's ward features.
@@ -335,7 +335,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     ["Blur", 2, "Sorcerer", "cha", 6, "Wild Magic Surge", self, held, none],
     ["Mirror Image", 2, "Warlock", "cha", 8, "Spell Recall", self, lasts, none],
     ["Divine Favor", 1, "Paladin", "cha", 10, "Empowered Transmutation", self, lasts, none],
-    ["Beacon of Hope", 3, "Cleric", "wis", 8, undefined, anyNumber, held, ward],
+    ["Beacon of Hope", 3, "Cleric", "wis", 8, undefined, area, held, ward],
     ["Fire Shield", 4, "Druid", "wis", 8, undefined, self, lasts, none],
     ["Alter Self", 2, "Wizard", "int", 6, "Transmutation Adept", self, held, none],
     ["Comprehend Languages", 1, "Warlock", "cha", 8, "Expert Divination", self, lasts, none],
@@ -361,8 +361,8 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     if ("code" in warded) throw new Error(warded.message);
     const byHand = warded.coverage.status === "assisted" ? warded.coverage.byHand : [];
     expect(byHand.filter(note => /Arcane Ward|Abjuration Adept/.test(note))).toEqual(wardNotes);
-    // An Illusion benefit cast with a slot can set it off.
-    expect(byHand.some(note => /Beguiling Magic/.test(note))).toBe(/^(?:Blur|Mirror Image|Disguise Self|Invisibility|Greater Invisibility)$/.test(title));
+    // An Illusion or Enchantment benefit cast with a slot can set it off.
+    expect(byHand.some(note => /Beguiling Magic/.test(note))).toBe(/^(?:Blur|Mirror Image|Disguise Self|Invisibility|Greater Invisibility|Glibness)$/.test(title));
     const build = rider ? { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] } : sheet.build;
     const marked = bindPcUse({ ...sheet, build }, source, { ...payment, marked: true }, evidence);
     expect(marked).toMatchObject(rider ? { ok: false, refusal: { code: "modified" } }
