@@ -93,7 +93,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   }
   if (definition.school === "abjuration") {
     const features = new Set(sheet.build.features.map(feature => feature.source.name.trim()));
-    if (features.has("Arcane Ward")) notes.push("Check Arcane Ward on the sheet after casting. A damaged ward recharges by itself.");
+    if (features.has("Arcane Ward")) notes.push("A cast recharges a damaged Arcane Ward on the sheet. If you only marked the slot, update the ward there.");
     if (features.has("Abjuration Adept")) notes.push("Add Abjuration Adept's temporary HP by hand.");
   }
   if (definition.checksCast) for (const { source } of sheet.build.features) {
