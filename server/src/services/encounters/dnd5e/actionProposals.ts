@@ -90,7 +90,7 @@ function carryStrikes(previous: UseIntent, review: ProposalReview, intent: UseIn
 }
 
 /** The attack stays with the creature it names. The GM's own answers and targets stand wherever the player left theirs alone. */
-function carryAttackSave(previous: StoredProposal, review: ProposalReview, intent: UseIntent, dc?: number): ProposalReview {
+function carryAttackSave(previous: StoredProposal, review: ProposalReview, intent: UseIntent, castLevel?: number, dc?: number): ProposalReview {
   const before = previous.intent, kept = review.rolls, sent = intent.rolls;
   if (before.rolls.kind !== "attackSave" || kept.kind !== "attackSave" || sent.kind !== "attackSave") return { targets: intent.targets, rolls: sent };
   const has = (rows: ProposalReview["targets"], target: ProposalReview["targets"][number]) => rows.some(row => sameJson(row, target));
@@ -98,11 +98,19 @@ function carryAttackSave(previous: StoredProposal, review: ProposalReview, inten
     ...review.targets.filter(target => has(intent.targets, target) || !has(before.targets, target)),
     ...intent.targets.filter(target => !has(before.targets, target) && !has(review.targets, target)),
   ];
-  const attacked = (id?: number) => targets.some(target => target.instanceId === id);
-  const strike = sameJson(before.rolls.strike, sent.strike) && attacked(kept.strike.instanceId) ? kept.strike : sent.strike;
-  const own = intent.targets.find(target => target.instanceId === strike.instanceId);
-  if (own && !attacked(strike.instanceId)) targets.push(own);
-  const damage = before.rolls.damage === sent.damage && sameJson(before.payment, intent.payment) ? kept.damage : sent.damage;
+  const listed = (id?: number) => targets.some(target => target.instanceId === id);
+  let strike = sent.strike;
+  if (sameJson(before.rolls.strike, sent.strike)) {
+    // Taking the attacked creature off leaves the attack open until somebody names another one.
+    strike = [kept.strike, sent.strike].find(row => listed(row.instanceId)) ?? {};
+  } else {
+    const own = intent.targets.find(target => target.instanceId === strike.instanceId);
+    if (own && !listed(strike.instanceId)) targets.push(own);
+  }
+  // Nobody is left when the player takes off the only target the GM kept.
+  if (!targets.length) return { targets: intent.targets, rolls: sent };
+  // A Pact Magic slot can change level under the same pool ID, and its dice with it.
+  const damage = before.rolls.damage === sent.damage && castLevel === previous.castLevel ? kept.damage : sent.damage;
   const marks = dc === previous.dc ? kept.marks.filter(({ instanceId }) =>
     review.targets.some(target => target.instanceId === instanceId && has(targets, target))) : [];
   return { targets, rolls: { kind: "attackSave", strike, ...(damage !== undefined && { damage }), marks } };
@@ -121,14 +129,14 @@ function carryAmounts(previous: UseIntent, review: ProposalReview, intent: UseIn
 }
 
 /** Preserve the GM's selection for a slot-only change. Shared totals come from the new submission. */
-function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): ProposalReview | undefined {
+function carryReview(previous: StoredProposal, intent: UseIntent, castLevel?: number, dc?: number): ProposalReview | undefined {
   const old = previous.review;
   if (!old) return;
   if (intent.rolls.kind === "attacks") {
     const rule = spellDefinition(intent.definition.key)?.resolution;
     return (rule?.kind === "attacks" && rule.each ? carryStrikes : carryAttacks)(previous.intent, old, intent);
   }
-  if (intent.rolls.kind === "attackSave") return carryAttackSave(previous, old, intent, dc);
+  if (intent.rolls.kind === "attackSave") return carryAttackSave(previous, old, intent, castLevel, dc);
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
   if (intent.rolls.kind === "restore" && !sameJson(targets, intent.targets)) {
     // A private replacement needs its own recipient ID. Never copy the player's cause onto it.
@@ -184,7 +192,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   if (problem) throw new HttpError(409, problem.message);
   if (!use.applies || use.castLevel === undefined) throw unavailable();
   const dc = saveOf(use.resolution)?.dc;
-  const review = previous && carryReview(previous, intent, dc);
+  const review = previous && carryReview(previous, intent, use.castLevel, dc);
   return { useId, controllerRevision, intent, requesterId: viewer.userId, revision: command.revision + 1,
     status: "pending", dc, castLevel: use.castLevel, ...(review && { review }) };
 }

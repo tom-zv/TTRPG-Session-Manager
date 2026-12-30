@@ -278,7 +278,7 @@ export function SaveReview(props: ChoiceProps) {
   const plant = isGm && definition?.key === "xphb/blight" && picked.length === 1 && blightTarget(picked[0].creatureType) === "plant";
   const who = preview && targetType(preview.use.targeting.who) || "creature";
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
-    subtitle={[attacks && "Ranged spell attack, then", save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : "Saving throw",
+    subtitle={[(attacks ? "Ranged spell attack, then " : "") + (save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : attacks ? "a save" : "Saving throw"),
       max != null && `Up to ${max} ${who}${max === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
     {...handoff.frame({ picked, handoff: !isGm, blocked, apply, intent: preview?.intent,
       onBack: () => targets.editUse({ actor: use.actor, retryId: use.retryId }, "") })}

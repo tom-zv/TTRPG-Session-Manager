@@ -4,6 +4,8 @@ import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionR
 import type { UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sheetIntent } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { CAPTAIN, COPY, LIN, ORIN } from "../../fixtures/reactionTable.js";
+import proposals from "src/api/encounters/history/proposalModel.js";
+import { dnd5ePool } from "src/db.js";
 import { asToken } from "../../support/http.js";
 import { noDefense, pinned, preparedCaster } from "./useActionFixtures.js";
 
@@ -198,4 +200,26 @@ test.skipIf(!pinned)("a returned request keeps the GM's attack, targets and save
   // An attack on a creature that is not among the targets is not a review.
   const astray = { ...review, rolls: knife(hit(LIN, 5), 8) };
   await t.post({ kind: "return", revision: 5, note: "Check.", review: astray }, t.gm).expect(400);
+});
+
+test.skipIf(!pinned)("a creature the GM took off an attack stays off when the player corrects only the Cold", async () => {
+  const t = await requested();
+  const targets = [CAPTAIN, ORIN].map(t.copy);
+  await t.submit(0, { targets }).expect(200);
+  const saves: Marks = [[ORIN, "fail"]];
+  await t.back(1, { targets: [t.copy(ORIN)], rolls: knife({}, 9, saves) });
+  await t.submit(2, { targets, rolls: knife(hit(CAPTAIN, 7), 5) }).expect(200);
+  // Somebody has to name the next attacked creature. The old hit never comes back with its target.
+  expect((await t.read(t.gm)).review).toEqual({ targets: [t.copy(ORIN)], rolls: knife({}, 5, saves) });
+});
+
+test.skipIf(!pinned)("a slot that changed level under the same counter drops the GM's Cold", async () => {
+  const t = await requested();
+  const run = { encounterId: t.encounterId, runId: t.intent.turn.runId };
+  await t.submit(0).expect(200);
+  await t.back(1, { targets: [t.copy(CAPTAIN)], rolls: knife(hit(CAPTAIN, 7), 12) });
+  // As when it was sent with a Pact Magic slot of level 2.
+  await proposals.save(dnd5ePool, run, { ...(await proposals.find(dnd5ePool, run, t.useId))!, castLevel: 2, revision: 3 });
+  await t.submit(3).expect(200);
+  expect((await t.read(t.gm)).review?.rolls).toMatchObject({ damage: 9 });
 });

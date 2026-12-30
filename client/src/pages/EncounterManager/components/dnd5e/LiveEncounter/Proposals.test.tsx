@@ -1387,7 +1387,7 @@ test("the GM who takes the attacked creature off an Ice Knife names another and 
   expect(form.queryByLabelText("Attack damage")).toBeNull();
   expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
   await user.selectOptions(form.getByLabelText("Attack target"), String(ORC));
-  expect(form.getByLabelText("Attack attack total")).toHaveValue("");
+  expect(form.getByLabelText("Attack total")).toHaveValue("");
   await user.click(within(form.getByRole("group", { name: "Attack" })).getByRole("button", { name: "Miss" }));
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(requests()).toHaveLength(1));
@@ -1399,7 +1399,7 @@ test("the GM who moves an Ice Knife's attack to another target rolls it again", 
   const { user, form } = await reviewKnife();
   await choose(user, form, /Orc/);
   await user.selectOptions(form.getByLabelText("Attack target"), String(ORC));
-  expect(form.getByLabelText("Attack attack total")).toHaveValue("");
+  expect(form.getByLabelText("Attack total")).toHaveValue("");
   expect(form.queryByLabelText("Attack damage")).toBeNull();
   expect(form.getByLabelText("Cold damage")).toHaveValue("9");
   expect(form.getByText(/^Attacked · Also saves/).parentElement).toHaveTextContent("Orc");

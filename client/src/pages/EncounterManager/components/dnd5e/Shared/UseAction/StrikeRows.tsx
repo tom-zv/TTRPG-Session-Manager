@@ -26,6 +26,7 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
   const { unit, bonus, damage, each } = resolution;
   return rows.map((row, index) => {
     const label = strikeLabel(unit, index);
+    const attackLabel = unit === "Attack" ? label : `${label} attack`;
     const selected = targets.find(t => t.instanceId === row.instanceId);
     const ward = selected && wards.get(selected.instanceId);
     const bladeWard = typeof ward === "number" ? ward : undefined;
@@ -58,9 +59,9 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
         <AttackModifiers dice={attack} change={canceled => edit({ canceled })} />
         <div className={s.amount}>
           <div className={s.identity}><strong>Attack total</strong><span>{attackFormula(bonus, attack.rolling, bladeWard)} · Optional note{row.rolledAttack && " · " + row.rolledAttack}</span></div>
-          <AmountField inline brief aria-label={label + " attack total"} placeholder="Total" title="Optional signed whole number"
+          <AmountField inline brief aria-label={attackLabel + " total"} placeholder="Total" title="Optional signed whole number"
             value={row.attackTotal ?? ""} amount={signedTotal(row.attackTotal ?? "")} onChange={e => edit({ attackTotal: e.target.value, rolledAttack: undefined })} />
-          <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + label + " attack"}
+          <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + attackLabel}
             disabled={!selected} onClick={() => edit({ ...attackRoll(bonus, attack.rolling, bladeWard), grade: undefined, damage: undefined, hex: undefined })}>Roll</Button>
         </div>
         <div className={s.marks}>
