@@ -15,6 +15,7 @@ interface SpellDice {
 
 type SpellResolution =
   | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
+  | { kind: "attacks"; unit: "Ray" | "Beam"; base: number; damageType: string; dice: { count: number; sides: number }; lasting?: never }
   | { kind: "attack"; damageType: string; dice: SpellDice; lasting?: UseLasting }
   | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SpellDice; onPass: "half" | "zero" }; lasting?: UseLasting }
   | { kind: "buff"; lasting: UseLasting };
@@ -36,7 +37,7 @@ export interface SpellDefinition extends Reviewed {
   targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
-  checks?: "healing" | "acid" | "radiant" | "fire" | "lightning" | "thunder" | "necrotic" | "poison";
+  checks?: "healing" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
 }
 
 /** One shared roll, an extra die per slot level, and the same type for damage and caster feature checks. */
@@ -106,6 +107,13 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     byHand: ["Choose a willing creature. It gains Darkvision out to 150 feet for 8 hours."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/darkvision", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 267
+    key: "xphb/eldritch-blast", revision: 1, name: "Eldritch Blast", book: "XPHB", level: 0, text: "1iq5wiss7a0", timing: "action", applies: true,
+    byHand: ["Ranged spell attacks within 120 feet. Use Damage for additional effects or other attack modifiers."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range"] },
+    resolution: { kind: "attacks", unit: "Beam", base: 1, damageType: "force", dice: { count: 1, sides: 10 } }, checks: "force",
   },
   {
     // PHB 2024 p. 274
@@ -204,6 +212,13 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
     resolution: { kind: "save", ability: "dex", damage: { damageType: "radiant", dice: { sides: 8, count: 1, perLevel: 1 }, onPass: "zero" } },
     checks: "radiant",
+  },
+  {
+    // PHB 2024 p. 313
+    key: "xphb/scorching-ray", revision: 1, name: "Scorching Ray", book: "XPHB", level: 2, text: "2evdffugga9", timing: "action", applies: true,
+    byHand: ["Ranged spell attacks within 120 feet. Use Damage for additional effects or other attack modifiers."],
+    targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range"] },
+    resolution: { kind: "attacks", unit: "Ray", base: 3, damageType: "fire", dice: { count: 2, sides: 6 } }, checks: "fire",
   },
   {
     // PHB 2024 p. 334

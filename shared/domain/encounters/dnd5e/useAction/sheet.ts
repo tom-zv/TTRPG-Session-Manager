@@ -76,6 +76,14 @@ function spellResolution({ resolution }: SpellDefinition, spell: PcSpellView, ab
   switch (resolution.kind) {
     case "heal":
       return spell.abilityModifier === undefined ? missing : { kind: "heal", roll: roll(resolution.dice, spell.abilityModifier) };
+    case "attacks": {
+      if (spell.attack === undefined) return missing;
+      const { unit, base, damageType, dice: { count, sides } } = resolution;
+      return {
+        kind: "attacks", unit, count: base + above, bonus: spell.attack,
+        damage: { damageType, roll: useRoll(count, sides), critical: useRoll(count * 2, sides) },
+      };
+    }
     case "attack": {
       if (spell.attack === undefined) return missing;
       const { count, sides, perLevel } = resolution.dice;
@@ -105,7 +113,7 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: Spell
   }
   if (!checks) return null;
   const changes = checks === "healing" ? healingFeatures(sheet.build, name)
-    : damageFeatures(sheet.build, checks, resolution.kind === "attack", level === 0);
+    : damageFeatures(sheet.build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0);
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
     + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);
@@ -154,7 +162,7 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
     definition: { key: definition.key, revision: definition.revision }, source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
     fingerprint, name: spell.name, coverage: coverage(definition.byHand ?? []), applies: definition.applies, checkedBy: evidence.from,
     actorTemplateId: sheet.entity.templateId, timing: definition.timing, castLevel,
-    targeting: { who, max: max && max.base + max.perLevel * (castLevel - definition.level), facts },
+    targeting: { who, max: max && max.base + max.perLevel * above, facts },
     resolution, payment, sheet: change,
   } };
 }

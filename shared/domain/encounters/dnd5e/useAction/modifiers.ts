@@ -71,7 +71,7 @@ const raisesAnyHit = (sentence: string) => /\byou\b[^.]*\bhits?\b/i.test(sentenc
 
 const DAMAGE_TYPES = {
   acid: /\bacid\b/i, radiant: /\bradiant\b/i, poison: /\bpoison\b/i,
-  fire: /\bfire\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i,
+  fire: /\bfire\b/i, force: /\bforce\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i,
 };
 
 /** Include separate riders even if the feature never names the spell or changes its damage roll. */

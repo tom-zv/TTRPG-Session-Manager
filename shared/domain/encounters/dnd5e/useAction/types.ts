@@ -23,6 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
+  | "xphb/eldritch-blast" | "xphb/scorching-ray"
   | "xphb/acid-splash" | "xphb/bane" | "xphb/barkskin" | "xphb/bless" | "xphb/burning-hands" | "xphb/color-spray"
   | "xphb/cure-wounds" | "xphb/darkvision" | "xphb/fire-bolt" | "xphb/fireball" | "xphb/healing-word" | "xphb/hold-monster"
   | "xphb/hold-person" | "xphb/inflict-wounds" | "xphb/jump" | "xphb/lightning-bolt" | "xphb/longstrider"
@@ -73,9 +74,19 @@ export type UsePayment = { kind: "none" } | { kind: "slot" | "pool"; poolId: PcP
 export type UseAttackGrade = "hit" | "miss" | "critical";
 export type UseSaveMark = "pass" | "fail";
 
+/** An attack in casting order. Its recipient is one of the distinct targets in the intent.
+ * A total helps the GM judge the attack. Only the grade decides the outcome. */
+export interface UseStrike {
+  instanceId?: number;
+  attackTotal?: number;
+  grade?: UseAttackGrade;
+  damage?: number;
+}
+
 /** Entered results. A missing one is unanswered, never a miss, a pass or a zero. */
 export type UseRolls =
   | { kind: "heal"; total?: number }
+  | { kind: "attacks"; attacks: UseStrike[] }
   | {
     kind: "attack";
     grade?: UseAttackGrade;
@@ -134,6 +145,7 @@ export interface UseLasting {
 
 export type UseResolution =
   | { kind: "heal"; roll: UseRoll }
+  | { kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never }
   | { kind: "attack"; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
   | {
     kind: "save"; ability: PcAbility; dc: number;
@@ -257,6 +269,8 @@ type RolledShare = Extract<DamageInput, { mode: "rolled" }>["share"];
 
 /** One target's part, before its own HP, defenses and immunities. */
 export type UseOutcome = UseMember & {
+  /** Zero-based index for a spell with independent attacks. */
+  strike?: number;
   result?: UseAttackGrade | UseSaveMark;
   effect:
     | { kind: "none" }
