@@ -14,6 +14,8 @@ import styles from "../artificer/Workshop.module.css";
 import play from "./PrimalCompanion.module.css";
 
 const TITLE = "Ranger’s Companion";
+/** An attack whose numbers can’t be read safely is shown as printed. */
+const ATTACK = /\bto hit\b|\battack roll\b/i;
 type Companion = NonNullable<ReturnType<typeof bondedCompanion>>;
 
 function summary({ beast, level }: Companion) {
@@ -99,13 +101,14 @@ function Body({ desk, beast: bonded, level }: { desk: BeastDesk; beast: BondedBe
       <Health desk={desk} beast={bonded} hp={hp} stats={stats} />
     </Entry>
     {!hp && <Bond desk={desk} dead={bonded} />}
-    <Entry title="Attacks and actions" meta={`${formatModifier(proficiency)} already added to attacks and damage`}>
+    <Entry title="Attacks and actions">
       {beast.actions?.map((action, i) => {
         const attack = bondedAttack(action, proficiency);
         return <div key={i}>
-          <p><b>{action.name}.</b> {attack && `${attack.bonus} to hit · ${attack.damage} on a hit`}</p>
+          <p><b>{action.name}.</b> {attack && `${attack.bonus} to hit · ${attack.damage} on a hit, with your bonus`}</p>
           {attack ? <details><summary>Printed text, without your bonus</summary><p><RichText inline text={action.description} /></p></details>
             : <p><RichText inline text={action.description} /></p>}
+          {!attack && ATTACK.test(action.description) && <p>Add your {formatModifier(proficiency)} to this attack’s roll and damage.</p>}
         </div>;
       })}
       {level >= 11 && <p>Bestial Fury · When you command its Attack action, it makes two attacks{stats.multiattack && ", or takes its own Multiattack"}.</p>}

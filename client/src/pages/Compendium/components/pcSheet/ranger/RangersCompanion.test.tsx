@@ -70,6 +70,14 @@ test("a living beast shows its numbers with the Proficiency Bonus and has no rep
   expect(recorder.runs).toMatchObject([{ action: { type: "damage", stamp: 5, amount: 3 } }]);
 });
 
+test("an attack that can't be read keeps its printed text and says what to add", async () => {
+  const actions = [{ name: "Gore", description: "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: ask your GM.", actionType: "action" as const },
+    { name: "Howl", description: "The beast howls.", actionType: "action" as const }];
+  await open(ranger({ beast: { beast: { ...wolf, actions } } }));
+  expect(screen.getByText(/ask your GM/)).toBeVisible();
+  expect(screen.getAllByText("Add your +3 to this attack’s roll and damage.")).toHaveLength(1);
+});
+
 test("at 0 HP the table can still heal it, and another bond asks for the death and the 8 hours", async () => {
   const { user, recorder } = await open(ranger({ level: 15, beast: { hp: 0 } }));
   expect(screen.getByText(/Share Spells/)).toBeVisible();
