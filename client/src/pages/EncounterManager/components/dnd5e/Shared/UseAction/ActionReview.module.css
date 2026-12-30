@@ -57,11 +57,8 @@
 .head h2, .heading h3, .surface p { margin: 0; }
 .head h2 { font: 600 var(--fs-xl)/1.12 var(--enc-serif); color: var(--enc-gold); }
 .scroll { overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
-/* In the phone drawer and a short side pane the outer scroller owns the whole form. */
-:global(.dialog-content) > .editor .scroll { overscroll-behavior: auto; }
-@media (max-height: 500px) {
-  .scroll { overscroll-behavior: auto; }
-}
+/* In a drawer or side pane, let a swipe reach the container that scrolls the whole form. */
+.editor .scroll { overscroll-behavior: auto; }
 .line, .choice, .recipient, .amount, .cost, .alert, .wait { padding: 10px 16px; border-bottom: 1px solid var(--enc-line); }
 .cost, .heading, .targetLine { flex-wrap: wrap; justify-content: space-between; }
 .cost { padding-block: 6px; }

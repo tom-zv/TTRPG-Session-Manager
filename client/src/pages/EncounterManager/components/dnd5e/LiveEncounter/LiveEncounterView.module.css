@@ -505,6 +505,7 @@
   width: 100%;
   background: var(--enc-panel);
   overflow-y: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
 
