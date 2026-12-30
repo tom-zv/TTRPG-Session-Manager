@@ -162,12 +162,12 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
     (row?.querySelector<HTMLElement>("[data-roster-target]") ?? row)?.focus({ preventScroll: true });
   }, []);
 
-  const { id: encounterId, campaignId } = encounter ?? {};
+  const { id: encounterId, campaignId, effects } = encounter ?? {};
   const running = mode === "live" && encounter?.phase === "running";
   const drafting = !!targets?.draft;
   const reactions = React.useMemo((): NamedReactionsBoard | undefined => running && encounterId !== undefined && campaignId !== undefined
-    ? { encounterId, campaignId, gm: gmView, open: onOpenReactions, canOpen: canOpenReactions, drafting, away: !boardActive } : undefined,
-  [running, encounterId, campaignId, gmView, onOpenReactions, canOpenReactions, drafting, boardActive]);
+    ? { encounterId, campaignId, effects, gm: gmView, open: onOpenReactions, canOpen: canOpenReactions, drafting, away: !boardActive } : undefined,
+  [running, encounterId, campaignId, effects, gmView, onOpenReactions, canOpenReactions, drafting, boardActive]);
 
   return (
     <NamedReactionsContext.Provider value={reactions}>

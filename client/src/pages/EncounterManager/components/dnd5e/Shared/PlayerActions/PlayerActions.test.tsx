@@ -7,6 +7,9 @@ import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
+import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
@@ -599,6 +602,41 @@ test.each([true, false])("the reaction mark is separate from every other action 
   await act(async () => socket().ack("encounter:request", { success: true }));
   deliver(42, { type: "setReactionUsed", values: { targetId: SEREN, used: true } });
   expect(await screen.findByRole("button", { name: "Reaction used · Mark ready" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a hidden caster blocks spending from the row and player actions, but Shocking Grasp leaves another reaction alone", async () => {
+  server.use(http.get("/api/dnd5e/encounters/7/reactions", () => json({ characters: [
+    { entityId: seren.templateId, reactions: [{ key: "shield", name: "Shield", shown: true, costs: [] }] },
+  ] })));
+  const roster = rosterState(snapshot);
+  const restricted = changeEffects(normalizeEffects(roster), roster, {
+    type: "apply", source: 5, targets: [{ instanceId: SEREN }], preset: { name: "Darkness" },
+    cast: { name: "armsOfHadar", printing: "revised" },
+  })!;
+  snapshot.effects = changeEffects(restricted, roster, {
+    type: "apply", source: GOBLIN, targets: [{ instanceId: HALE }], preset: { name: "Shocking Grasp" },
+    cast: { name: "shockingGrasp", printing: "revised" },
+  })!;
+  const user = await board(true);
+  expect(within(row("Hale")).getByRole("button", { name: "Reaction ready. Mark used" })).toBeEnabled();
+  const mark = within(row("Seren")).getByRole("button", { name: /Reaction blocked/i });
+  expect(mark).toHaveAttribute("aria-pressed", "false");
+  await waitFor(() => expect(mark).toHaveAttribute("aria-haspopup", "dialog"));
+  expect(mark).toHaveAttribute("aria-disabled", "true");
+  await user.click(mark);
+  await user.keyboard("{ArrowDown}");
+  const preview = await screen.findByRole("dialog", { name: "Reactions of Seren" });
+  expect(preview).toHaveTextContent(/blocked.*next turn/i);
+  expect(preview).toHaveTextContent("Shield");
+  await user.keyboard("{Escape}");
+  await user.click(row("Seren"));
+  const actions = within(await screen.findByRole("group", { name: "Actions for Seren" }));
+  expect(actions.getByRole("button", { name: /Reaction blocked/i })).toBeDisabled();
+  expect(document.body.innerHTML).not.toContain(hidden.name);
+  expect(requests()).toEqual([]);
+  deliver(42, { type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  await user.click(await actions.findByRole("button", { name: /Clear mark/ }));
+  expect(last()).toEqual({ type: "setReactionUsed", values: { targetId: SEREN, used: false } });
 });
 
 test("another combatant's turn leaves a spent reaction alone, and the member's own turn start refreshes it", async () => {

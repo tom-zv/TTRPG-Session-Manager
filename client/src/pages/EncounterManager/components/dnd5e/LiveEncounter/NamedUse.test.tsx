@@ -8,6 +8,10 @@ import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { creature, mira, WIND_USES } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { effectSlice } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { NERIS_IDS, nerisVoss } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
@@ -427,6 +431,44 @@ describe.each(HOSTS)("a named reaction on the sheet of the %s", host => {
     expect(uses()).toHaveLength(1);
     await waitFor(() => expect(area.getByRole("button", riposte)).not.toHaveAttribute("aria-disabled"));
   });
+});
+
+test("a reaction block closes a pending exception but permits inspection and clearing the mark until the next turn", async () => {
+  member = { reactionUsed: true };
+  const { user, area } = await open("desktop");
+  await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+  await user.click(area.getByRole("button", riposte));
+  expect(screen.getByRole("button", { name: "Use anyway" })).toBeVisible();
+
+  const board = rosterState(state(5, { currentTurn: GOBLIN }));
+  const before = normalizeEffects(board);
+  const after = changeEffects(before, board, {
+    type: "apply", source: GOBLIN, targets: [{ instanceId: PC }],
+    preset: { name: "Arms of Hadar", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } },
+    cast: { name: "armsOfHadar", printing: "revised" },
+  })!;
+  const keys = { applications: [after.applications[0].id], pending: [], manualConcentration: [], fallenProne: [], legacy: [] };
+  const change = { keys, nextId: after.nextId, affectedIds: [PC], references: [GOBLIN] };
+  deliver({ type: "effectChange", values: { kind: "placement", ...change, resolved: effectSlice(after, keys) } });
+  await waitFor(() => expect(area.getByRole("button", riposte)).toBeDisabled());
+  expect(screen.queryByRole("button", { name: "Use anyway" })).toBeNull();
+  expect(area.getByRole("button", { name: "Cast Shield" })).toBeDisabled();
+  await user.click(area.getByRole("button", { name: "Riposte" }));
+  expect(await screen.findByText("Riposte text.")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await user.click(area.getByRole("button", { name: /Clear mark/ }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toEqual([{ type: "setReactionUsed", values: { targetId: PC, used: false } }]);
+  deliver({ type: "setReactionUsed", values: { targetId: PC, used: false } });
+  expect(await area.findByRole("button", { name: /Reaction blocked/ })).toBeDisabled();
+  expect(area.getByRole("button", riposte)).toBeDisabled();
+  deliver({ type: "nextTurn", values: {} },
+    { type: "effectChange", values: { kind: "turn", results: [], ...change, resolved: effectSlice(before, keys) } });
+  await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+  expect(area.getByRole("button", { name: "Reaction ready. Mark used" })).toBeEnabled();
+  expect(area.getByRole("button", { name: "Cast Shield" })).toBeEnabled();
+  expect(uses()).toEqual([]);
+  expect(commands).toEqual([]);
 });
 
 test("until the board has been read whole, a lost use says only that, and no reaction can be used or marked", async () => {

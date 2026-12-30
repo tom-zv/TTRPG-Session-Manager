@@ -37,6 +37,10 @@
   cursor: progress;
 }
 
+.mark[data-reaction="blocked"] {
+  cursor: not-allowed;
+}
+
 .glyph {
   width: 1.25rem;
   height: 1.25rem;

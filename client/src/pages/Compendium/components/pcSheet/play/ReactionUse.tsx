@@ -14,10 +14,10 @@ import { describeCounter } from "./ResourceCounter.js";
 import { useCatalogCastingTime } from "./SpellActionPreview.js";
 import styles from "./CastPopover.module.css";
 
-/** Only named payments use this check. The board's manual mark and counter corrections remain separate. */
-export function useReactionBlock(named = true) {
+/** A bound reaction payment uses the live board’s reason. Counter corrections stay separate. */
+export function useReactionBlock(spendsReaction = true) {
   const { reactions, sheet } = usePcSheetAdapter();
-  if (!named || !reactions?.use) return undefined;
+  if (!spendsReaction || !reactions?.use) return undefined;
   return reactions.blockedReason === undefined ? sheetReactionIssue(sheet) : reactions.blockedReason ?? undefined;
 }
 

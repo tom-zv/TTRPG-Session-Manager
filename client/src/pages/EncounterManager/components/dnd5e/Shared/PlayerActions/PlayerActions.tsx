@@ -12,6 +12,7 @@ import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
 import { DamageFields } from "../DamageFields.js";
 import type { Board } from "../Effects/useEffectPicker.js";
+import { reactionRestriction } from "../Reactions/reactionRestriction.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { planVitals } from "../vitalsDraft.js";
@@ -96,17 +97,21 @@ function ReactionAction({ controller, member, targets }: { controller: LiveEncou
   const [pending, setPending] = useState(false);
   const { actions } = controller;
   const used = !!member.reactionUsed;
+  const restriction = reactionRestriction(controller.encounter?.effects, member.instanceId);
+  const blocked = !!restriction && !used;
   const marking = targets.reaction;
   const recovering = marking?.id === member.instanceId && marking.reading;
   return (
     <>
-      <button type="button" className="btn btn-secondary" aria-pressed={used} disabled={pending || !actions || !!marking || targets.paused}
+      <button type="button" className="btn btn-secondary" aria-pressed={used} title={restriction}
+        disabled={blocked || pending || !actions || !!marking || targets.paused}
         onClick={() => {
-          if (pending || !actions) return;
+          if (blocked || pending || !actions) return;
           setPending(true);
           void targets.mark(member.instanceId, !used).finally(() => setPending(false));
         }}>
-        {used ? "Reaction used · Mark ready" : "Reaction ready · Mark used"}
+        {restriction ? used ? "Reaction used and blocked · Clear mark" : "Reaction blocked until your next turn"
+          : used ? "Reaction used · Mark ready" : "Reaction ready · Mark used"}
       </button>
       {recovering && (marking.failed
         ? <button type="button" className="btn btn-secondary" onClick={targets.reread}>Read the board again</button>

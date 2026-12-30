@@ -9,7 +9,7 @@ import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { ignoreHeldEnter, ReactionException, ReviewAgain, UseReaction, useNamedReaction, useReactionMoved, useSendReaction } from "../play/ReactionUse.js";
+import { ignoreHeldEnter, ReactionException, ReviewAgain, UseReaction, useNamedReaction, useReactionBlock, useReactionMoved, useSendReaction } from "../play/ReactionUse.js";
 import { useCommand, type CommandState } from "../useCommand.js";
 import { useCatalogCasting } from "../play/SpellActionPreview.js";
 import styles from "./MonkActions.module.css";
@@ -41,12 +41,14 @@ function UseOption({ kit, action, choice, command }: Options) {
   const feature = kit.features.get(action.grant);
   const entry = useNamedReaction(reaction ? row => row.kind === "feature" && row.feature.id === feature?.id : undefined);
   const send = useSendReaction(command);
+  const reactionIssue = useReactionBlock(reaction);
+  if (reactionIssue && override) setOverride(false);
   const unavailable = reaction && (!entry || !reactions?.use || reactions.barred);
   const given = manual.trim() ? manual.trim().split(/[ ,]+/).map(Number) : [];
   const invalidRoll = roll && (!rollDie || given.length > 0)
     && (given.length !== roll.count || given.some(n => !Number.isInteger(n) || n < 1 || n > roll.faces));
   const minimum = typeof choice.incoming === "number" ? choice.incoming : 0;
-  const message = blocked || (target.trim() && choice.checkTarget?.(target.trim())) || (unavailable && "Use this reaction from the live combat board.")
+  const message = reactionIssue || blocked || (target.trim() && choice.checkTarget?.(target.trim())) || (unavailable && "Use this reaction from the live combat board.")
     || (incoming && Number(incoming) < minimum && `Requires at least ${minimum} damage.`)
     || (new Set(keys).size !== keys.length && "Choose different options.")
     || (given.length > 0 && invalidRoll && `Enter ${roll?.count} result(s) from 1 to ${roll?.faces}.`);
@@ -84,10 +86,10 @@ function UseOption({ kit, action, choice, command }: Options) {
     setTarget("");
   };
 
-  if (reaction && reactions && moved) return (
+  if (reaction && reactions && !reactionIssue && moved) return (
     <ReviewAgain spent={reactions.spent} name={reactions.name} onReview={() => { setOverride(false); review(); }} />
   );
-  if (reaction && reactions && override) return (
+  if (reaction && reactions && !reactionIssue && override) return (
     <ReactionException name={reactions.name} spell={false} locked={locked}
       costs={costs.filter(({ pool }) => !pool.unlimited).map(({ pool, amount }) => ({ label: pool.label, from: pool.current, to: pool.current - amount }))}
       onCancel={() => setOverride(false)} onConfirm={() => void press()} />
@@ -141,7 +143,7 @@ function UseOption({ kit, action, choice, command }: Options) {
             ? `· need ${amount}, have ${pool.current}` : `${pool.current} → ${pool.current - amount}`}</span>
         ))}
         {!paying.length && !blocked && <span>No resource cost</span>}
-        {reaction && !unavailable && <span>{reactions?.spent ? "Reaction already spent" : "Spends your reaction"}</span>}
+        {reaction && !unavailable && !reactionIssue && <span>{reactions?.spent ? "Reaction already spent" : "Spends your reaction"}</span>}
       </div>
       {message && <p className={styles.notice} role="status">{message}</p>}
       <Button variant="primary" disabled={locked} loading={command.pending} onKeyDown={ignoreHeldEnter} onClick={() => void press()}>

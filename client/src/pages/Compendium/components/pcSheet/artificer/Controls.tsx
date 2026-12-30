@@ -135,7 +135,7 @@ interface ButtonProps {
 
 export function OwnerReaction(props: ButtonProps) {
   const { artificerBoard } = usePcSheetAdapter();
-  const issue = artificerReactionIssue(props.desk.sheet, !!artificerBoard);
+  const issue = useReactionBlock() ?? artificerReactionIssue(props.desk.sheet, !!artificerBoard);
   const { build, play, inventory } = props.desk.sheet.revisions;
   // A stale confirmation must not kill a replacement companion, even at the same position in the list.
   return <>

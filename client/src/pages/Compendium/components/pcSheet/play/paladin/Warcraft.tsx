@@ -2,7 +2,7 @@ import { useState } from "react";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../../adapter.js";
-import { useNamedReaction } from "../ReactionUse.js";
+import { useNamedReaction, useReactionBlock } from "../ReactionUse.js";
 import type { PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { paladinSpells } from "shared/domain/encounters/dnd5e/pcPaladin/casting.js";
 import { healingSelf, receivesLight } from "shared/domain/encounters/dnd5e/pcPaladin/healing.js";
@@ -42,6 +42,7 @@ function Consecration({ controls }: { controls: Controls }) {
 function BoardReaction({ controls, spell }: { controls: Controls; spell: PcSpellView }) {
   const { BoardCast, sheet, state } = controls;
   const { reactions } = usePcSheetAdapter();
+  const blocked = useReactionBlock();
   const [anchor, setAnchor] = useState<HTMLElement>();
   const entry = useNamedReaction((row, from) => {
     const candidate = entrySpell(from, row);
@@ -55,7 +56,8 @@ function BoardReaction({ controls, spell }: { controls: Controls; spell: PcSpell
     <WarcraftReactionNotice sheet={sheet} spell={spell} />
     {BoardCast && reactions?.use && !reactions.barred && entry
       ? <>
-        <Button disabled={!!warcraftIssue(sheet, name) || reactions.locked} aria-haspopup="dialog"
+        {blocked && <p role="status">{blocked}</p>}
+        <Button disabled={!!blocked || !!warcraftIssue(sheet, name) || reactions.locked} aria-haspopup="dialog"
           onClick={event => setAnchor(event.currentTarget)}>Cast {name} · Reaction</Button>
         {anchor && <BoardCast anchor={anchor} sourceId={spell.sourceId} spellId={spell.id} entryKey={entry.key} onClose={() => setAnchor(undefined)} />}
       </>

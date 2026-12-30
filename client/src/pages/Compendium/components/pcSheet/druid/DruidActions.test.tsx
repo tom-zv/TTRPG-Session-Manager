@@ -7,6 +7,7 @@ import { acquired, shifter } from "shared/domain/encounters/dnd5e/pcDruid/shapec
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
+import { PcSheetAdapterContext } from "../adapter.js";
 import { reprojectSheet } from "../testSupport/fixtures.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
 import { pcCastChoices } from "../play/CastPopover.js";
@@ -298,6 +299,29 @@ test("a familiar can use Ink Cloud independently, but Tentacles never becomes an
   await user.click(button("Use Ink Cloud · 1/1"));
   expect(recorder.runs[0]).toMatchObject({ action: { kind: "beastUse", actor: "familiar", index: 0 } });
   expect(screen.getByText("Ink Cloud returns on a Long Rest.")).toBeVisible();
+});
+
+test("a board restriction blocks the Druid’s reactions but leaves a familiar’s reaction and Wild Shape available", async () => {
+  const user = userEvent.setup();
+  const base = druidFixture(6, "spores");
+  const familiar = { ...beast, name: "Octopus", actions: [{ name: "Ink Cloud (1/Day)", actionType: "reaction", description: "Release ink." }] };
+  const sheet = reprojectSheet(base, {
+    play: { ...base.play, druid: { ...base.play.druid!, familiar: { beast: familiar, hp: 3 } } },
+    context: { ...base.context, capabilities: { ...base.context.capabilities, liveActions: true },
+      authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: base.vitals,
+        combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionUsed: false, isConcentrating: false } } },
+  });
+  const reactions = { name: sheet.entity.name, spent: false, locked: false, blockedReason: "Reaction blocked.",
+    use: async () => ({ kind: "ok" as const, sheet }) };
+  renderSheet(adapter => <PcSheetAdapterContext.Provider value={{ ...adapter, reactions, druidBoard: true }}>
+    <DruidActions />
+  </PcSheetAdapterContext.Provider>, { sheet });
+  await user.click(button("Spores"));
+  expect(button("Use Halo reaction")).toBeDisabled();
+  expect(button(/Awaken spores/)).toBeEnabled();
+  await user.keyboard("{Escape}");
+  await user.click(button("Octopus"));
+  expect(button("Use Ink Cloud · 1/1")).toBeEnabled();
 });
 
 test("a spent Web permits only one recharge attempt at turn start and supports a table d6", async () => {

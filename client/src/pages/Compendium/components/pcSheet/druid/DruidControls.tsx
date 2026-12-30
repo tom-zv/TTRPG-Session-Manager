@@ -6,6 +6,7 @@ import { shapechangerNeedsBoard } from "shared/domain/encounters/dnd5e/pcDruid/s
 import { INNERVATE_SLOT, type PcDruid } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
+import { useReactionBlock } from "../play/ReactionUse.js";
 import type { CommandState } from "../useCommand.js";
 import styles from "./Druid.module.css";
 
@@ -47,9 +48,11 @@ export function Use({ action, children, result, primary, after, disabled }: {
   const { context, druidBoard, reactions } = usePcSheetAdapter();
   // The server resolves new snapshots under the same scope as this picker. All other prices have local previews.
   const plan = "beastId" in action || action.kind === "summons" ? undefined : planDruid(sheet, action, { druidLive: true });
-  const board = shapechangerNeedsBoard(sheet, action) || (plan && "change" in plan && plan.change.druidVitals);
+  const vitals = plan && "change" in plan ? plan.change.druidVitals : undefined;
+  const board = shapechangerNeedsBoard(sheet, action) || !!vitals;
+  const reactionIssue = useReactionBlock(!!vitals?.reaction);
   const reason = plan && "issue" in plan && plan.issue.kind === "conflict" ? plan.issue.message
-    : board && !druidBoard ? "Open this character on the live board to update HP or use a reaction." : undefined;
+    : board && !druidBoard ? "Open this character on the live board to update HP or use a reaction." : reactionIssue;
   const blocked = disabled || !!reason || !canRun(context, "druid") || command.locked || (board && reactions?.locked);
   const send = async () => {
     if (blocked) return;

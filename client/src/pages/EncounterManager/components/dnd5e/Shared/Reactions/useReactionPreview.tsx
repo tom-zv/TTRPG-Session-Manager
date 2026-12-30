@@ -28,7 +28,7 @@ const stop = (event: SyntheticEvent) => event.stopPropagation();
  * The preview of a named reaction mark: opens after a short rest of the pointer or keyboard focus, at once on
  * Arrow Down, and never by a press. Reading it marks, pays and selects nothing.
  */
-export function useReactionPreview(named: NamedReactionList | undefined, used: boolean, markRef: RefObject<HTMLButtonElement | null>) {
+export function useReactionPreview(named: NamedReactionList | undefined, status: string | undefined, markRef: RefObject<HTMLButtonElement | null>) {
   const id = useId();
   const [open, setOpen] = useState<"look" | "enter">();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -128,14 +128,14 @@ export function useReactionPreview(named: NamedReactionList | undefined, used: b
     preview: shown && named && (
       <Popover id={id} label={`Reactions of ${named.owner}`} anchorRef={anchorRef} className={styles.preview}
         isPassing onClose={close}>
-        <Content named={named} used={used} enter={open === "enter"} markRef={markRef} onOpen={close} />
+        <Content named={named} status={status} enter={open === "enter"} markRef={markRef} onOpen={close} />
       </Popover>
     ) as ReactNode,
   };
 }
 
-function Content({ named, used, enter, markRef, onOpen }: {
-  named: NamedReactionList; used: boolean; enter: boolean; markRef: RefObject<HTMLButtonElement | null>; onOpen: () => void;
+function Content({ named, status, enter, markRef, onOpen }: {
+  named: NamedReactionList; status?: string; enter: boolean; markRef: RefObject<HTMLButtonElement | null>; onOpen: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const { owner, place, reactions, open, away } = named;
@@ -159,7 +159,7 @@ function Content({ named, used, enter, markRef, onOpen }: {
     // The preview is drawn elsewhere in the page, but its events would still reach the row it belongs to.
     <div ref={ref} onClick={stop} onKeyDown={stop} onContextMenu={stop}>
       <div className={styles.summary} tabIndex={open ? undefined : -1}>
-        <b>Reactions</b> <span>{used ? "Reaction used" : owner}</span>
+        <b>Reactions</b> <span>{status ?? owner}</span>
       </div>
       <ul className={styles.list}>
         {reactions.slice(0, SHOWN).map(({ key, name, cost, left }) => (

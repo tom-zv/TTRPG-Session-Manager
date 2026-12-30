@@ -1,13 +1,16 @@
 import { createContext, useContext, useMemo, type ComponentProps } from "react";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { usePcReactions, type ReactionBoard } from "../../../../api/dnd5e/encounters/query/useReactions.js";
 import { shownInView } from "shared/domain/users/playViews.js";
 import { usePlayView } from "src/api/query/usePlayViews.js";
 import { ReactionMark } from "../DnD5eEntityRow/ReactionMark.js";
+import { reactionRestriction } from "./reactionRestriction.js";
 import { useReactionsLeft, wantReactions } from "./reactionDesk.js";
 
 export type NamedReactionsBoard = ReactionBoard & {
   gm: boolean;
+  effects?: EffectsState;
   /** Opens the reader of this combatant. Without it the preview only informs. */
   open?: (instanceId: number) => void;
   /** Whether that reader can be opened now. Absent: every one can. */
@@ -32,8 +35,9 @@ type Props = Omit<ComponentProps<typeof ReactionMark>, "named"> & {
  * The reaction mark of a row or tile. The GM and a character's controllers also see that it has named reactions
  * and which; everyone else gets the plain mark, with nothing that tells there is more.
  */
-export function EntityReaction({ entity, name, controls, ...mark }: Props) {
+export function EntityReaction({ entity, name, controls, ...props }: Omit<Props, "restriction">) {
   const board = useContext(NamedReactionsContext);
+  const mark = { ...props, restriction: reactionRestriction(board?.effects, entity.instanceId) };
   if (board && entity.role === "pc" && (board.gm || controls)) return <PcReactionMark board={board} entity={entity} name={name} {...mark} />;
   if (board?.gm && entity.role !== "pc") return <CreatureReactionMark board={board} entity={entity} name={name} {...mark} />;
   return <ReactionMark {...mark} />;

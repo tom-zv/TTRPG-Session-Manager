@@ -9,6 +9,7 @@ import { MageEffects, type MagePanel } from "./MageDamage.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
+import { useReactionBlock } from "../play/ReactionUse.js";
 import { CastPopover, pcCastChoices } from "../play/CastPopover.js";
 import { Check, Group } from "../wizard/controls.js";
 import styles from "../wizard/Wizard.module.css";
@@ -18,10 +19,10 @@ function Clearcasting({ spell, at }: { spell: Pick<PcSpellView, "name">; at: num
   const [critical, confirm] = useState(false);
   const [pick, choose] = useState<{ spell: PcSpellView; anchor: HTMLElement }>();
   const authority = context.authority;
-  const issue = !canRun(context, "cast") || pcIncapacitated(sheet.vitals) ? "Casting is unavailable."
+  const issue = useReactionBlock() ?? (!canRun(context, "cast") || pcIncapacitated(sheet.vitals) ? "Casting is unavailable."
     : authority.kind !== "persistent" && !wizardBoard ? "Use the bound character’s quick sheet on the encounter board."
     : authority.kind === "live" && (reactions?.spent ?? authority.combat.reactionUsed) ? "Reaction already spent."
-    : sheet.calculated.untrainedArmor?.reason;
+    : sheet.calculated.untrainedArmor?.reason);
   const spells = !issue && sheet.calculated.spells.filter(row => clearcastingCantrip(row)
     && pcCastChoices(sheet, row.sourceId, row.id).some(choice => choice.payment.kind !== "ritual"));
   return <Group title="Clearcasting · Reaction">

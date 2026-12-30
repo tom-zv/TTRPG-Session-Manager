@@ -12,6 +12,7 @@ import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyCo
 import { beastMark } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
 import { canBeQuarry, holdsMark, movableMark, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import type { PcMarkBoard, PcReactionDesk } from "src/pages/Compendium/components/pcSheet/adapter.js";
+import { reactionRestriction } from "../Shared/Reactions/reactionRestriction.js";
 import { ReactionMark } from "../Shared/DnD5eEntityRow/ReactionMark.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import type { BeastRequest, MarkMoveRequest, MarkRequest } from "../../../services/dnd5e/Actions/CombatActions.js";
@@ -55,6 +56,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
   const marking = targets?.reaction;
   const mayMark = actions && controller.canControlEntity(entity) && !entity.inGrave;
   const effects = controller.board && normalizeEffects(controller.board);
+  const restriction = reactionRestriction(effects, id);
   const concentration = effects && heldConcentration(effects, id);
   const held = concentration && (concentration.manual || concentration.applications.length) ? concentration : undefined;
   const quarries = mayMark ? controller.orderedEntities.filter(member => canBeQuarry(member, id))
@@ -70,7 +72,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     turn: controller.activeIds.includes(id) ? String(controller.board?.turnGeneration) : undefined,
     locked: uses.locked || !!marking,
     barred: entity.inGrave || undefined,
-    blockedReason: reactionConditionIssue(entity.conditions) ?? null,
+    blockedReason: restriction ?? reactionConditionIssue(entity.conditions) ?? null,
     send: (label, request) => uses.send(label, id, request, encounter.version),
     sendArtificer: command => uses.send(`${entity.displayName ?? entity.name}’s workshop action`, id, command, encounter.version),
     sendDruid: command => uses.send(`${entity.displayName ?? entity.name}’s Druid action`, id, command, encounter.version),
@@ -90,7 +92,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
       marked: !!held && holdsMark(effects, held),
       tempHp: entity.tempHp ?? 0,
     },
-    mark: mayMark && <ReactionMark diamond used={!!entity.reactionUsed} locked={uses.locked || !!marking}
+    mark: mayMark && <ReactionMark diamond restriction={restriction} used={!!entity.reactionUsed} locked={uses.locked || !!marking}
       onMark={used => targets ? targets.mark(id, used) : actions.combat.setReactionUsed(id, used)}
       recovery={marking?.id === id && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />,
   };

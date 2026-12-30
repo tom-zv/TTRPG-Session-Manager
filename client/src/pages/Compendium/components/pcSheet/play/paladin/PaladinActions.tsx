@@ -8,6 +8,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import { canRun, usePcSheetAdapter } from "../../adapter.js";
 import { CommandNote } from "../../CommandNote.js";
 import { useCommand } from "../../useCommand.js";
+import { useReactionBlock } from "../ReactionUse.js";
 import { CastPopover, pcCastChoices } from "../CastPopover.js";
 import { Aura } from "./Aura.js";
 import { Attack, MasteryEffects } from "./Attack.js";
@@ -38,6 +39,7 @@ function Turn({ controls }: { controls: Controls }) {
   const [total, setTotal] = useState("");
   const { authority } = controls.sheet.context;
   const live = authority.kind === "live";
+  const reactionIssue = useReactionBlock();
   const blood = boardBloodHp(controls.sheet, state);
   return <>
     <strong>Turn and duration</strong>
@@ -58,7 +60,7 @@ function Turn({ controls }: { controls: Controls }) {
     {state.turn && <div className={styles.result}>
       <strong>{state.offTurn ? "Between turns" : "Your turn"}</strong>
       {!state.offTurn && (["action", "bonus action"] as const).map(when => <p key={when}>{when} · {state.turn?.[when] ?? "Ready"}</p>)}
-      <p>reaction · {authority.kind === "live" ? authority.combat.reactionUsed ? "Used on board" : "Ready on board" : state.turn.reaction ?? "Ready"}</p>
+      <p>{reactionIssue ?? <>reaction · {live ? authority.combat.reactionUsed ? "Used on board" : "Ready on board" : state.turn.reaction ?? "Ready"}</>}</p>
       {state.slotCast && <p>Spell slot used for casting</p>}
     </div>}
     <ActiveGroups controls={controls} />
