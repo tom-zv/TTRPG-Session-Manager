@@ -12,9 +12,9 @@ const signed = (value: number) => `${value < 0 ? "−" : "+"} ${Math.abs(value)}
  * A mark records the final result after table choices such as Legendary Resistance. */
 export function savingThrow(member: DnD5eEntity, key: UseDefinitionKey, { ability }: Save, marked: boolean): { detail: string; dice?: SaveDice } {
   const shatter = key === "xphb/shatter";
-  const hadar = key === "xphb/arms-of-hadar";
-  if (hadar && member.conditions?.some(row => /^(paralyzed|petrified|stunned|unconscious)$/i.test(row.name.trim()))) {
-    return { detail: "Automatically fails STR. Mark the final result after any exceptions." };
+  const physical = ability === "str" || ability === "dex";
+  if (physical && member.conditions?.some(row => /^(paralyzed|petrified|stunned|unconscious)$/i.test(row.name.trim()))) {
+    return { detail: `Automatically fails ${ability.toUpperCase()}. Mark the final result after any exceptions.` };
   }
   if (key === "xphb/blight") {
     const target = blightTarget(member.creatureType);
@@ -22,12 +22,14 @@ export function savingThrow(member: DnD5eEntity, key: UseDefinitionKey, { abilit
     if (target === "unknown") return { detail: "Check the type at the table. Plants automatically fail." };
   }
   const construct = shatter && /\bconstruct\b/i.test(member.creatureType ?? "");
-  const checksResistance = hadar || shatter || key === "xphb/cone-of-cold" || key === "xphb/circle-of-death" ||
-    key === "xphb/blight" || key === "xphb/blindness-deafness" || key === "xphb/fire-storm";
+  const restrained = ability === "dex" && member.conditions?.some(row => /^restrained$/i.test(row.name.trim()));
+  const penalty = construct ? "Construct" : restrained ? "Restrained" : undefined;
+  const checksResistance = physical || shatter || key === "xphb/cone-of-cold" || key === "xphb/circle-of-death" ||
+    key === "xphb/blight" || key === "xphb/blindness-deafness";
   const resistance = checksResistance && member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim()));
-  const keep = construct && !resistance ? "lower" : resistance && !construct ? "higher" : undefined;
-  const rule = construct && resistance ? "Construct and Magic Resistance cancel · 1d20"
-    : construct ? "Construct · Disadvantage" : resistance ? "Magic Resistance · Advantage" : undefined;
+  const keep = penalty && !resistance ? "lower" : resistance && !penalty ? "higher" : undefined;
+  const rule = penalty && resistance ? `${penalty} and Magic Resistance cancel · 1d20`
+    : penalty ? `${penalty} · Disadvantage` : resistance ? "Magic Resistance · Advantage" : undefined;
   if (member.role === "pc") return { detail: [rule, marked ? "Player’s save" : "Ask the player for the save"].filter(Boolean).join(" · ") };
   if (shatter && !member.creatureType?.trim()) return { detail: "Check creature type at the table. Constructs have Disadvantage." };
   const score = member.abilityScores?.[ability];

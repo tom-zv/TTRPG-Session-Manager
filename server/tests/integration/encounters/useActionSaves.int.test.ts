@@ -616,6 +616,24 @@ test.skipIf(!pinned)("Fire Storm keeps 7d10 in an eighth-level slot and spends i
   expect([await t.hp(CAPTAIN), await t.hp(ORIN), await left()]).toEqual([30, 20, 1]);
   expect(await t.apply(use, t.table)).toEqual({ success: true });
   expect([await t.hp(CAPTAIN), await t.hp(ORIN), await left()]).toEqual([13, 0, 0]);
-  const entry = await t.entry(t.table.operations.at(-1)!.operationId, t.gm);
+  const operation = t.table.operations.at(-1)!.operationId;
+  const entry = await t.entry(operation, t.gm);
   expect(entry.results.map(({ instanceId, event }) => [instanceId, event?.rawAmount])).toEqual([[CAPTAIN, 17], [ORIN, 69]]);
+  await t.reverse(operation, true);
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN), await left()]).toEqual([30, 20, 1]);
+  await t.reverse(operation, true);
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN), await left()]).toEqual([13, 0, 0]);
+});
+
+test.skipIf(!pinned)("Fire Storm leaves Petrified resistance to the table without spending the slot", async () => {
+  const { t, sheet, grant } = await preparedCaster("Cleric", "Fire Storm", 7, 13);
+  await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: CAPTAIN }],
+    preset: { name: "Stone", conditions: [{ name: "petrified" }] } } });
+  const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+    { kind: "slot", poolId: "slot:7", marked: false },
+    { kind: "save", damage: 25, marks: [{ instanceId: CAPTAIN, mark: "fail" }] });
+  const save = { ...t.draft(intent, CAPTAIN), saveDc: grant.dc, saveDefenses: [noDefense(CAPTAIN)] };
+  expect(await t.apply(save, t.table)).toMatchObject({ success: false, error: expect.stringMatching(/Petrification/) });
+  expect(await t.hp(CAPTAIN)).toBe(30);
+  expect((await t.sheet()).calculated.pools.find(row => row.id === "slot:7")!.current).toBe(1);
 });

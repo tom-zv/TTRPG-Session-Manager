@@ -52,3 +52,22 @@ test("Fire Storm rolls the higher Dexterity save for Magic Resistance but leaves
   expect(rollSave(save("creature").dice!, () => dice.shift()!).total).toBe(18);
   expect(save("pc").dice).toBeUndefined();
 });
+
+const inCondition = (name: string) => [{ name, duration: null, startedOnRound: null }];
+
+test.each(["Paralyzed", "Petrified", "Stunned", "Unconscious"])("%s prevents a Fire Storm roll even with Magic Resistance", name => {
+  const save = savingThrow({ ...resistant, conditions: inCondition(name) }, "xphb/fire-storm", { ability: "dex" }, false);
+  expect(save.detail).toMatch(/automatically fails DEX/i);
+  expect(save.dice).toBeUndefined();
+});
+
+test("Restrained gives Disadvantage on Dexterity saves and cancels Magic Resistance", () => {
+  const conditions = inCondition("Restrained");
+  const ordinary = savingThrow({ ...construct, conditions }, "xphb/fire-storm", { ability: "dex" }, false);
+  expect(ordinary.dice?.keep).toBe("lower");
+  const both = savingThrow({ ...resistant, conditions }, "xphb/fire-storm", { ability: "dex" }, false);
+  expect(both.dice).toBeDefined();
+  expect(both.dice?.keep).toBeUndefined();
+  expect(both.detail).toMatch(/cancel/);
+  expect(savingThrow({ ...construct, conditions }, "xphb/arms-of-hadar", { ability: "str" }, false).dice?.keep).toBeUndefined();
+});

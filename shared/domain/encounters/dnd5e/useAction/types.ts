@@ -272,6 +272,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   bladeWard?: number | "pending" | "edited" | "ruling";
   /** GM only. Another casting could still be running, even with a different choice. */
   hasBlindnessDeafness?: boolean;
+  /** GM only. Petrification also changes incoming damage. */
+  petrified?: boolean;
   /** GM only. Compare current and maximum HP, ignoring temporary HP. */
   wounded?: boolean;
   /** Absent when only the GM can judge the target. */

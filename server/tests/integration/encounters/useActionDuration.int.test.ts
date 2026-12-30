@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { bindPcUse } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
-import { LIN, ORIN } from "../../fixtures/reactionTable.js";
+import { asToken } from "../../support/http.js";
+import { CAPTAIN, LIN, ORIN } from "../../fixtures/reactionTable.js";
 import { pinned, pinnedIntent, preparedCaster } from "./useActionFixtures.js";
 
 // Timed benefits from real level choices: self only or willing creatures, concentration and Undo.
@@ -86,4 +87,24 @@ test.skipIf(!pinned).each([
   expect(await t.left()).toBe(before - 1);
   await t.reverse(t.player.operations.at(-1)!.operationId);
   expect([await t.apps(), await t.left()]).toEqual([ward.apps, before]);
+});
+
+test.skipIf(!pinned)("Water Walk needs one approval and one payment for an ally and an enemy", async () => {
+  const t = await caster("Water Walk", 3, "Cleric");
+  const use = t.cast([ORIN, CAPTAIN]);
+  const { useId, controllerRevision, intent } = use;
+  const before = await t.left();
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  expect([await t.apps(), await t.left()]).toEqual([[], before]);
+  expect(await t.apply({ ...use, proposalRevision: 1 }, t.table)).toEqual({ success: true });
+  const applied = await t.apps();
+  expect(applied).toMatchObject([{ recipients: [{ instanceId: ORIN }, { instanceId: CAPTAIN }] }]);
+  expect(await t.left()).toBe(before - 1);
+  const operation = t.table.operations.at(-1)!.operationId;
+  await t.reverse(operation, true);
+  expect([await t.apps(), await t.left()]).toEqual([[], before]);
+  await t.reverse(operation, true);
+  expect([await t.apps(), await t.left()]).toEqual([applied, before - 1]);
 });

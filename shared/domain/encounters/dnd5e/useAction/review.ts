@@ -320,6 +320,10 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         issues.ask("Mark this target's save.", { instanceId });
         return [];
       }
+      if (seat === "gm" && use.definition.key === "xphb/fire-storm" && target.petrified) {
+        issues.block("answer", "Petrification grants Resistance to damage. Resolve this cast with the sheet and Damage.", { instanceId });
+        return [];
+      }
       if (seat === "gm" && use.definition.key === "xphb/blight" && mark === "pass" && blightTarget(target.creatureType) === "plant") {
         issues.block("answer", "Plants automatically fail against Blight. Resolve exceptions such as Legendary Resistance with the sheet and Damage.", { instanceId });
         return [];

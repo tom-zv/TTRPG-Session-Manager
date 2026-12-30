@@ -112,7 +112,8 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 275
     key: "xphb/fire-storm", revision: 1, name: "Fire Storm", book: "XPHB", level: 7, text: "0169vilmfma", timing: "action", applies: true,
     ordinaryClass: { classes: ["Cleric", "Druid", "Sorcerer"], components: "17g64q4awoz" },
-    byHand: ["Check V and S. Arrange up to ten 10-foot cubes within 150 feet. Each must touch at least one other cube. Include every creature in the area.", IGNITION],
+    byHand: ["Check V and S. Arrange up to ten 10-foot cubes within 150 feet. Each must touch at least one other cube. Include every creature in the area.",
+      "Mark saves by hand for cover, Dodge or Corona of Light. Enemies in the aura’s Bright Light have Disadvantage.", IGNITION],
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     resolution: { kind: "save", ability: "dex", damage: { damageType: "fire", dice: { sides: 10, count: 7, perLevel: 0 }, onPass: "half" } },
     checks: "fire",

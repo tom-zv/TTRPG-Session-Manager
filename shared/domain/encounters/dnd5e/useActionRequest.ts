@@ -143,6 +143,7 @@ export function actionBoardFacts(
         bladeWard: bladeWard(state, row.instanceId, gm),
         affiliation: directBenefitTarget(row, profile) ? "ally" : row.affiliation,
         ...(visible && { canStabilize: row.currentHp === 0 && usesDeathSaves(profile) && !deadForHealing(board, row) }),
+        ...(gm && row.conditions?.some(condition => /^petrified$/i.test(condition.name.trim())) && { petrified: true }),
         ...(gm && { wounded: row.currentHp < row.maxHp }),
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
         ...(row.instanceId === restoreTarget && { restoration: restorationCause(board, row.instanceId, profileOf) }),
