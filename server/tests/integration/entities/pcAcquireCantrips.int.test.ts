@@ -266,8 +266,8 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
 
   async function classSpellChoice(title: string, name: string, ability: string, hitDie: 6 | 8 | 10, level = 2) {
     const halfCaster = name === "Paladin" || name === "Ranger";
-    const pickedAt = level === 1 ? 1 : halfCaster ? 5 : 3;
-    const throughLevel = halfCaster ? 9 : 5;
+    const pickedAt = (level - 1) * (halfCaster ? 4 : 2) + 1;
+    const throughLevel = Math.max(pickedAt, halfCaster ? 9 : 5);
     const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel });
     const klass = await app.option("class", name);
     const spellId = (await spells(title))(title);
@@ -295,6 +295,48 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     expect(evidence).toMatchObject({ slotClass: { id: klass.id, name, source: "XPHB", origin: "imported" } });
     return { sheet, spell, source, offer, evidence };
   }
+
+  test.each([
+    ["See Invisibility", 2, "Bard", "cha", 8, "Expert Divination"],
+    ["See Invisibility", 2, "Wizard", "int", 6, "The Third Eye"],
+    ["See Invisibility", 2, "Sorcerer", "cha", 6, "Mark of Detection"],
+    ["Expeditious Retreat", 1, "Warlock", "cha", 8, "Boon of Spell Recall"],
+    ["Expeditious Retreat", 1, "Wizard", "int", 6, "Empowered Transmutation"],
+    ["Expeditious Retreat", 1, "Sorcerer", "cha", 6, "Wild Magic Surge"],
+    ["Glibness", 8, "Bard", "cha", 8, undefined],
+    ["Water Breathing", 3, "Wizard", "int", 6, "Gift of the Depths"],
+    ["Water Breathing", 3, "Ranger", "wis", 10, undefined],
+    ["Water Breathing", 3, "Druid", "wis", 8, undefined],
+    ["Water Breathing", 3, "Sorcerer", "cha", 6, undefined],
+    ["Water Walk", 3, "Cleric", "wis", 8, undefined],
+    ["Water Walk", 3, "Ranger", "wis", 10, undefined],
+    ["Water Walk", 3, "Druid", "wis", 8, undefined],
+    ["Water Walk", 3, "Sorcerer", "cha", 6, undefined],
+    ["Fire Storm", 7, "Cleric", "wis", 8, "Sculpt Spells"],
+    ["Fire Storm", 7, "Sorcerer", "cha", 6, "Careful Spell"],
+    ["Fire Storm", 7, "Druid", "wis", 8, "Elemental Adept"],
+  ] as const)("%s is available at rank %i from an ordinary %s level choice", async (title, rank, name, ability, hitDie, rider) => {
+    const { sheet, source, evidence, offer } = await classSpellChoice(title, name, ability, hitDie, rank);
+    const slot = name === "Warlock" ? `pact:${ID}` : `slot:${Math.max(3, rank)}`;
+    const poolId = sheet.calculated.pools.find(pool => pool.id === slot)!.id;
+    const payment = { kind: "slot", poolId, marked: false } as const;
+    expect(offer).toMatchObject({ applies: true, timing: title === "Expeditious Retreat" ? "bonus action" : "action" });
+    const water = title.startsWith("Water");
+    const self = !water && title !== "Fire Storm";
+    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({
+      ok: true, use: {
+        targeting: { who: self ? "self" : "creature", max: self ? 1 : water ? 10 : null },
+        resolution: title === "Fire Storm" ? { kind: "save", damage: { roll: { text: "7d10" } } }
+          : { kind: "buff", lasting: { concentration: title === "Expeditious Retreat" } },
+      },
+    });
+    if (rider) {
+      const build = { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] };
+      expect(bindPcUse({ ...sheet, build }, source, { ...payment, marked: true }, evidence)).toMatchObject({
+        ok: false, refusal: { code: "modified" },
+      });
+    }
+  });
 
   test.each([["Sorcerer", "cha"], ["Wizard", "int"]])("a %s uses the exact False Life grant even for an already marked slot", async (name, ability) => {
     const { sheet, source, evidence, spell } = await classSpellChoice("False Life", name, ability, 6, 1);

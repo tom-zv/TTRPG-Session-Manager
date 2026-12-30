@@ -50,6 +50,22 @@ export function stabilizationChanges(build: PcBuild) {
       texts(feature).some(text => /\bspare the dying\b/i.test(useWords(text))));
 }
 
+/** A free grant, slot recovery or a different target set needs its own resolution. */
+export function slotCastChanges(build: PcBuild, { key, level, resolution, ordinaryClass }: SpellDefinition) {
+  const buff = ordinaryClass && level > 0 && resolution.kind === "buff";
+  if (!buff && key !== "xphb/fire-storm") return false;
+  if (build.classes.some(row => row.origin.name === "Sorcerer" && /^Wild Magic(?: Sorcery)?$/i.test(row.subclass?.name.trim() ?? ""))) return true;
+  return build.features.some(feature => {
+    const name = feature.source.name.trim();
+    if (/^(?:Wild Magic Surge|Tides of Chaos)$/i.test(name)) return true;
+    if (level <= 4 && /^(?:Boon of )?Spell Recall$/i.test(name)) return true;
+    if (key === "xphb/see-invisibility") return /^(?:Expert Divination|The Third Eye|Mark of Detection)$/i.test(name);
+    if (key === "xphb/water-breathing" && /^Gift of the Depths$/i.test(name)) return true;
+    return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk")
+      && /^Empowered Transmutation$/i.test(name);
+  });
+}
+
 /** A slotted Necromancy cast can heal another creature or trigger a surge. */
 export function falseLifeChanges(build: PcBuild) {
   return build.classes.some(row => /^(?:Necromancer|Wild Magic(?: Sorcery)?)$/i.test(row.subclass?.name.trim() ?? "")) ||

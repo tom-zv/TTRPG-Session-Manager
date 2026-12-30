@@ -6,7 +6,7 @@ import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { damageFeatures, falseLifeChanges, healingFeatures, restorationChanges, secondWindFeatures, stabilizationChanges } from "./modifiers.js";
+import { damageFeatures, falseLifeChanges, healingFeatures, restorationChanges, secondWindFeatures, slotCastChanges, stabilizationChanges } from "./modifiers.js";
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, sameComponents, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
@@ -85,7 +85,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   if (needsFocus) notes.push(FOCUS);
   if (definition.ordinaryClass && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
     notes.push(definition.resolution.kind === "tempHp" ? "Resolve Metamagic on the sheet."
-      : definition.resolution.kind === "restore" || definition.key === "xphb/blade-ward" ? "Use the sheet and Effect for Metamagic."
+      : definition.resolution.kind === "restore" || definition.resolution.kind === "buff" ? "Use the sheet and Effect for Metamagic."
       : definition.key === "xphb/blindness-deafness"
       ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
       : "Use the sheet and Damage for Innate Sorcery or Metamagic.");
@@ -220,6 +220,9 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   if (held) {
     return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
   }
+  if (slotCastChanges(sheet.build, definition)) {
+    return refuse("modified", "Another feature can change this cast. Cast it on the sheet and resolve the result manually.");
+  }
   if (resolution.kind === "tempHp" && falseLifeChanges(sheet.build)) {
     return refuse("modified", "Another feature can change this cast. Use the sheet and resolve temporary HP manually.");
   }
@@ -233,6 +236,7 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
     : damageFeatures(build, checks, definition);
   const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
     : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
+    : key === "xphb/fire-storm" ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Elemental Affinity|Elemental Adept|Careful Spell)$/i
     : key === "xphb/blight" ? /^(?:Overchannel|Careful Spell)$/i
     : key === "xphb/circle-of-death" ? /^Careful Spell$/i
     : key === "xphb/shatter" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel)$/i : undefined;
