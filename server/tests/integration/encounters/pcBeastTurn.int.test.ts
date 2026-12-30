@@ -5,6 +5,7 @@ import type { PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { sheetIntent, sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
@@ -23,6 +24,7 @@ import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.j
 
 const slot = "slot:1" as PcPoolId;
 const secondSlot = "slot:2" as PcPoolId;
+const thirdSlot = "slot:3" as PcPoolId;
 const ok = { success: true };
 async function master(level = 11) {
   const app = await hunt({ level, master: true });
@@ -81,11 +83,11 @@ async function caster() {
     .query({ mine: 0 }).expect(200)).body as EncounterHistory;
   const [{ controllerRevision }] = await getCombatProfiles([app.id]);
   const actor = { instanceId: 0, templateId: app.id };
-  const reviewedHeal = async (id: "word" | "cure"): Promise<Extract<DnD5eEncounterEvent, { type: "useAction" }>> => {
+  const reviewedHeal = async (id: "word" | "cure", poolId = slot): Promise<Extract<DnD5eEncounterEvent, { type: "useAction" }>> => {
     const sheet = await app.read();
     const spell = sheet.calculated.spells.find(row => row.id === id)!;
     const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
-      { kind: "slot", poolId: "slot:1", marked: false }, { kind: "heal", total: 7 });
+      { kind: "slot", poolId, marked: false }, { kind: "heal", total: poolId === thirdSlot ? 10 : 7 });
     return { type: "useAction", values: { useId: crypto.randomUUID(), controllerRevision, intent: {
       ...intent, actor, targets: [actor], turn: turnToken(rosterState(await t.stored()), runId!)!,
     } } };
@@ -104,7 +106,28 @@ async function caster() {
       payment: { kind: "slot", poolId }, override: false,
       expected: { build: revisions.build, play: revisions.play, reactionUsed: false } } }]);
   };
-  return { ...t, reviewedHeal, exchange, correction, reverse, shield };
+  const offer = async () => ({ id: (await t.history(true))[0].operationId, spell: (await t.beast())!.turn!.spell! });
+  const word = async (poolId = slot) => {
+    expect(await t.send([await reviewedHeal("word", poolId)])).toEqual(ok);
+    return offer();
+  };
+  const bolt = async () => {
+    const sheet = await app.read();
+    const spell = sheet.calculated.spells.find(row => row.id === "bolt")!;
+    const def = SPELL_DEFINITIONS.find(row => row.name === "Fire Bolt")!;
+    const { instanceId, templateId } = (await t.stored()).entityStates.find(row => row.instanceId === t.goblin)!;
+    expect(await t.send([{ type: "useAction", values: { useId: crypto.randomUUID(), controllerRevision, intent: {
+      version: 1, definition: { key: def.key, revision: def.revision }, fingerprint: def.text,
+      source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+      payment: { kind: "none" }, rolls: { kind: "attack", grade: "miss" },
+      actor, targets: [{ instanceId, templateId }], turn: turnToken(rosterState(await t.stored()), runId!)!,
+    } } }], undefined, true)).toEqual(ok);
+    return offer();
+  };
+  const stale = async (...casts: Awaited<ReturnType<typeof offer>>[]) => {
+    for (const { spell } of casts) await t.refused(() => t.act({ type: "share", stamp, castAt: spell.at, selfWithin30: true }));
+  };
+  return { ...t, reviewedHeal, exchange, correction, reverse, shield, word, bolt, offer, stale };
 }
 
 describe.skipIf(!existsSync(pinnedData))("Ranger spell timing and independent payments", () => {
@@ -181,6 +204,87 @@ describe.skipIf(!existsSync(pinnedData))("Ranger spell timing and independent pa
       expect(sheet.play.primalBeast?.turn).toEqual({ spell, ...((redo || bonus) && { action: "spell" }), ...((redo || !bonus) && { bonus: true }) });
     }
   });
+
+  test("an interrupted chain of refunds cannot restore an older offer when undoing the turn", async () => {
+    const t = await caster();
+    const first = await t.word();
+    expect(await t.shield(secondSlot)).toEqual(ok);
+    const second = await t.offer();
+    await t.reverse(first.id);
+    await t.advance();
+    const turn = (await t.history(true))[0].operationId;
+    await t.reverse(second.id);
+    await t.reverse(turn, true);
+    expect(spent(await t.app.read())).toEqual([]);
+    await t.stale(first, second);
+    expect((await t.beast())?.turn).toBeUndefined();
+  });
+
+  test("an interrupted chain of refunds through a cantrip and reaction cannot restore a refunded offer", async () => {
+    const t = await caster();
+    const first = await t.word();
+    const bolt = await t.bolt();
+    await t.reverse(first.id);
+    expect(await t.shield(secondSlot)).toEqual(ok);
+    const last = await t.offer();
+    await t.reverse(bolt.id, true);
+    await t.reverse(last.id);
+    expect(spent(await t.app.read())).toEqual([]);
+    await t.stale(first, bolt, last);
+    expect((await t.beast())?.turn).toBeUndefined();
+  });
+
+  test("an interrupted chain with a redone middle cast rewinds all three offers", async () => {
+    const t = await caster();
+    const first = await t.word();
+    const bolt = await t.bolt();
+    await t.reverse(bolt.id, true);
+    expect(await t.shield(secondSlot)).toEqual(ok);
+    const last = await t.offer();
+    await t.reverse(bolt.id, true);
+    expect((await t.beast())?.turn?.spell).toEqual(last.spell);
+    await t.group(first.id, "rewind");
+    expect(spent(await t.app.read())).toEqual([]);
+    await t.stale(first, bolt, last);
+    expect((await t.beast())?.turn).toBeUndefined();
+    await t.group(first.id, "redo");
+    expect((await t.beast())?.turn?.spell).toEqual(last.spell);
+  });
+
+  test.each(["sheet", "board"])("two turn expiries around a %s cast agree under successive undo and rewind", async source => {
+    const t = await caster();
+    const first = await t.word();
+    const advance = async () => {
+      await t.advance();
+      return (await t.history(true))[0].operationId;
+    };
+    const goblin = await advance();
+    const independent = source === "sheet";
+    if (independent) await t.app.command(await t.paying(2, "Shield")).expect(200);
+    else await t.shield(secondSlot);
+    const middle = await t.offer();
+    expect(middle.spell.name).toBe("Shield");
+    const ogre = await advance();
+    const ranger = await advance();
+    const last = await t.word(thirdSlot);
+    const undo = [last.id, ranger, ogre, ...independent ? [] : [middle.id], goblin, first.id];
+    for (const id of undo) await t.reverse(id, true);
+    const check = async () => {
+      const sheet = await t.app.read();
+      expect(sheet.play.spent[slot] ?? 0).toBe(0);
+      expect(sheet.play.spent[secondSlot] ?? 0).toBe(independent ? 1 : 0);
+      expect(sheet.play.spent[thirdSlot] ?? 0).toBe(0);
+      await t.stale(first, last, ...independent ? [] : [middle]);
+      expect(sheet.play.primalBeast?.turn?.spell).toEqual(independent ? middle.spell : undefined);
+    };
+    await check();
+    for (const id of undo.reverse()) await t.reverse(id, true);
+    expect((await t.beast())?.turn?.spell).toEqual(last.spell);
+    await t.group(first.id, "rewind");
+    await check();
+    await t.group(first.id, "redo");
+    expect((await t.beast())?.turn?.spell).toEqual(last.spell);
+  }, 60_000);
 
   test.each(["chronological", "reverse"])("replacement offers follow the effective cast through %s redo", async order => {
     const t = await caster();
