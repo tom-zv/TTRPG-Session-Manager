@@ -47,15 +47,8 @@ export async function beastTable(route: BeastRoute, level = 11, pet: Pet | ((she
   return { app, ...t, act, event, hp, order, beast, stamp, revive, group, finish };
 }
 
-/** A paid action, bonus spell and named reaction on the same Ranger. */
-export async function beastCaster(route: BeastRoute) {
-  const t = await beastTable(route, 15);
-  const { app, stamp } = t;
-  await app.hold(sheetSpell("cure", "cure", { spellId: app.printing("Cure Wounds", "XPHB") }),
-    sheetSpell("word", "word", { spellId: app.printing("Healing Word", "XPHB") }),
-    { id: "bolt", name: "Fire Bolt", level: 0, source: "XPHB", spellId: app.printing("Fire Bolt", "XPHB") },
-    { id: "shield", name: "Shield", source: "XPHB", spellId: app.printing("Shield", "XPHB") });
-  await t.board.send({ type: "setCurrentHp", values: { targetId: 0, hp: 5 } });
+/** The caster's own healing spells, sent as the reviewed request of the board. */
+export async function healer(app: Pick<Awaited<ReturnType<typeof hunt>>, "http" | "gm" | "id" | "read">, t: { encounterId: number; stored: () => Promise<Parameters<typeof rosterState>[0]> }) {
   const { runId } = (await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), app.gm.token)
     .query({ mine: 0 }).expect(200)).body as EncounterHistory;
   const [{ controllerRevision }] = await getCombatProfiles([app.id]);
@@ -69,6 +62,19 @@ export async function beastCaster(route: BeastRoute) {
       ...intent, actor, targets: [actor], turn: turnToken(rosterState(await t.stored()), runId!)!,
     } } };
   };
+  return { reviewedHeal, runId, controllerRevision, actor };
+}
+
+/** A paid action, bonus spell and named reaction on the same Ranger. */
+export async function beastCaster(route: BeastRoute) {
+  const t = await beastTable(route, 15);
+  const { app, stamp } = t;
+  await app.hold(sheetSpell("cure", "cure", { spellId: app.printing("Cure Wounds", "XPHB") }),
+    sheetSpell("word", "word", { spellId: app.printing("Healing Word", "XPHB") }),
+    { id: "bolt", name: "Fire Bolt", level: 0, source: "XPHB", spellId: app.printing("Fire Bolt", "XPHB") },
+    { id: "shield", name: "Shield", source: "XPHB", spellId: app.printing("Shield", "XPHB") });
+  await t.board.send({ type: "setCurrentHp", values: { targetId: 0, hp: 5 } });
+  const { reviewedHeal, runId, controllerRevision, actor } = await healer(app, t);
   const exchange = { type: "order", stamp, order: "strike", cost: "attack" } as const;
   const correction = async (anchor: string, gm = false) => (await t.history(gm)).find(row => row.operationId === anchor)!.correction;
   const reverse = async (anchor: string, gm = false) => {

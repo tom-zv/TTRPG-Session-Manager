@@ -66,7 +66,9 @@ describe.skipIf(!existsSync(pinnedData))("a Drakewarden's turn on the live board
   test("the drake acts right after its Ranger, and the ends of turns come back without a second order or Reaction", async () => {
     const t = await olderTable("drake", { parent: "Hunter", level: 7, paladin: 1 });
     await t.denied(acts("dodge"));
-    await t.does(order, reaction);
+    await t.does(order);
+    const ordered = await t.last();
+    await t.does(reaction);
     await t.attack();
     await t.denied(reaction);
     const own = await t.costs();
@@ -76,6 +78,8 @@ describe.skipIf(!existsSync(pinnedData))("a Drakewarden's turn on the live board
     expect(due.pet).toEqual({ bonus: true, due: { order: "strike" } });
     await t.denied(acts("dash"));
     await t.does(acts("strike"));
+    // What the drake did needs its order.
+    expect((await t.history()).find(row => row.operationId === ordered)!.correction).toMatchObject({ ok: false });
     await t.does(reaction);
     await t.reverse(await t.last());
     await t.reverse((await t.history())[1].operationId);
@@ -225,5 +229,16 @@ describe.skipIf(!existsSync(pinnedData))("a Drakewarden's turn on the live board
     await t.correct(true);
     expect(await t.body()).toMatchObject({ hp, stamp: t.stamp });
     expect((await t.costs()).pet).toEqual({ bonus: true, due: { order: "strike" } });
+  }, 60_000);
+
+  test.each([["endCombat", false], ["resetEncounter", true]] as const)("after its Ranger died, %s brings the drake back: %s", async (ending, back) => {
+    const t = await olderTable("drake", { level: 7 });
+    await t.does(order);
+    await t.board({ type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
+    await t.board({ type: "setDeathSaves", values: { targetId: 0, failures: 3, successes: 0 } });
+    await t.finish(ending);
+    expect((await t.body())?.stamp).toBe(back ? t.stamp : undefined);
+    expect((await t.costs()).pet).toEqual({});
+    expect(await spent(t)).toEqual(free);
   }, 60_000);
 });

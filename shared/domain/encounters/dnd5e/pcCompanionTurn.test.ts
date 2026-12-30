@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PaladinAction, PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { BeastTurn, BondedBeast, PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
-import type { PcPoolId, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcPoolId, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { knight, PALADIN_ID } from "./pcPaladin/fixtures.testSupport.js";
 import { PALADIN_TRAITS } from "./pcPaladin/traits.js";
 import { isResistance, passDrakeTurn } from "./pcDrakewarden.js";
@@ -232,6 +232,25 @@ describe("an older companion beside a tracked Paladin turn", () => {
       expect(next.play.spent).toEqual({ "slot:1": 1 });
     }
   });
+});
+
+test.each(["phb", "tce", "drake"] as const)("on an older sheet with two companion awards the present body (%s) keeps the one turn, and the other award gives it nothing", kind => {
+  const base = table(kind, { level: 11 });
+  const build = structuredClone(base.build);
+  const hunter = petHunter(11).build;
+  const id = "hunter" as PcClassId;
+  build.classes.push({ ...hunter.classes[0], id });
+  for (const row of hunter.features.filter(held => held.classId === hunter.classes[0].id)) {
+    build.features.push({ ...row, id: `hunter-${row.id}` as PcFeatureId, classId: id, poolIds: undefined, source: { ...row.source, applied: ["award.class:" + id] } });
+  }
+  const { context, vitals } = base;
+  const pair: PcSheet = { ...rebuilt(base, build), context, vitals };
+  expect(pair.ranger?.beasts?.some(row => row.classId === id)).toBe(true);
+  const help = order("help", "bonus");
+  expect(allowed(pair, help, { ...help, stamp: 9 }, { ...help, maneuver: "dash" }, { type: "spell", cost: "bonus" }, { type: "summon", family: "wolf", damage: "slashing" })).toEqual([true, false, false, false, false]);
+  const ordered = run(pair, help);
+  expect(allowed(ordered, help, { type: "markedHit", applicationId: "a", quarryId: 1 })).toEqual([false, false]);
+  expect(ordered.play.primalBeast?.classId).toBe(kind === "tce" ? base.build.classes[0].id : undefined);
 });
 
 test("Share Spells comes from its own award at level 15, for either 2014 companion and never for a drake", () => {

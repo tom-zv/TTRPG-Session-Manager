@@ -83,6 +83,50 @@ describe.skipIf(!existsSync(pinnedData)).each(["phb", "tce", "drake"] as const)(
     await t.denied(help);
   }, 60_000);
 
+  test("at level 15 two casts keep their own payments and offers through corrections", async () => {
+    const t = await olderTable(kind, { parent, level: 15 });
+    const shares = kind !== "drake";
+    const offer = async () => (await pet(t)).spell;
+    const share = (at: number) => ({ type: "share", castAt: at, selfWithin30: true });
+    await t.board({ type: "setCurrentHp", values: { targetId: 0, hp: 5 } });
+    const anchor = await t.heal("word");
+    expect((await offer())?.name).toBe(shares ? "Healing Word" : undefined);
+    await t.spell("cure", 2);
+    const second = await offer();
+    expect(second?.name).toBe(shares ? "Cure Wounds" : undefined);
+    if (!shares) await t.denied(share(1));
+    // The earlier cast goes and returns alone. The later one keeps its slot and what it offers.
+    for (const cast of [false, true]) {
+      await t.reverse(anchor);
+      expect(await offer()).toEqual(second);
+      expect((await t.costs()).spent).toMatchObject({ "slot:2": 1, ...(cast && { "slot:1": 1 }) });
+      expect((await pet(t)).bonus).toBe(cast ? true : undefined);
+    }
+  }, 60_000);
+
+  test("at level 15 a refunded cast has nothing to share, and its offer stays over once the turn ended", async () => {
+    const t = await olderTable(kind, { parent, level: 15 });
+    if (kind === "drake") return t.denied({ type: "share", castAt: 1, selfWithin30: true });
+    await t.board({ type: "setCurrentHp", values: { targetId: 0, hp: 5 } });
+    const anchor = await t.heal("word");
+    const { at } = (await pet(t)).spell!;
+    const share = { type: "share", castAt: at, selfWithin30: true } as const;
+    await t.advance();
+    const passed = await t.last();
+    expect(await pet(t)).not.toHaveProperty("spell");
+    await t.group(anchor, "rewind");
+    expect(await pet(t)).toEqual({});
+    await t.denied(share);
+    t.reload();
+    await t.group(anchor, "redo");
+    expect(await pet(t)).not.toHaveProperty("spell");
+    await t.denied(share);
+    await t.reverse(passed, true);
+    await t.does(share);
+    // What was shared needs its cast.
+    expect((await t.history()).find(row => row.operationId === anchor)!.correction).toMatchObject({ ok: false });
+  }, 60_000);
+
   test("a character saved without any of these clocks keeps what it had, and owes nothing for it", async () => {
     const before = kind === "drake" ? [breath] : [{ type: "damage", amount: 4 }];
     const t = await olderTable(kind, { parent, level: 11, before });

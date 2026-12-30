@@ -122,7 +122,7 @@ describe.skipIf(!existsSync(pinnedData))("a 2014 Ranger's Companion on the live 
     expect((await t.costs()).spent).toEqual({ "slot:1": 1 });
   }, 60_000);
 
-  test("at level 15 its Ranger shares the exact cast, and taking an earlier cast back keeps a later one with its offer", async () => {
+  test("at level 15 its Ranger shares the exact cast, and taking the command back keeps the offer", async () => {
     const t = await olderTable("phb", { parent: "Hunter", level: 15 });
     const offer = async () => (await t.costs()).pet.spell!;
     await t.does(help);

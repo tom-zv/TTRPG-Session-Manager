@@ -123,7 +123,7 @@ describe.skipIf(!existsSync(pinnedData))("TCE's Primal Companion on the live boa
     expect((await t.costs()).spent).toEqual({});
   }, 60_000);
 
-  test("at level 15 an offer that expired unused never comes back for a refunded cast", async () => {
+  test("at level 15 only the latest cast can be shared, and an unused offer ends with the turn", async () => {
     const t = await olderTable("tce", { level: 15 });
     await t.spell("word");
     const first = (await t.costs()).pet.spell!;

@@ -11,6 +11,7 @@ import { companionTurn } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
 import { sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import { healer } from "./beastTable.js";
 import { asToken } from "./http.js";
 import { reviewed } from "../fixtures/lifecycle.js";
 import { hunt, rebuild, type OlderCompanion } from "./markedHunt.js";
@@ -88,7 +89,12 @@ export async function olderTable(kind: OlderCompanion, { parent = "Ranger", leve
   const journal = async () => (await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), app.gm.token).query({ mine: 0 }).expect(200)).body as EncounterHistory;
   const finish = async (ending: "endCombat" | "resetEncounter") => board(await reviewed(t.encounterId, ending) as DnD5eEncounterEvent);
   const board = (change: DnD5eEncounterEvent) => t.board.send(change);
+  /** A healing spell cast through the board on its caster, which its history can take back. */
+  const heal = async (id: "cure" | "word") => {
+    expect(await t.send([await (await healer(app, t)).reviewedHeal(id)])).toEqual(ok);
+    return last();
+  };
   if (levels && track) await paladin({ kind: "turn", step: "start" });
-  return { app, ...t, send: t.send, board, kind, stamp, body, event, act, does, denied, sheet, wound, paladin, hands, attack, spell, costs, last, redo, group, reverse, reload, round, journal, finish };
+  return { app, ...t, send: t.send, board, kind, stamp, body, event, act, does, denied, sheet, wound, paladin, hands, attack, spell, heal, costs, last, redo, group, reverse, reload, round, journal, finish };
 }
 export type OlderTable = Awaited<ReturnType<typeof olderTable>>;
