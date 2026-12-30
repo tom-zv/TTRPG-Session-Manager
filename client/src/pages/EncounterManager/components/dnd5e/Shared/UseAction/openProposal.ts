@@ -28,7 +28,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
       ...(replaces && { replaces }),
       ...(attacks.kind === "attacks" && { strikes: attacks.attacks.map(openStrike) }),
       ...(save && { agonizing: save.agonizing, wounded: save.wounded, ...(save.others && { otherTotals: save.others.map(total => String(total ?? "")) }) }),
-      ...(rolls.kind === "attack" && { attack: rolls.grade, agonizing: rolls.agonizing, bladeWard: rolls.bladeWard,
+      ...(rolls.kind === "attack" && { attack: rolls.grade, agonizing: rolls.agonizing, bladeWard: rolls.bladeWard, hex: String(rolls.hex ?? ""),
         attackTotal: String(rolls.attackTotal ?? ""), ...(totals && { otherTotals: totals.slice(1) }) }),
       ...(kept?.rolls.kind === "save" && { marks: Object.fromEntries(kept.rolls.marks.map(({ instanceId, mark }) => [instanceId, mark])) }),
     },

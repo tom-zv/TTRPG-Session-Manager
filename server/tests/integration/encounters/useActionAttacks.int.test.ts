@@ -279,6 +279,48 @@ test.skipIf(!pinned)("one beam rounded to zero does not erase a later hit on the
   expect(entry.results).toMatchObject([{ instanceId: CAPTAIN, event: null }, { instanceId: CAPTAIN, event: { rawAmount: 2 } }]);
 });
 
+const hex = (source: number): DnD5eEncounterEvent => ({ type: "effect", values: { type: "apply", source, targets: [{ instanceId: CAPTAIN }],
+  preset: { name: "Hex", concentration: true } } });
+
+test.skipIf(!pinned)("each beam adds its own Hex die against its own defense, and Undo and Redo keep them together", async () => {
+  const t = await pinnedCast("Eldritch Blast", 5, { resist: ["necrotic"] });
+  await t.send(hex(LIN));
+  const defense = noDefense(CAPTAIN);
+  defense.defenses.push({ kind: "resistance", damageType: "necrotic" });
+  const cast = async (first: object) => ({ ...await t.cast(0, [CAPTAIN], { kind: "attacks", attacks: [
+    { instanceId: CAPTAIN, grade: "hit", damage: 6, ...first }, { instanceId: CAPTAIN, grade: "critical", damage: 9, hex: 8 },
+  ] }), attackDefenses: [defense, defense] });
+  const before = await t.hp(CAPTAIN);
+  expect(await t.apply(await cast({}), t.table)).toMatchObject({ success: false });
+  expect(await t.hp(CAPTAIN)).toBe(before);
+  expect(await t.apply(await cast({ hex: 5 }), t.table)).toEqual({ success: true });
+  // 6 + 5/2, then 9 + 8/2.
+  expect(await t.hp(CAPTAIN)).toBe(before - 21);
+  const { operationId } = t.table.operations.at(-1)!;
+  expect((await t.entry(operationId, t.gm)).results.map(({ event }) => [event?.sourceInstanceId, event?.rawAmount])).toEqual([[LIN, 8], [LIN, 13]]);
+  await t.reverse(operationId, true);
+  expect([await t.hp(CAPTAIN), await t.apps()]).toMatchObject([before, [{ snapshot: { name: "Hex" } }]]);
+  await t.reverse(operationId, true);
+  expect(await t.hp(CAPTAIN)).toBe(before - 21);
+});
+
+test.skipIf(!pinned)("Resistance halves Chill Touch and Hex as one Necrotic amount, and a player's own Hex die reaches the GM", async () => {
+  const t = await pinnedCast("Chill Touch", 1, { resist: ["necrotic"] });
+  await t.send(hex(LIN));
+  const before = await t.hp(CAPTAIN);
+  const use = await t.cast(0, [CAPTAIN], { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [5] } });
+  const { useId, controllerRevision, intent } = use;
+  const send = () => asToken(t.http.post(`/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`), t.mira.token)
+    .send({ kind: "send", useId, revision: 0, controllerRevision, intent });
+  await send().expect(409);
+  intent.rolls = { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [5] }, hex: 3 };
+  await send().expect(200);
+  const defense = noDefense(CAPTAIN);
+  defense.defenses.push({ kind: "resistance", damageType: "necrotic" });
+  expect(await t.apply({ ...use, defenses: defense, proposalRevision: 1 }, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(before - 4);
+});
+
 test.skipIf(!pinned)("three missed rays use one slot and a hidden assignment keeps even that empty replay private", async () => {
   const t = await pinnedCast("Scorching Ray", 3);
   await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });

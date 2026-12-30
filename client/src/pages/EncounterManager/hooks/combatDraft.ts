@@ -29,6 +29,8 @@ export interface ActionDraft {
   rolledAttack?: string;
   canceled?: import("../components/dnd5e/Shared/UseAction/strikes.js").AttackModifier;
   agonizing?: boolean;
+  /** The Hex die on a single attack, as typed. */
+  hex?: string;
   impairment?: UseIntent["impairment"];
   damageType?: UseIntent["damageType"];
   choice?: UseIntent["choice"];
@@ -228,7 +230,7 @@ export function settleMode(latest: Draft, table: boolean): Partial<Draft> | unde
 
 export function clearAttack(use?: ActionDraft) {
   if (!use?.attack && !use?.attackTotal && !use?.canceled && use?.bladeWard === undefined) return;
-  return { input: "", use: { ...use, attack: undefined, attackTotal: undefined, bladeWard: undefined, rolledAttack: undefined, canceled: undefined, otherTotals: undefined } };
+  return { input: "", use: { ...use, attack: undefined, attackTotal: undefined, bladeWard: undefined, rolledAttack: undefined, canceled: undefined, otherTotals: undefined, hex: undefined } };
 }
 
 /** Choosing another target restores the shared hit if the one left alone still has its original amount. */

@@ -111,6 +111,8 @@ export interface UseStrike {
   agonizing?: boolean;
   grade?: UseAttackGrade;
   damage?: number;
+  /** The Hex die on a hit, rolled apart from the attack's own damage. */
+  hex?: number;
 }
 
 /** The exact cause chosen for one recipient, including the variant and the reviewed revision. */
@@ -135,6 +137,8 @@ export type UseRolls =
     bladeWard?: number;
     grade?: UseAttackGrade;
     agonizing?: boolean;
+    /** As on a strike. */
+    hex?: number;
     /** `rolled`: one total for each printed damage part, in order, a critical hit's doubled dice included. */
     damage?: { by: "rolled"; totals: (number | null)[] } | { by: "average" };
   }
@@ -305,6 +309,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   affiliation?: Affiliation;
   /** Read for the GM's seat only. */
   creatureType?: string;
+  /** The actor's own Hex adds damage to each hit. Both seats know it. */
+  hexed?: boolean;
   /** GM only. A spell hit on this recipient may need extra damage. */
   hitRider?: string;
   /** Only a verified self-cast can adjust the attack. */

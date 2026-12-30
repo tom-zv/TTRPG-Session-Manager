@@ -14,6 +14,9 @@ export function printedRolls(dice: string): { roll: UseRoll; critical: UseRoll; 
   return { roll: useRoll(count, sides, flat), critical: useRoll(count * 2, sides, flat), average: Math.floor(count * (sides + 1) / 2 + flat) };
 }
 
+/** The Hex die, doubled on a critical hit like the attack's own dice. */
+export const hexDice = (grade?: UseStrike["grade"]) => useRoll(grade === "critical" ? 2 : 1, 6);
+
 export const rollIssue = ({ text, min, max }: UseRoll, what?: string) =>
   `Enter ${min === max ? min : `${min} to ${max}`}${what ? ` for ${what}` : ""}${min === max ? "" : ` (${text})`}.`;
 export const inRoll = (total: number, { min, max }: UseRoll) => Number.isInteger(total) && total >= min && total <= max;

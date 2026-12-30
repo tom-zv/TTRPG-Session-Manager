@@ -4,6 +4,7 @@ import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { selfOnly, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { hexDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
 import { reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -18,7 +19,7 @@ import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { StrikeRows } from "./StrikeRows.js";
-import { attackDice, attackFormula, attackNote, attackRoll, signedTotal, strikeRolls, type StrikeDraft } from "./strikes.js";
+import { attackDice, attackFormula, attackNote, attackRoll, hexNote, signedTotal, strikeRolls, type StrikeDraft } from "./strikes.js";
 import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
 
@@ -56,12 +57,13 @@ export function ReviewUse(props: ChoiceProps) {
   const factsOnBoard = roster && run ? actionBoardFacts(roster, run, isGm, actor, targets.members,
     id => targets.members.find(member => member.templateId === id), kind === "restore" ? target?.instanceId : undefined) : undefined;
   const wards = new Map(factsOnBoard?.participants.map(row => [row.instanceId, row.bladeWard]));
+  const hexed = new Set(factsOnBoard?.participants.flatMap(row => row.hexed ? [row.instanceId] : []));
   const ward = attacking && target ? wards.get(target.instanceId) : undefined;
   const bladeWard = typeof ward === "number" ? ward : undefined;
   const ruling = wardRuling(ward);
   // Never attach the current penalty to an answer entered before a target or ward changed.
   const changed = attacking && stored.bladeWard !== bladeWard && !!(stored.attack || stored.attackTotal);
-  const use = changed ? { ...stored, attack: undefined, attackTotal: undefined, rolledAttack: undefined, otherTotals: undefined } : stored;
+  const use = changed ? { ...stored, attack: undefined, attackTotal: undefined, rolledAttack: undefined, otherTotals: undefined, hex: undefined } : stored;
   const needsDamage = attacking && (use.attack === "hit" || use.attack === "critical");
   const saved: StrikeDraft[] = (use.strikes ?? []).map(row => {
     const current = row.instanceId !== undefined && picked.some(t => t.instanceId === row.instanceId) ? wards.get(row.instanceId) : undefined;
@@ -90,9 +92,10 @@ export function ReviewUse(props: ChoiceProps) {
   const choice = chooseTempHp ? use.tempHpChoice : undefined;
   const inputs = [changed ? "" : draft.input, ...use.otherTotals ?? []];
   const totals = inputs.map(text => parseAmount(text, true));
-  const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked) } : attacking
+  const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked, hexed) } : attacking
     ? { kind: "attack", ...attackNote(use), ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals },
-      ...(use.agonizing !== undefined && { agonizing: use.agonizing }) }) }
+      ...(use.agonizing !== undefined && { agonizing: use.agonizing }) }),
+      ...hexNote({ grade: use.attack, hex: use.hex }, !!target && hexed.has(target.instanceId)) }
     : kind === "tempHp" ? { kind, expected: actor.tempHp, ...(totals[0] !== null && { total: totals[0] }), ...(choice && { choice }) }
     : kind === "restore" ? { kind, ...(use.cure && { cause: use.cure }) }
     : kind === "stabilize" || kind === "buff" ? { kind } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
@@ -114,7 +117,7 @@ export function ReviewUse(props: ChoiceProps) {
   const strikes = bound && bound.kind === "attacks" ? Array.from({ length: bound.count }, (_, i) =>
     saved[i] ?? { instanceId: target?.instanceId }) : [];
   if (repeated && strikes.length !== saved.length) {
-    reviewed = reviewUse({ ...checking, rolls: { kind: "attacks", attacks: strikeRolls(strikes, picked) } }, subject, factsOnBoard);
+    reviewed = reviewUse({ ...checking, rolls: { kind: "attacks", attacks: strikeRolls(strikes, picked, hexed) } }, subject, factsOnBoard);
   }
   const preview = reviewed.ok ? reviewed.preview : undefined;
   const resolution = preview?.use.resolution;
@@ -225,10 +228,15 @@ export function ReviewUse(props: ChoiceProps) {
   const fields = resolution?.kind === "heal" ? [field("Healing", resolution.roll, 0)] :
     resolution?.kind === "tempHp" ? [field("Temporary HP", resolution.roll, 0)] :
     needsDamage ? parts.map((part, i) => field(part.damageType + " damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
+  if (needsDamage && target && hexed.has(target.instanceId)) {
+    const { text } = hexDice(use.attack);
+    fields.push({ label: "Hex: necrotic damage", dice: text, value: use.hex ?? "", change: hex => change({ hex }),
+      roll: () => change({ hex: String(rollDice(text).total) }) });
+  }
   const mark = (answer: Mark) => {
     if (answer === "Keep" || answer === "Replace") return change({ tempHpChoice: answer === "Keep" ? "keep" : "replace" });
     const attack = answer === "Hit" ? "hit" : answer === "Critical" ? "critical" : "miss";
-    if (attack !== use.attack) change({ attack, bladeWard, attackTotal: use.attackTotal, rolledAttack: use.rolledAttack, otherTotals: parts.slice(1).map(() => "") }, "");
+    if (attack !== use.attack) change({ attack, bladeWard, attackTotal: use.attackTotal, rolledAttack: use.rolledAttack, otherTotals: parts.slice(1).map(() => ""), hex: undefined }, "");
   };
   const mocked = !!factsOnBoard.actor.mocked;
   const guided = new Set((attacking || repeated ? picked : [])
@@ -236,7 +244,7 @@ export function ReviewUse(props: ChoiceProps) {
     .map(member => member.instanceId));
   const dice = attackDice(!!target && guided.has(target.instanceId), mocked, use.canceled);
   const shocked = (attacking || repeated) && spellRiders(roster?.effects, actor.instanceId, "shockingGrasp").length > 0;
-  const changeAttack = (attackTotal: string, rolledAttack?: string) => change({ attackTotal, rolledAttack, bladeWard, attack: undefined, otherTotals: undefined }, "");
+  const changeAttack = (attackTotal: string, rolledAttack?: string) => change({ attackTotal, rolledAttack, bladeWard, attack: undefined, otherTotals: undefined, hex: undefined }, "");
   const apply = () => {
     if (!targets.actions || preview?.status !== "ready" || unavailable) return;
     const request = { useId: handoff.useId, intent: preview.intent,
@@ -289,7 +297,7 @@ export function ReviewUse(props: ChoiceProps) {
     onEditTargets={self ? undefined : () => change({ picking: true })}
     strikes={resolution?.kind === "attacks" && <>
       {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}
-      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} mocked={mocked} guided={guided} wards={wards}
+      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} mocked={mocked} guided={guided} hexed={hexed} wards={wards}
         change={rows => change({ strikes: [...rows, ...saved.slice(rows.length)] })} />
     </>}
     modifiers={attacking ? <AttackModifiers dice={dice} change={canceled => change({ canceled })} />

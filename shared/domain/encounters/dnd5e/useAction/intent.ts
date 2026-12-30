@@ -107,7 +107,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
       case "attacks": {
         const { attacks } = object(raw, "rolls", ["kind", "attacks"]);
         return { kind, attacks: list(attacks, "rolls.attacks", MAX_ATTACKS, (entry, path) => {
-          const { instanceId, attackTotal, bladeWard, grade, damage, agonizing } = object(entry, path, ["instanceId", "attackTotal", "bladeWard", "grade", "damage", "agonizing"]);
+          const { instanceId, attackTotal, bladeWard, grade, damage, agonizing, hex } = object(entry, path, ["instanceId", "attackTotal", "bladeWard", "grade", "damage", "agonizing", "hex"]);
           if (agonizing !== undefined && typeof agonizing !== "boolean") fail(`${path}.agonizing`, "Must be true or false.");
           return {
             ...(instanceId !== undefined && { instanceId: whole(instanceId, `${path}.instanceId`) }),
@@ -115,15 +115,17 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
             ...(typeof agonizing === "boolean" && { agonizing }),
             ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"] as const) }),
             ...(damage !== undefined && { damage: whole(damage, `${path}.damage`) }),
+            ...(hex !== undefined && { hex: whole(hex, `${path}.hex`) }),
           };
         }) };
       }
       case "attack": {
-        const { grade, damage, agonizing, attackTotal, bladeWard } = object(raw, "rolls", ["kind", "grade", "damage", "agonizing", "attackTotal", "bladeWard"]);
+        const { grade, damage, agonizing, attackTotal, bladeWard, hex } = object(raw, "rolls", ["kind", "grade", "damage", "agonizing", "attackTotal", "bladeWard", "hex"]);
         const graded = {
           ...attackNote(attackTotal, bladeWard, "rolls"),
           ...(grade !== undefined && { grade: oneOf(grade, "rolls.grade", ["hit", "miss", "critical"] as const) }),
           ...(agonizing !== undefined && { agonizing: optionalFlag(agonizing, "agonizing") }),
+          ...(hex !== undefined && { hex: whole(hex, "rolls.hex") }),
         };
         if (damage === undefined) return { kind, ...graded };
         const by = oneOf(isPlainObject(damage) ? damage.by : undefined, "rolls.damage.by", ["rolled", "average"]);

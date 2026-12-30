@@ -41,10 +41,12 @@ export function deadForHealing(board: RosterState, target: DnD5eEntityState) {
     projectEffects(normalizeEffects(board), target.instanceId).badges.has("dead");
 }
 
-/** An edited board effect can warn about extra dice but cannot authorize adding them.
+/** Who takes extra damage from this caster's hits. A Hex that moved to a new creature is applied by hand, so its
+ * source is enough. Hunter's Mark, and a Hex that names no caster, leave the hit to the manual tools.
  * The older paid Hunter's Mark only adds damage to weapon hits. */
 function spellHitRiders(state: EffectsState, caster: number) {
-  const riders = new Map<number, string>();
+  const hexed = new Set<number>();
+  const byHand = new Map<number, string>();
   for (const app of state.applications) {
     if (app.source !== caster && app.source !== "manual" || app.cast?.printing === "older") continue;
     const { name, sources } = app.snapshot;
@@ -52,9 +54,13 @@ function spellHitRiders(state: EffectsState, caster: number) {
       sources.some(row => row.candidateId === "2024|xphb|spell|hunter's%20mark");
     const hex = app.cast?.name === "hex" || /^hex$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|hex");
     if (!mark && !hex) continue;
-    for (const row of app.recipients) if (!row.dormant) riders.set(row.instanceId, mark ? "Hunter’s Mark" : "Hex");
+    for (const { dormant, instanceId } of app.recipients) {
+      if (dormant) continue;
+      if (hex && app.source === caster) hexed.add(instanceId);
+      else byHand.set(instanceId, mark ? "Hunter’s Mark" : "Hex from an unnamed caster");
+    }
   }
-  return riders;
+  return { hexed, byHand };
 }
 
 /** Even an unverified manual casting can make the outcome ambiguous. A separate cause of blindness alone does not. */
@@ -125,7 +131,7 @@ export function actionBoardFacts(
 ): UseBoard {
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
-  const riders = gm ? spellHitRiders(state, actor.instanceId) : undefined;
+  const { hexed, byHand } = spellHitRiders(state, actor.instanceId);
   const impairments = gm ? new Set(state.applications.filter(isBlindnessDeafness)
     .flatMap(app => app.recipients.filter(row => !row.dormant).map(row => row.instanceId))) : undefined;
   return {
@@ -148,7 +154,8 @@ export function actionBoardFacts(
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
         ...(row.instanceId === restoreTarget && { restoration: restorationCause(board, row.instanceId, profileOf) }),
         ...(impairments?.has(row.instanceId) && { hasBlindnessDeafness: true }),
-        ...(riders?.has(row.instanceId) && { hitRider: riders.get(row.instanceId) }),
+        ...(hexed.has(row.instanceId) && { hexed: true }),
+        ...(gm && byHand.has(row.instanceId) && { hitRider: byHand.get(row.instanceId) }),
       };
     }),
     held: heldConcentration(state, actor.instanceId),

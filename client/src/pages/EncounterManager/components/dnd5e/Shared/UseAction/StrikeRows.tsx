@@ -1,5 +1,5 @@
 import { GiDiceSixFacesFive } from "react-icons/gi";
-import { strikeDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
+import { hexDice, strikeDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
 import { wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import type { UseParticipant, UseResolution } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { Button } from "src/components/Button/Button.js";
@@ -14,13 +14,14 @@ const marks = { hit: "Hit", miss: "Miss", critical: "Critical" } as const;
 
 type Attacks = Extract<UseResolution, { kind: "attacks" }>;
 
-export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided, wards, change }: {
+export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided, hexed, wards, change }: {
   resolution: Attacks;
   rows: StrikeDraft[];
   targets: Recipient[];
   outcomes: Map<number, string>;
   mocked: boolean;
   guided: ReadonlySet<number>;
+  hexed: ReadonlySet<number>;
   wards: ReadonlyMap<number, UseParticipant["bladeWard"]>;
   change: (rows: StrikeDraft[]) => void;
 }) {
@@ -60,12 +61,12 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
           <AmountField inline brief aria-label={label + " attack total"} placeholder="Total" title="Optional signed whole number"
             value={row.attackTotal ?? ""} amount={signedTotal(row.attackTotal ?? "")} onChange={e => edit({ attackTotal: e.target.value, rolledAttack: undefined })} />
           <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + label + " attack"}
-            disabled={!selected} onClick={() => edit({ ...attackRoll(bonus, attack.rolling, bladeWard), grade: undefined, damage: undefined })}>Roll</Button>
+            disabled={!selected} onClick={() => edit({ ...attackRoll(bonus, attack.rolling, bladeWard), grade: undefined, damage: undefined, hex: undefined })}>Roll</Button>
         </div>
         <div className={s.marks}>
           {(["hit", "miss", "critical"] as const).map(grade => <button type="button" key={grade}
             data-mark={marks[grade]} aria-pressed={row.grade === grade}
-            onClick={() => { if (grade !== row.grade) edit({ grade, damage: undefined }); }}>
+            onClick={() => { if (grade !== row.grade) edit({ grade, damage: undefined, hex: undefined }); }}>
             {marks[grade]}
           </button>)}
         </div>
@@ -80,6 +81,13 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
             value={row.damage ?? ""} amount={parseAmount(row.damage ?? "", true)} onChange={e => edit({ damage: e.target.value })} />
           <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + label + " damage"}
             onClick={() => edit({ damage: String(rollDice(dice.text).total) })}>Roll</Button>
+        </div>}
+        {hit && selected && hexed.has(selected.instanceId) && <div className={s.amount}>
+          <div className={s.identity}><strong>Hex: necrotic damage</strong><span>{hexDice(row.grade).text}</span></div>
+          <AmountField inline brief inputMode="numeric" placeholder="Total" aria-label={label + " Hex damage"}
+            value={row.hex ?? ""} amount={parseAmount(row.hex ?? "", true)} onChange={e => edit({ hex: e.target.value })} />
+          <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + label + " Hex damage"}
+            onClick={() => edit({ hex: String(rollDice(hexDice(row.grade).text).total) })}>Roll</Button>
         </div>}
         {(outcomes.has(index) || row.grade === "miss") && <div className={s.result}>{outcomes.get(index) ?? "Miss · no damage"}</div>}
       </>}

@@ -9,7 +9,7 @@ import { pcUseEntries } from "./entries.js";
 import { board, CLERIC, feature, mira, participant, sheetIntent, sheetSpell, spellRecord } from "./fixtures.testSupport.js";
 import { parseUseIntent } from "./intent.js";
 import { reviewUse } from "./review.js";
-import type { UseStrike } from "./types.js";
+import type { UseRolls, UseStrike } from "./types.js";
 
 const a = participant(2);
 const b = participant(3);
@@ -74,30 +74,55 @@ test("an unclear invocation choice cannot silently omit its modifier", () => {
   });
 });
 
-test.each(["Hex", "Hunter's Mark"])("%s needs a GM ruling only when its caster hits the affected creature", name => {
-  const { intent, subject } = cast("scorchingRay", [hit, miss, critical]);
+/** The board as one seat reads it with this effect on it, for a cast by instance 1. */
+function marked(name: string, source: number | "manual", recipient: number, gm: boolean) {
   const roster = normalizeRoster(state(4));
-  function check(gm: boolean, source: number, recipient: number) {
-    const effects = changeEffects(normalizeEffects(roster), roster,
-      { type: "apply", source, targets: [{ instanceId: recipient }], preset: { name, concentration: true } })!;
-    const { participants } = actionBoardFacts({ ...roster, effects }, "run", gm, roster.entityStates[1], roster.entityStates, () => undefined);
-    return reviewUse(intent, subject, board(gm ? "gm" : "player", [...participants]));
-  }
-  expect(check(false, 1, 2)).toMatchObject({ preview: { status: "ready", route: "gm" } });
-  expect(check(true, 0, 2)).toMatchObject({ preview: { status: "ready" } });
-  expect(check(true, 1, 3)).toMatchObject({ preview: { status: "ready" } });
-  expect(check(true, 1, 2)).toMatchObject({ preview: { status: "blocked", issues: [{ code: "answer" }, { code: "answer" }] } });
+  const effects = changeEffects(normalizeEffects(roster), roster,
+    { type: "apply", source, targets: [{ instanceId: recipient }], preset: { name, concentration: source !== "manual" } })!;
+  const { participants } = actionBoardFacts({ ...roster, effects }, "run", gm, roster.entityStates[1], roster.entityStates, () => undefined);
+  return board(gm ? "gm" : "player", [...participants]);
+}
+
+test.each([["Hunter's Mark", 1], ["Hex", "manual"]] as const)("%s from %s leaves a hit on its creature to the GM's manual tools", (name, source) => {
+  const { intent, subject } = cast("scorchingRay", [hit, miss, critical]);
+  const check = (gm: boolean, recipient: number) => reviewUse(intent, subject, marked(name, source, recipient, gm));
+  expect(check(false, 2)).toMatchObject({ preview: { status: "ready", route: "gm" } });
+  expect(check(true, 3)).toMatchObject({ preview: { status: "ready" } });
+  expect(check(true, 2)).toMatchObject({ preview: { status: "blocked", issues: [{ code: "answer" }, { code: "answer" }] } });
 });
 
-test("a single spell hit also needs a ruling for Hex, while a miss can proceed", () => {
+test.each([true, false])("each hit on the caster's hexed creature carries its own Hex die, doubled on a critical (GM: %s)", gm => {
+  const check = (attacks: UseStrike[], source = 1) => {
+    const { intent, subject } = cast("scorchingRay", attacks);
+    expect(parseUseIntent(intent)).toEqual({ ok: true, value: intent });
+    return reviewUse(intent, subject, marked("Hex", source, 2, gm));
+  };
+  expect(check([{ ...hit, hex: 4 }, miss, { ...critical, hex: 12 }])).toMatchObject({ preview: { status: "ready", outcomes: [
+    { effect: { portions: [{ damageType: "fire", amount: 7 }, { damageType: "necrotic", amount: 4 }] } }, { result: "miss" },
+    { effect: { portions: [{ damageType: "fire", amount: 23 }, { damageType: "necrotic", amount: 12 }] } },
+  ] } });
+  expect(check([hit, miss, { ...critical, hex: 12 }])).toMatchObject({ preview: { status: "incomplete" } });
+  expect(check([{ ...hit, hex: 7 }, miss, { ...critical, hex: 12 }])).toMatchObject({ preview: { issues: [{ code: "range" }] } });
+  expect(check([{ ...hit, hex: 4 }, miss, { ...critical, hex: 1 }])).toMatchObject({ preview: { issues: [{ code: "range" }] } });
+  expect(check([{ ...hit, hex: 4 }, { ...miss, hex: 3 }, { ...critical, hex: 12 }])).toMatchObject({ preview: { issues: [{ code: "answer" }] } });
+  // Someone else's Hex adds nothing, and a die left over from an ended one is refused.
+  expect(check([hit, miss, critical], 3)).toMatchObject({ preview: { status: "ready" } });
+  expect(check([{ ...hit, hex: 4 }, miss, critical], 3)).toMatchObject({ preview: { issues: [{ code: "answer" }] } });
+});
+
+test("a single spell hit asks for the Hex die too, while a miss can proceed", () => {
   const bolt = sheetSpell("fireBolt", "bolt");
   const sheet = mira({ build: build => build.spellSources[0].spells.push(bolt) });
-  const intent = sheetIntent(sheet, { kind: "pcSpell", spellId: bolt.id, sourceId: CLERIC }, { kind: "none" },
-    { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } }, [a]);
+  const intent = sheetIntent(sheet, { kind: "pcSpell", spellId: bolt.id, sourceId: CLERIC }, { kind: "none" }, { kind: "attack" }, [a]);
   const subject = { kind: "pc", sheet, evidence: { from: "record", spell: spellRecord("fireBolt") } } as const;
-  const gm = board("gm", [{ ...a, hitRider: "Hex" }]);
-  expect(reviewUse(intent, subject, gm)).toMatchObject({ preview: { status: "blocked", issues: [{ code: "answer" }] } });
-  expect(reviewUse({ ...intent, rolls: { kind: "attack", grade: "miss" } }, subject, gm)).toMatchObject({ preview: { status: "ready" } });
+  const rolled: Extract<UseRolls, { kind: "attack" }> = { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } };
+  const check = (rolls: UseRolls, target = {}) => reviewUse({ ...intent, rolls }, subject, board("gm", [{ ...a, hexed: true, ...target }]));
+  expect(check(rolled)).toMatchObject({ preview: { status: "incomplete" } });
+  expect(check({ ...rolled, hex: 3 })).toMatchObject({ preview: { status: "ready", intent: { rolls: { hex: 3 } },
+    outcomes: [{ effect: { portions: [{ amount: 7 }, { damageType: "necrotic", amount: 3 }] } }] } });
+  expect(check({ ...rolled, hex: 3 }, { hexed: undefined })).toMatchObject({ preview: { status: "blocked" } });
+  expect(check({ kind: "attack", grade: "miss" })).toMatchObject({ preview: { status: "ready" } });
+  expect(check(rolled, { hexed: undefined, hitRider: "Hunter’s Mark" })).toMatchObject({ preview: { status: "blocked" } });
 });
 
 test("each ray needs the current Blade Ward, and only a miss lets another ray use it without a ruling", () => {

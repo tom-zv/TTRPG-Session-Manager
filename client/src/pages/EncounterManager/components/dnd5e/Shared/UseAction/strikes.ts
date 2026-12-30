@@ -2,10 +2,10 @@ import type { UseMember, UseStrike } from "shared/domain/encounters/dnd5e/useAct
 import { rollDie, type Die } from "../dice.js";
 import { parseAmount } from "../amount.js";
 
-export type StrikeDraft = Pick<UseStrike, "instanceId" | "grade" | "agonizing" | "bladeWard"> & { attackTotal?: string; rolledAttack?: string; damage?: string; canceled?: AttackModifier };
+export type StrikeDraft = Pick<UseStrike, "instanceId" | "grade" | "agonizing" | "bladeWard"> & { attackTotal?: string; rolledAttack?: string; damage?: string; hex?: string; canceled?: AttackModifier };
 
-export function openStrike({ instanceId, grade, attackTotal, damage, agonizing, bladeWard }: UseStrike): StrikeDraft {
-  return { instanceId, grade, agonizing, bladeWard, attackTotal: String(attackTotal ?? ""), damage: String(damage ?? "") };
+export function openStrike({ instanceId, grade, attackTotal, damage, hex, agonizing, bladeWard }: UseStrike): StrikeDraft {
+  return { instanceId, grade, agonizing, bladeWard, attackTotal: String(attackTotal ?? ""), damage: String(damage ?? ""), hex: String(hex ?? "") };
 }
 
 export function signedTotal(text: string) {
@@ -41,13 +41,21 @@ export function attackNote({ attackTotal, bladeWard }: Pick<StrikeDraft, "attack
   return { ...(total !== null && { attackTotal: total }), ...(bladeWard !== undefined && { bladeWard }) };
 }
 
-export function strikeRolls(rows: StrikeDraft[], targets: readonly UseMember[]): UseStrike[] {
-  return rows.map(({ instanceId, grade, attackTotal, damage, agonizing, bladeWard }) => {
+/** A Hex die counts only on a hit against a target that still has the curse. */
+export function hexNote({ grade, hex }: Pick<StrikeDraft, "grade" | "hex">, hexed = true) {
+  const total = hexed && (grade === "hit" || grade === "critical") ? parseAmount(hex ?? "", true) : null;
+  return total === null ? undefined : { hex: total };
+}
+
+/** Without `hexed` a typed Hex die is kept as it is, for a review that will be opened again. */
+export function strikeRolls(rows: StrikeDraft[], targets: readonly UseMember[], hexed?: ReadonlySet<number>): UseStrike[] {
+  return rows.map(({ instanceId, grade, attackTotal, damage, hex, agonizing, bladeWard }) => {
     const amount = grade === "hit" || grade === "critical" ? parseAmount(damage ?? "", true) : null;
     return {
       ...(targets.some(t => t.instanceId === instanceId) && { instanceId }),
       ...(agonizing !== undefined && grade && grade !== "miss" && { agonizing }),
       ...(grade && { grade }), ...attackNote({ attackTotal, bladeWard }), ...(amount !== null && { damage: amount }),
+      ...hexNote({ grade, hex }, !hexed || instanceId !== undefined && hexed.has(instanceId)),
     };
   });
 }

@@ -1,3 +1,4 @@
+import type { DamagePortion } from "../combat/damageResolution.js";
 import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
 import { sameConcentration, type HeldConcentration } from "../combat/applications.js";
 import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
@@ -5,7 +6,7 @@ import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
 import { blightTarget } from "./modifiers.js";
 import { spellDefinition, targetType } from "./definitions.js";
-import { inRoll, rollIssue, strikeDice } from "./rolls.js";
+import { hexDice, inRoll, rollIssue, strikeDice } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
 import type {
@@ -186,6 +187,25 @@ function checkTotal(total: number | null | undefined, roll: UseRoll, issues: Iss
   return undefined;
 }
 
+/** The Hex die of one hit, 0 for a target without the curse and undefined while it is still to come. */
+function hexDamage({ hexed }: UseParticipant, { grade, hex }: Pick<UseStrike, "grade" | "hex">, issues: Issues, label = "") {
+  const dice = hexDice(grade);
+  if (!hexed) {
+    if (hex === undefined) return 0;
+    issues.block("answer", `${label}Hex is no longer on this target. Check the damage again.`);
+  } else if (hex === undefined) issues.ask(`${label}Enter the necrotic damage from Hex (${dice.text}).`);
+  else if (!inRoll(hex, dice)) issues.block("range", `${label}${rollIssue(dice, "Hex")}`);
+  else return hex;
+}
+
+/** One hit's damage of one type meets a defense as one amount, so Resistance rounds once. */
+function withHex(portions: DamagePortion[], hex: number): DamagePortion[] {
+  if (!hex) return portions;
+  const same = portions.findIndex(part => part.damageType === "necrotic");
+  return same < 0 ? [...portions, { damageType: "necrotic", amount: hex }]
+    : portions.map((part, index) => index === same ? { ...part, amount: part.amount + hex } : part);
+}
+
 // ─── What follows ─────────────────────────────────────────────────────────────
 
 function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues, { seat, actor }: UseBoard): Settled {
@@ -245,7 +265,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     }
     const assigned = new Set<number>();
     const hit = new Set<number>();
-    const outcomes = rolls.attacks.flatMap(({ instanceId, grade, damage: total, agonizing }, strike): UseOutcome[] => {
+    const outcomes = rolls.attacks.flatMap(({ instanceId, grade, damage: total, agonizing, hex: hexTotal }, strike): UseOutcome[] => {
       const label = `${unit} ${strike + 1}`;
       const target = targets.find(row => row.instanceId === instanceId);
       if (instanceId === undefined) issues.ask(`${label}: choose a target.`);
@@ -259,15 +279,16 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       if (agonizing !== undefined && (!resolution.agonizing || !grade || grade === "miss")) {
         issues.block("answer", `${label}: Agonizing Blast does not apply to this attack.`);
       }
-      if (grade === "miss" && total !== undefined) issues.block("answer", `${label}: a miss deals no damage.`);
+      if (grade === "miss" && (total !== undefined || hexTotal !== undefined)) issues.block("answer", `${label}: a miss deals no damage.`);
       if (!target || !grade) return [];
       const result = { ...member(target), result: grade, strike, affected: false };
       if (grade === "miss") return [{ ...result, effect: { kind: "none" } }];
       if (target.hitRider) issues.block("answer", `${label}: ${target.hitRider} can add damage. Resolve the cast and each hit with the manual tools.`);
       const { roll } = strikeDice(resolution, { grade, agonizing });
+      const hex = hexDamage(target, { grade, hex: hexTotal }, issues, `${label}: `);
       if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
       else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
-      else return [{ ...result, effect: { kind: "damage", portions: [{ damageType: damage.damageType, amount: total }], share: "full" } }];
+      else if (hex !== undefined) return [{ ...result, effect: { kind: "damage", portions: withHex([{ damageType: damage.damageType, amount: total }], hex), share: "full" } }];
       return [];
     });
     if (targets.some(target => !assigned.has(target.instanceId)) && rolls.attacks.every(row => row.instanceId !== undefined)) {
@@ -307,11 +328,13 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         totals.push(checkTotal(entered, roll, issues, `the ${part.damageType} damage`, several));
       });
     }
-    if (totals.length !== parts.length || totals.some(total => total === undefined)) return none;
+    const hexes = targets.map(target => hexDamage(target, rolls, issues));
+    if (totals.length !== parts.length || totals.some(total => total === undefined) || hexes.some(hex => hex === undefined)) return none;
     const portions = parts.map((part, index) => ({ amount: totals[index]!, damageType: part.damageType }));
     return {
       rolls: damage?.by === "average" ? rolls : { ...rolls, grade, damage: { by: "rolled", totals: totals as number[] } },
-      outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "damage", portions, share: "full" }, affected: !!resolution.lasting })),
+      outcomes: targets.map((target, index) => ({ ...member(target), result: grade,
+        effect: { kind: "damage", portions: withHex(portions, hexes[index]!), share: "full" }, affected: !!resolution.lasting })),
     };
   }
   if (resolution.kind === "save" && rolls.kind === "save") {

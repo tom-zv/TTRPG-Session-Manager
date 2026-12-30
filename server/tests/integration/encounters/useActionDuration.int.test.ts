@@ -231,7 +231,7 @@ test.skipIf(!pinned)("Hex on an enemy waits for the GM, keeps the named ability 
     if (renamed) board.effects!.applications[0].snapshot.name = renamed;
     const members = board.entityStates.map(row => ({ ...row, identity: undefined }));
     return actionBoardFacts(board, intent.turn.runId, gm, members.find(row => row.instanceId === LIN)!, members,
-      () => ({ role: "creature", name: "" })).participants.flatMap(row => row.hitRider ? [[row.instanceId, row.hitRider]] : []);
+      () => ({ role: "creature", name: "" })).participants.flatMap(row => row.hexed ? [row.instanceId] : []);
   };
   const before = await left();
 
@@ -246,10 +246,10 @@ test.skipIf(!pinned)("Hex on an enemy waits for the GM, keeps the named ability 
     reminders: [{ text: expect.stringMatching(/Disadvantage on Wisdom checks/) }],
   } }]);
   expect(await left()).toBe(before - 1);
-  expect(await riders(true)).toEqual([[CAPTAIN, "Hex"]]);
+  expect(await riders(true)).toEqual([CAPTAIN]);
   // An installed preset can carry another display name.
-  expect(await riders(true, "Curse")).toEqual([[CAPTAIN, "Hex"]]);
-  expect(await riders(false)).toEqual([]);
+  expect(await riders(true, "Curse")).toEqual([CAPTAIN]);
+  expect(await riders(false)).toEqual([CAPTAIN]);
   const operation = t.table.operations.at(-1)!.operationId;
   await t.reverse(operation, true);
   expect([await apps(), await left()]).toEqual([[], before]);

@@ -1096,6 +1096,68 @@ function wardTarget(instanceId: number) {
   return encounter.effects.applications[0].id;
 }
 
+function hexedGoblin() {
+  const encounter = joined(false);
+  const board = rosterState(encounter);
+  encounter.effects = changeEffects(normalizeEffects(board), board, {
+    type: "apply", source: PC, targets: [{ instanceId: GOBLIN }], preset: { name: "Hex", concentration: true },
+  })!;
+}
+
+test("a phone asks for the Hex die on each beam that hits and clears it when the grade changes", async () => {
+  withSpell("eldritchBlast");
+  hexedGoblin();
+  const user = open("phone");
+  const form = await openFromSheet(user, /Eldritch Blast.*Cleric/, "Eldritch Blast action");
+  await choose(user, form, /Goblin/);
+  const beam = (n: number) => within(form.getByRole("group", { name: "Beam " + n }));
+  await user.click(beam(2).getByRole("button", { name: "Miss" }));
+  expect(form.queryByLabelText(/Hex damage/)).toBeNull();
+  await user.click(beam(1).getByRole("button", { name: "Hit" }));
+  await type(user, form.getByLabelText("Beam 1 damage"), "7");
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  await type(user, form.getByLabelText("Beam 1 Hex damage"), "4");
+  expect(send).toBeEnabled();
+  await user.click(beam(1).getByRole("button", { name: "Critical" }));
+  expect(form.getByLabelText("Beam 1 Hex damage")).toHaveValue("");
+  await type(user, form.getByLabelText("Beam 1 damage"), "17");
+  await type(user, form.getByLabelText("Beam 1 Hex damage"), "11");
+  await user.click(send);
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: { rolls: { attacks: [
+    { grade: "critical", damage: 17, hex: 11 }, { grade: "miss" },
+  ] } } }]));
+});
+
+test("a single attack sends its Hex die beside the spell's own damage", async () => {
+  withSpell("fireBolt");
+  hexedGoblin();
+  const user = open("phone");
+  const form = await openFromSheet(user, /Fire Bolt.*Cleric/, "Fire Bolt action");
+  await choose(user, form, /Goblin/);
+  await user.click(form.getByRole("button", { name: "Hit" }));
+  await type(user, form.getByLabelText("fire damage"), "9");
+  await type(user, form.getByLabelText("Hex: necrotic damage"), "2");
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: { rolls: { damage: { totals: [9] }, hex: 2 } } }]));
+});
+
+test("the GM's review drops a Hex die once the target is no longer hexed", async () => {
+  const row = rays();
+  row.intent.rolls = { kind: "attacks", attacks: [
+    { instanceId: GOBLIN, grade: "hit", damage: 5, hex: 3 }, { instanceId: GOBLIN, grade: "miss" }, { instanceId: GOBLIN, grade: "miss" },
+  ] };
+  proposals = [row];
+  const { user, form } = await reviewRays();
+  expect(form.queryByLabelText(/Hex damage/)).toBeNull();
+  expect(await form.findByText("5 damage")).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  const [event] = requests()[0].requestedEvents;
+  expect(event.type === "useAction" && event.values.intent.rolls).toMatchObject({ attacks: [{ damage: 5 }, {}, {}] });
+  expect(JSON.stringify(event)).not.toContain('"hex"');
+});
+
 test("a phone sends the edited final attack total including Blade Ward, even on a miss", async () => {
   withSpell("fireBolt");
   const bladeWard = wardTarget(GOBLIN);
