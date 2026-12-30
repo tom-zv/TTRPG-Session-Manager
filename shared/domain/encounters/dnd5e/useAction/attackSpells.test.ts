@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { pcSpellMark } from "../pcSpellGrants.js";
 import { projectPcSheet } from "../pcSheet.js";
 import { spellDefinition } from "./definitions.js";
-import { board, CLERIC, feature, mira, participant, sheetIntent, sheetSpell, spellRecord, type SpellKey } from "./fixtures.testSupport.js";
+import { board, CLERIC, feature, mira, participant, PC, sheetIntent, sheetSpell, spellRecord, type SpellKey } from "./fixtures.testSupport.js";
 import { parseUseIntent } from "./intent.js";
 import { reviewUse } from "./review.js";
 import { pcUseOffer } from "./sheet.js";
@@ -103,6 +103,10 @@ test("a Witch Bolt that misses still leaves its concentration", () => {
   const review = cast("witchBolt", "Wizard", 3, 2);
   expect(review({ kind: "attack", grade: "miss" })).toMatchObject({ status: "ready",
     lasting: { concentration: true, recipients: [{ instanceId: 2 }] }, use: { resolution: { damage: [{ roll: { text: "3d12" } }] } } });
+  // Its damage would also test the concentration it starts.
+  const self = participant(PC.instanceId, { templateId: PC.templateId });
+  expect(cast("witchBolt", "Wizard", 3, 2, [self], [])(hit(20))).toMatchObject({ status: "blocked",
+    issues: expect.arrayContaining([expect.objectContaining({ code: "answer", instanceId: 1 })]) });
 });
 
 test("Power Word Fortify divides 120 temporary HP and reads no balance", () => {

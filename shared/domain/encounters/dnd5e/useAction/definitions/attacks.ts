@@ -122,7 +122,7 @@ export const ATTACK_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/steel-wind-strike", revision: 1, name: "Steel Wind Strike", book: "XPHB", level: 5, text: "04wiegu6vit", timing: "action", applies: true,
     ordinaryClass: { classes: ["Ranger", "Wizard"], components: "15z869mbris" },
     school: "conjuration", checksCast: true,
-    byHand: ["Check S and M (a melee weapon worth 1+ SP). Then teleport to a space you can see within 5 feet of one of the targets."],
+    byHand: ["Check S and M (a melee weapon worth 1+ SP). Each target is within 30 feet. Then teleport to a space you can see within 5 feet of one of the targets."],
     targeting: { who: "creature", max: { base: 5, perLevel: 0 }, facts: ["range", "sight"] },
     resolution: { kind: "attacks", unit: "Strike", each: true, melee: true, damageType: "force", dice: { count: 6, sides: 10 } }, checks: "force",
   },

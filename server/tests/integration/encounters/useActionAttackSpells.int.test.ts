@@ -99,6 +99,20 @@ test.skipIf(!pinned)("a returned Steel Wind Strike keeps the GM's targets and an
   expect(await reviewed()).toEqual({ targets: [ORIN, COPY].map(t.copy), rolls: { kind: "attacks", attacks: [strike(ORIN, 9), strike(COPY, 30)] } });
 });
 
+test.skipIf(!pinned)("a target the GM took off Steel Wind Strike stays off when only the slot is sent again", async () => {
+  const t = await chosen("Wizard", "Steel Wind Strike", 5, 9);
+  const strike = (instanceId: number, damage: number) => ({ instanceId, grade: "hit" as const, damage });
+  const { useId, controllerRevision, intent } = t.cast([CAPTAIN, ORIN], { kind: "attacks", attacks: [strike(CAPTAIN, 20), strike(ORIN, 21)] });
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const send = (revision: number) => asToken(t.http.post(url), t.mira.token)
+    .send({ kind: "send", useId, controllerRevision, revision, intent }).expect(200);
+  const review = { targets: [t.copy(ORIN)], rolls: { kind: "attacks", attacks: [strike(ORIN, 9)] } };
+  await send(0);
+  await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the slot.", review }).expect(200);
+  await send(2);
+  expect((await asToken(t.http.get(url), t.gm.token).expect(200)).body).toMatchObject({ proposals: [{ review }] });
+});
+
 test.skipIf(!pinned)("Sorcerous Burst deals the chosen type, so a matching Resistance halves it", async () => {
   const t = await classCantrip("Sorcerer", "Sorcerous Burst", { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } },
     { resist: ["cold"] });

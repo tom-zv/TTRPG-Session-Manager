@@ -377,7 +377,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         const several = parts.length > 1 ? index : undefined;
         // A flat amount leaves nothing to roll.
         const entered = damage?.totals[index] ?? (roll.min === roll.max ? roll.min : undefined);
-        totals.push(checkTotal(entered, roll, issues, `the ${part.damageType} damage`, several));
+        totals.push(checkTotal(entered, roll, issues, `the ${part.damageType && part.damageType + " "}damage`, several));
       });
     }
     const hexes = targets.map(target => hexDamage(hexStays(target, !!resolution.lasting?.concentration), rolls, issues));
@@ -485,7 +485,7 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const choice = spellDefinition(use.definition.key)?.choice;
   if (choice && intent.choice === undefined) issues.ask(`Choose the ${choice.label.toLowerCase()} for this cast.`);
   // The caster's own damage could end the concentration this same cast begins.
-  if (use.resolution.kind === "save" && use.resolution.damage && use.resolution.lasting?.concentration && targets.some(target => sameMember(target, board.actor))) {
+  if ((use.resolution.kind === "save" || use.resolution.kind === "attack") && use.resolution.damage && use.resolution.lasting?.concentration && targets.some(target => sameMember(target, board.actor))) {
     issues.block("answer", `${use.name} on yourself also tests its concentration. Resolve it with the sheet, Damage and Effect.`, { instanceId: board.actor.instanceId });
   }
   const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues, board);
