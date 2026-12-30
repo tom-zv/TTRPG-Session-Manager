@@ -388,6 +388,10 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
   const targets = checkTargets(chosen, board, use, issues);
   checkConcentration(intent, board, use, issues);
+  // The caster's own damage could end the concentration this same cast begins.
+  if (use.resolution.kind === "save" && use.resolution.damage && use.resolution.lasting?.concentration && targets.some(target => sameMember(target, board.actor))) {
+    issues.block("answer", `${use.name} on yourself also tests its concentration. Resolve it with the sheet, Damage and Effect.`, { instanceId: board.actor.instanceId });
+  }
   const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues, board);
   const status = issues.wrong.length ? "blocked" : issues.missing.length ? "incomplete" : "ready";
   const lasting = lastingOf(use);

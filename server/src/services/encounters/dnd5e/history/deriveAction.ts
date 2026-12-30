@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -628,6 +629,9 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
     const { actor, targets, impairment, rolls } = actionUse.request.intent;
+    // A concentration cast found the caster free or ended the earlier hold, even when nobody was affected.
+    const resolution = spellDefinition(actionUse.request.intent.definition.key)?.resolution;
+    if (resolution && "lasting" in resolution && resolution.lasting?.concentration) read.add(`concentration:${actor.instanceId}`);
     if (rolls.kind === "tempHp" || rolls.kind === "stabilize") {
       // Keep depends on the original balance even though it writes no HP.
       if (rolls.kind === "tempHp") read.add(`vitals:${actor.instanceId}`);

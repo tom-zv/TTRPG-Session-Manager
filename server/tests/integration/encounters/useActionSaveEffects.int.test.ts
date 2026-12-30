@@ -46,6 +46,20 @@ test.skipIf(!pinned)("a saved Mind Spike deals half and still ends the earlier c
   expect([await t.hp(CAPTAIN), await t.apps(), await t.left(2)]).toEqual([23, [], 1]);
 });
 
+test.skipIf(!pinned)("an ended concentration cannot come back across a Mind Spike that nobody failed", async () => {
+  const t = await wizard("Mind Spike", 2, 3);
+  await t.ward();
+  await t.send({ type: "effect", values: { type: "endConcentration", instanceId: LIN } });
+  const { operationId } = t.table.operations.at(-1)!;
+  const spikeAt = (target: number) => t.cast(2, [target], { kind: "save", damage: 12, marks: [{ instanceId: target, mark: "pass" }] });
+  // Damage to the caster would test the concentration this cast begins.
+  expect(await t.apply(spikeAt(LIN), t.table)).toMatchObject({ success: false, error: expect.stringMatching(/yourself/) });
+  expect((await t.entry(operationId, t.gm)).correction).toMatchObject({ ok: true });
+  expect(await t.apply(spikeAt(CAPTAIN), t.table)).toEqual({ success: true });
+  expect((await t.entry(operationId, t.gm)).correction).toMatchObject({ ok: false, reason: "dependency" });
+  expect([await t.hp(CAPTAIN), await t.apps(), await t.left(2)]).toEqual([24, [], 1]);
+});
+
 test.skipIf(!pinned)("a failed Mind Spike replaces the earlier concentration with its own", async () => {
   const t = await spike({}, "fail", 15);
   expect(await t.apply(t.use, t.table)).toEqual({ success: true });

@@ -241,6 +241,8 @@ test("choosing another slot for a returned Flame Strike clears both totals", asy
   const form = await reopenReturned(user, "Flame Strike");
   expect(form.getByLabelText("Fire damage")).toHaveDisplayValue("21");
   expect(form.getByLabelText("Radiant damage")).toHaveDisplayValue("17");
+  await user.click(form.getByRole("button", { name: "Roll Radiant damage" }));
+  expect(form.getByLabelText("Fire damage")).toHaveDisplayValue("21");
   await user.selectOptions(form.getByLabelText("Spell slot"), "1");
   expect(form.getByLabelText("Fire damage")).toHaveDisplayValue("");
   expect(form.getByLabelText("Radiant damage")).toHaveDisplayValue("");

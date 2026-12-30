@@ -180,7 +180,8 @@ export function ActionReview(p: ReviewProps) {
             <div className={s.identity}><strong>{field.label}</strong><span>{field.dice}{field.hint && " · " + field.hint}</span></div>
             <AmountField inline brief inputMode="numeric" placeholder="Total" aria-label={field.label}
               value={field.value} amount={parseAmount(field.value, true)} onChange={e => field.change(e.target.value)} />
-            <Button variant="ghost" icon={<GiDiceSixFacesFive />} onClick={field.roll}>Roll</Button>
+            <Button variant="ghost" icon={<GiDiceSixFacesFive />} onClick={field.roll}
+              aria-label={p.extraAmounts?.length ? `Roll ${field.label}` : undefined}>Roll</Button>
           </div>)}
           <div className={s.heading}><h3>{p.check ?? "Targets"} <span>· {p.targets.length}</span></h3>
             {p.onEditTargets && <Button variant="ghost" icon={<FiEdit2 />} onClick={p.onEditTargets}>Change targets</Button>}

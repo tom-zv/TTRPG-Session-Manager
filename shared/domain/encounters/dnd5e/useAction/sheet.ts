@@ -244,7 +244,8 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
     : [...new Set([checks].flat().flatMap(type => damageFeatures(build, type, definition)))];
   const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
     : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
-    : definition.checksCast ? /^(?:Enhanced Bond|Radiant Soul|Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i
+    // Arcane Firearm changes only Artificer casts, which these never are.
+    : definition.checksCast ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : key === "xphb/blight" ? /^(?:Overchannel|Careful Spell)$/i
     : key === "xphb/circle-of-death" ? /^Careful Spell$/i
     : key === "xphb/shatter" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel)$/i : undefined;
