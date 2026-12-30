@@ -629,8 +629,9 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const { instanceId, entityId, pools, cast, before, after } = change;
     const parts = beastParts(change);
     for (const part of parts) {
-      // A share or refresh uses one specific cast. A replacement is independent.
-      const key = part === "spell" ? `spell:${after.beast.turn?.spell?.at ?? before.beast.turn?.spell?.at}` : part;
+      // Confirming a share uses the cast. Expiring the offer spends nothing.
+      if (part === "spell" && !after.beast.turn?.spell) continue;
+      const key = part === "spell" ? `spell:${after.beast.turn?.spell?.at}` : part;
       write.add(`beast:${entityId}:${key}`);
     }
     if (!pools && !cast) continue;

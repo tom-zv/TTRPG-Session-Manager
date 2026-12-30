@@ -89,29 +89,52 @@ function restore(state: Body, part: Part, to: Body) {
   }
 }
 
-/** A replacement remembers the previous candidate. If its owner was independently
- * undone while hidden, walking back the replacement must skip that cast too. */
-function priorCandidate(change: BeastChange, action: ActionRecord, history: ReadonlyMap<string, ActionRecord>) {
-  let prior = change.before;
-  if (!prior.beast.turn?.spell || !change.cast) return prior;
-  for (const owner of [...history.values()].reverse()) {
-    // Redo restores every member of the same group in order.
-    if (owner.isEffective || !owner.lastReversalId || owner.lastReversalId === action.lastReversalId || owner.version >= action.version) continue;
-    const reversal = history.get(owner.lastReversalId);
-    if (!reversal || reversal.version < action.version) continue;
-    for (const row of owner.beasts ?? []) {
-      if (!row.cast || row.entityId !== change.entityId || row.after.beast.stamp !== prior.beast.stamp) continue;
-      const at = row.after.beast.turn?.spell?.at;
-      if (at !== undefined && at === prior.beast.turn?.spell?.at && at !== row.before.beast.turn?.spell?.at) prior = row.before;
+/** Walk back through the offers this correction can actually expose. A later
+ * replacement or expiry can hide an offer without being a private edit. */
+function offerSteps(ordered: readonly ActionRecord[], history: ReadonlyMap<string, ActionRecord>) {
+  type Step = { version: number; prior: Body };
+  const steps = new Map<BeastChange, Step>();
+  if (!ordered.some(action => action.beasts?.some(row => row.before.beast.turn?.spell || row.after.beast.turn?.spell))) return steps;
+  const selected = new Set(ordered);
+  // Per body, null means a later offer change stays in place.
+  const next = new Map<string, Step | null>();
+  for (const action of [...history.values()].reverse()) {
+    if (!action.beasts || action.reversal) continue;
+    const included = selected.has(action);
+    for (const change of [...action.beasts].reverse()) {
+      const { entityId, before, after } = change;
+      const at = after.beast.turn?.spell?.at;
+      // Confirming a share keeps the owner and has its own strict check.
+      if (at === before.beast.turn?.spell?.at) continue;
+      const key = `${entityId}/${before.beast.stamp}`;
+      const later = next.get(key);
+      if (!included && !action.isEffective) {
+        // The later step remembered a cast refunded while hidden. Follow its
+        // predecessor instead. Members of a grouped Redo are included above.
+        const refund = action.lastReversalId && history.get(action.lastReversalId);
+        if (later && at !== undefined && later.prior.beast.turn?.spell?.at === at && refund && refund.version > later.version) {
+          later.prior = before;
+        }
+        continue;
+      }
+      // If the stamps differ, the later step saw a separate sheet cast.
+      if (!included || (at !== undefined && later !== undefined && later?.prior.beast.turn?.spell?.at !== at)) {
+        next.set(key, null);
+        continue;
+      }
+      const step = { version: action.version, prior: before };
+      steps.set(change, step);
+      next.set(key, step);
     }
   }
-  return prior;
+  return steps;
 }
 
 /** Compare every step before applying any. A mismatch keeps just that field and its
  * paired payment across the range, including any other fields bought by that payment. */
 export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>> | undefined, ordered: readonly ActionRecord[],
   replay: FieldReplay, history: ReadonlyMap<string, ActionRecord>) {
+  const offers = offerSteps(ordered, history);
   const results = new Map<number, Body>();
   const edits: (() => void)[] = [];
   for (const action of ordered) {
@@ -127,9 +150,11 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
       if (!current) continue;
       const field = (part: Part) => replay.field(entityId, `beast/${before.beast.stamp}/${part}`);
       for (const part of beastParts(change)) {
+        const prior = part === "spell" && before.beast.turn?.spell?.at !== after.beast.turn?.spell?.at
+          ? offers.get(change)?.prior : before;
+        if (!prior) continue;
         const step = field(part);
         step.check(valid);
-        const prior = part === "spell" ? priorCandidate(change, action, history) : before;
         step.walk(value(current, part), value(prior, part), value(after, part));
         // The last-cast offer follows its payment. A newer offer does not own the old
         // payment. Confirming Share Spells itself still requires that exact offer.
