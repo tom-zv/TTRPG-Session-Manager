@@ -11,7 +11,7 @@ export function proposalLine({ intent, castLevel }: ActionProposal) {
   const { targets, rolls, payment, replaces } = intent;
   const rolled = rolls.kind === "heal" ? rolls.total : rolls.kind === "save" ? rolls.damage === undefined ? undefined
     : (rolls.others ?? []).reduce<number>((sum, total) => sum + (total ?? 0), rolls.damage) : rolls.kind === "attack" && rolls.damage?.by === "rolled"
-    ? rolls.damage.totals.reduce<number>((sum, total) => sum + (total ?? 0), 0) : undefined;
+    ? rolls.damage.totals.reduce<number>((sum, total) => sum + (total ?? 0), rolls.hex ?? 0) : undefined;
   return [
     `${targets.length} ${targets.length === 1 ? "target" : "targets"}`,
     (intent.impairment || intent.damageType) && conditionList([intent.impairment ?? intent.damageType!]),

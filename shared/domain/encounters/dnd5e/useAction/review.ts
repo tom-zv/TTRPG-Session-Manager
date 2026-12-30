@@ -193,7 +193,7 @@ function hexDamage({ hexed }: UseParticipant, { grade, hex }: Pick<UseStrike, "g
   if (!hexed) {
     if (hex === undefined) return 0;
     issues.block("answer", `${label}Hex is no longer on this target. Check the damage again.`);
-  } else if (hex === undefined) issues.ask(`${label}Enter the necrotic damage from Hex (${dice.text}).`);
+  } else if (hex === undefined) issues.ask(`${label}${label ? "enter" : "Enter"} the necrotic damage from Hex (${dice.text}).`);
   else if (!inRoll(hex, dice)) issues.block("range", `${label}${rollIssue(dice, "Hex")}`);
   else return hex;
 }
@@ -285,10 +285,10 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       if (grade === "miss") return [{ ...result, effect: { kind: "none" } }];
       if (target.hitRider) issues.block("answer", `${label}: ${target.hitRider} can add damage. Resolve the cast and each hit with the manual tools.`);
       const { roll } = strikeDice(resolution, { grade, agonizing });
-      const hex = hexDamage(target, { grade, hex: hexTotal }, issues, `${label}: `);
       if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
       else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
-      else if (hex !== undefined) return [{ ...result, effect: { kind: "damage", portions: withHex([{ damageType: damage.damageType, amount: total }], hex), share: "full" } }];
+      const hex = hexDamage(target, { grade, hex: hexTotal }, issues, `${label}: `);
+      if (total !== undefined && inRoll(total, roll) && hex !== undefined) return [{ ...result, effect: { kind: "damage", portions: withHex([{ damageType: damage.damageType, amount: total }], hex), share: "full" } }];
       return [];
     });
     if (targets.some(target => !assigned.has(target.instanceId)) && rolls.attacks.every(row => row.instanceId !== undefined)) {

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { isBlindnessDeafness, isHex, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { activeConditions, endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -416,7 +416,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         const manualImpairment = !app.cast && isBlindnessDeafness(app);
         for (const r of app.recipients) {
           if (manualImpairment && !r.dormant) write.add(`linkEdit:blindnessDeafness:${r.instanceId}`);
-          if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
+          // Only its own caster's hits rest on a Hex.
+          if (isHex(app)) {
+            if (!r.dormant) write.add(`linkEdit:hex:${app.source}:${r.instanceId}`);
+          } else if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
           const kept = old?.recipients.find(candidate => candidate.id === r.id);
           if (startsTiming(kept && recipientTiming(old!, kept), recipientTiming(app, r))) read.add("turn");
           // Remember even a removed clock, so correction cannot skip the
@@ -655,16 +658,20 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // A miss still depends on earlier rolls having spent the attacker's Disadvantage
     // and any Advantage against this particular target.
     if (actionUse.attack || actionUse.strikes) read.add(`linkEdit:viciousMockery:${actionUse.request.intent.actor.instanceId}`);
-    const observeAttack = (targetId: number, ward?: number) => {
+    const observeAttack = (targetId: number, hit: boolean, ward?: number) => {
+      // With or without the die, a hit was judged by whether the caster's Hex was on the target.
+      if (hit) read.add(`linkEdit:hex:${actor.instanceId}:${targetId}`);
       read.add(`linkEdit:guidingBolt:${targetId}`).add(`linkEdit:bladeWard:${targetId}`);
       if (ward !== undefined) read.add(`linkEdit:pending:${ward}`);
     };
-    if (actionUse.attack && rolls.kind === "attack") observeAttack(actionUse.request.intent.targets[0].instanceId, rolls.bladeWard);
+    if (actionUse.attack && rolls.kind === "attack") {
+      observeAttack(targets[0].instanceId, actionUse.attack !== "miss", rolls.bladeWard);
+    }
     // Every strike checked that both combatants were still up, even on a miss or immunity.
     if (actionUse.strikes) {
       read.add(`vitals:${actionUse.request.intent.actor.instanceId}`);
-      for (const [index, { targetId }] of actionUse.strikes.entries()) {
-        observeAttack(targetId, rolls.kind === "attacks" ? rolls.attacks[index]?.bladeWard : undefined);
+      for (const [index, { targetId, attack }] of actionUse.strikes.entries()) {
+        observeAttack(targetId, attack !== "miss", rolls.kind === "attacks" ? rolls.attacks[index]?.bladeWard : undefined);
         read.add(`vitals:${targetId}`);
       }
     }

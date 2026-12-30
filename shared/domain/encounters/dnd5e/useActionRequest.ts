@@ -41,6 +41,10 @@ export function deadForHealing(board: RosterState, target: DnD5eEntityState) {
     projectEffects(normalizeEffects(board), target.instanceId).badges.has("dead");
 }
 
+/** A Hex cast through Use, whatever its preset is called, or one applied by hand. */
+export const isHex = ({ cast, snapshot: { name, sources } }: EffectApplication) => cast?.name === "hex" || /^hex$/i.test(name.trim()) ||
+  sources.some(row => row.candidateId === "2024|xphb|spell|hex");
+
 /** Who takes extra damage from this caster's hits. A Hex that moved to a new creature is applied by hand, so its
  * source is enough. Hunter's Mark, and a Hex that names no caster, leave the hit to the manual tools.
  * The older paid Hunter's Mark only adds damage to weapon hits. */
@@ -52,11 +56,11 @@ function spellHitRiders(state: EffectsState, caster: number) {
     const { name, sources } = app.snapshot;
     const mark = app.cast?.name === "huntersMark" || /^hunter['’]s mark$/i.test(name.trim()) ||
       sources.some(row => row.candidateId === "2024|xphb|spell|hunter's%20mark");
-    const hex = app.cast?.name === "hex" || /^hex$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|hex");
+    const hex = isHex(app);
     if (!mark && !hex) continue;
     for (const { dormant, instanceId } of app.recipients) {
       if (dormant) continue;
-      if (hex && app.source === caster) hexed.add(instanceId);
+      if (!mark && app.source === caster) hexed.add(instanceId);
       else byHand.set(instanceId, mark ? "Hunter’s Mark" : "Hex from an unnamed caster");
     }
   }

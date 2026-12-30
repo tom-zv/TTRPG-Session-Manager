@@ -298,8 +298,14 @@ test.skipIf(!pinned)("each beam adds its own Hex die against its own defense, an
   expect(await t.hp(CAPTAIN)).toBe(before - 21);
   const { operationId } = t.table.operations.at(-1)!;
   expect((await t.entry(operationId, t.gm)).results.map(({ event }) => [event?.sourceInstanceId, event?.rawAmount])).toEqual([[LIN, 8], [LIN, 13]]);
+  // The hits rest on the curse, and it comes off only once they are undone.
+  const curse = (await t.entries(t.gm, { mine: 0, undone: "show" })).find(row => row.operationId !== operationId)!.operationId;
+  expect((await t.entry(curse, t.gm)).correction).toMatchObject({ ok: false });
   await t.reverse(operationId, true);
   expect([await t.hp(CAPTAIN), await t.apps()]).toMatchObject([before, [{ snapshot: { name: "Hex" } }]]);
+  await t.reverse(curse, true);
+  expect((await t.entry(operationId, t.gm)).correction).toMatchObject({ ok: false });
+  await t.reverse(curse, true);
   await t.reverse(operationId, true);
   expect(await t.hp(CAPTAIN)).toBe(before - 21);
 });
