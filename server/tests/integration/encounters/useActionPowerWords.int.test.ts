@@ -7,6 +7,8 @@ import type { UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js
 import { sheetIntent } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { CAPTAIN, COPY, LIN, ORIN } from "../../fixtures/reactionTable.js";
 import { damage, encounterRequest } from "../../fixtures/encounters.js";
+import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
 import { asToken } from "../../support/http.js";
 import { emitWithAck } from "../../support/socket.js";
 import { noDefense, pinned, preparedCaster } from "./useActionFixtures.js";
@@ -156,6 +158,39 @@ test.skipIf(!pinned).each([
   await t.reverse(operationId, true);
   await t.send(damage(CAPTAIN, 10));
   await expect(t.reverse(operationId, true)).rejects.toThrow(/dependency/);
+});
+
+test.skipIf(!pinned).each(["Kill", "Stun"] as const)("what let the caster speak Power Word %s stays while the cast stands", async word => {
+  const t = await speaker(word, 90);
+  await t.send({ type: "setCurrentHp", values: { targetId: LIN, hp: 0 } });
+  await t.send({ type: "heal", values: { targetId: LIN, amount: 1 } });
+  const heal = t.last();
+  expect(await t.apply(t.cast(word === "Kill" ? DIES : LOW), t.table)).toEqual({ success: true });
+  const cast = t.last();
+  await expect(t.reverse(heal, true)).rejects.toThrow(/dependency/);
+  await t.reverse(cast, true);
+  await t.reverse(heal, true);
+  expect(await t.hp(LIN)).toBe(0);
+});
+
+test.skipIf(!pinned)("a caster who stuns themselves loses what their class ends then, and Undo gives it back", async () => {
+  const t = await speaker("Stun", 90);
+  const { entity: { templateId }, build } = await t.sheet();
+  await withTransaction(dnd5ePool, async db => {
+    const row = await readPcSheetRow(db, templateId, true);
+    await storePcPlay(db, templateId, { ...row.play!, wizards: [{ classId: build.classes[0].id, singing: true }] },
+      { play: row.playRevision + 1, carry: row.carryRevision });
+  });
+  const singing = async () => (await t.sheet()).play.wizards?.[0]?.singing;
+  expect(await singing()).toBe(true);
+  expect(await t.apply(t.cast(LOW, LIN), t.table)).toEqual({ success: true });
+  const slots = (await t.standing()).slots;
+  expect(await singing()).toBeUndefined();
+  const cast = t.last();
+  await t.reverse(cast, true);
+  expect([await singing(), (await t.standing()).slots]).toEqual([true, slots + 1]);
+  await t.reverse(cast, true);
+  expect([await singing(), (await t.standing()).slots]).toEqual([undefined, slots]);
 });
 
 test.skipIf(!pinned)("a target immune to Stunned keeps nothing and the slot is still spent", async () => {

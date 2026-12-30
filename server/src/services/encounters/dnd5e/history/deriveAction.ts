@@ -656,9 +656,13 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       if (!recordedBy.isGm) read.add(`metadata:${target.instanceId}`);
     }
     // Its branch was judged by the target's HP, also where it wrote none, and a death by there being no Death Ward.
-    if (rolls.kind === "threshold") for (const { instanceId } of targets) {
-      read.add(`vitals:${instanceId}`);
-      if (branchOf(actionUse.request.intent.definition.key, rolls)?.does === "dies") read.add(deathWardKey(instanceId));
+    if (rolls.kind === "threshold") {
+      // It also needed a caster who could act, on their own turn.
+      read.add("turn").add(`zeroHp:${actor.instanceId}`).add(`conditions:${actor.instanceId}`).add(`exhaustion:${actor.instanceId}`);
+      for (const { instanceId } of targets) {
+        read.add(`vitals:${instanceId}`);
+        if (branchOf(actionUse.request.intent.definition.key, rolls)?.does === "dies") read.add(deathWardKey(instanceId));
+      }
     }
     if (impairment && rolls.kind === "save") {
       for (const mark of rolls.marks) if (mark.mark === "fail") read.add(`linkEdit:blindnessDeafness:${mark.instanceId}`);

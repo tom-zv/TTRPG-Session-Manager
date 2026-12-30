@@ -392,6 +392,8 @@ export async function prepareActionUse(
   const hits = "strikes" in prepared ? prepared.strikes.some(strike => strike.attack !== "miss") || !!prepared.blast && outcomes.some(row => row.effect.kind === "damage") : "hit" in prepared && !!prepared.hit;
   const grant = "benefits" in prepared && prepared.benefits.some(event => event.type === "setTempHp") ||
     "grants" in prepared && prepared.grants.length > 0;
-  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences: hits || grant || "fall" in prepared });
+  // Stunning or killing can also end what the caster's class keeps up, on the sheet this cast has just paid from.
+  const word = resolution.kind === "threshold";
+  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences: hits || grant || word });
   return { ...prepared, sheetUse };
 }

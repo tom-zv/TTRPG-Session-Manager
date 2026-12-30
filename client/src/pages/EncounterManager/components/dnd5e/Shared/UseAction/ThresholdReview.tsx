@@ -78,16 +78,17 @@ export function ThresholdReview(props: ChoiceProps) {
     recipient.instanceId === target?.instanceId && recipient.templateId === target.templateId) : undefined;
   const known = row?.facts.status === "known" ? row.facts : undefined;
 
-  let ruling: string | undefined, outcome: string | undefined;
+  let ruling: string | undefined, outcome: string | undefined, immune = false;
   const effect = preview?.outcomes[0]?.effect;
   if (target && branch && standing) {
     if (branch.does === "dies") outcome = "Dies · Drops to 0 HP without damage";
     else if (branch.does === "lasting") {
       const { conditions } = branch.lasting;
       const { label, ruling: unclear } = conditionPreview(target, conditions);
+      immune = conditions.length > 0 && label === "Immune";
       if (!conditions.length) outcome = branch.lasting.reminder;
       else if (unclear) ruling = `${name(target)} has a conditional immunity. Resolve this action manually.`;
-      else outcome = label === "Immune" ? `Immune to ${conditionList(conditions)} · Nothing stays on it, and the slot is still spent` : label;
+      else outcome = immune ? `Immune to ${conditionList(conditions)} · Nothing stays on it, and the slot is still spent` : label;
     } else if (effect?.kind === "damage") {
       if (!known) ruling = defenses.status === "failed" ? "Could not check defenses. Use Damage to resolve it." : "Checking defenses…";
       else {
@@ -133,6 +134,8 @@ export function ThresholdReview(props: ChoiceProps) {
       detail: [member.hidden && "GM only", member === target && why, member === target && conditionImmunity(member, conditions)].filter(Boolean).join(" · ") || undefined }),
   });
   const refused = !!issue && issue.code !== "unanswered" && issue.code !== "range";
+  // The answer for the other side of the limit can be given again. Any other refusal leaves nothing to confirm.
+  const barred = refused && (use.branch === undefined || use.branch === key);
   const locked = isGm && !!proposal;
   const range = preview?.use.coverage.status === "assisted" ? preview.use.coverage.byHand.join(" ") : undefined;
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
@@ -150,8 +153,8 @@ export function ThresholdReview(props: ChoiceProps) {
     level={pool ? payments.indexOf(pool) : undefined}
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false })}
     priorUse={locked || !pool ? undefined : { label: priorLabel, checked: !!use.prior, change: prior => change({ prior }) }}
-    consent={isGm && target && branch && !hurts ? {
-      label: `${name(target)} has ${why}: ${branch.does === "dies" ? "it dies outright" : conditions.length ? `it is ${conditionList(conditions)}` : "only the weaker effect"}`,
+    consent={isGm && target && branch && !hurts && !barred ? {
+      label: `${name(target)} has ${why}: ${branch.does === "dies" ? "it dies outright" : immune ? "it is immune, so nothing stays on it" : conditions.length ? `it is ${conditionList(conditions)}` : "only the weaker effect"}`,
       checked: use.branch === key, change: checked => change({ branch: checked ? key : undefined }, ""),
     } : undefined}
     timing={[resolution && `At ${resolution.limit} HP or fewer: ${inWords(resolution.atMost)} With more: ${inWords(resolution.above)} Temporary HP do not count.`,

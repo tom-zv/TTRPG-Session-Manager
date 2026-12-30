@@ -1509,13 +1509,14 @@ test("the GM enters Power Word Kill's damage above the limit, and another target
 test("the GM reads that a death-save target dies outright before confirming anything", async () => {
   const { form } = await reviewWord("kill", 60, { ...goblin, role: "npc", settings: { combat: { deathSaves: true } } });
   expect(form.getByText(/makes death saves, but this kills it outright/)).toBeVisible();
+  expect(form.queryByRole("checkbox", { name: /Goblin/ })).toBeNull();
   expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
 });
 
 test.each([
   [150, goblin, /it is Stunned/, "Stunned", "atMost"],
   [151, goblin, /only the weaker effect/, /^Speed is 0/, "above"],
-  [90, { ...goblin, conditionImmunities: [{ conditionName: "Stunned" }] }, /it is Stunned/, /Nothing stays on it, and the slot is still spent/, "atMost"],
+  [90, { ...goblin, conditionImmunities: [{ conditionName: "Stunned" }] }, /it is immune, so nothing stays on it/, /Nothing stays on it, and the slot is still spent/, "atMost"],
 ])("the GM confirms Power Word Stun at %i HP and applies it with the save DC", async (hp, block, label, outcome, branch) => {
   const { user, form } = await reviewWord("stun", hp, block);
   expect(form.getByText(outcome)).toBeVisible();
