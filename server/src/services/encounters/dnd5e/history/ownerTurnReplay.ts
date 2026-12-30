@@ -9,10 +9,13 @@ import type { ReversalContext } from "./planReversal.js";
 
 type Claims = Pick<PaladinState, "turn" | "attacks">;
 
-/** Whether `after` buys something on top of `before` that the other record has already spent. */
+const acted = ({ action, attacking }: TurnCosts) => action || attacking;
+
+/** Whether `after` buys something on top of `before` that the other record has already spent. A turn has one
+ * action. When it ends, the Paladin's attack count goes and the action's name stays, which buys nothing. */
 const overspends = (before: TurnCosts, after: TurnCosts, other: TurnCosts, limit: number) =>
   after.bonus && !before.bonus && other.bonus
-  || after.action && !before.action && (other.action || other.attacking)
+  || acted(after) && !acted(before) && (other.action || after.action && other.attacking)
   || after.attacks > before.attacks && (other.action || after.attacks + other.attacks > limit);
 
 /**

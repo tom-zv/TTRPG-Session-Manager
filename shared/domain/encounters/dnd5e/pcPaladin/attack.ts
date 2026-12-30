@@ -69,8 +69,15 @@ export function attackLimit({ sheet }: Context, weapon: AttackWeapon) {
 export const attacksSpent = ({ sheet, state }: Pick<Context, "sheet" | "state">, count = state.attacks?.count ?? 0) =>
   count + (state.turn ? companionCosts(sheet.play.primalBeast?.turn).attacks : 0);
 
+/** A later attack belongs to an action that was paid before, unless the companion took that action for something else. */
+const actionGone = ({ sheet, state }: Pick<Context, "sheet" | "state">) =>
+  state.turn && companionCosts(sheet.play.primalBeast?.turn).action
+    ? refuse("Your action was used with your companion. It returns at the start of your next turn.") : undefined;
+
 /** An attack replaced by a class feature still belongs to the same Attack action. */
 export function takeAttack({ sheet, state }: Pick<Context, "sheet" | "state">, attacks: PaladinAttacks, limit: number, lines: string[]): PcTiming | Refusal {
+  const gone = actionGone({ sheet, state });
+  if (gone) return gone;
   if (state.turn && attacksSpent({ sheet, state }, attacks.count) >= limit) return refuse("No attacks remain in this Attack action.");
   const first = !attacks.count && state.turn && state.turn.action !== PALADIN_TRAITS.sacredWeapon.name
     && state.turn.action !== PALADIN_TRAITS.vow.name;
@@ -88,6 +95,8 @@ function payAttack(context: Context, weapon: AttackWeapon, action: PaladinAttack
   const attacks: PaladinAttacks = { ...prior ?? { count: 0 } };
   let timing: PcTiming = "other";
   delete attacks.cleave;
+  const gone = mode === "cleave" || mode === "nick" ? actionGone(context) : undefined;
+  if (gone) return gone;
   if (mode === "normal") {
     const taken = takeAttack(context, attacks, limit, lines);
     if (typeof taken !== "string") return taken;

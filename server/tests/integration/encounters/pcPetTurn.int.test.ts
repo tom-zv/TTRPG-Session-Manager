@@ -387,6 +387,84 @@ describe.skipIf(!existsSync(pinnedData))("a Hunter whose Paladin turn is tracked
     expect(await t.costs()).toEqual(traded);
   }, 60_000);
 
+  test.each(["personal", "traded"] as const)("with the %s attack first, a turn that ends, comes back and ends again charges nothing", async first => {
+    const t = await crusader("survival", 5, 1);
+    const swap = async () => { expect(await t.act(t.trade)).toEqual(ok); };
+    await (first === "personal" ? t.attack() : swap());
+    await (first === "personal" ? swap() : t.attack());
+    const all = await t.costs();
+    expect(all).toMatchObject({ pet: { attacks: 1 }, attacks: 1 });
+    await t.advance();
+    const over = await t.costs();
+    expect(over).toMatchObject({ pet: { attacks: 1 }, turn: { action: "Attack · Unarmed Strike" } });
+    for (let i = 0; i < 2; i++) {
+      await t.correct(true);
+      encounterEngineManager.discardEngine(t.encounterId);
+      expect(await t.costs()).toEqual(all);
+      await t.refused(() => t.act({ type: "attack", stamp: t.stamp }));
+      await t.correct(true);
+      expect(await t.costs()).toEqual(over);
+    }
+    // The next turn pays anew.
+    for (let i = 0; i < 2; i++) await t.advance();
+    await t.attack();
+    expect(await t.act(t.trade)).toEqual(ok);
+  }, 60_000);
+
+  test("a trade and the end of its turn come back as one group, unless an attack was made in its place", async () => {
+    const t = await crusader("survival", 5, 1);
+    await t.attack();
+    expect(await t.act(t.trade)).toEqual(ok);
+    const trade = (await t.history())[0].operationId;
+    const all = await t.costs();
+    await t.advance();
+    const over = await t.costs();
+    await t.group(trade, "rewind");
+    expect(await t.costs()).toEqual({ ...all, pet: undefined });
+    await t.group(trade, "redo");
+    expect(await t.costs()).toEqual(over);
+    // An attack made in its place is a real cost.
+    await t.group(trade, "rewind");
+    await t.attack();
+    await expect(t.group(trade, "redo")).rejects.toThrow("resource");
+    expect(await t.costs()).toEqual({ ...all, pet: undefined, attacks: 2 });
+  }, 60_000);
+
+  test("a trade taken back before the turn ended is not replayed after it", async () => {
+    const t = await crusader("survival", 5, 1);
+    await t.attack();
+    expect(await t.act(t.trade)).toEqual(ok);
+    const trade = (await t.history())[0].operationId;
+    await t.correct();
+    await t.attack();
+    await t.advance();
+    const answer = (await t.history(true)).find(row => row.operationId === trade)!.correction;
+    expect(answer).toMatchObject({ ok: false, reason: "dependency" });
+  }, 60_000);
+
+  test("tracking that starts after an attack knows its action, and an untracked attack does not free a spent one", async () => {
+    const t = await crusader("survival", 5, 1, false);
+    const track = () => t.paladin({ kind: "turn", step: "start" });
+    await t.attack();
+    await track();
+    expect(await t.costs()).toMatchObject({ turn: { action: "Attack" }, attacks: 1 });
+    await t.hp(99);
+    await t.refused(() => t.act(t.revive));
+    await t.attack();
+    await t.attack(409);
+    for (let i = 0; i < 3; i++) await t.advance();
+    await t.paladin({ kind: "turn", step: "stop" });
+    expect(await t.act(t.revive)).toEqual(ok);
+    await t.attack();
+    await track();
+    await t.attack(409);
+    // Taking the revival back frees that action. Redo then finds it spent on the Attack.
+    await t.correct();
+    await t.attack();
+    expect(await t.redo()).toMatchObject({ ok: false, reason: "resource" });
+    expect((await t.app.read()).play.spent[slot] ?? 0).toBe(0);
+  }, 60_000);
+
   test("without tracking the Paladin's actions stay with the table", async () => {
     const t = await crusader("mastery", 6, 1, false);
     expect(await t.act(haste(t))).toEqual(ok);

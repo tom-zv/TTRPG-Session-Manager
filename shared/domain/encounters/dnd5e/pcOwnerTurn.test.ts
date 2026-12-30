@@ -77,3 +77,28 @@ test.each([["Bless", "action", { action: "spell" }], ["Word", "bonus action", { 
   expect(result.change.play?.primalBeast?.turn).toMatchObject(turn);
   expect(result.change.play?.spent).toMatchObject({ "slot:1": 1 });
 });
+
+describe("tracking that starts in the middle of a turn", () => {
+  const start: PaladinAction = { kind: "turn", step: "start" };
+  const abjure: PaladinAction = { kind: "group", rule: "abjure", confirmed: true, targets: [{ name: "Ogre", feet: 5 }] };
+  const after = (sheet: PcSheet, ...actions: PaladinAction[]) => actions.reduce((held, action) => {
+    const result = applyPcSheetCommand(held, { kind: "paladin", action, expected: held.revisions });
+    if (!result.ok) throw new Error(JSON.stringify(result.issue));
+    return { ...held, play: result.change.play! };
+  }, sheet);
+
+  test.each<[string, BeastTurn, PaladinAction[], [abjure: boolean, attack: boolean, trade: boolean]]>([
+    ["nothing recorded", {}, [start], [true, true, true]],
+    ["an attack recorded before", {}, [attack, start], [false, true, true]],
+    ["an attack recorded before and one since", {}, [attack, start, attack], [false, false, false]],
+    ["an attack before and one traded", { order: "strike", cost: "attack", attacks: 1 }, [attack, start], [false, false, false]],
+    ["another action since", {}, [start, abjure], [false, false, false]],
+    ["a revival before", { action: "magic" }, [start], [false, false, false]],
+    ["a revival and an untracked attack before", { action: "magic" }, [attack, start], [false, false, false]],
+    ["tracking off again", { action: "magic" }, [attack, start, { kind: "turn", step: "stop" }], [true, true, false]],
+  ])("%s", (_, turn, actions, allowed) => {
+    const sheet = after(table({}, turn), ...actions);
+    const free = { ...sheet, play: { ...sheet.play, primalBeast: { ...sheet.play.primalBeast!, turn: { ...turn, order: undefined } } } };
+    expect([holy(sheet, abjure), holy(sheet, attack), pet(free, trade)]).toEqual(allowed);
+  });
+});

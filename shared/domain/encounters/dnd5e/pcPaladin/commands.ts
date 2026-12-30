@@ -104,7 +104,8 @@ export function planPaladin(sheet: PcSheet, action: PaladinAction, payments: Pal
         }
       } else if (live) {
         if (state.turn) return refuse("Advance the turn on the encounter board.", "liveAuthority");
-        state.turn = {};
+        // Attacks already recorded this turn took its action. The board clears them when a turn starts.
+        state.turn = state.attacks?.count ? { action: "Attack" } : {};
         state.turnRevision = sheet.revisions.play + 1;
         if (authority.combat.ownTurn === false) state.offTurn = true;
       } else {

@@ -24,6 +24,7 @@ function redo(pet: BeastTurn, holy: Claims, ...steps: Step[]) {
   checkOwnerTurn({ beasts: new Map([[1, { buildRevision: 1, owner }]]), paladins: undefined }, ordered, replay);
   return replay.resolve();
 }
+const mace = { turn: { action: "Mace" }, attacks: { count: 1 } };
 const bonus = { "bonus action": "Lay on Hands" };
 
 test.each<[string, boolean, Parameters<typeof redo>]>([
@@ -34,6 +35,9 @@ test.each<[string, boolean, Parameters<typeof redo>]>([
   ["a revival over the Attack action", false, [{}, { turn: { action: "Mace" }, attacks: { count: 1 } }, { pet: [{}, { action: "magic" }] }]],
   ["a Paladin's Bonus Action over an order", false, [{ bonus: true }, { turn: {} }, { holy: [{ turn: {} }, { turn: { "bonus action": "Druid spell" } }] }]],
   ["a Paladin's action over a traded attack", false, [{ attacks: 1 }, { turn: {} }, { holy: [{ turn: {} }, { turn: { action: "Druid spell" } }] }]],
+  ["a turn's end, which drops the attack count beside a traded attack", true, [{ attacks: 1 }, mace, { holy: [mace, { turn: mace.turn }] }]],
+  ["an attack over the companion's action", false, [{ action: "magic" }, {}, { holy: [{ turn: {} }, mace] }]],
+  ["a trade after both attacks were made", false, [{}, { turn: mace.turn, attacks: { count: 2 } }, { pet: [{}, { order: "strike", cost: "attack", attacks: 1 }] }]],
   ["one cast that both records counted", true, [{}, { turn: {} }, { pet: [{}, { bonus: true }], holy: [{ turn: {} }, { turn: { "bonus action": "Healing Word" } }] }]],
   ["an order while nothing is tracked", true, [{}, { attacks: { count: 1 } }, { pet: [{}, { bonus: true }] }]],
   ["the next turn, whose order finds a fresh Bonus Action", true, [{}, { turn: bonus },
