@@ -2,7 +2,7 @@ import { useState } from "react";
 import { auraActive, auraRadius } from "shared/domain/encounters/dnd5e/pcPaladin/aura.js";
 import { currentPaladinState } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
 import { boardBloodHp } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
-import { companionCosts } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
+import { companionCosts, companionTurn } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
 import { PALADIN_OATHS, PALADIN_TRAITS, deathKnight, paladinOf, type PaladinTrait } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -42,7 +42,7 @@ function Turn({ controls }: { controls: Controls }) {
   const live = authority.kind === "live";
   const reactionIssue = useReactionBlock();
   const blood = boardBloodHp(controls.sheet, state);
-  const companion = companionCosts(controls.sheet.play.primalBeast?.turn);
+  const companion = companionCosts(companionTurn(controls.sheet.play));
   const shared = { action: companion.action || companion.attacking, "bonus action": companion.bonus };
   return <>
     <strong>Turn and duration</strong>

@@ -3,6 +3,8 @@ import { castingTools } from "../artificer/casting.js";
 import { classCasting } from "../pcClassRules.js";
 import { pcSpellMarks } from "../pcSpellGrants.js";
 import { sheetConcentration } from "../pcConcentration.js";
+import { companionTurn } from "../pcOwnerTurn.js";
+import { liveCompanion, withCompanionTurn } from "../pcRangerBeast.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
@@ -24,14 +26,15 @@ const UNREAD = "The Compendium entry behind this is not available.";
 /** Preview an earlier use with its counter and casting action available again. Nothing is written. */
 function askSheet(sheet: PcSheet, command: UseSheetCommand, pool: PcPoolView, marked: boolean) {
   if (!marked) return previewPcSheetCommand(sheet, command);
-  const play = { ...sheet.play, spent: { ...sheet.play.spent } };
+  let play = { ...sheet.play, spent: { ...sheet.play.spent } };
   if (pool.spent && pool.capacity) setPoolSpent(play.spent, pool, Math.min(pool.spent, pool.capacity) - 1);
-  if (command.kind === "cast" && play.primalBeast?.turn) {
-    const turn = { ...play.primalBeast.turn };
+  const companion = command.kind === "cast" && liveCompanion(sheet);
+  if (companion && companionTurn(play)) {
+    const turn = { ...companionTurn(play) };
     delete turn.bonus;
     delete turn.action;
     delete turn.attacks;
-    play.primalBeast = { ...play.primalBeast, turn };
+    play = withCompanionTurn(play, companion, turn);
   }
   if (command.kind === "cast" && play.paladin?.turn) {
     const turn = { ...play.paladin.turn };

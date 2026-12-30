@@ -1,6 +1,6 @@
 import type { MasteryAction, UndeadSpirit } from "shared/DTO/pcSheets/paladin.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { takeAttack } from "./attack.js";
+import { replaceableAttacks, takeAttack } from "./attack.js";
 import { castPaladinSpell, paladinMagic, revisedSpell } from "./casting.js";
 import { runicEffect, wieldedRune } from "./deathKnight.js";
 import { incapacitated, paladinConditions, paladinPool } from "./state.js";
@@ -26,7 +26,7 @@ function frost(context: PaladinUse, action: Extract<MasteryAction, { kind: "fros
   const lines = [`30 ft. cone · DEX DC ${dc} · ${roll} cold or ${Math.floor(roll / 2)} on success`];
   if (wieldedRune(state)?.rune === "Frost") lines.push("Ignore cold resistance");
   for (const row of targets) lines.push(`${row.name} · ${row.saved ? Math.floor(roll / 2) : roll} cold`);
-  const limit = sheet.calculated.attacksPerAction;
+  const limit = replaceableAttacks(context);
   const attacks = !state.turn && (state.attacks?.count ?? 0) >= limit ? { count: 0 } : { ...state.attacks ?? { count: 0 } };
   delete attacks.cleave;
   const timing = takeAttack(context, attacks, limit, lines);

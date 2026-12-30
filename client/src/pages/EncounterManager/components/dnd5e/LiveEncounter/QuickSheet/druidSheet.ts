@@ -1,6 +1,7 @@
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { mayKeepCompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { hasPcConditionExpired } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
@@ -20,7 +21,7 @@ export function liveDruid(sheet: PcSheet, encounterId: number, entity?: DnD5eEnt
   const now = Date.now();
   const vitals = { ...sheet.vitals, currentHp, maxHp, tempHp: tempHp ?? 0, exhaustion: exhaustion ?? sheet.vitals.exhaustion,
     conditions: (conditions ?? []).flatMap(row => row.carry && !hasPcConditionExpired(row.carry, now) ? [row.carry] : []) };
-  const combat = { ...authority.combat, ...((paladin || sheet.play.primalBeast) && ownTurn !== undefined && { ownTurn }), reactionUsed, isConcentrating: entity.isConcentrating, conditions: conditions?.filter(row => !row.carry) ?? null };
+  const combat = { ...authority.combat, ...((paladin || mayKeepCompanionTurn(sheet.build, sheet.play)) && ownTurn !== undefined && { ownTurn }), reactionUsed, isConcentrating: entity.isConcentrating, conditions: conditions?.filter(row => !row.carry) ?? null };
   const live = { ...authority, vitals, combat, druidTurn: ownTurn ?? authority.druidTurn };
   const shown = { ...sheet, vitals, context: { ...sheet.context, authority: live } };
   if (wizard || paladin) shown.calculated = calculatePcSheetPreview(shown);

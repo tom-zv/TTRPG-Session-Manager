@@ -9,7 +9,7 @@ import { pcSpellMark } from "./pcSpellGrants.js";
 export const favored = "favored" as PcManualPoolId;
 export const tireless = "tireless" as PcManualPoolId;
 export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20, ranger: 1, beastMaster: 30, companion: 31, hunter: 2, beastMastery: 32, petSpecialization: 33, heading: 34,
-  olderBeastMaster: 35, olderHeading: 36, bond: 37, olderCompanion: 38, drakewarden: 39, drakeHeading: 40, drake: 41, fang: 42, breath: 43, perfected: 44, training: 45, fury: 46, share: 47 };
+  olderBeastMaster: 35, olderHeading: 36, bond: 37, olderCompanion: 38, drakewarden: 39, drakeHeading: 40, drake: 41, fang: 42, breath: 43, perfected: 44, training: 45, fury: 46, share: 47, olderTraining: 48, olderFury: 49, olderShare: 50 };
 
 export const companion = "companion" as PcFeatureId;
 /** The revised Beast Master's level 3 feature with its saved answer, as the import and the Build dialog leave it. */
@@ -43,6 +43,11 @@ export function olderMaster(sheet: PcSheet, kind: "phb" | "tce", form = "beast-o
   { ...shared, id: companion, name, source: { catalogId: kind === "phb" ? printed.bond : printed.olderCompanion, name },
     from: { ref: `feature:${heading}`, choice: `${choice}-${answer}` },
     choices: kind === "tce" ? [{ key: "branch.primal-companion", selections: [{ key: form, label: form }] }] : [] });
+  for (const [level, catalogId, title] of [[7, printed.olderTraining, "Exceptional Training"], [11, printed.olderFury, "Bestial Fury"], [15, printed.olderShare, "Share Spells"]] as const) {
+    if (entry.level >= level) build.features.push({ id: ("older" + level) as PcFeatureId, classId: entry.id, level, name: title,
+      category: "subclass", poolIds: [], paragraphs: [], choices: [],
+      source: { catalogId, name: title, applied: [PC_AWARD_MARK + "subclass:" + entry.id] } });
+  }
   return rebuilt(sheet, build);
 }
 /** A Warcraft Hunter with two answered weapon masteries: Beast Mastery, or Survival with the borrowed revised subclass. */

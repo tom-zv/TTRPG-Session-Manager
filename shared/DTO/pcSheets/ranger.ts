@@ -12,7 +12,7 @@ export interface PrimalBeastGrant {
   classId: PcClassId;
   featureId: PcFeatureId;
   form?: BeastForm;
-  /** The revised subclass's own later awards, resolved before redaction. */
+  /** The later awards of the same subclass and printing, resolved before redaction. */
   training?: true;
   fury?: true;
   share?: true;
@@ -45,15 +45,20 @@ export interface BeastMastery {
   given?: Omit<WeaponMasteryPick, "label"> & { family: PetFamily };
 }
 
-export const BEAST_ORDERS = ["strike", "dash", "disengage", "dodge", "help", "other"] as const;
+export const BEAST_ORDERS = ["strike", "multiattack", "dash", "disengage", "dodge", "help", "other"] as const;
+export type BeastOrderName = typeof BEAST_ORDERS[number];
 export const BEAST_MANEUVERS = ["dash", "disengage", "dodge", "help"] as const;
 export interface BeastTurn {
   /** `spell`: the one of its specialization, cast by the beast itself. */
-  order?: typeof BEAST_ORDERS[number] | "spell";
-  cost?: "bonus" | "attack" | "free";
+  order?: BeastOrderName | "spell";
+  /** `action`: a 2014 companion's command. */
+  cost?: "bonus" | "attack" | "free" | "action";
   maneuver?: typeof BEAST_MANEUVERS[number];
+  /** Attacks of the owner: made, or traded away. */
   attacks?: number;
-  action?: "magic" | "spell";
+  /** `command`: a 2014 companion was told to Attack, which can leave its Ranger one attack. `order`: told anything else.
+   * `drakeBreath`: exhaled by the drake, not by its Ranger. */
+  action?: "magic" | "spell" | "command" | "order" | "breath" | "drakeBreath";
   bonus?: true;
   reaction?: true;
   markedHit?: "1d6" | "1d10";
@@ -61,9 +66,23 @@ export interface BeastTurn {
   spell?: { name: string; at: number; shared?: true };
 }
 
+/** The drake acts right after its Ranger. Kept beside the body, because its Ranger's costs outlast a drake that is gone. */
+export interface DrakeTurn extends BeastTurn {
+  classId: PcClassId;
+  featureId: PcFeatureId;
+  /** From the end of its Ranger's turn until the next turn ends. Without an order it Dodges. */
+  due?: { order?: BeastTurn["order"]; acted?: BeastOrderName };
+}
+
 export type BeastOrder =
-  | { type: "order"; stamp: number; cost: NonNullable<BeastTurn["cost"]>; order: typeof BEAST_ORDERS[number]; maneuver?: BeastTurn["maneuver"] }
-  | { type: "attack" | "reaction"; stamp: number }
+  | { type: "order"; stamp: number; cost: NonNullable<BeastTurn["cost"]>; order: BeastOrderName; maneuver?: BeastTurn["maneuver"];
+    /** A 2014 companion acts on its own while its Ranger is away. Only the table knows. */
+    absent?: true }
+  /** Without a `stamp`: a Drakewarden's own attack while no drake is present. */
+  | { type: "attack"; stamp?: number }
+  | { type: "reaction"; stamp: number }
+  /** The drake takes its turn. Its order is chosen only when its Ranger could give none. */
+  | { type: "act"; stamp: number; order: BeastOrderName }
   | { type: "markedHit"; stamp: number; applicationId: number; quarryId: number }
   | { type: "share"; stamp: number; castAt: number; selfWithin30: true };
 
@@ -87,7 +106,7 @@ export interface PrimalBeast {
   hitDiceSpent?: number;
   /** The slot is paid. The fallen beast returns once the minute has passed. */
   returning?: true;
-  /** Only on the bound revised Ranger's body. */
+  /** Only on the bound Ranger's body. */
   turn?: BeastTurn;
   returnRound?: number;
   /** The play revision that brought this body. Every command names it, so none reaches a later body. */
@@ -104,6 +123,8 @@ export interface BondedBeast {
   hp: number;
   tempHp?: number;
   hitDiceSpent?: number;
+  /** Only on the bound Ranger's body. */
+  turn?: BeastTurn;
   /** As `PrimalBeast.stamp`. */
   stamp: number;
 }
@@ -133,8 +154,8 @@ export type PrimalBeastAction =
   | BeastOrder
   /** Only a replacement names a body. Only a repeat names a slot. */
   | { type: "summonDrake"; essence: DrakeEssence; stamp?: number; poolId?: PcPoolId }
-  /** The cone can start at the Ranger even with no drake. */
-  | { type: "breath"; damage: DrakeEssence; poolId?: PcPoolId }
+  /** The cone starts at the Ranger, even with no drake, or at the drake that `stamp` names. */
+  | { type: "breath"; damage: DrakeEssence; poolId?: PcPoolId; stamp?: number }
   | ({ type: "summon"; damage?: BeastDamage; mastery?: BeastMasteryAnswer } & BeastFamilyChoice)
   | { type: "damage" | "heal" | "tempHp"; stamp: number; amount: number }
   /** A 2014 companion. After the first one, `stamp` names the dead beast, and the table confirms the 8 hours with the new one. */
@@ -147,7 +168,7 @@ export type PrimalBeastAction =
   | { type: "distance"; stamp: number; within: boolean }
   /** The beast casts the spell of its specialization, once per Long Rest of its Ranger. In an encounter it is the beast's action, so the
    * order names its cost. It never takes the place of an attack. */
-  | { type: "spell"; stamp: number; cost?: Exclude<BeastTurn["cost"], "attack">; maneuver?: BeastTurn["maneuver"] }
+  | { type: "spell"; stamp: number; cost?: "bonus" | "free"; maneuver?: BeastTurn["maneuver"] }
   /** The Ranger died, not merely fell. The beast vanishes. */
   | { type: "ownerDied"; stamp: number };
 

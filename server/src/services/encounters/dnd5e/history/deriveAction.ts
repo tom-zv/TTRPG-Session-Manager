@@ -21,6 +21,7 @@ import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5
 import type { PreparedDamage } from "../damageRequest.js";
 import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
+import type { CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { beastParts } from "./beastHistory.js";
 import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
 
@@ -680,8 +681,13 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       write.add(`beast:${entityId}:${key}`);
     }
     if (!pools && !cast) continue;
-    read.add(`beast:${entityId}:vanished`);
-    read.add(`beast:${entityId}:health`);
+    // A Drakewarden pays for Breath, an attack or a cast with no drake at all. A command, a Reaction and a Breath that starts at the
+    // drake need the body.
+    const turn: CompanionTurn | undefined = after.beast.turn;
+    if (after.kind !== "drake" || turn?.action === "drakeBreath" && parts.includes("action") || parts.some(part => part === "order" || part === "reaction" || part === "due")) {
+      read.add(`beast:${entityId}:vanished`);
+      read.add(`beast:${entityId}:health`);
+    }
     observe(find(instanceId));
     read.add("turn");
     // Giving an order, attacking or casting checks incapacity, not the amount of HP.

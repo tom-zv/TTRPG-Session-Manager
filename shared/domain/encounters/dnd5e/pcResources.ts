@@ -1,5 +1,6 @@
 import { spellTiming } from "./pcPlayEntries.js";
-import { beastCast, revisedMaster, type BeastBoard } from "./pcBeastTurn.js";
+import { beastCast, type BeastBoard } from "./pcBeastTurn.js";
+import { companionTurn } from "./pcOwnerTurn.js";
 import { markCopy } from "./pcRangerMark.js";
 import { tirelessHp } from "./pcRanger.js";
 import { payHaunt, planWinterCast } from "./pcWinterWalker.js";
@@ -75,7 +76,7 @@ import { planDruid } from "./pcDruid/commands.js";
 import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDruid/spells.js";
 import { INNERVATE_SLOT, pcDruid } from "./pcDruid/rules.js";
 import { isBeastSpellPool, withBeastSpellReady, withOneBeastSpell } from "./pcBeastSpell.js";
-import { activeDeath, BEAST_SPELL_IN_COMBAT, primalCompanion, planPrimalBeast, restPrimalBeast } from "./pcRangerBeast.js";
+import { activeDeath, BEAST_SPELL_IN_COMBAT, liveCompanion, planPrimalBeast, restPrimalBeast, withCompanionTurn } from "./pcRangerBeast.js";
 import { guardianPool } from "./pcDruid/guardian.js";
 import type { PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
 import type { BondedBeast } from "shared/DTO/pcSheets/ranger.js";
@@ -1100,14 +1101,16 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   if ("ok" in result) return result;
   const { change } = result;
   if (result.cast && command.kind === "cast" && row && sheet.context.authority.kind === "live") {
-    const companion = primalCompanion(resolved);
-    if (companion?.beast && revisedMaster(companion.grant)) {
+    const companion = liveCompanion(resolved);
+    // A Drakewarden pays for Breath with the same action, even with no drake.
+    if (companion && (companion.beast || companion.kind === "drake" && companion.grant.breath)) {
       const time = options.paladinCastingTime?.(row) ?? row.details?.castingTime ?? options.monkCasting?.catalog?.(row)?.castingTime ?? row.magic?.castingUnit;
       const mark = !!markCopy(sheet.huntersMarks, command);
       const when = mark ? "bonus action" : options.reaction ? "reaction" : timing?.longCast ? "action" : spellTiming(time);
-      const next = beastCast(resolved, companion.grant, companion.beast, when, row.name, mark);
+      const shares = companion.kind !== "drake" && !!companion.grant.share && !!companion.beast?.hp;
+      const next = beastCast(resolved, companionTurn(resolved.play), shares, when, row.name, mark);
       if (next && "ok" in next) return next;
-      if (next) change.play = { ...change.play ?? sheet.play, primalBeast: next };
+      if (next) change.play = withCompanionTurn(change.play ?? sheet.play, companion, next);
     }
   }
   rememberMageCast(resolved, command, result, options.mageItemSpell);
@@ -1194,6 +1197,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     change.play = { ...change.play };
     delete change.play.primalBeast;
     delete change.play.drake;
+    delete change.play.drakeTurn;
   }
   if (sheet.context.authority.kind === "live" && change.play?.paladin) {
     change.play = releaseBloodMaximum(sheet.play, change.play, sheet.vitals.maxHp);

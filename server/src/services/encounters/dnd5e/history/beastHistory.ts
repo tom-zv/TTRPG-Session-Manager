@@ -1,5 +1,6 @@
-import type { BeastTurn, PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
+import type { BeastTurn, Drake, PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
+import { withCompanionTurn, type CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { readPcSheetRow, type PcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import type { PoolFact } from "src/api/pcSheets/pcReactionUse.js";
@@ -7,12 +8,43 @@ import type { SqlExecutor } from "src/db.js";
 import type { ActionRecord } from "./actionRecord.js";
 import type { FieldReplay } from "./fieldReplay.js";
 
-/** `used`: its specialization's spell is spent. Absent: not spent, or for `putBeast` nothing to change. */
-type Body = { beast: PrimalBeast; vanished: boolean; used?: boolean };
-const body = (play?: PcPlayState | null): Body | undefined => {
-  const beast = play?.primalBeast ?? play?.beastOnReset;
-  return beast && { beast, vanished: !play?.primalBeast, ...(play?.beastSpellSpent && { used: true }) };
-};
+type Held = Pick<PrimalBeast, "classId" | "featureId" | "stamp"> & Partial<Omit<PrimalBeast, "turn">> & { turn?: CompanionTurn };
+/** `kind`: a 2014 companion or a drake, whose record names only what an encounter can change. Absent: a Primal Companion's whole body.
+ * `used`: its specialization's spell is spent. Absent: not spent, or for `putBeast` nothing to change. */
+type Body = ({ kind?: undefined; beast: PrimalBeast } | { kind: "bonded" | "drake"; beast: Held }) & { vanished: boolean; used?: boolean };
+type Kind = Body["kind"] | "primal";
+
+/** A drake that is present wins on an older pair of grants, as it does on the sheet. */
+function kindOf({ drake, drakeTurn, drakeOnReset, primalBeast, beastOnReset, bondedBeast }: PcPlayState): Kind {
+  if (drake || drakeTurn || drakeOnReset) return "drake";
+  return primalBeast || beastOnReset ? "primal" : bondedBeast && "bonded";
+}
+
+function body(play: PcPlayState | null | undefined, kind: Kind, owner?: Pick<Held, "classId" | "featureId">): Body | undefined {
+  if (!play || !kind) return;
+  if (kind === "drake") {
+    const { drake, drakeTurn, drakeOnReset } = play;
+    const held = drake ?? drakeOnReset;
+    const { classId, featureId, ...turn } = drakeTurn ?? held ?? owner ?? {};
+    if (!classId || !featureId) return;
+    // Its Ranger can pay with no drake present. No body has the stamp 0.
+    return { kind, beast: { classId, featureId, stamp: held?.stamp ?? 0, ...(drakeTurn && { turn }) }, vanished: !drake && !!drakeOnReset };
+  }
+  if (kind === "bonded") {
+    if (!play.bondedBeast) return;
+    const { classId, featureId, stamp, turn } = play.bondedBeast;
+    return { kind, beast: { classId, featureId, stamp, ...(turn && { turn }) }, vanished: false };
+  }
+  const beast = play.primalBeast ?? play.beastOnReset;
+  return beast && { beast, vanished: !play.primalBeast, ...(play.beastSpellSpent && { used: true }) };
+}
+
+/** Its Ranger's death alone hides a drake for a later correction. */
+export function vanishDrake(play: PcPlayState, drake: Drake): PcPlayState {
+  const next = { ...play, drakeOnReset: drake };
+  delete next.drake;
+  return next;
+}
 
 export interface BeastChange {
   entityId: number;
@@ -26,13 +58,26 @@ export interface BeastChange {
 }
 
 export function beastChange(entityId: number, instanceId: number, row: PcSheetRow, next: PcPlayState, pools?: PoolFact[], cast = false): BeastChange | undefined {
-  const before = body(row.play);
-  const after = body(next);
+  const kind = kindOf(next) ?? (row.play ? kindOf(row.play) : undefined);
+  const after = body(next, kind) ?? body(row.play, kind);
+  const before = body(row.play, kind, after?.beast);
   if (!before || !after || sameJson(before, after)) return;
   return { entityId, instanceId, buildRevision: row.buildRevision, before, after, ...(pools && { pools }), ...(cast && { cast: true }) };
 }
 
 export function putBeast(play: PcPlayState, state: Body): PcPlayState {
+  if (state.kind) {
+    const { drake, drakeOnReset } = play;
+    let next = play;
+    if (state.kind === "drake") {
+      if (state.vanished && drake) next = vanishDrake(play, drake);
+      else if (!state.vanished && drakeOnReset) {
+        next = { ...play, drake: drake ?? drakeOnReset };
+        delete next.drakeOnReset;
+      }
+    }
+    return withCompanionTurn(next, { kind: state.kind, grant: state.beast }, state.beast.turn);
+  }
   const next = { ...play };
   delete next.primalBeast;
   delete next.beastOnReset;
@@ -45,9 +90,10 @@ export function putBeast(play: PcPlayState, state: Body): PcPlayState {
 
 export async function beastStands(db: SqlExecutor, actions: readonly ActionRecord[], lock = false) {
   const stands = new Map<number, { buildRevision: number; body?: Body; owner?: Pick<PcSheetRow, "build" | "play"> }>();
-  for (const id of new Set(actions.flatMap(row => row.beasts?.map(change => change.entityId) ?? []))) {
+  const changes = new Map(actions.flatMap(row => row.beasts?.map(change => [change.entityId, change.after] as const) ?? []));
+  for (const [id, { kind = "primal", beast }] of changes) {
     const row = await readPcSheetRow(db, id, lock);
-    stands.set(id, { buildRevision: row.buildRevision, body: body(row.play), owner: row });
+    stands.set(id, { buildRevision: row.buildRevision, body: body(row.play, kind, beast), owner: row });
   }
   return stands;
 }
@@ -56,24 +102,25 @@ export async function beastStands(db: SqlExecutor, actions: readonly ActionRecor
 // but only the payment of that order links it to the action or bonus it used.
 const turnParts = {
   action: ["action", "attacks"], bonus: ["bonus"], order: ["order", "cost", "maneuver"],
-  reaction: ["reaction"], markedHit: ["markedHit"], spell: ["spell"],
-} as const satisfies Record<string, readonly (keyof BeastTurn)[]>;
+  reaction: ["reaction"], markedHit: ["markedHit"], spell: ["spell"], due: ["due"],
+} as const satisfies Record<string, readonly (keyof CompanionTurn)[]>;
 const health = ["hp", "tempHp", "returning", "returnRound"] as const;
 type Part = keyof typeof turnParts | "health" | "vanished" | "used" | "apart";
 const parts: Part[] = ["vanished", "health", "used", "apart", ...Object.keys(turnParts) as (keyof typeof turnParts)[]];
 
 function value({ beast, vanished, used }: Body, part: Part) {
+  const turn: CompanionTurn | undefined = beast.turn;
   if (part === "vanished") return vanished;
   if (part === "used") return !!used;
   if (part === "apart") return !!beast.apart;
   if (part === "health") return health.map(key => beast[key]);
-  return turnParts[part].map(key => beast.turn?.[key]);
+  return turnParts[part].map(key => turn?.[key]);
 }
 
 /** Action and bonus costs are independent of which cast the player can still share. A beast returns beside its Ranger with the
  * HP that being near gives, so its return always owns the distance too. */
 export function beastParts({ before, after }: BeastChange) {
-  const returned = !!before.beast.returning && after.beast.hp > 0;
+  const returned = !!before.beast.returning && !!after.beast.hp;
   return parts.filter(part => part === "apart" && returned || !sameJson(value(before, part), value(after, part)));
 }
 
@@ -91,9 +138,10 @@ function restore(state: Body, part: Part, to: Body, offer?: BeastTurn["spell"]) 
       else Object.assign(state.beast, { [key]: to.beast[key] });
     }
   } else {
-    const turn = { ...state.beast.turn };
+    const turn: CompanionTurn = { ...state.beast.turn };
+    const source: CompanionTurn | undefined = to.beast.turn;
     for (const key of turnParts[part]) {
-      const value = key === "spell" ? offer : to.beast.turn?.[key];
+      const value = key === "spell" ? offer : source?.[key];
       if (value === undefined) delete turn[key];
       else Object.assign(turn, { [key]: value });
     }
@@ -136,6 +184,16 @@ function projectOffers(history: ReadonlyMap<string, ActionRecord>, selected: Rea
   return { current, corrected };
 }
 
+/** A drake can go at 0 HP while what its Ranger paid still stands. Taking that back needs no drake. Giving it an order again does, and
+ * so does whatever else the drake itself did. */
+function needsDrake(change: BeastChange, redo: boolean) {
+  const { before, after } = change;
+  if (before.kind !== "drake") return true;
+  const parts = beastParts(change);
+  return parts.includes("vanished") || redo && (after.beast.turn?.action === "drakeBreath" && parts.includes("action")
+    || parts.some(part => part === "order" || part === "reaction" || part === "due"));
+}
+
 /** Compare every step before applying any. A mismatch keeps just that field and its
  * paired payment across the range, including any other fields bought by that payment. */
 export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>> | undefined, ordered: readonly ActionRecord[],
@@ -150,12 +208,13 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
       const { entityId, before, after } = change;
       const stand = stands?.get(entityId);
       const current = stand?.body;
-      const valid = !!current && current.beast.stamp === before.beast.stamp && current.beast.classId === before.beast.classId
+      const present = current?.beast.stamp === before.beast.stamp;
+      const valid = !!current && (present || !needsDrake(change, replay.redo)) && current.beast.classId === before.beast.classId
         && current.beast.featureId === before.beast.featureId && stand?.buildRevision === change.buildRevision;
       const payment = change.pools || change.cast ? replay.payment(entityId, action.operationId) : undefined;
       payment?.check(valid);
       if (!current) continue;
-      const field = (part: Part) => replay.field(entityId, `beast/${before.beast.stamp}/${part}`);
+      const field = (part: Part) => replay.field(entityId, `beast/${before.kind === "drake" ? before.kind : before.beast.stamp}/${part}`);
       for (const part of beastParts(change)) {
         const step = field(part);
         step.check(valid);
@@ -182,7 +241,7 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
         }
         edits.push(() => {
           if (step.kept) return;
-          const state = results.get(entityId) ?? { ...current, beast: { ...current.beast } };
+          const state = results.get(entityId) ?? structuredClone(current);
           restore(state, part, replay.redo ? after : before, offer);
           results.set(entityId, state);
         });

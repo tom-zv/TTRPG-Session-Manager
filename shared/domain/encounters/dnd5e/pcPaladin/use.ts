@@ -2,7 +2,7 @@ import type { PaladinEffect, PaladinPrayerRest, PaladinState } from "shared/DTO/
 import type { PcConflictReason, PcInventoryRowId, PcPlayState, PcPoolId, PcSheet, PcSheetCommand, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import type { PcCastOutcome, PcCommandResult } from "../pcResources.js";
 import type { PaladinCatalog } from "./choices.js";
-import { companionCosts } from "../pcOwnerTurn.js";
+import { companionCosts, companionTurn } from "../pcOwnerTurn.js";
 import { devoutOptions } from "./devout.js";
 import { incapacitated, paladinConditions, paladinPool } from "./state.js";
 import { PALADIN_TRAITS, type Paladin, type PaladinTrait } from "./traits.js";
@@ -56,7 +56,7 @@ export function spendTime(sheet: PcSheet, state: PaladinState, when: PcTiming, t
   if (!state.turn) return;
   if (state.offTurn && when !== "reaction") return refuse("Start your next turn to take an action or bonus action.");
   if (state.turn[when]) return refuse(`Your ${when} was used for ${state.turn[when]}. It returns at the start of your next turn.`);
-  const companion = companionCosts(sheet.play.primalBeast?.turn);
+  const companion = companionCosts(companionTurn(sheet.play));
   // An attack made here and one traded to the companion belong to the same Attack action.
   const attack = (state.attacks?.count ?? 0) > (sheet.play.paladin?.attacks?.count ?? 0);
   if (when === "bonus action" && companion.bonus || when === "action" && (companion.action || companion.attacking && !attack)) {

@@ -9,6 +9,7 @@ import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { Check, Entry, Pick } from "../artificer/Controls.js";
 import { movement, rating } from "../druid/BeastChoices.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import { BondActions } from "./BeastActions.js";
 import { Health, OlderTraining, useBeastDesk, type BeastDesk } from "./PrimalCompanion.js";
 import styles from "../artificer/Workshop.module.css";
 import play from "./PrimalCompanion.module.css";
@@ -43,10 +44,10 @@ export function RangersCompanion() {
 
 function Panel({ companion }: { companion: Companion }) {
   const { desk, notes } = useBeastDesk();
-  const { beast, level } = companion;
+  const { grant, beast, level } = companion;
   return <div className={styles.workshop}>
     {notes}
-    {beast ? <Body key={beast.stamp} desk={desk} beast={beast} level={level} /> : <Bond desk={desk} />}
+    {beast ? <Body key={beast.stamp} desk={desk} grant={grant} beast={beast} level={level} /> : <Bond desk={desk} />}
   </div>;
 }
 
@@ -84,7 +85,7 @@ function Bond({ desk, dead }: { desk: BeastDesk; dead?: BondedBeast }) {
   </Entry>;
 }
 
-function Body({ desk, beast: bonded, level }: { desk: BeastDesk; beast: BondedBeast; level: number }) {
+function Body({ desk, grant, beast: bonded, level }: { desk: BeastDesk; grant: Companion["grant"]; beast: BondedBeast; level: number }) {
   const { sheet } = usePcSheetAdapter();
   const { beast } = bonded;
   const proficiency = sheet.calculated.proficiency;
@@ -101,6 +102,7 @@ function Body({ desk, beast: bonded, level }: { desk: BeastDesk; beast: BondedBe
       <Health desk={desk} beast={bonded} hp={hp} stats={stats} />
     </Entry>
     {!hp && <Bond desk={desk} dead={bonded} />}
+    {!!hp && <BondActions desk={desk} grant={grant} beast={bonded} multiattack={stats.multiattack} />}
     <Entry title="Attacks and actions">
       {beast.actions?.map((action, i) => {
         const attack = bondedAttack(action, proficiency);
@@ -111,16 +113,16 @@ function Body({ desk, beast: bonded, level }: { desk: BeastDesk; beast: BondedBe
           {!attack && ATTACK.test(action.description) && <p>Add your {formatModifier(proficiency)} to this attack’s roll and damage.</p>}
         </div>;
       })}
-      {level >= 11 && <p>Bestial Fury · When you command its Attack action, it makes two attacks{stats.multiattack && ", or takes its own Multiattack"}.</p>}
-      {level < 11 && stats.multiattack && <p>It can’t use its Multiattack on your command before Ranger level 11.</p>}
+      {grant.fury && <p>Bestial Fury · When you command its Attack action, it makes two attacks{stats.multiattack && ", or takes its own Multiattack"}.</p>}
+      {!grant.fury && stats.multiattack && <p>It can’t use its Multiattack on your command before Ranger level 11.</p>}
     </Entry>
     <Entry title="In combat">
       <p>It acts on your turn. You can command where it moves at no cost. Use your action to command it to Attack, Dash, Disengage or Help.
         Without a command it takes the Dodge action. It uses its reactions on its own.</p>
-      {level >= 5 && <p>Extra Attack · When you command it to Attack, you can make one weapon attack yourself.</p>}
+      {sheet.calculated.attacksPerAction > 1 && <p>Extra Attack · When you command it to Attack, you can make one weapon attack yourself.</p>}
       <p>While you are Incapacitated or absent, it acts on its own to protect you and itself.</p>
-      {level >= 7 && <OlderTraining />}
-      {level >= 15 && <p>Share Spells · A spell you cast on yourself can also affect the beast within 30 ft.</p>}
+      {grant.training && <OlderTraining />}
+      {grant.share && <p>Share Spells · A spell you cast on yourself can also affect the beast within 30 ft.</p>}
     </Entry>
     <Entry title="Abilities">
       <p>{Object.entries(beast.abilityScores).map(([key, score]) => `${key.toUpperCase()} ${score} (${formatModifier(Math.floor((score - 10) / 2))})`).join(" · ")}</p>

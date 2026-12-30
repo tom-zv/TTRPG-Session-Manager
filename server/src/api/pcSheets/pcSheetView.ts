@@ -435,9 +435,10 @@ export async function project(
     context,
     asOf: Date.now(),
   });
-  if (sheet.play.beastOnReset) {
+  if (sheet.play.beastOnReset || sheet.play.drakeOnReset) {
     sheet.play = { ...sheet.play };
     delete sheet.play.beastOnReset;
+    delete sheet.play.drakeOnReset;
   }
   const cast = sheet.play.mageCast;
   if (cast?.printing !== undefined) {

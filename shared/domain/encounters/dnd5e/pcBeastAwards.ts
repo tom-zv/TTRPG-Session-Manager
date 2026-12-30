@@ -15,6 +15,7 @@ export interface BeastPrintings {
   heading?: number;
   /** The 2014 subclass on loan to a revised parent, its level 3 feature, and the two companions that one chooses between. */
   olderBeastMaster?: number; olderHeading?: number; bond?: number; olderCompanion?: number;
+  olderTraining?: number; olderFury?: number; olderShare?: number;
   /** The revised Ranger and the classes of Azeroth on its progression. */
   classes?: ReadonlySet<number>;
   /** The FRHoF subclass, its level 3 feature, and the two features that change a cast of Hunter's Mark. */
@@ -98,6 +99,7 @@ export function olderCompanion(build: PcBuild, classId: PcClassId, printed: Beas
 export function settleBeastAwards(stored: PcBuild | null | undefined, build: PcBuild, printed: BeastPrintings): PcBuild {
   const levels = new Map([[printed.heading, 3], [printed.companion, 3], [printed.training, 7], [printed.fury, 11], [printed.share, 15], [printed.petSpecialization, 6],
     [printed.olderHeading, 3], [printed.bond, 3], [printed.olderCompanion, 3],
+    [printed.olderTraining, 7], [printed.olderFury, 11], [printed.olderShare, 15],
     [printed.drakeHeading, 3], [printed.drake, 3], [printed.fang, 7], [printed.breath, 11], [printed.perfected, 15],
     [printed.winterHeading, 3], [printed.rime, 3], [printed.haunt, 15]].flatMap(([id, level]) => id ? [[id, level!] as const] : []));
   const winter = new Set([printed.winterHeading, printed.rime, printed.haunt]);

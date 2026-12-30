@@ -4,6 +4,7 @@ import type {
   PcAttack, PcBuild, PcCalculatedSheet, PcFeature, PcFeatureId, PcPlayModule, PcPoolView, PcSheet, PcSpellView, PcTiming,
 } from "../../../DTO/pcSheets/types.js";
 import type { PcReaction, ReactionCost, ReactionUse } from "../../../DTO/pcSheets/reactions.js";
+import { drakeReaction } from "./pcDrakewarden.js";
 import { paladinActions } from "./pcPaladin/reactions.js";
 import { withFlashTiming } from "./artificer/rules.js";
 import { pcRecallText } from "./pcSpellRecall.js";
@@ -93,7 +94,7 @@ export function actionEntries(
   const features = withFlashTiming(sheet, entries);
   const covered = featuresInAttacks(features === entries ? sheet.build : { ...sheet.build, features });
   const monk = monkReactions(sheet);
-  const timed = paladinActions(sheet, features).filter(feature => monk.has(feature.id) || (feature.timing && !covered.has(feature.id)));
+  const timed = drakeReaction(sheet, paladinActions(sheet, features)).filter(feature => monk.has(feature.id) || (feature.timing && !covered.has(feature.id)));
   const named = new Set([...attacks, ...timed].map(entry => entry.name.trim().toLowerCase()));
   const entry = (key: string, label: string, suggested: boolean): PlayEntry =>
     ({ key, label, suggested, shown: shownBy(sheet.build, "actions", key, suggested) });

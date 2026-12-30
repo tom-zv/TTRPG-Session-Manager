@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { UNDEAD_FORMS, type MasteryAction, type PaladinTarget, type UndeadSpirit } from "shared/DTO/pcSheets/paladin.js";
-import { attacksSpent } from "shared/domain/encounters/dnd5e/pcPaladin/attack.js";
+import { attacksLeft, replaceableAttacks } from "shared/domain/encounters/dnd5e/pcPaladin/attack.js";
 import { paladinMagic, paladinSpells, revisedSpell } from "shared/domain/encounters/dnd5e/pcPaladin/casting.js";
 import { runicEffect } from "shared/domain/encounters/dnd5e/pcPaladin/deathKnight.js";
 import { masterySlots, spiritStats } from "shared/domain/encounters/dnd5e/pcPaladin/runicMastery.js";
@@ -36,7 +36,7 @@ function FrostMastery({ controls }: { controls: Controls }) {
   const [rolled, setRoll] = useState("");
   const [targets, setTargets] = useState<SavedTarget[]>([]);
   const { sheet, paladin, state } = controls;
-  const left = Math.max(0, sheet.calculated.attacksPerAction - attacksSpent(controls));
+  const left = attacksLeft(controls, replaceableAttacks(controls));
   return <div className={styles.group}>
     <strong>Runic Mastery · Frost</strong>
     <p>Replace one attack. {state.turn && `${left} left. `}30 ft. cone · DEX DC {paladinMagic(sheet, paladin).dc} for half damage.</p>

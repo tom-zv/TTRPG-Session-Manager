@@ -261,7 +261,7 @@ describe.skipIf(!existsSync(pinnedData))("Drakewarden on the player's sheet", ()
     expect((await app.read()).play.drake?.stamp).toBe(stamp);
   }, 60000);
 
-  test("the bound sheet accepts damage and Breath, refuses replacement and rest, and loses the drake on its owner's death", async () => {
+  test("the bound sheet accepts damage, leaves Breath to the board, refuses replacement and rest, and loses the drake on its owner's death", async () => {
     const app = await world();
     await app.advance(11);
     const { stamp } = (await app.act(summon)).play.drake!;
@@ -269,10 +269,8 @@ describe.skipIf(!existsSync(pinnedData))("Drakewarden on the player's sheet", ()
     await app.refuse({ ...summon, stamp, poolId: "slot:1" });
     await app.command({ ...long, expected: (await app.read()).revisions }).expect(409);
     expect((await app.act({ type: "damage", stamp, amount: 5 })).play.drake?.hp).toBe(55);
-    await fight.board.send({ type: "setConditions", values: { targetId: 0, conditions: [{ name: "Stunned", duration: 1, startedOnRound: 1 }] } });
     await app.refuse(breath);
-    await fight.board.send({ type: "setConditions", values: { targetId: 0, conditions: [] } });
-    expect(left(await app.act(breath))).toEqual([0, 0, undefined]);
+    expect(left(await app.read())).toEqual([0, 1, undefined]);
     await fight.board.send({ type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
     await fight.board.send({ type: "setDeathSaves", values: { targetId: 0, successes: 0, failures: 3 } });
     await fight.board.send(removeEntity(0));

@@ -3,7 +3,7 @@ import type {
 } from "shared/DTO/pcSheets/paladin.js";
 import type { PcTiming } from "shared/DTO/pcSheets/types.js";
 import { wieldedRune } from "./deathKnight.js";
-import { companionCosts } from "../pcOwnerTurn.js";
+import { attacksBesideCommand, companionCosts, companionTurn } from "../pcOwnerTurn.js";
 import { attackWeapons, type AttackWeapon } from "./armory.js";
 import { breakPeace, sameName } from "./capstone.js";
 import { paladinMagic } from "./casting.js";
@@ -60,18 +60,29 @@ export function attackStats(context: Context, weapon: AttackWeapon, input: Attac
     topple: 8 + weapon.modifier + sheet.calculated.proficiency };
 }
 
-export function attackLimit({ sheet }: Context, weapon: AttackWeapon) {
-  const { attacksPerAction, pactWeapon } = sheet.calculated;
-  return pactWeapon?.attackId === weapon.id ? Math.max(attacksPerAction, pactWeapon.attacks ?? 1) : attacksPerAction;
+/** What a tracked turn has paid through the companion. */
+const companionOf = ({ sheet, state }: Pick<Context, "sheet" | "state">) => companionCosts(state.turn && companionTurn(sheet.play));
+
+export function attackLimit(context: Context, weapon: AttackWeapon) {
+  const { attacksPerAction, pactWeapon } = context.sheet.calculated;
+  const limit = pactWeapon?.attackId === weapon.id ? Math.max(attacksPerAction, pactWeapon.attacks ?? 1) : attacksPerAction;
+  return companionOf(context).commanded ? attacksBesideCommand(limit) : limit;
 }
+
+/** As `attackLimit`, for a feature that replaces an attack of the Attack action. A 2014 command leaves only a weapon attack. */
+export const replaceableAttacks = (context: Pick<Context, "sheet" | "state">) => companionOf(context).commanded ? 0 : context.sheet.calculated.attacksPerAction;
 
 /** Attacks of this Attack action that were made or traded away, here and with the companion. */
 export const attacksSpent = ({ sheet, state }: Pick<Context, "sheet" | "state">, count = state.attacks?.count ?? 0) =>
-  count + (state.turn ? companionCosts(sheet.play.primalBeast?.turn).attacks : 0);
+  count + companionOf({ sheet, state }).attacks;
+
+/** What a sheet shows as left of `limit`. An action taken with the companion leaves none. */
+export const attacksLeft = (context: Pick<Context, "sheet" | "state">, limit: number) =>
+  companionOf(context).action ? 0 : Math.max(0, limit - attacksSpent(context));
 
 /** A later attack belongs to an action that was paid before, unless the companion took that action for something else. */
-const actionGone = ({ sheet, state }: Pick<Context, "sheet" | "state">) =>
-  state.turn && companionCosts(sheet.play.primalBeast?.turn).action
+const actionGone = (context: Pick<Context, "sheet" | "state">) =>
+  companionOf(context).action
     ? refuse("Your action was used with your companion. It returns at the start of your next turn.") : undefined;
 
 /** An attack replaced by a class feature still belongs to the same Attack action. */
@@ -81,10 +92,12 @@ export function takeAttack({ sheet, state }: Pick<Context, "sheet" | "state">, a
   if (state.turn && attacksSpent({ sheet, state }, attacks.count) >= limit) return refuse("No attacks remain in this Attack action.");
   const first = !attacks.count && state.turn && state.turn.action !== PALADIN_TRAITS.sacredWeapon.name
     && state.turn.action !== PALADIN_TRAITS.vow.name;
+  const { commanded } = companionOf({ sheet, state });
   if (!attacks.count) attacks.revision = sheet.revisions.play + 1;
   attacks.count++;
   if (state.turn) lines.push(`Attack ${attacksSpent({ sheet, state }, attacks.count)} of ${limit}`);
-  return first ? "action" : "other";
+  // The command took the action. This is the one attack that Extra Attack leaves beside it.
+  return first && !commanded ? "action" : "other";
 }
 
 /** The Light property grants one extra attack. Nick changes its timing, never its number. */
@@ -98,6 +111,7 @@ function payAttack(context: Context, weapon: AttackWeapon, action: PaladinAttack
   delete attacks.cleave;
   const gone = mode === "cleave" || mode === "nick" ? actionGone(context) : undefined;
   if (gone) return gone;
+  if ((mode === "nick" || mode === "light") && companionOf(context).commanded) return refuse("The Light property’s extra attack needs the Attack action. You used yours to command your companion.");
   if (mode === "normal") {
     const taken = takeAttack(context, attacks, limit, lines);
     if (typeof taken !== "string") return taken;

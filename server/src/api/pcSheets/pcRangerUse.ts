@@ -1,5 +1,6 @@
 import { rangerDiedOnBoard } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { beastMark } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
+import { companionTurn } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { PoolConnection } from "mysql2/promise";
@@ -69,6 +70,6 @@ export async function payForBeast(
   });
   const { authority } = input.context;
   if (authority.kind !== "live" || authority.instanceId !== targetId || authority.encounterId !== before.binding?.encounterId ||
-    !row.play?.primalBeast || row.playRevision === before.playRevision) throw new Error("Check the current companion.");
+    !row.play || !row.play.primalBeast && !companionTurn(row.play) || row.playRevision === before.playRevision) throw new Error("Check the current companion.");
   return { events: [], after: row, payment: { kind: "beast" as const, pools: reactionPayment({ locked, input, row }).pools } };
 }

@@ -1,6 +1,6 @@
 import type { DnD5eEntityState } from "./entity.js";
-import { beastOrder, commandBeast, ownerTurn, planBeastOrder, rangerUnable, revisedMaster, type BeastBoard } from "./pcBeastTurn.js";
-import type { BeastDamage, BeastFamilyChoice, BeastForm, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
+import { beastOrder, commandBeast, ownerTurn, planBeastOrder, rangerUnable, type BeastBoard } from "./pcBeastTurn.js";
+import type { BeastDamage, BeastFamilyChoice, BeastForm, BeastTurn, DrakeTurn, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { hasFoeSlayer } from "./pcRangerFocus.js";
 import { beastBranch, beastFeature, olderCompanion, type BeastPrintings } from "./pcBeastAwards.js";
@@ -70,16 +70,19 @@ export function primalBeastGrants(build: PcBuild, printed: BeastPrintings): Prim
     const warcraft = branch.warcraft && !older;
     const answer = feature.choices.find(choice => isBeastFormChoice(choice.key))?.selections[0]?.key;
     const form = answer === undefined ? undefined : FORMS[answer];
-    if (older) return [{ classId: id, featureId: feature.id, printing: older.printing, ...(form && { form }) }];
     const specialized = direct && level >= 6 && petSpecialization !== undefined && !!beastFeature(build, id, petSpecialization, printed);
     const earned = (at: number, key?: number) => level >= at && key && beastFeature(build, id, key, printed);
     const awards = {
-      ...(earned(7, printed.training) && { training: true as const }),
-      ...(earned(11, printed.fury) && { fury: true as const }),
-      ...(earned(15, printed.share) && { share: true as const }),
+      ...(earned(7, older ? printed.olderTraining : printed.training) && { training: true as const }),
+      ...(earned(11, older ? printed.olderFury : printed.fury) && { fury: true as const }),
+      ...(earned(15, older ? printed.olderShare : printed.share) && { share: true as const }),
+    };
+    if (older) return [{ classId: id, featureId: feature.id, printing: older.printing, ...awards, ...(form && { form }) }];
+    const revised = {
+      ...awards,
       ...(printed.classes && hasFoeSlayer(build, { ...printed, classes: printed.classes }) && { markDie: "1d10" as const }),
     };
-    return [{ classId: id, featureId: feature.id, ...awards, ...(form && { form }), ...(warcraft && { warcraft: {
+    return [{ classId: id, featureId: feature.id, ...revised, ...(form && { form }), ...(warcraft && { warcraft: {
       ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build),
     } }) }];
   });
@@ -116,6 +119,43 @@ export function bondedCompanion(sheet: Pick<PcSheet, "ranger" | "play" | "build"
   if (companion?.grant.printing !== "phb") return undefined;
   const { grant, level, bonded: beast } = companion;
   return { grant, level, beast };
+}
+
+/** The one companion of the character with the part of the sheet that holds it. A Drakewarden has a turn even with no drake. */
+export function liveCompanion(sheet: Pick<PcSheet, "ranger" | "play" | "build">) {
+  const drake = drakeCompanion(sheet);
+  if (drake) return { kind: "drake" as const, ...drake };
+  const bonded = bondedCompanion(sheet);
+  if (bonded) return { kind: "bonded" as const, ...bonded };
+  const primal = primalCompanion(sheet);
+  return primal && { kind: "primal" as const, ...primal };
+}
+
+/** Whether a bound sheet could keep a companion's turn, before its grants are read. */
+export const mayKeepCompanionTurn = (build: PcBuild | null, play: PcPlayState | null) =>
+  !!(play?.primalBeast ?? play?.beastOnReset ?? play?.bondedBeast ?? play?.drake ?? play?.drakeTurn ?? play?.drakeOnReset)
+  || !!build?.pools.some(pool => pool.resourceKey === "drake-s-breath");
+
+export type LiveCompanion = NonNullable<ReturnType<typeof liveCompanion>>;
+export type CompanionTurn = BeastTurn & Pick<DrakeTurn, "due">;
+
+/** `turn` as the new record of that companion. A drake's is kept beside its body. */
+export function withCompanionTurn(play: PcPlayState, { kind, grant: { classId, featureId } }: Pick<LiveCompanion, "kind"> & { grant: Pick<PrimalBeastGrant, "classId" | "featureId"> }, turn: CompanionTurn | undefined): PcPlayState {
+  const next = { ...play };
+  const kept = !!turn && Object.values(turn).some(value => value !== undefined);
+  const put = <T extends { turn?: BeastTurn }>(beast: T): T => {
+    const body = { ...beast };
+    if (kept) body.turn = turn;
+    else delete body.turn;
+    return body;
+  };
+  if (kind === "primal" && next.primalBeast) next.primalBeast = put(next.primalBeast);
+  if (kind === "bonded" && next.bondedBeast) next.bondedBeast = put(next.bondedBeast);
+  if (kind === "drake") {
+    if (kept) next.drakeTurn = { ...turn, classId, featureId };
+    else delete next.drakeTurn;
+  }
+  return next;
 }
 
 /** The family of a Hunter's present beast. */
@@ -262,7 +302,7 @@ function body(sheet: PcSheet, grant: PrimalBeastGrant, level: number, damage: Be
 
 export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend: (poolId: PcPoolId) => BeastPlan, options: BondOptions & { beastLive?: BeastBoard } = {}): BeastPlan {
   const drake = drakeCompanion(sheet);
-  if (drake) return planDrake(sheet, drake, action, spend);
+  if (drake) return planDrake(sheet, drake, action, spend, options.beastLive);
   if (action.type === "summonDrake" || action.type === "breath") return refuseBeast("Only a Drakewarden can do that.");
   const bonded = bondedCompanion(sheet);
   if (bonded) return planBondedBeast(sheet, bonded, action, options);
@@ -271,11 +311,12 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
   const { grant, level, beast } = companion;
   if (action.type === "bond") return refuseBeast("A Primal Companion is summoned. Only the 2014 Ranger’s Companion is an existing beast.");
   const persistent = sheet.context.authority.kind === "persistent";
-  const board = sheet.context.authority.kind === "live" && revisedMaster(grant) ? options.beastLive : undefined;
+  const board = sheet.context.authority.kind === "live" ? options.beastLive : undefined;
   if (beastOrder(action)) {
     if (!board) return refuseBeast("Use My Sheet on the running board.", "liveAuthority");
     if (!beast || beast.stamp !== action.stamp) return refuseBeast(BEAST_GONE, "stale");
-    return planBeastOrder(sheet, grant, beast, action, board);
+    const turn = planBeastOrder(sheet, grant, beast, action, board);
+    return "ok" in turn ? turn : { change: { play: { ...sheet.play, primalBeast: { ...beast, turn } } } };
   }
   if (!persistent && !board && (action.type === "summon" || action.type === "revive" || action.type === "return")) return refuseBeast(BEAST_IN_COMBAT, "liveAuthority");
   const store = (next: PrimalBeast, play = sheet.play): BeastPlan => ({ change: { play: { ...play, primalBeast: next } } });

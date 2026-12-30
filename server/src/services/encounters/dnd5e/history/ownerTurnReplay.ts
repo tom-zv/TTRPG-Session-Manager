@@ -1,10 +1,12 @@
 import type { PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { BeastTurn } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
-import { companionCosts, paladinCosts, type TurnCosts } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
+import { attacksBesideCommand, companionCosts, companionTurn, paladinCosts, type TurnCosts } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
+import { mayKeepCompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { pcAttacksPerAction } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
 import { paladinAttackCount } from "shared/domain/encounters/dnd5e/pcPaladin/aura.js";
 import type { ActionRecord } from "./actionRecord.js";
+import type { BeastChange } from "./beastHistory.js";
 import type { FieldReplay } from "./fieldReplay.js";
 import type { ReversalContext } from "./planReversal.js";
 
@@ -23,15 +25,16 @@ const rowOf = ({ beasts, paladins }: Stands, entityId: number) => beasts?.get(en
 
 function recordsOf(entityId: number, play: PcPlayState): OwnerTurn {
   const { turn, turnRevision, attacks } = play.paladin ?? {};
-  return { entityId, companion: play.primalBeast?.turn, ...((turn || attacks) && { paladin: { turn, turnRevision, attacks } }) };
+  return { entityId, companion: companionTurn(play), ...((turn || attacks) && { paladin: { turn, turnRevision, attacks } }) };
 }
 
 /** Both records as the correction leaves them, for the Redo that may follow. Only a character with a companion has two. */
 export function ownerTurns(stands: Stands, targets: readonly ActionRecord[], apply: (entityId: number, play: PcPlayState) => PcPlayState): OwnerTurn[] {
   const ids = new Set(targets.flatMap(action => [...action.beasts ?? [], ...action.paladin ?? []].map(row => row.entityId)));
   return [...ids].flatMap(entityId => {
-    const play = rowOf(stands, entityId)?.play;
-    return play?.primalBeast || play?.beastOnReset ? [recordsOf(entityId, apply(entityId, play))] : [];
+    const row = rowOf(stands, entityId);
+    const play = row?.play;
+    return play && mayKeepCompanionTurn(row.build ?? null, play) ? [recordsOf(entityId, apply(entityId, play))] : [];
   });
 }
 
@@ -43,7 +46,9 @@ const nothing: TurnCosts = { bonus: false, action: false, attacking: false, atta
 function bought(left: TurnCosts, now: TurnCosts): TurnCosts {
   const attacks = Math.max(0, now.attacks - left.attacks);
   const fresh = !acted(left);
-  return { bonus: now.bonus && !left.bonus, action: now.action && fresh, attacking: attacks > 0 || now.attacking && fresh, attacks };
+  const commanded = now.commanded && !left.commanded;
+  return { bonus: now.bonus && !left.bonus, action: now.action && fresh, attacking: attacks > 0 || commanded || now.attacking && fresh, attacks,
+    ...(commanded && { commanded }), ...(now.bound && !left.bound && { bound: true }) };
 }
 
 /** Only what is still the same payment was there before: the same tracked turn, and the same Attack action whether it was
@@ -55,10 +60,17 @@ function paladinBought(left: Claims | undefined, now: Claims | undefined) {
 }
 
 const clashes = (step: TurnCosts, other: TurnCosts) =>
-  step.bonus && other.bonus || step.action && acted(other) || step.attacking && other.action;
+  step.bonus && other.bonus || step.action && acted(other) || step.attacking && other.action
+  || !!(step.commanded && other.bound || step.bound && other.commanded);
+
+/** Whether the owner's costs of a turn are on a record. A drake's own part outlasts them. */
+const paid = ({ kind, beast: { turn } }: BeastChange["after"]) => {
+  const { bonus, action, attacking } = companionCosts(turn);
+  return kind === "drake" ? bonus || action || attacking : !!turn;
+};
 
 const endsTurn = ({ appliedEvents, beasts, paladin }: ActionRecord) => appliedEvents.some(event => event.type === "nextTurn")
-  || beasts?.some(({ before, after }) => before.beast.turn && !after.beast.turn)
+  || beasts?.some(({ before, after }) => paid(before) && !paid(after))
   || paladin?.some(({ before, after }) => after.turn && before.turnRevision !== after.turnRevision);
 
 /**
@@ -87,7 +99,8 @@ export function checkOwnerTurn(stands: Stands, ordered: readonly ActionRecord[],
       for (const { before, after } of beasts.filter(change => change.entityId === entityId)) {
         const costs = companionCosts(after.vanished ? undefined : after.beast.turn);
         const step = bought(companionCosts(before.beast.turn), costs);
-        const over = step.attacks && since.paladin.attacks && costs.attacks + made + since.paladin.attacks > attacksPerAction;
+        const limit = costs.commanded ? attacksBesideCommand(attacksPerAction) : attacksPerAction;
+        const over = (step.attacks || step.commanded) && since.paladin.attacks && costs.attacks + made + since.paladin.attacks > limit;
         if (clashes(step, since.paladin) || over) replay.payment(entityId, operationId).check(false);
       }
       for (const { before, after } of paladin.filter(change => change.entityId === entityId)) {

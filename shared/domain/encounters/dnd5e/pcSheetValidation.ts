@@ -516,14 +516,15 @@ const beastMastery = optional((value, path) => value === "none" ? undefined : ma
 const beastShortRest = optional(object({ stamp: beastStamp, hitDice: list(integer(1, Math.max(...PC_HIT_DICE)), PC_LIMITS.level) }));
 const beastHp = (type: string, min: number) => object({ type: choices(type), stamp: beastStamp, amount: integer(min) });
 const primalBeast = taggedVariant<PrimalBeastAction["type"]>("type", {
-  order: object({ type: choices("order"), stamp: beastStamp, cost: choices("bonus", "attack", "free"),
-    order: choices(...BEAST_ORDERS), maneuver: optional(choices(...BEAST_MANEUVERS)) }),
-  attack: object({ type: choices("attack"), stamp: beastStamp }),
+  order: object({ type: choices("order"), stamp: beastStamp, cost: choices("bonus", "attack", "free", "action"),
+    order: choices(...BEAST_ORDERS), maneuver: optional(choices(...BEAST_MANEUVERS)), absent: optional(confirmed) }),
+  attack: object({ type: choices("attack"), stamp: optional(beastStamp) }),
+  act: object({ type: choices("act"), stamp: beastStamp, order: choices(...BEAST_ORDERS) }),
   reaction: object({ type: choices("reaction"), stamp: beastStamp }),
   markedHit: object({ type: choices("markedHit"), stamp: beastStamp, applicationId: integer(0), quarryId: integer(0) }),
   share: object({ type: choices("share"), stamp: beastStamp, castAt: beastStamp, selfWithin30: confirmed }),
   summonDrake: object({ type: choices("summonDrake"), essence: choices(...DRAKE_ESSENCES), stamp: optional(beastStamp), poolId: optional(poolId) }),
-  breath: object({ type: choices("breath"), damage: choices(...DRAKE_ESSENCES), poolId: optional(poolId) }),
+  breath: object({ type: choices("breath"), damage: choices(...DRAKE_ESSENCES), poolId: optional(poolId), stamp: optional(beastStamp) }),
   summon: object({ type: choices("summon"), damage: optional(beastDamage), ...beastFamily, mastery: beastMastery }),
   bond: object({ type: choices("bond"), beastId: catalogId, stamp: optional(beastStamp), hoursSpent: optional(confirmed) }),
   damage: beastHp("damage", 1), heal: beastHp("heal", 1), tempHp: beastHp("tempHp", 0),
