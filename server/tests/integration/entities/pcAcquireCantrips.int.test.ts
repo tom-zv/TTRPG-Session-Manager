@@ -8,7 +8,6 @@ import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportServi
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
 import { sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { spellCopyText, spellRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
-import { damageFeatures } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { bindPcUse, pcUseOffer } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { evidenceFor } from "src/services/encounters/dnd5e/prepareActionUse.js";
 import { dnd5ePool } from "src/db.js";
@@ -187,7 +186,11 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     const source = sheet.build.spellSources.find(row => row.classId === ID)!;
     const shatter = sheet.calculated.spells.find(row => row.spellId === id("Shatter"))!;
     expect(shatter).toMatchObject({ sourceId: source.id, ability: "wis", druidGrant: "circle", prepared: true });
-    expect(damageFeatures(sheet.build, "thunder", false, false)).toEqual([]);
+    const grant = await binding(app, sheet, "Shatter", source.id);
+    expect(grant.offer).toMatchObject({ applies: true });
+    expect(bindPcUse(sheet, grant.source, { kind: "slot", poolId: "slot:2", marked: false }, grant.evidence)).toMatchObject({
+      ok: true, use: { resolution: { kind: "save", ability: "con", dc: shatter.dc, damage: { roll: { text: "3d8" } } } },
+    });
     expect(await use(app, sheet, "Ray of Frost")).toMatchObject({ kind: "attack", damage: [{ damageType: "cold" }] });
     expect(sheet.calculated.spells.find(row => row.spellId === id("Ray of Frost"))).toMatchObject({
       sourceId: source.id, ability: "wis", prepared: true, magic: { school: "evocation", damage: ["cold"], attack: true },
@@ -230,16 +233,27 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
         sourceId, spellId: row.spellId, source: "XPHB", eligible: true, ability: name === "Wizard" ? "int" : "cha",
         magic: { school: row.level === 1 ? "conjuration" : "evocation", damage: [damage] },
       });
-      expect(damageFeatures(sheet.build, damage, false, false)).toEqual([]);
       if (!spell.prepared) {
         await app.command({ kind: "setPrepared", ...target, prepared: true, expected: sheet.revisions }).expect(200);
         sheet = await app.read();
       }
-      const { evidence } = await binding(app, sheet, row.name, sourceId);
+      const { source, offer, evidence } = await binding(app, sheet, row.name, sourceId);
       if (!("spell" in evidence) || !evidence.spell) throw new Error("Expected an imported spell");
       expect(spellCopyText(spell)).toBe(spellRecordText(evidence.spell));
       const poolId = pact ? `pact:${ID}` : name === "Wizard" ? "slot:3" : "slot:2";
-      expect(sheet.calculated.pools.find(pool => pool.id === poolId)?.slotLevel).toBe(name === "Bard" ? 2 : 3);
+      const pool = sheet.calculated.pools.find(pool => pool.id === poolId)!;
+      const castLevel = name === "Bard" ? 2 : 3;
+      expect(pool.slotLevel).toBe(castLevel);
+      expect(offer).toMatchObject({ applies: true });
+      const payment = { kind: "slot", poolId: pool.id, marked: false } as const;
+      expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({
+        ok: true, use: { castLevel, resolution: { kind: "save", ability: row.level === 1 ? "str" : "con", dc: spell.dc,
+          damage: { roll: { text: row.level === 1 ? "4d6" : name === "Bard" ? "3d8" : "4d8" } } } },
+      });
+      const other = { ...spell, sourceId: "another-grant" as PcSpellSourceId };
+      const mixed = { ...sheet, calculated: { ...sheet.calculated, spells: [...sheet.calculated.spells, other] } };
+      expect(pcUseOffer(mixed, source, { from: "sheet" })).toMatchObject({ code: "ambiguous" });
+      expect(bindPcUse(mixed, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
       const cast = { kind: "cast", ...target, expected: sheet.revisions };
       if (!pact) await app.command({ ...cast, payment: { kind: "slot", poolId: "slot:1" } }).expect(409);
       await app.command({ ...cast, payment: { kind: "slot", poolId } }).expect(200);
