@@ -38,7 +38,9 @@ test.skipIf(!pinned)("the importers still produce each reviewed printing, includ
       const record = spellDbToDomain(found.spell, found.tags, viewer);
       expect(spellRecordText(record)).toBe(def.text);
       // Beguiling Magic goes by the school, so a cast with a slot has to name these two.
-      if (def.school || def.level && /^(?:enchantment|illusion)$/i.test(record.school)) expect([def.name, def.school]).toEqual([def.name, record.school.toLowerCase()]);
+      const school = record.school.toLowerCase();
+      const named = def.school || def.level && /^(?:enchantment|illusion)$/.test(school);
+      expect([def.name, def.school]).toEqual([def.name, named ? school : undefined]);
     }
     const block = await readEntity(db, bestiary.results[0].entityId!);
     expect(creatureUseEntries(dnd5eEntityDbToDomain(block!))).toContainEqual(expect.objectContaining({
