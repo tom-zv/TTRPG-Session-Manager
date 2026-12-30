@@ -29,26 +29,29 @@ function benefits(request: PcAcquireRequest) {
   return { ...request, keys: request.keys.filter(key => !key.includes(":feature:")) };
 }
 
-async function use(app: Awaited<ReturnType<typeof pinnedWorld>>, sheet: PcSheet, name: string, agonizing?: boolean) {
+type World = Awaited<ReturnType<typeof pinnedWorld>>;
+async function binding(app: World, sheet: PcSheet, name: string) {
   const spell = sheet.calculated.spells.find(row => row.name === name)!;
   const source = { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id } as const;
   const offer = pcUseOffer(sheet, source, { from: "sheet" });
   const db = await dnd5ePool.getConnection();
   try {
     const evidence = await evidenceFor(db, { campaignId: app.campaign.id, userId: app.owner.user.id, isGm: false }, sheet, source);
-    if (name === "Toll the Dead" && "tome" in evidence && agonizing === false) {
-      expect(bindPcUse(sheet, source, { kind: "none" }, { ...evidence, tome: null })).toMatchObject({ ok: false, refusal: { code: "modified" } });
-    }
-    const locked = bindPcUse(sheet, source, { kind: "none" }, evidence, agonizing);
-    expect(offer).toMatchObject({ applies: true });
-    expect(locked).toMatchObject({ ok: true, use: { fingerprint: "fingerprint" in offer && offer.fingerprint } });
-    if (!locked.ok) throw new Error(locked.refusal.message);
-    return locked.use.resolution;
+    return { source, evidence, offer };
   } finally { db.release(); }
 }
 
+async function use(app: World, sheet: PcSheet, name: string, agonizing?: boolean) {
+  const { source, evidence, offer } = await binding(app, sheet, name);
+  const locked = bindPcUse(sheet, source, { kind: "none" }, evidence, agonizing);
+  expect(offer).toMatchObject({ applies: true });
+  expect(locked).toMatchObject({ ok: true, use: { fingerprint: "fingerprint" in offer && offer.fingerprint } });
+  if (!locked.ok) throw new Error(locked.refusal.message);
+  return locked.use.resolution;
+}
+
 describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
-  test.each(["Chill Touch", "Toll the Dead"])("a Warlock chooses Agonizing Blast on %s without changing other grants", async chosen => {
+  async function warlockWithBlast(chosen: string) {
     const app = await pinnedWorld({ classFile: pinnedClasses(["warlock", "XPHB"]), throughLevel: 2,
       optionalFeatures: records("optionalfeatures.json", "optionalfeature", "Agonizing Blast", "Pact of the Tome") });
     const warlock = await app.option("class", "Warlock");
@@ -84,24 +87,35 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     const source = sheet.build.spellSources.find(row => row.featureId === pact.id)!;
     expect(source.classId).toBeUndefined();
     sheet.calculated.abilities.cha.modifier = 3;
-    if (chosen === "Chill Touch") {
-      expect(await use(app, sheet, chosen)).toMatchObject({
-        kind: "attack", melee: true, agonizing: 3, damage: [{ critical: { text: "2d10+3" } }],
-      });
-      expect(await use(app, sheet, chosen, false)).toMatchObject({ damage: [{ critical: { text: "2d10" } }] });
-    } else {
-      expect(await use(app, sheet, chosen)).toMatchObject({
-        kind: "save", agonizing: 3, damage: { roll: { text: "1d8+3" }, woundedRoll: { text: "1d12+3" } },
-      });
-      expect(await use(app, sheet, chosen, false)).toMatchObject({ damage: { woundedRoll: { text: "1d12" } } });
+    for (const name of targets.filter(name => name !== chosen)) {
+      expect(await use(app, sheet, name)).not.toHaveProperty("agonizing");
     }
     for (const name of targets) {
-      if (name !== chosen) expect(await use(app, sheet, name)).not.toHaveProperty("agonizing");
       expect(sheet.calculated.spells.find(row => row.spellId === id(name))).toMatchObject({
         sourceId: source.id, ability: "cha", prepared: true,
         magic: { school: name === "Toll the Dead" ? "necromancy" : "evocation" },
       });
     }
+    return { app, sheet };
+  }
+
+  test("a direct Warlock grant adds Charisma once even to a critical Chill Touch", async () => {
+    const { app, sheet } = await warlockWithBlast("Chill Touch");
+    expect(await use(app, sheet, "Chill Touch")).toMatchObject({
+      kind: "attack", melee: true, agonizing: 3, damage: [{ critical: { text: "2d10+3" } }],
+    });
+    expect(await use(app, sheet, "Chill Touch", false)).toMatchObject({ damage: [{ critical: { text: "2d10" } }] });
+  });
+
+  test("both Toll the Dead dice can use the bonus only with a verified Tome grant", async () => {
+    const { app, sheet } = await warlockWithBlast("Toll the Dead");
+    expect(await use(app, sheet, "Toll the Dead")).toMatchObject({
+      kind: "save", agonizing: 3, damage: { roll: { text: "1d8+3" }, woundedRoll: { text: "1d12+3" } },
+    });
+    expect(await use(app, sheet, "Toll the Dead", false)).toMatchObject({ damage: { woundedRoll: { text: "1d12" } } });
+    const { evidence, source } = await binding(app, sheet, "Toll the Dead");
+    if (!("spell" in evidence)) throw new Error("Expected a spell record");
+    expect(bindPcUse(sheet, source, { kind: "none" }, { ...evidence, tome: null })).toMatchObject({ ok: false, refusal: { code: "modified" } });
   });
 
   test("a Chthonic Tiefling casts Chill Touch with the chosen ability", async () => {
