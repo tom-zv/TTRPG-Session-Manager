@@ -1,10 +1,11 @@
 import { favoredEnemyPrintings, hasFixedClassSpell, pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
 import { mayHoldBeastSpellPool } from "shared/domain/encounters/dnd5e/pcBeastSpell.js";
-import { mayHoldPrimalBeast } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
+import { bondedCompanion, mayHoldPrimalBeast } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { feySpellOwners } from "./pcRangerGrants.js";
 import { druidSpellOwners } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { readDruidCalls, readDruidChoices } from "./pcDruidModel.js";
+import { readCompanionChoices } from "./pcRangerBeastModel.js";
 import { huntersMarks } from "./pcRangerMarkModel.js";
 import type { PoolConnection } from "mysql2/promise";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
@@ -490,12 +491,14 @@ export async function project(
   if (row.build) druidSpellOwners(row.build, sheet.calculated.spells, sheet.play);
   const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
   const druidBeasts = await readDruidChoices(connection, viewer.campaignId, sheet.build, undefined, hide?.rules?.feralGuardian);
+  const companionBeasts = bondedCompanion(sheet) && await readCompanionChoices(connection, viewer.campaignId);
   const druidCalls = await readDruidCalls(connection, viewer.campaignId, sheet.build);
   const marked = context.authority.kind !== "persistent" ? await huntersMarks(connection, row.build) : undefined;
   const wizardBeasts = row.build && await wizardBeastChoices(connection, context.campaignId, row.build, sheet.play);
   const shown: PcSheet = {
     ...(druidCalls && { druidCalls }),
     ...(druidBeasts ? { druidBeasts } : {}),
+    ...(companionBeasts && { companionBeasts }),
     ...sheet,
     ...(marked && { huntersMarks: marked }),
     ...(wizardBeasts && { wizardBeasts }),

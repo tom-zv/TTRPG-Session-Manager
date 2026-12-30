@@ -77,9 +77,10 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { holdsMark, markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { huntersMarks } from "./pcRangerMarkModel.js";
+import { readCompanionBeast } from "./pcRangerBeastModel.js";
 import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
-import { settleRangerPlay } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
+import { bondedCompanion, settleRangerPlay } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { addsLinkedFeature, settleBeastAwards } from "shared/domain/encounters/dnd5e/pcBeastAwards.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -799,6 +800,9 @@ export async function commandOnLockedSheet(
   const cauldron = await resolveCauldron(connection, input, chosen);
   const druidBeasts = chosen.kind === "druid" ? await readDruidBeasts(connection, viewer.campaignId, input.build, chosen.action,
     wornGuardian(input.inventory.items, input.play.druid)?.rules?.feralGuardian) : undefined;
+  // A right to bond was read from the original build, so only its holder reaches the campaign's creatures.
+  const companionBeasts = chosen.kind === "primalBeast" && chosen.action.type === "bond" && bondedCompanion(input)
+    ? await readCompanionBeast(connection, viewer.campaignId, chosen.action.beastId) : undefined;
   if (chosen.kind === "cast") input.druidCalls = await readDruidCalls(connection, viewer.campaignId, input.build, chosen.spellId);
   const style = chosen.kind === "monk" && (chosen.action === "style" || chosen.action === "improvedStyle");
   if (style || chosen.kind === "castItem" || chosen.kind === "wizard" && ["useScroll", "useScrivener"].includes(chosen.action.kind)
@@ -815,7 +819,7 @@ export async function commandOnLockedSheet(
   const outcome = applyPcSheetCommand(input, chosen, {
     ...facts, rangerGrant, paladinBoardTurn: live?.paladinBoardTurn,
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, artificerLive: live?.artificerLive,
-    druidBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
+    druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,
     ...(typeof command === "function" ? { reaction: true } : {}),
   });

@@ -516,7 +516,8 @@ const beastMastery = optional((value, path) => value === "none" ? undefined : ma
 const beastShortRest = optional(object({ stamp: beastStamp, hitDice: list(integer(1, Math.max(...PC_HIT_DICE)), PC_LIMITS.level) }));
 const beastHp = (type: string, min: number) => object({ type: choices(type), stamp: beastStamp, amount: integer(min) });
 const primalBeast = taggedVariant<PrimalBeastAction["type"]>("type", {
-  summon: object({ type: choices("summon"), damage: beastDamage, ...beastFamily, mastery: beastMastery }),
+  summon: object({ type: choices("summon"), damage: optional(beastDamage), ...beastFamily, mastery: beastMastery }),
+  bond: object({ type: choices("bond"), beastId: catalogId, stamp: optional(beastStamp), hoursSpent: optional(confirmed) }),
   damage: beastHp("damage", 1), heal: beastHp("heal", 1), tempHp: beastHp("tempHp", 0),
   revive: object({ type: choices("revive"), stamp: beastStamp, poolId, withinHour: confirmed }),
   return: object({ type: choices("return"), stamp: beastStamp, minutePassed: confirmed }),
@@ -533,7 +534,7 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
     kind: choices("long"), completed: flag,
     ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), earthenSanctuary: optional(confirmed),
       paladinAwake: optional(confirmed), recoveries, ...monkRest,
-      beast: optional(object({ stamp: beastStamp, replace: optional(beastDamage), ...beastFamily, mastery: beastMastery })),
+      beast: optional(object({ stamp: beastStamp, replace: optional((value, path) => value === true ? undefined : beastDamage(value, path)), ...beastFamily, mastery: beastMastery })),
       druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
       : { completedShortRest: optional(object({ ...shortRestSelection, beast: beastShortRest })) }),
   }),

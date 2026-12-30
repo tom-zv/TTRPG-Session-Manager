@@ -6,7 +6,7 @@ import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./war
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
-import type { BeastMastery, PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
+import type { BeastMastery, BondedBeast, CompanionBeastChoice, PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
 import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
@@ -612,6 +612,8 @@ export interface PcPlayState {
   paladin?: PaladinState;
   /** The Ranger's Primal Companion. Absent: no beast yet. */
   primalBeast?: PrimalBeast;
+  /** The 2014 Beast Master's companion. Never beside a `primalBeast`. */
+  bondedBeast?: BondedBeast;
   /** A Warcraft Hunter's weapon mastery given up for the beast's. Absent: not asked yet. */
   beastMastery?: BeastMastery;
   /** The beast's specialization spell is used until its Ranger completes a Long Rest. */
@@ -872,6 +874,8 @@ export interface PcSheet {
   /** While an encounter holds the character: the copies of an official Hunter's Mark. A cast has to say who the quarry is, or that they are off the board. */
   huntersMarks?: { sourceId: PcSpellSourceId; spellId: PcSpellId; printing: "revised" | "older" }[];
   wizardBeasts?: WizardBeastChoice[];
+  /** The Beasts a 2014 Beast Master may bond with now. */
+  companionBeasts?: CompanionBeastChoice[];
   druidBeasts?: PcDruidBeastChoice[];
   /** Local Druid spell copies with a visible, unedited printed profile for use on Play. */
   druidCalls?: PcSpellId[];

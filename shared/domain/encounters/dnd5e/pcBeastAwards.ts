@@ -4,26 +4,36 @@ import { PC_AWARD_MARK, PC_COPY_MARK } from "./pcAcquire/marks.js";
 // Primal Companion and Pet Specialization work only as the award of their class. The server marks what an owner gives
 // (`award.<owner>`). A save marks each other linked copy (`copy.`), which then never works and never counts as the award
 // (`resolveAcquirePlan`). A feature with neither mark comes from a save before these marks, and keeps working.
+// The 2014 Beast Master's level 3 feature asks for Ranger's Companion or its replacement. The server records that pick on the
+// feature it gave (`from`), which proves it as an award mark does.
 
 export interface BeastPrintings {
   ranger?: number; hunter?: number; beastMaster?: number; beastMastery?: number; petSpecialization?: number;
   companion?: number;
   /** The level 3 feature of the revised subclass, which gives Primal Companion on both routes. */
   heading?: number;
+  /** The 2014 subclass on loan to a revised parent, its level 3 feature, and the two companions that one chooses between. */
+  olderBeastMaster?: number; olderHeading?: number; bond?: number; olderCompanion?: number;
 }
 
-/** The Beast Master a class holds: `direct` is the Warcraft Hunter's own, Survival borrows the revised Ranger's. */
+const OLDER_CHOICE = "replaces-ranger-s-companion";
+
+/** The Beast Master a class holds: `direct` is the Warcraft Hunter's own, Survival borrows the revised Ranger's. `older`: the
+ * 2014 one, which either parent borrows. */
 export function beastBranch({ level, origin, subclass }: PcClass, printed: BeastPrintings) {
   const parent = origin.catalogId;
   const branch = subclass?.catalogId;
   if (level < 3 || !parent || !branch) return undefined;
   const warcraft = parent === printed.hunter;
   const direct = warcraft && branch === printed.beastMastery;
-  return direct || (branch === printed.beastMaster && (warcraft || parent === printed.ranger)) ? { warcraft, direct } : undefined;
+  const older = branch === printed.olderBeastMaster;
+  return direct || ((older || branch === printed.beastMaster) && (warcraft || parent === printed.ranger)) ? { warcraft, direct, older } : undefined;
 }
 
-const givers = (feature: PcFeature) =>
-  (feature.source.applied ?? []).flatMap(mark => mark.startsWith(PC_AWARD_MARK) ? [mark.slice(PC_AWARD_MARK.length)] : []);
+const givers = ({ source, from }: PcFeature): string[] => [
+  ...(source.applied ?? []).flatMap(mark => mark.startsWith(PC_AWARD_MARK) ? [mark.slice(PC_AWARD_MARK.length)] : []),
+  ...(from?.choice.startsWith(OLDER_CHOICE) ? [from.ref] : []),
+];
 
 const rejected = (feature: PcFeature) => !!feature.source.applied?.includes(PC_COPY_MARK);
 const unmarked = (feature: PcFeature) => !rejected(feature) && !givers(feature).length;
@@ -32,7 +42,7 @@ const unmarked = (feature: PcFeature) => !rejected(feature) && !givers(feature).
  * Whether the awards lead from the feature to its class or subclass, also through a feature that granted it. The heading of
  * an earlier save has no mark of its own.
  */
-function awarded(build: PcBuild, feature: PcFeature, { heading }: BeastPrintings, seen: readonly string[] = []): boolean {
+function awarded(build: PcBuild, feature: PcFeature, printed: BeastPrintings, seen: readonly string[] = []): boolean {
   const { classId } = feature;
   return !!classId && !rejected(feature) && givers(feature).some(owner => {
     if (owner === `class:${classId}` || owner === `subclass:${classId}`) return true;
@@ -41,7 +51,9 @@ function awarded(build: PcBuild, feature: PcFeature, { heading }: BeastPrintings
     // The save that made the award judged its giver, so one that outlived it since is still the award.
     if (!giver) return true;
     if (giver.classId !== classId || seen.includes(giver.id)) return false;
-    return (unmarked(giver) && giver.source.catalogId === heading) || awarded(build, giver, { heading }, [...seen, feature.id]);
+    const linked = giver.source.catalogId;
+    return (unmarked(giver) && linked !== undefined && (linked === printed.heading || linked === printed.olderHeading))
+      || awarded(build, giver, printed, [...seen, feature.id]);
   });
 }
 
@@ -51,13 +63,28 @@ export function beastFeature(build: PcBuild, classId: PcClassId, catalogId: numb
   return held.find(row => awarded(build, row, printed)) ?? held.find(unmarked);
 }
 
+/** The one companion of a 2014 Beast Master. The answer of its level 3 feature decides. A save without the answer has the one it
+ * holds, and neither when it holds both. */
+export function olderCompanion(build: PcBuild, classId: PcClassId, printed: BeastPrintings) {
+  const { olderHeading, bond, olderCompanion: replacement } = printed;
+  const held = ([["phb", bond], ["tce", replacement]] as const).flatMap(([printing, id]) => {
+    const feature = id === undefined ? undefined : beastFeature(build, classId, id, printed);
+    return feature ? [{ printing, feature }] : [];
+  });
+  const heading = olderHeading === undefined ? undefined : beastFeature(build, classId, olderHeading, printed);
+  const answer = heading?.choices.find(choice => choice.key.split(".").includes(OLDER_CHOICE))?.selections[0]?.key;
+  if (answer) return held.find(row => row.printing === (answer === "printed" ? "phb" : "tce"));
+  return held.length === 1 ? held[0] : undefined;
+}
+
 /**
  * `build`, a save of `stored`, with a mark on each copy that no award of its class gave: one this save adds, or one left
  * when the award goes or the class reaches the feature. Run before a save's acquisitions, so that they give the award
  * itself, and after them, for what a rejected copy gave.
  */
 export function settleBeastAwards(stored: PcBuild | null | undefined, build: PcBuild, printed: BeastPrintings): PcBuild {
-  const levels = new Map([[printed.heading, 3], [printed.companion, 3], [printed.petSpecialization, 6]].flatMap(([id, level]) => id ? [[id, level!] as const] : []));
+  const levels = new Map([[printed.heading, 3], [printed.companion, 3], [printed.petSpecialization, 6],
+    [printed.olderHeading, 3], [printed.bond, 3], [printed.olderCompanion, 3]].flatMap(([id, level]) => id ? [[id, level!] as const] : []));
   const added = (row: PcFeature) => !stored?.features.some(held => held.id === row.id && held.source.catalogId === row.source.catalogId);
   /** The copy that works: awarded, or unmarked where the same class had already reached it in the earlier save. */
   const working = (row: PcFeature, catalogId: number) => {

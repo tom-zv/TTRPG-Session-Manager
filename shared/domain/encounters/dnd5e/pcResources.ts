@@ -74,6 +74,7 @@ import { isBeastSpellPool, withBeastSpellReady, withOneBeastSpell } from "./pcBe
 import { activeDeath, BEAST_SPELL_IN_COMBAT, planPrimalBeast, restPrimalBeast, withoutPrimalBeast } from "./pcRangerBeast.js";
 import { guardianPool } from "./pcDruid/guardian.js";
 import type { PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
+import type { BondedBeast } from "shared/DTO/pcSheets/ranger.js";
 import { setPoolSpent, setSpentCount } from "./pcPoolCounts.js";
 
 type Domain = keyof PcRevisions;
@@ -128,6 +129,8 @@ export interface PcCommandOptions {
   artificerLive?: true;
   druidLive?: true;
   druidBeasts?: ReadonlyMap<number, PcDruidBeast>;
+  /** The Beasts named by a 2014 companion's bond, read in the player's scope on the locked sheet. */
+  companionBeasts?: ReadonlyMap<number, BondedBeast["beast"]>;
   monkCasting?: MonkCasting;
   /** From the selected item spell in the player-visible catalog, never from the request. */
   mageItemSpell?: MageSpell & { level: number };
@@ -907,7 +910,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return { change: { play: { ...(paid.change.play ?? play), tempHp: tirelessHp(sheet, roll) }, replacedTempHp: true } };
     }
     case "primalBeast":
-      return planPrimalBeast(sheet, command.action, poolId => planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions }));
+      return planPrimalBeast(sheet, command.action, poolId => planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions }), options);
     case "exchangePool": {
       const { poolId, payerId } = command;
       const exchange = pcFighterExchange(sheet.build, poolId);

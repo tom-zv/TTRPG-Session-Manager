@@ -80,27 +80,33 @@ export async function readDruidChoices(
   });
 }
 
+/** The rules of a stat block that a character's own copy of the creature keeps. */
+export async function readBeastSnapshot(db: PoolConnection, id: number) {
+  const row = await readEntity(db, id);
+  if (!row) return undefined;
+  const {
+    abilityScores, hpFormula, skills, saves, senses, resistances, immunities, conditionImmunities, vulnerabilities,
+    passivePerception, actions, traits, spellcasting,
+  } = dnd5eEntityDbToDomain(row);
+  const spells = (entries: readonly { name: string }[]) => entries.map(({ name }) => ({ name }));
+  return { abilityScores, hpFormula, skills, saves, senses, resistances, immunities,
+    conditionImmunities, vulnerabilities, passivePerception, actions, traits,
+    spellcasting: spellcasting?.map(block => ({
+      ...block,
+      levels: block.levels?.map(level => ({ ...level, spells: spells(level.spells) })),
+      frequencyGroups: block.frequencyGroups?.map(group => ({ ...group, spells: spells(group.spells) })),
+    })),
+  };
+}
+
 export async function readDruidBeasts(db: PoolConnection, campaignId: number, build: PcBuild, action: PcDruidAction, guardian?: GuardianRank) {
   if (!("beastId" in action) && action.kind !== "summons") return;
   const ids = "beastId" in action ? [action.beastId] : [...new Set(action.beasts)];
   const choices = await readDruidChoices(db, campaignId, build, ids, action.kind === "guardian" ? guardian : undefined);
   const snapshots = new Map<number, PcDruidBeast>();
   for (const { id, ...choice } of choices ?? []) {
-    const row = await readEntity(db, id);
-    if (!row) continue;
-    const {
-      abilityScores, hpFormula, skills, saves, senses, resistances, immunities, conditionImmunities, vulnerabilities,
-      passivePerception, actions, traits, spellcasting,
-    } = dnd5eEntityDbToDomain(row);
-    const spells = (entries: readonly { name: string }[]) => entries.map(({ name }) => ({ name }));
-    snapshots.set(id, { ...choice, abilityScores, hpFormula, skills, saves, senses, resistances, immunities,
-      conditionImmunities, vulnerabilities, passivePerception, actions, traits,
-      spellcasting: spellcasting?.map(block => ({
-        ...block,
-        levels: block.levels?.map(level => ({ ...level, spells: spells(level.spells) })),
-        frequencyGroups: block.frequencyGroups?.map(group => ({ ...group, spells: spells(group.spells) })),
-      })),
-    });
+    const block = await readBeastSnapshot(db, id);
+    if (block) snapshots.set(id, { ...choice, ...block });
   }
   return snapshots;
 }

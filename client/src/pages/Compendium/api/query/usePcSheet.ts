@@ -71,6 +71,7 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     },
     hasStoredBuild: buildSource.hasStoredBuild,
     druidBeasts: buildSource.druidBeasts,
+    companionBeasts: buildSource.companionBeasts,
     wizardBeasts: buildSource.wizardBeasts,
     calculated: calculatePcSheetPreview({ ...buildSource, context, vitals, play, inventory }),
   };

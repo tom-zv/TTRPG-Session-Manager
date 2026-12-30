@@ -1,4 +1,5 @@
 import type { PetFamily } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
+import type { PcDruidBeast, PcDruidBeastChoice } from "./druid.js";
 import type { PcClassId, PcFeatureId, PcOriginRef, PcPoolId } from "./types.js";
 
 export const BEAST_FORMS = ["land", "sea", "sky"] as const;
@@ -11,7 +12,9 @@ export interface PrimalBeastGrant {
   classId: PcClassId;
   featureId: PcFeatureId;
   form?: BeastForm;
-  /** A Warcraft Hunter: each beast belongs to a pet family, which decides its form in place of the saved answer. */
+  /** The 2014 Beast Master's own companion (`phb`), or the Primal Companion that replaces it (`tce`). Absent: the revised one. */
+  printing?: "phb" | "tce";
+  /** A Warcraft Hunter with a revised Beast Master: each beast belongs to a pet family, which decides its form in place of the saved answer. */
   warcraft?: {
     /** Beast Mastery's level 6 feature is held. Survival keeps Roving instead. */
     specialized?: true;
@@ -42,7 +45,10 @@ export interface PrimalBeast {
   featureId: PcFeatureId;
   /** The form it was summoned in. A later answer waits for the next body. */
   form: BeastForm;
-  damage: BeastDamage;
+  /** TCE's beast. Absent: the revised one. */
+  printing?: "tce";
+  /** Chosen at a revised summon. TCE prints its own type for each form. */
+  damage?: BeastDamage;
   /** Chosen at the summon by a Warcraft Hunter. Its form, specialization and mastery property are read from the table. */
   family?: PetFamily;
   /** The table says it is more than 60 feet from its Ranger. */
@@ -57,12 +63,28 @@ export interface PrimalBeast {
   stamp: number;
 }
 
+/** A Beast the player can see in this campaign and may bond with. */
+export type CompanionBeastChoice = Omit<PcDruidBeastChoice, "creatureType" | "handbook">;
+/** The 2014 Ranger's Companion: the creature as it was at the bond. A later change to the Compendium entry never reaches it. */
+export interface BondedBeast {
+  classId: PcClassId;
+  featureId: PcFeatureId;
+  beast: Omit<PcDruidBeast, "creatureType" | "handbook">;
+  hp: number;
+  tempHp?: number;
+  hitDiceSpent?: number;
+  /** As `PrimalBeast.stamp`. */
+  stamp: number;
+}
+
 /** `tamed`: the GM agrees that the Hunter can tame a family that needs a separate ability. */
 export interface BeastFamilyChoice { family?: PetFamily; tamed?: true }
 
 export type PrimalBeastAction =
-  | ({ type: "summon"; damage: BeastDamage; mastery?: BeastMasteryAnswer } & BeastFamilyChoice)
+  | ({ type: "summon"; damage?: BeastDamage; mastery?: BeastMasteryAnswer } & BeastFamilyChoice)
   | { type: "damage" | "heal" | "tempHp"; stamp: number; amount: number }
+  /** A 2014 companion. After the first one, `stamp` names the dead beast, and the table confirms the 8 hours with the new one. */
+  | { type: "bond"; beastId: number; stamp?: number; hoursSpent?: true }
   /** Touch, a Magic action and a slot. The table confirms the hour. */
   | { type: "revive"; stamp: number; poolId: PcPoolId; withinHour: true }
   /** The table confirms the minute. */
@@ -75,5 +97,5 @@ export type PrimalBeastAction =
   | { type: "ownerDied"; stamp: number };
 
 export interface PrimalBeastShortRest { stamp: number; hitDice: number[] }
-/** A replacement, a changed mastery or both. */
-export interface PrimalBeastLongRest extends BeastFamilyChoice { stamp: number; replace?: BeastDamage; mastery?: BeastMasteryAnswer }
+/** A replacement, a changed mastery or both. `replace`: the new Strike's damage, or `true` for TCE's beast, which prints its own. */
+export interface PrimalBeastLongRest extends BeastFamilyChoice { stamp: number; replace?: BeastDamage | true; mastery?: BeastMasteryAnswer }

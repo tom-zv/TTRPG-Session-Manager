@@ -431,7 +431,7 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
           </label>
         ))}
         {kind === "short" && <ArcaneRecoveryChoice draft={draft} setDraft={setDraft} />}
-        <PrimalBeastRest kind={kind} value={draft.beast} change={beast => setDraft({ ...draft, beast })} after={preview.ok ? preview.play.primalBeast : undefined} />
+        <PrimalBeastRest kind={kind} value={draft.beast} change={beast => setDraft({ ...draft, beast })} after={preview.ok ? preview.play : undefined} />
         <DruidRest kind={kind} value={draft.druid} change={druid => setDraft({ ...draft, druid })} />
         <DedicateWeapon value={draft.monk?.dedicatedWeaponId} onChange={dedicatedWeaponId => setDraft({ ...draft, monk: { ...draft.monk, dedicatedWeaponId } })} />
         <BrewChoice kind={kind} value={draft.monk} onChange={monk => setDraft({ ...draft, monk })} />
