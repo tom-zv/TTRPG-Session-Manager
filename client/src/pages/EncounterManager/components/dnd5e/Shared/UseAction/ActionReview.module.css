@@ -11,7 +11,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.head, .amount, .cost, .heading, .targetLine, .actions, .choice, .wait, .name, .cost label, .tick, .marks {
+.head, .amount, .cost, .heading, .targetLine, .actions, .choice, .wait, .name, .cost label, .tick, .marks, .share {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -65,7 +65,7 @@
 .cost strong { color: var(--pewter-text); }
 .tick { cursor: pointer; min-height: 36px; }
 .tick input { flex: none; width: 16px; height: 16px; accent-color: var(--enc-primary); }
-.strike select, .cost select, .amount input, .note textarea {
+.strike select, .cost select, .amount input, .share input, .note textarea {
   border: 1px solid var(--pewter-edge);
   background: var(--enc-band);
   color: var(--text-primary);
@@ -74,8 +74,9 @@
   font: inherit;
   min-height: 36px;
 }
-.amount input { width: 78px; text-align: center; font-weight: 650; font-size: var(--fs-lg); }
-.amount input[aria-invalid] { border-color: var(--enc-red); }
+.share { justify-content: space-between; min-height: 36px; font-size: var(--fs-sm); }
+.amount input, .share input { width: 78px; text-align: center; font-weight: 650; font-size: var(--fs-lg); }
+.amount input[aria-invalid], .share input[aria-invalid] { border-color: var(--enc-red); }
 .heading {
   min-height: 42px;
   padding: 3px 12px 3px 16px;

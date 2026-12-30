@@ -106,6 +106,19 @@ const spells = {
     description: "One creature that you can see within range must succeed on a Charisma saving throw or be transported to a harmless demiplane for the duration. While there, the target has the {@condition Incapacitated|XPHB} condition. When the spell ends, the target reappears in the space it left or in the nearest unoccupied space if that space is occupied.\n\nIf the target is an Aberration, a Celestial, an Elemental, a Fey, or a Fiend, the target doesn't return if the spell lasts for 1 minute. The target is instead transported to a random location on a plane (DM's choice) associated with its creature type.",
     higherLevels: "You can target one additional creature for each spell slot level above 4.",
   },
+  // Stand-in text for the three healing spells: a test sets the definition's `text` to match.
+  heal: {
+    id: 118, name: "Heal", level: 6, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Heal one creature.", higherLevels: "Stand-in text.",
+  },
+  massHeal: {
+    id: 119, name: "Mass Heal", level: 9, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Divide healing among creatures.", higherLevels: undefined,
+  },
+  powerWordHeal: {
+    id: 120, name: "Power Word Heal", level: 9, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Heal one creature entirely.", higherLevels: undefined,
+  },
   // Stand-in text for the next three: a test sets the definition's `text` to match.
   command: {
     id: 115, name: "Command", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,

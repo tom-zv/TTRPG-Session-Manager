@@ -15,6 +15,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
   const attacks = kept?.rolls.kind === "attacks" ? kept.rolls : rolls;
   const totals = rolls.kind === "attack" && rolls.damage?.by === "rolled" ? rolls.damage.totals.map(total => String(total ?? "")) : undefined;
   const save = kept?.rolls.kind === "save" ? kept.rolls : rolls.kind === "save" ? rolls : undefined;
+  const heal = kept?.rolls.kind === "heal" ? kept.rolls : rolls.kind === "heal" ? rolls : undefined;
   const total = rolls.kind === "heal" ? rolls.total : save?.damage;
   return {
     use: {
@@ -27,6 +28,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
       ...(payment.kind !== "none" && { poolId: payment.poolId, prior: payment.marked }),
       ...(replaces && { replaces }),
       ...(attacks.kind === "attacks" && { strikes: attacks.attacks.map(openStrike) }),
+      ...(heal?.kind === "heal" && heal.amounts && { amounts: Object.fromEntries(heal.amounts.map(({ instanceId, amount }) => [instanceId, String(amount)])) }),
       ...(save && { agonizing: save.agonizing, wounded: save.wounded, ...(save.others && { otherTotals: save.others.map(total => String(total ?? "")) }) }),
       ...(rolls.kind === "attack" && { attack: rolls.grade, agonizing: rolls.agonizing, bladeWard: rolls.bladeWard, hex: String(rolls.hex ?? ""),
         attackTotal: String(rolls.attackTotal ?? ""), ...(totals && { otherTotals: totals.slice(1) }) }),

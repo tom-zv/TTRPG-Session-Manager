@@ -21,6 +21,8 @@ export type Recipient = Pick<DnD5eEntityDetails, "name"> & {
   noRoll?: boolean;
   cancelWith?: "Advantage" | "Disadvantage";
   issue?: string;
+  /** This target's share of a divided amount. */
+  amount?: { label: string; value: string; change: (value: string) => void };
 };
 export interface ReviewProps {
   actor: string;
@@ -94,6 +96,10 @@ function Target({ target: t, review: p }: { target: Recipient; review: ReviewPro
       {p.onEditTargets && <Button iconOnly variant="ghost" aria-label={"Remove " + t.name} icon={<FiX />}
         onClick={() => p.onPick?.(t.instanceId)} />}
     </div>
+    {t.amount && <label className={s.share}>{t.amount.label}
+      <AmountField inline brief inputMode="numeric" placeholder="HP" aria-label={`${t.amount.label} for ${t.name}`}
+        value={t.amount.value} amount={parseAmount(t.amount.value, true)} onChange={e => t.amount?.change(e.target.value)} />
+    </label>}
     {p.onRoll && t.cancelWith && <Button variant="ghost" size="sm" onClick={() => p.onRoll?.(t.instanceId, true)}
       aria-label={`Roll 1d20 for ${t.name} if ${t.cancelWith} cancels`}>Roll 1d20 if {t.cancelWith} cancels</Button>}
     {(t.issue || t.outcome || t.rolled) && <div className={t.issue ? s.warn : s.result}>

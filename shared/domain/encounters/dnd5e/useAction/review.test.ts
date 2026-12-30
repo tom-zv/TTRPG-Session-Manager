@@ -84,7 +84,7 @@ describe("Cure Wounds from a sheet", () => {
   test("the same spell from another class heals with that class's modifier", () => {
     const sheet = mira();
     const intent = sheetIntent(sheet, { ...cure, sourceId: WIZARD, spellId: "cure-2" as never }, slot(1), { kind: "heal", total: 3 }, [ally]);
-    expect(previewOf(reviewSheet(sheet, intent)).use.resolution).toEqual({ kind: "heal", roll: { text: "2d8+1", min: 3, max: 17 } });
+    expect(previewOf(reviewSheet(sheet, intent)).use.resolution).toEqual({ kind: "heal", by: "roll", roll: { text: "2d8+1", min: 3, max: 17 } });
   });
 
   test("an ordinary linked spell-list pick can be drafted, but the original record and correct seat are required", () => {

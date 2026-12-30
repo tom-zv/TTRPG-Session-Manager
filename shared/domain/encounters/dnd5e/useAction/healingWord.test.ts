@@ -56,7 +56,7 @@ describe("Healing Word from a sheet", () => {
     const sheet = healer();
     const wizard = { ...word, sourceId: WIZARD, spellId: "word-2" as never };
     expect(previewOf(review(sheet, draft(sheet, slot(1), 3, [ally], wizard))).use.resolution)
-      .toEqual({ kind: "heal", roll: { text: "2d4+1", min: 3, max: 9 } });
+      .toEqual({ kind: "heal", by: "roll", roll: { text: "2d4+1", min: 3, max: 9 } });
     const intent = draft(sheet);
     const spell = sheet.calculated.spells.find(row => row.id === "word")!;
     delete spell.abilityModifier;

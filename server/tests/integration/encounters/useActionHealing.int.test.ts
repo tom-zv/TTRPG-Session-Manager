@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
+import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sheetIntent, windRecord } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import type { RowDataPacket } from "mysql2/promise";
 import { dnd5ePool } from "src/db.js";
@@ -14,7 +15,7 @@ import { damage, encounterRequest } from "../../fixtures/encounters.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { emitWithAck, waitForEvent } from "../../support/socket.js";
 import { asToken } from "../../support/http.js";
-import { pinned, upstream, cure, table, pinnedCast, classCantrip } from "./useActionFixtures.js";
+import { pinned, upstream, cure, table, pinnedCast, classCantrip, preparedCaster } from "./useActionFixtures.js";
 
 // Restoring hit points and death saves through Use.
 
@@ -259,4 +260,79 @@ test.skipIf(!pinned)("a mixed Mass Healing Word waits for one GM decision and us
   expect(await state()).toEqual([before[0] + 3, before[1] + 6, before[2] - 1]);
   await t.reverse(t.table.operations.at(-1)!.operationId, true);
   expect(await state()).toEqual(before);
+});
+
+/** A level 17 Cleric whose level 9 spell is an ordinary choice, on their turn. */
+async function highCleric(name: "Mass Heal" | "Power Word Heal") {
+  const { t, sheet, grant } = await preparedCaster("Cleric", name, 9, 17);
+  const cast = (targets: number[], rolls: Extract<UseIntent["rolls"], { kind: "heal" }> = { kind: "heal" }) => {
+    const request = t.draft(sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+      { kind: "slot", poolId: "slot:9", marked: false }, rolls));
+    request.intent.targets = targets.map(t.copy);
+    return request;
+  };
+  const left = async () => (await t.sheet()).calculated.pools.find(pool => pool.id === "slot:9")!.current;
+  // The Captain fights beside the party. Its HP stay the GM's.
+  await t.send({ type: "roster", values: { expectedVersion: (await t.stored()).version,
+    command: { type: "edit", instanceId: CAPTAIN, affiliation: "ally" } } });
+  return { ...t, cast, left };
+}
+
+test.skipIf(!pinned)("Power Word Heal fills an ally's hidden HP from the board, without the request saying how much", async () => {
+  const t = await highCleric("Power Word Heal");
+  const full = await t.hp(CAPTAIN);
+  // Nothing missing is still a cast.
+  expect(await t.apply(t.cast([CAPTAIN]))).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.left()]).toEqual([full, 0]);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  await t.send(damage(CAPTAIN, 17));
+  const use = t.cast([CAPTAIN]);
+  expect(await t.apply({ ...use, intent: { ...use.intent, rolls: { kind: "heal", total: 17 } } })).toMatchObject({ success: false });
+  expect(await t.apply(use)).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  expect([await t.hp(CAPTAIN), await t.left()]).toEqual([full, 0]);
+  const entry = await t.entry(operationId);
+  expect(entry.results).toEqual([]);
+  expect(entry.summary).not.toContain("17");
+  await t.reverse(operationId);
+  expect([await t.hp(CAPTAIN), await t.left()]).toEqual([full - 17, 1]);
+  await t.reverse(operationId);
+  expect([await t.hp(CAPTAIN), await t.left()]).toEqual([full, 0]);
+});
+
+test.skipIf(!pinned)("Mass Heal gives each creature its own share for one slot, and Undo and Redo move them together", async () => {
+  const t = await highCleric("Mass Heal");
+  await t.send([damage(ORIN, 12), damage(LIN, 8), damage(CAPTAIN, 20)]);
+  const standing = async () => [await t.hp(ORIN), await t.hp(LIN), await t.hp(CAPTAIN), await t.left()];
+  const before = await standing();
+  const shares = (...amounts: [number, number][]) => ({ kind: "heal" as const, amounts: amounts.map(([instanceId, amount]) => ({ instanceId, amount })) });
+  const targets = [ORIN, LIN, CAPTAIN];
+  for (const rolls of [shares([ORIN, 500], [LIN, 150], [CAPTAIN, 51]), shares([ORIN, 5], [LIN, 3])]) {
+    expect(await t.apply(t.cast(targets, rolls))).toMatchObject({ success: false });
+  }
+  expect(await standing()).toEqual(before);
+  // A share above what is missing is capped.
+  expect(await t.apply(t.cast(targets, shares([ORIN, 5], [LIN, 600], [CAPTAIN, 7])))).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  const after = [before[0] + 5, before[1] + 8, before[2] + 7, 0];
+  expect(await standing()).toEqual(after);
+  await t.reverse(operationId);
+  expect(await standing()).toEqual(before);
+  await t.reverse(operationId);
+  expect(await standing()).toEqual(after);
+});
+
+test.skipIf(!pinned)("a returned Mass Heal keeps the GM's share for each creature the player left unchanged", async () => {
+  const t = await highCleric("Mass Heal");
+  const use = t.cast([ORIN, COPY], { kind: "heal", amounts: [{ instanceId: ORIN, amount: 10 }, { instanceId: COPY, amount: 20 }] });
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const send = { kind: "send", useId, controllerRevision, intent };
+  await asToken(t.http.post(url), t.mira.token).send({ ...send, revision: 0 }).expect(200);
+  const review = { targets: [t.copy(ORIN), t.copy(LIN)], rolls: { kind: "heal", amounts: [{ instanceId: ORIN, amount: 4 }, { instanceId: LIN, amount: 6 }] } };
+  await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the targets.", review }).expect(200);
+  await asToken(t.http.post(url), t.mira.token).send({ ...send, revision: 2 }).expect(200);
+  const { body } = await asToken(t.http.get(url), t.gm.token).expect(200);
+  // LIN has no amount from the player, so the GM's stands.
+  expect(body).toMatchObject({ proposals: [{ review }] });
 });

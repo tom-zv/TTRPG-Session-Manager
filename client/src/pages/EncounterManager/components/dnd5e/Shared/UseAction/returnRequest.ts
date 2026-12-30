@@ -3,6 +3,7 @@ import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.j
 import type { ActionDraft } from "../../../../hooks/combatDraft.js";
 import { attackNote, hexNote, strikeRolls } from "./strikes.js";
 import { parseAmount } from "../amount.js";
+import { healAmounts } from "./healAmounts.js";
 
 function reviewRolls(rolls: ProposalReview["rolls"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
   const { kind } = rolls;
@@ -11,6 +12,7 @@ function reviewRolls(rolls: ProposalReview["rolls"], targets: readonly UseMember
   if (kind === "restore") return { kind, ...(use.cure && { cause: use.cure }) };
   if (kind === "buff" || kind === "stabilize") return { kind };
   if (kind === "heal") {
+    if (rolls.amounts || use.amounts) return { kind, ...healAmounts(use.amounts, targets) };
     const total = parseAmount(input, true);
     return { kind, ...(total !== null && { total }) };
   }

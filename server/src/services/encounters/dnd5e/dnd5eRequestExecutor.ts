@@ -469,6 +469,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if ("benefits" in prepared) {
                 for (const benefit of prepared.benefits) this.authorizeEvent(benefit, user);
                 this.sheetEvents = prepared.benefits;
+                if (prepared.lasting) this.effect = this.resolveLasting(prepared.lasting);
             } else if ("stabilize" in prepared) {
                 // Only the locked Use review can authorize this benefit on another player's ally.
                 this.sheetEvents = [prepared.stabilize];
@@ -482,13 +483,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (action.values.intent.source.kind === "pcSpell") await assertNoSurvivalChoice(db, viewer, this.reviewedDamage);
                 this.afterHit = prepared.lasting;
             } else if (prepared.lasting) {
-                // The initial save can end the caster's own new concentration immediately.
-                const { change, context } = prepared.lasting;
-                const board = rosterState(this.state);
-                const prior = normalizeEffects(board);
-                const next = changeEffects(prior, board, change, context);
-                if (!next) throw new Error("Review the current effect and its timing.");
-                this.effect = effectReplay(prior, next, change) ?? undefined;
+                this.effect = this.resolveLasting(prepared.lasting);
             }
         }
         if (sheetUse) {
@@ -902,13 +897,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 }
                 return applied;
             }
-            if (this.effect) {
-                const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
-                this.applyEvent(replay);
-                return [replay];
-            }
             // Successful saves can leave only a slot and an Activity entry.
-            return this.sheetEvents?.flatMap(event => this.applyRequested(event)) ?? [];
+            const benefits = this.sheetEvents?.flatMap(event => this.applyRequested(event)) ?? [];
+            if (!this.effect) return benefits;
+            const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
+            this.applyEvent(replay);
+            return [...benefits, replay];
         }
         if (requested.type === "reviewDamage") return this.applyReviewedDamage();
         if (requested.type === "roster" && this.prep) {
@@ -1167,6 +1161,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const replay = effectReplay(effects, moveMark(effects, applicationId, quarryId));
         if (!replay) throw new Error("There is no mark to move. Review the board and try again.");
         return { ...replay, kind: "moveMark", affectedIds: [quarryId], references: [targetId, mark.quarryId] };
+    }
+
+    /** What a use leaves. A first save can end the caster's own new concentration at once. */
+    private resolveLasting({ change, context }: ActionEffect) {
+        const board = rosterState(this.state);
+        const prior = normalizeEffects(board);
+        const next = changeEffects(prior, board, change, context);
+        if (!next) throw new Error("Review the current effect and its timing.");
+        return effectReplay(prior, next, change) ?? undefined;
     }
 
     private resolveEffect(command: EffectChange, context?: EffectContext): ApplicationReplay {

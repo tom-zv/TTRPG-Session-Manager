@@ -101,8 +101,12 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
           ...(choice !== undefined && { choice: oneOf(choice, "rolls.choice", ["keep", "replace"] as const) }) };
       }
       case "heal": {
-        const { total } = object(raw, "rolls", ["kind", "total"]);
-        return { kind, ...(total !== undefined && { total: whole(total, "rolls.total") }) };
+        const { total, amounts } = object(raw, "rolls", ["kind", "total", "amounts"]);
+        return { kind, ...(total !== undefined && { total: whole(total, "rolls.total") }),
+          ...(amounts !== undefined && { amounts: list(amounts, "rolls.amounts", MAX_TARGETS, (entry, path) => {
+            const { instanceId, amount } = object(entry, path, ["instanceId", "amount"]);
+            return { instanceId: whole(instanceId, `${path}.instanceId`), amount: whole(amount, `${path}.amount`) };
+          }) }) };
       }
       case "attacks": {
         const { attacks } = object(raw, "rolls", ["kind", "attacks"]);

@@ -20,6 +20,8 @@ export interface ActionDraft {
   fingerprint?: string;
   poolId?: import("shared/DTO/pcSheets/types.js").PcPoolId;
   otherTotals?: string[];
+  /** A divided heal as typed, by instance ID. A target that is taken off keeps its amount for its return. */
+  amounts?: Record<number, string>;
   retryId?: string;
   prior?: boolean;
   tempHpChoice?: Extract<UseIntent["rolls"], { kind: "tempHp" }>["choice"];

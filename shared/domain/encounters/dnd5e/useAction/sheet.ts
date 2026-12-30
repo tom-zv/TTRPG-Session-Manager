@@ -8,7 +8,7 @@ import { liveCompanion, withCompanionTurn } from "../pcRangerBeast.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { damageFeatures, falseLifeChanges, healingFeatures, restorationChanges, secondWindFeatures, slotCastChanges, stabilizationChanges } from "./modifiers.js";
+import { agathysChanges, damageFeatures, falseLifeChanges, healingFeatures, restorationChanges, secondWindFeatures, slotCastChanges, stabilizationChanges } from "./modifiers.js";
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, sameComponents, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
@@ -88,6 +88,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   if (needsFocus) notes.push(FOCUS);
   if (definition.ordinaryClass && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
     notes.push(definition.resolution.kind === "tempHp" ? "Resolve Metamagic on the sheet."
+      : definition.resolution.kind === "heal" ? "Use the sheet and Heal for Metamagic."
       : definition.resolution.kind === "restore" || definition.resolution.kind === "buff" ? "Use the sheet and Effect for Metamagic."
       : definition.key === "xphb/blindness-deafness"
       ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
@@ -107,7 +108,8 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     notes.push("For an extra target from Split Enchantment, cast on the sheet and use Effect.");
   }
   // PHB 2024 p. 123. It shares any spell cast on oneself, which leaves out the attacks and saves.
-  if (who !== "other" && /^(?:buff|heal|restore)$/.test(definition.resolution.kind) && sheet.build.features.some(feature => feature.source.name.trim() === "Share Spells")) {
+  const shared = /^(?:buff|heal|restore)$/.test(definition.resolution.kind) || definition.resolution.kind === "tempHp" && !!definition.resolution.lasting;
+  if (who !== "other" && shared && sheet.build.features.some(feature => feature.source.name.trim() === "Share Spells")) {
     notes.push("Cast on yourself, this can also affect your beast within 30 feet through Share Spells. Give the beast its part by hand.");
   }
   if (definition.checksCast) for (const { source } of sheet.build.features) {
@@ -115,6 +117,9 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
   }
   const has = (name: string) => sheet.build.features.some(feature => feature.source.name.trim() === name);
+  if (definition.key === "xphb/power-word-heal" && has("Words of Creation")) {
+    notes.push("Words of Creation can target a second creature within 10 feet of the first. Give it its healing and endings by hand.");
+  }
   if (definition.key === "xphb/hex" && has("Eldritch Hex")) {
     notes.push("Eldritch Hex also gives Disadvantage on saves with the chosen ability. Apply that at the table.");
   }
@@ -215,9 +220,16 @@ function spellResolution({ resolution, targeting, level, slotVariants, slotRemin
   const slotted = { ...(variantKey && { variantKey }), ...(slotReminder && { reminder: slotReminder(above) }) };
   switch (resolution.kind) {
     case "tempHp":
-      return { kind: "tempHp", roll: roll(resolution.dice, resolution.flat + resolution.flatPerLevel * above) };
+      return { kind: "tempHp", roll: roll(resolution.dice, resolution.flat + resolution.flatPerLevel * above),
+        ...(resolution.lasting && { lasting: { ...resolution.lasting, ...slotted } }) };
     case "heal":
-      return spell.abilityModifier === undefined ? missing : { kind: "heal", roll: roll(resolution.dice, spell.abilityModifier) };
+      switch (resolution.by) {
+        case "roll": return spell.abilityModifier === undefined ? missing : { kind: "heal", by: "roll", roll: roll(resolution.dice, spell.abilityModifier) };
+        case "fixed": return { kind: "heal", by: "fixed", amount: resolution.base + resolution.perLevel * above };
+        case "full": return resolution;
+        case "pool": return resolution;
+      }
+      break;
     case "attacks": {
       if (spell.attack === undefined || !targeting.max) return missing;
       const { unit, damageType, dice: { count, sides } } = resolution;
@@ -267,7 +279,7 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   if (slotCastChanges(sheet.build, definition)) {
     return refuse("modified", "Another feature can change this cast. Cast it on the sheet and resolve the result manually.");
   }
-  if (resolution.kind === "tempHp" && falseLifeChanges(sheet.build)) {
+  if (key === "xphb/false-life" && falseLifeChanges(sheet.build) || key === "xphb/armor-of-agathys" && agathysChanges(sheet.build)) {
     return refuse("modified", "Another feature can change this cast. Use the sheet and resolve temporary HP manually.");
   }
   if (resolution.kind === "restore" && restorationChanges(sheet.build)) {
@@ -409,7 +421,7 @@ function bindWind(sheet: PcSheet, source: FeatureSource, payment: UsePayment, ev
     definition: { key: SECOND_WIND.key, revision: SECOND_WIND.revision }, source: { kind: "pcFeature", featureId: feature.id },
     fingerprint, name: feature.name, coverage: coverage(windByHand(sheet, feature)), applies: SECOND_WIND.applies, checkedBy: evidence.from,
     actorTemplateId: sheet.entity.templateId, timing: SECOND_WIND.timing, targeting: { who: "self", max: 1, facts: [] },
-    resolution: { kind: "heal", roll: useRoll(1, SECOND_WIND.sides, level) },
+    resolution: { kind: "heal", by: "roll", roll: useRoll(1, SECOND_WIND.sides, level) },
     payment, sheet: payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command },
   } };
 }

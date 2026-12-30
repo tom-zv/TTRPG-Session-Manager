@@ -11,7 +11,7 @@ import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
 import type {
   BoundUse, UseBinding, UseBoard, UseIntent, UseIssue, UseIssueCode, UseMember, UseOutcome, UseParticipant, UsePreview, UseRefusal, UseReview,
-  UseRoll, UseRolls, UseStrike,
+  UseResolution, UseRoll, UseRolls, UseStrike,
 } from "./types.js";
 
 /** Whose use it is, as the caller read it. */
@@ -206,6 +206,47 @@ function withHex(portions: DamagePortion[], hex: number): DamagePortion[] {
     : portions.map((part, index) => index === same ? { ...part, amount: part.amount + hex } : part);
 }
 
+const healed = (target: UseMember, amount: number | "full"): UseOutcome => ({ ...member(target), effect: { kind: "heal", amount }, affected: false });
+
+function settleHeal(resolution: Extract<UseResolution, { kind: "heal" }>, rolls: Extract<UseRolls, { kind: "heal" }>,
+  targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues): Settled {
+  if (rolls.total !== undefined && resolution.by !== "roll") issues.block("answer", "This healing takes no rolled total.");
+  if (rolls.amounts && resolution.by !== "pool") issues.block("answer", "This healing is not divided among the targets.");
+  switch (resolution.by) {
+    case "roll": {
+      const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
+      return { rolls, outcomes: total === undefined ? [] : targets.map(target => healed(target, total)) };
+    }
+    case "fixed": return { rolls, outcomes: targets.map(target => healed(target, resolution.amount)) };
+    case "full": return { rolls, outcomes: targets.map(target => healed(target, "full")) };
+    case "pool": {
+      const amounts = new Map<number, number>();
+      for (const { instanceId, amount } of rolls.amounts ?? []) {
+        if (amounts.has(instanceId) || !intended.some(target => target.instanceId === instanceId)) {
+          issues.block("answer", "Healing is entered for someone who is not a target.", { instanceId });
+        }
+        if (!Number.isSafeInteger(amount) || amount < 1) issues.block("range", "Give each target at least 1 HP, or remove it.", { instanceId });
+        amounts.set(instanceId, amount);
+      }
+      const over = [...amounts.values()].reduce((sum, amount) => sum + amount, 0) - resolution.total;
+      if (over > 0) issues.block("range", `That is ${over} HP more than the ${resolution.total} to divide.`);
+      // One question for all of them, so a request cannot be sent with a target left out.
+      if (targets.some(target => !amounts.has(target.instanceId))) issues.ask("Enter the healing for each target.");
+      const given = intended.flatMap(({ instanceId }) => {
+        const amount = amounts.get(instanceId);
+        return amount === undefined ? [] : [{ instanceId, amount }];
+      });
+      return {
+        rolls: given.length ? { kind: "heal", amounts: given } : { kind: "heal" },
+        outcomes: targets.flatMap(target => {
+          const amount = amounts.get(target.instanceId);
+          return amount === undefined ? [] : [healed(target, amount)];
+        }),
+      };
+    }
+  }
+}
+
 // ─── What follows ─────────────────────────────────────────────────────────────
 
 function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues, { seat, actor }: UseBoard): Settled {
@@ -238,7 +279,9 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "stabilize" }, affected: false })) };
   }
   if (resolution.kind === "tempHp" && rolls.kind === "tempHp") {
-    const total = checkTotal(rolls.total, resolution.roll, issues, "the temporary HP");
+    const { roll, lasting } = resolution;
+    // A fixed amount leaves nothing to roll.
+    const total = checkTotal(rolls.total ?? (roll.min === roll.max ? roll.min : undefined), roll, issues, "the temporary HP");
     if (rolls.expected !== actor.tempHp || (!actor.tempHp && rolls.choice)) {
       issues.block("answer", "Temporary HP changed. Review the current amount.");
     } else if (actor.tempHp && !rolls.choice) {
@@ -246,14 +289,11 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     } else if (total !== undefined && targets.length === 1) {
       const choice = rolls.choice ?? "replace";
       const amount = choice === "keep" ? actor.tempHp : total;
-      return { rolls, outcomes: [{ ...member(actor), effect: { kind: "tempHp", choice, amount }, affected: false }] };
+      return { rolls, outcomes: [{ ...member(actor), effect: { kind: "tempHp", choice, amount }, affected: !!lasting }] };
     }
     return none;
   }
-  if (resolution.kind === "heal" && rolls.kind === "heal") {
-    const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
-    return { rolls, outcomes: total === undefined ? [] : targets.map(target => ({ ...member(target), effect: { kind: "heal", amount: total }, affected: false })) };
-  }
+  if (resolution.kind === "heal" && rolls.kind === "heal") return settleHeal(resolution, rolls, targets, intended, issues);
   if (resolution.kind === "buff" && rolls.kind === "buff") {
     return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "none" }, affected: true })) };
   }

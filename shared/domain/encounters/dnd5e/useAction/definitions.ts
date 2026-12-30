@@ -35,8 +35,13 @@ type DamageCheck = "bludgeoning" | "cold" | "piercing" | "psychic" | "acid" | "r
 type SpellResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; lasting?: never }
-  | { kind: "tempHp"; dice: SpellDice; flat: number; flatPerLevel: number; lasting?: never }
-  | { kind: "heal"; dice: SpellDice; plus: "castingModifier"; lasting?: never }
+  | { kind: "tempHp"; dice: SpellDice; flat: number; flatPerLevel: number; lasting?: UseLasting }
+  | ({ kind: "heal"; lasting?: never } & (
+    | { by: "roll"; dice: SpellDice; plus: "castingModifier" }
+    | { by: "fixed"; base: number; perLevel: number }
+    | { by: "full" }
+    | { by: "pool"; total: number }
+  ))
   | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
   | { kind: "attack"; melee?: boolean; damageType: string; dice: SpellDice; lasting?: UseLasting }
   | { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
@@ -63,7 +68,7 @@ export interface SpellDefinition extends Reviewed {
   choice?: UseChoice;
   /** The preset's variant for the slot used, keyed by the lowest slot level it covers. */
   slotVariants?: Record<number, string>;
-  /** A save's reminder that names an amount of the slot used, from the slot levels above the spell's own. */
+  /** A reminder that names an amount of the slot used, from the slot levels above the spell's own. */
   slotReminder?: (above: number) => string;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];

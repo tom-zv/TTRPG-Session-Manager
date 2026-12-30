@@ -37,6 +37,7 @@ export type UseDefinitionKey =
   | "xphb/mage-armor" | "xphb/mind-blank"
   | "xphb/sunburst" | "xphb/synaptic-static" | "xphb/mind-spike" | "xphb/faerie-fire" | "xphb/slow" | "xphb/confusion" | "xphb/fear"
   | "xphb/flame-strike" | "xphb/ice-storm" | "xphb/meteor-swarm" | "xphb/destructive-wave"
+  | "xphb/heal" | "xphb/mass-heal" | "xphb/power-word-heal" | "xphb/armor-of-agathys"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
@@ -129,7 +130,8 @@ export type UseRolls =
   | { kind: "stabilize" }
   /** Only a positive balance calls for a choice, including a tie. */
   | { kind: "tempHp"; expected: number; total?: number; choice?: "keep" | "replace" }
-  | { kind: "heal"; total?: number }
+  /** `total` answers a rolled heal and `amounts` a divided one. A fixed or full heal takes neither. */
+  | { kind: "heal"; total?: number; amounts?: { instanceId: number; amount: number }[] }
   | { kind: "attacks"; attacks: UseStrike[] }
   | {
     kind: "attack";
@@ -218,8 +220,15 @@ export interface UseChoice {
 export type UseResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; range: number; lasting?: never }
-  | { kind: "tempHp"; roll: UseRoll; lasting?: never }
-  | { kind: "heal"; roll: UseRoll }
+  | { kind: "tempHp"; roll: UseRoll; lasting?: UseLasting }
+  | ({ kind: "heal"; lasting?: never } & (
+    | { by: "roll"; roll: UseRoll }
+    | { by: "fixed"; amount: number }
+    /** All its Hit Points. Only the server, on the locked board, says how many that is. */
+    | { by: "full" }
+    /** Up to `total`, divided among the targets. */
+    | { by: "pool"; total: number }
+  ))
   | {
     kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never;
     agonizing?: { modifier: number; roll: UseRoll; critical: UseRoll };
@@ -375,7 +384,7 @@ export type UseOutcome = UseMember & {
     | { kind: "stabilize" }
     /** The resulting balance, never an amount to add. */
     | { kind: "tempHp"; amount: number; choice: "keep" | "replace" }
-    | { kind: "heal"; amount: number }
+    | { kind: "heal"; amount: number | "full" }
     /** Whole portions with the share to take of each, as the damage review reads them. */
     | { kind: "damage"; portions: DamagePortion[]; share: RolledShare };
   /** Whether the lasting application is due. Independent of the damage it takes. */

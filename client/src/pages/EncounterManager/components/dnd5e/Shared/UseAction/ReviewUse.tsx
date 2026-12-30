@@ -11,6 +11,7 @@ import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
+import { healAmounts } from "./healAmounts.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, AttackModifiers, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
 import { actionKind, affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
@@ -88,6 +89,8 @@ export function ReviewUse(props: ChoiceProps) {
     return <div className={s.line}><p role="alert">Ask the GM to resolve temporary HP.</p>
       <button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
   }
+  const rule = definition && spellDefinition(definition.key)?.resolution;
+  const dividing = rule?.kind === "heal" && rule.by === "pool";
   const chooseTempHp = kind === "tempHp" && actor.tempHp > 0;
   const choice = chooseTempHp ? use.tempHpChoice : undefined;
   const inputs = [changed ? "" : draft.input, ...use.otherTotals ?? []];
@@ -98,7 +101,8 @@ export function ReviewUse(props: ChoiceProps) {
       ...hexNote({ grade: use.attack, hex: use.hex }, !!target && hexed.has(target.instanceId)) }
     : kind === "tempHp" ? { kind, expected: actor.tempHp, ...(totals[0] !== null && { total: totals[0] }), ...(choice && { choice }) }
     : kind === "restore" ? { kind, ...(use.cure && { cause: use.cure }) }
-    : kind === "stabilize" || kind === "buff" ? { kind } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
+    : kind === "stabilize" || kind === "buff" ? { kind }
+    : dividing ? { kind: "heal", ...healAmounts(use.amounts, picked) } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
   const consent = concentrationConsent({ board, definition: definition.key,
     held: factsOnBoard.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
@@ -187,9 +191,10 @@ export function ReviewUse(props: ChoiceProps) {
   const healing = (member: DnD5eEntity) => {
     const heal = preview?.outcomes.find(row => row.instanceId === member.instanceId)?.effect;
     if (issue || heal?.kind !== "heal") return undefined;
-    if (board.hpDisplay(member) !== "exact") return "Healing applied up to maximum HP";
-    const gain = Math.min(heal.amount, Math.max(0, member.maxHp - member.currentHp));
-    return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${gain < heal.amount ? " (at maximum)" : ""}`;
+    if (board.hpDisplay(member) !== "exact") return heal.amount === "full" ? "Regains all its HP" : "Healing applied up to maximum HP";
+    const missing = Math.max(0, member.maxHp - member.currentHp);
+    const gain = heal.amount === "full" ? missing : Math.min(heal.amount, missing);
+    return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${heal.amount !== "full" && gain < heal.amount ? " (at maximum)" : ""}`;
   };
   if (kind === "tempHp") {
     outcome = effect?.kind === "tempHp" ? `Temporary HP: ${actor.tempHp} → ${effect.amount}` : `Current temporary HP: ${actor.tempHp}`;
@@ -225,8 +230,9 @@ export function ReviewUse(props: ChoiceProps) {
     return { label, dice: roll.text, value: inputs[index] ?? "", change: enter,
       roll: () => enter(String(roll.min === roll.max ? roll.min : rollDice(roll.text).total)) };
   }
-  const fields = resolution?.kind === "heal" ? [field("Healing", resolution.roll, 0)] :
-    resolution?.kind === "tempHp" ? [field("Temporary HP", resolution.roll, 0)] :
+  const fields = resolution?.kind === "heal" ? resolution.by === "roll" ? [field("Healing", resolution.roll, 0)] : [] :
+    // A fixed grant has nothing to enter.
+    resolution?.kind === "tempHp" ? resolution.roll.min === resolution.roll.max ? [] : [field("Temporary HP", resolution.roll, 0)] :
     needsDamage ? parts.map((part, i) => field(part.damageType + " damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
   if (needsDamage && target && hexed.has(target.instanceId)) {
     const { text } = hexDice(use.attack);
@@ -260,7 +266,14 @@ export function ReviewUse(props: ChoiceProps) {
   const other = preview?.use.targeting.who === "other";
   // A caster already chosen on the board stays listed, so they can be taken off.
   const offered = (member: DnD5eEntity) => !other || member.instanceId !== actor.instanceId || picked.includes(member);
-  const massHeal = kind === "heal" && max != null && max > 1;
+  const massHeal = kind === "heal" && max !== undefined && (max === null || max > 1);
+  const pooled = resolution?.kind === "heal" && resolution.by === "pool" ? resolution.total : undefined;
+  const left = pooled === undefined ? 0 : pooled - picked.reduce((sum, member) => sum + (parseAmount(use.amounts?.[member.instanceId] ?? "", true) ?? 0), 0);
+  const share = (member: DnD5eEntity) => pooled === undefined ? undefined : {
+    label: "Healing", value: use.amounts?.[member.instanceId] ?? "",
+    change: (value: string) => change({ amounts: { ...use.amounts, [member.instanceId]: value } }),
+  };
+  const seen = resolution?.kind === "heal" && preview?.use.targeting.facts.includes("sight");
   const facing = preview && tableFacts(preview.use.targeting.facts);
   const notes = [changed && "Blade Ward changed. Enter the attack again.",
     bladeWard !== undefined && "Blade Ward: enter the final total after subtracting 1d4. Roll includes it.",
@@ -279,8 +292,9 @@ export function ReviewUse(props: ChoiceProps) {
     : resolution?.kind === "restore" ? `Touch · One creature${sent ? " · End " + conditionList([sent.condition]) : ""}`
     : resolution?.kind === "stabilize" ? `One creature at 0 HP that isn’t dead · Within ${resolution.range} feet · No healing`
     : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
+    : pooled !== undefined ? `Creatures you can see within 60 feet · ${pooled} HP to divide · ${left < 0 ? `${-left} too many` : `${left} left`}`
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
-    : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"
+    : seen ? "One creature you can see within 60 feet"
     : other ? "One other creature"
     : buff ? max == null ? "Any number of creatures" : `Up to ${max} creature${max === 1 ? "" : "s"}` : attacking ?
       resolution?.kind === "attack" && resolution.melee ? "Melee spell attack · One creature" : "Ranged spell attack · One creature"
@@ -291,6 +305,7 @@ export function ReviewUse(props: ChoiceProps) {
     targets={picked.map(member => ({
       ...recipient(member),
       outcome: kind === "heal" ? healing(member) : affected.has(member.instanceId) ? affectedLabel(definition.key, entry.name) : outcome,
+      amount: share(member),
       mark: attacking && use.attack ? marks[use.attack] : choice === "keep" ? "Keep" : choice === "replace" ? "Replace" : undefined,
     }))}
     roster={targets.members.filter(offered).map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}

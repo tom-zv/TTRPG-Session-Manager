@@ -52,7 +52,7 @@ export function stabilizationChanges(build: PcBuild) {
 
 /** A free grant, slot recovery or a different target set needs its own resolution. */
 export function slotCastChanges(build: PcBuild, { key, level, resolution, ordinaryClass, checksCast }: SpellDefinition) {
-  const buff = ordinaryClass && level > 0 && resolution.kind === "buff";
+  const buff = ordinaryClass && level > 0 && (resolution.kind === "buff" || resolution.kind === "tempHp" && !!resolution.lasting);
   if (!buff && !checksCast) return false;
   if (build.classes.some(row => row.origin.name === "Sorcerer" && /^Wild Magic(?: Sorcery)?$/i.test(row.subclass?.name.trim() ?? ""))) return true;
   return build.features.some(feature => {
@@ -74,6 +74,10 @@ export function falseLifeChanges(build: PcBuild) {
     build.features.some(feature => /^(?:Necromancy Spellbook|Undead Vitality|Necromancy Adept|Wild Magic Surge|Tides of Chaos|Fiendish Vigor)$/i.test(feature.source.name.trim()) ||
       texts(feature).some(text => /\bcast\b[^.]*\b(?:Necromancy|False Life)\b|\b(?:additional|extra|more) temporary hit points\b/i.test(useWords(text))));
 }
+
+/** A feature that names the spell or adds to temporary HP changes what Armor of Agathys leaves. */
+export const agathysChanges = (build: PcBuild) => build.features.some(feature => texts(feature).some(text =>
+  /\bcast\b[^.]*\bArmor of Agathys\b|\b(?:additional|extra|more) temporary hit points\b/i.test(useWords(text))));
 
 /** An Abjuration spell can also raise a ward, even when cast through another class. */
 export function restorationChanges(build: PcBuild) {

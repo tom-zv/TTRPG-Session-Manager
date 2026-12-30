@@ -203,7 +203,11 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         const cast = action.wizard?.some(row => row.use === "mark" && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
           && [...change.affectedIds, ...change.references].includes(row.instanceId)
           && appliedEvents.every(other => other.type === "effectChange" || (other.type === "setTempHp" && other.values.targetId === row.instanceId)));
-        if (appliedEvents.length !== 1 && !paired && !cast) return false;
+        // A Use that grants temporary HP leaves its effect beside that grant, on its own caster.
+        const use = action.actionUse?.request.intent;
+        const granted = use?.rolls.kind === "tempHp" && appliedEvents.every(other => other === event ||
+          (other.type === "setTempHp" && other.values.targetId === use.actor.instanceId));
+        if (appliedEvents.length !== 1 && !paired && !cast && !granted) return false;
       }
       // Only a new preset requires control of its caster. Existing applications
       // can be edited by any participant, even when the edit changes the source.

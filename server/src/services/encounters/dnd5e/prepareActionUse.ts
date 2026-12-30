@@ -290,11 +290,15 @@ export async function prepareActionUse(
     prepared = { record, benefits: outcome.effect.choice === "keep" ? [] : [
       { type: "setTempHp", values: { source, targetId: outcome.instanceId, tempHp: outcome.effect.amount } },
     ] };
+    if (lasting) prepared.lasting = lasting;
   } else if (resolution.kind === "heal") {
     if (outcomes.length !== targets.length) throw new Error("Missing healing outcome.");
     const heals = outcomes.map(({ instanceId, effect }) => {
       if (effect.kind !== "heal") throw new Error("Missing healing outcome.");
-      return { type: "heal", values: { source, amount: effect.amount, targetId: instanceId } } as const;
+      // The request never says how much "all" is. The locked row does.
+      const row = recipients.find(target => target.instanceId === instanceId)!;
+      const amount = effect.amount === "full" ? Math.max(0, row.maxHp - row.currentHp) : effect.amount;
+      return { type: "heal", values: { source, amount, targetId: instanceId } } as const;
     });
     prepared = { record, benefits: heals };
   }

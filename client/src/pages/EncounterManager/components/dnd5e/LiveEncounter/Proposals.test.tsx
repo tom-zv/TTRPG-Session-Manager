@@ -12,8 +12,11 @@ import { changeEffects, heldConcentration } from "shared/domain/encounters/dnd5e
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { spellRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { crawler, creature, mira, sheetIntent, sheetSpell, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { crawler, creature, mira, sheetIntent, sheetSpell, spellRecord, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { AppRoutes } from "src/app/router.js";
@@ -714,6 +717,44 @@ test("removing the enemy lets the player apply one healing total with individual
   expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: { intent: {
     payment: { kind: "slot", poolId: "slot:3", marked: false }, rolls: { kind: "heal", total: 9 },
     targets: [{ instanceId: PC }, { instanceId: GOBLIN }],
+  } } }]);
+});
+
+test("a phone divides Mass Heal between allies, one labelled amount each, and says what is left", async () => {
+  spellDefinition("xphb/mass-heal")!.text = spellRecordText(spellRecord("massHeal"));
+  const spell = sheetSpell("massHeal", "massHeal", { availability: "preparable" });
+  const base = mira({ instanceId: PC, build: build => {
+    const owner = build.classes.find(row => row.origin.name === "Cleric")!;
+    owner.level = 17;
+    owner.origin.applied = [pcSpellMark(spell.id, "level", 17, "classLevel")];
+    build.spellSources[0].origin = { name: "Cleric", book: "XPHB", catalogId: owner.origin.catalogId };
+    build.spellSources[0].spells = [spell];
+    build.playChoices = { actions: { [`spell:${CLERIC}:${spell.id}`]: true } };
+  } });
+  const current = { ...projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: sheet.context,
+    play: { ...base.play, preparedSpellIds: [spell.id] } }), featureCatalog: base.featureCatalog };
+  server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(current)));
+  const board = joined(false);
+  board.entityStates[1] = { ...board.entityStates[1], affiliation: "ally", currentHp: 21 };
+  const user = open("phone");
+  const form = await openFromSheet(user, /Mass Heal.*Cleric/, "Mass Heal action");
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name: "Clear all" }));
+  for (const name of [/Mira/, /Goblin/]) await user.click(form.getByRole("button", { name }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+  await type(user, form.getByLabelText("Healing for Mira"), "650");
+  expect(form.getByText(/50 left/)).toBeVisible();
+  // Every chosen target needs its own amount.
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await type(user, form.getByLabelText("Healing for Goblin"), "60");
+  expect(form.getByText(/10 too many/)).toBeVisible();
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.clear(form.getByLabelText("Healing for Goblin"));
+  await type(user, form.getByLabelText("Healing for Goblin"), "30");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: { intent: {
+    rolls: { kind: "heal", amounts: [{ instanceId: PC, amount: 650 }, { instanceId: GOBLIN, amount: 30 }] },
   } } }]);
 });
 

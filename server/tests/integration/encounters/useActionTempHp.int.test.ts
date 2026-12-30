@@ -5,7 +5,7 @@ import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { COPY, LIN, ORIN } from "../../fixtures/reactionTable.js";
 import { damage } from "../../fixtures/encounters.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
-import { pinned, preparedWizard } from "./useActionFixtures.js";
+import { pinned, preparedCaster, preparedWizard } from "./useActionFixtures.js";
 
 // Temporary hit points granted through Use.
 
@@ -121,4 +121,31 @@ test.skipIf(!pinned)("an already marked False Life can keep or lower temporary H
     expect(await t.standing()).toEqual(after);
   }
   expect(await t.rawPlay()).toEqual(before);
+});
+
+test.skipIf(!pinned)("Armor of Agathys from a level 2 pact slot keeps or replaces temporary HP, and its effect moves with them on Undo", async () => {
+  const { t, sheet, grant } = await preparedCaster("Warlock", "Armor of Agathys", 1, 3);
+  const pool = sheet.calculated.pools.find(row => row.slotLevel === 2)!;
+  const cast = (choice: "keep" | "replace") => t.draft(sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+    { kind: "slot", poolId: pool.id, marked: false }, { kind: "tempHp", expected: 7, choice }), LIN);
+  await t.send({ type: "setTempHp", values: { targetId: LIN, tempHp: 7 } });
+  const standing = async () => ({
+    tempHp: (await t.stored()).entityStates[LIN].tempHp,
+    slots: (await t.sheet()).calculated.pools.find(row => row.id === pool.id)!.current,
+    effects: ((await t.stored()).effects?.applications ?? []).map(app => app.snapshot.name),
+  });
+  const before = await standing();
+  for (const [choice, tempHp] of [["keep", 7], ["replace", 10]] as const) {
+    expect(await t.apply(cast(choice))).toEqual({ success: true });
+    const { operationId } = t.player.operations.at(-1)!;
+    const after = { tempHp, slots: before.slots - 1, effects: ["Armor of Agathys"] };
+    expect(await standing()).toEqual(after);
+    expect((await t.stored()).effects!.applications[0]).toMatchObject({ recipients: [{ instanceId: LIN }] });
+    expect((await t.stored()).effects!.applications[0].snapshot.concentration).toBeFalsy();
+    await t.reverse(operationId);
+    expect(await standing()).toEqual(before);
+    await t.reverse(operationId);
+    expect(await standing()).toEqual(after);
+    await t.reverse(operationId);
+  }
 });

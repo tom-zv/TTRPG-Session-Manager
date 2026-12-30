@@ -67,6 +67,17 @@ function carryAttacks(previous: UseIntent, review: ProposalReview, intent: UseIn
   };
 }
 
+/** A divided heal keeps the GM's amount for each target whose own amount the player left as it was. */
+function carryAmounts(previous: UseIntent, review: ProposalReview, intent: UseIntent, targets: ProposalReview["targets"]): ProposalReview {
+  const amountsOf = (rolls: UseIntent["rolls"]) => new Map(rolls.kind === "heal" ? rolls.amounts?.map(row => [row.instanceId, row.amount]) : []);
+  const before = amountsOf(previous.rolls), kept = amountsOf(review.rolls), sent = amountsOf(intent.rolls);
+  const amounts = targets.flatMap(({ instanceId }) => {
+    const amount = sent.get(instanceId) === before.get(instanceId) ? kept.get(instanceId) ?? sent.get(instanceId) : sent.get(instanceId);
+    return amount === undefined ? [] : [{ instanceId, amount }];
+  });
+  return { targets, rolls: { kind: "heal", ...(amounts.length && { amounts }) } };
+}
+
 /** Preserve the GM's selection for a slot-only change. Shared totals come from the new submission. */
 function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): ProposalReview | undefined {
   const old = previous.review;
@@ -78,6 +89,7 @@ function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): 
     const keep = old.rolls.kind === "restore" && old.rolls.cause?.condition === intent.rolls.cause?.condition;
     return { targets, rolls: keep ? old.rolls : { kind: "restore" } };
   }
+  if (intent.rolls.kind === "heal" && intent.rolls.amounts) return carryAmounts(previous.intent, old, intent, targets);
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
   // A target may choose to fail for one outcome and not for another, so a changed choice asks for the saves again.
   const sameSave = dc === previous.dc && previous.intent.impairment === intent.impairment && previous.intent.choice === intent.choice;
@@ -141,6 +153,7 @@ function returnReview(original: UseIntent, input: Record<string, unknown>): Prop
   const { targets, rolls } = parsed.value;
   const ids = new Set(targets.map(row => row.instanceId));
   if (ids.size !== targets.length || (rolls.kind === "save" && rolls.marks.some(row => !ids.delete(row.instanceId))) ||
+      (rolls.kind === "heal" && rolls.amounts?.some(row => !ids.has(row.instanceId))) ||
       (rolls.kind === "attacks" && rolls.attacks.some(row => row.instanceId !== undefined && !ids.has(row.instanceId)))) {
     throw new ValidationError("Check the review targets.");
   }
