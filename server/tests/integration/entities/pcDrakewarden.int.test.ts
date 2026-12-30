@@ -11,7 +11,7 @@ import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
 import { removeEntity } from "../../fixtures/encounters.js";
-import { wizardEncounter } from "../../support/wizardEncounter.js";
+import { savedDeath, wizardEncounter } from "../../support/wizardEncounter.js";
 import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
 const CLIENT = "../../../../client/src/pages/Compendium/components/pcSheet";
@@ -249,6 +249,16 @@ describe.skipIf(!existsSync(pinnedData))("Drakewarden on the player's sheet", ()
     const lost = await app.read();
     expect([lost.ranger?.drake, lost.play.drake]).toEqual([undefined, undefined]);
     await app.refuse({ ...summon, poolId: "slot:1" });
+  }, 60000);
+
+  test("an expired Dead condition cannot take a living Ranger’s drake at release", async () => {
+    const app = await world();
+    await app.advance(11);
+    const { stamp } = (await app.act(summon)).play.drake!;
+    const fight = await wizardEncounter(app);
+    await savedDeath(fight, true);
+    await fight.board.send(removeEntity(0));
+    expect((await app.read()).play.drake?.stamp).toBe(stamp);
   }, 60000);
 
   test("the bound sheet accepts damage and Breath, refuses replacement and rest, and loses the drake on its owner's death", async () => {

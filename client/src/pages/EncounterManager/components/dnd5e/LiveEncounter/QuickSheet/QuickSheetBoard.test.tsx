@@ -1386,6 +1386,63 @@ const recordCommands = () => server.use(http.post("/api/dnd5e/entities/:id/pc-sh
 }));
 
 describe("a Ranger companion on a quick sheet", () => {
+  test.each([320, 1440])("an order sends the board version and current body once at %i px", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    served = beastSheet(12);
+    joinState.currentTurn = 0;
+    recordCommands();
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard(undefined, undefined, turnLabel("Your turn", "Neris Voss"));
+    await user.click(mySheet());
+    await user.click(await screen.findByRole("button", { name: /^Primal Companion ·/ }));
+    const sheet = within(screen.getByRole("dialog", { name: "Primal Companion" }));
+    await user.click(await sheet.findByRole("button", { name: "Command · Bonus Action" }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [{ type: "useBeast", values: {
+      targetId: 0, command: { kind: "primalBeast", expected: { build: 1, play: 4 }, action: { type: "order", stamp: 2, cost: "bonus", order: "strike" } },
+    } }] });
+    expect(commands).toEqual([]);
+  });
+
+  test("a missing revival answer rereads the paid body without spending again", async () => {
+    served = beastSheet(0);
+    joinState.currentTurn = 0;
+    recordCommands();
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => {
+      served = beastSheet(0);
+      served.play.primalBeast!.returning = true;
+      served.play.primalBeast!.returnRound = 11;
+      served.revisions.play++;
+      return undefined;
+    });
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
+    const sheet = await beastWindow(user);
+    await user.selectOptions(sheet.getByRole("combobox", { name: "Spend a spell slot" }), "slot:1");
+    await user.click(sheet.getByRole("checkbox"));
+    await user.click(sheet.getByRole("button", { name: "Spend the slot" }));
+    expect(await screen.findByText(/No answer came for the companion action/)).toBeVisible();
+    expect(await screen.findByText(/Ready on your turn in round 11/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "1 minute has passed" })).toBeDisabled();
+    expect(asked()).toHaveLength(1);
+    expect(commands).toEqual([]);
+  });
+
+  test("a beast can react on another turn while the Ranger’s own reaction is spent", async () => {
+    served = beastSheet(12);
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`);
+    const sheet = await beastWindow(user);
+    expect(sheet.queryByRole("button", { name: "Command · Bonus Action" })).toBeNull();
+    await user.click(await sheet.findByRole("button", { name: "Use beast reaction" }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({ requestedEvents: [{ type: "useBeast", values: {
+      targetId: 0, command: { action: { type: "reaction", stamp: 2 } },
+    } }] });
+  });
+
   test("only the copy that holds the sheet changes the beast, and a second copy cannot after a switch or a refresh", async () => {
     const user = userEvent.setup();
     served = beastSheet(12);

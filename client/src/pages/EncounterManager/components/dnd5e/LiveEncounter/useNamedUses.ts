@@ -3,7 +3,7 @@ import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
-import type { MarkMoveRequest, MarkRequest } from "../../../services/dnd5e/Actions/CombatActions.js";
+import type { BeastRequest, MarkMoveRequest, MarkRequest } from "../../../services/dnd5e/Actions/CombatActions.js";
 import type { DnD5eEncounterActions } from "../../../services/dnd5e/DnD5eEncounterActions.js";
 
 /** What the server said about one use. `unanswered`: no reply came, and the board has been read again as far as it could. */
@@ -30,7 +30,7 @@ export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSend
   // Until the whole board has come back, nothing about the use is known, and nothing says otherwise.
   const read = !own ? undefined : syncs > own.since && !held ? "done" as const : readFailed ? "failed" as const : "reading" as const;
 
-  const send = useCallback(async (label: string, targetId: number, request: ReactionRequest | MarkRequest | MarkMoveRequest | WizardLiveCommand | PcDruidCommand | PcArtificerCommand, version: number): Promise<UseAnswer> => {
+  const send = useCallback(async (label: string, targetId: number, request: BeastRequest | ReactionRequest | MarkRequest | MarkMoveRequest | WizardLiveCommand | PcDruidCommand | PcArtificerCommand, version: number): Promise<UseAnswer> => {
     if (!actions || sending.current) return { kind: "refused", message: "Another use is still being sent. Nothing was sent." };
     sending.current = true;
     setBusy(true);
@@ -39,6 +39,7 @@ export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSend
       if ("applicationId" in request) await actions.combat.moveMark(targetId, request, version);
       else if ("command" in request) await actions.combat.useMark(targetId, request, version);
       else if (!("kind" in request)) await actions.combat.useReaction(targetId, request, version);
+      else if (request.kind === "primalBeast") await actions.combat.useBeast(targetId, request, version);
       else if (request.kind === "artificer") await actions.combat.useArtificer(targetId, request, version);
       else if (request.kind === "druid") await actions.combat.useDruid(targetId, request, version);
       else await actions.combat.useWizard(targetId, request, version);

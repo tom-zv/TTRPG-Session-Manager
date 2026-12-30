@@ -4,6 +4,8 @@ import type { PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import {
   activeSpecialization, BEASTS, BEAST_ELSEWHERE, beastMastery, beastMax, petFamily, primalBeastCasting, primalBeastStats, primalCompanion, revivalSlots,
 } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
+import { revisedMaster, rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
+import { BeastActions } from "./BeastActions.js";
 import { PET_FAMILIES } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -141,6 +143,9 @@ function Body({ desk, grant, beast, level, openFeature }: BodyProps) {
   const casting = primalBeastCasting(sheet, grant);
   const stats = primalBeastStats(beast.form, level, casting, activeSpecialization(grant, beast), grant.printing);
   const older = !!grant.printing;
+  const training = revisedMaster(grant) ? !!grant.training : level >= 7;
+  const fury = revisedMaster(grant) ? !!grant.fury : level >= 11;
+  const share = revisedMaster(grant) ? !!grant.share : level >= 15;
   const family = petFamily(grant, beast);
   const hp = Math.min(beast.hp, stats.max);
   return <>
@@ -148,18 +153,19 @@ function Body({ desk, grant, beast, level, openFeature }: BodyProps) {
       <p>{stats.size} Beast · {stats.speed}</p>
       <p>Darkvision {stats.darkvision} ft. · Passive Perception 12 · Understands the languages you know</p>
       {hp ? <Health desk={desk} beast={beast} hp={hp} stats={stats} />
-        : beast.returning ? <Returning desk={desk} beast={beast} name={stats.name} /> : <Fallen desk={desk} beast={beast} older={older} />}
+        : beast.returning ? <Returning desk={desk} beast={beast} name={stats.name} grant={grant} /> : <Fallen desk={desk} beast={beast} grant={grant} />}
       {sheet.vitals.currentHp < 1 && <OwnerDown desk={desk} beast={beast} />}
     </Entry>
-    {older ? <OlderStrike stats={stats} beast={beast} level={level} /> : <Strike stats={stats} beast={beast} level={level} />}
+    {!!hp && revisedMaster(grant) && <BeastActions desk={desk} beast={beast} grant={grant} />}
+    {older ? <OlderStrike stats={stats} beast={beast} level={level} /> : <Strike stats={stats} beast={beast} training={training} fury={fury} />}
     <Specialization grant={grant} beast={beast} level={level} wis={casting.wis} locked={desk.locked} run={desk.run} />
     <Entry title="In combat">
       <p>It acts on your turn. It moves and uses its reaction on its own, and takes only the Dodge action unless you command it.</p>
       <p>Command any action with your Bonus Action, or give up one attack of your Attack action for its {older ? "Attack action" : "Strike"}.
         While you are Incapacitated it chooses its own actions.</p>
       {older && level >= 7 && <OlderTraining />}
-      {!older && level >= 7 && <p>Exceptional Training · When you command it with a Bonus Action, it can also Dash, Disengage, Dodge or Help as its Bonus Action.</p>}
-      {level >= 15 && <p>Share Spells · A spell you cast on yourself can also affect the beast within 30 ft.</p>}
+      {!older && training && <p>Exceptional Training · When you command it with a Bonus Action, it can also Dash, Disengage, Dodge or Help as its Bonus Action.</p>}
+      {share && <p>Share Spells · A spell you cast on yourself can also affect the beast within 30 ft.</p>}
     </Entry>
     <Entry title="Abilities">
       <p>{stats.abilities.map(row => `${row.ability.toUpperCase()} ${row.score} (${formatModifier(row.modifier)})`).join(" · ")}</p>
@@ -173,10 +179,10 @@ function Body({ desk, grant, beast, level, openFeature }: BodyProps) {
   </>;
 }
 
-function Strike({ stats, beast, level }: { stats: Stats; beast: PrimalBeast; level: number }) {
+function Strike({ stats, beast, training, fury }: { stats: Stats; beast: PrimalBeast; training: boolean; fury: boolean }) {
   const type = capitalized(beast.damage ?? "");
   return <Entry title="Beast’s Strike" meta={`${formatModifier(stats.attack)} to hit · 5 ft.`}>
-    <p>1d{stats.strike.die} {formatModifier(stats.strike.bonus)} {type}{level >= 7 && " or Force, your choice on each hit"}</p>
+    <p>1d{stats.strike.die} {formatModifier(stats.strike.bonus)} {type}{training && " or Force, your choice on each hit"}</p>
     <MasteryNote />
     {beast.form === "land" && <p>Charge · After moving 20 ft. straight at the target, a hit adds 1d6 of the same type and knocks a Large or smaller creature Prone.</p>}
     {beast.form === "sea" && <>
@@ -184,7 +190,7 @@ function Strike({ stats, beast, level }: { stats: Stats; beast: PrimalBeast; lev
       <p>Amphibious · It breathes air and water.</p>
     </>}
     {beast.form === "sky" && <p>Flyby · Flying out of an enemy’s reach provokes no Opportunity Attacks.</p>}
-    {level >= 11 && <p>Bestial Fury · It can Strike twice when you command its Strike. Its first hit each turn on a creature under your
+    {fury && <p>Bestial Fury · It can Strike twice when you command its Strike. Its first hit each turn on a creature under your
       Hunter’s Mark adds Force damage equal to the mark’s bonus damage.</p>}
   </Entry>;
 }
@@ -228,20 +234,24 @@ export function Health({ desk, beast, hp, stats }: {
   </>;
 }
 
-function Fallen({ desk, beast, older }: { desk: BeastDesk; beast: PrimalBeast; older: boolean }) {
-  const { sheet, context } = usePcSheetAdapter();
+function Fallen({ desk, beast, grant }: { desk: BeastDesk; beast: PrimalBeast; grant: PrimalBeastGrant }) {
+  const { sheet, context, beastBoard } = usePcSheetAdapter();
+  const board = revisedMaster(grant) && beastBoard;
+  const older = !!grant.printing;
+  const blocked = board && (board.locked || !board.own || rangerUnable(sheet) || !!beast.turn?.attacks || !!beast.turn?.action);
   const [poolId, choose] = useState<PcPoolId>();
   const [within, confirm] = useState(false);
   const slots = revivalSlots(sheet.calculated.pools).filter(pool => pool.current > 0);
   const slot = slots.find(pool => pool.id === poolId);
-  if (isBound(context)) return <p>The beast has fallen. Revive it on your sheet after this encounter, within an hour of its death.</p>;
+  if (isBound(context) && !board) return <p>The beast has fallen. Revive it on your sheet after this encounter, within an hour of its death.</p>;
   return <>
     <p>The beast has fallen. Take {older ? "an" : "a Magic"} action to touch it within an hour of its death and spend any spell slot. It returns after 1 minute with full HP.</p>
+    {blocked && <p>Wait until you can take a Magic action on your turn.</p>}
     <Check checked={within} change={confirm}>I can touch it, and it died within the last hour</Check>
     <Pick<PcPoolId> label="Spend a spell slot" value={poolId} change={choose}
       choices={slots.map(pool => [pool.id, `${pool.kind === "pact" ? "Pact " : ""}Level ${pool.slotLevel} · ${pool.current} of ${pool.capacity} left`])} />
     <div className={styles.line}>
-      <Button variant="primary" disabled={desk.locked || !within || !slot}
+      <Button variant="primary" disabled={desk.locked || blocked || !within || !slot}
         onClick={() => slot && void desk.run({ type: "revive", stamp: beast.stamp, poolId: slot.id, withinHour: true }, "Slot spent. The beast returns after 1 minute.")}>
         Spend the slot
       </Button>
@@ -249,14 +259,18 @@ function Fallen({ desk, beast, older }: { desk: BeastDesk; beast: PrimalBeast; o
   </>;
 }
 
-function Returning({ desk, beast, name }: { desk: BeastDesk; beast: PrimalBeast; name: string }) {
-  const { context } = usePcSheetAdapter();
-  const bound = isBound(context);
+function Returning({ desk, beast, name, grant }: { desk: BeastDesk; beast: PrimalBeast; name: string; grant: PrimalBeastGrant }) {
+  const { context, beastBoard } = usePcSheetAdapter();
+  const board = revisedMaster(grant) && beastBoard;
+  const bound = isBound(context) && !board;
+  const waiting = board && beast.returnRound !== undefined &&
+    (board.round < beast.returnRound || board.round === beast.returnRound && !board.own);
   return <>
     <p>The slot is spent. The beast returns with full HP 1 minute after your touch.</p>
+    {waiting && <p>Ready on your turn in round {beast.returnRound}.</p>}
     {bound && <p className={styles.hint}>Bring it back on your sheet after this encounter.</p>}
     <div className={styles.line}>
-      <Button variant="primary" disabled={desk.locked || bound}
+      <Button variant="primary" disabled={desk.locked || bound || waiting || !!(board && board.locked)}
         onClick={() => void desk.run({ type: "return", stamp: beast.stamp, minutePassed: true }, `${name} has returned with full HP.`)}>1 minute has passed</Button>
     </div>
   </>;

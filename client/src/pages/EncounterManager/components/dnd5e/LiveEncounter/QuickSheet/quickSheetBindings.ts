@@ -1,3 +1,4 @@
+import { beastBoardAction } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
@@ -385,6 +386,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       inGrave: inGrave || undefined,
       owner,
       artificerBoard: bound && !!reaction?.sendArtificer && !reaction.barred && !reaction.locked,
+      beastBoard: bound && reaction?.sendBeast && !reaction.barred ? {
+        own: reaction.turn !== undefined, round: reaction.round ?? authority.currentRound ?? 0, locked: reaction.locked,
+      } : undefined,
       druidBoard: bound && !!reaction?.sendDruid,
       retired: onRetired,
       reactions,
@@ -413,6 +417,11 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         // So do the temporary HP of a Winter Walker's cast. Keeping what is there leaves nothing for the board to do.
         } else if (bound && sendMark && rimed) {
           send = () => sendMark({ command: rimed });
+        }
+        if (command.kind === "primalBeast" && beastBoardAction(command.action)) {
+          const dispatch = reaction?.sendBeast;
+          if (!bound || !dispatch) return PAUSED;
+          send = () => dispatch(command);
         }
         if (command.kind === "artificer" && authority.kind === "live" && artificerBoardAction(command.action)) {
           const dispatch = reaction?.sendArtificer;

@@ -435,6 +435,10 @@ export async function project(
     context,
     asOf: Date.now(),
   });
+  if (sheet.play.beastOnReset) {
+    sheet.play = { ...sheet.play };
+    delete sheet.play.beastOnReset;
+  }
   const cast = sheet.play.mageCast;
   if (cast?.printing !== undefined) {
     const local = sheet.calculated.spells.find(spell => spell.sourceId === cast.sourceId && spell.id === cast.spellId);

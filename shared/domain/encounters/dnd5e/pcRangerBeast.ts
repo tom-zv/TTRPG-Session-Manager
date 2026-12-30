@@ -1,5 +1,8 @@
+import type { DnD5eEntityState } from "./entity.js";
+import { beastOrder, planBeastOrder, rangerUnable, revisedMaster, type BeastBoard } from "./pcBeastTurn.js";
 import type { BeastDamage, BeastFamilyChoice, BeastForm, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { hasFoeSlayer } from "./pcRangerFocus.js";
 import { beastBranch, beastFeature, olderCompanion, type BeastPrintings } from "./pcBeastAwards.js";
 import {
   BEAST_GONE, changeBeastHp, refuseBeast, restBeastFully, spendBeastDice, type BeastFailure, type BeastPlan,
@@ -69,7 +72,14 @@ export function primalBeastGrants(build: PcBuild, printed: BeastPrintings): Prim
     const form = answer === undefined ? undefined : FORMS[answer];
     if (older) return [{ classId: id, featureId: feature.id, printing: older.printing, ...(form && { form }) }];
     const specialized = direct && level >= 6 && petSpecialization !== undefined && !!beastFeature(build, id, petSpecialization, printed);
-    return [{ classId: id, featureId: feature.id, ...(form && { form }), ...(warcraft && { warcraft: {
+    const earned = (at: number, key?: number) => !warcraft && level >= at && key && beastFeature(build, id, key, printed);
+    const awards = {
+      ...(earned(7, printed.training) && { training: true as const }),
+      ...(earned(11, printed.fury) && { fury: true as const }),
+      ...(earned(15, printed.share) && { share: true as const }),
+      ...(!warcraft && printed.classes && hasFoeSlayer(build, { ...printed, classes: printed.classes }) && { markDie: "1d10" as const }),
+    };
+    return [{ classId: id, featureId: feature.id, ...awards, ...(form && { form }), ...(warcraft && { warcraft: {
       ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build),
     } }) }];
   });
@@ -134,6 +144,10 @@ export function settlePrimalBeast(play: PcPlayState, grants: readonly PrimalBeas
   const { bondedBeast } = play;
   const bond = bondedBeast && grants.find(row => bonds(row, bondedBeast));
   let kept = beast && !grant ? withoutPrimalBeast(play) : play;
+  if (kept.beastOnReset && !grants.some(row => holds(row, kept.beastOnReset!))) {
+    kept = { ...kept };
+    delete kept.beastOnReset;
+  }
   if (bondedBeast && !bond) {
     kept = { ...kept };
     delete kept.bondedBeast;
@@ -174,6 +188,11 @@ type Vitals = { exhaustion?: number; conditions?: readonly { name: string }[] | 
 /** Dead, not merely at 0 HP. The beast vanishes only then. */
 export const rangerDied = ({ exhaustion = 0, conditions, deathSaveFailures = 0 }: Vitals) => deathSaveFailures >= 3 || exhaustion >= 6
   || !!conditions?.some(({ name }) => /^dead$/i.test(name.trim()));
+
+/** A condition may have expired while the board was saved. Keep ordinary combat conditions. */
+export function rangerDiedOnBoard(member: DnD5eEntityState, now: number) {
+  return rangerDied({ ...member, conditions: member.conditions?.filter(row => !row.carry || !hasPcConditionExpired(row.carry, now)) });
+}
 
 export const primalBeastMax = (form: BeastForm, level: number) => BEASTS[form].hp * (level + 1);
 /** The maximum of the body as it is now. Tenacity adds the Ranger level while both are within 60 feet. */
@@ -241,7 +260,7 @@ function body(sheet: PcSheet, grant: PrimalBeastGrant, level: number, damage: Be
   return { ...next, hp: beastMax(grant, next, level) };
 }
 
-export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend: (poolId: PcPoolId) => BeastPlan, options: BondOptions = {}): BeastPlan {
+export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend: (poolId: PcPoolId) => BeastPlan, options: BondOptions & { beastLive?: BeastBoard } = {}): BeastPlan {
   const drake = drakeCompanion(sheet);
   if (drake) return planDrake(sheet, drake, action, spend);
   if (action.type === "summonDrake" || action.type === "breath") return refuseBeast("Only a Drakewarden can do that.");
@@ -252,7 +271,13 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
   const { grant, level, beast } = companion;
   if (action.type === "bond") return refuseBeast("A Primal Companion is summoned. Only the 2014 Ranger’s Companion is an existing beast.");
   const persistent = sheet.context.authority.kind === "persistent";
-  if (!persistent && (action.type === "summon" || action.type === "revive" || action.type === "return")) return refuseBeast(BEAST_IN_COMBAT, "liveAuthority");
+  const board = sheet.context.authority.kind === "live" && revisedMaster(grant) ? options.beastLive : undefined;
+  if (beastOrder(action)) {
+    if (!board) return refuseBeast("Use My Sheet on the running board.", "liveAuthority");
+    if (!beast || beast.stamp !== action.stamp) return refuseBeast(BEAST_GONE, "stale");
+    return planBeastOrder(sheet, grant, beast, action, board);
+  }
+  if (!persistent && !board && (action.type === "summon" || action.type === "revive" || action.type === "return")) return refuseBeast(BEAST_IN_COMBAT, "liveAuthority");
   const store = (next: PrimalBeast, play = sheet.play): BeastPlan => ({ change: { play: { ...play, primalBeast: next } } });
 
   if (action.type === "summon") {
@@ -275,14 +300,21 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
       return { change: { play: withoutPrimalBeast(sheet.play) } };
     case "revive": {
       if (hp || beast.returning) return refuseBeast(hp ? "The beast has not fallen." : "The slot is already spent. The beast returns after 1 minute.");
-      if (pcIncapacitated(sheet.vitals)) return refuseBeast(`You can’t take ${grant.printing ? "an" : "a Magic"} action right now.`);
+      if (board ? !board.own || rangerUnable(sheet) : pcIncapacitated(sheet.vitals)) return refuseBeast(`You can’t take ${grant.printing ? "an" : "a Magic"} action right now.`);
       if (!revivalSlots(sheet.calculated.pools).some(pool => pool.id === action.poolId)) return refuseBeast("Choose a spell slot.", "resource");
+      if (board && (beast.turn?.attacks || beast.turn?.action)) return refuseBeast("The Magic action needs your action.");
       const paid = spend(action.poolId);
-      return "ok" in paid ? paid : store({ ...beast, returning: true }, paid.change.play);
+      return "ok" in paid ? paid : store({ ...beast, returning: true, ...(board && {
+        returnRound: board.round + 10, turn: { ...beast.turn, action: "magic" as const },
+      }) }, paid.change.play);
     }
     case "return": {
       if (!beast.returning) return refuseBeast("Touch the fallen beast and spend a spell slot first.");
       const next = { ...beast };
+      if (board && beast.returnRound !== undefined && (board.round < beast.returnRound || board.round === beast.returnRound && !board.own)) {
+        return refuseBeast("Wait for a full minute after the touch.");
+      }
+      delete next.returnRound;
       delete next.returning;
       // The Ranger touched it, so it returns beside them.
       delete next.apart;

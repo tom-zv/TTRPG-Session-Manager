@@ -44,6 +44,7 @@ export type PcReactionDesk = {
 type PcCast = Extract<PcSheetCommand, { kind: "cast" }>;
 
 export type PcMarkBoard = {
+  beastMark?: ReturnType<typeof import("shared/domain/encounters/dnd5e/pcBeastTurn.js").beastMark>;
   /** By the names this viewer knows them. Empty while the caster cannot act on the board. */
   quarries: { id: number; name: string }[];
   /** The concentration the caster holds now, and what this viewer may be told ends with it. */
@@ -74,6 +75,7 @@ export type PcSheetAdapter = {
   artificerBoard?: boolean;
   /** The bound copy can combine Druid spending with HP and reaction changes on this board. */
   druidBoard?: boolean;
+  beastBoard?: { own: boolean; round: number; locked: boolean };
   /** Whether the bound copy can submit a joint spell and encounter change. */
   wizardBoard?: boolean;
   /** The bound copy on this board: whom Hunter's Mark can be put on, and what a cast there ends. */

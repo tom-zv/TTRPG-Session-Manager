@@ -17,7 +17,7 @@ import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.
 import { addEntity, turnRequest } from "../fixtures/encounters.js";
 import { asToken } from "./http.js";
 import { ID } from "./pcAcquireSetup.js";
-import { pinnedClasses, pinnedData, pinnedWorld } from "./pinnedPcCatalog.js";
+import { picks, pinnedClasses, pinnedData, pinnedWorld } from "./pinnedPcCatalog.js";
 import { wizardEncounter } from "./wizardEncounter.js";
 
 export const mark = "Hunter's Mark";
@@ -46,12 +46,12 @@ export async function rebuild(id: number, change: (build: PcBuild) => void) {
 }
 
 /** A character with the free Hunter's Mark, bound beside a goblin and an ogre. Instance 0 is the caster. */
-export async function hunt({ klass = "Ranger", second = false, level = 17, winter = false }:
-  { klass?: "Ranger" | "Hunter" | "Demon Hunter"; second?: boolean; level?: number; winter?: boolean } = {}) {
-  const app = await pinnedWorld({ classFile: pinnedClasses(["ranger", "XPHB", ...winter ? ["Winter Walker|FRHoF"] : []], ...klass === "Ranger" ? []
+export async function hunt({ klass = "Ranger", second = false, level = 17, winter = false, master = false }:
+  { klass?: "Ranger" | "Hunter" | "Demon Hunter"; second?: boolean; level?: number; winter?: boolean; master?: boolean } = {}) {
+  const app = await pinnedWorld({ classFile: pinnedClasses(["ranger", "XPHB", ...winter ? ["Winter Walker|FRHoF"] : master ? ["Beast Master|XPHB"] : []], ...klass === "Ranger" ? []
     : [["hunter", "WoW"], ["demonhunter", "WoW", "Demon Hunter|WoW"]] as [string, string][]) });
   const rows = ["xphb", "phb"].flatMap(book => parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, `spells/spells-${book}.json`), "utf8"))));
-  const { results } = await import5eToolsSpells(rows.filter(row => row.name === mark || (row.name === "Bless" && row.source === "XPHB")));
+  const { results } = await import5eToolsSpells(rows.filter(row => row.name === mark || ((row.name === "Bless" || master && row.name === "Cure Wounds") && row.source === "XPHB")));
   const printing = (name: string, source: string) => results.find(row => row.name === name && row.source === source)!.spellId!;
   const option = (await app.previewOptions()).find(row => row.kind === "class" && row.name === klass)!;
   const blank = await app.read();
@@ -59,6 +59,16 @@ export async function hunt({ klass = "Ranger", second = false, level = 17, winte
   const early = klass === "Demon Hunter";
   if (early) build.classes[0].subclass = pcBuildOrigin((await app.previewOptions()).find(row => row.kind === "subclass" && row.name === klass)!);
   const acquire = [app.asks({ build, entity: blank.entity }, option)];
+  if (master) {
+    const options = await app.previewOptions();
+    const subclass = options.find(row => row.kind === "subclass" && row.name === "Beast Master")!;
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    const base = { build, entity: blank.entity };
+    acquire.push(app.asks(base, subclass));
+    const feature = (name: string) => options.find(row => row.kind === "subclassFeature" && row.name === name)!;
+    acquire.push(app.asks(base, feature("Beast Master")), app.asks(base, feature("Primal Companion"),
+      [picks("branch.primal-companion", ["beast-of-the-land", "Beast of the Land"])]));
+  }
   if (winter) {
     const options = await app.previewOptions();
     const subclass = options.find(row => row.kind === "subclass" && row.name === "Winter Walker")!;

@@ -12,6 +12,12 @@ export interface PrimalBeastGrant {
   classId: PcClassId;
   featureId: PcFeatureId;
   form?: BeastForm;
+  /** The revised subclass's own later awards, resolved before redaction. */
+  training?: true;
+  fury?: true;
+  share?: true;
+  /** Bonus die for the owner's paid mark, including marks already on a saved board. */
+  markDie?: "1d10";
   /** The 2014 Beast Master's own companion (`phb`), or the Primal Companion that replaces it (`tce`). Absent: the revised one. */
   printing?: "phb" | "tce";
   /** A Warcraft Hunter with a revised Beast Master: each beast belongs to a pet family, which decides its form in place of the saved answer. */
@@ -39,6 +45,27 @@ export interface BeastMastery {
   given?: Omit<WeaponMasteryPick, "label"> & { family: PetFamily };
 }
 
+export const BEAST_ORDERS = ["strike", "dash", "disengage", "dodge", "help", "other"] as const;
+export const BEAST_MANEUVERS = ["dash", "disengage", "dodge", "help"] as const;
+export interface BeastTurn {
+  order?: typeof BEAST_ORDERS[number];
+  cost?: "bonus" | "attack" | "free";
+  maneuver?: typeof BEAST_MANEUVERS[number];
+  attacks?: number;
+  action?: "magic" | "spell";
+  bonus?: true;
+  reaction?: true;
+  markedHit?: "1d6" | "1d10";
+  /** Last cast the table can confirm also targeted the companion. */
+  spell?: { name: string; at: number; shared?: true };
+}
+
+export type BeastOrder =
+  | { type: "order"; stamp: number; cost: NonNullable<BeastTurn["cost"]>; order: NonNullable<BeastTurn["order"]>; maneuver?: BeastTurn["maneuver"] }
+  | { type: "attack" | "reaction"; stamp: number }
+  | { type: "markedHit"; stamp: number; applicationId: number; quarryId: number }
+  | { type: "share"; stamp: number; castAt: number; selfWithin30: true };
+
 /** The present body. Its maximum HP, AC, attack, DC and dice are worked out from the Ranger on each read. */
 export interface PrimalBeast {
   classId: PcClassId;
@@ -59,6 +86,9 @@ export interface PrimalBeast {
   hitDiceSpent?: number;
   /** The slot is paid. The fallen beast returns once the minute has passed. */
   returning?: true;
+  /** Only on the bound revised Ranger's body. */
+  turn?: BeastTurn;
+  returnRound?: number;
   /** The play revision that brought this body. Every command names it, so none reaches a later body. */
   stamp: number;
 }
@@ -99,6 +129,7 @@ export interface Drake extends Pick<PrimalBeast, "classId" | "featureId" | "hp" 
 }
 
 export type PrimalBeastAction =
+  | BeastOrder
   /** Only a replacement names a body. Only a repeat names a slot. */
   | { type: "summonDrake"; essence: DrakeEssence; stamp?: number; poolId?: PcPoolId }
   /** The cone can start at the Ranger even with no drake. */

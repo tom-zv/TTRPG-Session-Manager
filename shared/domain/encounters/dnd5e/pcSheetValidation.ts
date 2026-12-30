@@ -21,7 +21,7 @@ import {
   isPcInteger, isPcManualPoolId, isPcStructuredId, pcConditionExpiry, PC_COIN_VALUES, PC_LIMITS,
   PC_SKILL_ABILITIES, PC_SHEET_VERSION,
 } from "./pcSheet.js";
-import { BEAST_DAMAGE, DRAKE_ESSENCES, type PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
+import { BEAST_ORDERS, BEAST_MANEUVERS, BEAST_DAMAGE, DRAKE_ESSENCES, type PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
 import { PET_FAMILY_IDS } from "./pcPetFamilies.js";
 import { druidActionCheck } from "./pcDruid/validation.js";
 import { INNERVATE_SLOT } from "./pcDruid/rules.js";
@@ -516,6 +516,12 @@ const beastMastery = optional((value, path) => value === "none" ? undefined : ma
 const beastShortRest = optional(object({ stamp: beastStamp, hitDice: list(integer(1, Math.max(...PC_HIT_DICE)), PC_LIMITS.level) }));
 const beastHp = (type: string, min: number) => object({ type: choices(type), stamp: beastStamp, amount: integer(min) });
 const primalBeast = taggedVariant<PrimalBeastAction["type"]>("type", {
+  order: object({ type: choices("order"), stamp: beastStamp, cost: choices("bonus", "attack", "free"),
+    order: choices(...BEAST_ORDERS), maneuver: optional(choices(...BEAST_MANEUVERS)) }),
+  attack: object({ type: choices("attack"), stamp: beastStamp }),
+  reaction: object({ type: choices("reaction"), stamp: beastStamp }),
+  markedHit: object({ type: choices("markedHit"), stamp: beastStamp, applicationId: integer(0), quarryId: integer(0) }),
+  share: object({ type: choices("share"), stamp: beastStamp, castAt: beastStamp, selfWithin30: confirmed }),
   summonDrake: object({ type: choices("summonDrake"), essence: choices(...DRAKE_ESSENCES), stamp: optional(beastStamp), poolId: optional(poolId) }),
   breath: object({ type: choices("breath"), damage: choices(...DRAKE_ESSENCES), poolId: optional(poolId) }),
   summon: object({ type: choices("summon"), damage: optional(beastDamage), ...beastFamily, mastery: beastMastery }),

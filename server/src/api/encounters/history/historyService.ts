@@ -20,6 +20,7 @@ import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { beastStands } from "src/services/encounters/dnd5e/history/beastHistory.js";
 import { wizardStands } from "src/services/encounters/dnd5e/history/wizardHistory.js";
 import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
 import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
@@ -93,6 +94,7 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
     paladins: state.phase === "running" ? await paladinStands(db, history) : undefined,
+    beasts: state.phase === "running" ? await beastStands(db, history) : undefined,
     wizards: state.phase === "running" ? await wizardStands(db, history) : undefined,
     druids: state.phase === "running" ? await druidStands(db, history) : undefined,
     boardMonks: state.phase === "running" ? await monkBoardStands(db, history) : undefined,
@@ -146,6 +148,7 @@ function reminderOf(command: ScheduleCommand, { changes }: ActionRecord, schedul
 // Never format a payload, custom label, or dependency key. Even a single operation
 // can include several intentions and replay-only consequences.
 function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule, own: boolean): string | null {
+  if (action.kind === "useBeast") return "Companion action";
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
   const strikes = action.actionUse?.strikes;
@@ -294,6 +297,11 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
   const isTold = (targets: { operationId: string }[]) => targets.some(({ operationId }) => visible.has(operationId)) &&
     targets.every(({ operationId }) => visible.has(operationId) || unsaid.has(operationId));
   for (const action of history) {
+    if (action.kind === "useBeast" && !viewer.isGm && (action.actorUserId !== viewer.userId ||
+      !action.beasts?.every(change => sheets.has(change.entityId)))) {
+      unsaid.add(action.operationId);
+      continue;
+    }
     if (!viewer.isGm && action.reversal && !isTold(action.reversal.targets)) continue;
     if (action.participants.some(row => !isVisibleTo(viewer, row) || hidden.has(row.instanceId))) continue;
     const exact = viewer.isGm || action.participants.every(row => {
@@ -347,6 +355,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
       return appliedEvents.flatMap((event): [number, number][] =>
         event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : []);
     }));
+    for (const target of targets) for (const change of target.beasts ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.paladin ?? []) owners.set(change.entityId, change.instanceId);

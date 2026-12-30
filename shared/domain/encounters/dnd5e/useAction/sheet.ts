@@ -24,6 +24,13 @@ function askSheet(sheet: PcSheet, command: UseSheetCommand, pool: PcPoolView, ma
   if (!marked) return previewPcSheetCommand(sheet, command);
   const play = { ...sheet.play, spent: { ...sheet.play.spent } };
   if (pool.spent && pool.capacity) setPoolSpent(play.spent, pool, Math.min(pool.spent, pool.capacity) - 1);
+  if (command.kind === "cast" && play.primalBeast?.turn) {
+    const turn = { ...play.primalBeast.turn };
+    delete turn.bonus;
+    delete turn.action;
+    delete turn.attacks;
+    play.primalBeast = { ...play.primalBeast, turn };
+  }
   if (command.kind === "cast" && play.paladin?.turn) {
     const turn = { ...play.paladin.turn };
     // This is a rehearsal of a cast the player already made. A feature may have changed its timing.

@@ -744,7 +744,7 @@ async function settleMaxHp(
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet, catalog?: PcCastingLookup) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
-  live?: { row: PcSheetRow; paladinBoardTurn?: "own" | "other"; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"]; markLive?: true },
+  live?: { row: PcSheetRow; paladinBoardTurn?: "own" | "other"; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"]; markLive?: true; beastLive?: PcCommandOptions["beastLive"] },
 ) {
   const bookWrite = typeof command !== "function" && command.kind === "wizardBook";
   const stoneWrite = typeof command !== "function" && writesStone(command);
@@ -820,7 +820,7 @@ export async function commandOnLockedSheet(
   const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
     ...facts, rangerGrant, paladinBoardTurn: live?.paladinBoardTurn,
-    wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, artificerLive: live?.artificerLive,
+    wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, beastLive: live?.beastLive, artificerLive: live?.artificerLive,
     druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,
     ...(typeof command === "function" ? { reaction: true } : {}),

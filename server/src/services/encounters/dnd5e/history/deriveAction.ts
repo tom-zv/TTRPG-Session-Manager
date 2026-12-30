@@ -22,6 +22,7 @@ import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./act
 import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
+  beasts?: NewAction["beasts"];
   campaignId: number;
   recordedBy: { userId: number; isGm: boolean };
   profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
@@ -623,6 +624,19 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // Even a missed attack or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);
   }
+  for (const { instanceId, entityId, pools, cast, before, after } of context.beasts ?? []) {
+    write.add(`beast:${entityId}`);
+    if (!pools && !cast) continue;
+    observe(find(instanceId));
+    read.add("turn");
+    for (const key of ["vitals", "conditions", "exhaustion"]) read.add(`${key}:${instanceId}`);
+    if (after.beast.turn?.markedHit && !before.beast.turn?.markedHit) {
+      read.add(`concentration:${instanceId}`);
+      for (const app of previous.effects?.applications ?? []) {
+        if (app.cast && app.source === instanceId) read.add(`application:${app.id}`);
+      }
+    }
+  }
   for (const event of operation.appliedEvents) {
     dependencies(event, state, read, write);
     const target = isEntityEvent(event) ? find(event.values.targetId) : undefined;
@@ -737,7 +751,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   const end = operation.appliedEvents.some(event => event.type === "endCombat");
   const action: Omit<NewAction, "runId" | "pcAuthority"> = {
     ...operation, schemaVersion: 1, actorUserId: recordedBy.userId, source: recordedBy.isGm ? "gm" : "player",
-    kind: start ? "startCombat" : end ? "endCombat" : actionUse ? "useAction" : damage ? "damage" : operation.appliedEvents[0].type,
+    kind: start ? "startCombat" : end ? "endCombat" : actionUse ? "useAction" : damage ? "damage" : operation.appliedEvents[0]?.type ?? "useBeast",
     round: start ? 1 : previous.currentRound, turnIndex: start ? 0 : previous.currentTurn,
     ...(occurrence?.id != null && { occurrence: { id: occurrence.id, slotId: occurrence.slot.id } }),
     visibility, participants: [...participants.values()], changes, readKeys: [...read], writeKeys: [...write],

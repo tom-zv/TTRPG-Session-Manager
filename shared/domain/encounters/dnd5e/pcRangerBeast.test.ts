@@ -179,12 +179,29 @@ test("a level gained raises the maximum and leaves the present HP", () => {
   expect(beast(run(next, { type: "heal", stamp: beast(next).stamp, amount: 99 })).hp).toBe(25);
 });
 
+test("the later benefits follow their class awards, including when one is missing", () => {
+  const entry = (level: number) => primalCompanion(summoned(level))!.grant;
+  expect(entry(6).training).toBeUndefined();
+  expect(entry(7).training).toBe(true);
+  expect(entry(10).fury).toBeUndefined();
+  expect(entry(11).fury).toBe(true);
+  expect(entry(14).share).toBeUndefined();
+  const sheet = summoned(15);
+  const build = structuredClone(sheet.build);
+  const fury = build.features.find(row => row.name === "Bestial Fury")!;
+  fury.source.catalogId = undefined;
+  const { grant } = primalCompanion(rebuilt(sheet, build))!;
+  expect([grant.training, grant.fury, grant.share]).toEqual([true, undefined, true]);
+});
+
 test("the decoder accepts only whole, confirmed steps", () => {
   const read = (action: unknown) => validatePcSheetCommand({ kind: "primalBeast", action, expected: { build: 1, play: 1 } }).ok;
   const good: unknown[] = [{ type: "summon", damage: "slashing" }, { type: "damage", stamp: 2, amount: 1 }, { type: "tempHp", stamp: 2, amount: 0 },
     { type: "revive", stamp: 2, poolId: "slot:1", withinHour: true }, { type: "return", stamp: 2, minutePassed: true }, { type: "ownerDied", stamp: 2 }];
   expect(good.map(read)).toEqual(good.map(() => true));
-  const bad: unknown[] = [{ type: "summon", damage: "fire" }, { type: "summon", damage: "slashing", hp: 999 }, { type: "summon", damage: "slashing", form: "sky" },
+  const bad: unknown[] = [{ type: "order", stamp: 2, order: "strike", cost: "bonus", maneuver: "strike" },
+    { type: "share", stamp: 2, castAt: 5 }, { type: "markedHit", stamp: 2, applicationId: 1, quarryId: 3, die: "1d10" },
+    { type: "summon", damage: "fire" }, { type: "summon", damage: "slashing", hp: 999 }, { type: "summon", damage: "slashing", form: "sky" },
     { type: "damage", amount: 1 }, { type: "damage", stamp: 2, amount: -1 }, { type: "damage", stamp: 2, amount: 0 }, { type: "revive", stamp: 2, poolId: "slot:1" },
     { type: "revive", stamp: 2, poolId: "slot:1", withinHour: false }, { type: "return", stamp: 2 }, { type: "replace", stamp: 2, damage: "slashing" }];
   expect(bad.map(read)).toEqual(bad.map(() => false));

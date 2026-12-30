@@ -1,4 +1,7 @@
 import { expect } from "vitest";
+import { seedEffectCarry } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
+import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -11,6 +14,17 @@ import { asToken } from "./http.js";
 import type { pinnedWorld } from "./pinnedPcCatalog.js";
 
 type WizardTable = Awaited<ReturnType<typeof pinnedWorld>>;
+
+/** Reload a saved fight that still has the carried condition. The wire cannot create a carry. */
+export async function savedDeath({ stored, encounterId }: Awaited<ReturnType<typeof wizardEncounter>>, expired: boolean) {
+  const state = await stored();
+  const carry = { id: "dead" as PcConditionId, name: "Dead", ...(expired && { expiresAt: "2001-01-01T00:00:00.000Z" }) };
+  state.effects = seedEffectCarry(state.effects!, 0, [carry]);
+  await snapshots.saveSnapshot(encounterId, state);
+  expect((await stored()).entityStates[0].conditions).toMatchObject([{ carry }]);
+  encounterEngineManager.discardEngine(encounterId);
+}
+
 
 export async function wizardEncounter(app: WizardTable, duplicate = false, attacker?: { id: number; player: WizardTable["owner"] }) {
   const actor = attacker?.player ?? app.owner;

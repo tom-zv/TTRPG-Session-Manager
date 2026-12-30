@@ -42,7 +42,9 @@ async function marked(app: Hunt, older = false) {
 
 describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's Mark", () => {
   test.each([[12, true], [13, false]] as const)("a level %i Ranger is asked: %s to keep the mark, whichever way the damage comes", async (level, asks) => {
-    const app = await hunt({ level });
+    const app = await hunt({ level, master: true });
+    await app.command({ kind: "primalBeast", action: { type: "summon", damage: "piercing" }, expected: (await app.read()).revisions }).expect(200);
+    const beast = (await app.read()).play.primalBeast!;
     const t = await marked(app);
     const text = "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage.";
     const { results: [{ entityId }] } = await import5eToolsEntities([{ name: "Captain", source: "XMM", hp: { average: 30, formula: "4d8 + 12" },
@@ -81,7 +83,14 @@ describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's 
       intent: { ...intent, turn: turnToken(rosterState(await t.stored()), runId!)!, actor: { instanceId: captain, templateId: entityId! },
         targets: [{ instanceId: 0, templateId: app.id }] }, defenses: { status: "known", targetId: 0, defenses: [] } } }], undefined, true)).toEqual({ success: true });
     expect(await t.checks()).toHaveLength(due + (asks ? 1 : 0));
+    const hit = await app.read();
+    expect(hit.play.primalBeast?.hp).toBe(beast.hp);
+    await app.command({ kind: "primalBeast", action: { type: "damage", stamp: beast.stamp, amount: 3 }, expected: hit.revisions }).expect(200);
+    await t.refused(async () => t.send([{ type: "useBeast", values: { targetId: captain, command: {
+      kind: "primalBeast", action: { type: "reaction", stamp: beast.stamp }, expected: (await app.read()).revisions,
+    } } }], undefined, true));
     await t.correct(true);
+    expect((await app.read()).play.primalBeast?.hp).toBe(beast.hp - 3);
     expect(await t.checks()).toHaveLength(due);
     expect(await t.marks()).toEqual(marks);
 

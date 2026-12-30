@@ -367,6 +367,9 @@ export async function readRangerPrintings(db: SqlExecutor) {
     tireless: "classFeature:tireless|ranger|xphb|10|xphb",
     relentless: "classFeature:relentless hunter|ranger|xphb|13|xphb", foeSlayer: "classFeature:foe slayer|ranger|xphb|20|xphb",
     beastMaster: "subclass:beast master|ranger|xphb|xphb", beastHeading: "subclassFeature:beast master|ranger|xphb|beast master|xphb|3|xphb", companion: "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb",
+    training: "subclassFeature:exceptional training|ranger|xphb|beast master|xphb|7|xphb",
+    fury: "subclassFeature:bestial fury|ranger|xphb|beast master|xphb|11|xphb",
+    share: "subclassFeature:share spells|ranger|xphb|beast master|xphb|15|xphb",
     beastMastery: "subclass:beast master|hunter|wow|wow", petSpecialization: "classFeature:pet specialization|ranger|xphb|6|wow",
     olderBeastMaster: "subclass:beast master|ranger|xphb|phb", olderHeading: "subclassFeature:beast master|ranger|phb|beast master|phb|3|phb",
     bond: "subclassFeature:ranger's companion|ranger|phb|beast master|phb|3|phb",
@@ -396,6 +399,7 @@ export async function readRangerPrintings(db: SqlExecutor) {
   return {
     classes: new Set([id("ranger"), id("hunter"), id("demon")].filter(value => value !== undefined)),
     beastMaster: id("beastMaster"), heading: id("beastHeading"), companion: id("companion"), beastMastery: id("beastMastery"), petSpecialization: id("petSpecialization"), tireless: id("tireless"), mark: byKey.get(spells.mark),
+    training: id("training"), fury: id("fury"), share: id("share"),
     olderBeastMaster: id("olderBeastMaster"), olderHeading: id("olderHeading"), bond: id("bond"), olderCompanion: id("olderCompanion"),
     drakewarden: id("drakewarden"), drakeHeading: id("drakeHeading"), drake: id("drake"), fang: id("fang"), breath: id("breath"), perfected: id("perfected"),
     ranger: id("ranger"), hunter: id("hunter"), legacy: id("legacy"),

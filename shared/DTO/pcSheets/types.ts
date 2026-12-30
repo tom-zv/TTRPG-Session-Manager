@@ -613,6 +613,8 @@ export interface PcPlayState {
   paladin?: PaladinState;
   /** The Ranger's Primal Companion. Absent: no beast yet. */
   primalBeast?: PrimalBeast;
+  /** The bound Ranger died. Reset alone can discard that death. */
+  beastOnReset?: PrimalBeast;
   /** The 2014 Beast Master's companion. Never beside a `primalBeast`. */
   bondedBeast?: BondedBeast;
   drake?: Drake;

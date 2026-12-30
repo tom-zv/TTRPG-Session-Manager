@@ -9,7 +9,7 @@ import { PC_AWARD_MARK, PC_COPY_MARK } from "./pcAcquire/marks.js";
 
 export interface BeastPrintings {
   ranger?: number; hunter?: number; beastMaster?: number; beastMastery?: number; petSpecialization?: number;
-  companion?: number;
+  companion?: number; training?: number; fury?: number; share?: number; foeSlayer?: number;
   drakewarden?: number; drakeHeading?: number; drake?: number; fang?: number; breath?: number; perfected?: number;
   /** The level 3 feature of the revised subclass, which gives Primal Companion on both routes. */
   heading?: number;
@@ -96,7 +96,7 @@ export function olderCompanion(build: PcBuild, classId: PcClassId, printed: Beas
  * itself, and after them, for what a rejected copy gave.
  */
 export function settleBeastAwards(stored: PcBuild | null | undefined, build: PcBuild, printed: BeastPrintings): PcBuild {
-  const levels = new Map([[printed.heading, 3], [printed.companion, 3], [printed.petSpecialization, 6],
+  const levels = new Map([[printed.heading, 3], [printed.companion, 3], [printed.training, 7], [printed.fury, 11], [printed.share, 15], [printed.petSpecialization, 6],
     [printed.olderHeading, 3], [printed.bond, 3], [printed.olderCompanion, 3],
     [printed.drakeHeading, 3], [printed.drake, 3], [printed.fang, 7], [printed.breath, 11], [printed.perfected, 15],
     [printed.winterHeading, 3], [printed.rime, 3], [printed.haunt, 15]].flatMap(([id, level]) => id ? [[id, level!] as const] : []));

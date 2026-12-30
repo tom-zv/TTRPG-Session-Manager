@@ -120,6 +120,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
                 damage: executor.reviewedDamage,
                 sheetUse: executor.paidReaction,
                 actionUse: executor.actionUse,
+                beasts: executor.pcAuthority?.beastChanges,
             });
             if (combatEvents.length) await this.combatEventStore.insertEvents(combatEvents.map(toEventRow), transaction);
             if (!store) return;
@@ -134,6 +135,10 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
             const participants = new Set(action.participants.map(entity => entity.instanceId));
             for (const change of action.paladin ?? []) participants.add(change.instanceId);
             for (const change of action.druid ?? []) participants.add(change.instanceId);
+            if (authority?.beastChanges?.length) {
+                action.beasts = authority.beastChanges;
+                for (const change of action.beasts) participants.add(change.instanceId);
+            }
             if (authority?.monkChanges?.length) {
                 action.monk = authority.monkChanges;
                 for (const change of action.monk) participants.add(change.instanceId);
