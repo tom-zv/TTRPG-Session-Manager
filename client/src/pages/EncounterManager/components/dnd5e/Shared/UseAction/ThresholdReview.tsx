@@ -3,7 +3,7 @@ import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { saveOf } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { branchFor, reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import { branchFor, deathRuling, reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseBranch, UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
@@ -134,8 +134,7 @@ export function ThresholdReview(props: ChoiceProps) {
       detail: [member.hidden && "GM only", member === target && why, member === target && conditionImmunity(member, conditions)].filter(Boolean).join(" · ") || undefined }),
   });
   const refused = !!issue && issue.code !== "unanswered" && issue.code !== "range";
-  // The answer for the other side of the limit can be given again. Any other refusal leaves nothing to confirm.
-  const barred = refused && (use.branch === undefined || use.branch === key);
+  const barred = branch?.does === "dies" && standing && !!deathRuling(standing);
   const locked = isGm && !!proposal;
   const range = preview?.use.coverage.status === "assisted" ? preview.use.coverage.byHand.join(" ") : undefined;
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}

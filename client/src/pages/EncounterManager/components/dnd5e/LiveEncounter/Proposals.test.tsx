@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ActionProposal, ProposalCommand } from "shared/DTO/actionProposals.js";
+import type { ActionProposal, ProposalCommand, ProposalReview } from "shared/DTO/actionProposals.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseDefinitionKey, UseIntent, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -1507,7 +1507,9 @@ test("the GM enters Power Word Kill's damage above the limit, and another target
 });
 
 test("the GM reads that a death-save target dies outright before confirming anything", async () => {
-  const { form } = await reviewWord("kill", 60, { ...goblin, role: "npc", settings: { combat: { deathSaves: true } } });
+  // Damage entered while it still had more than 100 HP changes nothing about that.
+  const review: ProposalReview = { targets: [member(GOBLIN)], rolls: { kind: "threshold", branch: "above", damage: 80 } };
+  const { form } = await reviewWord("kill", 60, { ...goblin, role: "npc", settings: { combat: { deathSaves: true } } }, { review });
   expect(form.getByText(/makes death saves, but this kills it outright/)).toBeVisible();
   expect(form.queryByRole("checkbox", { name: /Goblin/ })).toBeNull();
   expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
