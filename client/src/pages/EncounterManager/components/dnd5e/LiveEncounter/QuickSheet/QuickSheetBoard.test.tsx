@@ -17,7 +17,7 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
-import { beastMaster, companion, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
+import { beastMaster, companion, drakewarden, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -1367,17 +1367,25 @@ function beastSheet(hp: number, bound = true): PcSheet {
   });
 }
 const twoCopies = () => fight([{ ...entity({ instanceId: 3, templateId: NERIS, maxHp: 40, currentHp: 18 }), displayName: "Neris Voss" }]);
-const beastWindow = async (user: ReturnType<typeof userEvent.setup>) => {
+function drakeSheet(): PcSheet {
+  const base = drakewarden(3);
+  const { classId, featureId } = base.ranger!.drake!;
+  return reprojectSheet(base, {
+    entity: neris, context: liveContext(),
+    play: { ...base.play, drake: { classId, featureId, essence: "cold", hp: 12, stamp: 2 } },
+  });
+}
+const beastWindow = async (user: ReturnType<typeof userEvent.setup>, title = "Primal Companion") => {
   const open = within(await screen.findByRole("dialog", { name: "Neris Voss" }));
-  await user.click(await open.findByRole("button", { name: /^Primal Companion/ }));
-  return within(screen.getByRole("dialog", { name: "Primal Companion" }));
+  await user.click(await open.findByRole("button", { name: new RegExp(`^${title} ·`) }));
+  return within(screen.getByRole("dialog", { name: title }));
 };
 const recordCommands = () => server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
   commands.push(await request.json() as PcSheetCommand);
   return json(served);
 }));
 
-describe("the Primal Companion on a quick sheet", () => {
+describe("a Ranger companion on a quick sheet", () => {
   test("only the copy that holds the sheet changes the beast, and a second copy cannot after a switch or a refresh", async () => {
     const user = userEvent.setup();
     served = beastSheet(12);
@@ -1439,11 +1447,14 @@ describe("the Primal Companion on a quick sheet", () => {
     expect(sheet.getAllByText(/full sheet/i).length).toBeGreaterThan(0);
   });
 
-  test("the window follows the bound Ranger down to 0 HP and back up on the board", async () => {
+  test.each([
+    ["Primal Companion", () => beastSheet(12)],
+    ["Drake Companion", drakeSheet],
+  ] as const)("the %s window follows the bound Ranger down to 0 HP and back up on the board", async (title, makeSheet) => {
     const user = userEvent.setup();
-    served = beastSheet(12);
+    served = makeSheet();
     await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`);
-    const sheet = await beastWindow(user);
+    const sheet = await beastWindow(user, title);
     expect(sheet.queryByRole("button", { name: "My Ranger died" })).toBeNull();
     const reads = sheetReads.length;
     deliver(operation(5, [{ type: "damage", values: { targetId: 0, amount: 33 } }]));

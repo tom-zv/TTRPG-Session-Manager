@@ -14,7 +14,7 @@ export function liveDruid(sheet: PcSheet, encounterId: number, entity?: DnD5eEnt
   const wizard = sheet.build.classes.some(isWizard);
   const paladin = paladinOf(sheet.build);
   if (!entity || sheet.entity.templateId !== entity.templateId || authority.kind !== "live" || authority.encounterId !== encounterId || authority.instanceId !== entity.instanceId
-    || (!wizard && !paladin && !sheet.ranger?.beasts && !artificerOf(sheet.build) && !pcFormUser(sheet.build,
+    || (!wizard && !paladin && !sheet.ranger?.beasts && !sheet.ranger?.drake && !artificerOf(sheet.build) && !pcFormUser(sheet.build,
       !!wornGuardian(sheet.inventory.items, sheet.play.druid) || sheet.play.druid?.shape?.form === "guardian"))) return sheet;
   const { currentHp, maxHp, tempHp, exhaustion, reactionUsed, conditions } = entity;
   const now = Date.now();
