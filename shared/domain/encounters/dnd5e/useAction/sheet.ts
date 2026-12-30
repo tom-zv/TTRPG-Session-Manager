@@ -56,6 +56,11 @@ const FOCUS = "Cast on the sheet with your Artificer focus first, then use the a
 function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet) {
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
+  if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") {
+    if (sheet.build.features.some(feature => feature.source.name === "Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
+    if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
+    if (sheet.build.features.some(feature => feature.source.name === "Psionic Sorcery")) notes.push("Use the sheet and manual tools for a cast with Sorcery Points.");
+  }
   if (definition.key === "xphb/guiding-bolt") {
     if (sheet.build.features.some(feature => feature.source.name === "Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
     if (spell.druidGrant === "circle") notes.push("Hold the Star Map for this grant.");
@@ -83,6 +88,10 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
   const definition = named.find(entry => entry.book === spell.source);
   if (!definition) {
     return refused("unsupported", named.length ? "This printing has not been reviewed. Cast it from the sheet." : "This spell has not been reviewed. Cast it from the sheet.");
+  }
+  if ((definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") &&
+      sheet.calculated.spells.some(other => other !== spell && sameName(other.name, spell.name))) {
+    return refused("ambiguous", "More than one grant names this spell. Cast it from its source on the sheet and resolve it manually.");
   }
   if (spell.spellId === undefined) return refused("unverified", UNREAD);
   const copy = spellCopyText(spell);
@@ -149,7 +158,8 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
   }
 }
 
-function spellChanges(sheet: PcSheet, { key, checks, name, resolution, level }: SpellDefinition): UseRefusal | null {
+function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal | null {
+  const { key, checks, name, resolution } = definition;
   // Agreement on the board covers only what the board holds, so a class's own tracking would end unasked.
   const held = resolution.kind !== "heal" && resolution.lasting?.concentration ? sheetConcentration(sheet) : undefined;
   if (held) {
@@ -159,11 +169,11 @@ function spellChanges(sheet: PcSheet, { key, checks, name, resolution, level }: 
   // The invocation only modifies a chosen cantrip. blastBonus already checked that choice.
   const build = { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)) };
   const changes = checks === "healing" ? healingFeatures(build, name)
-    : damageFeatures(build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0, resolution.kind === "attack" && resolution.melee);
-  if (key === "xphb/guiding-bolt") {
-    for (const feature of build.features) {
-      if (/^(?:Guided Precision|Radiant Soul)$/i.test(feature.source.name) && !changes.includes(feature.name)) changes.push(feature.name);
-    }
+    : damageFeatures(build, checks, definition);
+  const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
+    : key === "xphb/shatter" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel)$/i : undefined;
+  if (riders) for (const feature of build.features) {
+    if (riders.test(feature.source.name) && !changes.includes(feature.name)) changes.push(feature.name);
   }
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `

@@ -41,10 +41,10 @@ export interface SpellDefinition extends Reviewed {
 }
 
 /** One shared roll, an extra die per slot level, and the same type for damage and caster feature checks. */
-function saveForHalf(ability: PcAbility, damageType: "fire" | "lightning" | "thunder" | "necrotic", count: number, sides: number):
+function saveForHalf(ability: PcAbility, damageType: "fire" | "lightning" | "thunder" | "necrotic", count: number, sides: number, lasting?: UseLasting):
   Pick<SpellDefinition, "resolution" | "checks"> {
   return {
-    resolution: { kind: "save", ability, damage: { damageType, dice: { sides, count, perLevel: 1 }, onPass: "half" } },
+    resolution: { kind: "save", ability, ...(lasting && { lasting }), damage: { damageType, dice: { sides, count, perLevel: 1 }, onPass: "half" } },
     checks: damageType,
   };
 }
@@ -59,6 +59,13 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     resolution: { kind: "save", ability: "dex", damage: { damageType: "acid", dice: { sides: 6, count: 1, perLevel: 1 }, onPass: "zero" } },
     checks: "acid",
+  },
+  {
+    // PHB 2024 pp. 243, 366
+    key: "xphb/arms-of-hadar", revision: 1, name: "Arms of Hadar", book: "XPHB", level: 1, text: "1p2bmzc0mvt", timing: "action", applies: true,
+    byHand: ["Include every creature in the 10-foot Emanation. The caster can include themselves. A failed save prevents Reactions until that creature’s next turn starts."],
+    targeting: { who: "creature", max: null, facts: ["area"] },
+    ...saveForHalf("str", "necrotic", 2, 6, { preset: "core/spells/arms-of-hadar", conditions: [], concentration: false }),
   },
   {
     // PHB 2024 p. 245
@@ -272,6 +279,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     byHand: ["Ranged spell attacks within 120 feet. Use Damage for additional effects or other attack modifiers."],
     targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range"] },
     resolution: { kind: "attacks", unit: "Ray", damageType: "fire", dice: { count: 2, sides: 6 } }, checks: "fire",
+  },
+  {
+    // PHB 2024 p. 316
+    key: "xphb/shatter", revision: 1, name: "Shatter", book: "XPHB", level: 2, text: "04mogbfs3ji", timing: "action", applies: true,
+    byHand: ["Include every creature in a 10-foot-radius sphere centered within 60 feet. Constructs save with Disadvantage.",
+      "At the table, apply full damage to nonmagical objects nobody wears or carries."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    ...saveForHalf("con", "thunder", 3, 8),
   },
   {
     // PHB 2024 p. 316

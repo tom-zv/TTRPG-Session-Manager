@@ -1,5 +1,6 @@
 import type { PcAbility, PcBuild, PcFeature } from "../../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
+import type { SpellDefinition } from "./definitions.js";
 import { useWords } from "./source.js";
 
 /**
@@ -90,10 +91,14 @@ function damageRiders(build: PcBuild, type: keyof typeof DAMAGE_TYPES, changes: 
 }
 
 /** Use the matching school and distinguish an attack rider from a change to a save. */
-export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, attack: boolean, cantrip: boolean, melee = false) {
-  const school = type === "piercing" ? /\btransmutation\b/i : type === "psychic" ? /\benchantment\b/i
-    : type === "necrotic" || type === "poison" ? /\bnecromancy\b/i
-    : type === "force" && !attack ? /\bconjuration\b/i : /\bevocation\b/i;
+export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, { key, resolution, level }: SpellDefinition) {
+  const attack = resolution.kind === "attack" || resolution.kind === "attacks";
+  const melee = resolution.kind === "attack" && !!resolution.melee;
+  const cantrip = level === 0;
+  // The damage type alone cannot distinguish Arms of Hadar from Inflict Wounds.
+  const school = key === "xphb/arms-of-hadar" || key === "xphb/conjure-barrage" || key === "xphb/conjure-volley" ? /\bconjuration\b/i
+    : type === "piercing" ? /\btransmutation\b/i : type === "psychic" ? /\benchantment\b/i
+    : type === "necrotic" || type === "poison" ? /\bnecromancy\b/i : /\bevocation\b/i;
   const changes = named(build, sentence => {
     const rider = attack ? raisesAnyHit(sentence, melee) : sparesOnSave(sentence);
     const changesCantrip = cantrip && /\bcantrips?\b/i.test(sentence) && /\bdamage\b/i.test(sentence)

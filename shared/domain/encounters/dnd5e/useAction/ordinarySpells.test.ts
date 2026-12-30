@@ -1,17 +1,21 @@
 import { expect, test } from "vitest";
+import { spellDefinition } from "./definitions.js";
 import { CLERIC, feature, mira, spellRecord, WIZARD } from "./fixtures.testSupport.js";
 import { damageFeatures } from "./modifiers.js";
 import { bindPcUse, pcUseOffer } from "./sheet.js";
 
-test("Force save and attack spells check modifiers from their own school", () => {
+test("Spells that deal the same damage type check modifiers from their own school", () => {
   const { build } = mira();
   build.features.push(
     feature("conjure", "Conjurer", "Add extra damage to your Conjuration spells."),
     feature("evoke", "Evoker", "Add extra damage to your Evocation spells."),
+    feature("necromancy", "Necromancer", "Add extra damage to your Necromancy spells."),
     feature("force", "Force bonus", "Your spells deal extra Force damage."),
   );
-  expect(damageFeatures(build, "force", false, false)).toEqual(["Conjurer", "Force bonus"]);
-  expect(damageFeatures(build, "force", true, true)).toEqual(["Evoker", "Force bonus"]);
+  expect(damageFeatures(build, "necrotic", spellDefinition("xphb/arms-of-hadar")!)).toEqual(["Conjurer"]);
+  expect(damageFeatures(build, "necrotic", spellDefinition("xphb/inflict-wounds")!)).toEqual(["Necromancer"]);
+  expect(damageFeatures(build, "force", spellDefinition("xphb/conjure-barrage")!)).toEqual(["Conjurer", "Force bonus"]);
+  expect(damageFeatures(build, "force", spellDefinition("xphb/eldritch-blast")!)).toEqual(["Evoker", "Force bonus"]);
 });
 
 test.each([0, 4])("an Artificer must cast on the sheet first, even with %i slots spent", spent => {
@@ -49,15 +53,15 @@ test("Thorn Whip and Vicious Mockery check their own schools and Ray of Frost ch
     feature("cold", "Cold bonus", "Your spells deal extra Cold damage."),
     feature("evoke", "Evoker", "Add extra damage to your Evocation spells."),
   );
-  expect(damageFeatures(build, "piercing", true, true)).toEqual(["Thorns"]);
-  expect(damageFeatures(build, "psychic", false, true)).toEqual(["Mockery"]);
-  expect(damageFeatures(build, "cold", true, true)).toEqual(["Cold bonus", "Evoker"]);
+  expect(damageFeatures(build, "piercing", spellDefinition("xphb/thorn-whip")!)).toEqual(["Thorns"]);
+  expect(damageFeatures(build, "psychic", spellDefinition("xphb/vicious-mockery")!)).toEqual(["Mockery"]);
+  expect(damageFeatures(build, "cold", spellDefinition("xphb/ray-of-frost")!)).toEqual(["Cold bonus", "Evoker"]);
 });
 
 test("a melee hit rider matters to Thorn Whip and Chill Touch, without ruling out ranged cantrips", () => {
   const { build } = mira();
   build.features.push(feature("melee", "Heavy hit", "When you hit with a melee attack, deal extra damage."));
-  expect(damageFeatures(build, "piercing", true, true, true)).toEqual(["Heavy hit"]);
-  expect(damageFeatures(build, "necrotic", true, true, true)).toEqual(["Heavy hit"]);
-  expect(damageFeatures(build, "cold", true, true)).toEqual([]);
+  expect(damageFeatures(build, "piercing", spellDefinition("xphb/thorn-whip")!)).toEqual(["Heavy hit"]);
+  expect(damageFeatures(build, "necrotic", spellDefinition("xphb/chill-touch")!)).toEqual(["Heavy hit"]);
+  expect(damageFeatures(build, "cold", spellDefinition("xphb/ray-of-frost")!)).toEqual([]);
 });

@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { FiZap } from "react-icons/fi";
-import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
@@ -9,18 +8,18 @@ import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionReques
 import type { UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { parseAmount } from "../amount.js";
-import { rollDice, rollDie } from "../dice.js";
+import { rollDice } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
 import { affectedLabel, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
+import { rollSave, savingThrow } from "./savingThrows.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { useHandoff } from "./useHandoff.js";
 
 const copy = ({ instanceId, templateId }: DnD5eEntity) => ({ instanceId, templateId });
 const shown: Record<UseSaveMark, Mark> = { pass: "Pass", fail: "Fail" };
-const signed = (value: number) => `${value < 0 ? "−" : "+"} ${Math.abs(value)}`;
 
 /**
  * A use that asks everyone it reaches for a saving throw. A player gives targets and any damage total and sends it to
@@ -116,14 +115,14 @@ export function SaveReview(props: ChoiceProps) {
     const { instanceId } = member;
     const pc = member.role === "pc";
     const mark = use.marks?.[instanceId];
-    const bonus = member.saves?.[save?.ability ?? "dex"] ?? (member.abilityScores && scoreModifier(member.abilityScores[save?.ability ?? "dex"]));
-    const detail = pc ? mark ? "Player’s save" : "Ask the player for the save" : bonus !== undefined ? `Save ${signed(Number(bonus))}` : undefined;
+    const check = isGm && save && definition ? savingThrow(member, definition.key, save, !!mark) : undefined;
     return {
       instanceId, name: name(member),
       ...(isGm && { affiliation: member.affiliation ?? (pc ? "party" : "enemy") }),
       ...(isGm ? {
-        detail: [member.hidden && "GM only", detail, conditionImmunity(member, conditions)].filter(Boolean).join(" · ") || undefined,
-        noRoll: pc || bonus === undefined,
+        detail: [member.hidden && "GM only", check?.detail, conditionImmunity(member, conditions)].filter(Boolean).join(" · ") || undefined,
+        noRoll: !check?.dice,
+        cancelWith: check?.dice?.keep === "lower" ? "Advantage" : check?.dice?.keep === "higher" ? "Disadvantage" : undefined,
         mark: mark && shown[mark], rolled: use.rolled?.[instanceId],
         outcome: index === undefined ? undefined : outcomeOf(member, index),
       } : { detail: pc ? "Rolls at the table" : undefined }),
@@ -165,12 +164,13 @@ export function SaveReview(props: ChoiceProps) {
     if (rolled) notes[id] = rolled;
     change({ marks: marked, rolled: notes });
   };
-  const roll = (id: number) => {
+  const roll = (id: number, cancel = false) => {
     const member = picked.find(row => row.instanceId === id);
-    if (!member || !save) return;
-    const bonus = Number(member.saves?.[save.ability] ?? scoreModifier(member.abilityScores[save.ability]));
-    const die = rollDie(20);
-    mark(id, die + bonus >= save.dc ? "Pass" : "Fail", `${die} ${signed(bonus)} = ${die + bonus}`);
+    if (!isGm || !member || !save || !definition) return;
+    const { dice } = savingThrow(member, definition.key, save, false);
+    if (!dice) return;
+    const { total, note } = rollSave(cancel ? { bonus: dice.bonus } : dice);
+    mark(id, total >= save.dc ? "Pass" : "Fail", note);
   };
 
   const apply = () => {

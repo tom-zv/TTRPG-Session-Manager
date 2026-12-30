@@ -19,6 +19,7 @@ export type Recipient = Pick<DnD5eEntityDetails, "name"> & {
   mark?: Mark;
   rolled?: string;
   noRoll?: boolean;
+  cancelWith?: "Advantage" | "Disadvantage";
   issue?: string;
 };
 export interface ReviewProps {
@@ -50,7 +51,7 @@ export interface ReviewProps {
   check?: string;
   marks?: Mark[];
   onMark?: (id: Id, mark: Mark) => void;
-  onRoll?: (id: Id) => void;
+  onRoll?: (id: Id, cancel?: boolean) => void;
   timing?: string;
   attack?: { dice: string; value: string; change: (total: string) => void; roll?: () => void };
   onPark?: () => void;
@@ -93,6 +94,8 @@ function Target({ target: t, review: p }: { target: Recipient; review: ReviewPro
       {p.onEditTargets && <Button iconOnly variant="ghost" aria-label={"Remove " + t.name} icon={<FiX />}
         onClick={() => p.onPick?.(t.instanceId)} />}
     </div>
+    {p.onRoll && t.cancelWith && <Button variant="ghost" size="sm" onClick={() => p.onRoll?.(t.instanceId, true)}
+      aria-label={`Roll 1d20 for ${t.name} if ${t.cancelWith} cancels`}>Roll 1d20 if {t.cancelWith} cancels</Button>}
     {(t.issue || t.outcome || t.rolled) && <div className={t.issue ? s.warn : s.result}>
       {t.rolled && <span>{t.rolled} · </span>}{t.issue ?? t.outcome}
     </div>}

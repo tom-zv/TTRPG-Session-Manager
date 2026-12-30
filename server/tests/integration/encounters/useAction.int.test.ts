@@ -1350,3 +1350,46 @@ test.skipIf(!pinned)("a new Guiding Bolt replaces the spent mark and a miss with
   await t.reverse(id, true);
   expect([await t.apps(), await t.left(1)]).toEqual([[], 0]);
 });
+
+test.skipIf(!pinned)("Arms of Hadar applies only to failures, even through immunity, and ends per recipient after Redo", async () => {
+  const t = await pinnedCast("Arms of Hadar", 5, { immune: ["necrotic"] });
+  const before = await Promise.all([t.hp(ORIN), t.hp(LIN), t.left(2)]);
+  const use = await t.cast(2, [ORIN, LIN, CAPTAIN], { kind: "save", damage: 7, marks: [
+    { instanceId: ORIN, mark: "fail" }, { instanceId: LIN, mark: "pass" }, { instanceId: CAPTAIN, mark: "fail" },
+  ] });
+  use.saveDefenses = [noDefense(ORIN), noDefense(LIN),
+    { targetId: CAPTAIN, status: "known", defenses: [{ kind: "immunity", damageType: "necrotic" }] }];
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const id = t.table.operations.at(-1)!.operationId;
+  const affected = async () => (await t.apps()).flatMap(app => app.recipients.map(row => row.instanceId));
+  expect(await affected()).toEqual([ORIN, CAPTAIN]);
+  expect(await t.hp(CAPTAIN)).toBe(30);
+  expect(await t.hp(ORIN)).toBe(before[0] - 7);
+  expect(await t.hp(LIN)).toBe(before[1] - 3);
+  expect(await t.left(2)).toBe(before[2] - 1);
+  await t.reverse(id, true);
+  expect(await affected()).toEqual([]);
+  expect(await Promise.all([t.hp(ORIN), t.hp(LIN), t.left(2)])).toEqual(before);
+  await t.reverse(id, true);
+  expect(await t.apps()).toMatchObject([{ cast: { name: "armsOfHadar" } }]);
+  await t.advance();
+  expect(await affected()).toEqual([CAPTAIN]);
+  await t.advance();
+  await t.advance();
+  expect(await affected()).toEqual([]);
+});
+
+test.skipIf(!pinned)("Shatter checks the upcast d8 total and halves it before Thunder resistance", async () => {
+  const t = await pinnedCast("Shatter", 5, { type: "construct", resist: ["thunder"] });
+  const cast = async (damage: number) => {
+    const use = await t.cast(3, [CAPTAIN], { kind: "save", damage, marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
+    use.saveDefenses = [{ targetId: CAPTAIN, status: "known", defenses: [{ kind: "resistance", damageType: "thunder" }] }];
+    return t.apply(use, t.table);
+  };
+  expect(await cast(33)).toMatchObject({ success: false });
+  expect(await t.left(3)).toBe(2);
+  expect(await cast(31)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(23);
+  expect(await t.left(3)).toBe(1);
+  expect(await t.apps()).toEqual([]);
+});
