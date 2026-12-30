@@ -129,7 +129,7 @@ export function SaveReview(props: ChoiceProps) {
   };
   const listed = picked.map((member, index) => recipient(member, index));
 
-  const slotGone = pool && `No ${pool.label.toLowerCase()} left.`;
+  const slotGone = pool && (pool.current > 0 ? "This slot is unavailable for a new cast." : `No ${pool.label.toLowerCase()} left.`);
   const priorLabel = "I already used this slot";
   // A player leaves every save to the GM, so a missing mark holds nothing back.
   const issue = preview?.issues.find(row => isGm || !(row.code === "unanswered" && row.instanceId !== undefined));

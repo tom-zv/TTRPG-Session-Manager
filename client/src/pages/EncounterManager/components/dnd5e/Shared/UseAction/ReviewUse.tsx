@@ -2,7 +2,7 @@ import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
-import { actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { rollDice } from "../dice.js";
@@ -13,6 +13,8 @@ import { actionKind, affectedLabel, lastingNote, needsSlot, tableFacts } from ".
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
+import { StrikeRows } from "./StrikeRows.js";
+import { signedTotal, strikeRolls } from "./strikes.js";
 import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
 
@@ -39,6 +41,7 @@ export function ReviewUse(props: ChoiceProps) {
   const kind = definition && actionKind(definition.key);
   const weapon = entry.source.kind === "creatureAction";
   const attacking = kind === "attack";
+  const repeated = kind === "attacks";
   const buff = kind === "buff";
   const self = definition?.key === "xphb/second-wind";
   const slot = needsSlot(entry);
@@ -47,9 +50,12 @@ export function ReviewUse(props: ChoiceProps) {
   const target = picked.length === 1 ? picked[0] : undefined;
   const name = (row: DnD5eEntity) => memberLabel(row, isGm);
   const needsDamage = attacking && (use.attack === "hit" || use.attack === "critical");
-  const defenses = useDamagePreview(isGm && target && needsDamage ? {
+  const saved = use.strikes ?? [];
+  const hitIds = repeated ? picked.filter(t => saved.some(r => r.instanceId === t.instanceId && (r.grade === "hit" || r.grade === "critical")))
+    .map(t => t.instanceId) : target && needsDamage ? [target.instanceId] : [];
+  const defenses = useDamagePreview(isGm && hitIds.length ? {
     campaignId, encounterId, runId: run, source: { kind: "combatant", instanceId: actor.instanceId },
-    targetIds: [target.instanceId], access: { actors: [], sheetTemplateIds: [] },
+    targetIds: hitIds, access: { actors: [], sheetTemplateIds: [] },
   } : null);
   const row = defenses.status === "ready" ? defenses.preview.recipients[0] : undefined;
   const facts = row?.facts.status === "known" && row.recipient.instanceId === target?.instanceId &&
@@ -64,7 +70,7 @@ export function ReviewUse(props: ChoiceProps) {
   }
   const inputs = [draft.input, ...use.otherTotals ?? []];
   const totals = inputs.map(text => parseAmount(text, true));
-  const rolls: UseRolls = attacking
+  const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked) } : attacking
     ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals } }) }
     : buff ? { kind: "buff" } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
@@ -77,8 +83,15 @@ export function ReviewUse(props: ChoiceProps) {
     ...(consent.replaces && { replaces: consent.replaces }),
   };
   // Keep the formula visible at zero. Only the player's explicit mark can enable Apply.
-  const reviewed = reviewUse(unavailable && pool
-    ? { ...intent, payment: { ...pool.payment, marked: true } } : intent, subject, factsOnBoard);
+  const checking = unavailable && pool ? { ...intent, payment: { ...pool.payment, marked: true } } : intent;
+  let reviewed = reviewUse(checking, subject, factsOnBoard);
+  // The bound spell owns the count. Keep extra rows in the draft if the player tries a lower slot.
+  const bound = reviewed.ok && reviewed.preview.use.resolution;
+  const strikes = bound && bound.kind === "attacks" ? Array.from({ length: bound.count }, (_, i) =>
+    saved[i] ?? { instanceId: target?.instanceId }) : [];
+  if (repeated && strikes.length !== saved.length) {
+    reviewed = reviewUse({ ...checking, rolls: { kind: "attacks", attacks: strikeRolls(strikes, picked) } }, subject, factsOnBoard);
+  }
   const preview = reviewed.ok ? reviewed.preview : undefined;
   const resolution = preview?.use.resolution;
   const parts = resolution?.kind === "attack" ? resolution.damage : [];
@@ -87,7 +100,7 @@ export function ReviewUse(props: ChoiceProps) {
   const unfriendly = !isGm && picked.some(member => (kind === "heal" || member.instanceId !== actor.instanceId) && !canReceiveBenefit(member));
   // A returned request still goes back to the GM even if its new targets are all allies.
   const benefit = buff || kind === "heal" && entry.source.kind === "pcSpell";
-  const sending = !isGm && (!!proposal || attacking || benefit && (unfriendly || preview?.route === "gm"));
+  const sending = !isGm && (!!proposal || attacking || repeated || benefit && (unfriendly || preview?.route === "gm"));
   const issue = kind === "heal" && roster && picked.some(member => board.hpDisplay(member) === "exact" && deadForHealing(roster, member))
     ? "Choose a living creature." : undefined;
   const slotHelp = isGm && proposal ? `Send it back so ${actorName} can choose again.` : "If already marked on your sheet, check the box above.";
@@ -99,6 +112,26 @@ export function ReviewUse(props: ChoiceProps) {
       (attacking || self) && picked.length !== 1 ? "Choose one target." :
       !sending && preview?.route !== "direct" ? "The GM resolves this action." :
       preview?.issues[0]?.message ?? (untimed ? "Check the new turn before applying." : undefined)));
+  const attackDefenses: NonNullable<UseActionRequest["attackDefenses"]> = [];
+  const outcomes = new Map<number, string>();
+  if (resolution?.kind === "attacks") {
+    const invalid = strikes.findIndex(row => row.attackTotal && signedTotal(row.attackTotal) === null);
+    if (invalid >= 0) blocked ??= `${resolution.unit} ${invalid + 1}: enter a whole attack total or leave it blank.`;
+    if (isGm && preview) for (const { strike, instanceId, templateId, effect, result } of preview.outcomes) {
+      if (strike === undefined || effect.kind !== "damage") continue;
+      const read = defenses.status === "ready" && defenses.preview.recipients.find(r =>
+        r.recipient.instanceId === instanceId && r.recipient.templateId === templateId)?.facts;
+      if (!read || read.status !== "known" || read.targetId !== instanceId) {
+        blocked ??= defenses.status === "pending" ? "Checking defenses…" : "Review defenses using Damage.";
+        continue;
+      }
+      attackDefenses.push(read);
+      const hit = resolveDamage({ ...effect, mode: "rolled", targetId: instanceId, defenses: read.defenses });
+      if (hit.status === "pending") blocked ??= "This hit needs a ruling. Use Damage to resolve it.";
+      else if (result === "critical" && read.criticalProtection) blocked ??= "Review critical hit protection.";
+      else outcomes.set(strike, hit.status === "zero" ? "No damage" : hit.amount + " damage");
+    }
+  }
   const effect = preview?.outcomes[0]?.effect;
   let outcome: string | undefined;
   const healing = (member: DnD5eEntity) => {
@@ -147,7 +180,8 @@ export function ReviewUse(props: ChoiceProps) {
     if (!targets.actions || preview?.status !== "ready" || unavailable) return;
     const request = { useId: handoff.useId, intent: preview.intent,
       controllerRevision: proposal?.controllerRevision ?? actor.controllerRevision ?? 0,
-      ...(proposal && { proposalRevision: proposal.revision }), ...(needsDamage && facts && { defenses: facts }) };
+      ...(proposal && { proposalRevision: proposal.revision }), ...(needsDamage && facts && { defenses: facts }),
+      ...(repeated && { attackDefenses }) };
     void targets.submit((_, version) => targets.actions!.combat.useAction(request, version), { runId: intent.turn.runId, useId: request.useId });
   };
   const locked = isGm && !!proposal;
@@ -162,7 +196,9 @@ export function ReviewUse(props: ChoiceProps) {
   const slotHint = !isGm && buff && consent.consent && pool?.castLevel
     ? use.prior ? "Already marked on your sheet." : `Apply uses a level ${pool.castLevel} slot.`
     : undefined;
-  const subtitle = self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
+  const subtitle = resolution?.kind === "attacks"
+    ? `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
+    : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"
     : buff ? `Up to ${max ?? "several"} creature${max === 1 ? "" : "s"}` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
@@ -176,6 +212,11 @@ export function ReviewUse(props: ChoiceProps) {
     }))}
     roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={self ? undefined : () => change({ picking: true })}
+    strikes={resolution?.kind === "attacks" && <>
+      {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}
+      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes}
+        change={rows => change({ strikes: [...rows, ...saved.slice(rows.length)] })} />
+    </>}
     attack={attackDice ? { dice: attackDice, value: use.attackTotal ?? "", change: changeAttack,
       roll: () => changeAttack(String(rollDice(attackDice).total)) } : undefined}
     marks={attacking && target ? ["Hit", "Miss", "Critical"] : undefined} onMark={attacking ? (_, answer) => mark(answer) : undefined}

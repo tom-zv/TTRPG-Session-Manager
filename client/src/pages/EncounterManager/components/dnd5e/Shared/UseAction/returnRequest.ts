@@ -1,9 +1,11 @@
 import type { ActionProposal, ProposalCommand, ProposalReview, SaveAnswers } from "shared/DTO/actionProposals.js";
 import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { ActionDraft } from "../../../../hooks/combatDraft.js";
+import { strikeRolls } from "./strikes.js";
 import { parseAmount } from "../amount.js";
 
 function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
+  if (kind === "attacks") return { kind, attacks: strikeRolls(use.strikes ?? [], targets) };
   if (kind === "buff") return { kind };
   if (kind === "heal") {
     const total = parseAmount(input, true);

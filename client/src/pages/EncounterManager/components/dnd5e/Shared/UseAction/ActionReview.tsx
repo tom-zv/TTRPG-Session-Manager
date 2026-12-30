@@ -43,6 +43,7 @@ export interface ReviewProps {
   consent?: { label: string; checked: boolean; disabled?: boolean; change: (checked: boolean) => void };
   extraAmounts?: ReviewProps["amount"][];
   amount?: { dice: string; label: string; value: string; hint?: string; change: (value: string) => void; roll: () => void };
+  strikes?: ReactNode;
   check?: string;
   marks?: Mark[];
   onMark?: (id: Id, mark: Mark) => void;
@@ -158,6 +159,7 @@ export function ActionReview(p: ReviewProps) {
           </div>
           {!p.targets.length && <p className={s.line}>No targets chosen.</p>}
           {p.targets.map(t => <Target key={t.instanceId} target={t} review={p} />)}
+          {p.strikes}
         </>}
     </div>
     <footer className={s.foot}>

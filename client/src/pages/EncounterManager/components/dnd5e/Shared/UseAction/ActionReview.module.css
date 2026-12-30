@@ -63,7 +63,7 @@
 .cost strong { color: var(--pewter-text); }
 .tick { cursor: pointer; min-height: 36px; }
 .tick input { width: 16px; height: 16px; accent-color: var(--enc-primary); }
-.cost select, .amount input, .note textarea {
+.strike select, .cost select, .amount input, .note textarea {
   border: 1px solid var(--pewter-edge);
   background: var(--enc-band);
   color: var(--text-primary);
@@ -84,6 +84,10 @@
 .heading h3 span { color: var(--enc-muted); font-weight: 400; }
 .name { flex-wrap: wrap; gap: 4px 8px; }
 .name small { font-size: var(--fs-xs); color: var(--enc-blue); font-weight: 600; }
+.strike select { min-width: 0; flex: 1; }
+.strike .amount { border: none; }
+.strike .marks, .strike .result { padding: 4px 12px 8px; }
+.strike .marks button { flex: 1; }
 .recipient { padding-block: 8px; }
 .targetLine .identity { min-width: 104px; }
 .choice {
@@ -147,9 +151,9 @@
   .cost { gap: 2px 8px; }
 }
 @media (pointer: coarse) {
-  .surface :global(.btn), .marks button[data-mark], .cost select, .tick, .amount input { min-height: 44px; }
+  .surface :global(.btn), .marks button[data-mark], .strike select, .cost select, .tick, .amount input { min-height: 44px; }
   .surface :global(.btn-icon) { min-width: 44px; }
-  .cost select, .note textarea { font-size: var(--fs-base); }
+  .strike select, .cost select, .note textarea { font-size: var(--fs-base); }
 }
 .cost label { white-space: nowrap; }
 .cost select { width: auto; }

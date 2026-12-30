@@ -409,9 +409,9 @@ test.each([["while warded", "Needs a ruling"], ["", "Immune"]])("the GM sees the
   expect(apply.hasAttribute("disabled")).toBe(!!conditionNote);
 });
 
-function withSpell(key: "fireBolt" | "sacredFlame" | "massWord") {
+function withSpell(key: "fireBolt" | "sacredFlame" | "massWord" | "scorchingRay" | "eldritchBlast", spent = {}) {
   const spell = sheetSpell(key, key);
-  const base = mira({ instanceId: PC, build: build => {
+  const base = mira({ instanceId: PC, spent, build: build => {
     build.spellSources[0].spells.push(spell);
     build.playChoices = { actions: { [`spell:${CLERIC}:${spell.id}`]: true } };
   } });
@@ -656,4 +656,133 @@ test("a spell on the full sheet reaches its own review without casting or guessi
   expect(form.getByRole("button", { name: "Send to GM" })).toBeDisabled();
   expect(commands).toEqual([]);
   expect(requests()).toEqual([]);
+});
+
+test("a phone sends independent beams with a corrected roll, a signed attack total and no slot", async () => {
+  withSpell("eldritchBlast");
+  const user = open("phone");
+  const form = await openFromSheet(user, /Eldritch Blast.*Cleric/, "Eldritch Blast action");
+  await choose(user, form, /Goblin/);
+  expectNoSlot(form);
+  const first = within(form.getByRole("group", { name: "Beam 1" }));
+  const second = within(form.getByRole("group", { name: "Beam 2" }));
+  await user.click(first.getByRole("button", { name: "Critical" }));
+  expect(first.getByText("2d10")).toBeVisible();
+  const damage = first.getByLabelText("Beam 1 damage");
+  expect(damage).toHaveValue("");
+  await user.click(first.getByRole("button", { name: "Roll Beam 1 damage" }));
+  expect(damage).not.toHaveValue("");
+  await user.clear(damage);
+  await type(user, damage, "17");
+  await user.click(second.getByRole("button", { name: "Miss" }));
+  const send = form.getByRole("button", { name: "Send to GM" });
+  await type(user, second.getByLabelText("Beam 2 attack total"), "-");
+  expect(send).toBeDisabled();
+  await user.keyboard("1");
+  await user.click(send);
+  await waitFor(() => expect(commands).toHaveLength(1));
+  const sent = commands[0];
+  expect(sent.kind === "send" && sent.intent.rolls).toEqual({ kind: "attacks", attacks: [
+    { instanceId: GOBLIN, grade: "critical", damage: 17 }, { instanceId: GOBLIN, grade: "miss", attackTotal: -1 },
+  ] });
+});
+
+test("changing slot adds a ray without changing earlier rolls and an earlier mark works at zero", async () => {
+  withSpell("scorchingRay", { "slot:2": 3 });
+  const user = open("phone");
+  const form = await openFromSheet(user, /Scorching Ray.*Cleric/, "Scorching Ray action");
+  await choose(user, form, /Goblin/);
+  const slot = form.getByLabelText("Spell slot");
+  await user.selectOptions(slot, "0");
+  await user.click(form.getByLabelText("I already used this slot"));
+  await user.click(form.getAllByRole("button", { name: "Hit" })[0]);
+  await type(user, form.getByLabelText("Ray 1 damage"), "9");
+  for (const miss of form.getAllByRole("button", { name: "Miss" }).slice(1)) await user.click(miss);
+  await user.selectOptions(slot, "1");
+  expect(form.getByLabelText("Ray 4 attack total")).toHaveValue("");
+  expect(form.getByText("2d6")).toBeVisible();
+  expect(form.getByLabelText("I already used this slot")).not.toBeChecked();
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  await user.selectOptions(slot, "0");
+  expect(send).toBeDisabled();
+  await user.click(form.getByLabelText("I already used this slot"));
+  await user.click(send);
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: {
+    payment: { poolId: "slot:2", marked: true }, rolls: { attacks: [{ damage: 9 }, { grade: "miss" }, { grade: "miss" }] },
+  } }]));
+});
+
+function rays(): ActionProposal {
+  const { current, spell } = withSpell("scorchingRay");
+  const row = proposal();
+  const intent = sheetIntent(current, { kind: "pcSpell", sourceId: CLERIC, spellId: spell.id },
+    { kind: "slot", poolId: "slot:2" as never, marked: false }, { kind: "attacks", attacks: [
+      { instanceId: GOBLIN, grade: "hit", attackTotal: 19, damage: 8 },
+      { instanceId: GOBLIN, grade: "miss" },
+      { instanceId: GOBLIN, grade: "critical", damage: 16 },
+    ] });
+  return { ...row, castLevel: 2, dc: undefined,
+    intent: { ...intent, actor: row.intent.actor, turn: row.intent.turn, targets: row.intent.targets } };
+}
+
+async function reviewRays() {
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Scorching Ray/ }));
+  const form = within(await screen.findByRole("region", { name: "Scorching Ray action" }));
+  expect(form.queryByLabelText("Spell slot")).toBeNull();
+  return { user, form };
+}
+
+test("the GM can privately reassign a miss and keep the other rays in order on return", async () => {
+  proposals = [rays()];
+  const { user, form } = await reviewRays();
+  await choose(user, form, /Orc/);
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.selectOptions(form.getByLabelText("Ray 2 target"), String(ORC));
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "return", review: {
+    targets: [{ instanceId: GOBLIN }, { instanceId: ORC }], rolls: { attacks: [
+      { instanceId: GOBLIN, attackTotal: 19, damage: 8 }, { instanceId: ORC, grade: "miss" }, { instanceId: GOBLIN, damage: 16 },
+    ] },
+  } }]));
+});
+
+test("the GM reopens private corrections and sends defenses for each hit, skipping the miss", async () => {
+  const row = rays();
+  proposals = [{ ...row, review: { targets: [...row.intent.targets, { instanceId: ORC, templateId: orc.templateId }],
+    rolls: { kind: "attacks", attacks: [
+      { instanceId: ORC, grade: "hit", damage: 6 }, { instanceId: GOBLIN, grade: "miss" }, { instanceId: ORC, grade: "critical", damage: 17 },
+    ] } } }];
+  const { user, form } = await reviewRays();
+  expect(await form.findByText("6 damage")).toBeVisible();
+  expect(form.getByText("17 damage")).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: {
+    attackDefenses: [{ targetId: ORC }, { targetId: ORC }], intent: { rolls: proposals[0].review!.rolls },
+  } }]);
+});
+
+test("removing a recipient requires reassigning its rays and an all-miss cast sends empty defenses", async () => {
+  proposals = [rays()];
+  const { user, form } = await reviewRays();
+  await choose(user, form, /Orc/);
+  await user.selectOptions(form.getByLabelText("Ray 1 target"), String(ORC));
+  await user.click(form.getByRole("button", { name: /Remove Orc/ }));
+  const apply = form.getByRole("button", { name: "Apply" });
+  expect(apply).toBeDisabled();
+  expect(form.getByLabelText("Ray 1 target")).toHaveValue("");
+  expect(form.getByLabelText("Ray 3 damage")).toHaveValue("16");
+  await user.selectOptions(form.getByLabelText("Ray 1 target"), String(GOBLIN));
+  for (const miss of form.getAllByRole("button", { name: "Miss" })) await user.click(miss);
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  const [event] = requests()[0].requestedEvents;
+  expect(event.type === "useAction" && event.values.attackDefenses).toEqual([]);
+  expect(event.type === "useAction" && event.values.intent.rolls).toEqual({ kind: "attacks", attacks: [
+    { instanceId: GOBLIN, grade: "miss", attackTotal: 19 }, { instanceId: GOBLIN, grade: "miss" }, { instanceId: GOBLIN, grade: "miss" },
+  ] });
 });

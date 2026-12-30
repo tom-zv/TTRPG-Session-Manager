@@ -24,6 +24,7 @@ export interface ActionDraft {
   prior?: boolean;
   attack?: "hit" | "critical" | "miss";
   attackTotal?: string;
+  strikes?: import("../components/dnd5e/Shared/UseAction/strikes.js").StrikeDraft[];
   /** The concentration the player confirmed this cast ends. */
   replaces?: import("shared/domain/encounters/dnd5e/combat/applications.js").HeldConcentration;
   picking?: boolean;
