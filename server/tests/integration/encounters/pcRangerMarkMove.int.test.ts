@@ -4,6 +4,8 @@ import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { dnd5ePool } from "src/db.js";
 import { addEntity } from "../../fixtures/encounters.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { createPlayer } from "../../support/factories.js";
@@ -104,6 +106,19 @@ describe.skipIf(!existsSync(pinnedData))("moving Hunter's Mark to a new quarry",
     expect(await t.marks()).toMatchObject([{ id: t.first.id, clock: { ...clock }, recipients: [{ instanceId: t.ogre }] }]);
   });
 
+  test("a fall keeps its turn until the hit is undone, so the older mark cannot move on the restored turn", async () => {
+    const t = await marked(await older(), true);
+    await t.advance();
+    const turn = (await t.latest(true)).operationId;
+    const undoTurn = async () => (await t.history(true)).find(row => row.operationId === turn)!.correction;
+    await t.hit();
+    expect(await t.drops()).toHaveLength(1);
+    expect(await undoTurn()).toMatchObject({ ok: false, reason: "dependency" });
+    await t.correct(true);
+    expect(await t.drops()).toEqual([]);
+    expect(await undoTurn()).toMatchObject({ ok: true });
+  });
+
   test("an extra turn is a later one, and a shared turn is the same one for everyone in it", async () => {
     const app = await older();
     const t = await marked(app, true);
@@ -201,6 +216,12 @@ describe.skipIf(!existsSync(pinnedData))("moving Hunter's Mark to a new quarry",
     expect(await t.move()).toEqual(quiet);
     expect(await t.move(t.ogre, {}, undefined, true)).toEqual({ success: true });
     expect(await t.on()).toEqual([t.ogre]);
+    const run = await actionModel.currentRun(t.encounterId, dnd5ePool);
+    const move = (await actionModel.listAfter(run!, 0, dnd5ePool)).at(-1)!;
+    expect(move.participants).toEqual(expect.arrayContaining([
+      expect.objectContaining({ instanceId: t.goblin, publicName: "Goblin", role: "creature" }),
+      expect.objectContaining({ instanceId: t.ogre, publicName: "Ogre", role: "creature" }),
+    ]));
   });
 
   test("a wrong mark, copy, caster or quarry and lost control move nothing", async () => {

@@ -418,7 +418,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         // Player control and turn participants can depend on the evolving roster.
         const linked = !!this.state.roster?.groups.length || !!this.state.effects?.applications.length;
-        const needsRoster = !this.isGm || !!action || !!effect || roster.length > 0 || events.some(event =>
+        const needsRoster = !this.isGm || !!action || !!effect || !!move || roster.length > 0 || events.some(event =>
             event.type === "startCombat" || event.type === "endCombat" || event.type === "advanceTurn" ||
             // Dexterity places a new score or a returning turn among everyone it ties with.
             event.type === "setInitiative" || event.type === "restoreFromGrave" ||
