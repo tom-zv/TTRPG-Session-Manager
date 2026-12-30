@@ -1,5 +1,6 @@
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { blightTarget } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseDefinitionKey, UseResolution } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { rollDie, type Die } from "../dice.js";
 
@@ -15,8 +16,14 @@ export function savingThrow(member: DnD5eEntity, key: UseDefinitionKey, { abilit
   if (hadar && member.conditions?.some(row => /^(paralyzed|petrified|stunned|unconscious)$/i.test(row.name.trim()))) {
     return { detail: "Automatically fails STR. Mark the final result after any exceptions." };
   }
+  if (key === "xphb/blight") {
+    const target = blightTarget(member.creatureType);
+    if (target === "plant") return { detail: "Plant · Automatically fails CON. Use the sheet and Damage for Legendary Resistance or another exception." };
+    if (target === "unknown") return { detail: "Check the type at the table. Plants automatically fail." };
+  }
   const construct = shatter && /\bconstruct\b/i.test(member.creatureType ?? "");
-  const resistance = (hadar || shatter) && member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim()));
+  const checksResistance = hadar || shatter || key === "xphb/cone-of-cold" || key === "xphb/circle-of-death" || key === "xphb/blight";
+  const resistance = checksResistance && member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim()));
   const keep = construct && !resistance ? "lower" : resistance && !construct ? "higher" : undefined;
   const rule = construct && resistance ? "Construct and Magic Resistance cancel · 1d20"
     : construct ? "Construct · Disadvantage" : resistance ? "Magic Resistance · Advantage" : undefined;

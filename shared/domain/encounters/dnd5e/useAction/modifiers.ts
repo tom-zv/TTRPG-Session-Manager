@@ -145,3 +145,10 @@ export function halfDamageTraits({ traits = [] }: Pick<DnD5eEntityDetails, "trai
   }
   return [...new Set(own)];
 }
+
+/** A list of possible types still needs the GM's ruling. */
+export function blightTarget(creatureType?: string | null) {
+  const type = creatureType?.trim();
+  if (!type || /\bor\b|[,/]/i.test(type)) return "unknown";
+  return /^plant\b/i.test(type) ? "plant" : "other";
+}

@@ -1519,3 +1519,75 @@ test.skipIf(!pinned)("Shatter checks the upcast d8 total and halves it before Th
   expect(await t.left(3)).toBe(1);
   expect(await t.apps()).toEqual([]);
 });
+
+/** A real level choice, prepared on the live Wizard. The template's type is private to the GM. */
+async function wizardSave(name: string, rank: number, monster: object) {
+  const level = 13;
+  const world = await pinnedWorld({ classFile: pinnedClasses(["wizard", "XPHB"]), throughLevel: level });
+  const wizard = await world.option("class", "Wizard");
+  const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
+  const lookup: unknown = JSON.parse(readFileSync(join(pinnedData, "generated/gendata-spell-source-lookup.json"), "utf8"));
+  const { results: [{ spellId }] } = await import5eToolsSpells(spell.filter(row => row.name === name), {
+    classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup),
+  });
+  const t = await table(sheet => {
+    const plan = levelTo(sheet, wizard, level);
+    const [owner] = plan.build.classes;
+    owner.origin = pcBuildOrigin(wizard);
+    owner.hitDie = 6;
+    return { ...plan, build: { ...plan.build,
+      levels: plan.build.levels.map(row => ({ ...row, spells: row.level === 2 * rank - 1 ? [spellId] : [] })),
+      spellSources: [{ id: "book", origin: pcCatalogOrigin(wizard), classId: owner.id,
+        spells: [{ id: "chosen", name, spellId, level: rank, inSpellbook: true, availability: "preparable" }] }] } };
+  }, LIN, monster);
+  const [known] = (await t.sheet()).calculated.spells;
+  const prepare = { kind: "setPrepared", sourceId: known.sourceId, spellId: known.id, prepared: true } as const;
+  if (!known.prepared) await t.command(prepare);
+  const sheet = await t.sheet();
+  const [grant] = sheet.calculated.spells;
+  const slot = "slot:7";
+  const left = async () => (await t.sheet()).calculated.pools.find(row => row.id === slot)!.current;
+  const cast = (damage: number, mark: "pass" | "fail", marked = false): UseActionRequest => {
+    const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+      { kind: "slot", poolId: slot, marked }, { kind: "save", marks: [{ instanceId: CAPTAIN, mark }], damage });
+    return { ...t.draft(intent, CAPTAIN), saveDc: grant.dc, saveDefenses: [noDefense(CAPTAIN)] };
+  };
+  return { ...t, cast, left };
+}
+
+test.skipIf(!pinned)("Blight rechecks the GM’s Plant target before accepting a save and spending the slot", async () => {
+  const t = await wizardSave("Blight", 4, { type: "plant" });
+  const attempt = { ...t.cast(17, "pass"), proposalRevision: 1 };
+  const { useId, controllerRevision, intent } = attempt;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
+  const submitted = { ...intent, targets: [t.copy(ORIN)], rolls: { kind: "save", marks: [], damage: 17 } };
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision, intent: submitted }).expect(200);
+  expect(await t.apply(attempt, t.table)).toMatchObject({ success: false, error: expect.stringMatching(/Plant/) });
+  expect([await t.hp(CAPTAIN), await t.left()]).toEqual([30, 1]);
+  const result = await asToken(t.http.get(url), t.mira.token).expect(200);
+  expect(result.body).toMatchObject({ proposals: [{ status: "pending", intent: submitted }] });
+  expect(result.text).not.toMatch(/plant|captain/i);
+  expect(await t.apply({ ...t.cast(17, "fail"), useId, proposalRevision: 1 }, t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN), await t.left()]).toEqual([13, 20, 0]);
+});
+
+test.skipIf(!pinned).each([["Cone of Cold", 5, "cold"], ["Circle of Death", 6, "necrotic"]] as const)(
+  "%s from a seventh-level slot uses 10d8 and halves before resistance, without refunding a prior mark", async (name, rank, damageType) => {
+    const t = await wizardSave(name, rank, { type: "construct", resist: [damageType] });
+    const spend = { kind: "spendPool", poolId: "slot:7", amount: 1 } as const;
+    await t.command(spend);
+    const use = (damage: number) => {
+      const cast = t.cast(damage, "pass", true);
+      cast.saveDefenses = [{ targetId: CAPTAIN, status: "known", defenses: [{ kind: "resistance", damageType }] }];
+      return cast;
+    };
+    expect(await t.apply(use(81), t.table)).toMatchObject({ success: false });
+    expect(await t.apply(use(79), t.table)).toEqual({ success: true });
+    const { operationId } = t.table.operations.at(-1)!;
+    expect([await t.hp(CAPTAIN), await t.left()]).toEqual([11, 0]);
+    await t.reverse(operationId, true);
+    expect([await t.hp(CAPTAIN), await t.left()]).toEqual([30, 0]);
+    await t.reverse(operationId, true);
+    expect([await t.hp(CAPTAIN), await t.left()]).toEqual([11, 0]);
+  });

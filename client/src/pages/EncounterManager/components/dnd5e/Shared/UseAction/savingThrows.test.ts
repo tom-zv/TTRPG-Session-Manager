@@ -26,3 +26,19 @@ test("Stunned rules out rolling Strength for Arms of Hadar but allows a Constitu
   expect(save({ ...construct, saves: { con: "varies" } }).dice).toBeUndefined();
   expect(savingThrow({ ...construct, role: "pc" }, "xphb/shatter", { ability: "con" }, false).dice).toBeUndefined();
 });
+
+test.each(["xphb/cone-of-cold", "xphb/circle-of-death", "xphb/blight"] as const)(
+  "%s gives a Magic Resistant Construct Advantage without Shatter’s penalty", key => {
+    const save = savingThrow(resistant, key, { ability: "con" }, false);
+    expect(rollSave(save.dice!, () => 12).total).toBe(15);
+    expect(save.dice?.keep).toBe("higher");
+  });
+
+test("Blight never offers dice for a Plant, even with Magic Resistance, or when the type needs checking", () => {
+  const check = (creatureType: string) => savingThrow({ ...resistant, creatureType }, "xphb/blight", { ability: "con" }, false);
+  expect(check("plant").detail).toMatch(/automatically fails/i);
+  expect(check("Plant").dice).toBeUndefined();
+  expect(check("").dice).toBeUndefined();
+  expect(check("plant or beast").dice).toBeUndefined();
+  expect(check("undead").dice).toBeDefined();
+});

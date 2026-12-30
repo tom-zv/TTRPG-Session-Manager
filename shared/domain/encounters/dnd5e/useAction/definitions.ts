@@ -37,12 +37,14 @@ export interface SpellDefinition extends Reviewed {
   level: number;
   targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
+  /** Restricted to a class level choice with the reviewed components, paid with a slot. */
+  ordinarySlot?: { classes: string[]; components: string };
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | "cold" | "piercing" | "psychic" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
 }
 
 /** One shared roll, an extra die per slot level, and the same type for damage and caster feature checks. */
-function saveForHalf(ability: PcAbility, damageType: "fire" | "lightning" | "thunder" | "necrotic", count: number, sides: number, lasting?: UseLasting):
+function saveForHalf(ability: PcAbility, damageType: "cold" | "fire" | "lightning" | "thunder" | "necrotic", count: number, sides: number, lasting?: UseLasting):
   Pick<SpellDefinition, "resolution" | "checks"> {
   return {
     resolution: { kind: "save", ability, ...(lasting && { lasting }), damage: { damageType, dice: { sides, count, perLevel: 1 }, onPass: "half" } },
@@ -96,6 +98,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/bless", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 247
+    key: "xphb/blight", revision: 1, name: "Blight", book: "XPHB", level: 4, text: "07nqu28o7mm", timing: "action", applies: true,
+    ordinarySlot: { classes: ["Druid", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Choose one creature you can see within 30 feet. Plants automatically fail. Resolve noncreature plants and exceptions at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    ...saveForHalf("con", "necrotic", 8, 8),
+  },
+  {
     // PHB 2024 p. 248
     key: "xphb/burning-hands", revision: 1, name: "Burning Hands", book: "XPHB", level: 1, text: "04v7jm35ku5", timing: "action", applies: true,
     byHand: ["15-foot cone from the caster. The caster chooses whether to include the origin.", IGNITION],
@@ -113,11 +123,30 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     }, checks: "necrotic",
   },
   {
+    // PHB 2024 pp. 237, 250, 374
+    key: "xphb/circle-of-death", revision: 1, name: "Circle of Death", book: "XPHB", level: 6, text: "0jlst9ju6ux", timing: "action", applies: true,
+    ordinarySlot: { classes: ["Sorcerer", "Wizard"], components: "0glh4h23pad" },
+    byHand: ["Check for at least 500 GP of crushed black pearl powder. A focus cannot replace it. Keep the powder after casting.",
+      "Include every creature in a 60-foot-radius sphere centered within 150 feet. Check Total Cover."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "con", damage: { damageType: "necrotic", dice: { sides: 8, count: 8, perLevel: 2 }, onPass: "half" } },
+    checks: "necrotic",
+  },
+  {
     // PHB 2024 p. 251
     key: "xphb/color-spray", revision: 1, name: "Color Spray", book: "XPHB", level: 1, text: "11ru5ofz5sv", timing: "action", applies: true,
     byHand: ["15-foot cone from the caster. The caster chooses whether to include the origin. Blinded ends at the end of the caster’s next turn."],
     targeting: { who: "creature", max: null, facts: ["area"] },
     resolution: { kind: "save", ability: "con", lasting: { preset: "core/spells/color-spray", conditions: ["blinded"], concentration: false } },
+  },
+  {
+    // PHB 2024 pp. 253, 361, 364
+    key: "xphb/cone-of-cold", revision: 1, name: "Cone of Cold", book: "XPHB", level: 5, text: "00who76buz5", timing: "action", applies: true,
+    ordinarySlot: { classes: ["Druid", "Sorcerer", "Wizard"], components: "0q9r51185vv" },
+    byHand: ["Include every creature in the 60-foot cone from the caster. The caster can include the origin. Check Total Cover.",
+      "A creature killed by this damage freezes into a statue until it thaws. Track this at the table."],
+    targeting: { who: "creature", max: null, facts: ["area"] },
+    ...saveForHalf("con", "cold", 8, 8),
   },
   {
     // PHB 2024 p. 254

@@ -182,8 +182,9 @@ export async function prepareActionUse(
   const templates = new Map<number, DnD5eEntityDetails>();
   const definition = spellDefinition(intent.definition.key);
   const rule = definition?.resolution;
-  const checksConditions = rule && rule.kind !== "heal" && rule.lasting?.conditions.length;
-  if (viewer.isGm && (checksConditions || definition?.targeting.who === "humanoid" || intent.definition.key === PARALYZING_TENTACLES.key)) {
+  const checksConditions = intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
+  const checksType = definition?.targeting.who === "humanoid" || definition?.key === "xphb/blight";
+  if (viewer.isGm && (checksConditions || checksType)) {
     for (const participant of board.participants) {
       const id = participant.templateId;
       if (!templates.has(id)) {
@@ -194,7 +195,7 @@ export async function prepareActionUse(
       participant.creatureType = templates.get(id)?.creatureType;
     }
   }
-  const immunities = templates.size
+  const immunities = templates.size && checksConditions
     ? await readConditionImmunities(db, state, viewer.campaignId, recipients, templates) : undefined;
   const resolve = (subject: UseSubject) => {
     const result = reviewUse(intent, subject, board);

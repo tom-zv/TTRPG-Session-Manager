@@ -23,6 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
+  | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
   | "xphb/guiding-bolt" | "xphb/shocking-grasp"

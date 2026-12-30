@@ -1,5 +1,6 @@
 import type { PcFeature, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import { castingTools } from "../artificer/casting.js";
+import { classCasting } from "../pcClassRules.js";
 import { pcSpellMarks } from "../pcSpellGrants.js";
 import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
@@ -8,7 +9,7 @@ import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definiti
 import { damageFeatures, healingFeatures, secondWindFeatures, stabilizationChanges } from "./modifiers.js";
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { useRoll } from "./rolls.js";
-import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
+import { featureCopyText, optionRecordText, refuse, refused, sameComponents, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
 
 type SpellSource = Extract<UseSource, { kind: "pcSpell" }>;
@@ -57,20 +58,26 @@ const spareRange = (tiersAboveFirst: number) => 15 * 2 ** tiersAboveFirst;
 
 // The same spell record can also come from a subclass, a feature or an older list.
 // Only a normal level choice proves the timing and range we offer here.
-function ordinaryStabilization(sheet: PcSheet, spell: PcSpellView) {
+function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[]) {
   const source = sheet.build.spellSources.find(row => row.id === spell.sourceId);
   const owner = sheet.build.classes.find(row => row.id === source?.classId);
   if (!source || source.featureId || !owner || owner.origin.book !== "XPHB" ||
-      !["Cleric", "Druid"].includes(owner.origin.name) || owner.origin.catalogId === undefined ||
+      !classes.includes(owner.origin.name) || owner.origin.catalogId === undefined ||
       source.origin.catalogId !== owner.origin.catalogId || spell.binding || spell.freeUsePoolId || spell.toolHours) return false;
   const marks = pcSpellMarks(owner.origin).filter(row => row.id === spell.id);
-  return marks.length === 1 && marks[0].line === "level" && marks[0].classLevel && !stabilizationChanges(sheet.build);
+  if (marks.length !== 1 || marks[0].line !== "level" || !marks[0].classLevel) return false;
+  if (spell.level === 0) return true;
+  return spell.availability !== "alwaysPrepared" && !spell.atWill && spell.withSlot !== false && spell.castLevel === undefined &&
+    !spell.druidGrant && spell.ability !== undefined && spell.ability === classCasting(owner).ability && spell.dcOverride === undefined && source.dcOverride === undefined;
 }
 
 const FOCUS = "Cast on the sheet with your Artificer focus first, then use the already marked slot.";
 function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet) {
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
+  if (definition.ordinarySlot && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
+    notes.push("Use the sheet and Damage for Innate Sorcery or Metamagic.");
+  }
   if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") {
     if (sheet.build.features.some(feature => feature.source.name === "Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
     if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
@@ -107,7 +114,7 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
   if (!definition) {
     return refused("unsupported", named.length ? "This printing has not been reviewed. Cast it from the sheet." : "This spell has not been reviewed. Cast it from the sheet.");
   }
-  if ((definition.resolution.kind === "stabilize" || definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") &&
+  if ((definition.ordinarySlot || definition.resolution.kind === "stabilize" || definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") &&
       sheet.calculated.spells.some(other => other !== spell && sameName(other.name, spell.name))) {
     return refused("ambiguous", "More than one grant names this spell. Cast it from its source on the sheet and resolve it manually.");
   }
@@ -122,8 +129,14 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
     if (!record || record.id !== spell.spellId) return refused("unverified", UNREAD);
     if (record.origin !== "imported" || spellRecordText(record) !== definition.text) return refused("edited", EDITED);
   }
+  if (definition.ordinarySlot) {
+    if (!levelChoice(sheet, spell, definition.ordinarySlot.classes)) {
+      return refused("modified", "Only an ordinary class level choice paid with a spell slot is supported. Resolve this grant on the sheet.");
+    }
+    if (!sameComponents(spell, evidence, definition.ordinarySlot.components)) return refused("edited", EDITED);
+  }
   if (definition.resolution.kind === "stabilize") {
-    if (!ordinaryStabilization(sheet, spell)) {
+    if (!levelChoice(sheet, spell, ["Cleric", "Druid"]) || stabilizationChanges(sheet.build)) {
       return refused("modified", "Use the sheet and resolve this grant manually. Only an ordinary Cleric or Druid cantrip choice is supported.");
     }
     return { ok: true, value: { spell, definition, fingerprint: definition.text, bonus: 0, needsFocus: false } };
@@ -196,6 +209,9 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   const changes = checks === "healing" ? healingFeatures(build, name)
     : damageFeatures(build, checks, definition);
   const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
+    : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
+    : key === "xphb/blight" ? /^(?:Overchannel|Careful Spell)$/i
+    : key === "xphb/circle-of-death" ? /^Careful Spell$/i
     : key === "xphb/shatter" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel)$/i : undefined;
   if (riders) for (const feature of build.features) {
     if (riders.test(feature.source.name) && !changes.includes(feature.name)) changes.push(feature.name);

@@ -3,6 +3,7 @@ import { sameConcentration, type HeldConcentration } from "../combat/application
 import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
 import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
+import { blightTarget } from "./modifiers.js";
 import { inRoll, rollIssue, strikeDice } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
@@ -262,6 +263,10 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       const mark = marks.get(instanceId)?.mark;
       if (!mark) {
         issues.ask("Mark this target's save.", { instanceId });
+        return [];
+      }
+      if (seat === "gm" && use.definition.key === "xphb/blight" && mark === "pass" && blightTarget(target.creatureType) === "plant") {
+        issues.block("answer", "Plants automatically fail against Blight. Resolve exceptions such as Legendary Resistance with the sheet and Damage.", { instanceId });
         return [];
       }
       const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";

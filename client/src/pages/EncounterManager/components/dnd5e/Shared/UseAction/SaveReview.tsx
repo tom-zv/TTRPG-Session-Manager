@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
+import { blightTarget, halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -192,6 +192,7 @@ export function SaveReview(props: ChoiceProps) {
   const locked = isGm && !!proposal;
   const max = preview?.use.targeting.max;
   const onSave = save?.damage?.onPass === "half" ? " · Half on a save" : save?.damage ? " · No damage on a save" : "";
+  const plant = isGm && definition?.key === "xphb/blight" && picked.length === 1 && blightTarget(picked[0].creatureType) === "plant";
   const who = preview?.use.targeting.who === "humanoid" ? "Humanoid" : "creature";
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={[save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : "Saving throw",
@@ -201,7 +202,7 @@ export function SaveReview(props: ChoiceProps) {
     targets={listed} roster={targets.members.map(member => recipient(member))}
     onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={() => change({ picking: true })}
-    marks={isGm ? ["Pass", "Fail"] : undefined} onMark={isGm ? (id, answer) => mark(id, answer) : undefined} onRoll={isGm ? roll : undefined}
+    marks={isGm ? plant ? ["Fail"] : ["Pass", "Fail"] : undefined} onMark={isGm ? (id, answer) => mark(id, answer) : undefined} onRoll={isGm ? roll : undefined}
     agonizing={save?.agonizing !== undefined
       ? { modifier: save.agonizing, selected: use.agonizing, change: agonizing => change({ agonizing, wounded: undefined }, "") } : undefined}
     amount={dice && save?.damage && { label: `${save.damage.damageType[0].toUpperCase()}${save.damage.damageType.slice(1)} damage`, dice: dice.text,

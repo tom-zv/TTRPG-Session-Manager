@@ -1,7 +1,7 @@
 import type { PcCatalogOptionDetail } from "../../../../DTO/pcCatalog/types.js";
 import type { PcFeature, PcSpell } from "../../../../DTO/pcSheets/types.js";
 import { importedAsWords } from "../../../dnd5e/richText.js";
-import type { Spell } from "../../../dnd5e/spell.js";
+import { formatSpellComponents, type Spell } from "../../../dnd5e/spell.js";
 import { hashOf } from "../pcTraining.js";
 import { pcCatalogParagraphs } from "../pcAcquire/origins.js";
 import type { UseBinding, UseRefusal, UseRefusalCode } from "./types.js";
@@ -19,7 +19,8 @@ export type UseEvidence =
   | { from: "record"; option: UseOptionRecord | null };
 
 export type UseSpellRecord = Pick<Spell,
-  "id" | "name" | "source" | "level" | "origin" | "castingTime" | "range" | "duration" | "concentration" | "description" | "higherLevels">;
+  "id" | "name" | "source" | "level" | "origin" | "castingTime" | "range" | "duration" | "concentration" | "description" | "higherLevels">
+  & Partial<Pick<Spell, "components" | "material" | "materialCostCp" | "materialConsumed">>;
 export type UseOptionRecord = Pick<PcCatalogOptionDetail, "id" | "name" | "source" | "origin" | "sections">;
 
 export const refuse = (code: UseRefusalCode, message: string): UseRefusal => ({ code, message });
@@ -38,6 +39,16 @@ export function spellCopyText({ name, source, level, details }: PcSpell): string
 
 export const spellRecordText = (spell: UseSpellRecord): string => useFingerprint(spell.name, spell.source, spell.level,
   spell.castingTime, spell.range, spell.duration, spell.concentration, spell.description, spell.higherLevels ?? "");
+
+/** Compare the material and price as acquired, separately from the description. These casts consume nothing. */
+export function sameComponents(spell: PcSpell, evidence: UseEvidence, expected: string) {
+  if (!spell.details || useFingerprint(spell.details.components, spell.details.materialCost ?? "") !== expected) return false;
+  if (evidence.from === "sheet") return true;
+  const record = "spell" in evidence && evidence.spell;
+  if (!record || !record.components || record.materialConsumed !== false) return false;
+  const cost = record.materialCostCp ? `worth ${record.materialCostCp / 100} GP` : "";
+  return useFingerprint(formatSpellComponents(record.components, record.material), cost) === expected;
+}
 
 export const featureCopyText = ({ source, paragraphs }: Pick<PcFeature, "source" | "paragraphs">): string =>
   useFingerprint(source.name, source.book ?? "", paragraphs.join(" "));
