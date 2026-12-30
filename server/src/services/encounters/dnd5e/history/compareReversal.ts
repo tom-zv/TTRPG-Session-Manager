@@ -1,4 +1,5 @@
 import type { Consequences, HistoryOutcome, OutcomeKind } from "shared/DTO/encounterHistory.js";
+import { grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
@@ -127,6 +128,16 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     const shown = [hpDisplayFor(viewer, { role }, before.settings), ...targets.map(({ visibility, participants }) => hpDisplayFor(viewer,
       { role: participants.find(row => row.instanceId === instanceId)?.role ?? role }, { ...before.settings, visibility }))];
     return (["hidden", "status"] as const).find(display => shown.includes(display)) ?? "exact";
+  }
+
+  // A target of a divided grant may have kept its own temporary HP. Say the same of it either way.
+  for (const { actionUse } of targets) {
+    const intent = actionUse?.request.intent;
+    if (viewer.isGm || !intent || !grantsTempHp(intent.definition.key)) continue;
+    for (const { instanceId } of intent.targets) {
+      const row = member(instanceId);
+      if (row && hpShown(row) !== "exact") unspoken(instanceId);
+    }
   }
 
   const shownBefore = publicIdentities(before.entityStates, profiles);

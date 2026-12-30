@@ -40,10 +40,11 @@ type SpellResolution =
     | { by: "roll"; dice: SpellDice; plus: "castingModifier" }
     | { by: "fixed"; base: number; perLevel: number }
     | { by: "full" }
-    | { by: "pool"; total: number }
+    | { by: "pool"; total: number; temporary?: true }
   ))
-  | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
-  | { kind: "attack"; melee?: boolean; damageType: string; dice: SpellDice; lasting?: UseLasting }
+  | { kind: "attacks"; unit: "Ray" | "Beam" | "Strike"; damageType: string; dice: { count: number; sides: number }; each?: true; melee?: boolean; lasting?: never }
+  /** `chosen`: `damageType` is empty and the definition's `choice` names it. `burst`: see `UseRoll.burst`. */
+  | { kind: "attack"; melee?: boolean; damageType: string; chosen?: true; burst?: true; dice: SpellDice; lasting?: UseLasting }
   | { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
   | { kind: "buff"; lasting: UseLasting };
 
@@ -70,6 +71,8 @@ export interface SpellDefinition extends Reviewed {
   slotVariants?: Record<number, string>;
   /** A reminder that names an amount of the slot used, from the slot levels above the spell's own. */
   slotReminder?: (above: number) => string;
+  /** What the table does by hand that depends on the slot used. */
+  slotByHand?: (castLevel: number) => string;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];
   /** Where the damage type suggests another school, or a feature follows casts of this one. */
@@ -87,6 +90,11 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
 
 export const choiceName = (key: UseDefinitionKey, choice: string) =>
   spellDefinition(key)?.choice?.options.find(option => option.key === choice)?.label;
+
+export const grantsTempHp = (key: UseDefinitionKey) => {
+  const resolution = spellDefinition(key)?.resolution;
+  return resolution?.kind === "heal" && resolution.by === "pool" && !!resolution.temporary;
+};
 
 export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
 

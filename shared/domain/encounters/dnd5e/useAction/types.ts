@@ -38,6 +38,7 @@ export type UseDefinitionKey =
   | "xphb/sunburst" | "xphb/synaptic-static" | "xphb/mind-spike" | "xphb/faerie-fire" | "xphb/slow" | "xphb/confusion" | "xphb/fear"
   | "xphb/flame-strike" | "xphb/ice-storm" | "xphb/meteor-swarm" | "xphb/destructive-wave"
   | "xphb/heal" | "xphb/mass-heal" | "xphb/power-word-heal" | "xphb/armor-of-agathys"
+  | "xphb/power-word-fortify" | "xphb/steel-wind-strike" | "xphb/chromatic-orb" | "xphb/sorcerous-burst" | "xphb/witch-bolt"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
@@ -185,6 +186,8 @@ export interface UseRoll {
   text: string;
   min: number;
   max: number;
+  /** Dice that add another of themselves on their highest face, at most `extra` more. `max` already counts them. */
+  burst?: { dice: string; extra: number };
 }
 
 export interface UseDamagePart {
@@ -207,6 +210,8 @@ export interface UseLasting {
   reminder?: string;
   /** The effect stays on a target immune to every one of its conditions, which it does without. */
   keepsImmune?: true;
+  /** A missed attack leaves it too, as concentration that starts with the cast. */
+  evenOnMiss?: true;
 }
 
 /** What the caster picks at cast and the lasting application records. */
@@ -226,14 +231,17 @@ export type UseResolution =
     | { by: "fixed"; amount: number }
     /** All its Hit Points. Only the server, on the locked board, says how many that is. */
     | { by: "full" }
-    /** Up to `total`, divided among the targets. */
-    | { by: "pool"; total: number }
+    /** Up to `total`, divided among the targets. `temporary`: temporary HP, which a target with as many keeps its own of. */
+    | { by: "pool"; total: number; temporary?: true }
   ))
   | {
-    kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never;
+    /** `each`: one attack for every chosen target, at most `count`, and no target twice. */
+    kind: "attacks"; count: number; unit: "Ray" | "Beam" | "Strike"; bonus: number; damage: UseDamagePart; lasting?: never;
+    each?: true; melee?: boolean;
     agonizing?: { modifier: number; roll: UseRoll; critical: UseRoll };
   }
-  | { kind: "attack"; melee?: boolean; agonizing?: number; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
+  /** `chosen`: the caster names the damage type with `UseIntent.choice`. The parts have none until then. */
+  | { kind: "attack"; melee?: boolean; agonizing?: number; chosen?: true; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
   | {
     kind: "save"; ability: PcAbility; dc: number; agonizing?: number;
     /** Each type in `others` has its own roll, share and defenses. `choice`: the caster names the last one. */
@@ -385,6 +393,8 @@ export type UseOutcome = UseMember & {
     /** The resulting balance, never an amount to add. */
     | { kind: "tempHp"; amount: number; choice: "keep" | "replace" }
     | { kind: "heal"; amount: number | "full" }
+    /** Temporary HP offered. Only the server, on the locked row, says whether the target keeps its own. */
+    | { kind: "grant"; amount: number }
     /** Whole portions with the share to take of each, as the damage review reads them. */
     | { kind: "damage"; portions: DamagePortion[]; share: RolledShare };
   /** Whether the lasting application is due. Independent of the damage it takes. */

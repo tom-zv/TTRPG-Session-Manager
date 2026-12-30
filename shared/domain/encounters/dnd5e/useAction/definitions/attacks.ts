@@ -1,4 +1,5 @@
 import type { SpellDefinition } from "../definitions.js";
+import { BURST_CHOICE, ORB_CHOICE } from "./choices.js";
 
 export const ATTACK_SPELLS: readonly SpellDefinition[] = [
   {
@@ -94,5 +95,48 @@ export const ATTACK_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Within 30 feet. Use a thorny stem, pouch or suitable focus. On a hit you can pull a Large or smaller creature up to 10 feet closer."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
     resolution: { kind: "attack", melee: true, damageType: "piercing", dice: { sides: 6, count: 1, perLevel: 1 } }, checks: "piercing",
+  },
+  {
+    // PHB 2024 p. 249
+    key: "xphb/chromatic-orb", revision: 1, name: "Chromatic Orb", book: "XPHB", level: 1, text: "0gbglukuyny", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0po1sozq2l4" },
+    school: "evocation", checksCast: true, choice: ORB_CHOICE,
+    byHand: ["Check V, S and M (a diamond worth 50+ GP). Ranged attack within 90 feet."],
+    slotByHand: level => `If two or more damage d8s match, the orb leaps to another creature within 30 feet, up to ${level} ${level === 1 ? "time" : "times"} from this slot and never to one twice. Resolve each leap with its own attack and Damage.`,
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "attack", chosen: true, damageType: "", dice: { sides: 8, count: 3, perLevel: 1 } },
+    checks: ["acid", "cold", "fire", "lightning", "poison", "thunder"],
+  },
+  {
+    // PHB 2024 p. 318
+    key: "xphb/sorcerous-burst", revision: 1, name: "Sorcerous Burst", book: "XPHB", level: 0, text: "12ztzpeix2v", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer"], components: "17g64q4awoz" },
+    school: "evocation", choice: BURST_CHOICE,
+    byHand: ["Check V and S. Ranged attack within 120 feet. Each 8 rolls another d8, up to your spellcasting modifier for the cast. A critical hit doubles only the base dice. Resolve objects at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "attack", chosen: true, burst: true, damageType: "", dice: { sides: 8, count: 1, perLevel: 1 } },
+    checks: ["acid", "cold", "fire", "lightning", "poison", "psychic", "thunder"],
+  },
+  {
+    // PHB 2024 p. 320
+    key: "xphb/steel-wind-strike", revision: 1, name: "Steel Wind Strike", book: "XPHB", level: 5, text: "04wiegu6vit", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Ranger", "Wizard"], components: "15z869mbris" },
+    school: "conjuration", checksCast: true,
+    byHand: ["Check S and M (a melee weapon worth 1+ SP). Then teleport to a space you can see within 5 feet of one of the targets."],
+    targeting: { who: "creature", max: { base: 5, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "attacks", unit: "Strike", each: true, melee: true, damageType: "force", dice: { count: 6, sides: 10 } }, checks: "force",
+  },
+  {
+    // PHB 2024 p. 343
+    key: "xphb/witch-bolt", revision: 1, name: "Witch Bolt", book: "XPHB", level: 1, text: "1zahw187fj8", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Warlock", "Wizard"], components: "1bnx7zian3f" },
+    school: "evocation", checksCast: true,
+    byHand: ["Check V, S and M (a twig struck by lightning or a focus). Ranged attack within 60 feet. It concentrates even on a miss.",
+      "On later turns a Bonus Action deals 1d12 Lightning with Damage. End the spell if the target leaves range or has Total Cover."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: {
+      kind: "attack", damageType: "lightning", dice: { sides: 12, count: 2, perLevel: 1 },
+      lasting: { preset: "core/spells/witch-bolt", conditions: [], concentration: true, evenOnMiss: true },
+    }, checks: "lightning",
   },
 ];

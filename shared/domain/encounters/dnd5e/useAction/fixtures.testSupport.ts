@@ -119,6 +119,27 @@ const spells = {
     id: 120, name: "Power Word Heal", level: 9, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "Stand-in text. Heal one creature entirely.", higherLevels: undefined,
   },
+  // Stand-in text for the next five: a test sets the definition's `text` and components to match.
+  fortify: {
+    id: 121, name: "Power Word Fortify", level: 7, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Divide temporary Hit Points among creatures.", higherLevels: undefined,
+  },
+  windStrike: {
+    id: 122, name: "Steel Wind Strike", level: 5, range: "30 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Strike several creatures.", higherLevels: undefined,
+  },
+  orb: {
+    id: 123, name: "Chromatic Orb", level: 1, range: "90 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Hurl an orb of one type.", higherLevels: "Stand-in text.",
+  },
+  burst: {
+    id: 124, name: "Sorcerous Burst", level: 0, range: "120 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. A burst of one type.", higherLevels: "Stand-in text.",
+  },
+  witchBolt: {
+    id: 125, name: "Witch Bolt", level: 1, range: "60 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "Stand-in text. A lasting arc.", higherLevels: "Stand-in text.",
+  },
   // Stand-in text for the next three: a test sets the definition's `text` to match.
   command: {
     id: 115, name: "Command", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,

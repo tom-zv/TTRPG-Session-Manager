@@ -1,5 +1,5 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
-import { choiceName } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { choiceName, grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { actionName, conditionList } from "./actionKinds.js";
 
 export const proposalAction = ({ intent }: Pick<ActionProposal, "intent">) => actionName(intent.definition.key);
@@ -21,7 +21,7 @@ export function proposalLine({ intent, castLevel }: ActionProposal) {
     rolls.kind === "attacks" && `${rolls.attacks.length} attack${rolls.attacks.length === 1 ? "" : "s"}`,
     rolls.kind === "attack" && rolls.grade && GRADES[rolls.grade],
     rolled !== undefined && `${rolled} rolled`,
-    divided !== undefined && `${divided} HP divided`,
+    divided !== undefined && `${divided} ${grantsTempHp(intent.definition.key) ? "temporary " : ""}HP divided`,
     payment.kind === "slot" && `Level ${castLevel} slot ${payment.marked ? "already marked" : "on Apply"}`,
     replaces && "Ends concentration",
   ].filter(Boolean).join(" · ");

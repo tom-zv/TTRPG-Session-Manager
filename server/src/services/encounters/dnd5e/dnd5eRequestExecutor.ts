@@ -473,6 +473,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             } else if ("stabilize" in prepared) {
                 // Only the locked Use review can authorize this benefit on another player's ally.
                 this.sheetEvents = [prepared.stabilize];
+            } else if ("grants" in prepared) {
+                this.sheetEvents = prepared.grants;
             } else if ("strikes" in prepared) {
                 this.reviewer = user;
                 this.strikes = prepared.strikes;
@@ -483,7 +485,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (action.values.intent.source.kind === "pcSpell") await assertNoSurvivalChoice(db, viewer, this.reviewedDamage);
                 this.afterHit = prepared.lasting;
             } else if (prepared.lasting) {
-                this.effect = this.resolveLasting(prepared.lasting);
+                // A miss that still leaves an effect resolves it once the attack's riders are spent.
+                if (prepared.record.attack) this.afterHit = prepared.lasting;
+                else this.effect = this.resolveLasting(prepared.lasting);
             }
         }
         if (sheetUse) {
@@ -872,9 +876,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 this.spendAttackRider("viciousMockery", actor.instanceId, applied);
                 if (this.strikes) return [...applied, ...this.applySpellAttacks(this.actionUse, this.strikes)];
                 this.spendAttackRider("guidingBolt", targets[0].instanceId, applied);
-                if (this.actionUse.attack === "miss") return applied;
+                if (this.actionUse.attack === "miss" && !this.afterHit) return applied;
             }
-            if (this.reviewedDamage) {
+            if (this.reviewedDamage || this.actionUse.attack === "miss") {
                 // Casting ends the earlier concentration before the save, even if everyone saves
                 // or this damage buries every creature the new effect was meant for.
                 const { actor, replaces } = this.actionUse.request.intent;
@@ -883,7 +887,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                     this.effect = this.resolveEffect(change);
                     applied.push(...this.applyBoardStep({ type: "effect", values: change }));
                 }
-                applied.push(...this.applyReviewedDamage());
+                if (this.reviewedDamage) applied.push(...this.applyReviewedDamage());
                 const rider = this.afterHit;
                 if (rider?.change.type === "apply") {
                     // Damage can bury the recipient or allocate other effects. A hit still

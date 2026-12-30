@@ -56,9 +56,13 @@ function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): Us
     const { resolution } = bound.use;
     const choice = spellDefinition(bound.use.definition.key)?.choice;
     const option = choice?.options.find(entry => entry.key === intent.choice);
-    if (!choice || !option || resolution.kind !== "buff" && resolution.kind !== "save" || !resolution.lasting || intent.impairment !== undefined || intent.damageType !== undefined) {
-      return refused("changed", "This use does not offer that choice.");
+    const unfit = () => refused("changed", "This use does not offer that choice.");
+    if (!choice || !option || intent.impairment !== undefined || intent.damageType !== undefined) return unfit();
+    if (resolution.kind === "attack" && resolution.chosen) {
+      const damage = resolution.damage.map(part => ({ ...part, damageType: option.key }));
+      return { ok: true, use: { ...bound.use, resolution: { ...resolution, damage } } };
     }
+    if (resolution.kind !== "buff" && resolution.kind !== "save" || !resolution.lasting) return unfit();
     const picked = choice.reminder ? { reminder: choice.reminder(option.label) } : { variantKey: option.key };
     return { ok: true, use: { ...bound.use, resolution: { ...resolution, lasting: { ...resolution.lasting, ...picked } } } };
   }
@@ -207,6 +211,7 @@ function withHex(portions: DamagePortion[], hex: number): DamagePortion[] {
 }
 
 const healed = (target: UseMember, amount: number | "full"): UseOutcome => ({ ...member(target), effect: { kind: "heal", amount }, affected: false });
+const granted = (target: UseMember, amount: number): UseOutcome => ({ ...member(target), effect: { kind: "grant", amount }, affected: false });
 
 function settleHeal(resolution: Extract<UseResolution, { kind: "heal" }>, rolls: Extract<UseRolls, { kind: "heal" }>,
   targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues): Settled {
@@ -220,10 +225,12 @@ function settleHeal(resolution: Extract<UseResolution, { kind: "heal" }>, rolls:
     case "fixed": return { rolls, outcomes: targets.map(target => healed(target, resolution.amount)) };
     case "full": return { rolls, outcomes: targets.map(target => healed(target, "full")) };
     case "pool": {
+      const what = resolution.temporary ? "temporary HP" : "healing";
+      const What = resolution.temporary ? "Temporary HP are" : "Healing is";
       const amounts = new Map<number, number>();
       for (const { instanceId, amount } of rolls.amounts ?? []) {
         if (amounts.has(instanceId) || !intended.some(target => target.instanceId === instanceId)) {
-          issues.block("answer", "Healing is entered for someone who is not a target.", { instanceId });
+          issues.block("answer", `${What} entered for someone who is not a target.`, { instanceId });
         }
         if (!Number.isSafeInteger(amount) || amount < 1) issues.block("range", "Give each target at least 1 HP, or remove it.", { instanceId });
         amounts.set(instanceId, amount);
@@ -231,7 +238,7 @@ function settleHeal(resolution: Extract<UseResolution, { kind: "heal" }>, rolls:
       const over = [...amounts.values()].reduce((sum, amount) => sum + amount, 0) - resolution.total;
       if (over > 0) issues.block("range", `That is ${over} HP more than the ${resolution.total} to divide.`);
       // One question for all of them, so a request cannot be sent with a target left out.
-      if (targets.some(target => !amounts.has(target.instanceId))) issues.ask("Enter the healing for each target.");
+      if (targets.some(target => !amounts.has(target.instanceId))) issues.ask(`Enter the ${what} for each target.`);
       const given = intended.flatMap(({ instanceId }) => {
         const amount = amounts.get(instanceId);
         return amount === undefined ? [] : [{ instanceId, amount }];
@@ -240,7 +247,7 @@ function settleHeal(resolution: Extract<UseResolution, { kind: "heal" }>, rolls:
         rolls: given.length ? { kind: "heal", amounts: given } : { kind: "heal" },
         outcomes: targets.flatMap(target => {
           const amount = amounts.get(target.instanceId);
-          return amount === undefined ? [] : [healed(target, amount)];
+          return amount === undefined ? [] : [(resolution.temporary ? granted : healed)(target, amount)];
         }),
       };
     }
@@ -298,9 +305,10 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "none" }, affected: true })) };
   }
   if (resolution.kind === "attacks" && rolls.kind === "attacks") {
-    const { count, unit, damage } = resolution;
-    if (rolls.attacks.length !== count) {
-      issues.block("answer", `Assign exactly ${count} ${unit.toLowerCase()}${count === 1 ? "" : "s"} for this cast.`);
+    const { count, unit, damage, each } = resolution;
+    if (rolls.attacks.length !== (each ? intended.length : count)) {
+      issues.block("answer", each ? `Make one ${unit.toLowerCase()} against each target.`
+        : `Assign exactly ${count} ${unit.toLowerCase()}${count === 1 ? "" : "s"} for this cast.`);
       return none;
     }
     const assigned = new Set<number>();
@@ -311,6 +319,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       if (instanceId === undefined) issues.ask(`${label}: choose a target.`);
       else if (!target) issues.block("targetUnavailable", `${label}: choose an available target.`);
       else {
+        if (each && assigned.has(instanceId)) issues.block("repeatedTarget", `${label}: each target takes one ${unit.toLowerCase()}.`, { instanceId });
         assigned.add(instanceId);
         checkWard(issues, target, rolls.attacks[strike], hit.has(instanceId));
         if (grade && grade !== "miss") hit.add(instanceId);
@@ -345,7 +354,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     }
     if (grade === "miss") {
       return { rolls: { kind: "attack", grade, ...(attackTotal !== undefined && { attackTotal }), ...(bladeWard !== undefined && { bladeWard }) },
-        outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected: false })) };
+        outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected: !!resolution.lasting?.evenOnMiss })) };
     }
     if (use.source.kind === "pcSpell") {
       for (const target of targets) {
@@ -369,7 +378,9 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       });
     }
     const hexes = targets.map(target => hexDamage(target, rolls, issues));
-    if (totals.length !== parts.length || totals.some(total => total === undefined) || hexes.some(hex => hex === undefined)) return none;
+    // A chosen type still to come leaves nothing to judge a defense by.
+    if (totals.length !== parts.length || totals.some(total => total === undefined) || hexes.some(hex => hex === undefined)
+      || parts.some(part => !part.damageType)) return none;
     const portions = parts.map((part, index) => ({ amount: totals[index]!, damageType: part.damageType }));
     return {
       rolls: damage?.by === "average" ? rolls : { ...rolls, grade, damage: { by: "rolled", totals: totals as number[] } },

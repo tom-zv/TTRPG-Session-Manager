@@ -1,14 +1,21 @@
 import type { ActionProposal, ProposalCommand, ProposalReview, SaveAnswers } from "shared/DTO/actionProposals.js";
+import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { ActionDraft } from "../../../../hooks/combatDraft.js";
 import { attackNote, hexNote, strikeRolls } from "./strikes.js";
 import { parseAmount } from "../amount.js";
 import { healAmounts } from "./healAmounts.js";
 
-function reviewRolls(rolls: ProposalReview["rolls"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
+function reviewRolls({ definition, rolls }: ActionProposal["intent"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
   const { kind } = rolls;
   if (kind === "tempHp") return rolls; // Direct casts have no GM answers.
-  if (kind === "attacks") return { kind, attacks: strikeRolls(use.strikes ?? [], targets) };
+  if (kind === "attacks") {
+    const rule = spellDefinition(definition.key)?.resolution;
+    // One attack per target goes back in target order, without the rows of creatures taken off.
+    const rows = rule?.kind === "attacks" && rule.each
+      ? targets.map(({ instanceId }) => use.strikes?.find(row => row.instanceId === instanceId) ?? { instanceId }) : use.strikes ?? [];
+    return { kind, attacks: strikeRolls(rows, targets) };
+  }
   if (kind === "restore") return { kind, ...(use.cure && { cause: use.cure }) };
   if (kind === "buff" || kind === "stabilize") return { kind };
   if (kind === "heal") {
@@ -36,7 +43,7 @@ function reviewRolls(rolls: ProposalReview["rolls"], targets: readonly UseMember
 export function privateReview({ intent }: ActionProposal, targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview {
   return {
     targets: targets.map(({ instanceId, templateId }) => ({ instanceId, templateId })),
-    rolls: reviewRolls(intent.rolls, targets, use, input),
+    rolls: reviewRolls(intent, targets, use, input),
   };
 }
 

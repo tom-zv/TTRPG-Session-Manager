@@ -49,6 +49,15 @@ export const RECOVERY_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "heal", by: "full" }, checks: "healing",
   },
   {
+    // PHB 2024 pp. 29, 306
+    key: "xphb/power-word-fortify", revision: 1, name: "Power Word Fortify", book: "XPHB", level: 7, text: "0aogya24xx5", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Cleric"], components: "1i84upx9yz5" },
+    school: "enchantment", checksCast: true,
+    byHand: ["Check V. A target that already has as many temporary HP keeps its own. The app settles that when the action is applied."],
+    targeting: { who: "creature", max: { base: 6, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "heal", by: "pool", total: 120, temporary: true },
+  },
+  {
     // PHB 2024 pp. 29, 271
     key: "xphb/false-life", revision: 1, name: "False Life", book: "XPHB", level: 1, text: "2bfm6jo2p6f", timing: "action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0iym1hdy18w" },

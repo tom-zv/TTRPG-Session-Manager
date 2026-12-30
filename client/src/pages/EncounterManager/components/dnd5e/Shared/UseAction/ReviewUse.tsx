@@ -9,7 +9,7 @@ import { reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/
 import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
-import { rollDice } from "../dice.js";
+import { rollBurst, rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { healAmounts } from "./healAmounts.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
@@ -118,9 +118,12 @@ export function ReviewUse(props: ChoiceProps) {
   let reviewed = reviewUse(checking, subject, factsOnBoard);
   // The bound spell owns the count. Keep extra rows in the draft if the player tries a lower slot.
   const bound = reviewed.ok && reviewed.preview.use.resolution;
-  const strikes = bound && bound.kind === "attacks" ? Array.from({ length: bound.count }, (_, i) =>
-    saved[i] ?? { instanceId: target?.instanceId }) : [];
-  if (repeated && strikes.length !== saved.length) {
+  const each = bound && bound.kind === "attacks" && !!bound.each;
+  // One attack per target keeps each answer with its creature, whatever else is added or removed.
+  const strikes = !bound || bound.kind !== "attacks" ? []
+    : each ? picked.map(({ instanceId }) => saved.find(row => row.instanceId === instanceId) ?? { instanceId })
+    : Array.from({ length: bound.count }, (_, i) => saved[i] ?? { instanceId: target?.instanceId });
+  if (repeated && (each || strikes.length !== saved.length)) {
     reviewed = reviewUse({ ...checking, rolls: { kind: "attacks", attacks: strikeRolls(strikes, picked, hexed) } }, subject, factsOnBoard);
   }
   const preview = reviewed.ok ? reviewed.preview : undefined;
@@ -132,9 +135,10 @@ export function ReviewUse(props: ChoiceProps) {
   // A returned request still goes back to the GM even if its new targets are all allies.
   const benefit = buff || kind === "restore" || kind === "stabilize" || kind === "heal" && entry.source.kind === "pcSpell";
   const sending = !isGm && (!!proposal || attacking || repeated || benefit && (unfriendly || preview?.route === "gm"));
+  const temporary = rule?.kind === "heal" && rule.by === "pool" && !!rule.temporary;
   const issue = kind === "heal" && roster && picked.some(member => board.hpDisplay(member) === "exact" && deadForHealing(roster, member))
     ? "Choose a living creature."
-    : kind === "heal" && !sending && picked.some(member => spellRiders(roster?.effects, member.instanceId, "chillTouch").length)
+    : kind === "heal" && !temporary && !sending && picked.some(member => spellRiders(roster?.effects, member.instanceId, "chillTouch").length)
       ? "A target can’t regain HP until Chill Touch ends." : undefined;
   const slotHelp = isGm && proposal ? `Send it back so ${actorName} can choose again.` : "If already marked on your sheet, check the box above.";
   let blocked = !targets.ready || !sending && !targets.actions ? "Waiting for the board." :
@@ -190,6 +194,11 @@ export function ReviewUse(props: ChoiceProps) {
   let outcome: string | undefined;
   const healing = (member: DnD5eEntity) => {
     const heal = preview?.outcomes.find(row => row.instanceId === member.instanceId)?.effect;
+    if (!issue && heal?.kind === "grant") {
+      // Without exact HP the line must read the same whatever the target already has.
+      if (board.hpDisplay(member) !== "exact") return `${heal.amount} temporary HP, unless it already has as many`;
+      return member.tempHp >= heal.amount ? `Keeps its ${member.tempHp} temporary HP` : `Temporary HP: ${member.tempHp} → ${heal.amount}`;
+    }
     if (issue || heal?.kind !== "heal") return undefined;
     if (board.hpDisplay(member) !== "exact") return heal.amount === "full" ? "Regains all its HP" : "Healing applied up to maximum HP";
     const missing = Math.max(0, member.maxHp - member.currentHp);
@@ -215,7 +224,9 @@ export function ReviewUse(props: ChoiceProps) {
           (preview?.lasting ? affectedLabel(definition.key, entry.name) : undefined)].filter(Boolean).join(" · ");
       }
     }
-  } else if (attacking && use.attack === "miss") outcome = "Miss · no damage";
+  } else if (attacking && use.attack === "miss") {
+    outcome = preview?.lasting ? `Miss · no damage · ${affectedLabel(definition.key, entry.name)}` : "Miss · no damage";
+  }
   const affected = new Set(buff ? preview?.lasting?.recipients.map(entry => entry.instanceId) : []);
   const recipient = (member: DnD5eEntity): Recipient => ({
     instanceId: member.instanceId, name: name(member),
@@ -228,12 +239,12 @@ export function ReviewUse(props: ChoiceProps) {
       change({ otherTotals: all.slice(1), tempHpChoice: undefined }, all[0]);
     };
     return { label, dice: roll.text, value: inputs[index] ?? "", change: enter,
-      roll: () => enter(String(roll.min === roll.max ? roll.min : rollDice(roll.text).total)) };
+      roll: () => enter(String(roll.min === roll.max ? roll.min : roll.burst ? rollBurst(roll.burst) : rollDice(roll.text).total)) };
   }
   const fields = resolution?.kind === "heal" ? resolution.by === "roll" ? [field("Healing", resolution.roll, 0)] : [] :
     // A fixed grant has nothing to enter.
     resolution?.kind === "tempHp" ? resolution.roll.min === resolution.roll.max ? [] : [field("Temporary HP", resolution.roll, 0)] :
-    needsDamage ? parts.map((part, i) => field(part.damageType + " damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
+    needsDamage ? parts.map((part, i) => field(part.damageType ? part.damageType + " damage" : "Damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
   if (needsDamage && target && hexed.has(target.instanceId)) {
     const { text } = hexDice(use.attack);
     fields.push({ label: "Hex: necrotic damage", dice: text, value: use.hex ?? "", change: hex => change({ hex }),
@@ -270,7 +281,7 @@ export function ReviewUse(props: ChoiceProps) {
   const pooled = resolution?.kind === "heal" && resolution.by === "pool" ? resolution.total : undefined;
   const left = pooled === undefined ? 0 : pooled - picked.reduce((sum, member) => sum + (parseAmount(use.amounts?.[member.instanceId] ?? "", true) ?? 0), 0);
   const share = (member: DnD5eEntity) => pooled === undefined ? undefined : {
-    label: "Healing", value: use.amounts?.[member.instanceId] ?? "",
+    label: temporary ? "Temporary HP" : "Healing", value: use.amounts?.[member.instanceId] ?? "",
     change: (value: string) => change({ amounts: { ...use.amounts, [member.instanceId]: value } }),
   };
   const seen = resolution?.kind === "heal" && !!preview?.use.targeting.facts.includes("sight");
@@ -288,11 +299,12 @@ export function ReviewUse(props: ChoiceProps) {
     ? use.prior ? "Already marked on your sheet." : `Apply uses a level ${pool.castLevel} slot.`
     : undefined;
   const subtitle = resolution?.kind === "attacks"
-    ? `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
+    ? resolution.each ? `Melee spell attack · One against each target, up to ${resolution.count} creatures`
+      : `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
     : resolution?.kind === "restore" ? `Touch · One creature${sent ? " · End " + conditionList([sent.condition]) : ""}`
     : resolution?.kind === "stabilize" ? `One creature at 0 HP that isn’t dead · Within ${resolution.range} feet · No healing`
     : self ? resolution?.kind === "tempHp" && !fields.length ? `Self · ${resolution.roll.min} temporary HP` : "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
-    : pooled !== undefined ? `Creatures you can see within 60 feet · ${pooled} HP to divide · ${left < 0 ? `${-left} too many` : `${left} left`}`
+    : pooled !== undefined ? `${temporary ? `Up to ${max} creatures` : "Creatures"} you can see within 60 feet · ${pooled} ${temporary ? "temporary " : ""}HP to divide · ${left < 0 ? `${-left} too many` : `${left} left`}`
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : seen ? "One creature you can see within 60 feet" + (resolution.by === "fixed" ? ` · Restores ${resolution.amount} HP` : resolution.by === "full" ? " · Restores all its HP" : "")
     : other ? "One other creature"
@@ -311,12 +323,15 @@ export function ReviewUse(props: ChoiceProps) {
     roster={targets.members.filter(offered).map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={self ? undefined : () => change({ picking: true })}
     strikes={resolution?.kind === "attacks" && <>
-      {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}
+      {!resolution.each && saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}
       <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} mocked={mocked} guided={guided} hexed={hexed} wards={wards}
-        change={rows => change({ strikes: [...rows, ...saved.slice(rows.length)] })} />
+        change={rows => change({ strikes: [...rows, ...resolution.each
+          ? saved.filter(old => !rows.some(row => row.instanceId === old.instanceId)) : saved.slice(rows.length)] })} />
     </>}
-    modifiers={attacking ? <AttackModifiers dice={dice} change={canceled => change({ canceled })} />
-      : castChoice && <CastChoice choice={castChoice} value={use.choice} locked={locked} change={choice => change({ choice })} />}
+    modifiers={<>
+      {attacking && <AttackModifiers dice={dice} change={canceled => change({ canceled })} />}
+      {castChoice && <CastChoice choice={castChoice} value={use.choice} locked={locked} change={choice => change({ choice })} />}
+    </>}
     attack={resolution?.kind === "attack" && !ruling ? {
       dice: [attackFormula(resolution.bonus, dice.rolling, bladeWard), use.rolledAttack].filter(Boolean).join(" · "),
       value: use.attackTotal ?? "", change: changeAttack,

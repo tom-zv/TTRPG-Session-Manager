@@ -136,7 +136,7 @@ function damageRiders(build: PcBuild, type: keyof typeof DAMAGE_TYPES, changes: 
 /** Use the matching school and distinguish an attack rider from a change to a save. */
 export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, { resolution, level, ...definition }: SpellDefinition) {
   const attack = resolution.kind === "attack" || resolution.kind === "attacks";
-  const melee = resolution.kind === "attack" && !!resolution.melee;
+  const melee = attack && !!resolution.melee;
   const cantrip = level === 0;
   // The damage type alone cannot distinguish Arms of Hadar from Inflict Wounds.
   const school = definition.school ? new RegExp(`\\b${definition.school}\\b`, "i")

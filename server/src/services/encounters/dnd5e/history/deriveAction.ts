@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { grantsTempHp, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -641,6 +641,11 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
         read.add(`conditions:${instanceId}`).add(`exhaustion:${instanceId}`);
       }
       if (!recordedBy.isGm) read.add("settings:visibility").add(`metadata:${targets[0].instanceId}`);
+    }
+    // Whether each target kept its own balance or took the new one, a correction around it counts the same,
+    // so what is refused later tells nothing of which it was.
+    if (grantsTempHp(actionUse.request.intent.definition.key)) {
+      for (const { instanceId } of targets) { read.add(`vitals:${instanceId}`); write.add(`vitals:${instanceId}`); }
     }
     // Restoring a dismissed casting cannot create an overlap that the next cast ruled out.
     if (rolls.kind === "restore") {

@@ -37,6 +37,8 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse; lasting?: ActionEffect } & (
   | { benefits: Extract<DnD5eEncounterEvent, { type: "heal" | "setTempHp" }>[] }
   | { stabilize: Extract<DnD5eEncounterEvent, { type: "stabilize" }> }
+  /** Temporary HP divided among others, which only the locked review can authorize. */
+  | { grants: Extract<DnD5eEncounterEvent, { type: "setTempHp" }>[] }
   | { hit?: DamageRequest }
   | { strikes: PreparedStrike[] }
 );
@@ -291,6 +293,15 @@ export async function prepareActionUse(
       { type: "setTempHp", values: { source, targetId: outcome.instanceId, tempHp: outcome.effect.amount } },
     ] };
     if (lasting) prepared.lasting = lasting;
+  } else if (resolution.kind === "heal" && resolution.by === "pool" && resolution.temporary) {
+    if (outcomes.length !== targets.length) throw new Error("Missing temporary HP outcome.");
+    // A target with as many or more keeps its own, so no event ends what gave them. The row is locked.
+    const grants = outcomes.flatMap(({ instanceId, effect }) => {
+      if (effect.kind !== "grant") throw new Error("Missing temporary HP outcome.");
+      const { tempHp } = recipients.find(target => target.instanceId === instanceId)!;
+      return tempHp >= effect.amount ? [] : [{ type: "setTempHp", values: { source, targetId: instanceId, tempHp: effect.amount } } as const];
+    });
+    prepared = { record, grants };
   } else if (resolution.kind === "heal") {
     if (outcomes.length !== targets.length) throw new Error("Missing healing outcome.");
     const heals = outcomes.map(({ instanceId, effect }) => {
@@ -318,7 +329,8 @@ export async function prepareActionUse(
   const sheetUse = { entityId: actor.templateId, use: { name: label, spell, costs }, pools,
     ...(monk && { monk }), ...(cast && { cast }) };
   const hits = "strikes" in prepared ? prepared.strikes.some(strike => strike.attack !== "miss") : "hit" in prepared && !!prepared.hit;
-  const grant = "benefits" in prepared && prepared.benefits.some(event => event.type === "setTempHp");
+  const grant = "benefits" in prepared && prepared.benefits.some(event => event.type === "setTempHp") ||
+    "grants" in prepared && prepared.grants.length > 0;
   authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences: hits || grant });
   return { ...prepared, sheetUse };
 }

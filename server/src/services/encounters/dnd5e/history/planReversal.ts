@@ -13,6 +13,7 @@ import type { ArtificerStand } from "src/api/pcSheets/artificerReaction.js";
 import { planArtificerPayments } from "./artificerPayments.js";
 import { planArtificerFields, type artificerFieldStands } from "./artificerFieldReplay.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
+import { grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
@@ -167,6 +168,10 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
   for (let index = 0; index < appliedEvents.length; index++) {
     const event = appliedEvents[index];
     const preceding = appliedEvents[index - 1];
+    // A divided grant reaches allies the player does not run. The caster and each side are checked above.
+    const divided = action.actionUse?.request.intent;
+    if (event.type === "setTempHp" && divided && grantsTempHp(divided.definition.key) &&
+        divided.targets.some(target => target.instanceId === event.values.targetId)) continue;
     if (event.type === "moveToGrave" && (preceding?.type === "damage" || preceding?.type === "setCurrentHp") &&
         preceding.values.targetId === event.values.targetId) {
       // Check the cascade while the caster is still in play. Earlier burials

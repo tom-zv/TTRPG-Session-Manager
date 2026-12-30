@@ -10,7 +10,7 @@ import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
 import { agathysChanges, damageFeatures, falseLifeChanges, healingFeatures, restorationChanges, secondWindFeatures, slotCastChanges, stabilizationChanges } from "./modifiers.js";
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
-import { useRoll } from "./rolls.js";
+import { burstRoll, useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, sameComponents, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
 
@@ -83,11 +83,14 @@ function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evid
 }
 
 const FOCUS = "Cast on the sheet with your Artificer focus first, then use the already marked slot.";
-function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet) {
+function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet, castLevel?: number) {
   const notes = [...definition.byHand ?? []];
+  if (castLevel !== undefined && definition.slotByHand) notes.push(definition.slotByHand(castLevel));
   if (needsFocus) notes.push(FOCUS);
   if (definition.ordinaryClass && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
     notes.push(definition.resolution.kind === "tempHp" ? "Resolve Metamagic on the sheet."
+      : definition.resolution.kind === "heal" && definition.resolution.by === "pool" && definition.resolution.temporary
+      ? "Use the sheet and Temporary HP for Metamagic."
       : definition.resolution.kind === "heal" ? "Use the sheet and Heal for Metamagic."
       : definition.resolution.kind === "restore" || definition.resolution.kind === "buff" ? "Use the sheet and Effect for Metamagic."
       : definition.key === "xphb/blindness-deafness"
@@ -112,13 +115,24 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   if (who !== "other" && shared && sheet.build.features.some(feature => feature.source.name.trim() === "Share Spells")) {
     notes.push("Cast on yourself, this can also affect your beast within 30 feet through Share Spells. Give the beast its part by hand.");
   }
-  if (definition.checksCast) for (const { source } of sheet.build.features) {
+  if (definition.checksCast && definition.resolution.kind === "save") for (const { source } of sheet.build.features) {
     const name = source.name.trim();
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
   }
   const has = (name: string) => sheet.build.features.some(feature => feature.source.name.trim() === name);
   if (definition.key === "xphb/power-word-heal" && has("Words of Creation")) {
     notes.push("Words of Creation can target a second creature within 10 feet of the first. Give it its healing and endings by hand.");
+  }
+  // Spells whose damage features can add to after the roll, which the attack's own total leaves out.
+  if (definition.resolution.kind === "attacks" && definition.resolution.each ||
+      definition.resolution.kind === "attack" && (definition.resolution.chosen || definition.key === "xphb/witch-bolt")) {
+    for (const name of ["Fire's Burn", "Frost's Chill", "Celestial Revelation"]) {
+      if (has(name)) notes.push(`Add ${name}'s extra damage with Damage.`);
+    }
+    if (definition.key === "xphb/chromatic-orb" || definition.key === "xphb/witch-bolt") {
+      if (has("Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
+      if (has("Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
+    }
   }
   if (definition.key === "xphb/hex" && has("Eldritch Hex")) {
     notes.push("Eldritch Hex also gives Disadvantage on saves with the chosen ability. Apply that at the table.");
@@ -232,9 +246,10 @@ function spellResolution({ resolution, targeting, level, slotVariants, slotRemin
       break;
     case "attacks": {
       if (spell.attack === undefined || !targeting.max) return missing;
-      const { unit, damageType, dice: { count, sides } } = resolution;
+      const { unit, damageType, dice: { count, sides }, each, melee } = resolution;
       return {
         kind: "attacks", unit, count: targeting.max.base + targeting.max.perLevel * above, bonus: spell.attack,
+        ...(each && { each }), ...(melee && { melee }),
         damage: { damageType, roll: useRoll(count, sides), critical: useRoll(count * 2, sides) },
         ...(bonus !== 0 && { agonizing: { modifier: bonus, roll: useRoll(count, sides, bonus), critical: useRoll(count * 2, sides, bonus) } }),
       };
@@ -243,9 +258,14 @@ function spellResolution({ resolution, targeting, level, slotVariants, slotRemin
       if (spell.attack === undefined) return missing;
       const { count, sides, perLevel } = resolution.dice;
       const dice = count + perLevel * above;
+      if (resolution.burst && spell.abilityModifier === undefined) return missing;
+      // A critical doubles the base dice alone, so both rolls take the same extra dice.
+      const extra = resolution.burst ? Math.max(0, spell.abilityModifier!) : 0;
+      const part = (base: number) => burstRoll(useRoll(base, sides, flat), sides, extra);
       return {
-        kind: "attack", bonus: spell.attack, ...invocation, ...(resolution.melee && { melee: true }), ...(resolution.lasting && { lasting: resolution.lasting }),
-        damage: [{ damageType: resolution.damageType, roll: useRoll(dice, sides, flat), critical: useRoll(dice * 2, sides, flat) }],
+        kind: "attack", bonus: spell.attack, ...invocation, ...(resolution.melee && { melee: true }),
+        ...(resolution.chosen && { chosen: true as const }), ...(resolution.lasting && { lasting: resolution.lasting }),
+        damage: [{ damageType: resolution.damageType, roll: part(dice), critical: part(dice * 2) }],
       };
     }
     case "save": {
@@ -292,14 +312,22 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
     && !(definition.checksCast && /^Arcane Firearm$/i.test(feature.source.name.trim()))) };
   const changes = checks === "healing" ? healingFeatures(build, name)
     : [...new Set([checks].flat().flatMap(type => damageFeatures(build, type, definition)))];
+  // An attack spell has no save for the features that only change one.
+  const attackRiders = key === "xphb/steel-wind-strike" ? /^(?:Enhanced Bond|Overchannel|Spell Overload)$/i
+    : definition.choice || key === "xphb/witch-bolt"
+    ? /^(?:Enhanced Bond|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Spell Overload|Spellfire Adept|Furious Storm)$/i
+    : undefined;
+  const fiery = definition.choice && [checks].flat().includes("fire");
   const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
     : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
+    : attackRiders && (resolution.kind === "attack" || resolution.kind === "attacks") ? attackRiders
     : definition.checksCast ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : key === "xphb/blight" ? /^(?:Overchannel|Careful Spell)$/i
     : key === "xphb/circle-of-death" ? /^Careful Spell$/i
     : key === "xphb/shatter" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel)$/i : undefined;
   if (riders) for (const feature of build.features) {
-    if (riders.test(feature.source.name) && !changes.includes(feature.name)) changes.push(feature.name);
+    const soul = fiery && /^Radiant Soul$/i.test(feature.source.name);
+    if ((riders.test(feature.source.name) || soul) && !changes.includes(feature.name)) changes.push(feature.name);
   }
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
@@ -346,7 +374,7 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
   const { who, max, facts } = definition.targeting;
   return { ok: true, use: {
     definition: { key: definition.key, revision: definition.revision }, source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
-    fingerprint, name: spell.name, coverage: spellCoverage(found.value, sheet), applies: definition.applies, checkedBy: evidence.from,
+    fingerprint, name: spell.name, coverage: spellCoverage(found.value, sheet, castLevel), applies: definition.applies, checkedBy: evidence.from,
     actorTemplateId: sheet.entity.templateId, timing: definition.timing, castLevel,
     targeting: { who, max: max && max.base + max.perLevel * above, facts },
     resolution, payment, sheet: change,

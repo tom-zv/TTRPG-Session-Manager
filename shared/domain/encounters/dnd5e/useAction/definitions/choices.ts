@@ -6,6 +6,10 @@ const options = (keys: readonly string[]) =>
 
 export const ENERGY_CHOICE: UseChoice = { label: "Damage type", options: options(["acid", "cold", "fire", "lightning", "thunder"]) };
 
+export const ORB_CHOICE: UseChoice = { label: "Damage type", options: options(["acid", "cold", "fire", "lightning", "poison", "thunder"]) };
+
+export const BURST_CHOICE: UseChoice = { label: "Damage type", options: options(["acid", "cold", "fire", "lightning", "poison", "psychic", "thunder"]) };
+
 export const FIRE_SHIELD_CHOICE: UseChoice = { label: "Shield", options: options(["warm", "chill"]) };
 
 export const ALTER_SELF_CHOICE: UseChoice = { label: "Form", options: [

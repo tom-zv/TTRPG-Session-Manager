@@ -40,6 +40,7 @@ export function affectedLabel(key: UseDefinitionKey, name: string) {
   switch (key) {
     case "xphb/guiding-bolt": return "Advantage on next attack against target";
     case "xphb/shocking-grasp": return "No Opportunity Attacks";
+    case "xphb/witch-bolt": return "Concentration starts";
     case "xphb/arms-of-hadar": return "No Reactions";
     case "xphb/blade-ward": return "−1d4 on incoming attack rolls";
     case "xphb/bless": return `+1d4 from ${name}`;

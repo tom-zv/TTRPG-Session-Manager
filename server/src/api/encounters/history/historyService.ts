@@ -1,4 +1,5 @@
 import { changeProposal, listProposals, type IncomingProposal } from "src/services/encounters/dnd5e/actionProposals.js";
+import { grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { proposalChanged } from "./proposalChanges.js";
 import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
@@ -152,6 +153,9 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
   const strikes = action.actionUse?.strikes;
+  // A target that kept its own temporary HP left no event, so the row reads the same with or without one.
+  const divided = !!action.actionUse && grantsTempHp(action.actionUse.request.intent.definition.key);
+  if (divided) labels.add("Temporary HP divided");
   if (action.actionUse) {
     const { label, attack, alreadyMarked } = action.actionUse;
     if (gm || own) {
@@ -188,7 +192,8 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
           labels.add(gm ? `Temporary HP corrected to ${event.values.tempHp}` : "HP updated");
           break;
         }
-        labels.add(exact ? `Temporary HP ${event.values.tempHp}` : "HP updated"); break;
+        if (!divided || exact) labels.add(exact ? `Temporary HP ${event.values.tempHp}` : "HP updated");
+        break;
       case "setCurrentHp": labels.add(exact ? `HP set to ${event.values.hp}` : "HP updated"); break;
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;

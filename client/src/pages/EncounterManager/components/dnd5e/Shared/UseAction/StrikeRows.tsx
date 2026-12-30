@@ -25,7 +25,7 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
   wards: ReadonlyMap<number, UseParticipant["bladeWard"]>;
   change: (rows: StrikeDraft[]) => void;
 }) {
-  const { unit, bonus, damage } = resolution;
+  const { unit, bonus, damage, each } = resolution;
   return rows.map((row, index) => {
     const label = unit + " " + (index + 1);
     const selected = targets.find(t => t.instanceId === row.instanceId);
@@ -42,7 +42,8 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
     const attack = attackDice(first, index === 0 && mocked, row.canceled);
     const hit = row.grade === "hit" || row.grade === "critical";
     return <div key={index} role="group" aria-label={label} className={s.strike}>
-      <label className={s.heading}><strong>{label}</strong>
+      {each ? <div className={s.heading}><strong>{label}</strong><span>{selected?.name}{selected?.detail && " · " + selected.detail}</span></div>
+        : <label className={s.heading}><strong>{label}</strong>
         <select aria-label={label + " target"} value={selected?.instanceId ?? ""}
           onChange={event => {
             const instanceId = Number(event.target.value);
@@ -52,7 +53,7 @@ export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided
           <option value="" disabled>Choose target</option>
           {targets.map(t => <option value={t.instanceId} key={t.instanceId}>{t.name}{t.detail && " · " + t.detail}</option>)}
         </select>
-      </label>
+      </label>}
       {ruling ? <p className={s.warn}>{ruling}</p> : <>
         {bladeWard !== undefined && <p className={s.alert}>Blade Ward: enter the final total after subtracting 1d4. Roll includes it.</p>}
         <AttackModifiers dice={attack} change={canceled => edit({ canceled })} />

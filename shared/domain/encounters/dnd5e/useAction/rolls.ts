@@ -6,6 +6,12 @@ export function useRoll(count: number, sides: number, flat = 0): UseRoll {
   return { text: count ? `${count}d${sides}${plus}` : `${flat}`, min: Math.max(0, count + flat), max: Math.max(0, count * sides + flat) };
 }
 
+/** Lets each die that shows its highest face add another, `extra` at most. */
+export function burstRoll(base: UseRoll, sides: number, extra: number): UseRoll {
+  if (!extra) return base;
+  return { text: `${base.text}, up to ${extra}d${sides} more on ${sides}s`, min: base.min, max: base.max + extra * sides, burst: { dice: base.text, extra } };
+}
+
 /** `2d6+4` as printed, with twice the dice on a critical hit. Null for anything else. */
 export function printedRolls(dice: string): { roll: UseRoll; critical: UseRoll; average: number } | null {
   const match = /^(\d+)d(\d+)([+-]\d+)?$/.exec(dice);

@@ -206,7 +206,7 @@ export async function pinnedCast(name: string, level: number, monster: object = 
 export const marks = (...entries: [number, "pass" | "fail"][]): UseActionRequest["intent"]["rolls"] =>
   ({ kind: "save", marks: entries.map(([instanceId, mark]) => ({ instanceId, mark })) });
 
-export async function classCantrip(className: "Cleric" | "Wizard", name: string, rolls: UseActionRequest["intent"]["rolls"]) {
+export async function classCantrip(className: "Cleric" | "Sorcerer" | "Wizard", name: string, rolls: UseActionRequest["intent"]["rolls"], monster: object = {}) {
   const world = await pinnedWorld({ classFile: pinnedClasses([className.toLowerCase(), "XPHB"]), throughLevel: 1 });
   const owner = await world.option("class", className);
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
@@ -218,11 +218,11 @@ export async function classCantrip(className: "Cleric" | "Wizard", name: string,
     const plan = levelTo(sheet, owner, 1);
     const { id } = plan.build.classes[0];
     plan.build.classes[0].origin = pcBuildOrigin(owner);
-    if (className === "Wizard") plan.build.classes[0].hitDie = 6;
+    if (className !== "Cleric") plan.build.classes[0].hitDie = 6;
     return { ...plan, build: { ...plan.build, levels: [{ level: 1, classId: id, spells: [spellId] }],
       spellSources: [{ id: "list", origin: pcCatalogOrigin(owner), classId: id,
         spells: [{ id: "pinned", name, spellId, level: 0, availability: "learned" }] }] } };
-  });
+  }, LIN, monster);
   const sheet = await t.sheet();
   const [grant] = sheet.calculated.spells;
   const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id }, { kind: "none" }, rolls);

@@ -12,6 +12,19 @@ export interface DiceRoll {
   modifier: number;
 }
 
+/** Rolls `dice`, adding one more of `sides` for each highest face, the added ones included, `extra` at most. */
+export function rollBurst({ dice, extra }: { dice: string; extra: number }, die: Die = rollDie): number {
+  const { total, rolls } = rollDice(dice, false, die);
+  const sides = Number(dice.split("d")[1].split(/[+-]/)[0]);
+  let owed = rolls.filter(roll => roll === sides).length, added = 0, sum = total;
+  for (; owed && added < extra; added++, owed--) {
+    const roll = die(sides);
+    sum += roll;
+    if (roll === sides) owed++;
+  }
+  return sum;
+}
+
 /** Rolls `2d6+4` as the action reader writes it. A critical doubles the dice and not the modifier. */
 export function rollDice(dice: string, critical = false, die: Die = rollDie): DiceRoll {
   const [, count, sides, modifier = "0"] = /^(\d+)d(\d+)([+-]\d+)?$/.exec(dice)!;
