@@ -1033,6 +1033,10 @@ input.inlineNumberInput {
     display: none;
   }
 
+  .gmRow .saves > button {
+    padding: 0 4px;
+  }
+
   .gmRow .saves > div {
     padding: 0;
     gap: 6px;
@@ -1364,6 +1368,11 @@ input.inlineNumberInput {
 .playerRow .saves {
   display: block;
   grid-area: 2 / 1 / 3 / -1;
+}
+
+.playerRow .saves > button {
+  min-height: var(--control-h-lg);
+  padding-inline: var(--spacing-md);
 }
 
 .playerRow .entityConditions button {
