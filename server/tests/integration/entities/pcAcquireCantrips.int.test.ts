@@ -208,7 +208,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     const { build, acquire: levels } = app.levelTo(start, klass, 5);
     const acquire: PcAcquireRequest[] = [...levels];
     build.classes[0].origin = pcBuildOrigin(klass);
-    build.classes[0].hitDie = name === "Wizard" ? 6 : 8;
+    build.classes[0].hitDie = name === "Wizard" || name === "Sorcerer" ? 6 : 8;
     const sourceId = "class-list" as PcSpellSourceId;
     const titles = pact ? ["Arms of Hadar", "Shatter"] : ["Shatter"];
     const rows = titles.map(title => ({ id: (title === "Shatter" ? "shatter" : "arms") as PcSpellId,
@@ -428,13 +428,13 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
       payment: { kind: "freeUse", poolId: spell.freeUsePoolId! } }).expect(200);
   });
 
-  async function ordinary(name: "Wizard" | "Cleric" | "Druid", cantrip: string) {
+  async function ordinary(name: "Wizard" | "Cleric" | "Druid" | "Sorcerer" | "Warlock" | "Bard", cantrip: string) {
     const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel: 1 });
     const klass = await app.option("class", name);
     const id = await spells(...(name === "Cleric" ? [cantrip, "Guiding Bolt"] : [cantrip]));
     const { build, acquire } = app.levelTo(await app.read(), klass, 1);
     build.classes[0].origin = pcBuildOrigin(klass);
-    build.classes[0].hitDie = name === "Wizard" ? 6 : 8;
+    build.classes[0].hitDie = name === "Wizard" || name === "Sorcerer" ? 6 : 8;
     const sourceId = "class-list" as PcSpellSourceId;
     const rows = [{ id: "known" as PcSpellId, spellId: id(cantrip), name: cantrip, level: 0, availability: "learned" as const },
       ...(name === "Cleric" ? [{ id: "bolt" as PcSpellId, spellId: id("Guiding Bolt"), name: "Guiding Bolt", level: 1, availability: "preparable" as const }] : [])];
@@ -444,12 +444,27 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     for (const row of rows) {
       expect(marks.find(mark => mark.id === row.id)).toMatchObject({ line: "level", classLevel: true, level: 1 });
       expect(sheet.calculated.spells.find(spell => spell.id === row.id)).toMatchObject({
-        ...row, sourceId, source: "XPHB", eligible: true, ability: name === "Wizard" ? "int" : "wis",
+        ...row, sourceId, source: "XPHB", eligible: true, ability: name === "Wizard" ? "int" : name === "Cleric" || name === "Druid" ? "wis" : "cha",
       });
     }
     await app.command({ kind: "cast", sourceId, spellId: rows[0].id, expected: sheet.revisions, payment: { kind: "atWill" } }).expect(200);
     return { app, sourceId, cantrip: sheet.calculated.spells.find(spell => spell.id === rows[0].id)! };
   }
+
+  test.each(["Bard", "Warlock", "Wizard", "Sorcerer"] as const)("a %s can ward only themselves with an ordinary Blade Ward choice", async name => {
+    const { app, cantrip } = await ordinary(name, "Blade Ward");
+    const sheet = await app.read();
+    const { source, evidence, offer } = await binding(app, sheet, cantrip.name);
+    const cast = () => bindPcUse(sheet, source, { kind: "none" }, evidence);
+    expect(offer).toMatchObject({ applies: true, payments: [] });
+    expect(cast()).toMatchObject({ ok: true, use: { castLevel: 0, targeting: { who: "self", max: 1 },
+      resolution: { kind: "buff", lasting: { concentration: true } } } });
+    sheet.calculated.spells.push({ ...cantrip, source: "PHB", id: "legacy" as PcSpellId });
+    expect(cast()).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
+    sheet.calculated.spells.pop();
+    sheet.build.spellSources.find(row => row.id === source.sourceId)!.featureId = "gift" as PcFeatureId;
+    expect(cast()).toMatchObject({ ok: false, refusal: { code: "modified" } });
+  });
 
   test("a Wizard casts Shocking Grasp at will from the level-one choice", async () => {
     const { app, cantrip } = await ordinary("Wizard", "Shocking Grasp");

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FiZap } from "react-icons/fi";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { selfOnly } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { creatureUseEntries, pcUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
 import type { UseEntry, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { UseSubject } from "shared/domain/encounters/dnd5e/useAction/review.js";
@@ -109,7 +110,7 @@ function Choices({ subject, ...props }: ActorProps & { subject: UseSubject }) {
       retryId: use?.retryId, actor: { ...copyOf(actor), controllerRevision: actor.controllerRevision ?? 0 },
       ...actionChoice(entry),
     }, "");
-    if (entry.definition?.key === "xphb/second-wind") targets.replace([actor.instanceId]);
+    if (selfOnly(entry.definition?.key)) targets.replace([actor.instanceId]);
   };
   const query = search.trim().toLowerCase();
   if (sent) {

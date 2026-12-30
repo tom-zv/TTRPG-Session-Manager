@@ -74,6 +74,7 @@ function AttackResult({ action, die, bonus, total, before }: AttackRoll) {
     {actionLabel(action)} to hit · <b>{total}</b> ({die} {bonus < 0 ? "−" : "+"} {Math.abs(bonus)})
     {die === 20 && " · natural 20"}{die === 1 && " · natural 1"}
     {before !== undefined && ` · before that ${before}`}
+    <div>Against Blade Ward, subtract a fresh 1d4 at the table.</div>
   </>;
 }
 

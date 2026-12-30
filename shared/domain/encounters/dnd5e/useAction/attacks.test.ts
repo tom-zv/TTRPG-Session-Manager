@@ -98,3 +98,26 @@ test("a single spell hit also needs a ruling for Hex, while a miss can proceed",
   expect(reviewUse(intent, subject, gm)).toMatchObject({ preview: { status: "blocked", issues: [{ code: "answer" }] } });
   expect(reviewUse({ ...intent, rolls: { kind: "attack", grade: "miss" } }, subject, gm)).toMatchObject({ preview: { status: "ready" } });
 });
+
+test("each ray needs the current Blade Ward, and only a miss lets another ray use it without a ruling", () => {
+  const roster = normalizeRoster(state(4));
+  const effects = changeEffects(normalizeEffects(roster), roster, {
+    type: "apply", source: 2, targets: [{ instanceId: 2 }], preset: { name: "Shield", concentration: true },
+    cast: { name: "bladeWard", printing: "revised" },
+  })!;
+  const bladeWard = effects.applications[0].id;
+  const wardedMiss = { ...miss, instanceId: 2, bladeWard };
+  const wardedHit = { ...hit, bladeWard };
+  for (const gm of [true, false]) {
+    const { participants } = actionBoardFacts({ ...roster, effects }, "run", gm, roster.entityStates[1], roster.entityStates, () => undefined);
+    const check = (attacks: UseStrike[]) => {
+      const { intent, subject } = cast("scorchingRay", attacks);
+      expect(parseUseIntent(intent)).toEqual({ ok: true, value: intent });
+      return reviewUse(intent, subject, board(gm ? "gm" : "player", [...participants]));
+    };
+    expect(check([wardedMiss, miss, wardedHit])).toMatchObject({ preview: { status: "ready" } });
+    expect(check([wardedHit, miss, wardedMiss])).toMatchObject({ preview: { status: "blocked", issues: [{ code: "concentration" }] } });
+    expect(check([wardedMiss, miss, hit])).toMatchObject({ preview: { status: "blocked" } });
+    expect(check([wardedMiss, { ...miss, bladeWard }, wardedHit])).toMatchObject({ preview: { status: "blocked" } });
+  }
+});

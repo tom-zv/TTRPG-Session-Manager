@@ -38,6 +38,13 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     fail(path, "Must be a whole number of 0 or more.");
     return 0;
   };
+  const attackNote = (attackTotal: unknown, bladeWard: unknown, path: string) => {
+    if (attackTotal !== undefined && !Number.isSafeInteger(attackTotal)) fail(`${path}.attackTotal`, "Must be a whole number.");
+    return {
+      ...(typeof attackTotal === "number" && { attackTotal }),
+      ...(bladeWard !== undefined && { bladeWard: whole(bladeWard, `${path}.bladeWard`) }),
+    };
+  };
   const oneOf = <T extends string>(raw: unknown, path: string, options: readonly T[]): T => {
     const found = options.find(option => option === raw);
     if (!found) fail(path, `Must be one of ${options.join(", ")}.`);
@@ -94,12 +101,11 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
       case "attacks": {
         const { attacks } = object(raw, "rolls", ["kind", "attacks"]);
         return { kind, attacks: list(attacks, "rolls.attacks", MAX_ATTACKS, (entry, path) => {
-          const { instanceId, attackTotal, grade, damage, agonizing } = object(entry, path, ["instanceId", "attackTotal", "grade", "damage", "agonizing"]);
+          const { instanceId, attackTotal, bladeWard, grade, damage, agonizing } = object(entry, path, ["instanceId", "attackTotal", "bladeWard", "grade", "damage", "agonizing"]);
           if (agonizing !== undefined && typeof agonizing !== "boolean") fail(`${path}.agonizing`, "Must be true or false.");
-          if (attackTotal !== undefined && !Number.isSafeInteger(attackTotal)) fail(`${path}.attackTotal`, "Must be a whole number.");
           return {
             ...(instanceId !== undefined && { instanceId: whole(instanceId, `${path}.instanceId`) }),
-            ...(typeof attackTotal === "number" && { attackTotal }),
+            ...attackNote(attackTotal, bladeWard, path),
             ...(typeof agonizing === "boolean" && { agonizing }),
             ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"] as const) }),
             ...(damage !== undefined && { damage: whole(damage, `${path}.damage`) }),
@@ -107,8 +113,9 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
         }) };
       }
       case "attack": {
-        const { grade, damage, agonizing } = object(raw, "rolls", ["kind", "grade", "damage", "agonizing"]);
+        const { grade, damage, agonizing, attackTotal, bladeWard } = object(raw, "rolls", ["kind", "grade", "damage", "agonizing", "attackTotal", "bladeWard"]);
         const graded = {
+          ...attackNote(attackTotal, bladeWard, "rolls"),
           ...(grade !== undefined && { grade: oneOf(grade, "rolls.grade", ["hit", "miss", "critical"] as const) }),
           ...(agonizing !== undefined && { agonizing: optionalFlag(agonizing, "agonizing") }),
         };

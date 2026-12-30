@@ -2,10 +2,10 @@ import type { UseMember, UseStrike } from "shared/domain/encounters/dnd5e/useAct
 import { rollDie, type Die } from "../dice.js";
 import { parseAmount } from "../amount.js";
 
-export type StrikeDraft = Pick<UseStrike, "instanceId" | "grade" | "agonizing"> & { attackTotal?: string; damage?: string; canceled?: AttackModifier };
+export type StrikeDraft = Pick<UseStrike, "instanceId" | "grade" | "agonizing" | "bladeWard"> & { attackTotal?: string; rolledAttack?: string; damage?: string; canceled?: AttackModifier };
 
-export function openStrike({ instanceId, grade, attackTotal, damage, agonizing }: UseStrike): StrikeDraft {
-  return { instanceId, grade, agonizing, attackTotal: String(attackTotal ?? ""), damage: String(damage ?? "") };
+export function openStrike({ instanceId, grade, attackTotal, damage, agonizing, bladeWard }: UseStrike): StrikeDraft {
+  return { instanceId, grade, agonizing, bladeWard, attackTotal: String(attackTotal ?? ""), damage: String(damage ?? "") };
 }
 
 export function signedTotal(text: string) {
@@ -20,26 +20,34 @@ export function attackDice(guided: boolean, mocked: boolean, canceled?: AttackMo
   return { guided, mocked, modifier, rolling: modifier === canceled ? undefined : modifier } as const;
 }
 
-export function attackRoll(bonus: number, modifier?: AttackModifier, die: Die = rollDie) {
+export function attackRoll(bonus: number, modifier?: AttackModifier, bladeWard?: number, die: Die = rollDie) {
   const first = die(20);
-  if (!modifier) return first + bonus;
   const keep = modifier === "advantage" ? Math.max : Math.min;
-  return keep(first, die(20)) + bonus;
+  const natural = modifier ? keep(first, die(20)) : first;
+  const penalty = bladeWard === undefined ? 0 : die(4);
+  return {
+    attackTotal: String(natural + bonus - penalty),
+    rolledAttack: `d20: ${natural}` + (penalty ? ` · Blade Ward −${penalty}` : ""),
+  };
 }
 
-export function attackFormula(bonus: number, modifier?: AttackModifier) {
+export function attackFormula(bonus: number, modifier?: AttackModifier, bladeWard?: number) {
   const dice = modifier === "advantage" ? "Higher of 2d20" : modifier === "disadvantage" ? "Lower of 2d20" : "1d20";
-  return dice + (bonus >= 0 ? "+" : "") + bonus;
+  return dice + (bonus >= 0 ? "+" : "") + bonus + (bladeWard === undefined ? "" : " − 1d4");
+}
+
+export function attackNote({ attackTotal, bladeWard }: Pick<StrikeDraft, "attackTotal" | "bladeWard">) {
+  const total = signedTotal(attackTotal ?? "");
+  return { ...(total !== null && { attackTotal: total }), ...(bladeWard !== undefined && { bladeWard }) };
 }
 
 export function strikeRolls(rows: StrikeDraft[], targets: readonly UseMember[]): UseStrike[] {
-  return rows.map(({ instanceId, grade, attackTotal, damage, agonizing }) => {
-    const total = signedTotal(attackTotal ?? "");
+  return rows.map(({ instanceId, grade, attackTotal, damage, agonizing, bladeWard }) => {
     const amount = grade === "hit" || grade === "critical" ? parseAmount(damage ?? "", true) : null;
     return {
       ...(targets.some(t => t.instanceId === instanceId) && { instanceId }),
       ...(agonizing !== undefined && grade && grade !== "miss" && { agonizing }),
-      ...(grade && { grade }), ...(total !== null && { attackTotal: total }), ...(amount !== null && { damage: amount }),
+      ...(grade && { grade }), ...attackNote({ attackTotal, bladeWard }), ...(amount !== null && { damage: amount }),
     };
   });
 }

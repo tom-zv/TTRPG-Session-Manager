@@ -3,7 +3,8 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import { selfOnly } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
@@ -16,7 +17,7 @@ import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { StrikeRows } from "./StrikeRows.js";
-import { attackDice, attackFormula, attackRoll, signedTotal, strikeRolls } from "./strikes.js";
+import { attackDice, attackFormula, attackNote, attackRoll, signedTotal, strikeRolls, type StrikeDraft } from "./strikes.js";
 import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
 
@@ -36,7 +37,7 @@ export function ReviewUse(props: ChoiceProps) {
   const { viewer, encounterId, roster, reads: { run } } = board;
   const { isGm, campaignId } = viewer;
   const draft = targets.draft!;
-  const use = draft.use!;
+  const stored = draft.use!;
   const handoff = useHandoff(props);
   const { proposal, change, picking, returning, untimed } = handoff;
   const { payments, definition, fingerprint } = entry;
@@ -45,14 +46,26 @@ export function ReviewUse(props: ChoiceProps) {
   const attacking = kind === "attack";
   const repeated = kind === "attacks";
   const buff = kind === "buff";
-  const self = definition?.key === "xphb/second-wind";
+  const self = selfOnly(definition?.key);
   const slot = needsSlot(entry);
-  const pool = payments.find(option => option.payment.poolId === use.poolId);
+  const pool = payments.find(option => option.payment.poolId === stored.poolId);
   const picked = targets.ids.flatMap(id => targets.members.filter(row => row.instanceId === id));
   const target = picked.length === 1 ? picked[0] : undefined;
   const name = (row: DnD5eEntity) => memberLabel(row, isGm);
+  const factsOnBoard = roster && run ? actionBoardFacts(roster, run, isGm, actor, targets.members,
+    id => targets.members.find(member => member.templateId === id), kind === "restore" ? target?.instanceId : undefined) : undefined;
+  const wards = new Map(factsOnBoard?.participants.map(row => [row.instanceId, row.bladeWard]));
+  const ward = attacking && target ? wards.get(target.instanceId) : undefined;
+  const bladeWard = typeof ward === "number" ? ward : undefined;
+  const ruling = wardRuling(ward);
+  // Never attach the current penalty to an answer entered before a target or ward changed.
+  const changed = attacking && stored.bladeWard !== bladeWard && !!(stored.attack || stored.attackTotal);
+  const use = changed ? { ...stored, attack: undefined, attackTotal: undefined, rolledAttack: undefined, otherTotals: undefined } : stored;
   const needsDamage = attacking && (use.attack === "hit" || use.attack === "critical");
-  const saved = use.strikes ?? [];
+  const saved: StrikeDraft[] = (use.strikes ?? []).map(row => {
+    const current = row.instanceId !== undefined && picked.some(t => t.instanceId === row.instanceId) ? wards.get(row.instanceId) : undefined;
+    return current === row.bladeWard ? row : { instanceId: row.instanceId };
+  });
   const hitIds = repeated ? picked.filter(t => saved.some(r => r.instanceId === t.instanceId && (r.grade === "hit" || r.grade === "critical")))
     .map(t => t.instanceId) : target && needsDamage ? [target.instanceId] : [];
   const defenses = useDamagePreview(isGm && hitIds.length ? {
@@ -62,18 +75,16 @@ export function ReviewUse(props: ChoiceProps) {
   const row = defenses.status === "ready" ? defenses.preview.recipients[0] : undefined;
   const facts = row?.facts.status === "known" && row.recipient.instanceId === target?.instanceId &&
     row.recipient.templateId === target.templateId ? row.facts : undefined;
-  const factsOnBoard = roster && run ? actionBoardFacts(roster, run, isGm, actor, targets.members,
-    id => targets.members.find(member => member.templateId === id), kind === "restore" ? target?.instanceId : undefined) : undefined;
   const back = () => targets.editUse({ actor: use.actor, retryId: use.retryId }, "");
   const leave = () => targets.cancel();
   if (!definition || !fingerprint || !run || !factsOnBoard?.turn || ((slot || entry.source.kind === "pcFeature") && !pool && !proposal)) {
     return <div className={s.line}><p role="alert">{!run ? "Waiting for the current fight." :
       "The turn or selected use changed. Choose the action again."}</p><button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
   }
-  const inputs = [draft.input, ...use.otherTotals ?? []];
+  const inputs = [changed ? "" : draft.input, ...use.otherTotals ?? []];
   const totals = inputs.map(text => parseAmount(text, true));
   const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked) } : attacking
-    ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals },
+    ? { kind: "attack", ...attackNote(use), ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals },
       ...(use.agonizing !== undefined && { agonizing: use.agonizing }) }) }
     : kind === "restore" ? { kind, ...(use.cure && { cause: use.cure }) }
     : kind === "stabilize" || kind === "buff" ? { kind } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
@@ -118,6 +129,7 @@ export function ReviewUse(props: ChoiceProps) {
       (attacking || self) && picked.length !== 1 ? "Choose one target." :
       !sending && preview?.route !== "direct" ? "The GM resolves this action." :
       preview?.issues[0]?.message ?? (untimed ? "Check the new turn before applying." : undefined)));
+  if (attacking && use.attackTotal?.trim() && signedTotal(use.attackTotal) === null) blocked = "Enter a whole attack total or leave it blank.";
   const cause = target && factsOnBoard.participants.find(row => row.instanceId === target.instanceId)?.restoration;
   const sent = isGm && proposal?.intent.rolls.kind === "restore" ? proposal.intent.rolls.cause : undefined;
   const original = sent && target && proposal?.intent.targets[0]?.instanceId === target.instanceId;
@@ -202,7 +214,7 @@ export function ReviewUse(props: ChoiceProps) {
     needsDamage ? parts.map((part, i) => field(part.damageType + " damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
   const mark = (answer: Mark) => {
     const attack = answer === "Hit" ? "hit" : answer === "Critical" ? "critical" : "miss";
-    if (attack !== use.attack) change({ attack, otherTotals: parts.slice(1).map(() => "") }, "");
+    if (attack !== use.attack) change({ attack, bladeWard, attackTotal: use.attackTotal, rolledAttack: use.rolledAttack, otherTotals: parts.slice(1).map(() => "") }, "");
   };
   const mocked = !!factsOnBoard.actor.mocked;
   const guided = new Set((attacking || repeated ? picked : [])
@@ -210,7 +222,7 @@ export function ReviewUse(props: ChoiceProps) {
     .map(member => member.instanceId));
   const dice = attackDice(!!target && guided.has(target.instanceId), mocked, use.canceled);
   const shocked = (attacking || repeated) && spellRiders(roster?.effects, actor.instanceId, "shockingGrasp").length > 0;
-  const changeAttack = (attackTotal: string) => change({ attackTotal, attack: undefined, otherTotals: undefined }, "");
+  const changeAttack = (attackTotal: string, rolledAttack?: string) => change({ attackTotal, rolledAttack, bladeWard, attack: undefined, otherTotals: undefined }, "");
   const apply = () => {
     if (!targets.actions || preview?.status !== "ready" || unavailable) return;
     const request = { useId: handoff.useId, intent: preview.intent,
@@ -224,7 +236,9 @@ export function ReviewUse(props: ChoiceProps) {
   const max = preview?.use.targeting.max;
   const massHeal = kind === "heal" && max != null && max > 1;
   const facing = preview && tableFacts(preview.use.targeting.facts);
-  const notes = [shocked && "Shocking Grasp prevents this actor from making Opportunity Attacks.",
+  const notes = [changed && "Blade Ward changed. Enter the attack again.",
+    bladeWard !== undefined && "Blade Ward: enter the final total after subtracting 1d4. Roll includes it.",
+    shocked && "Shocking Grasp prevents this actor from making Opportunity Attacks.",
     coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
     !weapon && kind !== "stabilize" && (kind !== "heal" || massHeal) && facing].filter(Boolean).join(" ");
   // Keep the phone drawer steady when the concentration warning clears. Otherwise
@@ -254,14 +268,18 @@ export function ReviewUse(props: ChoiceProps) {
     onEditTargets={self ? undefined : () => change({ picking: true })}
     strikes={resolution?.kind === "attacks" && <>
       {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}
-      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} mocked={mocked} guided={guided}
+      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} mocked={mocked} guided={guided} wards={wards}
         change={rows => change({ strikes: [...rows, ...saved.slice(rows.length)] })} />
     </>}
     modifiers={attacking && <AttackModifiers dice={dice} change={canceled => change({ canceled })} />}
-    attack={resolution?.kind === "attack" ? { dice: attackFormula(resolution.bonus, dice.rolling),
+    attack={resolution?.kind === "attack" && !ruling ? {
+      dice: [attackFormula(resolution.bonus, dice.rolling, bladeWard), use.rolledAttack].filter(Boolean).join(" · "),
       value: use.attackTotal ?? "", change: changeAttack,
-      roll: target ? () => changeAttack(String(attackRoll(resolution.bonus, dice.rolling))) : undefined } : undefined}
-    marks={attacking && target ? ["Hit", "Miss", "Critical"] : undefined} onMark={attacking ? (_, answer) => mark(answer) : undefined}
+      roll: target ? () => {
+        const roll = attackRoll(resolution.bonus, dice.rolling, bladeWard);
+        changeAttack(roll.attackTotal, roll.rolledAttack);
+      } : undefined } : undefined}
+    marks={attacking && target && !ruling ? ["Hit", "Miss", "Critical"] : undefined} onMark={attacking ? (_, answer) => mark(answer) : undefined}
     agonizing={needsDamage && resolution?.kind === "attack" && resolution.agonizing !== undefined
       ? { modifier: resolution.agonizing, selected: use.agonizing, change: agonizing => change({ agonizing }, "") } : undefined}
     amount={fields[0]} extraAmounts={fields.slice(1)}

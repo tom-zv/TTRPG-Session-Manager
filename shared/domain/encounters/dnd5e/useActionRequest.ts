@@ -105,6 +105,17 @@ export function restorationCause(board: RosterState, instanceId: number,
   return { ...cause, revision: app.revision, condition };
 }
 
+/** A manual preset is a table reminder. Never infer a penalty from its display name. */
+function bladeWard(state: EffectsState, id: number) {
+  const wards = spellRiders(state, id, "bladeWard");
+  if (!wards.length) return;
+  const [ward] = wards;
+  if (wards.length !== 1 || !ward.originalTracking || ward.source !== id || ward.formerSources?.length ||
+      !ward.snapshot.concentration || ward.recipients.length !== 1) return "edited";
+  if (state.pending.some(check => check.reason === "concentration" && check.instanceId === id)) return "pending";
+  return ward.id;
+}
+
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
@@ -129,6 +140,7 @@ export function actionBoardFacts(
       const visible = exact && (gm || !(row.identity ?? publicIdentityOf(row, profile)).disguised);
       return {
         instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
+        bladeWard: bladeWard(state, row.instanceId),
         affiliation: directBenefitTarget(row, profile) ? "ally" : row.affiliation,
         ...(visible && { canStabilize: row.currentHp === 0 && usesDeathSaves(profile) && !deadForHealing(board, row) }),
         ...(gm && { wounded: row.currentHp < row.maxHp }),

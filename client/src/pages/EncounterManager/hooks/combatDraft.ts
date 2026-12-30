@@ -24,6 +24,8 @@ export interface ActionDraft {
   prior?: boolean;
   attack?: "hit" | "critical" | "miss";
   attackTotal?: string;
+  bladeWard?: number;
+  rolledAttack?: string;
   canceled?: import("../components/dnd5e/Shared/UseAction/strikes.js").AttackModifier;
   agonizing?: boolean;
   impairment?: UseIntent["impairment"];
@@ -222,8 +224,8 @@ export function settleMode(latest: Draft, table: boolean): Partial<Draft> | unde
 }
 
 export function clearAttack(use?: ActionDraft) {
-  if (!use?.attack && !use?.attackTotal && !use?.canceled) return;
-  return { input: "", use: { ...use, attack: undefined, attackTotal: undefined, canceled: undefined, otherTotals: undefined } };
+  if (!use?.attack && !use?.attackTotal && !use?.canceled && use?.bladeWard === undefined) return;
+  return { input: "", use: { ...use, attack: undefined, attackTotal: undefined, bladeWard: undefined, rolledAttack: undefined, canceled: undefined, otherTotals: undefined } };
 }
 
 /** Choosing another target restores the shared hit if the one left alone still has its original amount. */

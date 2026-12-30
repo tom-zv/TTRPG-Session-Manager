@@ -8,6 +8,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { boardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
+import { selfOnly } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { actionChoice, SheetActionContext, type SheetAction } from "src/app/contexts/SheetActionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -266,7 +267,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     openSheetUse: (entity: DnD5eEntity) => !targets || targets.draft || targets.phase !== "running" ||
       entity.inGrave || entity.inReserve || !controlsEntity(controller.viewer, entity) ? undefined : (entry?: UseEntry) => {
       setFromSheet({ scope: targets.scope, instanceId: entity.instanceId, templateId: entity.templateId,
-        choice: entry && actionChoice(entry), self: entry?.definition?.key === "xphb/second-wind" });
+        choice: entry && actionChoice(entry), self: selfOnly(entry?.definition?.key) });
       if (!controller.restored) controller.sheetRoute.close();
     },
     /** Opens a use from a request or a stat block, over a phone's sheet too. */

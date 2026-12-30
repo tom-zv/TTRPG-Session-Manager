@@ -6,7 +6,7 @@ import { AmountField } from "src/pages/EncounterManager/components/dnd5e/Shared/
 import { parseAmount } from "src/pages/EncounterManager/components/dnd5e/Shared/amount.js";
 import type { DnD5eEntityState, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { Affiliation } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import type { attackDice, AttackModifier } from "./strikes.js";
+import { signedTotal, type attackDice, type AttackModifier } from "./strikes.js";
 import s from "./ActionReview.module.css";
 
 type Id = DnD5eEntityState["instanceId"];
@@ -167,8 +167,8 @@ export function ActionReview(p: ReviewProps) {
           {p.modifiers}
           {p.attack && <div className={s.amount}>
             <div className={s.identity}><strong>Attack total</strong><span>{p.attack.dice} · Optional</span></div>
-            <AmountField inline brief inputMode="numeric" aria-label="Attack total" placeholder="Total"
-              value={p.attack.value} amount={parseAmount(p.attack.value)} onChange={e => p.attack?.change(e.target.value)} />
+            <AmountField inline brief aria-label="Attack total" title="Optional signed whole number" placeholder="Total"
+              value={p.attack.value} amount={signedTotal(p.attack.value)} onChange={e => p.attack?.change(e.target.value)} />
             {p.attack.roll && <Button variant="ghost" icon={<GiDiceSixFacesFive />} onClick={p.attack.roll}>Roll</Button>}
           </div>}
           {p.agonizing && <label className={s.tick}>

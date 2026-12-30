@@ -48,7 +48,7 @@ export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, she
     const row = spell?.spellId && await fetchSpellById(db, spell.spellId, viewer);
     const optionId = spell?.level === 0 ? sheet.build.features.find(agonizingBlast)?.source.catalogId : undefined;
     const option = (optionId: number) => readPcCatalogOption({ campaignId: viewer.campaignId, includeHidden: viewer.isGm, optionId }, db);
-    if (spell && SPELL_DEFINITIONS.some(definition => definition.ordinarySlot && definition.name === spell.name)) {
+    if (spell && SPELL_DEFINITIONS.some(definition => definition.ordinaryClass && definition.name === spell.name)) {
       const grant = sheet.build.spellSources.find(entry => entry.id === spell.sourceId);
       const id = sheet.build.classes.find(entry => entry.id === grant?.classId)?.origin.catalogId;
       const slotClass = id && await option(id);

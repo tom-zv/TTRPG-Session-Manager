@@ -58,7 +58,7 @@ const spareRange = (tiersAboveFirst: number) => 15 * 2 ** tiersAboveFirst;
 
 // The same spell record can also come from a subclass, a feature or an older list.
 // Only a normal level choice proves the timing and range we offer here.
-function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evidence: UseEvidence) {
+function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evidence?: UseEvidence) {
   const source = sheet.build.spellSources.find(row => row.id === spell.sourceId);
   const owner = sheet.build.classes.find(row => row.id === source?.classId);
   if (!source || source.featureId || !owner || owner.origin.book !== "XPHB" ||
@@ -66,7 +66,7 @@ function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evid
       source.origin.catalogId !== owner.origin.catalogId || spell.binding || spell.freeUsePoolId || spell.toolHours) return false;
   const marks = pcSpellMarks(owner.origin).filter(row => row.id === spell.id);
   if (marks.length !== 1 || marks[0].line !== "level" || !marks[0].classLevel) return false;
-  if (spell.level === 0) return true;
+  if (!evidence) return true;
   // The class rules saved at acquisition can themselves be a local edit.
   if (evidence.from === "record") {
     const record = "spell" in evidence && evidence.slotClass;
@@ -74,7 +74,8 @@ function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evid
         record.name !== owner.origin.name || record.source !== owner.origin.book) return false;
   } else if ((sheet.catalogStates?.[`class:${owner.id}`] ?? "current") !== "current") return false;
   const ability = owner.origin.name === "Wizard" ? "int" : ["Cleric", "Druid", "Ranger"].includes(owner.origin.name) ? "wis" : "cha";
-  return spell.availability !== "alwaysPrepared" && !spell.atWill && spell.withSlot !== false && spell.castLevel === undefined &&
+  if (spell.level === 0 ? spell.availability !== "learned" : spell.availability === "alwaysPrepared" || spell.atWill || spell.withSlot === false) return false;
+  return spell.castLevel === undefined &&
     !spell.druidGrant && spell.ability === ability && classCasting(owner).ability === ability && spell.dcOverride === undefined && source.dcOverride === undefined;
 }
 
@@ -82,8 +83,8 @@ const FOCUS = "Cast on the sheet with your Artificer focus first, then use the a
 function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet) {
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
-  if (definition.ordinarySlot && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
-    notes.push(definition.resolution.kind === "restore" ? "Use the sheet and Effect for Metamagic."
+  if (definition.ordinaryClass && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
+    notes.push(definition.resolution.kind === "restore" || definition.key === "xphb/blade-ward" ? "Use the sheet and Effect for Metamagic."
       : definition.key === "xphb/blindness-deafness"
       ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
       : "Use the sheet and Damage for Innate Sorcery or Metamagic.");
@@ -101,7 +102,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (spell.druidGrant === "circle") notes.push("Hold the Star Map for this grant.");
     if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
   }
-  if (definition.level === 0 && definition.resolution.kind !== "stabilize") {
+  if (definition.level === 0 && definition.resolution.kind !== "stabilize" && definition.key !== "xphb/blade-ward") {
     if (tomeGrant(sheet, spell)) notes.push("The caster must be carrying the Book of Shadows.");
     const features = new Set(sheet.build.features.map(feature => feature.source.name));
     const { resolution } = definition;
@@ -124,7 +125,7 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
   if (!definition) {
     return refused("unsupported", named.length ? "This printing has not been reviewed. Cast it from the sheet." : "This spell has not been reviewed. Cast it from the sheet.");
   }
-  if ((definition.ordinarySlot || definition.resolution.kind === "stabilize" || definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") &&
+  if ((definition.ordinaryClass || definition.resolution.kind === "stabilize" || definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") &&
       sheet.calculated.spells.some(other => other !== spell && sameName(other.name, spell.name))) {
     return refused("ambiguous", "More than one grant names this spell. Cast it from its source on the sheet and resolve it manually.");
   }
@@ -139,16 +140,18 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
     if (!record || record.id !== spell.spellId) return refused("unverified", UNREAD);
     if (record.origin !== "imported" || spellRecordText(record) !== definition.text) return refused("edited", EDITED);
   }
-  if (definition.ordinarySlot) {
-    if (!levelChoice(sheet, spell, definition.ordinarySlot.classes, evidence)) {
-      return refused("modified", "Only an ordinary class level choice paid with a spell slot is supported. Resolve this grant on the sheet.");
+  if (definition.ordinaryClass) {
+    if (!levelChoice(sheet, spell, definition.ordinaryClass.classes, evidence)) {
+      return refused("modified", definition.level === 0 ? "Only an ordinary class cantrip choice is supported. Resolve this grant on the sheet."
+        : "Only an ordinary class level choice paid with a spell slot is supported. Resolve this grant on the sheet.");
     }
-    if (!sameComponents(spell, evidence, definition.ordinarySlot.components)) return refused("edited", EDITED);
+    if (!sameComponents(spell, evidence, definition.ordinaryClass.components)) return refused("edited", EDITED);
   }
-  if (definition.resolution.kind === "stabilize") {
-    if (!levelChoice(sheet, spell, ["Cleric", "Druid"], evidence) || stabilizationChanges(sheet.build)) {
-      return refused("modified", "Use the sheet and resolve this grant manually. Only an ordinary Cleric or Druid cantrip choice is supported.");
-    }
+  if (definition.resolution.kind === "stabilize" && (!levelChoice(sheet, spell, ["Cleric", "Druid"]) || stabilizationChanges(sheet.build))) {
+    return refused("modified", "Use the sheet and resolve this grant manually. Only an ordinary Cleric or Druid cantrip choice is supported.");
+  }
+  // Neither cantrip deals damage. Arcane Ward requires a slot, so an ordinary Blade Ward does not trigger it.
+  if (definition.resolution.kind === "stabilize" || definition.key === "xphb/blade-ward") {
     return { ok: true, value: { spell, definition, fingerprint: definition.text, bonus: 0, needsFocus: false } };
   }
   const bonus = definition.level === 0 ? blastBonus(sheet, spell, evidence) : 0;

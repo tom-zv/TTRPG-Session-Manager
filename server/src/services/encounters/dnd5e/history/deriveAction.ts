@@ -650,12 +650,16 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // A miss still depends on earlier rolls having spent the attacker's Disadvantage
     // and any Advantage against this particular target.
     if (actionUse.attack || actionUse.strikes) read.add(`linkEdit:viciousMockery:${actionUse.request.intent.actor.instanceId}`);
-    if (actionUse.attack) read.add(`linkEdit:guidingBolt:${actionUse.request.intent.targets[0].instanceId}`);
+    const observeAttack = (targetId: number, ward?: number) => {
+      read.add(`linkEdit:guidingBolt:${targetId}`).add(`linkEdit:bladeWard:${targetId}`);
+      if (ward !== undefined) read.add(`linkEdit:pending:${ward}`);
+    };
+    if (actionUse.attack && rolls.kind === "attack") observeAttack(actionUse.request.intent.targets[0].instanceId, rolls.bladeWard);
     // Every strike checked that both combatants were still up, even on a miss or immunity.
     if (actionUse.strikes) {
       read.add(`vitals:${actionUse.request.intent.actor.instanceId}`);
-      for (const { targetId } of actionUse.strikes) {
-        read.add(`linkEdit:guidingBolt:${targetId}`);
+      for (const [index, { targetId }] of actionUse.strikes.entries()) {
+        observeAttack(targetId, rolls.kind === "attacks" ? rolls.attacks[index]?.bladeWard : undefined);
         read.add(`vitals:${targetId}`);
       }
     }

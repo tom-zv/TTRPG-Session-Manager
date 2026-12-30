@@ -23,7 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
-  | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
+  | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
   | "xphb/guiding-bolt" | "xphb/shocking-grasp"
@@ -85,7 +85,10 @@ export type UseSaveMark = "pass" | "fail";
  * A total helps the GM judge the attack. Only the grade decides the outcome. */
 export interface UseStrike {
   instanceId?: number;
+  /** Final total including the penalty. Never subtract it again in review. */
   attackTotal?: number;
+  /** Application in force when this attack was rolled, even for a physical miss. */
+  bladeWard?: number;
   /** Only a verified invocation can change the damage roll. */
   agonizing?: boolean;
   grade?: UseAttackGrade;
@@ -108,6 +111,8 @@ export type UseRolls =
   | { kind: "attacks"; attacks: UseStrike[] }
   | {
     kind: "attack";
+    attackTotal?: number;
+    bladeWard?: number;
     grade?: UseAttackGrade;
     agonizing?: boolean;
     /** `rolled`: one total for each printed damage part, in order, a critical hit's doubled dice included. */
@@ -258,6 +263,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   creatureType?: string;
   /** GM only. A spell hit on this recipient may need extra damage. */
   hitRider?: string;
+  /** Only a verified self-cast can adjust the attack. */
+  bladeWard?: number | "pending" | "edited";
   /** GM only. Another casting could still be running, even with a different choice. */
   hasBlindnessDeafness?: boolean;
   /** GM only. Compare current and maximum HP, ignoring temporary HP. */

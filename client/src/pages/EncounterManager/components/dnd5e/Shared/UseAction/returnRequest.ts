@@ -1,7 +1,7 @@
 import type { ActionProposal, ProposalCommand, ProposalReview, SaveAnswers } from "shared/DTO/actionProposals.js";
 import type { UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { ActionDraft } from "../../../../hooks/combatDraft.js";
-import { strikeRolls } from "./strikes.js";
+import { attackNote, strikeRolls } from "./strikes.js";
 import { parseAmount } from "../amount.js";
 
 function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
@@ -15,7 +15,7 @@ function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly Us
   if (kind === "attack") {
     const grade = use.attack;
     const totals = [input, ...use.otherTotals ?? []].map(text => parseAmount(text, true));
-    return { kind, ...(grade && { grade }), ...((grade === "hit" || grade === "critical") && { damage: { by: "rolled" as const, totals } }) };
+    return { kind, ...attackNote(use), ...(grade && { grade }), ...((grade === "hit" || grade === "critical") && { damage: { by: "rolled" as const, totals } }) };
   }
   const damage = parseAmount(input, true);
   const marks: SaveAnswers["marks"] = targets.flatMap(({ instanceId }) => {

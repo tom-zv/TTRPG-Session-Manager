@@ -9,7 +9,7 @@ import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
 import type {
   BoundUse, UseBinding, UseBoard, UseIntent, UseIssue, UseIssueCode, UseMember, UseOutcome, UseParticipant, UsePreview, UseRefusal, UseReview,
-  UseRoll, UseRolls,
+  UseRoll, UseRolls, UseStrike,
 } from "./types.js";
 
 /** Whose use it is, as the caller read it. */
@@ -73,6 +73,21 @@ class Issues {
   }
   block(code: UseIssueCode, message: string, more: Pick<UseIssue, "instanceId" | "part"> = {}) {
     this.wrong.push({ code, message, ...more });
+  }
+}
+
+/** A cast is atomic. There is no opportunity to settle a concentration save between its hits. */
+export function wardRuling(ward: UseParticipant["bladeWard"], earlierHit = false) {
+  if (ward === "edited") return "Blade Ward was edited. Resolve this attack manually.";
+  if (ward === "pending") return "Resolve the pending Blade Ward concentration save before attacking.";
+  if (ward !== undefined && earlierHit) return "An earlier hit could end Blade Ward. Resolve this cast manually, checking concentration between attacks.";
+}
+
+function checkWard(issues: Issues, target: UseParticipant, roll: Pick<UseStrike, "bladeWard" | "grade" | "attackTotal">, earlierHit = false) {
+  const ruling = wardRuling(target.bladeWard, earlierHit);
+  if (ruling) issues.block("concentration", ruling);
+  else if ((roll.grade || roll.attackTotal !== undefined) && roll.bladeWard !== target.bladeWard) {
+    issues.block("answer", "Blade Ward changed. Check the attack again.");
   }
 }
 
@@ -188,12 +203,17 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       return none;
     }
     const assigned = new Set<number>();
+    const hit = new Set<number>();
     const outcomes = rolls.attacks.flatMap(({ instanceId, grade, damage: total, agonizing }, strike): UseOutcome[] => {
       const label = `${unit} ${strike + 1}`;
       const target = targets.find(row => row.instanceId === instanceId);
       if (instanceId === undefined) issues.ask(`${label}: choose a target.`);
       else if (!target) issues.block("targetUnavailable", `${label}: choose an available target.`);
-      else assigned.add(instanceId);
+      else {
+        assigned.add(instanceId);
+        checkWard(issues, target, rolls.attacks[strike], hit.has(instanceId));
+        if (grade && grade !== "miss") hit.add(instanceId);
+      }
       if (!grade) issues.ask(`${label}: mark a hit, a miss or a critical hit.`);
       if (agonizing !== undefined && (!resolution.agonizing || !grade || grade === "miss")) {
         issues.block("answer", `${label}: Agonizing Blast does not apply to this attack.`);
@@ -215,13 +235,15 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     return { rolls, outcomes };
   }
   if (resolution.kind === "attack" && rolls.kind === "attack") {
-    const { grade, damage } = rolls;
+    for (const target of targets) checkWard(issues, target, rolls);
+    const { grade, damage, attackTotal, bladeWard } = rolls;
     if (!grade) {
       issues.ask("Mark a hit, a miss or a critical hit.");
       return none;
     }
     if (grade === "miss") {
-      return { rolls: { kind: "attack", grade }, outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected: false })) };
+      return { rolls: { kind: "attack", grade, ...(attackTotal !== undefined && { attackTotal }), ...(bladeWard !== undefined && { bladeWard }) },
+        outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "none" }, affected: false })) };
     }
     if (use.source.kind === "pcSpell") {
       for (const target of targets) {

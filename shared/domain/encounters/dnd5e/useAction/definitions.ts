@@ -36,10 +36,10 @@ interface Reviewed {
 export interface SpellDefinition extends Reviewed {
   key: UseDefinitionKey;
   level: number;
-  targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
+  targeting: { who: UseTargeting["who"]; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
-  /** Restricted to a class level choice with the reviewed components, paid with a slot. */
-  ordinarySlot?: { classes: string[]; components: string };
+  /** Restricted to a class level choice with the reviewed components. */
+  ordinaryClass?: { classes: string[]; components: string };
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | "cold" | "piercing" | "psychic" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
 }
@@ -93,6 +93,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   },
   {
     // PHB 2024 p. 247
+    key: "xphb/blade-ward", revision: 1, name: "Blade Ward", book: "XPHB", level: 0, text: "230iuu5c8co", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Concentration, up to 1 minute. Outside Use, subtract a fresh 1d4 from each attack roll against you. Resolve modified casts on the sheet."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/blade-ward", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 247
     key: "xphb/bless", revision: 1, name: "Bless", book: "XPHB", level: 1, text: "0v1k69fqzql", timing: "action", applies: true,
     byHand: ["Each target adds 1d4 to its attack rolls and saving throws."],
     targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range"] },
@@ -101,7 +109,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   {
     // PHB 2024 p. 247
     key: "xphb/blight", revision: 1, name: "Blight", book: "XPHB", level: 4, text: "07nqu28o7mm", timing: "action", applies: true,
-    ordinarySlot: { classes: ["Druid", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    ordinaryClass: { classes: ["Druid", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
     byHand: ["Choose one creature you can see within 30 feet. Plants automatically fail. Resolve noncreature plants and exceptions at the table."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
     ...saveForHalf("con", "necrotic", 8, 8),
@@ -109,7 +117,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   {
     // PHB 2024 pp. 238, 248. The caster selects the preset variant in the draft.
     key: "xphb/blindness-deafness", revision: 1, name: "Blindness/Deafness", book: "XPHB", level: 2, text: "0hb0yhx1z82", timing: "action", applies: true,
-    ordinarySlot: { classes: ["Bard", "Cleric", "Sorcerer", "Wizard"], components: "1i84upx9yz5" },
+    ordinaryClass: { classes: ["Bard", "Cleric", "Sorcerer", "Wizard"], components: "1i84upx9yz5" },
     byHand: ["Choose visible creatures within 120 feet without Total Cover. Use Effect for different choices or overlapping casts."],
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range", "sight"] },
     resolution: { kind: "save", ability: "con", lasting: { preset: "core/spells/blindness-deafness", conditions: [], concentration: false } },
@@ -134,7 +142,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   {
     // PHB 2024 pp. 237, 250, 374
     key: "xphb/circle-of-death", revision: 1, name: "Circle of Death", book: "XPHB", level: 6, text: "0jlst9ju6ux", timing: "action", applies: true,
-    ordinarySlot: { classes: ["Sorcerer", "Wizard"], components: "0glh4h23pad" },
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0glh4h23pad" },
     byHand: ["Check for at least 500 GP of crushed black pearl powder. A focus cannot replace it. Keep the powder after casting.",
       "Include every creature in a 60-foot-radius sphere centered within 150 feet. Check Total Cover."],
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
@@ -151,7 +159,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   {
     // PHB 2024 pp. 253, 361, 364
     key: "xphb/cone-of-cold", revision: 1, name: "Cone of Cold", book: "XPHB", level: 5, text: "00who76buz5", timing: "action", applies: true,
-    ordinarySlot: { classes: ["Druid", "Sorcerer", "Wizard"], components: "0q9r51185vv" },
+    ordinaryClass: { classes: ["Druid", "Sorcerer", "Wizard"], components: "0q9r51185vv" },
     byHand: ["Include every creature in the 60-foot cone from the caster. The caster can include the origin. Check Total Cover.",
       "A creature killed by this damage freezes into a statue until it thaws. Track this at the table."],
     targeting: { who: "creature", max: null, facts: ["area"] },
@@ -259,7 +267,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   {
     // PHB 2024 pp. 248, 291
     key: "xphb/lesser-restoration", revision: 1, name: "Lesser Restoration", book: "XPHB", level: 2, text: "2f1xu98ddpr", timing: "bonus action", applies: true,
-    ordinarySlot: { classes: ["Bard", "Cleric", "Druid", "Paladin", "Ranger"], components: "17g64q4awoz" },
+    ordinaryClass: { classes: ["Bard", "Cleric", "Druid", "Paladin", "Ranger"], components: "17g64q4awoz" },
     byHand: ["End one condition from Blindness/Deafness, Color Spray or Ray of Sickness. Use the sheet and Effect for other causes or special cures."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "restore" },
@@ -431,6 +439,8 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     checks: "radiant",
   },
 ];
+
+export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
 
 export const spellDefinition = (key: UseDefinitionKey) => SPELL_DEFINITIONS.find(spell => spell.key === key);
 

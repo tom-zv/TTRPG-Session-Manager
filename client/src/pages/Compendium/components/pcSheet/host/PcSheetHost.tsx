@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { actionChoice, SheetActionContext } from "src/app/contexts/SheetActionContext.js";
+import { selfOnly } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
@@ -124,7 +125,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
       const open = () => transfer.open({
         campaignId: context.campaignId, encounterId: binding.encounterId,
         templateId: entityId, instanceId: binding.instanceId,
-        choice: entry && actionChoice(entry), self: entry?.definition?.key === "xphb/second-wind",
+        choice: entry && actionChoice(entry), self: selfOnly(entry?.definition?.key),
       });
       if (props.mayLeave) props.mayLeave(open);
       else open();

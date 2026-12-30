@@ -994,3 +994,58 @@ test("a phone cancels Mockery against a guided recipient without exposing the hi
   await waitFor(() => expect(commands).toHaveLength(1));
   expect(commands[0]).toMatchObject({ kind: "send", intent: { targets: [{ instanceId: GOBLIN }], rolls: { kind: "attack", grade: "miss" } } });
 });
+
+function wardTarget(instanceId: number) {
+  const encounter = joined(false);
+  const board = rosterState(encounter);
+  encounter.effects = changeEffects(normalizeEffects(board), board, {
+    type: "apply", source: instanceId, targets: [{ instanceId }], preset: { name: "Protection", concentration: true },
+    cast: { name: "bladeWard", printing: "revised" },
+  })!;
+  return encounter.effects.applications[0].id;
+}
+
+test("a phone sends the edited final attack total including Blade Ward, even on a miss", async () => {
+  withSpell("fireBolt");
+  const bladeWard = wardTarget(GOBLIN);
+  const user = open("phone");
+  const form = await openFromSheet(user, /Fire Bolt.*Cleric/, "Fire Bolt action");
+  const total = () => form.getByLabelText("Attack total");
+  await type(user, total(), "18");
+  await choose(user, form, /Goblin/);
+  expect(total()).toHaveValue("");
+  expect(form.getByText(/1d20.*− 1d4/)).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Roll" }));
+  expect(total()).not.toHaveValue("");
+  await user.clear(total());
+  await type(user, total(), "-1");
+  await user.click(form.getByRole("button", { name: "Miss" }));
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: {
+    rolls: { kind: "attack", grade: "miss", attackTotal: -1, bladeWard },
+  } }]));
+});
+
+test("the GM rechecks a ray on a private warded target and cannot roll through a possible concentration loss", async () => {
+  proposals = [rays()];
+  const bladeWard = wardTarget(ORC);
+  const { user, form } = await reviewRays();
+  await choose(user, form, /Orc/);
+  const ray = (n: number) => within(form.getByRole("group", { name: "Ray " + n }));
+  for (const i of [1, 2]) await user.selectOptions(form.getByLabelText("Ray " + i + " target"), String(ORC));
+  expect(form.getByLabelText("Ray 1 attack total")).toHaveValue("");
+  expect(form.queryByLabelText("Ray 1 damage")).toBeNull();
+  expect(form.queryByLabelText("Ray 2 attack total")).toBeNull();
+  await user.click(ray(1).getByRole("button", { name: "Hit" }));
+  expect(ray(2).getByText(/could end Blade Ward/)).toBeVisible();
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.click(ray(1).getByRole("button", { name: "Miss" }));
+  await type(user, form.getByLabelText("Ray 2 attack total"), "11");
+  await user.click(ray(2).getByRole("button", { name: "Miss" }));
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "return", review: { rolls: { attacks: [
+    { instanceId: ORC, bladeWard, grade: "miss" }, { instanceId: ORC, bladeWard, grade: "miss", attackTotal: 11 },
+    { instanceId: GOBLIN, grade: "critical", damage: 16 },
+  ] } } }]));
+});
