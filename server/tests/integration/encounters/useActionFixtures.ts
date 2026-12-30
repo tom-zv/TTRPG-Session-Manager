@@ -233,29 +233,34 @@ export async function classCantrip(className: "Cleric" | "Wizard", name: string,
 export const noDefense = (targetId: number): NonNullable<UseActionRequest["attackDefenses"]>[number] =>
   ({ targetId, status: "known", defenses: [] });
 
-/** A real level choice, prepared on the live Wizard. The template's type is private to the GM. */
-export async function preparedWizard(name: string, rank: number, level: number, monster: object = {}) {
-  const world = await pinnedWorld({ classFile: pinnedClasses(["wizard", "XPHB"]), throughLevel: level });
-  const wizard = await world.option("class", "Wizard");
+/** A real level choice on a bound character. The template's type is private to the GM. */
+export async function preparedCaster(className: "Wizard" | "Cleric", name: string, rank: number, level: number, monster: object = {}) {
+  const world = await pinnedWorld({ classFile: pinnedClasses([className.toLowerCase(), "XPHB"]), throughLevel: level });
+  const klass = await world.option("class", className);
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
   const lookup: unknown = JSON.parse(readFileSync(join(pinnedData, "generated/gendata-spell-source-lookup.json"), "utf8"));
   const { results: [{ spellId }] } = await import5eToolsSpells(spell.filter(row => row.name === name), {
     classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup),
   });
   const t = await table(sheet => {
-    const plan = levelTo(sheet, wizard, level);
+    const plan = levelTo(sheet, klass, level);
     const [owner] = plan.build.classes;
-    owner.origin = pcBuildOrigin(wizard);
-    owner.hitDie = 6;
+    owner.origin = pcBuildOrigin(klass);
+    owner.hitDie = className === "Wizard" ? 6 : 8;
     return { ...plan, build: { ...plan.build,
       levels: plan.build.levels.map(row => ({ ...row, spells: row.level === 2 * rank - 1 ? [spellId] : [] })),
-      spellSources: [{ id: "book", origin: pcCatalogOrigin(wizard), classId: owner.id,
-        spells: [{ id: "chosen", name, spellId, level: rank, inSpellbook: true, availability: "preparable" }] }] } };
+      spellSources: [{ id: "book", origin: pcCatalogOrigin(klass), classId: owner.id,
+        spells: [{ id: "chosen", name, spellId, level: rank, ...(className === "Wizard" && { inSpellbook: true }), availability: "preparable" }] }] } };
   }, LIN, monster);
   const [known] = (await t.sheet()).calculated.spells;
   const prepare = { kind: "setPrepared", sourceId: known.sourceId, spellId: known.id, prepared: true } as const;
   if (!known.prepared) await t.command(prepare);
   const sheet = await t.sheet();
   const [grant] = sheet.calculated.spells;
-  return { t, sheet, grant, world, wizard };
+  return { t, sheet, grant, world, klass };
+}
+
+export async function preparedWizard(name: string, rank: number, level: number, monster: object = {}) {
+  const { klass, ...cast } = await preparedCaster("Wizard", name, rank, level, monster);
+  return { ...cast, wizard: klass };
 }
