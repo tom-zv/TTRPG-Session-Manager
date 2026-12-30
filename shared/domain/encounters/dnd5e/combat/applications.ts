@@ -134,6 +134,12 @@ export function projectEffects(state: EffectsState, instanceId: number, tracking
   return { badges, conditions, effects, isConcentrating };
 }
 
+/** Only a reviewed Use grants these riders. The same name or library preset can also be applied by hand. */
+export function spellRiders(effects: EffectsState | undefined, instanceId: number, name: "chillTouch" | "viciousMockery") {
+  return effects?.applications.filter(app => app.cast?.name === name &&
+    app.recipients.some(row => row.instanceId === instanceId && !row.dormant)) ?? [];
+}
+
 export function linked(app: EffectApplication, recipient: EffectRecipient) {
   return recipient.overrides.concentration ?? app.snapshot.concentration;
 }

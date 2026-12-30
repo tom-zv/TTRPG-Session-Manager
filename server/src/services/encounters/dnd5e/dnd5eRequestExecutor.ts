@@ -4,7 +4,7 @@ import { afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shar
 import type { EffectContext } from "shared/DTO/effects/types.js";
 import { effectAnchors, effectSlice, replaceEffects, type ApplicationIntent, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
-    changeEffects, heldConcentration, sameConcentration, type EffectChange,
+    changeEffects, heldConcentration, sameConcentration, spellRiders, type EffectChange,
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -693,7 +693,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const clock = scheduleClock(this.state);
         // Snapshot the roster once. Vitals can change in place during a hit.
         const processConsequences = requested.type !== "history" && requested.type !== "reviewDamage" &&
-            !(requested.type === "useAction" && (this.reviewedDamage || this.strikes));
+            !(requested.type === "useAction" && (this.reviewedDamage || this.strikes || this.actionUse?.attack));
         const tracked = this.pcAuthority && processConsequences ? rosterState(this.state) : undefined;
         const before = tracked && { ...tracked, entityStates: tracked.entityStates.map(member => ({ ...member })) };
         const applied = this.applyRequested(requested);
@@ -854,9 +854,21 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (requested.type === "addParty") return this.addParty();
         if (requested.type === "useAction") {
             if (!this.actionUse) throw new Error("Missing action outcome.");
-            if (this.strikes) return this.applySpellAttacks(this.actionUse, this.strikes);
+            // The first recorded roll spends every outstanding Mockery, even a miss or a fully
+            // prevented hit. Damage on its own (including a save) says nothing about an attack roll.
+            const applied: DnD5eEncounterEvent[] = [];
+            if (this.actionUse.attack || this.strikes) {
+                const actor = this.actionUse.request.intent.actor.instanceId;
+                for (const app of spellRiders(this.state.effects, actor, "viciousMockery")) {
+                    const change = { type: "remove", applicationId: app.id, revision: app.revision } as const;
+                    this.effect = this.resolveEffect(change);
+                    applied.push(...this.applyBoardStep({ type: "effect", values: change }));
+                }
+                if (this.strikes) return [...applied, ...this.applySpellAttacks(this.actionUse, this.strikes)];
+                if (this.actionUse.attack === "miss") return applied;
+            }
             if (this.reviewedDamage) {
-                const applied = this.applyReviewedDamage();
+                applied.push(...this.applyReviewedDamage());
                 const rider = this.afterHit;
                 if (rider?.change.type === "apply") {
                     // Damage can bury the recipient or allocate other effects. A hit still
@@ -875,7 +887,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 this.applyEvent(replay);
                 return [replay];
             }
-            // A miss or successful saves can leave only a slot and an Activity entry.
+            // Successful saves can leave only a slot and an Activity entry.
             return this.sheetEvents?.flatMap(event => this.applyRequested(event)) ?? [];
         }
         if (requested.type === "reviewDamage") return this.applyReviewedDamage();
@@ -921,6 +933,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const entity = isEntityEvent(event) ? this.findEntity(event.values.targetId) : undefined;
         if (entity?.inReserve && event.type !== "setInitiative" && event.type !== "setHidden") {
             throw new Error("Deploy this member before targeting it");
+        }
+        // Heal, Use and bound sheet commands reach this step inside the same transaction
+        // as their costs. Exact HP corrections and temporary HP are separate events.
+        if (event.type === "heal" && spellRiders(this.state.effects, event.values.targetId, "chillTouch").length) {
+            throw new Error("A target cannot regain HP right now.");
         }
         // Read after the locks, so a maximum lowered on the sheet counts too.
         if (event.type === "restoreFromGrave" && entity?.inGrave && event.values.hp > entity.maxHp) {

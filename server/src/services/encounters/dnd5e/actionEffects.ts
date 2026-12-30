@@ -68,8 +68,11 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
     return;
   }
   const preset = await actionPreset(db, viewer, lasting.preset);
+  const name = lasting.preset === "core/spells/chill-touch" ? "chillTouch"
+    : lasting.preset === "core/spells/vicious-mockery" ? "viciousMockery" : undefined;
   return {
     change: { type: "apply", source, targets, ...preset,
+      ...(name && { cast: { name, printing: "revised" } }),
       ...(intent.replaces && { concentration: "replace", replaces: intent.replaces }) },
     ...(resolution.kind === "save" && { context: { sourceDC: resolution.dc } }),
   };

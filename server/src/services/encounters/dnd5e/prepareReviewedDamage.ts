@@ -80,7 +80,7 @@ export async function prepareReviewedDamage(
   });
   // Naming the recipient or the question could disclose a defense.
   if (!prepared) throw new ConflictError("The hit changed. Review it and try again.");
-  await prepareMasteries(db as PoolConnection, { ...viewer, campaignId: campaign.id }, prepared);
+  await prepareMasteries(db as PoolConnection, { ...viewer, campaignId: campaign.id }, prepared, state.effects);
   if (request.link && !prepared.hits.length) throw new ConflictError("Nobody takes damage from this hit. Change it, or record no damage this time.");
   return prepared;
 }

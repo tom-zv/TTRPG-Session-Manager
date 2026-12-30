@@ -2,10 +2,13 @@ import { expect, test } from "vitest";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { knight, PALADIN_ID } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { storePcBuild, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { encounterRequest } from "../../fixtures/encounters.js";
 import { CAPTAIN, COPY, LIN, reactionTable } from "../../fixtures/reactionTable.js";
+import { withRider } from "../../fixtures/spellRiders.js";
 import { asToken } from "../../support/http.js";
 import { emitWithAck } from "../../support/socket.js";
 
@@ -69,6 +72,20 @@ test("the bound Ancients Paladin survives one reviewed hit with one cost, one Co
     expect(seen.play).toEqual(expected.play);
     expect(seen.vitals).toEqual(expected.vitals);
   }
+});
+
+test("Chill Touch invalidates an earlier Sentinel offer but still lets the Paladin drop to one without regaining HP", async () => {
+  const t = await ancients();
+  const stale = await t.preview();
+  encounterEngineManager.discardEngine(t.encounterId);
+  await snapshots.saveSnapshot(t.encounterId, withRider(await t.stored(), "chillTouch"));
+  expect(await t.submit(t.request(stale, 9))).toMatchObject({ success: false });
+  const hit = await t.preview();
+  expect(hit.recipients[0].masteryOffer?.sentinel?.regain).toBe(0);
+  expect(await t.submit(t.request(hit, 9))).toEqual({ success: true });
+  const alive = await t.sheet();
+  expect(alive.vitals).toMatchObject({ currentHp: 1, tempHp: 0 });
+  expect(alive.play.spent).toMatchObject({ sentinel: 1 });
 });
 
 test("insufficient, outright lethal, forged and stale Sentinel decisions apply no part of the hit", async () => {

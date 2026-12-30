@@ -1,6 +1,8 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { PcMonkPlay } from "shared/DTO/pcSheets/monk.js";
 import type { PcPlayState, PcPoolView } from "shared/DTO/pcSheets/types.js";
+import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { preventsZero, type DeathPrevention, type DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { linkedFocus, monkKit } from "shared/domain/encounters/dnd5e/pcMonk/kit.js";
@@ -28,6 +30,7 @@ const changed = () => new ConflictError("The hit changed. Review it and try agai
  * Read the full sheet only for candidates, just as for payment of a named reaction. */
 export async function readMasteries(
   db: PoolConnection, viewer: PcSheetViewer, encounterId: number, recipients: readonly DamagePreview["recipients"][number][],
+  effects?: EffectsState,
 ) {
   const offers = new Map<number, SurvivalPayment>();
   const known = recipients.filter(entry => entry.facts.status === "known");
@@ -45,7 +48,8 @@ export async function readMasteries(
     if (paladin?.traits.sentinel) {
       const pool = paladinPool(sheet, paladin, "sentinel");
       if (!pool || (!pool.unlimited && pool.current < 1)) continue;
-      const regain = Math.min(3 * paladin.entry.level, maxHp - 1);
+      // The drop to 1 still works. Only the subsequent healing can be blocked.
+      const regain = spellRiders(effects, authority.instanceId, "chillTouch").length ? 0 : Math.min(3 * paladin.entry.level, maxHp - 1);
       offers.set(authority.instanceId, {
         kind: "sentinel", entityId, pool, offer: { ...offer, sentinel: { maxHp, regain } }, owner: paladin.entry.id,
       });
@@ -65,11 +69,11 @@ export async function readMasteries(
 }
 
 /** Recheck after shares, rulings and defenses. No part of a refused hit reaches the board. */
-export async function prepareMasteries(db: PoolConnection, viewer: PcSheetViewer, prepared: PreparedDamage) {
+export async function prepareMasteries(db: PoolConnection, viewer: PcSheetViewer, prepared: PreparedDamage, effects: EffectsState | undefined) {
   const { encounterId, recipients } = prepared.history;
   const choices = recipients.flatMap(entry => "mastery" in entry && entry.mastery ? [{ ...entry, mastery: entry.mastery }] : []);
   if (!choices.length) return;
-  const fresh = await readMasteries(db, viewer, encounterId, choices);
+  const fresh = await readMasteries(db, viewer, encounterId, choices, effects);
   for (const { recipient: { instanceId }, mastery } of choices) {
     const hit = prepared.hits.find(row => row.targetId === instanceId);
     const eligible = fresh.get(instanceId);

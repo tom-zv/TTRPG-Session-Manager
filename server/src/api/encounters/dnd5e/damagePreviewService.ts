@@ -74,7 +74,7 @@ async function readDamagePreview(request: DamagePreviewRequest): Promise<DamageP
     const reader = { isGm: viewer.isGm, userId: user.id, campaignId };
     const facts = await readDamageDefenses(db, board, reader, targetIds);
     const rows: DamagePreview["recipients"] = recipients.map((recipient, index) => ({ recipient, facts: facts[index] }));
-    const masteries = await readMasteries(db, reader, encounterId, rows);
+    const masteries = await readMasteries(db, reader, encounterId, rows, board.effects);
     const relentless = await readRelentlessHunters(db, board);
     for (const row of rows) {
       if (row.facts.status === "known" && relentless.has(row.recipient.instanceId)) row.keepsConcentration = true;

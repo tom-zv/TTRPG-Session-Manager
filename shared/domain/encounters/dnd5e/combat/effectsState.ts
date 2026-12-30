@@ -24,8 +24,9 @@ export interface EffectApplication {
   source: ApplicationSource;
   /** Combatants that were the source before an edit. Its text can still name them, whatever tracks it now. */
   formerSources?: number[];
-  /** The paid cast that put it here, set by the server alone. An edit keeps it. */
-  readonly cast?: { name: "huntersMark"; printing: "revised" | "older" };
+  /** The verified cast that put it here, set by the server alone. An edit keeps it. */
+  readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
+    | { name: "chillTouch" | "viciousMockery"; printing: "revised" };
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
   /** Frozen on application. Older entries always included the standard implications. */

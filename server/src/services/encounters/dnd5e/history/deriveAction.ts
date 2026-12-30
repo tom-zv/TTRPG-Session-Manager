@@ -276,6 +276,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       (event.type === "effectChange" && event.values.kind !== "exhaustion")) read.add("settings:automation");
   if (isEntityEvent(event)) {
     const id = event.values.targetId;
+    // A correction must not bring a healing block back underneath a later heal or Sentinel choice.
+    if (event.type === "heal" || (event.type === "damage" && typeof event.values.stayAtOne === "object")) {
+      read.add(`linkEdit:chillTouch:${id}`);
+    }
     if (isCombatRecordingEvent(event) || event.type === "moveToGrave" || event.type === "seedPcVitals") {
       read.add(`vitals:${id}`);
       write.add(`vitals:${id}`);
@@ -401,6 +405,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         // Only the resolved side can start a clock or save, which depends on the turn it starts in.
         const old = resolved.applications.includes(app) ? previous.find(candidate => candidate.id === app.id) : app;
         for (const r of app.recipients) {
+          if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
           const kept = old?.recipients.find(candidate => candidate.id === r.id);
           if (startsTiming(kept && recipientTiming(old!, kept), recipientTiming(app, r))) read.add("turn");
           // Remember even a removed clock, so correction cannot skip the
@@ -608,6 +613,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (actionUse) {
     for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
+    // Even a miss depends on the previous attack having spent disadvantage.
+    if (actionUse.attack || actionUse.strikes) read.add(`linkEdit:viciousMockery:${actionUse.request.intent.actor.instanceId}`);
     // Every strike checked that both combatants were still up, even on a miss or immunity.
     if (actionUse.strikes) {
       read.add(`vitals:${actionUse.request.intent.actor.instanceId}`);
