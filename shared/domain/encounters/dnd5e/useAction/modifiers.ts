@@ -63,7 +63,7 @@ export function slotCastChanges(build: PcBuild, { key, level, resolution, ordina
     if (key === "xphb/see-invisibility") return /^(?:Expert Divination|The Third Eye|Mark of Detection)$/i.test(name);
     if (key === "xphb/water-breathing" && /^Gift of the Depths$/i.test(name)) return true;
     return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk" || key === "xphb/slow"
-      || key === "xphb/blink" || key === "xphb/disintegrate" || key === "xphb/gaseous-form" || key === "xphb/enhance-ability" || key === "xphb/stoneskin" || key === "xphb/alter-self" || key === "xphb/divine-favor")
+      || key === "xphb/blink" || key === "xphb/disintegrate" || key === "xphb/flesh-to-stone" || key === "xphb/gaseous-form" || key === "xphb/enhance-ability" || key === "xphb/stoneskin" || key === "xphb/alter-self" || key === "xphb/divine-favor")
       && /^(?:Empowered Transmutation|Transmutation Adept)$/i.test(name);
   });
 }
@@ -184,9 +184,9 @@ export function halfDamageTraits({ traits = [] }: Pick<DnD5eEntityDetails, "trai
 }
 
 /** A list of possible types still needs the GM's ruling. */
-export function blightTarget(creatureType?: string | null) {
+export function matchesType(creatureType: string | null | undefined, wanted: string): "yes" | "no" | "unknown" {
   const type = creatureType?.trim();
   if (!type || /\bor\b|[,/]/i.test(type)) return "unknown";
-  if (/^plant$/i.test(type)) return "plant";
-  return /\bplants?\b/i.test(type) ? "unknown" : "other";
+  if (type.toLowerCase() === wanted.toLowerCase()) return "yes";
+  return new RegExp(`\\b${wanted}s?\\b`, "i").test(type) ? "unknown" : "no";
 }

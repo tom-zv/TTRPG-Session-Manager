@@ -82,6 +82,7 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
   {
     // PHB 2024 p. 247
     key: "xphb/blight", revision: 1, name: "Blight", book: "XPHB", level: 4, text: "07nqu28o7mm", timing: "action", applies: true,
+    typeDecides: { type: "Plant", mark: "fail", exception: "Resolve exceptions such as Legendary Resistance with the sheet and Damage." },
     ordinaryClass: { classes: ["Druid", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
     byHand: ["Choose one creature you can see within 30 feet. Plants automatically fail. Resolve noncreature plants and exceptions at the table."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
@@ -389,6 +390,24 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     checks: ["fire", "radiant"], checksCast: true,
   },
   {
+    // PHB 2024 p. 275
+    key: "xphb/flesh-to-stone", revision: 1, name: "Flesh to Stone", book: "XPHB", level: 6, text: "0oshgkprvi8", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Druid", "Sorcerer", "Wizard"], components: "1fugvt2jiyc" },
+    byHand: ["Check V, S and M (a cockatrice feather). Choose one creature you can see within 60 feet. Constructs automatically succeed.",
+      "Failure: Restrained, with up to 1 minute of Concentration, and a CON save at the end of each of its turns. The save at the cast does not count. Three successes end the spell and three failures turn the target to stone: the GM counts them and switches to the Stone variant with Effect. After the full minute, switch to Permanent stone.",
+      "Success: Speed 0 until the start of your next turn, without Concentration.",
+      "A target immune to Restrained keeps nothing on a failure. A success still stops it."],
+    school: "transmutation",
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "con",
+      lasting: { preset: "core/spells/flesh-to-stone", conditions: ["restrained"], concentration: true,
+        reminder: "Count the saves at the end of its turns. The save at the cast does not count. Three successes end this. After three failures, switch to the Stone variant by hand." },
+      lastingOnPass: { preset: "core/spells/flesh-to-stone", conditions: [], concentration: false, variantKey: "initial-success",
+        reminder: "Speed is 0." } },
+    typeDecides: { type: "Construct", mark: "pass", exception: "Mark Pass." },
+    checksCast: true,
+  },
+  {
     // PHB 2024 pp. 283, 370
     key: "xphb/harm", revision: 1, name: "Harm", book: "XPHB", level: 6, text: "1itxk3g0mks", timing: "action", applies: true,
     ordinaryClass: { classes: ["Cleric"], components: "17g64q4awoz" },
@@ -485,6 +504,21 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { count: 3, sides: 8, perLevel: 1 }, onPass: "half" },
       lasting: { preset: "core/spells/mind-spike", conditions: [], concentration: true } },
     checks: "psychic", school: "divination", checksCast: true,
+  },
+  {
+    // PHB 2024 p. 303
+    key: "xphb/ottos-irresistible-dance", revision: 1, name: "Otto's Irresistible Dance", book: "XPHB", level: 6, text: "01nfy4z8giy", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Wizard"], components: "1i84upx9yz5" },
+    byHand: ["Check V. Choose one creature you can see within 30 feet. " + CHARM_TRAITS,
+      "Failure: Charmed for up to 1 minute of Concentration, and it dances. It spends all its movement in place, has Disadvantage on attacks and Dexterity saves, and attacks against it have Advantage. On its turn it can take an action to repeat the save, and a success ends the spell: roll it at the table and end the effect by hand.",
+      "Success: it dances away its movement until the end of its next turn, without Concentration.",
+      "A target immune to Charmed keeps nothing on a failure. A success still makes it dance."],
+    school: "enchantment",
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis",
+      lasting: { preset: "core/spells/otto-s-irresistible-dance", conditions: ["charmed"], concentration: true },
+      lastingOnPass: { preset: "core/spells/otto-s-irresistible-dance", conditions: [], concentration: false, variantKey: "initial-success" } },
+    checksCast: true,
   },
   {
     // PHB 2024 p. 304. The slot sets the damage of the repeat saves too.

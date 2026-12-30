@@ -234,7 +234,7 @@ export async function prepareActionUse(
   const rule = definition?.resolution;
   const branch = branchOf(intent.definition.key, intent.rolls);
   const checksConditions = !!intent.impairment || branch?.does === "lasting" && branch.lasting.conditions.length > 0 || intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
-  const checksType = !!(definition && targetType(definition.targeting.who)) || definition?.key === "xphb/blight";
+  const checksType = !!(definition && targetType(definition.targeting.who)) || !!definition?.typeDecides;
   // A player may apply a condition buff to their own side. The immunities stay on the server.
   const buffsCondition = rule?.kind === "buff" && rule.lasting.conditions.length > 0;
   if (viewer.isGm && (checksConditions || checksType) || buffsCondition) {

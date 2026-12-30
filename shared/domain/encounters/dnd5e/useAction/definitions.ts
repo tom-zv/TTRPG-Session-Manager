@@ -1,5 +1,5 @@
 import type { PcAbility } from "../../../../DTO/pcSheets/types.js";
-import type { BoundUse, UseAttacks, UseChoice, UseDefinitionKey, UseDefinitionRef, UseLasting, UseResolution, UseRolls, UseSave, UseTableFact, UseTargeting } from "./types.js";
+import type { BoundUse, UseAttacks, UseChoice, UseDefinitionKey, UseDefinitionRef, UseLasting, UseResolution, UseRolls, UseSave, UseSaveMark, UseTableFact, UseTargeting } from "./types.js";
 import { ATTACK_SPELLS } from "./definitions/attacks.js";
 import { BUFF_SPELLS } from "./definitions/buffs.js";
 import { RECOVERY_SPELLS } from "./definitions/recovery.js";
@@ -34,7 +34,9 @@ interface SaveDamage {
 type DamageCheck = "bludgeoning" | "cold" | "piercing" | "psychic" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
 
 interface SpellAttacks { kind: "attacks"; unit: UseAttacks["unit"]; damageType: string; dice: { count: number; sides: number }; each?: true; melee?: boolean; lasting?: never }
-interface SpellSave { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
+interface SpellSave { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting;
+  /** See the bound one. */
+  lastingOnPass?: UseLasting }
 
 type SpellBranch = { does: "dies" } | { does: "damage"; damageType: string; dice: SpellDice } | { does: "lasting"; lasting: UseLasting };
 
@@ -92,6 +94,8 @@ export interface SpellDefinition extends Reviewed {
   school?: "abjuration" | "conjuration" | "divination" | "enchantment" | "evocation" | "illusion" | "necromancy" | "transmutation";
   /** Also look for a surge, a recovered slot, a school feature and a target whose own defense changes the whole result. */
   checksCast?: true;
+  /** The first save has one result for this creature type. `exception`: what the GM does instead of marking the other. */
+  typeDecides?: { type: string; mark: UseSaveMark; exception: string };
 }
 
 export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
@@ -133,7 +137,8 @@ export const branchOf = (key: UseDefinitionKey, rolls: UseRolls) => {
 /** Every lasting application a definition can leave. */
 export const lastingsOf = ({ resolution }: SpellDefinition): UseLasting[] => resolution.kind === "threshold"
   ? [resolution.atMost, resolution.above].flatMap(branch => branch.does === "lasting" ? [branch.lasting] : [])
-  : resolution.lasting ? [resolution.lasting] : [];
+  : [...resolution.lasting ? [resolution.lasting] : [],
+    ...resolution.kind === "save" && resolution.lastingOnPass ? [resolution.lastingOnPass] : []];
 
 export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
 

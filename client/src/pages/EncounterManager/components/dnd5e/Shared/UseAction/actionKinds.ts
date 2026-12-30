@@ -68,5 +68,14 @@ export function affectedLabel(key: UseDefinitionKey, name: string) {
   }
 }
 
+/** The same for a target that saved, where a success leaves something too. */
+export function passedLabel(key: UseDefinitionKey, name: string) {
+  switch (key) {
+    case "xphb/ottos-irresistible-dance": return "Dances until the end of its next turn";
+    case "xphb/flesh-to-stone": return "Speed 0 until the start of the caster’s next turn";
+    default: return `Affected by ${name}`;
+  }
+}
+
 export const conditionList = (conditions: readonly string[]) =>
   conditions.map(name => name[0].toUpperCase() + name.slice(1)).join(" and ");

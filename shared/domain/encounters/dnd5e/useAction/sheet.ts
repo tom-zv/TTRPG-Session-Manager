@@ -273,11 +273,14 @@ function spellResolution(definition: SpellDefinition, spell: PcSpellView, above:
     }
     case "save": {
       if (spell.dc === undefined) return missing;
-      const { damage } = resolution;
+      const { damage, lastingOnPass } = resolution;
+      if (lastingOnPass && (targeting.max?.base !== 1 || targeting.max.perLevel)) {
+        return refuse("unsupported", "A success leaves its own effect only for a spell with one target. Cast it from the sheet.");
+      }
       const fixed = flat + (damage?.flat ?? 0);
       return {
         kind: "save", ability: resolution.ability, dc: spell.dc, ...invocation,
-        ...(resolution.lasting && { lasting: { ...resolution.lasting, ...slotted } }),
+        ...(resolution.lasting && { lasting: { ...resolution.lasting, ...slotted } }), ...(lastingOnPass && { lastingOnPass }),
         ...(damage && { damage: {
           damageType: damage.damageType, roll: roll(damage.dice, fixed), onPass: damage.onPass,
           ...(damage.others && { others: damage.others.map(part => ({ damageType: part.damageType, roll: roll(part.dice) })) }),

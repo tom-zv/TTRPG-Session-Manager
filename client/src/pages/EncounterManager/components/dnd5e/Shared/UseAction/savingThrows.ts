@@ -1,6 +1,6 @@
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { blightTarget } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
+import { matchesType } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UseDefinitionKey, UseResolution } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { rollDie, type Die } from "../dice.js";
@@ -17,10 +17,12 @@ export function savingThrow(member: DnD5eEntity, key: UseDefinitionKey, { abilit
   if (physical && member.conditions?.some(row => /^(paralyzed|petrified|stunned|unconscious)$/i.test(row.name.trim()))) {
     return { detail: `Automatically fails ${ability.toUpperCase()}. Mark the final result after any exceptions.` };
   }
-  if (key === "xphb/blight") {
-    const target = blightTarget(member.creatureType);
-    if (target === "plant") return { detail: "Plant · Automatically fails CON. Use the sheet and Damage for Legendary Resistance or another exception." };
-    if (target === "unknown") return { detail: "Check the type at the table. Plants automatically fail." };
+  const decided = spellDefinition(key)?.typeDecides;
+  if (decided) {
+    const fails = decided.mark === "fail";
+    const matches = matchesType(member.creatureType, decided.type);
+    if (matches === "yes") return { detail: `${decided.type} · Automatically ${fails ? "fails" : "passes"} ${ability.toUpperCase()}. ${decided.exception}` };
+    if (matches === "unknown") return { detail: `Check the type at the table. ${decided.type}s automatically ${fails ? "fail" : "pass"}.` };
   }
   const construct = shatter && /\bconstruct\b/i.test(member.creatureType ?? "");
   const restrained = ability === "dex" && member.conditions?.some(row => /^restrained$/i.test(row.name.trim()));

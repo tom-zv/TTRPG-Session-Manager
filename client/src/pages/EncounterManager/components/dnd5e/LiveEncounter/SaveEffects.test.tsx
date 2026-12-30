@@ -11,7 +11,7 @@ import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { spellRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
+import { spellRecordText, useFingerprint as fingerprintOf } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { CLERIC, creature, mira, sheetIntent, sheetSpell, spellRecord, type SpellKey } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -28,6 +28,9 @@ vi.mock("src/services/SocketService/socket.js", async () => (await import("src/t
 const wave = spellDefinition("xphb/destructive-wave")!;
 wave.text = spellRecordText(spellRecord("destructiveWave"));
 spellDefinition("xphb/calm-emotions")!.text = spellRecordText(spellRecord("calmEmotions"));
+const stone = spellDefinition("xphb/flesh-to-stone")!;
+stone.text = spellRecordText(spellRecord("stone"));
+stone.ordinaryClass!.components = fingerprintOf("V, S", "");
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const USE = "22222222-2222-4222-8222-222222222222";
@@ -45,6 +48,7 @@ const SPELLS = {
   sunburst: { className: "Cleric", level: 15, components: "V, S, M (a piece of sunstone)" },
   energy: { className: "Cleric", level: 5, components: "V, S" },
   calmEmotions: { className: "Cleric", level: 5, components: "V, S" },
+  stone: { className: "Druid", level: 11, components: "V, S" },
 } satisfies Partial<Record<SpellKey, { className: string; level: number; components: string }>>;
 type Cast = keyof typeof SPELLS;
 
@@ -324,4 +328,58 @@ test("a returned Calm Emotions keeps the player's outcome, which the GM reads an
   await user.click(form.getByRole("button", { name: "Send again" }));
   await waitFor(() => expect(commands).toHaveLength(2));
   expect(commands[1]).toMatchObject({ kind: "send", intent: { choice: "suppress-charm-and-fear" } });
+});
+
+/** The GM opens the caster's own use and points it at the Goblin. */
+async function pointAtGoblin(user: User, spell: string) {
+  await user.keyboard("{Escape}{Control>}");
+  await user.click(await screen.findByRole("button", { name: "Mira" }));
+  await user.keyboard("{/Control}");
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Use" }));
+  await user.click(await screen.findByRole("button", { name: new RegExp(`${spell}.*action`, "i") }));
+  const form = await review(spell);
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name: /Mira/, pressed: true }));
+  await user.click(form.getByRole("button", { name: /Goblin/ }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+  return form;
+}
+
+test("the GM reads what a success and a failure leave, and that an immune target keeps nothing", async () => {
+  table("stone", { goblin: { creatureType: "Humanoid", conditionImmunities: [{ conditionName: "restrained" }] } });
+  const user = open("gm");
+  const form = await pointAtGoblin(user, "Flesh to Stone");
+  await user.click(row(form, /Goblin/).getByRole("button", { name: "Fail" }));
+  expect(form.getByText("Failed · Immune · Nothing stays on it")).toBeVisible();
+  await user.click(row(form, /Goblin/).getByRole("button", { name: "Pass" }));
+  expect(form.getByText("Saved · Speed 0 until the start of the caster’s next turn")).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: { intent: { rolls: { marks: [{ instanceId: GOBLIN, mark: "pass" }] } } } }]);
+});
+
+test("a Construct offers the GM a success alone", async () => {
+  table("stone", { goblin: { creatureType: "Construct" } });
+  const form = await pointAtGoblin(open("gm"), "Flesh to Stone");
+  expect(row(form, /Goblin/).getByRole("button", { name: "Pass" })).toBeVisible();
+  expect(row(form, /Goblin/).queryByRole("button", { name: "Fail" })).toBeNull();
+  expect(form.getByText(/Construct · Automatically passes CON/)).toBeVisible();
+});
+
+test("the player reads both outcomes and never the target's type", async () => {
+  table("stone", { goblin: { creatureType: "Construct" } });
+  const user = open("phone");
+  const use = await within(await screen.findByRole("region", { name: "My Sheet" })).findByRole("button", { name: "Use" });
+  await waitFor(() => expect(use).toBeEnabled());
+  await user.click(use);
+  await user.click(await screen.findByRole("button", { name: /Flesh to Stone.*Druid/ }));
+  const form = await review("Flesh to Stone");
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name: /Goblin/ }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+  expect(form.getByText(/Failure: Restrained.*Success: Speed 0/)).toBeVisible();
+  expect(form.queryByText(/Construct · /)).toBeNull();
+  expect(form.queryByRole("button", { name: "Pass" })).toBeNull();
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: { rolls: { kind: "save", marks: [] } } }]));
 });

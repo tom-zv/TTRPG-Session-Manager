@@ -5,7 +5,7 @@ import { sameConcentration, type HeldConcentration } from "../combat/application
 import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
 import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
-import { blightTarget } from "./modifiers.js";
+import { matchesType } from "./modifiers.js";
 import { spellDefinition, targetType } from "./definitions.js";
 import { hexDice, inRoll, rollIssue, strikeDice, strikeLabel } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
@@ -172,19 +172,20 @@ function checkTargets(targets: readonly UseMember[], { rolls }: UseIntent, board
   });
 }
 
-/** The application this use leaves. One that goes by HP has none until its branch is answered. */
+/** The application this use leaves. One that goes by HP has none until its branch is answered, and a success can leave its own. */
 function lastingOf({ resolution }: BoundUse, rolls: UseRolls) {
   if (resolution.kind === "threshold") {
     const branch = rolls.kind === "threshold" && rolls.branch && resolution[rolls.branch];
     return branch && branch.does === "lasting" ? branch.lasting : undefined;
   }
+  if (resolution.kind === "save" && resolution.lastingOnPass && rolls.kind === "save" && rolls.marks[0]?.mark === "pass") return resolution.lastingOnPass;
   return resolution.kind === "heal" ? undefined : resolution.lasting;
 }
 const holds = (held: HeldConcentration | undefined): held is HeldConcentration => !!held && (held.manual || held.applications.length > 0);
 
 /** Casting ends the earlier concentration, whoever saves. The person agrees to exactly what is held now, never to a later hold. */
 function checkConcentration({ replaces, rolls }: UseIntent, { held }: UseBoard, use: BoundUse, issues: Issues) {
-  const needed = !!lastingOf(use, rolls)?.concentration && holds(held);
+  const needed = !!(use.resolution.lasting ?? lastingOf(use, rolls))?.concentration && holds(held);
   if (needed && !replaces) issues.ask("Confirm that this ends what the actor concentrates on now.", {}, "concentration");
   else if (replaces && !(needed && sameConcentration(replaces, held))) {
     issues.block("concentration", needed ? "What the actor concentrates on has changed. Confirm again." : "This ends no concentration. Review it again.");
@@ -337,6 +338,7 @@ function settleSave(use: BoundUse, resolution: UseSave, rolls: Extract<UseRolls,
     checkTotal(rolls.others?.[index], part.roll, issues, `the ${part.damageType} damage`, index + 1))];
   const portions = damage && totals.every(amount => amount !== undefined)
     ? [damage, ...others].map((part, index) => ({ amount: totals[index]!, damageType: part.damageType })) : undefined;
+  const decided = spellDefinition(use.definition.key)?.typeDecides;
   const outcomes = targets.flatMap((target): UseOutcome[] => {
     const { instanceId } = target;
     const mark = marks.get(instanceId)?.mark;
@@ -348,8 +350,8 @@ function settleSave(use: BoundUse, resolution: UseSave, rolls: Extract<UseRolls,
       issues.block("answer", "Petrification grants Resistance to damage. Resolve this cast with the sheet and Damage.", { instanceId });
       return [];
     }
-    if (seat === "gm" && use.definition.key === "xphb/blight" && mark === "pass" && blightTarget(target.creatureType) === "plant") {
-      issues.block("answer", "Plants automatically fail against Blight. Resolve exceptions such as Legendary Resistance with the sheet and Damage.", { instanceId });
+    if (seat === "gm" && decided && mark !== decided.mark && matchesType(target.creatureType, decided.type) === "yes") {
+      issues.block("answer", `${decided.type}s automatically ${decided.mark === "fail" ? "fail" : "succeed"} against ${use.name}. ${decided.exception}`, { instanceId });
       return [];
     }
     if (seat === "gm" && use.definition.key === "xphb/blindness-deafness" && mark === "fail" && target.hasBlindnessDeafness) {
@@ -359,7 +361,7 @@ function settleSave(use: BoundUse, resolution: UseSave, rolls: Extract<UseRolls,
     const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";
     if (damage && share !== "zero" && !portions) return [];
     return [{
-      ...member(target), result: mark, affected: mark === "fail" && !!resolution.lasting,
+      ...member(target), result: mark, affected: !!(mark === "fail" ? resolution.lasting : resolution.lastingOnPass),
       effect: portions && share !== "zero" ? { kind: "damage", portions, share } : { kind: "none" },
     }];
   });

@@ -55,6 +55,7 @@ export type UseDefinitionKey =
   | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles"
   | "xphb/dissonant-whispers" | "xphb/finger-of-death" | "xphb/disintegrate" | "xphb/harm" | "xphb/befuddlement"
   | "xphb/vitriolic-sphere" | "xphb/phantasmal-killer" | "xphb/weird"
+  | "xphb/ottos-irresistible-dance" | "xphb/flesh-to-stone"
   | "xphb/hex" | "xphb/heroism" | "xphb/blink" | "xphb/detect-magic" | "xphb/detect-evil-and-good" | "xphb/detect-poison-and-disease"
   | "xphb/telepathy"
   | "xphb/conjure-barrage" | "xphb/conjure-volley" | "xphb/fly" | "xphb/shield-of-faith" | "xphb/spider-climb" | "xphb/tongues";
@@ -246,6 +247,8 @@ export interface UseSave {
   /** Each type in `others` has its own roll, share and defenses. `choice`: the caster names the last one. */
   damage?: { damageType: string; roll: UseRoll; woundedRoll?: UseRoll; others?: { damageType: string; roll: UseRoll }[]; choice?: boolean; onPass: "half" | "zero" };
   lasting?: UseLasting;
+  /** What a success leaves instead. Only a use with one target has it, so a cast still leaves one application at most. */
+  lastingOnPass?: UseLasting;
 }
 
 /** What becomes of a target on one side of the limit. `dies`: it drops to 0 HP and is dead, without damage. */

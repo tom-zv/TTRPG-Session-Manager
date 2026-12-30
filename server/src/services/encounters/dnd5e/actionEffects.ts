@@ -15,6 +15,8 @@ type Apply = Extract<EffectChange, { type: "apply" }>;
 export type ActionEffect = {
   change: Apply | Extract<EffectChange, { type: "endConcentration" | "remove" }>;
   context?: EffectContext;
+  /** The cast ends the earlier concentration although what it leaves takes none, as after a successful save. */
+  endsHold?: true;
 };
 
 const riders = new Map<string, SpellRider>([
@@ -98,7 +100,8 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
       ...(lasting.variantKey && { variantKey: lasting.variantKey }),
       ...(lasting.reminder && { overrides: { reminders: [{ context: "active" as const, text: lasting.reminder }] } }),
       ...(name && { cast: { name, printing: "revised" } }),
-      ...(intent.replaces && { concentration: "replace", replaces: intent.replaces }) },
+      ...(intent.replaces && lasting.concentration && { concentration: "replace", replaces: intent.replaces }) },
+    ...(intent.replaces && !lasting.concentration && { endsHold: true as const }),
     ...(save && { context: { sourceDC: save.dc } }),
   };
 }

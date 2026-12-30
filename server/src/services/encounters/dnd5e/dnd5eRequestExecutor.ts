@@ -1189,10 +1189,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     /** What a use leaves. A first save can end the caster's own new concentration at once. */
-    private resolveLasting({ change, context }: ActionEffect) {
+    private resolveLasting({ change, context, endsHold }: ActionEffect) {
         const board = rosterState(this.state);
         const prior = normalizeEffects(board);
-        const next = changeEffects(prior, board, change, context);
+        const free = endsHold && change.type === "apply" && typeof change.source === "number"
+            ? changeEffects(prior, board, { type: "endConcentration", instanceId: change.source }) : prior;
+        const next = free && changeEffects(free, board, change, context);
         if (!next) throw new Error("Review the current effect and its timing.");
         return effectReplay(prior, next, change) ?? undefined;
     }

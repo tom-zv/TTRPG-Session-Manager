@@ -160,6 +160,14 @@ const spells = {
     id: 130, name: "Power Word Stun", level: 8, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "Stand-in text. Holds a creature with few HP and slows any other.",
   },
+  dance: {
+    id: 131, name: "Otto's Irresistible Dance", level: 6, range: "30 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "Stand-in text. Makes one creature dance.",
+  },
+  stone: {
+    id: 132, name: "Flesh to Stone", level: 6, range: "60 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "Stand-in text. Slowly petrifies one creature.",
+  },
   // Stand-in text for the next three: a test sets the definition's `text` to match.
   command: {
     id: 115, name: "Command", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,

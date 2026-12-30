@@ -3,7 +3,7 @@ import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { saveOf, spellDefinition, targetType } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { blightTarget, halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
+import { halfDamageTraits, matchesType } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -14,7 +14,7 @@ import { parseAmount } from "../amount.js";
 import { rollDice } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
-import { actionKind, affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
+import { actionKind, affectedLabel, conditionList, lastingNote, needsSlot, passedLabel, tableFacts } from "./actionKinds.js";
 import { CastChoice } from "./CastChoice.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
@@ -148,12 +148,13 @@ export function SaveReview(props: ChoiceProps) {
     if (!outcome || choosesType && !use.damageType) return undefined;
     if (!save?.damage) {
       if (!outcome.affected) return "Saved · unaffected";
+      if (outcome.result === "pass") return `Saved · ${passedLabel(definition!.key, entry.name)}`;
       if (chooseCondition && !use.impairment) return "Failed · Choose a condition";
       // Without a condition there is nothing for an immunity to stop.
       if (!conditions.length) return `Failed · ${affectedLabel(definition!.key, entry.name)}`;
       const { label, ruling } = conditionPreview(member, conditions);
       if (ruling) specialSave ??= `${name(member)} has a conditional immunity. Resolve this action manually.`;
-      if (!save?.lasting?.keepsImmune) return `Failed · ${label}`;
+      if (!save?.lasting?.keepsImmune) return `Failed · ${label}${label === "Immune" && save?.lastingOnPass ? " · Nothing stays on it" : ""}`;
       // The spell still takes this target, so immunity to the condition is not the whole result.
       return `Failed · ${affectedLabel(definition!.key, entry.name)} · ${label === "Immune" ? `Immune to ${conditionList(conditions)}` : label}`;
     }
@@ -275,7 +276,8 @@ export function SaveReview(props: ChoiceProps) {
   const locked = isGm && !!proposal;
   const max = preview?.use.targeting.max;
   const onSave = save?.damage?.onPass === "half" ? " · Half on a save" : save?.damage ? " · No damage on a save" : "";
-  const plant = isGm && definition?.key === "xphb/blight" && picked.length === 1 && blightTarget(picked[0].creatureType) === "plant";
+  const decided = isGm && definition ? spellDefinition(definition.key)?.typeDecides : undefined;
+  const only = decided && picked.length === 1 && matchesType(picked[0].creatureType, decided.type) === "yes" ? shown[decided.mark] : undefined;
   const who = preview && targetType(preview.use.targeting.who) || "creature";
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={[(attacks ? "Ranged spell attack, then " : "") + (save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : attacks ? "a save" : "Saving throw"),
@@ -285,7 +287,7 @@ export function SaveReview(props: ChoiceProps) {
     targets={listed} roster={targets.members.map(member => recipient(member))}
     onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={() => change({ picking: true })}
-    marks={isGm ? plant ? ["Fail"] : ["Pass", "Fail"] : undefined} onMark={isGm ? (id, answer) => mark(id, answer) : undefined} onRoll={isGm ? roll : undefined}
+    marks={isGm ? only ? [only] : ["Pass", "Fail"] : undefined} onMark={isGm ? (id, answer) => mark(id, answer) : undefined} onRoll={isGm ? roll : undefined}
     agonizing={save?.agonizing !== undefined
       ? { modifier: save.agonizing, selected: use.agonizing, change: agonizing => change({ agonizing, wounded: undefined }, "") } : undefined}
     amount={dice && save?.damage && { label: damageLabel(save.damage.damageType), dice: dice.text,
