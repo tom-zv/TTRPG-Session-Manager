@@ -79,7 +79,7 @@ test.each(["Hex", "Hunter's Mark"])("%s needs a GM ruling only when its caster h
     const effects = changeEffects(normalizeEffects(roster), roster,
       { type: "apply", source, targets: [{ instanceId: recipient }], preset: { name, concentration: true } })!;
     const { participants } = actionBoardFacts({ ...roster, effects }, "run", gm, roster.entityStates[1], roster.entityStates, () => undefined);
-    return reviewUse(intent, subject, board(gm ? "gm" : "player", participants));
+    return reviewUse(intent, subject, board(gm ? "gm" : "player", [...participants]));
   }
   expect(check(false, 1, 2)).toMatchObject({ preview: { status: "ready", route: "gm" } });
   expect(check(true, 0, 2)).toMatchObject({ preview: { status: "ready" } });
