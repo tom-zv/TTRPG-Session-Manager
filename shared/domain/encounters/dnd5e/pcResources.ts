@@ -335,6 +335,26 @@ export function pcRitualAvailable(spell: PcSpellView, source?: PcSpellSource): b
     && (spell.rights?.ritual ?? !!(spell.ritual && (spell.prepared || (spell.inSpellbook && source?.ritualFromSpellbook))));
 }
 
+/** The one spell that spends Hit Dice with its slot. */
+const spendsHitDice = ({ name, source }: PcSpellView) => name.trim().toLowerCase() === "arcane vigor" && source === "XPHB";
+
+/** One die more for each slot level above 2, which is the slot's own level. */
+function planHitDice(sheet: PcSheet, play: PcPlayState, { hitDice = [], expected }: Extract<SpellCommand, { kind: "cast" }>, most: number): PcPlayState | Failure {
+  const pools = new Set(hitDice.map(row => row.poolId));
+  const total = hitDice.reduce((sum, row) => sum + row.count, 0);
+  if (pools.size !== hitDice.length || total < 1 || total > most) return invalid("hitDice", `Choose 1 to ${most} Hit Dice for this slot.`);
+  let next = play;
+  for (const { poolId, count } of hitDice) {
+    const pool = sheet.calculated.pools.find(entry => entry.id === poolId);
+    if (pool?.kind !== "hitDie") return invalid("hitDice", "Choose Hit Dice of the character's own classes.");
+    if (count > pool.current) return conflict("resource", `Only ${pool.current} of the ${pool.label} Hit Dice are unspent.`, "play");
+    const result = planPool({ ...sheet, play: next }, { kind: "spendPool", poolId, amount: count, expected });
+    if ("ok" in result) return result;
+    next = result.change.play ?? next;
+  }
+  return next;
+}
+
 function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   const source = sheet.build.spellSources.find(entry => entry.id === command.sourceId);
   const spell = sheet.calculated.spells.find(entry => entry.id === command.spellId && entry.sourceId === command.sourceId);
@@ -368,6 +388,9 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   }
   if (command.feyMinute && spell.rangerGrant !== "reinforcements") {
     return conflict("eligibility", "Only Fey Reinforcements can shorten this spell. Choose a payment again to cast normally.", "build");
+  }
+  if (command.hitDice && (!spendsHitDice(spell) || payment.kind !== "slot")) {
+    return conflict("eligibility", "Only Arcane Vigor cast with a slot spends Hit Dice.", "build");
   }
   const blocked = druidSpellBlock(sheet, spell);
   if (blocked) return conflict("eligibility", blocked, "play");
@@ -422,7 +445,10 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
 
   if (!pact) {
     const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount, expected: command.expected });
-    return "ok" in result ? result : { ...result, cast };
+    if ("ok" in result) return result;
+    if (!command.hitDice) return { ...result, cast };
+    const play = planHitDice(sheet, result.change.play ?? sheet.play, command, cast.castLevel);
+    return "ok" in play ? play : { change: { ...result.change, play }, cast };
   }
   // The use and the slot go together: a refusal of either leaves both.
   let { play } = sheet;

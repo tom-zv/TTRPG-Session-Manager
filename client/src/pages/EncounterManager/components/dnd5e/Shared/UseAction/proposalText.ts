@@ -24,6 +24,7 @@ export function proposalLine({ intent, castLevel }: ActionProposal) {
     rolls.kind === "attackSave" && rolls.damage !== undefined && `${rolls.damage} on a failed save`,
     rolled !== undefined && `${rolled} rolled`,
     rolls.kind === "attack" && rolls.grade !== "miss" && drainsTarget(intent.definition.key) && "Heals half the damage dealt",
+    rolls.kind === "heal" && rolls.dice && `${rolls.dice.reduce((sum, row) => sum + row.count, 0)} Hit Dice`,
     divided !== undefined && `${divided} ${grantsTempHp(intent.definition.key) ? "temporary " : ""}HP divided`,
     payment.kind === "slot" && `Level ${castLevel} slot ${payment.marked ? "already marked" : "on Apply"}`,
     replaces && "Ends concentration",

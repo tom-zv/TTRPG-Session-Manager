@@ -7,7 +7,7 @@ import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
 import { matchesType } from "./modifiers.js";
 import { spellDefinition, targetType } from "./definitions.js";
-import { hexDice, inRoll, rollIssue, strikeDice, strikeLabel } from "./rolls.js";
+import { hexDice, hitDiceRoll, inRoll, rollIssue, strikeDice, strikeLabel } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
 import type {
@@ -46,8 +46,10 @@ function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): Us
       return refused("unbound", "This combatant is not linked to its character sheet, so nothing can be marked there.");
     }
     const { rolls } = intent;
-    bound = bindPcUse(subject.sheet, source, payment, subject.evidence,
-      rolls.kind === "attack" || rolls.kind === "save" ? rolls.agonizing : undefined);
+    bound = bindPcUse(subject.sheet, source, payment, subject.evidence, {
+      ...((rolls.kind === "attack" || rolls.kind === "save") && { agonizing: rolls.agonizing }),
+      ...(rolls.kind === "heal" && { dice: rolls.dice }),
+    });
   }
   if (!bound.ok) return bound;
   const { definition, fingerprint } = bound.use;
@@ -238,11 +240,19 @@ const granted = (target: UseMember, amount: number): UseOutcome => ({ ...member(
 
 function settleHeal(resolution: Extract<UseResolution, { kind: "heal" }>, rolls: Extract<UseRolls, { kind: "heal" }>,
   targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues): Settled {
-  if (rolls.total !== undefined && resolution.by !== "roll") issues.block("answer", "This healing takes no rolled total.");
+  if (rolls.total !== undefined && resolution.by !== "roll" && resolution.by !== "hitDice") issues.block("answer", "This healing takes no rolled total.");
   if (rolls.amounts && resolution.by !== "pool") issues.block("answer", "This healing is not divided among the targets.");
+  if (rolls.dice && resolution.by !== "hitDice") issues.block("answer", "This healing spends no Hit Dice.");
   switch (resolution.by) {
     case "roll": {
       const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
+      return { rolls, outcomes: total === undefined ? [] : targets.map(target => healed(target, total)) };
+    }
+    case "hitDice": {
+      const picked = hitDiceRoll(resolution, rolls.dice);
+      if ("open" in picked) issues.ask(picked.open);
+      else if ("wrong" in picked) issues.block("answer", picked.wrong);
+      const total = "roll" in picked ? checkTotal(rolls.total, picked.roll, issues, "the healing") : undefined;
       return { rolls, outcomes: total === undefined ? [] : targets.map(target => healed(target, total)) };
     }
     case "fixed": return { rolls, outcomes: targets.map(target => healed(target, resolution.amount)) };

@@ -31,6 +31,9 @@ spellDefinition("xphb/calm-emotions")!.text = spellRecordText(spellRecord("calmE
 const stone = spellDefinition("xphb/flesh-to-stone")!;
 stone.text = spellRecordText(spellRecord("stone"));
 stone.ordinaryClass!.components = fingerprintOf("V, S", "");
+const vigor = spellDefinition("xphb/arcane-vigor")!;
+vigor.text = spellRecordText(spellRecord("vigor"));
+vigor.ordinaryClass!.components = fingerprintOf("V, S", "");
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const USE = "22222222-2222-4222-8222-222222222222";
@@ -49,6 +52,7 @@ const SPELLS = {
   energy: { className: "Cleric", level: 5, components: "V, S" },
   calmEmotions: { className: "Cleric", level: 5, components: "V, S" },
   stone: { className: "Druid", level: 11, components: "V, S" },
+  vigor: { className: "Sorcerer", level: 5, components: "V, S" },
 } satisfies Partial<Record<SpellKey, { className: string; level: number; components: string }>>;
 type Cast = keyof typeof SPELLS;
 
@@ -62,9 +66,10 @@ function casterSheet(key: Cast): PcSheet {
     owner.spellcasting = className === "Paladin" ? "half" : "full";
     owner.origin = { ...owner.origin, name: className, applied: [pcSpellMark(spell.id, "level", 1, "classLevel")] };
     owner.level = level;
+    if (className === "Sorcerer") owner.hitDie = 6;
     build.classes = build.classes.filter(row => row.origin.name !== "Wizard");
     build.spellSources = [{ ...build.spellSources[0], origin: { name: className, book: "XPHB", catalogId: owner.origin.catalogId },
-      ability: className === "Paladin" ? "cha" : "wis", spells: [spell] }];
+      ability: className === "Paladin" || className === "Sorcerer" ? "cha" : "wis", spells: [spell] }];
   } });
   const current = projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: base.context,
     play: { ...base.play, preparedSpellIds: [spell.id] } });
@@ -382,4 +387,36 @@ test("the player reads both outcomes and never the target's type", async () => {
   expect(form.queryByRole("button", { name: "Pass" })).toBeNull();
   await user.click(form.getByRole("button", { name: "Send to GM" }));
   await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: { rolls: { kind: "save", marks: [] } } }]));
+});
+
+test("a Sorcerer picks Hit Dice of two sizes, enters one total and applies it themselves", async () => {
+  table("vigor");
+  const user = open("phone");
+  const use = await within(await screen.findByRole("region", { name: "My Sheet" })).findByRole("button", { name: "Use" });
+  await waitFor(() => expect(use).toBeEnabled());
+  await user.click(use);
+  await user.click(await screen.findByRole("button", { name: /Arcane Vigor.*Sorcerer/ }));
+  const form = await review("Arcane Vigor");
+  const apply = form.getByRole("button", { name: "Apply" });
+  expect(form.getByText("Choose 1 to 2 Hit Dice to spend.")).toBeVisible();
+  expect(form.queryByLabelText("Healing")).toBeNull();
+  const dice = within(form.getByRole("group", { name: "Hit Dice to spend" }));
+  await user.selectOptions(dice.getByRole("combobox", { name: /Sorcerer d6 · 5 left/ }), "1");
+  await type(user, form.getByLabelText("Healing"), "4");
+  expect(apply).toBeEnabled();
+  // Another pick rolls other dice, so the total is asked for again.
+  await user.selectOptions(dice.getByRole("combobox", { name: /Fighter d8 · 3 left/ }), "2");
+  expect(form.getByText("This slot spends at most 2 Hit Dice.")).toBeVisible();
+  await user.selectOptions(dice.getByRole("combobox", { name: /Fighter d8/ }), "1");
+  expect(form.getByLabelText("Healing")).toHaveDisplayValue("");
+  expect(apply).toBeDisabled();
+  await user.click(form.getByRole("button", { name: "Roll" }));
+  const total = Number((form.getByLabelText("Healing") as HTMLInputElement).value);
+  expect(total).toBeGreaterThanOrEqual(2);
+  expect(total).toBeLessThanOrEqual(14);
+  expect(form.getByRole("checkbox", { name: "I already used this slot and the Hit Dice" })).not.toBeChecked();
+  await user.click(apply);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: { intent: { payment: { marked: false }, rolls: { kind: "heal", total,
+    dice: [{ poolId: expect.stringContaining("hd:"), count: 1 }, { poolId: expect.stringContaining("hd:"), count: 1 }] } } } }]);
 });

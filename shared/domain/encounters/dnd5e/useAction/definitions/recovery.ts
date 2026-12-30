@@ -8,6 +8,16 @@ export const RECOVERY_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "stabilize" },
   },
   {
+    // PHB 2024 p. 242
+    key: "xphb/arcane-vigor", revision: 1, name: "Arcane Vigor", book: "XPHB", level: 2, text: "0jala8h8gke", timing: "bonus action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    school: "abjuration",
+    byHand: ["Check V and S. Roll the Hit Dice you pick and enter their total with your spellcasting modifier added once. The dice are spent with the slot.",
+      "Beacon of Hope makes each die its highest number. For a Periapt of Wound Closure or another item that changes Hit Dice, cast from the sheet and use Heal."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "heal", by: "hitDice", most: 2 }, checks: "healing", checksCast: true,
+  },
+  {
     // PHB 2024 p. 243
     key: "xphb/armor-of-agathys", revision: 1, name: "Armor of Agathys", book: "XPHB", level: 1, text: "13n3aqwzmc3", timing: "bonus action", applies: true,
     ordinaryClass: { classes: ["Warlock"], components: "0gc8pena920" },

@@ -22,6 +22,8 @@ export interface ActionDraft {
   otherTotals?: string[];
   /** A divided heal as typed, by instance ID. A target that is taken off keeps its amount for its return. */
   amounts?: Record<number, string>;
+  /** The Hit Dice picked for a heal that spends them, by pool. */
+  hitDice?: Partial<Record<import("shared/DTO/pcSheets/types.js").PcPoolId, number>>;
   retryId?: string;
   prior?: boolean;
   tempHpChoice?: Extract<UseIntent["rolls"], { kind: "tempHp" }>["choice"];

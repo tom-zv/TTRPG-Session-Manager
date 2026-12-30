@@ -234,7 +234,9 @@ export const noDefense = (targetId: number): NonNullable<UseActionRequest["attac
   ({ targetId, status: "known", defenses: [] });
 
 /** A real level choice on a bound character. The template's type is private to the GM. */
-export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard" | "Paladin" | "Warlock", name: string, rank: number, level: number, monster: object = {}) {
+export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard" | "Paladin" | "Warlock", name: string, rank: number, level: number, monster: object = {},
+  /** A class of their own beside it, for Hit Dice of another size. */
+  second?: { hitDie: number; level: number }) {
   const world = await pinnedWorld({ classFile: pinnedClasses([className.toLowerCase(), "XPHB"]), throughLevel: level });
   const klass = await world.option("class", className);
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
@@ -249,8 +251,10 @@ export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard" | "
     const [owner] = plan.build.classes;
     owner.origin = pcBuildOrigin(klass);
     owner.hitDie = className === "Wizard" ? 6 : className === "Paladin" ? 10 : 8;
+    const other = Array.from({ length: second?.level ?? 0 }, (_, index) => ({ level: level + index + 1, classId: "second", spells: [] }));
     return { ...plan, build: { ...plan.build,
-      levels: plan.build.levels.map(row => ({ ...row, spells: row.level === chosenAt ? [spellId] : [] })),
+      ...(second && { classes: [owner, { ...second, id: "second", origin: { name: "Guard" }, spellcasting: "none" }] }),
+      levels: [...plan.build.levels.map(row => ({ ...row, spells: row.level === chosenAt ? [spellId] : [] })), ...other],
       spellSources: [{ id: "book", origin: pcCatalogOrigin(klass), classId: owner.id,
         spells: [{ id: "chosen", name, spellId, level: rank, ...(className === "Wizard" && { inSpellbook: true }), availability: "preparable" }] }] } };
   }, LIN, monster);

@@ -1,4 +1,4 @@
-import type { PcFeature, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcFeature, PcHitDiceSpend, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import { castingTools } from "../artificer/casting.js";
 import { classCasting } from "../pcClassRules.js";
 import { pcSpellMarks } from "../pcSpellGrants.js";
@@ -222,10 +222,18 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
   return { ok: true, value: { spell, definition, fingerprint, bonus, needsFocus } };
 }
 
-const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
+/** Answers that change what is bound: whether Agonizing Blast is added, and the Hit Dice picked. */
+export interface BoundAnswers { agonizing?: boolean; dice?: PcHitDiceSpend[] }
+
+const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): Extract<UseSheetCommand, { kind: "cast" }> =>
   ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
 
-function spellResolution(definition: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
+/** A use already marked took its dice then, so the sheet only says how many there could have been. */
+const hitDicePools = (sheet: PcSheet, marked: boolean) => sheet.calculated.pools.flatMap(({ id, kind, label, die, current, capacity }) =>
+  kind === "hitDie" && die ? [{ poolId: id, label, die, left: marked ? capacity : current }] : []);
+
+function spellResolution(definition: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean,
+  dice: ReturnType<typeof hitDicePools> = []): UseResolution | UseRefusal {
   const { resolution, targeting, level, slotVariants, slotReminder } = definition;
   const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
   const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
@@ -244,6 +252,8 @@ function spellResolution(definition: SpellDefinition, spell: PcSpellView, above:
         case "fixed": return { kind: "heal", by: "fixed", amount: resolution.base + resolution.perLevel * above };
         case "full": return resolution;
         case "pool": return resolution;
+        case "hitDice": return spell.abilityModifier === undefined ? missing
+          : { kind: "heal", by: "hitDice", most: resolution.most + above, modifier: spell.abilityModifier, pools: dice };
       }
       break;
     case "attacks": {
@@ -345,7 +355,7 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
     : key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
     : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
     : attackRiders && (resolution.kind === "attack" || resolution.kind === "attacks") ? attackRiders
-    : definition.checksCast ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i
+    : definition.checksCast && checks !== "healing" ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : key === "xphb/blight" ? /^(?:Overchannel|Careful Spell)$/i
     : key === "xphb/circle-of-death" ? /^Careful Spell$/i
     : key === "xphb/shatter" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel)$/i : undefined;
@@ -368,7 +378,7 @@ function cantripCommand(sheet: PcSheet, spell: PcSpellView): UseSheetCommand | U
   return command;
 }
 
-function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evidence: UseEvidence, agonizing?: boolean): UseBinding {
+function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evidence: UseEvidence, { agonizing, dice }: BoundAnswers): UseBinding {
   const found = findSpell(sheet, source, evidence);
   if (!found.ok) return found;
   const { spell, definition, fingerprint } = found.value;
@@ -390,10 +400,12 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
     const result = askSheet(sheet, command, pool, payment.marked);
     if (!result.ok || !result.cast) return { ok: false, refusal: sheetIssue(result) ?? refuse("resource", "The sheet refuses this cast.") };
     castLevel = result.cast.castLevel;
-    change = payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command };
+    // The dice are judged with the other answers, so a pick that no longer fits keeps the rest of the draft.
+    const spends = definition.resolution.kind === "heal" && definition.resolution.by === "hitDice" && dice?.length;
+    change = payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command: spends ? { ...command, hitDice: dice } : command };
   }
   const above = definition.level === 0 ? sheet.calculated.cantripMultiplier - 1 : castLevel - definition.level;
-  const resolution = spellResolution(definition, spell, above, found.value.bonus, agonizing);
+  const resolution = spellResolution(definition, spell, above, found.value.bonus, agonizing, hitDicePools(sheet, payment.kind === "slot" && payment.marked));
   if ("code" in resolution) return { ok: false, refusal: resolution };
   const { who, max, facts } = definition.targeting;
   return { ok: true, use: {
@@ -482,9 +494,9 @@ function bindWind(sheet: PcSheet, source: FeatureSource, payment: UsePayment, ev
 
 /** Bind one grant and the payment chosen for it. Nothing is substituted: another copy, slot or printing is refused. */
 export function bindPcUse(
-  sheet: PcSheet, source: SpellSource | FeatureSource, payment: UsePayment, evidence: UseEvidence, agonizing?: boolean,
+  sheet: PcSheet, source: SpellSource | FeatureSource, payment: UsePayment, evidence: UseEvidence, answers: BoundAnswers = {},
 ): UseBinding {
-  return source.kind === "pcSpell" ? bindSpell(sheet, source, payment, evidence, agonizing) : bindWind(sheet, source, payment, evidence);
+  return source.kind === "pcSpell" ? bindSpell(sheet, source, payment, evidence, answers) : bindWind(sheet, source, payment, evidence);
 }
 
 type Offer = Pick<BoundUse, "coverage" | "applies" | "definition" | "fingerprint" | "timing"> & { payments: UsePaymentOption[] };

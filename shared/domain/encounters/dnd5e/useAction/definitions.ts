@@ -49,6 +49,8 @@ type SpellResolution =
     | { by: "fixed"; base: number; perLevel: number }
     | { by: "full" }
     | { by: "pool"; total: number; temporary?: true }
+    /** `most` dice at the spell's own level and one more for each slot level above, plus the casting modifier once. */
+    | { by: "hitDice"; most: number }
   ))
   | SpellAttacks
   /** `chosen`: `damageType` is empty and the definition's `choice` names it. `burst`: see `UseRoll.burst`.

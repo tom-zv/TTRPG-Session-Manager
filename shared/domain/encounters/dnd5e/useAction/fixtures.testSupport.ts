@@ -160,6 +160,10 @@ const spells = {
     id: 130, name: "Power Word Stun", level: 8, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "Stand-in text. Holds a creature with few HP and slows any other.",
   },
+  vigor: {
+    id: 133, name: "Arcane Vigor", level: 2, range: "Self", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Turns Hit Dice into healing.", higherLevels: "Stand-in text.",
+  },
   dance: {
     id: 131, name: "Otto's Irresistible Dance", level: 6, range: "30 feet", duration: "Concentration, up to 1 minute", concentration: true,
     description: "Stand-in text. Makes one creature dance.",
@@ -193,7 +197,7 @@ const spells = {
 export type SpellKey = keyof typeof spells;
 
 export const spellRecord = (key: SpellKey, changes: Partial<UseSpellRecord> = {}): UseSpellRecord =>
-  ({ ...spells[key], source: "XPHB", origin: "imported", castingTime: key === "word" || key === "massWord" ? "1 bonus action" : "1 action", ...changes });
+  ({ ...spells[key], source: "XPHB", origin: "imported", castingTime: key === "word" || key === "massWord" || key === "vigor" ? "1 bonus action" : "1 action", ...changes });
 
 /** The sheet's copy of one spell, as adding it from the Compendium stores it. */
 export function sheetSpell(key: SpellKey, id: string, changes: Partial<PcSpell> = {}): PcSpell {

@@ -48,7 +48,7 @@ async function binding(app: World, sheet: PcSheet, name: string, sourceId?: PcSp
 
 async function use(app: World, sheet: PcSheet, name: string, agonizing?: boolean) {
   const { source, evidence, offer } = await binding(app, sheet, name);
-  const locked = bindPcUse(sheet, source, { kind: "none" }, evidence, agonizing);
+  const locked = bindPcUse(sheet, source, { kind: "none" }, evidence, { agonizing });
   expect(offer).toMatchObject({ applies: true });
   expect(locked).toMatchObject({ ok: true, use: { fingerprint: "fingerprint" in offer && offer.fingerprint } });
   if (!locked.ok) throw new Error(locked.refusal.message);

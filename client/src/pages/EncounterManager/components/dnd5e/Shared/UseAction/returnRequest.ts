@@ -5,6 +5,7 @@ import type { ActionDraft } from "../../../../hooks/combatDraft.js";
 import { attackNote, attackOn, hexNote, strikeRolls } from "./strikes.js";
 import { parseAmount } from "../amount.js";
 import { healAmounts } from "./healAmounts.js";
+import { pickedDice } from "./hitDice.js";
 
 function reviewRolls({ definition, rolls }: ActionProposal["intent"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
   const { kind } = rolls;
@@ -21,7 +22,7 @@ function reviewRolls({ definition, rolls }: ActionProposal["intent"], targets: r
   if (kind === "heal") {
     if (rolls.amounts || use.amounts) return { kind, ...healAmounts(use.amounts, targets) };
     const total = parseAmount(input, true);
-    return { kind, ...(total !== null && { total }) };
+    return { kind, ...(total !== null && { total }), ...pickedDice(use.hitDice) };
   }
   if (kind === "attack") {
     const grade = use.attack;

@@ -1065,6 +1065,12 @@ export type PcRest =
 
 type PcExpected<K extends keyof PcRevisions> = { expected: Pick<PcRevisions, K> };
 export type PcPlantGrowth = "overgrowth" | "enrichment";
+/** How many dice to take from one Hit Die pool. */
+export interface PcHitDiceSpend {
+  poolId: PcPoolId;
+  count: number;
+}
+
 export type PcCastingPayment =
   | { kind: "slot"; poolId: PcPoolId }
   | { kind: "freeUse"; poolId: PcPoolId }
@@ -1097,7 +1103,9 @@ export type PcSheetCommand =
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true };
+      /** The Hit Dice Arcane Vigor spends with its slot. No other spell takes them. */
+      hitDice?: PcHitDiceSpend[] }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean; mysticSlot?: PcPoolId }
   ))

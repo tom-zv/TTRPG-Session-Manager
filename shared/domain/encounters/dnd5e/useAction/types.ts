@@ -1,4 +1,4 @@
-import type { PcAbility, PcFeatureId, PcPoolId, PcSheetCommand, PcSpellId, PcSpellSourceId, PcTiming } from "../../../../DTO/pcSheets/types.js";
+import type { PcAbility, PcFeatureId, PcHitDiceSpend, PcPoolId, PcSheetCommand, PcSpellId, PcSpellSourceId, PcTiming } from "../../../../DTO/pcSheets/types.js";
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
 import type { DnD5eEntityState } from "../entity.js";
 import type { Affiliation, TurnToken } from "../combat/rosterTypes.js";
@@ -55,7 +55,7 @@ export type UseDefinitionKey =
   | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles"
   | "xphb/dissonant-whispers" | "xphb/finger-of-death" | "xphb/disintegrate" | "xphb/harm" | "xphb/befuddlement"
   | "xphb/vitriolic-sphere" | "xphb/phantasmal-killer" | "xphb/weird"
-  | "xphb/ottos-irresistible-dance" | "xphb/flesh-to-stone"
+  | "xphb/arcane-vigor" | "xphb/ottos-irresistible-dance" | "xphb/flesh-to-stone"
   | "xphb/hex" | "xphb/heroism" | "xphb/blink" | "xphb/detect-magic" | "xphb/detect-evil-and-good" | "xphb/detect-poison-and-disease"
   | "xphb/telepathy"
   | "xphb/conjure-barrage" | "xphb/conjure-volley" | "xphb/fly" | "xphb/shield-of-faith" | "xphb/spider-climb" | "xphb/tongues";
@@ -133,8 +133,9 @@ export type UseRolls =
   | { kind: "stabilize" }
   /** Only a positive balance calls for a choice, including a tie. */
   | { kind: "tempHp"; expected: number; total?: number; choice?: "keep" | "replace" }
-  /** `total` answers a rolled heal and `amounts` a divided one. A fixed or full heal takes neither. */
-  | { kind: "heal"; total?: number; amounts?: { instanceId: number; amount: number }[] }
+  /** `total` answers a rolled heal and `amounts` a divided one. A fixed or full heal takes neither.
+   * `dice`: the Hit Dice picked for a heal that rolls those, and `total` is then their roll with the modifier in it. */
+  | { kind: "heal"; total?: number; dice?: PcHitDiceSpend[]; amounts?: { instanceId: number; amount: number }[] }
   | { kind: "attacks"; attacks: UseStrike[] }
   | {
     kind: "attack";
@@ -257,6 +258,12 @@ export type UseBranch =
   | { does: "damage"; damageType: string; roll: UseRoll }
   | { does: "lasting"; lasting: UseLasting };
 
+/** The caster's own Hit Dice, 1 to `most` of them. `left`: how many each pool can give, all of it for a use already marked. */
+export interface UseHitDice {
+  by: "hitDice"; most: number; modifier: number;
+  pools: { poolId: PcPoolId; label: string; die: number; left: number }[];
+}
+
 export type UseResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; range: number; lasting?: never }
@@ -268,6 +275,7 @@ export type UseResolution =
     | { by: "full" }
     /** Up to `total`, divided among the targets. `temporary`: temporary HP, which a target with as many keeps its own of. */
     | { by: "pool"; total: number; temporary?: true }
+    | UseHitDice
   ))
   | UseAttacks
   /** `chosen`: the caster names the damage type with `UseIntent.choice`. The parts have none until then.

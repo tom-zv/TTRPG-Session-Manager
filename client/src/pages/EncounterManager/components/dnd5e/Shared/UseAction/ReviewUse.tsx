@@ -4,7 +4,7 @@ import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { damagesOnMiss, selfOnly, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { hexDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
+import { hexDice, hitDiceRoll } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
 import { drainedHealing, hexStays, reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -12,6 +12,8 @@ import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDama
 import { rollBurst, rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { healAmounts } from "./healAmounts.js";
+import { pickedDice } from "./hitDice.js";
+import { HitDicePicker } from "./HitDicePicker.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, AttackModifiers, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
 import { actionKind, affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
@@ -93,6 +95,7 @@ export function ReviewUse(props: ChoiceProps) {
       <button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
   }
   const dividing = cast?.kind === "heal" && cast.by === "pool";
+  const spendsDice = cast?.kind === "heal" && cast.by === "hitDice";
   const chooseTempHp = kind === "tempHp" && actor.tempHp > 0;
   const choice = chooseTempHp ? use.tempHpChoice : undefined;
   const inputs = [changed ? "" : draft.input, ...use.otherTotals ?? []];
@@ -104,7 +107,7 @@ export function ReviewUse(props: ChoiceProps) {
     : kind === "tempHp" ? { kind, expected: actor.tempHp, ...(totals[0] !== null && { total: totals[0] }), ...(choice && { choice }) }
     : kind === "restore" ? { kind, ...(use.cure && { cause: use.cure }) }
     : kind === "stabilize" || kind === "buff" ? { kind }
-    : dividing ? { kind: "heal", ...healAmounts(use.amounts, picked) } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
+    : dividing ? { kind: "heal", ...healAmounts(use.amounts, picked) } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }), ...(spendsDice && pickedDice(use.hitDice)) };
   const unavailable = pool && !pool.available && !use.prior;
   const consent = concentrationConsent({ board, definition: definition.key,
     held: factsOnBoard.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
@@ -257,7 +260,11 @@ export function ReviewUse(props: ChoiceProps) {
         enter(String(total), faces ? `d8s: ${rolls.join(", ")}` : undefined);
       } };
   }
-  const fields = resolution?.kind === "heal" ? resolution.by === "roll" ? [field("Healing", resolution.roll, 0)] : [] :
+  const hitDice = resolution?.kind === "heal" && resolution.by === "hitDice" ? resolution : undefined;
+  const pick = hitDice && hitDiceRoll(hitDice, pickedDice(use.hitDice).dice);
+  const vigor = pick && "roll" in pick ? [{ ...field("Healing", pick.roll, 0),
+    roll: () => change({}, String(Math.max(0, pick.dice.reduce((sum, { count, sides }) => sum + rollDice(`${count}d${sides}`).total, hitDice!.modifier)))) }] : [];
+  const fields = resolution?.kind === "heal" ? resolution.by === "roll" ? [field("Healing", resolution.roll, 0)] : vigor :
     // A fixed grant has nothing to enter.
     resolution?.kind === "tempHp" ? resolution.roll.min === resolution.roll.max ? [] : [field("Temporary HP", resolution.roll, 0)] :
     needsDamage ? parts.map((part, i) => field((part.damageType ? part.damageType + " damage" : "Damage") + (missed ? " before halving" : ""), use.attack === "critical" ? part.critical : part.roll, i)) : [];
@@ -319,7 +326,7 @@ export function ReviewUse(props: ChoiceProps) {
       : `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
     : resolution?.kind === "restore" ? `Touch · One creature${sent ? " · End " + conditionList([sent.condition]) : ""}`
     : resolution?.kind === "stabilize" ? `One creature at 0 HP that isn’t dead · Within ${resolution.range} feet · No healing`
-    : self ? resolution?.kind === "tempHp" && !fields.length ? `Self · ${resolution.roll.min} temporary HP` : "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
+    : self ? resolution?.kind === "tempHp" && !fields.length ? `Self · ${resolution.roll.min} temporary HP` : hitDice ? "Self · Spend unspent Hit Dice" : "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : pooled !== undefined ? `${temporary ? `Up to ${max} creatures` : "Creatures"} you can see within 60 feet · ${pooled} ${temporary ? "temporary " : ""}HP to divide · ${left < 0 ? `${-left} too many` : `${left} left`}`
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : seen ? "One creature you can see within 60 feet" + (resolution.by === "fixed" ? ` · Restores ${resolution.amount} HP` : resolution.by === "full" ? " · Restores all its HP" : "")
@@ -347,6 +354,7 @@ export function ReviewUse(props: ChoiceProps) {
     modifiers={<>
       {attacking && <AttackModifiers dice={dice} change={canceled => change({ canceled })} />}
       {castChoice && <CastChoice choice={castChoice} value={use.choice} locked={locked} change={choice => change({ choice })} />}
+      {hitDice && <HitDicePicker resolution={hitDice} picks={use.hitDice} marked={!!use.prior} locked={locked} change={picks => change({ hitDice: picks }, "")} />}
     </>}
     attack={resolution?.kind === "attack" && !ruling ? {
       dice: [attackFormula(resolution.bonus, dice.rolling, bladeWard), use.rolledAttack].filter(Boolean).join(" · "),
@@ -365,7 +373,7 @@ export function ReviewUse(props: ChoiceProps) {
     levels={slot && !locked ? payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` })) : undefined}
     level={pool && payments.indexOf(pool)}
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, tempHpChoice: undefined, otherTotals: undefined }, "")}
-    priorUse={pool && !locked ? { label: slot ? "I already used this slot" : "Already marked on my sheet", checked: !!use.prior,
+    priorUse={pool && !locked ? { label: hitDice ? "I already used this slot and the Hit Dice" : slot ? "I already used this slot" : "Already marked on my sheet", checked: !!use.prior,
       change: prior => change({ prior }) } : undefined}
     consent={cure ?? consent.consent}
     timing={notes || (weapon || kind !== "heal" ? undefined : "For extra healing from other effects or items, use Heal instead.")}

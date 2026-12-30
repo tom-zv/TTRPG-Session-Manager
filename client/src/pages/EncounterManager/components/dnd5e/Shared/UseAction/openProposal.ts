@@ -1,6 +1,7 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
 import type { UseOpening } from "../../../../hooks/useCombatTargets.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { openDice } from "./hitDice.js";
 import { openStrike } from "./strikes.js";
 
 /**
@@ -32,6 +33,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
       ...(attacks.kind === "attacks" && { strikes: attacks.attacks.map(openStrike) }),
       ...(thrown && { strikes: [openStrike(thrown.strike)] }),
       ...(heal?.kind === "heal" && heal.amounts && { amounts: Object.fromEntries(heal.amounts.map(({ instanceId, amount }) => [instanceId, String(amount)])) }),
+      ...(heal?.kind === "heal" && heal.dice && { hitDice: openDice(heal.dice) }),
       ...(threshold?.branch && { branch: threshold.branch }),
       ...(save && { agonizing: save.agonizing, wounded: save.wounded, ...(save.others && { otherTotals: save.others.map(total => String(total ?? "")) }) }),
       ...(rolls.kind === "attack" && { attack: rolls.grade, agonizing: rolls.agonizing, bladeWard: rolls.bladeWard, hex: String(rolls.hex ?? ""),
