@@ -79,7 +79,8 @@ function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): 
     return { targets, rolls: keep ? old.rolls : { kind: "restore" } };
   }
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
-  const sameSave = dc === previous.dc && previous.intent.impairment === intent.impairment;
+  // A target may choose to fail for one outcome and not for another, so a changed choice asks for the saves again.
+  const sameSave = dc === previous.dc && previous.intent.impairment === intent.impairment && previous.intent.choice === intent.choice;
   const marks = sameSave && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
     target.instanceId === instanceId && old.targets.some(row => sameJson(row, target)))) : [];
   // The GM alone can enter the HP-dependent roll. Preserve it across a return

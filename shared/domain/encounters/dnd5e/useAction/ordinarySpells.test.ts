@@ -70,7 +70,7 @@ test("a melee hit rider matters to Thorn Whip and Chill Touch, without ruling ou
 });
 
 /** A level 17 Bard with Dominate Person as a level choice, so every slot that changes its clock is there. */
-test("the slot picks how long Dominate Person lasts, and its enchantment riders are noted", () => {
+test.each([["PHB", true], ["AU", false]] as const)("the slot picks how long Dominate Person lasts, and Split Enchantment from %s is noted: %s", (book, split) => {
   spellDefinition("xphb/dominate-person")!.text = spellRecordText(spellRecord("dominatePerson"));
   const spell = sheetSpell("dominatePerson", "dominate", { availability: "preparable" });
   spell.details = { ...spell.details!, components: "V, S" };
@@ -81,7 +81,7 @@ test("the slot picks how long Dominate Person lasts, and its enchantment riders 
     build.classes = [owner];
     build.spellSources = [{ ...build.spellSources[0], ability: "cha",
       origin: { name: "Bard", book: "XPHB", catalogId: owner.origin.catalogId }, spells: [spell] }];
-    build.features.push(feature("split", "Split Enchantment", "", { source: { name: "Split Enchantment", book: "PHB" } }), feature("beguiling", "Beguiling Magic", ""));
+    build.features.push(feature("split", "Split Enchantment", "", { source: { name: "Split Enchantment", book } }), feature("beguiling", "Beguiling Magic", ""));
   } });
   const sheet = { ...projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: base.context,
     play: { ...base.play, preparedSpellIds: [spell.id] } }), featureCatalog: base.featureCatalog };
@@ -96,7 +96,7 @@ test("the slot picks how long Dominate Person lasts, and its enchantment riders 
     return resolution.kind === "save" ? resolution.lasting?.variantKey : undefined;
   };
   expect([5, 6, 7, 8, 9].map(variant)).toEqual([undefined, "slot-6", "slot-7", "slot-8", "slot-8"]);
-  expect(cast(5).coverage).toMatchObject({ byHand: expect.arrayContaining([
-    expect.stringMatching(/Split Enchantment/), expect.stringMatching(/Beguiling Magic/),
-  ]) });
+  const notes = JSON.stringify(cast(5).coverage);
+  expect(notes).toContain("Beguiling Magic");
+  expect(notes.includes("Split Enchantment")).toBe(split);
 });

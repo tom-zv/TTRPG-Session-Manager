@@ -248,7 +248,8 @@ export function SaveReview(props: ChoiceProps) {
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, otherTotals: undefined }, "")}
     priorUse={locked || !pool ? undefined : { label: priorLabel, checked: !!use.prior, change: prior => change({ prior }) }}
     consent={consent?.consent}
-    modifiers={castChoice ? <CastChoice choice={castChoice} value={use.choice} locked={locked} change={choice => change({ choice })} />
+    modifiers={castChoice ? <CastChoice choice={castChoice} value={use.choice} locked={locked}
+        change={choice => change({ choice, ...(use.choice && { marks: {}, rolled: {} }) })} />
       : chooseCondition && <div className={s.cost} role="group" aria-label="Condition on a failed save">
       <span>On a failed save</span>
       {locked && use.impairment ? <strong>{conditionList([use.impairment])}</strong> :

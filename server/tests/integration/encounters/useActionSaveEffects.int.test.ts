@@ -204,6 +204,8 @@ test.skipIf(!pinned)("the word of a Command is the player's through Send, Return
   await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the word.", review }).expect(200);
   expect((await asToken(t.http.get(url), t.mira.token).expect(200)).body).toMatchObject({ proposals: [{ intent: { choice: "halt" } }] });
   await send(2, "flee").expect(200);
+  // Another word asks for the save again.
+  expect((await asToken(t.http.get(url), t.gm.token).expect(200)).body).toMatchObject({ proposals: [{ review: { rolls: { marks: [] } } }] });
   expect(await approve(3, "flee")).toEqual({ success: true });
   expect((await t.stored()).effects?.applications).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }],
     snapshot: { name: "Command", variant: { key: "flee" } } }]);
