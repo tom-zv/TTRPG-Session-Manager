@@ -78,7 +78,7 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
     if (lasting.conditions.length && !immunities) throw new Error("Check the target's condition immunities.");
     const { suppress, active, ruling } = conditionOutcome(lasting.conditions, immunities ?? []);
     if (ruling) throw new Error("A conditional immunity needs a ruling. Use the manual tools for this action.");
-    if (lasting.conditions.length && !active.length) continue;
+    if (lasting.conditions.length && !active.length && !lasting.keepsImmune) continue;
     targets.push({ instanceId, ...(suppress.length && { overrides: { suppress } }) });
   }
   if (!lasting || !targets.length) {

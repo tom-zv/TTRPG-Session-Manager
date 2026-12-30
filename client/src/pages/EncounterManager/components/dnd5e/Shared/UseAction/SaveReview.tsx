@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { targetType } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { blightTarget, halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionRequest.js";
@@ -108,7 +109,9 @@ export function SaveReview(props: ChoiceProps) {
       if (!conditions.length) return `Failed · ${affectedLabel(definition!.key, entry.name)}`;
       const { label, ruling } = conditionPreview(member, conditions);
       if (ruling) specialSave ??= `${name(member)} has a conditional immunity. Resolve this action manually.`;
-      return `Failed · ${label}`;
+      if (!save?.lasting?.keepsImmune) return `Failed · ${label}`;
+      // The spell still takes this target, so immunity to the condition is not the whole result.
+      return `Failed · ${affectedLabel(definition!.key, entry.name)} · ${label === "Immune" ? `Immune to ${conditionList(conditions)}` : label}`;
     }
     if (outcome.effect.kind !== "damage") return "Saved · no damage";
     const known = facts[index];
@@ -220,7 +223,7 @@ export function SaveReview(props: ChoiceProps) {
   const max = preview?.use.targeting.max;
   const onSave = save?.damage?.onPass === "half" ? " · Half on a save" : save?.damage ? " · No damage on a save" : "";
   const plant = isGm && definition?.key === "xphb/blight" && picked.length === 1 && blightTarget(picked[0].creatureType) === "plant";
-  const who = preview?.use.targeting.who === "humanoid" ? "Humanoid" : "creature";
+  const who = preview && targetType(preview.use.targeting.who) || "creature";
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={[save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : "Saving throw",
       max != null && `Up to ${max} ${who}${max === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}

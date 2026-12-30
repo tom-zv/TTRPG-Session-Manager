@@ -156,6 +156,16 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/protection-from-energy", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 310
+    key: "xphb/protection-from-poison", revision: 1, name: "Protection from Poison", book: "XPHB", level: 2, text: "0z3xvl3a0uc", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Druid", "Paladin", "Ranger"], components: "17g64q4awoz" },
+    school: "abjuration",
+    byHand: ["Check V, S, touch and willingness. This does not end Poisoned for you: end it on the target now.",
+      "For 1 hour, apply Advantage on saves against being Poisoned and Resistance to Poison damage at the table. The damage review does not apply them."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/protection-from-poison", conditions: [], concentration: false } },
+  },
+  {
     // PHB 2024 p. 312
     key: "xphb/resistance", revision: 1, name: "Resistance", book: "XPHB", level: 0, text: "2743ce0feen", timing: "action", applies: true,
     ordinaryClass: { classes: ["Cleric", "Druid"], components: "17g64q4awoz" },

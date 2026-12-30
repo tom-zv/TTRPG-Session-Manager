@@ -134,6 +134,17 @@ test.skipIf(!pinned)("Invisibility from a level 3 slot hides two allies and repl
   expect([await t.apps(), await t.left(3)]).toEqual([applied, before[1] - 1]);
 });
 
+test.skipIf(!pinned)("Protection from Poison leaves an existing Poisoned condition for the table to end", async () => {
+  const t = await caster("Protection from Poison", 2, "Cleric");
+  await t.send({ type: "effect", values: { type: "apply", source: CAPTAIN, targets: [{ instanceId: ORIN }],
+    preset: { name: "Venom", conditions: [{ name: "poisoned" }] } } });
+  const poisoned = await t.apps();
+  expect(await t.apply(t.cast([ORIN]))).toEqual({ success: true });
+  expect(await t.apps()).toEqual([...poisoned, expect.objectContaining({ source: LIN,
+    snapshot: expect.objectContaining({ name: "Protection from Poison" }) })]);
+  expect((await t.stored()).entityStates[ORIN].conditions).toMatchObject([{ name: "poisoned" }]);
+});
+
 async function energy() {
   const t = await caster("Protection from Energy", 3, "Cleric");
   return { t, use: t.cast([CAPTAIN]) };

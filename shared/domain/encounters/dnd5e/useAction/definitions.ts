@@ -62,7 +62,7 @@ export interface SpellDefinition extends Reviewed {
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];
   /** Where the damage type suggests another school, or an Abjuration cast can feed a ward. */
-  school?: "abjuration" | "conjuration" | "divination" | "evocation";
+  school?: "abjuration" | "conjuration" | "divination" | "enchantment" | "evocation";
   /** Also look for a surge, a recovered slot, a school feature and a target whose own defense changes the whole result. */
   checksCast?: true;
 }
@@ -78,6 +78,9 @@ export const choiceName = (key: UseDefinitionKey, choice: string) =>
   spellDefinition(key)?.choice?.options.find(option => option.key === choice)?.label;
 
 export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
+
+/** The creature type a use asks of its targets. Only the GM's board can check it. */
+export const targetType = (who: UseTargeting["who"]) => who === "humanoid" ? "Humanoid" : who === "beast" ? "Beast" : undefined;
 
 export const spellDefinition = (key: UseDefinitionKey) => SPELL_DEFINITIONS.find(spell => spell.key === key);
 

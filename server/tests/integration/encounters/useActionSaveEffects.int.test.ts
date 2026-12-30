@@ -125,3 +125,33 @@ test.skipIf(!pinned)("Fear on only a creature immune to Frightened applies nothi
   expect([await t.apps(), await t.left(3)]).toEqual([[], 1]);
   expect((await t.stored()).entityStates[CAPTAIN].conditions).toEqual([]);
 });
+
+test.skipIf(!pinned)("Charm Person charms those who fail and are not immune, and Undo and Redo move the effect and the slot", async () => {
+  const t = await wizard("Charm Person", 1, 5, { type: "humanoid", conditionImmune: ["charmed"] });
+  const standing = async () => [await t.apps(), await t.left(3),
+    (await t.stored()).entityStates.filter(row => row.conditions?.some(condition => condition.name === "charmed")).map(row => row.instanceId)];
+  const before = await standing();
+  // A third-level slot reaches three Humanoids.
+  expect(await t.apply(t.cast(3, [ORIN, CAPTAIN, LIN], marks([ORIN, "fail"], [CAPTAIN, "fail"], [LIN, "pass"])), t.table)).toEqual({ success: true });
+  const after = await standing();
+  expect(after).toMatchObject([[{ source: LIN, recipients: [{ instanceId: ORIN }], snapshot: { name: "Charm Person" } }], 1, [ORIN]]);
+  const { operationId } = t.table.operations.at(-1)!;
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(before);
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(after);
+});
+
+test.skipIf(!pinned)("Banishment takes over concentration and still holds a target immune to Incapacitated", async () => {
+  const t = await wizard("Banishment", 4, 9, { conditionImmune: ["incapacitated"] });
+  const ward = await t.ward();
+  const use = t.cast(5, [CAPTAIN, ORIN], marks([CAPTAIN, "fail"], [ORIN, "fail"]));
+  use.intent.replaces = ward.held;
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ source: LIN, recipients: [{ instanceId: CAPTAIN }, { instanceId: ORIN }],
+    snapshot: { name: "Banishment", concentration: true } }]);
+  const rows = (await t.stored()).entityStates;
+  expect([CAPTAIN, ORIN].map(id => rows[id].conditions?.map(condition => condition.name))).toEqual([[], ["incapacitated"]]);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect([await t.apps(), await t.left(5)]).toEqual([ward.apps, 1]);
+});

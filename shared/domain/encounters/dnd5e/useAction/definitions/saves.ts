@@ -22,6 +22,10 @@ const splitDamage = (first: [damageType: string, count: number, sides: number, p
 const COVER = "Mark saves by hand for cover, Dodge or Corona of Light.";
 const IGNITION = "Flammable objects that nobody wears or carries start burning.";
 
+const CHARM_TRAITS = "Check traits that help against Charmed, such as Fey Ancestry.";
+const CHARM_FIGHT = "A target has Advantage on the save if you or your allies are fighting it. The GM decides this and rolls that save by hand.";
+const CHARM_END = "Charmed lasts 1 hour and the target is Friendly to you. It ends for a target you or your allies damage: remove it from that target by hand. A target then knows you charmed it.";
+
 export const SAVE_SPELLS: readonly SpellDefinition[] = [
   {
     // PHB 2024 p. 239
@@ -40,11 +44,35 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     ...saveForHalf("str", "necrotic", 2, 6, { preset: "core/spells/arms-of-hadar", conditions: [], concentration: false }),
   },
   {
+    // PHB 2024 p. 239
+    key: "xphb/animal-friendship", revision: 1, name: "Animal Friendship", book: "XPHB", level: 1, text: "1aog75ttg4c", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Druid", "Ranger"], components: "1c897dko5xq" },
+    byHand: ["Check V, S and M (a morsel of food). Choose Beasts you can see within 30 feet. " + CHARM_TRAITS,
+      "Charmed lasts 24 hours. If you or an ally damages any target, the whole spell ends: remove it from every Beast in this cast by hand."],
+    school: "enchantment",
+    targeting: { who: "beast", max: { base: 1, perLevel: 1 }, facts: ["range", "sight", "beast"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/animal-friendship", conditions: ["charmed"], concentration: false } },
+    checksCast: true,
+  },
+  {
     // PHB 2024 p. 245
     key: "xphb/bane", revision: 1, name: "Bane", book: "XPHB", level: 1, text: "1n0tb1ccf37", timing: "action", applies: true,
     byHand: ["Within 30 feet. Concentration, up to 1 minute. Each affected creature subtracts 1d4 from attack rolls and saving throws."],
     targeting: { who: "creature", max: { base: 3, perLevel: 1 }, facts: ["range", "sight"] },
     resolution: { kind: "save", ability: "cha", lasting: { preset: "core/spells/bane", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 245
+    key: "xphb/banishment", revision: 1, name: "Banishment", book: "XPHB", level: 4, text: "27odjwy9x0f", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Paladin", "Sorcerer", "Warlock", "Wizard"], components: "0kzizw6p9q7" },
+    byHand: ["Check V, S and M (a pentacle). Choose creatures you can see within 30 feet. Concentration, up to 1 minute.",
+      "A creature that fails goes to a harmless demiplane and is Incapacitated. One immune to Incapacitated goes too. Hide it or move it by hand. Damage does not end this and there is no repeat save.",
+      "When the spell ends, return it to its space or the nearest free one. An Aberration, Celestial, Elemental, Fey or Fiend does not return if the spell lasts the full minute."],
+    school: "abjuration",
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "cha",
+      lasting: { preset: "core/spells/banishment", conditions: ["incapacitated"], concentration: true, keepsImmune: true } },
+    checksCast: true,
   },
   {
     // PHB 2024 p. 247
@@ -78,6 +106,26 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     resolution: { kind: "save", ability: "con", damage: { damageType: "necrotic", dice: { sides: 8, count: 8, perLevel: 2 }, onPass: "half" } },
     checks: "necrotic",
+  },
+  {
+    // PHB 2024 p. 249
+    key: "xphb/charm-monster", revision: 1, name: "Charm Monster", book: "XPHB", level: 4, text: "1lphsgecu84", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Druid", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose creatures you can see within 30 feet. " + CHARM_TRAITS, CHARM_FIGHT, CHARM_END],
+    school: "enchantment",
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/charm-monster", conditions: ["charmed"], concentration: false } },
+    checksCast: true,
+  },
+  {
+    // PHB 2024 p. 249
+    key: "xphb/charm-person", revision: 1, name: "Charm Person", book: "XPHB", level: 1, text: "025452mc5ow", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Druid", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose Humanoids you can see within 30 feet. " + CHARM_TRAITS, CHARM_FIGHT, CHARM_END],
+    school: "enchantment",
+    targeting: { who: "humanoid", max: { base: 1, perLevel: 1 }, facts: ["range", "sight", "humanoid"] },
+    resolution: { kind: "save", ability: "wis", lasting: { preset: "core/spells/charm-person", conditions: ["charmed"], concentration: false } },
+    checksCast: true,
   },
   {
     // PHB 2024 p. 251

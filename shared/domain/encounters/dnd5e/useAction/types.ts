@@ -23,6 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
+  | "xphb/animal-friendship" | "xphb/banishment" | "xphb/charm-monster" | "xphb/charm-person" | "xphb/protection-from-poison"
   | "xphb/expeditious-retreat" | "xphb/glibness" | "xphb/see-invisibility" | "xphb/water-breathing" | "xphb/water-walk"
   | "xphb/fire-storm"
   | "xphb/enhance-ability" | "xphb/guidance" | "xphb/protection-from-energy" | "xphb/resistance" | "xphb/stoneskin" | "xphb/true-seeing"
@@ -188,6 +189,8 @@ export interface UseLasting {
   variantKey?: string;
   /** Replaces the preset's reminders, for a choice its variants do not hold. */
   reminder?: string;
+  /** The effect stays on a target immune to every one of its conditions, which it does without. */
+  keepsImmune?: true;
 }
 
 /** What the caster picks at cast and the lasting application records. */
@@ -217,10 +220,10 @@ export type UseResolution =
   | { kind: "buff"; lasting: UseLasting };
 
 /** What only the table can see. Shown, never asked back. */
-export type UseTableFact = "touch" | "range" | "sight" | "area" | "humanoid";
+export type UseTableFact = "touch" | "range" | "sight" | "area" | "humanoid" | "beast";
 
 export interface UseTargeting {
-  who: "self" | "creature" | "humanoid";
+  who: "self" | "creature" | "humanoid" | "beast";
   /** Null where the area decides. */
   max: number | null;
   facts: UseTableFact[];

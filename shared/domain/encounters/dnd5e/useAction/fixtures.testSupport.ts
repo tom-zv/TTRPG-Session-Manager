@@ -96,6 +96,16 @@ const spells = {
     description: "Brilliant sunlight flashes in a 60-foot-radius Sphere centered on a point you choose within range. Each creature in the Sphere makes a Constitution saving throw. On a failed save, a creature takes 12d6 Radiant damage and has the Blinded condition for 1 minute. On a successful save, it takes half as much damage only.\n\nA creature Blinded by this spell makes another Constitution saving throw at the end of each of its turns, ending the effect on itself on a success.\n\nThis spell dispels Darkness in its area that was created by any spell.",
     higherLevels: undefined,
   },
+  animalFriendship: {
+    id: 113, name: "Animal Friendship", level: 1, range: "30 feet", duration: "24 hours", concentration: false,
+    description: "Target a Beast that you can see within range. The target must succeed on a Wisdom saving throw or have the {@condition Charmed|XPHB} condition for the duration. If you or one of your allies deals damage to the target, the spell ends.",
+    higherLevels: "You can target one additional Beast for each spell slot level above 1.",
+  },
+  banishment: {
+    id: 114, name: "Banishment", level: 4, range: "30 feet", duration: "Concentration, up to 1 minute", concentration: true,
+    description: "One creature that you can see within range must succeed on a Charisma saving throw or be transported to a harmless demiplane for the duration. While there, the target has the {@condition Incapacitated|XPHB} condition. When the spell ends, the target reappears in the space it left or in the nearest unoccupied space if that space is occupied.\n\nIf the target is an Aberration, a Celestial, an Elemental, a Fey, or a Fiend, the target doesn't return if the spell lasts for 1 minute. The target is instead transported to a random location on a plane (DM's choice) associated with its creature type.",
+    higherLevels: "You can target one additional creature for each spell slot level above 4.",
+  },
   ray: {
     id: 104, name: "Ray of Sickness", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "You shoot a greenish ray at a creature within range. Make a ranged spell attack against the target. On a hit, the target takes 2d8 Poison damage and has the Poisoned condition until the end of your next turn.",

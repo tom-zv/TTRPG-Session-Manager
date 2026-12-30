@@ -38,6 +38,7 @@ const encounter: CurrentEncounterDTO = {
 const PC = 3, GOBLIN = 4, ORC = 5;
 
 const SPELLS = {
+  banishment: { className: "Cleric", level: 7, components: "V, S, M (a pentacle)" },
   destructiveWave: { className: "Paladin", level: 17, components: "V" },
   flameStrike: { className: "Cleric", level: 11, components: "V, S, M (a pinch of sulfur)" },
   sunburst: { className: "Cleric", level: 15, components: "V, S, M (a piece of sunstone)" },
@@ -284,4 +285,20 @@ test("Protection from Energy waits for a damage type, chosen with the keyboard",
   expect(choice.getByRole("radio", { name: "Fire" })).toBeChecked();
   await user.click(send);
   await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: { choice: "fire" } }]));
+});
+
+test("a target immune to Incapacitated still reads as banished", async () => {
+  table("banishment", { goblin: { conditionImmunities: [{ conditionName: "incapacitated" }] } });
+  const user = open("gm");
+  await user.keyboard("{Escape}{Control>}");
+  await user.click(await screen.findByRole("button", { name: "Mira" }));
+  await user.keyboard("{/Control}");
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Use" }));
+  await user.click(await screen.findByRole("button", { name: /Banishment.*action/i }));
+  const form = await review("Banishment");
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name: /Goblin/ }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+  await user.click(row(form, /Goblin/).getByRole("button", { name: "Fail" }));
+  expect(form.getByText(/Failed · Banished · Immune to Incapacitated/)).toBeVisible();
 });

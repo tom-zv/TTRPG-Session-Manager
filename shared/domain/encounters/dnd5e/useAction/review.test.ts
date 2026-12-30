@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
 import { PALADIN_MARK } from "../pcPaladin/traits.js";
+import { projectPcSheet } from "../pcSheet.js";
+import { pcSpellMark } from "../pcSpellGrants.js";
 import { applyPcSheetCommand } from "../pcResources.js";
 import { changeEffects, heldConcentration, type HeldConcentration } from "../combat/applications.js";
 import { normalizeEffects } from "../combat/legacyConditions.js";
@@ -467,6 +469,25 @@ describe("uses that leave a lasting effect", () => {
     const player = previewOf(reviewSheet(sheet, intent, board("player", [beast])));
     expect(player.issues).toEqual([]);
     expect(player.use.targeting.facts).toContain("humanoid");
+  });
+
+  test("Animal Friendship takes Beasts, and only the GM is told that a target is not one", () => {
+    const friendship = sheetSpell("animalFriendship", "friend", { availability: "preparable" });
+    friendship.details = { ...friendship.details!, components: "V, S, M (a morsel of food)" };
+    const base = mira({ build: build => {
+      const owner = build.classes[0];
+      owner.origin = { ...owner.origin, name: "Druid", applied: [pcSpellMark(friendship.id, "level", 1, "classLevel")] };
+      build.spellSources = [{ ...build.spellSources[0], origin: { name: "Druid", book: "XPHB", catalogId: owner.origin.catalogId }, spells: [friendship] }];
+    } });
+    const sheet = { ...projectPcSheet({ entity: base.entity, build: base.build, revisions: base.revisions, context: base.context,
+      play: { ...base.play, preparedSpellIds: [friendship.id] } }), featureCatalog: base.featureCatalog };
+    const seen = [participant(3, { creatureType: "beast" }), participant(4, { creatureType: "humanoid" })];
+    const intent = sheetIntent(sheet, spell("friend"), slot(2), { kind: "save", marks: seen.map(({ instanceId }) => ({ instanceId, mark: "fail" })) }, seen);
+    const review = (seat: "gm" | "player") => previewOf(reviewUse(intent, { kind: "pc", sheet, evidence: { from: "sheet" } }, board(seat, seen)));
+    expect(review("gm").issues).toEqual([{ code: "targetKind", message: "This target is not a Beast.", instanceId: 4 }]);
+    const player = review("player");
+    expect(player.issues).toEqual([]);
+    expect(player.use.targeting).toMatchObject({ who: "beast", max: 2, facts: expect.arrayContaining(["beast"]) });
   });
 
   test("Ray of Sickness poisons on a hit without a second save", () => {

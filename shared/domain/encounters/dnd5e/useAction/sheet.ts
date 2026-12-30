@@ -96,10 +96,13 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (features.has("Arcane Ward")) notes.push("A cast recharges a damaged Arcane Ward on the sheet. If you only marked the slot, update the ward there.");
     if (features.has("Abjuration Adept")) notes.push("Add Abjuration Adept's temporary HP by hand.");
   }
+  if (definition.school === "enchantment" && sheet.build.features.some(feature => feature.source.name.trim() === "Split Enchantment")) {
+    notes.push("For an extra target from Split Enchantment, cast on the sheet and use Effect.");
+  }
   if (definition.checksCast) for (const { source } of sheet.build.features) {
     const name = source.name.trim();
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
-    if (/^Beguiling Magic$/i.test(name) && /^xphb\/(?:confusion|fear|synaptic-static)$/.test(definition.key)) notes.push("Resolve Beguiling Magic with Effect.");
+    if (/^Beguiling Magic$/i.test(name) && /^xphb\/(?:animal-friendship|charm-monster|charm-person|confusion|fear|synaptic-static)$/.test(definition.key)) notes.push("Resolve Beguiling Magic with Effect.");
   }
   if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter" || definition.key === "xphb/blight") {
     if (sheet.build.features.some(feature => feature.source.name === "Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");

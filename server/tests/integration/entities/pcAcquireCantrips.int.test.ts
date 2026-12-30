@@ -330,6 +330,10 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     ["Fire Storm", 7, "Cleric", "wis", 8, "Sculpt Spells", area, storm, none],
     ["Fire Storm", 7, "Sorcerer", "cha", 6, "Careful Spell", area, storm, none],
     ["Fire Storm", 7, "Druid", "wis", 8, "Elemental Adept", area, storm, none],
+    ["Protection from Poison", 2, "Ranger", "wis", 10, "Wild Magic Surge", one, lasts, ward],
+    ["Protection from Poison", 2, "Paladin", "cha", 10, undefined, one, lasts, ward],
+    ["Protection from Poison", 2, "Cleric", "wis", 8, "Spell Recall", one, lasts, ward],
+    ["Protection from Poison", 2, "Druid", "wis", 8, undefined, one, lasts, ward],
   ] as const)("%s is available at rank %i from an ordinary %s level choice", async (title, rank, name, ability, hitDie, rider, targeting, resolution, wardNotes) => {
     const { sheet, source, evidence, offer } = await classSpellChoice(title, name, ability, hitDie, rank);
     const slot = name === "Warlock" ? `pact:${ID}` : `slot:${Math.max(3, rank)}`;
@@ -362,6 +366,10 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     ["Ice Storm", 4, "Druid", "wis", 8, "dex", ["2d10", "4d6"], "Furious Storm"],
     ["Meteor Swarm", 9, "Sorcerer", "cha", 6, "dex", ["20d6", "20d6"], "Careful Spell"],
     ["Destructive Wave", 5, "Paladin", "cha", 10, "con", ["5d6", "5d6"], "Enhanced Bond"],
+    ["Charm Person", 1, "Bard", "cha", 8, "wis", [], "Spell Recall"],
+    ["Charm Monster", 4, "Warlock", "cha", 8, "wis", [], "Wild Magic Surge"],
+    ["Animal Friendship", 1, "Ranger", "wis", 10, "wis", [], "Tides of Chaos"],
+    ["Banishment", 4, "Paladin", "cha", 10, "cha", [], "Boon of Spell Recall"],
   ] as const)("%s asks its save from an ordinary rank %i %s choice", async (title, rank, name, ability, hitDie, save, dice, rider) => {
     const { sheet, spell, source, evidence, offer } = await classSpellChoice(title, name, ability, hitDie, rank);
     const castLevel = Math.max(3, rank);

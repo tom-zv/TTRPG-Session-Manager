@@ -13,7 +13,7 @@ import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js"
 import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { PcAbility, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
-import { choiceName, spellDefinition, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { choiceName, spellDefinition, targetType, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { agonizingBlast, tomeGrant } from "shared/domain/encounters/dnd5e/useAction/invocations.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -191,7 +191,7 @@ export async function prepareActionUse(
   const definition = spellDefinition(intent.definition.key);
   const rule = definition?.resolution;
   const checksConditions = !!intent.impairment || intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
-  const checksType = definition?.targeting.who === "humanoid" || definition?.key === "xphb/blight";
+  const checksType = !!(definition && targetType(definition.targeting.who)) || definition?.key === "xphb/blight";
   // A player may apply a condition buff to their own side. The immunities stay on the server.
   const buffsCondition = rule?.kind === "buff" && rule.lasting.conditions.length > 0;
   if (viewer.isGm && (checksConditions || checksType) || buffsCondition) {

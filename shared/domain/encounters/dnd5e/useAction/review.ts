@@ -4,7 +4,7 @@ import { isIncapacitatingCondition, pcIncapacitated } from "../pcConditions.js";
 import { sameJson } from "../../../sameJson.js";
 import { bindCreatureUse, type UseCreature } from "./creature.js";
 import { blightTarget } from "./modifiers.js";
-import { spellDefinition } from "./definitions.js";
+import { spellDefinition, targetType } from "./definitions.js";
 import { inRoll, rollIssue, strikeDice } from "./rolls.js";
 import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
@@ -127,6 +127,7 @@ function checkTiming(intent: UseIntent, subject: UseSubject, board: UseBoard, us
 /** The chosen targets that can be affected. Nothing is dropped from the intent: an excess or a lost target is reported. */
 function checkTargets(targets: readonly UseMember[], board: UseBoard, { targeting }: BoundUse, issues: Issues): UseParticipant[] {
   const { who, max } = targeting;
+  const type = targetType(who);
   if (!targets.length) issues.ask("Choose a target.", {}, "noTarget");
   if (max !== null && targets.length > max) {
     issues.block("tooManyTargets", `Choose at most ${max} ${max === 1 ? "target" : "targets"}. ${targets.length} are chosen.`);
@@ -150,8 +151,8 @@ function checkTargets(targets: readonly UseMember[], board: UseBoard, { targetin
       return [];
     }
     // A player is told to check it at the table, whatever the board knows.
-    if (who === "humanoid" && board.seat === "gm" && found.creatureType && !/\bhumanoid\b/i.test(found.creatureType)) {
-      issues.block("targetKind", "This target is not a Humanoid.", { instanceId });
+    if (type && board.seat === "gm" && found.creatureType && !new RegExp(`\\b${type}\\b`, "i").test(found.creatureType)) {
+      issues.block("targetKind", `This target is not a ${type}.`, { instanceId });
       return [];
     }
     return [found];

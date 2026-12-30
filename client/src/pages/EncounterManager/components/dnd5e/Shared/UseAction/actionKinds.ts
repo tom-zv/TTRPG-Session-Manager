@@ -30,7 +30,7 @@ const LASTING: Partial<Record<UseDefinitionKey, string>> = {
 export const lastingNote = (key: UseDefinitionKey) => LASTING[key];
 
 const FACTS: Record<UseTableFact, string> = {
-  touch: "touch", range: "range", sight: "sight", area: "who is in the area", humanoid: "that each is a Humanoid",
+  touch: "touch", range: "range", sight: "sight", area: "who is in the area", humanoid: "that each is a Humanoid", beast: "that each is a Beast",
 };
 export const tableFacts = (facts: readonly UseTableFact[]) =>
   facts.length ? `Check at the table: ${facts.map(fact => FACTS[fact]).join(", ")}.` : undefined;
@@ -50,6 +50,8 @@ export function affectedLabel(key: UseDefinitionKey, name: string) {
     case "xphb/faerie-fire": return "Outlined · No Invisible benefits";
     case "xphb/slow": return "Slowed";
     case "xphb/confusion": return "Confused";
+    case "xphb/banishment": return "Banished";
+    case "xphb/protection-from-poison": return "Protected against poison";
     case "xphb/invisibility":
     case "xphb/greater-invisibility": return "Invisible";
     case "xphb/mind-blank": return "Immune to Psychic damage and Charmed";
