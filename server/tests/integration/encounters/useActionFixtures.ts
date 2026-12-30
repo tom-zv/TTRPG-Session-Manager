@@ -234,7 +234,7 @@ export const noDefense = (targetId: number): NonNullable<UseActionRequest["attac
   ({ targetId, status: "known", defenses: [] });
 
 /** A real level choice on a bound character. The template's type is private to the GM. */
-export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard", name: string, rank: number, level: number, monster: object = {}) {
+export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard" | "Paladin", name: string, rank: number, level: number, monster: object = {}) {
   const world = await pinnedWorld({ classFile: pinnedClasses([className.toLowerCase(), "XPHB"]), throughLevel: level });
   const klass = await world.option("class", className);
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
@@ -242,13 +242,15 @@ export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard", na
   const { results: [{ spellId }] } = await import5eToolsSpells(spell.filter(row => row.name === name), {
     classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup),
   });
+  // A half caster reaches each spell rank later.
+  const chosenAt = className === "Paladin" ? 4 * rank - 3 : 2 * rank - 1;
   const t = await table(sheet => {
     const plan = levelTo(sheet, klass, level);
     const [owner] = plan.build.classes;
     owner.origin = pcBuildOrigin(klass);
-    owner.hitDie = className === "Wizard" ? 6 : 8;
+    owner.hitDie = className === "Wizard" ? 6 : className === "Paladin" ? 10 : 8;
     return { ...plan, build: { ...plan.build,
-      levels: plan.build.levels.map(row => ({ ...row, spells: row.level === 2 * rank - 1 ? [spellId] : [] })),
+      levels: plan.build.levels.map(row => ({ ...row, spells: row.level === chosenAt ? [spellId] : [] })),
       spellSources: [{ id: "book", origin: pcCatalogOrigin(klass), classId: owner.id,
         spells: [{ id: "chosen", name, spellId, level: rank, ...(className === "Wizard" && { inSpellbook: true }), availability: "preparable" }] }] } };
   }, LIN, monster);
