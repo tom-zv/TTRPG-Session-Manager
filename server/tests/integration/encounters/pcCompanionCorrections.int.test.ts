@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { corePool } from "src/db.js";
-import { beastTable, ok } from "../../support/beastTable.js";
+import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import { beastCaster, beastTable, ok } from "../../support/beastTable.js";
 import { removeEntity } from "../../fixtures/encounters.js";
 import { asToken } from "../../support/http.js";
 import { olderTable, type OlderTable } from "../../support/olderTable.js";
@@ -406,4 +408,156 @@ describe.skipIf(!existsSync(pinnedData))("what a correction of an older companio
     expect(outcome).toContain(answer);
     expect(await t.costs()).toEqual(before);
   }, 60_000);
+});
+
+/** A companion's table where Stunned does not also give Incapacitated. */
+async function stunnedTable(kind: "revised" | OlderTable["kind"], parent: (typeof PARENTS)[number] = "Ranger", implied = false) {
+  const older = kind === "revised" ? undefined : await olderTable(kind, { parent, level: 11 });
+  const t = older ?? await beastCaster("ranger");
+  const { app, stamp } = t;
+  const board = (event: Parameters<OlderTable["board"]>[0]) => older ? older.board(event) : (t as Awaited<ReturnType<typeof beastCaster>>).board.send(event);
+  await board({ type: "updateEncounterSettings", values: { patch: { automation: { impliedConditions: implied } } } });
+  const last = async () => (await t.history(true))[0].operationId;
+  const act = async (action: object, gm = false) => t.act({ stamp, ...action } as PrimalBeastAction, gm);
+  const does = async (action: object) => { expect(await act(action)).toEqual(ok); return last(); };
+  const give = async (name: "stunned" | "deafened") => {
+    await board({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name, conditions: [{ name }] } } });
+    return last();
+  };
+  const remove = async (name: string) => {
+    const { id, revision } = (await t.effects())!.applications.find(row => row.snapshot.name === name)!;
+    await board({ type: "effect", values: { type: "remove", applicationId: id, revision } });
+    return last();
+  };
+  const names = async () => ((await t.effects())?.applications ?? []).map(row => row.snapshot.name);
+  const correction = async (anchor: string) => (await t.history(true)).find(row => row.operationId === anchor)!.correction;
+  const preview = async (anchor: string) => {
+    const found = await correction(anchor);
+    if (!found?.ok) throw new Error(JSON.stringify(found));
+    return found.preview;
+  };
+  const submit = async (values: Awaited<ReturnType<typeof preview>>) => {
+    const { version } = await t.stored();
+    return t.send([{ type: "history", values: { ...values, version } }], version, true);
+  };
+  const reverse = async (anchor: string) => { expect(await submit(await preview(anchor))).toEqual(ok); };
+  /** Refused in the review, and also when a review from before is sent for the board as it is now. */
+  const stays = async (anchor: string, reviewed: Awaited<ReturnType<typeof preview>>) => {
+    encounterEngineManager.discardEngine(t.encounterId);
+    expect(await correction(anchor)).toMatchObject({ ok: false, reason: "dependency" });
+    await t.refused(() => submit(reviewed), /correction is unavailable/);
+  };
+  const play = async () => (await app.read()).play;
+  return { ...t, board, act, does, give, remove, names, preview, submit, reverse, stays, play };
+}
+
+const free = { ...order, cost: "free" } as const;
+const PAID = [
+  ["revised", "Ranger", "Bonus Action order", { ...order, maneuver: "help" }],
+  ["revised", "Ranger", "order for an attack", { ...order, cost: "attack" }],
+  ["revised", "Ranger", "own attack", { type: "attack" }],
+  ["phb", "Hunter", "action order", command],
+  ["tce", "Hunter", "order for an attack", { ...order, cost: "attack" }],
+  ["drake", "Hunter", "Bonus Action order", order],
+  ["drake", "Ranger", "Breath", breath],
+] as const;
+
+describe.skipIf(!existsSync(pinnedData))("a companion's turn beside its Ranger's Stunned with implied conditions off", () => {
+  test.each(PAID)("%s, %s: the end of the stun stays beneath the %s, and Redo needs it again", async (kind, parent, _name, action) => {
+    const t = await stunnedTable(kind, parent);
+    await t.give("stunned");
+    await t.refused(() => t.act(action));
+    const end = await t.remove("stunned");
+    const reviewed = await t.preview(end);
+    const before = await t.play();
+    const paid = await t.does(action);
+    const after = await t.play();
+    await t.stays(end, reviewed);
+    // Newest first, both return.
+    await t.reverse(paid);
+    expect(await t.play()).toEqual(before);
+    const again = await t.preview(paid);
+    await t.reverse(end);
+    expect(await t.names()).toEqual(["stunned"]);
+    await t.stays(paid, again);
+    await t.reverse(end);
+    await t.reverse(paid);
+    expect(await t.names()).toEqual([]);
+    expect(await t.play()).toEqual(after);
+  }, 60_000);
+
+  test("a stun that came after the order does not hold it, but keeps it from coming back", async () => {
+    const t = await stunnedTable("revised");
+    const paid = await t.does(order);
+    const stun = await t.give("stunned");
+    await t.reverse(paid);
+    expect(await t.names()).toEqual(["stunned"]);
+    expect((await t.play()).primalBeast?.turn).toBeUndefined();
+    await t.refused(() => t.act(order));
+    const found = (await t.history(true)).find(row => row.operationId === paid)!.correction;
+    expect(found).toMatchObject({ ok: false, reason: "dependency" });
+    await t.reverse(stun);
+    await t.reverse(paid);
+    expect((await t.play()).primalBeast?.turn).toMatchObject({ order: "strike", bonus: true });
+  }, 60_000);
+
+  test("another condition's end returns beside an order, and the stun's beside a Dodge or a Reaction", async () => {
+    const t = await stunnedTable("revised");
+    await t.give("deafened");
+    await t.give("stunned");
+    const end = await t.remove("stunned");
+    for (const action of [{ ...free, order: "dodge" }, reaction]) {
+      const reviewed = await t.preview(end);
+      await t.does(action);
+      const own = await t.play();
+      // The review from before the action still goes through.
+      expect(await t.submit(reviewed)).toEqual(ok);
+      expect((await t.names()).sort()).toEqual(["deafened", "stunned"]);
+      expect(await t.play()).toEqual(own);
+      await t.reverse(end);
+    }
+    await t.does({ type: "attack" });
+    const heard = await t.remove("deafened");
+    const own = await t.play();
+    await t.reverse(heard);
+    expect(await t.names()).toEqual(["deafened"]);
+    expect(await t.play()).toEqual(own);
+  }, 60_000);
+
+  test("with implied conditions on the end of the stun stays beneath an order as before", async () => {
+    const t = await stunnedTable("revised", "Ranger", true);
+    await t.give("stunned");
+    const end = await t.remove("stunned");
+    const reviewed = await t.preview(end);
+    await t.does(order);
+    await t.stays(end, reviewed);
+    expect(await t.names()).toEqual([]);
+  }, 60_000);
+
+  test.each([["revised", "Ranger", free], ["phb", "Hunter", free], ["drake", "Ranger", acts("strike")], ["drake", "Hunter", acts("strike")]] as const)(
+    "%s, %s: what the companion chose for itself needs its Ranger stunned", async (kind, parent, action) => {
+      const t = await stunnedTable(kind, parent);
+      if (kind === "drake") await t.advance();
+      await t.refused(() => t.act(action));
+      const stun = await t.give("stunned");
+      const reviewed = await t.preview(stun);
+      const alone = await t.does(action);
+      const after = await t.play();
+      await t.stays(stun, reviewed);
+      await t.reverse(alone);
+      const again = await t.preview(alone);
+      await t.reverse(stun);
+      await t.stays(alone, again);
+      await t.reverse(stun);
+      await t.reverse(alone);
+      expect(await t.names()).toEqual(["stunned"]);
+      expect(await t.play()).toEqual(after);
+      // Dodge needs nobody's leave.
+      await t.reverse(alone);
+      await t.does(kind === "drake" ? acts("dodge") : { ...free, order: "dodge" });
+      const dodge = await t.play();
+      await t.reverse(stun);
+      expect(await t.names()).toEqual([]);
+      expect(await t.play()).toEqual(dodge);
+    }, 60_000);
 });

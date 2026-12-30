@@ -724,7 +724,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // on any other choice needs its Ranger to be Incapacitated.
     const alone = parts.includes("due") && turn?.due?.acted && !turn.due.order ? turn.due.acted : undefined;
     if (parts.includes("action") || parts.includes("bonus") || (parts.includes("order") && turn?.order !== "dodge") || alone && alone !== "dodge") {
-      for (const key of ["zeroHp", "conditions", "exhaustion"]) read.add(`${key}:${instanceId}`);
+      for (const key of ["zeroHp", "conditions", "exhaustion", "linkEdit:canAct"]) read.add(`${key}:${instanceId}`);
     }
     if (after.beast.turn?.markedHit && !before.beast.turn?.markedHit) {
       read.add(`concentration:${instanceId}`);
