@@ -1589,6 +1589,11 @@ test.skipIf(!pinned)("a single Blindness/Deafness choice follows both failures, 
   const { operationId } = t.table.operations.at(-1)!;
   await t.reverse(operationId, true);
   expect([await apps(), await t.third()]).toEqual([[ward], 3]);
+  // A changed option cannot silently substitute the other condition. Redo uses the frozen choice.
+  const variants = preset.variants!.map(row => ({ ...row, rules: { conditions: [{ name: "deafened" as const }] } }));
+  await withTransaction(dnd5ePool, db => savePreset(db, id, { ...preset, variants }, true));
+  expect(await t.apply({ ...use, useId: crypto.randomUUID() }, t.table)).toMatchObject({ success: false, error: expect.stringMatching(/effect changed/) });
+  expect([await apps(), await t.third()]).toEqual([[ward], 3]);
   await t.reverse(operationId, true);
   expect([await apps(), await t.third()]).toEqual([applied, 2]);
 
@@ -1638,7 +1643,14 @@ test.skipIf(!pinned)("the GM keeps a hidden target but cannot change the casterâ
 });
 
 test.skipIf(!pinned)("a different Blindness/Deafness variant cannot overlap a previous cast, including by Undo", async () => {
-  const t = await wizardSave("Blindness/Deafness", 2, { conditionImmune: ["blinded"] });
+  const t = await wizardSave("Blindness/Deafness", 2, {
+    conditionImmune: ["blinded", { conditionImmune: ["deafened"], note: "while in water" }],
+  });
+  const uncertain = t.save([ORIN, CAPTAIN], marks([ORIN, "fail"], [CAPTAIN, "fail"]), 3);
+  uncertain.intent.impairment = "deafened";
+  expect(await t.apply(uncertain, t.table)).toMatchObject({ success: false, error: expect.stringMatching(/conditional immunity/) });
+  expect(await t.third()).toBe(3);
+  expect((await t.stored()).effects?.applications ?? []).toEqual([]);
   await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
     preset: { name: "Blindness/Deafness", conditions: [{ name: "blinded" }] } } });
   const [old] = (await t.stored()).effects!.applications;
