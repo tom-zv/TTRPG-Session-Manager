@@ -37,7 +37,11 @@
   font-size: var(--fs-sm);
 }
 
-.mode select {
+.mode .mode {
+  padding: 0;
+}
+
+.mode :is(select, input[type="number"]) {
   min-width: 0;
   min-height: var(--control-h-lg);
   color: var(--text-primary);
