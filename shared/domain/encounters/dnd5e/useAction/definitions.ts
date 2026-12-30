@@ -1,9 +1,10 @@
 import type { PcAbility } from "../../../../DTO/pcSheets/types.js";
-import type { BoundUse, UseAttacks, UseChoice, UseDefinitionKey, UseDefinitionRef, UseLasting, UseResolution, UseSave, UseTableFact, UseTargeting } from "./types.js";
+import type { BoundUse, UseAttacks, UseChoice, UseDefinitionKey, UseDefinitionRef, UseLasting, UseResolution, UseRolls, UseSave, UseTableFact, UseTargeting } from "./types.js";
 import { ATTACK_SPELLS } from "./definitions/attacks.js";
 import { BUFF_SPELLS } from "./definitions/buffs.js";
 import { RECOVERY_SPELLS } from "./definitions/recovery.js";
 import { SAVE_SPELLS } from "./definitions/saves.js";
+import { THRESHOLD_SPELLS } from "./definitions/thresholds.js";
 
 /**
  * The reviewed uses, one per exact printing. A `text` is the fingerprint of the whole reviewed wording (`source.ts`), so
@@ -35,6 +36,8 @@ type DamageCheck = "bludgeoning" | "cold" | "piercing" | "psychic" | "acid" | "r
 interface SpellAttacks { kind: "attacks"; unit: UseAttacks["unit"]; damageType: string; dice: { count: number; sides: number }; each?: true; melee?: boolean; lasting?: never }
 interface SpellSave { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
 
+type SpellBranch = { does: "dies" } | { does: "damage"; damageType: string; dice: SpellDice } | { does: "lasting"; lasting: UseLasting };
+
 type SpellResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; lasting?: never }
@@ -52,6 +55,8 @@ type SpellResolution =
   | SpellSave
   /** See the bound one. */
   | { kind: "attackSave"; attack: SpellAttacks; save: SpellSave; lasting?: never }
+  /** See the bound one. */
+  | { kind: "threshold"; limit: number; atMost: SpellBranch; above: SpellBranch; repeats?: PcAbility; lasting?: never }
   | { kind: "buff"; lasting: UseLasting };
 
 interface Reviewed {
@@ -79,6 +84,8 @@ export interface SpellDefinition extends Reviewed {
   slotReminder?: (above: number) => string;
   /** What the table does by hand that depends on the slot used. */
   slotByHand?: (castLevel: number) => string;
+  /** What the table adds for a caster with one of these features, by the feature's name. */
+  featureNotes?: Record<string, string>;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];
   /** Where the damage type suggests another school, or a feature follows casts of this one. */
@@ -92,6 +99,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   ...BUFF_SPELLS,
   ...RECOVERY_SPELLS,
   ...SAVE_SPELLS,
+  ...THRESHOLD_SPELLS,
 ];
 
 export const choiceName = (key: UseDefinitionKey, choice: string) =>
@@ -111,9 +119,21 @@ export const damagesOnMiss = (key: UseDefinitionKey) => !!attackOf(key)?.onMiss;
 /** A hit heals the caster for half the damage it deals. */
 export const drainsTarget = (key: UseDefinitionKey) => !!attackOf(key)?.drains;
 
-/** The save a use asks for, on its own or after an attack. */
+/** The save a use asks for: on its own, after an attack, or later from a target it leaves an effect on. */
 export const saveOf = (resolution?: UseResolution): UseSave | undefined =>
-  resolution?.kind === "save" ? resolution : resolution?.kind === "attackSave" ? resolution.save : undefined;
+  resolution?.kind === "save" ? resolution : resolution?.kind === "attackSave" ? resolution.save
+    : resolution?.kind === "threshold" ? resolution.repeats : undefined;
+
+/** What these answers do of a use that goes by the target's HP. Undefined until a branch is answered. */
+export const branchOf = (key: UseDefinitionKey, rolls: UseRolls) => {
+  const resolution = spellDefinition(key)?.resolution;
+  return resolution?.kind === "threshold" && rolls.kind === "threshold" && rolls.branch ? resolution[rolls.branch] : undefined;
+};
+
+/** Every lasting application a definition can leave. */
+export const lastingsOf = ({ resolution }: SpellDefinition): UseLasting[] => resolution.kind === "threshold"
+  ? [resolution.atMost, resolution.above].flatMap(branch => branch.does === "lasting" ? [branch.lasting] : [])
+  : resolution.lasting ? [resolution.lasting] : [];
 
 export const selfOnly = (key?: UseDefinitionKey) => key === "xphb/second-wind" || !!key && spellDefinition(key)?.targeting.who === "self";
 

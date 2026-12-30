@@ -128,7 +128,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number; stayAtOne?: true | { regain: number } }>
   | TargetedEventBase<'heal', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>
-  | TargetedEventBase<'setCurrentHp', { hp: number }>
+  // `source`: whoever killed outright without damage. The server alone writes it.
+  | TargetedEventBase<'setCurrentHp', { source?: CombatEventSource; hp: number }>
   | TargetedEventBase<'setTempHp', { source?: CombatEventSource; tempHp: number;
     /** The GM puts a mistaken balance right. It is no grant, so no combat event is recorded. Absent on every grant. */
     correction?: true }>

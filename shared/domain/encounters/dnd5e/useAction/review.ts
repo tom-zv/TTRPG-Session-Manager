@@ -12,7 +12,7 @@ import { bindPcUse } from "./sheet.js";
 import { refuse, refused, type UseEvidence } from "./source.js";
 import type {
   BoundUse, UseBinding, UseBoard, UseIntent, UseIssue, UseIssueCode, UseMember, UseOutcome, UseParticipant, UsePreview, UseRefusal, UseReview,
-  UseAttacks, UseResolution, UseRoll, UseRolls, UseSave, UseStrike,
+  UseAttacks, UseBranchKey, UseResolution, UseRoll, UseRolls, UseSave, UseStrike,
 } from "./types.js";
 
 /** Whose use it is, as the caller read it. */
@@ -21,6 +21,7 @@ export type UseSubject =
   /** The whole stat block. A GM's read, never a player's. */
   | { kind: "creature"; creature: UseCreature };
 
+type UseThreshold = Extract<UseResolution, { kind: "threshold" }>;
 type Settled = { rolls: UseRolls; outcomes: UseOutcome[] };
 
 const sameMember = (a: UseMember, b: UseMember) => a.instanceId === b.instanceId && a.templateId === b.templateId;
@@ -171,12 +172,19 @@ function checkTargets(targets: readonly UseMember[], { rolls }: UseIntent, board
   });
 }
 
-const lastingOf = ({ resolution }: BoundUse) => resolution.kind === "heal" ? undefined : resolution.lasting;
+/** The application this use leaves. One that goes by HP has none until its branch is answered. */
+function lastingOf({ resolution }: BoundUse, rolls: UseRolls) {
+  if (resolution.kind === "threshold") {
+    const branch = rolls.kind === "threshold" && rolls.branch && resolution[rolls.branch];
+    return branch && branch.does === "lasting" ? branch.lasting : undefined;
+  }
+  return resolution.kind === "heal" ? undefined : resolution.lasting;
+}
 const holds = (held: HeldConcentration | undefined): held is HeldConcentration => !!held && (held.manual || held.applications.length > 0);
 
 /** Casting ends the earlier concentration, whoever saves. The person agrees to exactly what is held now, never to a later hold. */
-function checkConcentration({ replaces }: UseIntent, { held }: UseBoard, use: BoundUse, issues: Issues) {
-  const needed = !!lastingOf(use)?.concentration && holds(held);
+function checkConcentration({ replaces, rolls }: UseIntent, { held }: UseBoard, use: BoundUse, issues: Issues) {
+  const needed = !!lastingOf(use, rolls)?.concentration && holds(held);
   if (needed && !replaces) issues.ask("Confirm that this ends what the actor concentrates on now.", {}, "concentration");
   else if (replaces && !(needed && sameConcentration(replaces, held))) {
     issues.block("concentration", needed ? "What the actor concentrates on has changed. Confirm again." : "This ends no concentration. Review it again.");
@@ -361,6 +369,51 @@ function settleSave(use: BoundUse, resolution: UseSave, rolls: Extract<UseRolls,
   };
 }
 
+export const branchFor = ({ limit }: Pick<UseThreshold, "limit">, hp: number): UseBranchKey => hp <= limit ? "atMost" : "above";
+
+/** The GM reads which side of the limit the target is on and answers for that side alone. A player only names the target, and
+ * hears the same whatever its HP are. */
+function settleThreshold(resolution: UseThreshold, rolls: Extract<UseRolls, { kind: "threshold" }>, targets: readonly UseParticipant[],
+  issues: Issues, seat: UseBoard["seat"]): Settled {
+  const none = { rolls, outcomes: [] };
+  if (seat !== "gm") {
+    if (rolls.branch !== undefined || rolls.damage !== undefined) issues.block("answer", "Only the GM answers for the target of this use.");
+    else for (const { instanceId } of targets) issues.ask("The GM works out what this does to the target.", { instanceId });
+    return none;
+  }
+  if (targets.length !== 1) return none;
+  const [target] = targets;
+  const { standing, instanceId } = target;
+  const wrong = (message: string) => {
+    issues.block("answer", message, { instanceId });
+    return none;
+  };
+  if (!standing) return wrong("Check the target’s current HP.");
+  const key = branchFor(resolution, standing.hp);
+  const branch = resolution[key];
+  if (branch.does === "dies") {
+    if (standing.hp <= 0) return wrong("This target is already at 0 HP. Choose another one.");
+    if (standing.deathWard) return wrong("Death Ward stops this death and then ends. Cast from the sheet and end the ward with Effect.");
+    if (standing.deathSaves) {
+      return wrong("This target makes death saves, but this kills it outright. Cast from the sheet, set its HP to 0 and mark three failed saves.");
+    }
+  }
+  if (rolls.branch !== undefined && rolls.branch !== key) return wrong("The target’s HP crossed the limit. Check again what this does to it.");
+  if (branch.does === "damage") {
+    if (target.petrified) return wrong("Petrification grants Resistance to damage. Resolve this cast with the sheet and Damage.");
+    if (rolls.damage !== undefined && rolls.branch === undefined) return wrong("Enter the damage again for the target’s current HP.");
+    const amount = checkTotal(rolls.damage, branch.roll, issues, `the ${branch.damageType} damage`);
+    return amount === undefined ? none : { rolls, outcomes: [{ ...member(target), affected: false,
+      effect: { kind: "damage", portions: [{ damageType: branch.damageType, amount }], share: "full" } }] };
+  }
+  if (rolls.damage !== undefined) return wrong("This deals no damage to the target.");
+  if (rolls.branch === undefined) {
+    issues.ask("Confirm what this does to the target.", { instanceId });
+    return none;
+  }
+  return { rolls, outcomes: [{ ...member(target), effect: { kind: branch.does === "dies" ? "dies" : "none" }, affected: branch.does === "lasting" }] };
+}
+
 function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues, { seat, actor }: UseBoard): Settled {
   const { resolution } = use;
   const none = { rolls, outcomes: [] };
@@ -484,6 +537,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
           ...(resolution.drains && { drained: portions }) } })),
     };
   }
+  if (resolution.kind === "threshold" && rolls.kind === "threshold") return settleThreshold(resolution, rolls, targets, issues, seat);
   if (resolution.kind === "save" && rolls.kind === "save") return settleSave(use, resolution, rolls, targets, intended, issues, seat);
   if (resolution.kind === "attackSave" && rolls.kind === "attackSave") {
     const { strike, damage, marks } = rolls;
@@ -529,7 +583,7 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   }
   const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues, board);
   const status = issues.wrong.length ? "blocked" : issues.missing.length ? "incomplete" : "ready";
-  const lasting = lastingOf(use);
+  const lasting = lastingOf(use, rolls);
   const due = outcomes.filter(outcome => outcome.affected);
   const recipients = (lasting?.onCaster && due.length ? [board.actor] : due).map(member);
   return { ok: true, preview: {

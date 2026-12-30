@@ -74,7 +74,9 @@ function deriveEffects(
     case "setHp":
     case "setCurrentHp":
       if (reachedZero) {
-        return [{ eventType: profile && usesDeathSaves(profile) ? "downed" : "killed" }];
+        if (profile && usesDeathSaves(profile)) return [{ eventType: "downed" }];
+        // Only a death that names its killer is a finishing blow. A correction of the credit later adds none.
+        return [{ eventType: "killed", ...(event.type === "setCurrentHp" && event.values.source && { causedKill: true }) }];
       }
       return recoveredHp ? [{ eventType: "revived" }] : [];
     case "setDeathSaves": {
@@ -155,7 +157,7 @@ export function deriveCombatEventsFromStep(
   if (effects.length === 0) return [];
   if (!targetProfile) throw new Error(`Missing combat profile for target template ${before.templateId}`);
 
-  const source = event.type === "damage" || event.type === "heal" || event.type === "setTempHp"
+  const source = event.type === "damage" || event.type === "heal" || event.type === "setTempHp" || event.type === "setCurrentHp"
     ? event.values.source
     : undefined;
   const rostered = rosterState(beforeState);
@@ -331,6 +333,9 @@ function addDealt(row: CombatantStatsRow, event: CombatEventRecord) {
       break;
     case "temp_hp":
       row.tempHpGranted += event.effectiveAmount;
+      break;
+    case "killed":
+      if (event.causedKill) row.finishingBlows++;
       break;
     case "revived":
       row.revivesGiven++;

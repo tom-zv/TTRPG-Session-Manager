@@ -12,7 +12,7 @@ import { agathysChanges, damageFeatures, falseLifeChanges, healingFeatures, rest
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { burstRoll, useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, sameComponents, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
-import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
+import type { BoundUse, UseBinding, UseBranch, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
 
 type SpellSource = Extract<UseSource, { kind: "pcSpell" }>;
 type FeatureSource = Extract<UseSource, { kind: "pcFeature" }>;
@@ -92,6 +92,8 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
       : definition.resolution.kind === "heal" && definition.resolution.by === "pool" && definition.resolution.temporary
       ? "Use the sheet and Temporary HP for Metamagic."
       : definition.resolution.kind === "heal" ? "Use the sheet and Heal for Metamagic."
+      : definition.resolution.kind === "threshold" ? definition.resolution.repeats ? "Use the sheet and Effect for Innate Sorcery or Metamagic."
+        : "Use the sheet and the HP tools for Metamagic."
       : definition.resolution.kind === "restore" || definition.resolution.kind === "buff" ? "Use the sheet and Effect for Metamagic."
       : definition.key === "xphb/blindness-deafness"
       ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
@@ -120,9 +122,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
   }
   const has = (name: string) => sheet.build.features.some(feature => feature.source.name.trim() === name);
-  if (definition.key === "xphb/power-word-heal" && has("Words of Creation")) {
-    notes.push("Words of Creation can target a second creature within 10 feet of the first. Give it its healing and endings by hand.");
-  }
+  for (const [name, note] of Object.entries(definition.featureNotes ?? {})) if (has(name)) notes.push(note);
   // Spells whose damage features can add to after the roll, which the attack's own total leaves out.
   if (definition.resolution.kind === "attacks" && definition.resolution.each || definition.resolution.kind === "attackSave" ||
       definition.resolution.kind === "attack" && definition.ordinaryClass) {
@@ -291,6 +291,14 @@ function spellResolution(definition: SpellDefinition, spell: PcSpellView, above:
         spellResolution({ ...definition, resolution: of, targeting: { ...targeting, max: { base: 1, perLevel: 0 } } }, spell, above, bonus, agonizing);
       const attack = part(resolution.attack), save = part(resolution.save);
       return "code" in attack || attack.kind !== "attacks" || "code" in save || save.kind !== "save" ? missing : { kind: "attackSave", attack, save };
+    }
+    case "threshold": {
+      const { limit, repeats } = resolution;
+      if (repeats && spell.dc === undefined) return missing;
+      const bind = (branch: typeof resolution.atMost): UseBranch => branch.does === "damage"
+        ? { does: "damage", damageType: branch.damageType, roll: roll(branch.dice) } : branch;
+      return { kind: "threshold", limit, atMost: bind(resolution.atMost), above: bind(resolution.above),
+        ...(repeats && { repeats: { kind: "save", ability: repeats, dc: spell.dc! } }) };
     }
     case "restore": return resolution;
     case "stabilize": return { kind: "stabilize", range: spareRange(above) };

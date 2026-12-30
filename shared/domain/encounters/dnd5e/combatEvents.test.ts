@@ -143,6 +143,19 @@ test.each(["setup", "ended"] as const)("HP and death-save changes in %s produce 
   )).toEqual([]);
 });
 
+test("a death without damage is a finishing blow only for the killer its event names", () => {
+  const before = state(2, { entityStates: [entity(), entity({ instanceId: 1, templateId: 101 })] });
+  const blows = (rows: CombatEventRecord[]) => aggregateCombatEvents(rows, "encounter").map(row => [row.name, row.finishingBlows, row.damageDealt, row.deaths]);
+  const named = derive(before, { type: "setCurrentHp", values: { targetId: 1, hp: 0, source: aria } });
+  expect(named).toMatchObject([{ eventType: "killed", sourceName: "Aria", rawAmount: 0, effectiveAmount: 0 }]);
+  expect(blows(named)).toEqual([["Goblin", 0, 0, 1], ["Aria", 1, 0, 0]]);
+  // A death by a direct change that a GM credited later counts as it always did.
+  const plain = derive(before, { type: "setCurrentHp", values: { targetId: 1, hp: 0 } });
+  const { sourceKind, sourceInstanceId, sourceEntityId, sourceName, sourceRole, sourceSide, sourceGroup } = named[0];
+  expect(blows(plain.map(row => ({ ...row, sourceKind, sourceInstanceId, sourceEntityId, sourceName, sourceRole, sourceSide, sourceGroup }))))
+    .toEqual([["Goblin", 0, 0, 1], ["Aria", 0, 0, 0]]);
+});
+
 test("Death saves count individual increases, and only crossing three failures records a death", () => {
   const before = state(1, { entityStates: [entity({ currentHp: 0 })] });
   const rows = derive(before,

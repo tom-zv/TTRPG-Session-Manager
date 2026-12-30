@@ -45,6 +45,10 @@ export function deadForHealing(board: RosterState, target: DnD5eEntityState) {
 export const isHex = ({ cast, snapshot: { name, sources } }: EffectApplication) => cast?.name === "hex" || /^hex$/i.test(name.trim()) ||
   sources.some(row => row.candidateId === "2024|xphb|spell|hex");
 
+/** A Death Ward cast through Use, whatever its preset is called, or one applied by hand, an item's included. */
+const isDeathWard = ({ cast, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
+  /(?:^|—\s*)death ward$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|death%20ward");
+
 /** Who takes extra damage from this caster's hits. A Hex that moved to a new creature is applied by hand, so its
  * source is enough. Hunter's Mark, and a Hex that names no caster, leave the hit to the manual tools.
  * The older paid Hunter's Mark only adds damage to weapon hits. */
@@ -131,6 +135,10 @@ function bladeWard(state: EffectsState, id: number, gm: boolean) {
   return ward.id;
 }
 
+/** Whoever such an application is running on. */
+const recipientsOf = ({ applications }: EffectsState, test: (app: EffectApplication) => boolean) => new Set(applications.filter(test)
+  .flatMap(app => app.recipients.filter(row => !row.dormant).map(row => row.instanceId)));
+
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
@@ -142,8 +150,8 @@ export function actionBoardFacts(
   const effects = projectEffects(state, actor.instanceId);
   const held = heldConcentration(state, actor.instanceId);
   const { hexed, byHand } = spellHitRiders(state, actor.instanceId, held);
-  const impairments = gm ? new Set(state.applications.filter(isBlindnessDeafness)
-    .flatMap(app => app.recipients.filter(row => !row.dormant).map(row => row.instanceId))) : undefined;
+  const impairments = gm ? recipientsOf(state, isBlindnessDeafness) : undefined;
+  const warded = gm ? recipientsOf(state, isDeathWard) : undefined;
   return {
     seat: gm ? "gm" : "player",
     turn: turnToken(board, runId),
@@ -161,6 +169,7 @@ export function actionBoardFacts(
         ...(visible && { canStabilize: row.currentHp === 0 && usesDeathSaves(profile) && !deadForHealing(board, row) }),
         ...(gm && row.conditions?.some(condition => /^petrified$/i.test(condition.name.trim())) && { petrified: true }),
         ...(gm && { wounded: row.currentHp < row.maxHp }),
+        ...(warded && profile && { standing: { hp: row.currentHp, deathSaves: usesDeathSaves(profile), deathWard: warded.has(row.instanceId) } }),
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
         ...(row.instanceId === restoreTarget && { restoration: restorationCause(board, row.instanceId, profileOf) }),
         ...(impairments?.has(row.instanceId) && { hasBlindnessDeafness: true }),

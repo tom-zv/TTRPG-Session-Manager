@@ -38,7 +38,7 @@ export type UseDefinitionKey =
   | "xphb/sunburst" | "xphb/synaptic-static" | "xphb/mind-spike" | "xphb/faerie-fire" | "xphb/slow" | "xphb/confusion" | "xphb/fear"
   | "xphb/flame-strike" | "xphb/ice-storm" | "xphb/meteor-swarm" | "xphb/destructive-wave"
   | "xphb/heal" | "xphb/mass-heal" | "xphb/power-word-heal" | "xphb/armor-of-agathys"
-  | "xphb/power-word-fortify" | "xphb/steel-wind-strike" | "xphb/chromatic-orb" | "xphb/sorcerous-burst" | "xphb/witch-bolt"
+  | "xphb/power-word-fortify" | "xphb/power-word-kill" | "xphb/power-word-stun" | "xphb/steel-wind-strike" | "xphb/chromatic-orb" | "xphb/sorcerous-burst" | "xphb/witch-bolt"
   | "xphb/melfs-acid-arrow" | "xphb/vampiric-touch" | "xphb/ice-knife"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
@@ -151,8 +151,14 @@ export type UseRolls =
   /** `strike.instanceId` names the attacked creature, wherever it stands among the targets. `damage` is the roll that
    * everyone who fails takes, and `marks` are the saves of all targets, the attacked one's included. */
   | { kind: "attackSave"; strike: UseStrike; damage?: number; marks: { instanceId: number; mark: UseSaveMark }[] }
+  /** The GM's alone. `branch` is what they were shown for the target's HP, so an answer never counts for the other one.
+   * `damage` answers a branch that deals some. */
+  | { kind: "threshold"; branch?: UseBranchKey; damage?: number }
   /** Nothing to roll or mark. Every target takes the lasting effect. */
   | { kind: "buff" };
+
+/** Which side of its limit a target's current HP are on. Exactly the limit is `atMost`. */
+export type UseBranchKey = "atMost" | "above";
 
 export type UseDamageChoice = "radiant" | "necrotic";
 
@@ -242,6 +248,12 @@ export interface UseSave {
   lasting?: UseLasting;
 }
 
+/** What becomes of a target on one side of the limit. `dies`: it drops to 0 HP and is dead, without damage. */
+export type UseBranch =
+  | { does: "dies" }
+  | { does: "damage"; damageType: string; roll: UseRoll }
+  | { does: "lasting"; lasting: UseLasting };
+
 export type UseResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; range: number; lasting?: never }
@@ -261,6 +273,9 @@ export type UseResolution =
   | UseSave
   /** One attack against one of the targets, then a save by all of them, that one included. The attack is settled whole first. */
   | { kind: "attackSave"; attack: UseAttacks; save: UseSave; lasting?: never }
+  /** The target's current HP decide, without an attack or a first save. Temporary HP do not count.
+   * `repeats`: the save that a lasting branch asks for later. */
+  | { kind: "threshold"; limit: number; atMost: UseBranch; above: UseBranch; repeats?: UseSave; lasting?: never }
   | { kind: "buff"; lasting: UseLasting };
 
 /** What only the table can see. Shown, never asked back. */
@@ -353,6 +368,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   petrified?: boolean;
   /** GM only. Compare current and maximum HP, ignoring temporary HP. */
   wounded?: boolean;
+  /** GM only. What a use that goes by current HP reads of a target. `hp` leaves out temporary HP. */
+  standing?: { hp: number; deathSaves: boolean; deathWard: boolean };
   /** Absent when only the GM can judge the target. */
   canStabilize?: boolean;
   /** Only for an unambiguous public effect. */
@@ -405,6 +422,8 @@ export type UseOutcome = UseMember & {
     | { kind: "none" }
     | { kind: "restore"; cause: RestorationCause }
     | { kind: "stabilize" }
+    /** To 0 HP and dead, whatever its defenses. */
+    | { kind: "dies" }
     /** The resulting balance, never an amount to add. */
     | { kind: "tempHp"; amount: number; choice: "keep" | "replace" }
     | { kind: "heal"; amount: number | "full" }

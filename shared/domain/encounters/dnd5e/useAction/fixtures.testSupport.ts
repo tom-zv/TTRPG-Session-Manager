@@ -152,6 +152,14 @@ const spells = {
     id: 128, name: "Ice Knife", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "Stand-in text. One attack, then a save by everyone near it.", higherLevels: "Stand-in text.",
   },
+  kill: {
+    id: 129, name: "Power Word Kill", level: 9, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Ends a creature with few HP and hurts any other.",
+  },
+  stun: {
+    id: 130, name: "Power Word Stun", level: 8, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Stand-in text. Holds a creature with few HP and slows any other.",
+  },
   // Stand-in text for the next three: a test sets the definition's `text` to match.
   command: {
     id: 115, name: "Command", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,

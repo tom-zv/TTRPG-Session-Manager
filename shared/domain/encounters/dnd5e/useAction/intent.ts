@@ -108,7 +108,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };
   });
   const readRolls = (raw: unknown): UseRolls => {
-    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["tempHp", "heal", "attack", "attacks", "save", "attackSave", "buff", "stabilize", "restore"]);
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["tempHp", "heal", "attack", "attacks", "save", "attackSave", "threshold", "buff", "stabilize", "restore"]);
     switch (kind) {
       case "tempHp": {
         const { total, expected, choice } = object(raw, "rolls", ["kind", "expected", "total", "choice"]);
@@ -153,6 +153,11 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
       case "attackSave": {
         const { strike, damage, marks } = object(raw, "rolls", ["kind", "strike", "damage", "marks"]);
         return { kind, strike: readStrike(strike, "rolls.strike"), ...(damage !== undefined && { damage: whole(damage, "rolls.damage") }), marks: readMarks(marks) };
+      }
+      case "threshold": {
+        const { branch, damage } = object(raw, "rolls", ["kind", "branch", "damage"]);
+        return { kind, ...(branch !== undefined && { branch: oneOf(branch, "rolls.branch", ["atMost", "above"] as const) }),
+          ...(damage !== undefined && { damage: whole(damage, "rolls.damage") }) };
       }
       case "restore": {
         const { cause } = object(raw, "rolls", ["kind", "cause"]);

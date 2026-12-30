@@ -47,6 +47,7 @@ export const RECOVERY_SPELLS: readonly SpellDefinition[] = [
       "A Prone target can use its Reaction to stand. Mark that at the table."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
     resolution: { kind: "heal", by: "full" }, checks: "healing",
+    featureNotes: { "Words of Creation": "Words of Creation can target a second creature within 10 feet of the first. Give it its healing and endings by hand." },
   },
   {
     // PHB 2024 pp. 29, 306
