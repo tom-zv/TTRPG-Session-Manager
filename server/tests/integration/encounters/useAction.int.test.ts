@@ -1652,7 +1652,7 @@ test.skipIf(!pinned)("a different Blindness/Deafness variant cannot overlap a pr
   expect(await t.third()).toBe(3);
   expect((await t.stored()).effects?.applications ?? []).toEqual([]);
   await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
-    preset: { name: "Blindness/Deafness", conditions: [{ name: "blinded" }] } } });
+    preset: { name: "Goblin Hexer — Spellcasting — Blindness/Deafness", conditions: [{ name: "blinded" }] } } });
   const [old] = (await t.stored()).effects!.applications;
   const use = t.save([ORIN], marks([ORIN, "fail"]), 7);
   use.intent.impairment = "deafened";

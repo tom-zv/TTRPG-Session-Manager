@@ -58,8 +58,10 @@ function spellHitRiders(state: EffectsState, caster: number) {
 
 /** Even an unverified manual casting can make the outcome ambiguous. A separate cause of blindness alone does not. */
 export function isBlindnessDeafness({ cast, snapshot }: EffectApplication) {
-  return cast?.name === "blindnessDeafness" || /^blindness\s*\/\s*deafness$/i.test(snapshot.name.trim()) ||
-    snapshot.sources.some(row => /\|spell\|blindness%2fdeafness(?:\/|$)/i.test(row.candidateId));
+  // Library snapshots strip source links. The spell and Goblin Hexer presets retain
+  // the selected variant even if their display names were changed.
+  return cast?.name === "blindnessDeafness" || /(?:^|—\s*)blindness\s*\/\s*deafness$/i.test(snapshot.name.trim()) ||
+    snapshot.variant?.key === "blinded" || snapshot.variant?.key === "deafened";
 }
 
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
