@@ -29,7 +29,8 @@ export type UseDefinitionKey =
   | "xphb/hold-person" | "xphb/inflict-wounds" | "xphb/jump" | "xphb/lightning-bolt" | "xphb/longstrider"
   | "xphb/mass-cure-wounds" | "xphb/mass-healing-word" | "xphb/poison-spray"
   | "xphb/ray-of-sickness" | "xphb/sacred-flame" | "xphb/second-wind" | "xphb/thunderwave"
-  | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles";
+  | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles"
+  | "xphb/conjure-barrage" | "xphb/conjure-volley" | "xphb/fly" | "xphb/shield-of-faith" | "xphb/spider-climb" | "xphb/tongues";
 
 export interface UseDefinitionRef {
   key: UseDefinitionKey;

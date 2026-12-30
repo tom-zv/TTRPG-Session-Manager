@@ -96,6 +96,22 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "save", ability: "con", lasting: { preset: "core/spells/color-spray", conditions: ["blinded"], concentration: false } },
   },
   {
+    // PHB 2024 p. 254
+    key: "xphb/conjure-barrage", revision: 1, name: "Conjure Barrage", book: "XPHB", level: 3, text: "2dcozo05pae", timing: "action", applies: true,
+    byHand: ["Brandish a melee or ranged weapon worth at least 1 CP. Ammunition or a focus alone won’t do. Choose creatures you can see in a 60-foot cone from you."],
+    targeting: { who: "creature", max: null, facts: ["area", "sight"] },
+    resolution: { kind: "save", ability: "dex", damage: { damageType: "force", dice: { sides: 8, count: 5, perLevel: 1 }, onPass: "half" } },
+    checks: "force",
+  },
+  {
+    // PHB 2024 p. 255
+    key: "xphb/conjure-volley", revision: 1, name: "Conjure Volley", book: "XPHB", level: 5, text: "0a1fyiyd5x6", timing: "action", applies: true,
+    byHand: ["Brandish a melee or ranged weapon worth at least 1 CP. Ammunition or a focus alone won’t do. Choose creatures you can see in a cylinder 40 feet in radius and 20 feet high, centered within 150 feet."],
+    targeting: { who: "creature", max: null, facts: ["range", "area", "sight"] },
+    resolution: { kind: "save", ability: "dex", damage: { damageType: "force", dice: { sides: 8, count: 8, perLevel: 0 }, onPass: "half" } },
+    checks: "force",
+  },
+  {
     // PHB 2024 p. 259
     key: "xphb/cure-wounds", revision: 1, name: "Cure Wounds", book: "XPHB", level: 1, text: "1diala2qtks", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
@@ -128,6 +144,13 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     byHand: [IGNITION],
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     ...saveForHalf("dex", "fire", 8, 6),
+  },
+  {
+    // PHB 2024 p. 276
+    key: "xphb/fly", revision: 1, name: "Fly", book: "XPHB", level: 3, text: "1dp36evrtjo", timing: "action", applies: true,
+    byHand: ["Choose willing creatures. Concentration, up to 10 minutes. Each gains a Fly Speed of 60 feet and can hover. Check for falling when the spell ends."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/fly", conditions: [], concentration: true } },
   },
   {
     // PHB 2024 p. 284
@@ -221,11 +244,32 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "attacks", unit: "Ray", damageType: "fire", dice: { count: 2, sides: 6 } }, checks: "fire",
   },
   {
+    // PHB 2024 p. 316
+    key: "xphb/shield-of-faith", revision: 1, name: "Shield of Faith", book: "XPHB", level: 1, text: "0sd6h1hiqnd", timing: "bonus action", applies: true,
+    byHand: ["Choose one creature within 60 feet. Add 2 to its AC. Concentration, up to 10 minutes. Use the sheet for the Channel Divinity version."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/shield-of-faith", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 319
+    key: "xphb/spider-climb", revision: 1, name: "Spider Climb", book: "XPHB", level: 2, text: "0spfosyid6f", timing: "action", applies: true,
+    byHand: ["Choose willing creatures. Concentration, up to 1 hour. Each gains a Climb Speed equal to its Speed and can climb walls and ceilings hands-free."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/spider-climb", conditions: [], concentration: true } },
+  },
+  {
     // PHB 2024 p. 334
     key: "xphb/thunderwave", revision: 1, name: "Thunderwave", book: "XPHB", level: 1, text: "0ii7ei9x8ad", timing: "action", applies: true,
     byHand: ["15-foot cube from the caster. Move creatures that fail and unsecured objects entirely inside 10 feet away. The boom carries 300 feet."],
     targeting: { who: "creature", max: null, facts: ["area"] },
     ...saveForHalf("con", "thunder", 2, 8),
+  },
+  {
+    // PHB 2024 p. 334
+    key: "xphb/tongues", revision: 1, name: "Tongues", book: "XPHB", level: 3, text: "1r5utiv0bao", timing: "action", applies: true,
+    byHand: ["For 1 hour, the target understands spoken and signed languages. Creatures that know a language understand its speech and signs."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/tongues", conditions: [], concentration: false } },
   },
 ];
 

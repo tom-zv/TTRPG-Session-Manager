@@ -89,7 +89,8 @@ function damageRiders(build: PcBuild, type: keyof typeof DAMAGE_TYPES, changes: 
 
 /** Use the matching school and distinguish an attack rider from a change to a save. */
 export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, attack: boolean, cantrip: boolean) {
-  const school = type === "necrotic" || type === "poison" ? /\bnecromancy\b/i : /\bevocation\b/i;
+  const school = type === "necrotic" || type === "poison" ? /\bnecromancy\b/i
+    : type === "force" && !attack ? /\bconjuration\b/i : /\bevocation\b/i;
   const changes = named(build, sentence => {
     const rider = attack ? raisesAnyHit(sentence) : sparesOnSave(sentence);
     const changesCantrip = cantrip && /\bcantrips?\b/i.test(sentence) && /\bdamage\b/i.test(sentence)

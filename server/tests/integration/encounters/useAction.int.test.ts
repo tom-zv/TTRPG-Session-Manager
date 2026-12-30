@@ -8,6 +8,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { sheetIntent, sheetSpell, spellRecord, windRecord, creatureIntent, creature, crawler, TENTACLES } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { PARALYZING_TENTACLES, SECOND_WIND, SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { spellRecordText, optionRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
+import { bindPcUse } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
 import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -1013,3 +1014,63 @@ test.skipIf(!pinned)("a mixed Mass Healing Word waits for one GM decision and us
   await t.reverse(t.table.operations.at(-1)!.operationId, true);
   expect(await state()).toEqual(before);
 });
+
+test.skipIf(!pinned).each([
+  ["Fly", 4, 100], ["Spider Climb", 3, 600], ["Shield of Faith", 2, 100], ["Tongues", 4, 600],
+] as const)("%s uses its ordinary preset and target limit when cast one level higher", async (name, slot, count) => {
+  const t = await pinnedCast(name, 7);
+  const ward = await t.ward();
+  const concentrates = name !== "Tongues";
+  const targets = name === "Fly" || name === "Spider Climb" ? [ORIN, LIN] : [ORIN];
+  const before = await t.left(slot);
+  const use = await t.cast(slot, targets, { kind: "buff" });
+  // Either exceed the fixed cap with two recipients or omit consent to replace the ward.
+  const invalid = await t.cast(slot, [ORIN, LIN], { kind: "buff" });
+  if (name === "Shield of Faith") invalid.intent.replaces = ward.held;
+  expect(await t.apply(invalid)).toMatchObject({ success: false });
+  if (concentrates) use.intent.replaces = ward.held;
+  expect(await t.apply(use)).toEqual({ success: true });
+  const apps = await t.apps();
+  expect(apps.slice(0, -1)).toEqual(concentrates ? [] : ward.apps);
+  expect(apps.at(-1)).toMatchObject({ source: LIN, recipients: targets.map(instanceId => ({ instanceId })),
+    snapshot: { name, duration: { kind: "rounds", count, anchor: "source", boundary: "start" } } });
+  expect(!!apps.at(-1)!.snapshot.concentration).toBe(concentrates);
+  expect(await t.left(slot)).toBe(before - 1);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.apps(), await t.left(slot)]).toEqual([ward.apps, before]);
+});
+
+test.skipIf(!pinned).each([["Conjure Barrage", 4, 48], ["Conjure Volley", 6, 64]] as const)(
+  "%s checks upcast damage and halves an odd total without spending an already marked last slot", async (name, slot, max) => {
+    const t = await pinnedCast(name, 11);
+    const sheet = await t.sheet();
+    const [spell] = sheet.calculated.spells;
+    const viewer = { campaignId: null, isGm: false };
+    const found = await fetchSpellById(dnd5ePool, spell.spellId!, viewer);
+    if (!found) throw new Error("Missing player spell");
+    const evidence = { from: "record", spell: spellDbToDomain(found.spell, found.tags, viewer) } as const;
+    const source = { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id } as const;
+    const poolId = `slot:${slot}` as const;
+    const payment = { kind: "slot", poolId, marked: false } as const;
+    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({ ok: true, use: {
+      coverage: { status: "assisted", byHand: [expect.stringMatching(/^Brandish .*weapon.*1 CP.*focus/)] },
+      resolution: { kind: "save", ability: "dex", damage: { damageType: "force", roll: { max } } },
+    } });
+    expect(bindPcUse(sheet, source, { ...payment, poolId: "slot:2", marked: true }, evidence)).toMatchObject({ ok: false });
+    const spend = { kind: "spendPool", poolId, amount: await t.left(slot) } as const;
+    await t.command(spend);
+    const attempt = async (damage: number) => {
+      const use = await t.cast(slot, [CAPTAIN], { kind: "save", damage, marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
+      if (use.intent.payment.kind !== "slot") throw new Error("Expected a slot");
+      use.intent.payment.marked = true;
+      return t.apply({ ...use, saveDefenses: [{ targetId: CAPTAIN, status: "known", defenses: [] }] }, t.table);
+    };
+    expect(await attempt(max + 1)).toMatchObject({ success: false });
+    expect(await attempt(45)).toEqual({ success: true });
+    expect([await t.hp(CAPTAIN), await t.left(slot)]).toEqual([8, 0]);
+    const id = t.table.operations.at(-1)!.operationId;
+    await t.reverse(id, true);
+    expect([await t.hp(CAPTAIN), await t.left(slot)]).toEqual([30, 0]);
+    await t.reverse(id, true);
+    expect([await t.hp(CAPTAIN), await t.left(slot)]).toEqual([8, 0]);
+  });

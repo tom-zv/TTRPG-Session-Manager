@@ -43,7 +43,11 @@ const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: shee
 
 // ─── Spells ───────────────────────────────────────────────────────────────────
 
-interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string; bonus: number }
+interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string; bonus: number; needsFocus: boolean }
+
+const FOCUS = "Cast on the sheet with your Artificer focus first, then use the already marked slot.";
+const spellCoverage = ({ definition, needsFocus }: FoundSpell) =>
+  coverage([...(definition.byHand ?? []), ...(needsFocus ? [FOCUS] : [])]);
 
 function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): Bound<FoundSpell> {
   const spells = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.spellId);
@@ -68,7 +72,10 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
   const bonus = definition.key === "xphb/eldritch-blast" ? blastBonus(sheet, spell, evidence) : 0;
   if (typeof bonus !== "number") return { ok: false, refusal: bonus };
   const fingerprint = bonus ? useFingerprint(definition.text, bonus) : definition.text;
-  return { ok: true, value: { spell, definition, fingerprint, bonus } };
+  // Payment previews defer the focus choice. A leveled cast made on the sheet can still use its prior mark.
+  const needsFocus = !!castingTools(sheet, spell)?.artificer;
+  if (needsFocus && !definition.level) return refused("modified", "Choose your Artificer focus on the sheet, then use Damage.");
+  return { ok: true, value: { spell, definition, fingerprint, bonus, needsFocus } };
 }
 
 const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
@@ -128,8 +135,6 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: Spell
 
 /** A reviewed cantrip still needs the sheet's permission and casting time, even with no counter. */
 function cantripCommand(sheet: PcSheet, spell: PcSpellView): UseSheetCommand | UseRefusal {
-  // Normal sheet previews defer choosing a focus until after the casting method.
-  if (castingTools(sheet, spell)?.artificer) return refuse("modified", "Choose your Artificer focus on the sheet, then use Damage.");
   const command: UseSheetCommand = {
     kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "atWill" }, expected: expected(sheet),
   };
@@ -155,6 +160,7 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
   } else {
     const pool = payment.kind === "slot" ? sheet.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
     if (payment.kind !== "slot" || !pool) return refused("resource", "Choose the spell slot this cast uses.");
+    if (found.value.needsFocus && !payment.marked) return refused("modified", FOCUS);
     const command = castCommand(sheet, spell, pool);
     const result = askSheet(sheet, command, pool, payment.marked);
     if (!result.ok || !result.cast) return { ok: false, refusal: sheetIssue(result) ?? refuse("resource", "The sheet refuses this cast.") };
@@ -167,7 +173,7 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
   const { who, max, facts } = definition.targeting;
   return { ok: true, use: {
     definition: { key: definition.key, revision: definition.revision }, source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
-    fingerprint, name: spell.name, coverage: coverage(definition.byHand ?? []), applies: definition.applies, checkedBy: evidence.from,
+    fingerprint, name: spell.name, coverage: spellCoverage(found.value), applies: definition.applies, checkedBy: evidence.from,
     actorTemplateId: sheet.entity.templateId, timing: definition.timing, castLevel,
     targeting: { who, max: max && max.base + max.perLevel * above, facts },
     resolution, payment, sheet: change,
@@ -175,7 +181,7 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
 }
 
 /** Slots whose level and rules fit, spent ones included. */
-function slotOptions(sheet: PcSheet, spell: PcSpellView): UsePaymentOption[] {
+function slotOptions(sheet: PcSheet, { spell, needsFocus }: FoundSpell): UsePaymentOption[] {
   return sheet.calculated.pools.filter(pool => pool.slotLevel !== undefined).flatMap(pool => {
     const command = castCommand(sheet, spell, pool);
     const now = askSheet(sheet, command, pool, false);
@@ -183,7 +189,7 @@ function slotOptions(sheet: PcSheet, spell: PcSpellView): UsePaymentOption[] {
     if (!result.ok || !result.cast) return [];
     return [{
       payment: { kind: "slot", poolId: pool.id, marked: false }, label: pool.label, castLevel: result.cast.castLevel,
-      current: pool.current, capacity: pool.capacity, available: now.ok,
+      current: pool.current, capacity: pool.capacity, available: now.ok && !needsFocus,
     } satisfies UsePaymentOption];
   });
 }
@@ -266,14 +272,14 @@ export function pcUseOffer(sheet: PcSheet, source: SpellSource | FeatureSource, 
     const { spell, definition, fingerprint } = found.value;
     const changes = spellChanges(sheet, definition);
     if (changes) return changes;
-    const payments = definition.level === 0 ? [] : slotOptions(sheet, spell);
+    const payments = definition.level === 0 ? [] : slotOptions(sheet, found.value);
     if (definition.level === 0) {
       const command = cantripCommand(sheet, spell);
       if ("code" in command) return command;
     } else if (!payments.length) return refuse("resource", "No spell slot fits this spell right now.");
     return {
       definition: { key: definition.key, revision: definition.revision }, fingerprint, timing: definition.timing,
-      coverage: coverage(definition.byHand ?? []), applies: definition.applies, payments,
+      coverage: spellCoverage(found.value), applies: definition.applies, payments,
     };
   }
   const found = findWind(sheet, source, evidence);
