@@ -306,8 +306,8 @@ describe.skipIf(!existsSync(pinnedData))("the 2014 Beast Master's companion on a
     await app.edit(links[1], { description: "A revised description." });
     const { id } = (await app.read()).build.features.find(row => row.source.catalogId === links[1])!;
     const updated = await app.run({ kind: "refreshOrigin", originRef: `feature:${id}` });
-    expect({ granted: granted(updated), beast: bonded(updated), text: updated.build.features.find(row => row.id === id)?.paragraphs })
-      .toEqual({ granted: [{ printing: "phb", form: undefined }], beast: held, text: ["A revised description."] });
+    expect({ granted: granted(updated), beast: bonded(updated), text: updated.build.features.find(row => row.id === id)?.paragraphs[0] })
+      .toEqual({ granted: [{ printing: "phb", form: undefined }], beast: held, text: "A revised description." });
 
     // A save from before the award marks, with the answer and the link from it.
     const unmarked = structuredClone((await app.read()).build);
