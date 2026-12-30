@@ -273,7 +273,7 @@ export function ReviewUse(props: ChoiceProps) {
     label: "Healing", value: use.amounts?.[member.instanceId] ?? "",
     change: (value: string) => change({ amounts: { ...use.amounts, [member.instanceId]: value } }),
   };
-  const seen = resolution?.kind === "heal" && preview?.use.targeting.facts.includes("sight");
+  const seen = resolution?.kind === "heal" && !!preview?.use.targeting.facts.includes("sight");
   const facing = preview && tableFacts(preview.use.targeting.facts);
   const notes = [changed && "Blade Ward changed. Enter the attack again.",
     bladeWard !== undefined && "Blade Ward: enter the final total after subtracting 1d4. Roll includes it.",
@@ -291,10 +291,10 @@ export function ReviewUse(props: ChoiceProps) {
     ? `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
     : resolution?.kind === "restore" ? `Touch · One creature${sent ? " · End " + conditionList([sent.condition]) : ""}`
     : resolution?.kind === "stabilize" ? `One creature at 0 HP that isn’t dead · Within ${resolution.range} feet · No healing`
-    : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
+    : self ? resolution?.kind === "tempHp" && !fields.length ? `Self · ${resolution.roll.min} temporary HP` : "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : pooled !== undefined ? `Creatures you can see within 60 feet · ${pooled} HP to divide · ${left < 0 ? `${-left} too many` : `${left} left`}`
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
-    : seen ? "One creature you can see within 60 feet"
+    : seen ? "One creature you can see within 60 feet" + (resolution.by === "fixed" ? ` · Restores ${resolution.amount} HP` : resolution.by === "full" ? " · Restores all its HP" : "")
     : other ? "One other creature"
     : buff ? max == null ? "Any number of creatures" : `Up to ${max} creature${max === 1 ? "" : "s"}` : attacking ?
       resolution?.kind === "attack" && resolution.melee ? "Melee spell attack · One creature" : "Ranged spell attack · One creature"

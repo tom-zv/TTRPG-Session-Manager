@@ -157,7 +157,7 @@
   .cost { gap: 2px 8px; }
 }
 @media (pointer: coarse) {
-  .surface :global(.btn), .marks button[data-mark], .strike select, .cost select, .tick, .amount input { min-height: 44px; }
+  .surface :global(.btn), .marks button[data-mark], .strike select, .cost select, .tick, .amount input, .share input { min-height: 44px; }
   .surface :global(.btn-icon) { min-width: 44px; }
   .strike select, .cost select, .note textarea { font-size: var(--fs-base); }
 }

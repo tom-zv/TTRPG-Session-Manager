@@ -14,7 +14,7 @@ export const RECOVERY_SPELLS: readonly SpellDefinition[] = [
     school: "abjuration",
     byHand: ["Check V, S and M (a shard of blue glass). It lasts 1 hour without concentration and ends early once you have no temporary HP.",
       "The table deals the Cold damage to a creature that hits you with a melee attack roll.",
-      "Keeping your current temporary HP still spends the slot and starts the effect. The spell does not say, so this is our reading."],
+      "Keeping your current temporary HP still starts the effect. The spell does not say, so this is our reading."],
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "tempHp", dice: { count: 0, sides: 0, perLevel: 0 }, flat: 5, flatPerLevel: 5,
       lasting: { preset: "core/spells/armor-of-agathys", conditions: [], concentration: false } },
