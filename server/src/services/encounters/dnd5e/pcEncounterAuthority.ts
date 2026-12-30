@@ -6,6 +6,7 @@ import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiative
 import { beastChange, putBeast, type BeastChange } from "./history/beastHistory.js";
 import { revisedMaster } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
 import { primalBeastGrants, rangerDiedOnBoard } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
+import { paladinCosts } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { enterPaladinRound } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
 import { bloodReserve, carryPaladinHp, privatePaladinHp } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
@@ -407,7 +408,7 @@ export class PcEncounterAuthority {
     const play = pc?.row.play;
     const beast = play?.primalBeast;
     if (!pc?.revisedBeast || !beast || !this.isBound(templateId, instanceId)) return;
-    if (beast.turn?.bonus) throw new Error("Your Bonus Action is spent.");
+    if (beast.turn?.bonus || paladinCosts(play.paladin).bonus) throw new Error("Your Bonus Action is spent.");
     this.changeBeast(pc, instanceId, { ...play, primalBeast: { ...beast, turn: { ...beast.turn, bonus: true } } }, []);
   }
 

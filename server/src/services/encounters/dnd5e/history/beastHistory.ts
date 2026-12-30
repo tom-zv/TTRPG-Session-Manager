@@ -44,10 +44,10 @@ export function putBeast(play: PcPlayState, state: Body): PcPlayState {
 }
 
 export async function beastStands(db: SqlExecutor, actions: readonly ActionRecord[], lock = false) {
-  const stands = new Map<number, { buildRevision: number; body?: Body }>();
+  const stands = new Map<number, { buildRevision: number; body?: Body; owner?: Pick<PcSheetRow, "build" | "play"> }>();
   for (const id of new Set(actions.flatMap(row => row.beasts?.map(change => change.entityId) ?? []))) {
     const row = await readPcSheetRow(db, id, lock);
-    stands.set(id, { buildRevision: row.buildRevision, body: body(row.play) });
+    stands.set(id, { buildRevision: row.buildRevision, body: body(row.play), owner: row });
   }
   return stands;
 }

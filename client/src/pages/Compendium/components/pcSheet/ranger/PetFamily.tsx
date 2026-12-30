@@ -105,7 +105,7 @@ export function Specialization({ grant, beast, level, wis, locked, run }: {
       <p>{spell} · The beast can cast it as its action without components, on itself and on you if you are {range === "touch" ? "within its touch." : `within ${range}`} Once per Long Rest, whichever beast you have.
         {concentration && " It concentrates on the spell itself, so your own concentration stays."}</p>
     </>}
-    {bound ? <p className={styles.hint}>{spent ? "Beast’s spell used" : beastBoard ? "Choose the spell as the beast’s action in Companion turn." : "Use My Sheet on the bound copy to have it cast."}</p>
+    {bound ? (spent || !apart && !!beast.hp) && <p className={styles.hint}>{spent ? "Beast’s spell used" : beastBoard ? "Choose the spell as the beast’s action in Companion turn." : "Use My Sheet on the bound copy to have it cast."}</p>
       : <div className={styles.line}>
         <Button size="sm" disabled={locked || spent || !!apart || !beast.hp}
           onClick={() => void run({ type: "spell", stamp }, `The beast cast ${spell}. It can cast again after your next Long Rest.`)}>

@@ -3,6 +3,7 @@ import type { PcSheet, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { linked } from "./combat/applications.js";
 import type { EffectsState } from "./combat/effectsState.js";
 import { pcIncapacitated } from "./pcConditions.js";
+import { paladinCosts } from "./pcOwnerTurn.js";
 import { refuseBeast, type BeastFailure, type BeastPlan } from "./pcBeastBody.js";
 
 export function beastOrder(action: PrimalBeastAction): action is BeastOrder {
@@ -52,6 +53,18 @@ export function beastCast(sheet: PcSheet, grant: PrimalBeastGrant, beast: Primal
   return { ...beast, turn };
 }
 
+/** What is left of the Ranger's turn, by the companion's record and a tracked Paladin turn together. */
+export function ownerTurn({ play, calculated }: Pick<PcSheet, "play" | "calculated">, turn: BeastTurn = {}) {
+  const paladin = paladinCosts(play.paladin);
+  const action = !!turn.action || paladin.action;
+  return {
+    bonus: !turn.bonus && !paladin.bonus,
+    /** An action other than Attack. */
+    action: !action && !turn.attacks && !paladin.attacking,
+    attacks: action ? 0 : Math.max(0, calculated.attacksPerAction - (turn.attacks ?? 0) - paladin.attacks),
+  };
+}
+
 /** Gives the beast its one action of the turn, with what that costs its Ranger. */
 export function commandBeast(sheet: PcSheet, grant: PrimalBeastGrant, turn: BeastTurn,
   { order, cost, maneuver }: Required<Pick<BeastTurn, "order" | "cost">> & Pick<BeastTurn, "maneuver">, { own }: BeastBoard): BeastFailure | undefined {
@@ -61,7 +74,7 @@ export function commandBeast(sheet: PcSheet, grant: PrimalBeastGrant, turn: Beas
   if (cost === "free" ? !down && order !== "dodge" : down) return refuseBeast("Check whether the Ranger can give that order.");
   if (maneuver && (!grant.training || cost !== "bonus")) return refuseBeast("Exceptional Training needs a Bonus Action command.");
   if (cost === "bonus") {
-    if (turn.bonus) return refuseBeast("The Bonus Action is spent.");
+    if (!ownerTurn(sheet, turn).bonus) return refuseBeast("The Bonus Action is spent.");
     turn.bonus = true;
   }
   if (cost === "attack" && order !== "strike") return refuseBeast("Exchange an attack only for Beast’s Strike.");
@@ -98,7 +111,7 @@ export function planBeastOrder(sheet: PcSheet, grant: PrimalBeastGrant, beast: P
       break;
   }
   if (action.type === "attack" || action.type === "order" && action.cost === "attack") {
-    if (turn.action || (turn.attacks ?? 0) >= sheet.calculated.attacksPerAction) return refuseBeast("No attacks remain in your Attack action.");
+    if (!ownerTurn(sheet, turn).attacks) return refuseBeast("No attacks remain in your Attack action.");
     turn.attacks = (turn.attacks ?? 0) + 1;
   }
   return { change: { play: { ...sheet.play, primalBeast: { ...beast, turn } } } };

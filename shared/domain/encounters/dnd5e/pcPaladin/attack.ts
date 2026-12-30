@@ -3,6 +3,7 @@ import type {
 } from "shared/DTO/pcSheets/paladin.js";
 import type { PcTiming } from "shared/DTO/pcSheets/types.js";
 import { wieldedRune } from "./deathKnight.js";
+import { companionCosts } from "../pcOwnerTurn.js";
 import { attackWeapons, type AttackWeapon } from "./armory.js";
 import { breakPeace, sameName } from "./capstone.js";
 import { paladinMagic } from "./casting.js";
@@ -64,13 +65,17 @@ export function attackLimit({ sheet }: Context, weapon: AttackWeapon) {
   return pactWeapon?.attackId === weapon.id ? Math.max(attacksPerAction, pactWeapon.attacks ?? 1) : attacksPerAction;
 }
 
+/** Attacks of this Attack action that were made or traded away, here and with the companion. */
+export const attacksSpent = ({ sheet, state }: Pick<Context, "sheet" | "state">, count = state.attacks?.count ?? 0) =>
+  count + (state.turn ? companionCosts(sheet.play.primalBeast?.turn).attacks : 0);
+
 /** An attack replaced by a class feature still belongs to the same Attack action. */
-export function takeAttack(state: PaladinState, attacks: PaladinAttacks, limit: number, lines: string[]): PcTiming | Refusal {
-  if (state.turn && attacks.count >= limit) return refuse("No attacks remain in this Attack action.");
+export function takeAttack({ sheet, state }: Pick<Context, "sheet" | "state">, attacks: PaladinAttacks, limit: number, lines: string[]): PcTiming | Refusal {
+  if (state.turn && attacksSpent({ sheet, state }, attacks.count) >= limit) return refuse("No attacks remain in this Attack action.");
   const first = !attacks.count && state.turn && state.turn.action !== PALADIN_TRAITS.sacredWeapon.name
     && state.turn.action !== PALADIN_TRAITS.vow.name;
   attacks.count++;
-  if (state.turn) lines.push(`Attack ${attacks.count} of ${limit}`);
+  if (state.turn) lines.push(`Attack ${attacksSpent({ sheet, state }, attacks.count)} of ${limit}`);
   return first ? "action" : "other";
 }
 
@@ -84,7 +89,7 @@ function payAttack(context: Context, weapon: AttackWeapon, action: PaladinAttack
   let timing: PcTiming = "other";
   delete attacks.cleave;
   if (mode === "normal") {
-    const taken = takeAttack(state, attacks, limit, lines);
+    const taken = takeAttack(context, attacks, limit, lines);
     if (typeof taken !== "string") return taken;
     timing = taken;
     if (weapon.light) attacks.light = [...new Set([...attacks.light ?? [], weapon.id])].slice(-12);

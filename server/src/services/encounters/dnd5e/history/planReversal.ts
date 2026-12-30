@@ -30,6 +30,7 @@ import { planDruidChanges } from "./druidReplay.js";
 import { appendRepairs, originalSteps } from "./boardRepairs.js";
 import { guardianLinkDependency, reconcileForms } from "./druidReconciliation.js";
 import type { MonkStand } from "./monkHistory.js";
+import { checkOwnerTurn } from "./ownerTurnReplay.js";
 import { planBeastChanges, type beastStands } from "./beastHistory.js";
 import { planMonkChanges } from "./monkReplay.js";
 
@@ -301,6 +302,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (typeof martial === "string") return refuse(martial);
   const holy = planPaladinChanges(context.paladins, ordered, replay);
   if (typeof holy === "string") return refuse(holy);
+  if (redo) checkOwnerTurn(context, ordered, replay);
   const magic = planWizardChanges(context.wizards, ordered, replay);
   if (typeof magic === "string") return refuse(magic);
   if (!replay.resolve()) return refuse("resource");

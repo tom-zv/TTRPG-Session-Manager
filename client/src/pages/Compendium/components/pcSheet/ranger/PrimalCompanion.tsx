@@ -4,7 +4,7 @@ import type { PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import {
   activeSpecialization, BEASTS, BEAST_ELSEWHERE, beastMastery, beastMax, petFamily, primalBeastCasting, primalBeastStats, primalCompanion, revivalSlots,
 } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { revisedMaster, rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
+import { ownerTurn, revisedMaster, rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
 import { BeastActions } from "./BeastActions.js";
 import { PET_FAMILIES } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import { Button } from "src/components/Button/Button.js";
@@ -238,7 +238,7 @@ function Fallen({ desk, beast, grant }: { desk: BeastDesk; beast: PrimalBeast; g
   const { sheet, context, beastBoard } = usePcSheetAdapter();
   const board = revisedMaster(grant) && beastBoard;
   const older = !!grant.printing;
-  const blocked = board && (board.locked || !board.own || rangerUnable(sheet) || !!beast.turn?.attacks || !!beast.turn?.action);
+  const blocked = board && (board.locked || !board.own || rangerUnable(sheet) || !ownerTurn(sheet, beast.turn).action);
   const [poolId, choose] = useState<PcPoolId>();
   const [within, confirm] = useState(false);
   const slots = revivalSlots(sheet.calculated.pools).filter(pool => pool.current > 0);

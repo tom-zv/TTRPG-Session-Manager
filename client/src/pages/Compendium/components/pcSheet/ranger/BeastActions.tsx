@@ -2,7 +2,7 @@ import { useState } from "react";
 import { BEAST_MANEUVERS, BEAST_ORDERS, type BeastTurn, type PrimalBeast, type PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import { SPECIALIZATIONS } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import { activeSpecialization, petFamily } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
+import { ownerTurn, rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
 import { Button } from "src/components/Button/Button.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { Entry, Pick } from "../artificer/Controls.js";
@@ -28,7 +28,7 @@ export function BeastActions({ desk, grant, beast }: { desk: BeastDesk; grant: P
   const command = (cost: "bonus" | "free", describe: string) => desk.run({
     ...(order === "spell" ? { type: "spell" } : { type: "order", order }), cost, stamp, ...(cost === "bonus" && grant.training && extra && { maneuver: extra }),
   }, order === "spell" ? `${title(order)}: the beast’s use is spent until your next Long Rest.` : describe);
-  const attacks = turn.action ? 0 : Math.max(0, sheet.calculated.attacksPerAction - (turn.attacks ?? 0));
+  const { bonus, attacks } = ownerTurn(sheet, turn);
   const mark = markBoard?.beastMark;
   const quarry = mark && markBoard.quarries.find(row => row.id === mark.quarryId);
   const spell = grant.share && turn.spell;
@@ -40,12 +40,12 @@ export function BeastActions({ desk, grant, beast }: { desk: BeastDesk; grant: P
         : <>
           <p>{down ? "You’re incapacitated. The beast chooses its own action." : "The beast Dodges unless you give an order."}</p>
           <Pick label="Beast action" choices={choices} value={order} change={choose} />
-          {grant.training && !down && !turn.bonus && <Pick label="Extra maneuver with Bonus Action" value={extra} change={add}
+          {grant.training && !down && bonus && <Pick label="Extra maneuver with Bonus Action" value={extra} change={add}
             choices={[["", "None"], ...BEAST_MANEUVERS.map(key => [key, names[key]] as const)]} />}
           <div className={styles.line}>
             {down ? <Button disabled={locked || gone} onClick={() => void command("free", title(order))}>Act independently</Button>
               : <>
-                <Button disabled={locked || gone || !!turn.bonus} onClick={() => void command("bonus", "Order given.")}>Command · Bonus Action</Button>
+                <Button disabled={locked || gone || !bonus} onClick={() => void command("bonus", "Order given.")}>Command · Bonus Action</Button>
                 <Button disabled={locked || !attacks} onClick={() => void desk.run({ type: "order", cost: "attack", order: "strike", stamp }, "Attack exchanged.")}>
                   Trade one attack for Strike
                 </Button>
@@ -54,7 +54,7 @@ export function BeastActions({ desk, grant, beast }: { desk: BeastDesk; grant: P
           </div>
         </>}
       {!down && <>
-        <p>{turn.bonus ? "Bonus Action spent" : "Bonus Action available"} · {attacks} Ranger {attacks === 1 ? "attack" : "attacks"} left</p>
+        <p>{bonus ? "Bonus Action available" : "Bonus Action spent"} · {attacks} Ranger {attacks === 1 ? "attack" : "attacks"} left</p>
         <div className={styles.line}><Button disabled={locked || !attacks} onClick={() => void desk.run({ type: "attack", stamp }, "Ranger attack used.")}>Use one Ranger attack</Button></div>
       </>}
     </>}

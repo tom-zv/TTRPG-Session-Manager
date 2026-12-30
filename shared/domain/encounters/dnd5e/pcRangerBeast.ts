@@ -1,5 +1,5 @@
 import type { DnD5eEntityState } from "./entity.js";
-import { beastOrder, commandBeast, planBeastOrder, rangerUnable, revisedMaster, type BeastBoard } from "./pcBeastTurn.js";
+import { beastOrder, commandBeast, ownerTurn, planBeastOrder, rangerUnable, revisedMaster, type BeastBoard } from "./pcBeastTurn.js";
 import type { BeastDamage, BeastFamilyChoice, BeastForm, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { hasFoeSlayer } from "./pcRangerFocus.js";
@@ -302,7 +302,7 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
       if (hp || beast.returning) return refuseBeast(hp ? "The beast has not fallen." : "The slot is already spent. The beast returns after 1 minute.");
       if (board ? !board.own || rangerUnable(sheet) : pcIncapacitated(sheet.vitals)) return refuseBeast(`You can’t take ${grant.printing ? "an" : "a Magic"} action right now.`);
       if (!revivalSlots(sheet.calculated.pools).some(pool => pool.id === action.poolId)) return refuseBeast("Choose a spell slot.", "resource");
-      if (board && (beast.turn?.attacks || beast.turn?.action)) return refuseBeast("The Magic action needs your action.");
+      if (board && !ownerTurn(sheet, beast.turn).action) return refuseBeast("The Magic action needs your action.");
       const paid = spend(action.poolId);
       return "ok" in paid ? paid : store({ ...beast, returning: true, ...(board && {
         returnRound: board.round + 10, turn: { ...beast.turn, action: "magic" as const },

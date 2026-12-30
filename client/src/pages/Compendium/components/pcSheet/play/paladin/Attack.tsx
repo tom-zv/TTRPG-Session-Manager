@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PaladinAttack, PaladinMastery } from "shared/DTO/pcSheets/paladin.js";
 import { attackWeapons, type AttackWeapon } from "shared/domain/encounters/dnd5e/pcPaladin/armory.js";
-import { attackLimit, attackStats, markDetail } from "shared/domain/encounters/dnd5e/pcPaladin/attack.js";
+import { attackLimit, attacksSpent, attackStats, markDetail } from "shared/domain/encounters/dnd5e/pcPaladin/attack.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../../adapter.js";
 import { Amount, Commit, Name, Roll, Toggle, type Controls } from "./controls.js";
@@ -114,7 +114,7 @@ function AttackForm({ controls, weapon }: { controls: Controls; weapon: AttackWe
     : dice.some(n => !n) ? "Roll or enter each weapon die." : undefined;
   const resetRolls = () => { setRolls([]); setExtra(""); setFrost(""); setDecay(""); setFavor(""); setMantle(""); setApplies(false); setSave(""); setDealtDamage(false); };
   const count = attackLimit(controls, weapon);
-  const spent = attacks?.count ?? 0;
+  const spent = attacksSpent(controls);
   const range = stats.range ? `${stats.range.join("/")} ft.` : `${stats.reach} ft. reach`;
   return <>
     <div className={styles.line}>

@@ -13,7 +13,7 @@ const claims = ["turn", "turnRevision", "slotCast", "slotRevision", "offTurn", "
 const blood = ["bloodMaximum", "bloodReleasedAt"] as const;
 const fields = ["effects", "groups", "marks", "steed", "forging", "spells", "protectedFromBanishment", "buried", "last"] as const;
 type Slice = Pick<PaladinState, typeof fields[number] | typeof claims[number] | typeof blood[number]>;
-type Stand = Pick<PcSheetRow, "buildRevision" | "play">;
+type Stand = Pick<PcSheetRow, "buildRevision" | "play"> & Partial<Pick<PcSheetRow, "build">>;
 type Entry = Pick<ActionRecord, "operationId" | "paladin">;
 type Spell = NonNullable<Slice["spells"]>[number];
 const slice = (state: Slice, keys: readonly (keyof Slice)[]): Slice =>
@@ -54,8 +54,8 @@ export async function paladinStands(db: SqlExecutor, history: readonly Pick<Entr
   const ids = new Set(history.flatMap(action => action.paladin?.map(row => row.entityId) ?? []));
   const stands = new Map<number, Stand>();
   for (const id of ids) {
-    const { play, buildRevision } = await readPcSheetRow(db, id, locked);
-    stands.set(id, { play, buildRevision });
+    const { play, buildRevision, build } = await readPcSheetRow(db, id, locked);
+    stands.set(id, { play, buildRevision, build });
   }
   return stands;
 }

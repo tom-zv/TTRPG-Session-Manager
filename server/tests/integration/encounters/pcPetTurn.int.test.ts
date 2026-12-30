@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import type { PaladinAction } from "shared/DTO/pcSheets/paladin.js";
 import type { PcManualPoolId } from "shared/DTO/pcSheets/types.js";
 import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { HANDS, knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
@@ -274,6 +276,138 @@ describe.skipIf(!existsSync(pinnedData))("a bound Warcraft Hunter's pet", () => 
     await t.correct(true);
     expect(await t.beast()).toMatchObject({ family: "wolf", turn: { order: "spell" } });
     expect(await used(t)).toBe(true);
+  }, 60_000);
+});
+
+/** The Hunter also has levels of Paladin, and counts that turn on Play. */
+async function crusader(route: BeastRoute, hunter: number, level: number, track = true) {
+  const t = await beastTable(route, hunter);
+  const { build } = knight(level);
+  await rebuild(t.app.id, held => {
+    for (const entry of build.classes) held.classes.push({ ...entry, origin: { ...entry.origin, catalogId: undefined } });
+    held.features.push(...build.features.map(row => ({ ...row, source: { ...row.source, catalogId: undefined } })));
+    held.pools.push(...build.pools.filter(row => row.id === HANDS));
+  });
+  const paladin = async (action: PaladinAction, status = 200) => {
+    const expected = (await t.app.read()).revisions;
+    const { body } = await t.app.command({ kind: "paladin", action, expected }).expect(status);
+    return body as unknown;
+  };
+  const hands = async (status = 200) => paladin({ kind: "hands", hp: 1, remove: [], target: { kind: "other", name: "Echo", feet: 5, bloodied: false } }, status);
+  const attack = async (status = 200) => paladin({ kind: "attack", weapon: "unarmed", grip: "one", mode: "normal", target: { name: "Goblin", feet: 5 },
+    result: "miss", dice: [], revision: (await t.app.read()).revisions.inventory }, status);
+  const costs = async () => {
+    const { play } = await t.app.read();
+    return { pet: play.primalBeast?.turn, turn: play.paladin?.turn, attacks: play.paladin?.attacks?.count, hands: play.spent[HANDS] ?? 0 };
+  };
+  const trade = { type: "order", order: "strike", cost: "attack", stamp: t.stamp } as const;
+  const redo = async () => (await t.history()).find(row => row.reversal === null)!.correction;
+  if (track) await paladin({ kind: "turn", step: "start" });
+  return { ...t, paladin, hands, attack, costs, trade, redo };
+}
+
+describe.skipIf(!existsSync(pinnedData))("a Hunter whose Paladin turn is tracked pays each cost once", () => {
+  test("Haste and Lay on Hands share one Bonus Action in both orders, and Redo cannot take it back", async () => {
+    const t = await crusader("mastery", 6, 1);
+    expect(await t.act(haste(t))).toEqual(ok);
+    const { revisions } = await t.app.read();
+    await t.hands(409);
+    expect((await t.app.read()).revisions).toEqual(revisions);
+    await t.correct();
+    await t.hands();
+    const paid = await t.costs();
+    expect(paid).toMatchObject({ turn: { "bonus action": "Lay on Hands" }, hands: 1 });
+    expect(paid.pet).toBeUndefined();
+    await t.refused(() => t.act(haste(t)));
+    await t.refused(async () => t.cast(await t.free()));
+    expect(await t.redo()).toMatchObject({ ok: false, reason: "resource" });
+    // The traded attack is another cost.
+    expect(await t.act(t.trade)).toEqual(ok);
+    expect(await t.costs()).toMatchObject({ ...paid, pet: { order: "strike", attacks: 1 } });
+    expect(await used(t)).toBeUndefined();
+  }, 60_000);
+
+  test("a sole attack is made or traded in both orders, never both, also after Undo and a reload", async () => {
+    const t = await crusader("survival", 3, 1);
+    expect(await t.act(t.trade)).toEqual(ok);
+    encounterEngineManager.discardEngine(t.encounterId);
+    await t.attack(409);
+    await t.correct();
+    await t.attack();
+    encounterEngineManager.discardEngine(t.encounterId);
+    await t.refused(() => t.act(t.trade));
+    await t.refused(() => t.act({ type: "attack", stamp: t.stamp }));
+    expect(await t.redo()).toMatchObject({ ok: false, reason: "resource" });
+    expect(await t.act({ type: "order", order: "strike", cost: "bonus", stamp: t.stamp })).toEqual(ok);
+    await t.hands(409);
+    for (let i = 0; i < 3; i++) await t.advance();
+    await t.attack();
+    await t.hands();
+    expect(await t.costs()).toMatchObject({ attacks: 1, hands: 1 });
+  }, 60_000);
+
+  test("Extra Attack leaves one personal attack beside a trade and Lay on Hands, and Redo may use the free one", async () => {
+    const t = await crusader("survival", 5, 1);
+    await t.attack();
+    expect(await t.act(t.trade)).toEqual(ok);
+    await t.attack(409);
+    await t.refused(() => t.act({ type: "attack", stamp: t.stamp }));
+    await t.hands();
+    const all = await t.costs();
+    expect(all).toMatchObject({ pet: { attacks: 1 }, attacks: 1, hands: 1 });
+    await t.correct();
+    expect(await t.costs()).toEqual({ ...all, pet: undefined });
+    await t.correct();
+    expect(await t.costs()).toEqual(all);
+    await t.correct();
+    await t.attack();
+    expect(await t.redo()).toMatchObject({ ok: false, reason: "resource" });
+    expect(await t.costs()).toEqual({ ...all, pet: undefined, attacks: 2 });
+  }, 60_000);
+
+  test("a grouped Redo waits for the Bonus Action spent since, and Rewind keeps that payment", async () => {
+    const t = await crusader("mastery", 6, 1);
+    expect(await t.act(haste(t))).toEqual(ok);
+    const anchor = (await t.history())[0].operationId;
+    await t.board.send({ type: "damage", values: { targetId: t.ogre, amount: 1 } });
+    await t.group(anchor, "rewind");
+    await t.hands();
+    const paid = await t.costs();
+    await expect(t.group(anchor, "redo")).rejects.toThrow("resource");
+    expect(await t.costs()).toEqual(paid);
+    expect(await used(t)).toBeUndefined();
+    // A later trade goes back and forth beside that payment.
+    expect(await t.act(t.trade)).toEqual(ok);
+    const traded = await t.costs();
+    const trade = (await t.history())[0].operationId;
+    await t.board.send({ type: "damage", values: { targetId: t.ogre, amount: 1 } });
+    await t.group(trade, "rewind");
+    expect(await t.costs()).toEqual(paid);
+    await t.group(trade, "redo");
+    expect(await t.costs()).toEqual(traded);
+  }, 60_000);
+
+  test("without tracking the Paladin's actions stay with the table", async () => {
+    const t = await crusader("mastery", 6, 1, false);
+    expect(await t.act(haste(t))).toEqual(ok);
+    await t.hands();
+    // Tracking that starts now still knows what the companion cost.
+    await t.paladin({ kind: "turn", step: "start" });
+    await t.hands(409);
+    await t.paladin({ kind: "turn", step: "stop" });
+    await t.hands();
+    expect((await t.costs()).hands).toBe(2);
+  }, 60_000);
+
+  test("moving a mark needs the Bonus Action that Lay on Hands took", async () => {
+    const t = await crusader("mastery", 6, 1);
+    expect(await t.cast(await t.free())).toEqual(ok);
+    await t.hands(409);
+    await t.board.send({ type: "damage", values: { targetId: t.goblin, amount: 15 } });
+    for (let i = 0; i < 3; i++) await t.advance();
+    await t.hands();
+    const [{ id: applicationId }] = await t.marks();
+    await t.refused(() => t.send([{ type: "moveMark", values: { targetId: 0, applicationId, quarryId: t.ogre } }]));
   }, 60_000);
 });
 

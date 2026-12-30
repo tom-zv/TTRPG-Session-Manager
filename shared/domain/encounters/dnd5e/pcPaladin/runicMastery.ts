@@ -29,7 +29,7 @@ function frost(context: PaladinUse, action: Extract<MasteryAction, { kind: "fros
   const limit = sheet.calculated.attacksPerAction;
   const attacks = !state.turn && (state.attacks?.count ?? 0) >= limit ? { count: 0 } : { ...state.attacks ?? { count: 0 } };
   delete attacks.cleave;
-  const timing = takeAttack(state, attacks, limit, lines);
+  const timing = takeAttack(context, attacks, limit, lines);
   if (typeof timing !== "string") return timing;
   state.attacks = attacks;
   return use(context, { rule: "runicMastery", title: "Runic Mastery · Frost", timing, lines, cost: { pool: "runicMastery" } });
