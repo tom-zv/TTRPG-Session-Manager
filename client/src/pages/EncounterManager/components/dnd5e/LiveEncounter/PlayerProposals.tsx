@@ -101,7 +101,7 @@ function Waiting({ proposal, where, members, close }: {
   return <Dialog isOpen title={action} hideHeader className={styles.dialog} onClose={close}>
     <ActionReview actor={name(intent.actor.instanceId)} action={action} icon={<FiZap />} source="Sent to the GM" subtitle={proposalLine(proposal)}
       mode="waiting" targets={intent.targets.map(target => ({ instanceId: target.instanceId, name: name(target.instanceId) }))}
-      alert={problem} reason={intent.payment.kind === "slot" && intent.payment.marked
+      alert={problem} reason={intent.payment.kind !== "slot" ? undefined : intent.payment.marked
         ? "Your slot is already marked." : "Your slot stays available until the GM applies it."} submit={busy ? "Withdrawing…" : "Withdraw"}
       blocked={busy ? "Withdrawing…" : undefined} onSubmit={() => void withdraw()} onClose={close} />
   </Dialog>;

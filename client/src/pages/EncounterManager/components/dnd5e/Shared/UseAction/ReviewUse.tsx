@@ -9,7 +9,7 @@ import { rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
-import { actionKind, affectedLabel, lastingNote, tableFacts } from "./actionKinds.js";
+import { actionKind, affectedLabel, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
@@ -18,6 +18,13 @@ import s from "./ActionReview.module.css";
 
 const marks = { hit: "Hit", miss: "Miss", critical: "Critical" } as const;
 const copy = ({ instanceId, templateId }: DnD5eEntity) => ({ instanceId, templateId });
+
+// The player board fills displayName even for an automatic name. Its resolved identity
+// already tells us whether that name is a disguise.
+function canReceiveBenefit(member: DnD5eEntity) {
+  if (member.identity?.disguised) return false;
+  return directBenefitTarget(member.identity ? { ...member, displayName: undefined } : member, member);
+}
 
 /** A heal, an attack or a buff. A player applies a benefit to their own side, and the GM decides the rest. */
 export function ReviewUse(props: ChoiceProps) {
@@ -34,7 +41,7 @@ export function ReviewUse(props: ChoiceProps) {
   const attacking = kind === "attack";
   const buff = kind === "buff";
   const self = definition?.key === "xphb/second-wind";
-  const slot = entry.source.kind === "pcSpell";
+  const slot = needsSlot(entry);
   const pool = payments.find(option => option.payment.poolId === use.poolId);
   const picked = targets.ids.flatMap(id => targets.members.filter(row => row.instanceId === id));
   const target = picked.length === 1 ? picked[0] : undefined;
@@ -51,7 +58,7 @@ export function ReviewUse(props: ChoiceProps) {
     id => targets.members.find(member => member.templateId === id)) : undefined;
   const back = () => targets.editUse({ actor: use.actor, retryId: use.retryId }, "");
   const leave = () => targets.cancel();
-  if (!definition || !fingerprint || !run || !factsOnBoard?.turn || (!weapon && !pool && !proposal)) {
+  if (!definition || !fingerprint || !run || !factsOnBoard?.turn || ((slot || entry.source.kind === "pcFeature") && !pool && !proposal)) {
     return <div className={s.line}><p role="alert">{!run ? "Waiting for the current fight." :
       "The turn or selected use changed. Choose the action again."}</p><button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
   }
@@ -77,31 +84,31 @@ export function ReviewUse(props: ChoiceProps) {
   const parts = resolution?.kind === "attack" ? resolution.damage : [];
   const conditions = resolution && resolution.kind !== "heal" ? resolution.lasting?.conditions ?? [] : [];
   const actorName = name(actor);
-  const unfriendly = !isGm && picked.some(member => member.instanceId !== actor.instanceId &&
-    (member.identity?.disguised || !directBenefitTarget(member, member)));
-  // Attacks are always the GM's. A buff is theirs once it reaches beyond the player's own side.
-  const sending = !isGm && (!!proposal || attacking || buff && (unfriendly || preview?.route === "gm"));
-  const issue = kind !== "heal" ? undefined : target && !isGm && (target.identity?.disguised || !directBenefitTarget(target, target))
-    ? "This target needs the GM. Choose another target or resolve it manually."
-    : !weapon && target && board.hpDisplay(target) === "exact" && roster && deadForHealing(roster, target)
-      ? "Choose a living creature." : undefined;
+  const unfriendly = !isGm && picked.some(member => (kind === "heal" || member.instanceId !== actor.instanceId) && !canReceiveBenefit(member));
+  // A returned request still goes back to the GM even if its new targets are all allies.
+  const benefit = buff || kind === "heal" && entry.source.kind === "pcSpell";
+  const sending = !isGm && (!!proposal || attacking || benefit && (unfriendly || preview?.route === "gm"));
+  const issue = kind === "heal" && roster && picked.some(member => board.hpDisplay(member) === "exact" && deadForHealing(roster, member))
+    ? "Choose a living creature." : undefined;
   const slotHelp = isGm && proposal ? `Send it back so ${actorName} can choose again.` : "If already marked on your sheet, check the box above.";
   let blocked = !targets.ready || !sending && !targets.actions ? "Waiting for the board." :
     handoff.stale(pool?.castLevel, slot && !pool) ??
     consent.blocked ??
     (!reviewed.ok ? reviewed.refusal.message :
     issue ?? (unavailable ? `Unavailable. ${slotHelp}` :
-      !buff && picked.length !== 1 ? "Choose one target." :
+      (attacking || self) && picked.length !== 1 ? "Choose one target." :
       !sending && preview?.route !== "direct" ? "The GM resolves this action." :
       preview?.issues[0]?.message ?? (untimed ? "Check the new turn before applying." : undefined)));
   const effect = preview?.outcomes[0]?.effect;
   let outcome: string | undefined;
-  if (target && effect?.kind === "heal" && !issue) {
-    const gain = Math.min(effect.amount, Math.max(0, target.maxHp - target.currentHp));
-    outcome = board.hpDisplay(target) === "exact"
-      ? `+${gain} HP · ${target.currentHp} → ${target.currentHp + gain}${gain < effect.amount ? " (at maximum)" : ""}`
-      : "Healing applied up to maximum HP";
-  } else if (isGm && needsDamage && effect?.kind === "damage") {
+  const healing = (member: DnD5eEntity) => {
+    const heal = preview?.outcomes.find(row => row.instanceId === member.instanceId)?.effect;
+    if (issue || heal?.kind !== "heal") return undefined;
+    if (board.hpDisplay(member) !== "exact") return "Healing applied up to maximum HP";
+    const gain = Math.min(heal.amount, Math.max(0, member.maxHp - member.currentHp));
+    return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${gain < heal.amount ? " (at maximum)" : ""}`;
+  };
+  if (isGm && needsDamage && effect?.kind === "damage") {
     if (!facts) blocked ??= defenses.status === "pending" ? "Checking defenses…" : "Review defenses using Damage.";
     else {
       const hit = resolveDamage({ ...effect, mode: "rolled", targetId: facts.targetId, defenses: facts.defenses });
@@ -146,21 +153,27 @@ export function ReviewUse(props: ChoiceProps) {
   const locked = isGm && !!proposal;
   const coverage = preview?.use.coverage;
   const max = preview?.use.targeting.max;
+  const massHeal = kind === "heal" && max != null && max > 1;
   const facing = preview && tableFacts(preview.use.targeting.facts);
   const notes = [coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
-    !weapon && kind !== "heal" && facing].filter(Boolean).join(" ");
+    !weapon && (kind !== "heal" || massHeal) && facing].filter(Boolean).join(" ");
   // Keep the phone drawer steady when the concentration warning clears. Otherwise
   // the previous-slot checkbox can slide under a second tap on the confirmation.
   const slotHint = !isGm && buff && consent.consent && pool?.castLevel
     ? use.prior ? "Already marked on your sheet." : `Apply uses a level ${pool.castLevel} slot.`
     : undefined;
   const subtitle = self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
+    : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"
     : buff ? `Up to ${max ?? "several"} creature${max === 1 ? "" : "s"}` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
   return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={subtitle}
     {...handoff.frame({ picked, handoff: sending, blocked, apply, intent: preview?.intent, onBack: back })}
-    targets={picked.map(member => ({ ...recipient(member), outcome: affected.has(member.instanceId) ? affectedLabel(definition.key, entry.name) : outcome, mark: attacking && use.attack ? marks[use.attack] : undefined }))}
+    targets={picked.map(member => ({
+      ...recipient(member),
+      outcome: kind === "heal" ? healing(member) : affected.has(member.instanceId) ? affectedLabel(definition.key, entry.name) : outcome,
+      mark: attacking && use.attack ? marks[use.attack] : undefined,
+    }))}
     roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={self ? undefined : () => change({ picking: true })}
     attack={attackDice ? { dice: attackDice, value: use.attackTotal ?? "", change: changeAttack,
@@ -177,6 +190,6 @@ export function ReviewUse(props: ChoiceProps) {
     consent={consent.consent}
     timing={notes || (weapon || kind !== "heal" ? undefined : "For extra healing from other effects or items, use Heal instead.")}
     alert={handoff.alert}
-    reason={picking || returning ? undefined : !sending ? slotHint : use.prior ? "The GM applies this. Your slot is already marked."
+    reason={picking || returning ? undefined : !sending ? slotHint : !slot ? "The GM applies this." : use.prior ? "The GM applies this. Your slot is already marked."
       : "The GM applies this. Your slot stays available until then."} />;
 }

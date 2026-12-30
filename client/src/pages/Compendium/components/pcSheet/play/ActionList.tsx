@@ -288,6 +288,7 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
         <span className={styles.actionName}><SpellActionName spell={spell}>{spell.name}</SpellActionName></span>
         <span className={styles.actionMeta}>{meta}</span>
       </div>
+      {spell.level === 0 && !inGrave && <UseInEncounter match={entry => entry.key === rowKey} />}
       {spell.level > 0 && !inGrave && (
         <div className={styles.actionSide}>
           {pool && pool.current > 0 && payable && <span className={`${styles.actionMeta} ${gm ? styles.freeUses : ""}`}>

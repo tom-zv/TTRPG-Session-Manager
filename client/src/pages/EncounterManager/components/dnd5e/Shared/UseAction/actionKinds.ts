@@ -1,5 +1,8 @@
 import { PARALYZING_TENTACLES, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import type { UseDefinitionKey, UseResolution, UseTableFact } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { UseDefinitionKey, UseEntry, UseResolution, UseTableFact } from "shared/domain/encounters/dnd5e/useAction/types.js";
+
+export const needsSlot = ({ source, definition }: UseEntry) =>
+  source.kind === "pcSpell" && (!definition || spellDefinition(definition.key)?.level !== 0);
 
 /** Which answers a definition asks for. */
 export function actionKind(key: UseDefinitionKey): UseResolution["kind"] {

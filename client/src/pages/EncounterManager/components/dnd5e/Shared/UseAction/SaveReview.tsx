@@ -12,7 +12,7 @@ import { parseAmount } from "../amount.js";
 import { rollDice, rollDie } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
-import { affectedLabel, lastingNote, tableFacts } from "./actionKinds.js";
+import { affectedLabel, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
@@ -35,7 +35,7 @@ export function SaveReview(props: ChoiceProps) {
   const handoff = useHandoff(props);
   const { proposal, change, picking, returning, untimed } = handoff;
   const { payments, definition, fingerprint } = entry;
-  const slot = entry.source.kind === "pcSpell";
+  const slot = needsSlot(entry);
   const pool = payments.find(option => option.payment.poolId === use.poolId);
   const picked = targets.ids.flatMap(id => targets.members.filter(row => row.instanceId === id));
   const name = (row: DnD5eEntity) => memberLabel(row, isGm);
@@ -84,7 +84,7 @@ export function SaveReview(props: ChoiceProps) {
   const rulings: number[] = [];
   let specialSave: string | undefined;
   const outcomeOf = (member: DnD5eEntity, index: number) => {
-    const traits = save?.damage ? halfDamageTraits(member, save.ability) : [];
+    const traits = save?.damage?.onPass === "half" ? halfDamageTraits(member, save.ability) : [];
     if (traits.length) {
       specialSave ??= `${name(member)} has ${traits.join(", ")}. Use the sheet and Damage to resolve this cast.`;
       return "Needs a ruling on the save";
@@ -185,9 +185,10 @@ export function SaveReview(props: ChoiceProps) {
   // What a request chose is the player's to change, not the GM's.
   const locked = isGm && !!proposal;
   const max = preview?.use.targeting.max;
+  const onSave = save?.damage?.onPass === "half" ? " · Half on a save" : save?.damage ? " · No damage on a save" : "";
   const who = preview?.use.targeting.who === "humanoid" ? "Humanoid" : "creature";
   return <ActionReview actor={name(actor)} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
-    subtitle={[save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${save.damage?.onPass === "half" ? " · Half on a save" : ""}` : "Saving throw",
+    subtitle={[save ? `${save.ability.toUpperCase()} save · DC ${save.dc}${onSave}` : "Saving throw",
       max != null && `Up to ${max} ${who}${max === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
     {...handoff.frame({ picked, handoff: !isGm, blocked, apply, intent: preview?.intent,
       onBack: () => targets.editUse({ actor: use.actor, retryId: use.retryId }, "") })}
@@ -199,7 +200,7 @@ export function SaveReview(props: ChoiceProps) {
       value: draft.input, hint: "One total", change: enter, roll: () => enter(String(rollDice(dice.text).total)) }}
     resource={pool && [locked && `Level ${preview?.use.castLevel ?? proposal.castLevel} slot`, `${pool.current} of ${pool.capacity} left`,
       locked && use.prior && "Already marked"].filter(Boolean).join(" · ")}
-    levels={locked ? undefined : payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` }))}
+    levels={!slot || locked ? undefined : payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` }))}
     level={level}
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false }, "")}
     priorUse={locked || !pool ? undefined : { label: priorLabel, checked: !!use.prior, change: prior => change({ prior }) }}
@@ -208,6 +209,6 @@ export function SaveReview(props: ChoiceProps) {
     timing={[preview?.use.coverage.status === "assisted" && preview.use.coverage.byHand.join(" "), definition && lastingNote(definition.key),
       preview && tableFacts(preview.use.targeting.facts)].filter(Boolean).join(" ") || undefined}
     alert={handoff.alert ?? (dcChanged && !returning ? `The save DC was ${proposal.dc} when this was sent.` : undefined)}
-    reason={picking || returning || isGm ? undefined : use.prior ? "The GM records every save. Your slot is already marked."
+    reason={picking || returning || isGm ? undefined : !slot ? "The GM records every save." : use.prior ? "The GM records every save. Your slot is already marked."
       : "The GM records every save. Your slot stays available until it is applied."} />;
 }
