@@ -289,8 +289,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 throw new Error("Combat restarted. Review the board and try again.");
             }
         }
-        // An exact HP names a balance someone read. In a running fight it must not replace a newer one.
-        if (this.state.phase === "running" && baseVersion !== undefined && events.some(event => event.type === "setCurrentHp") &&
+        // Both replace values someone read. A late save click can undo stabilization or record the third success twice.
+        if (this.state.phase === "running" && baseVersion !== undefined &&
+            events.some(event => event.type === "setCurrentHp" || event.type === "setDeathSaves") &&
             !await this.unchangedSince(baseVersion)) {
             throw new Error("The encounter changed. Review the targets and try again.");
         }

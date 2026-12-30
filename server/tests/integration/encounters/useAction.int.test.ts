@@ -802,11 +802,16 @@ test.skipIf(!pinned)("Spare the Dying clears saves on the bound ally without hea
     .expect(200)).body as EncounterCombatStats).events.map(row => row.deathSaveOutcome ?? row.eventType);
   await t.send(damage(ORIN, await t.hp(ORIN)));
   await t.send({ type: "setDeathSaves", values: { targetId: ORIN, successes: 1, failures: 2 } });
-  const before = (await t.stored()).entityStates[ORIN];
+  const { version, entityStates } = await t.stored();
+  const before = entityStates[ORIN];
   const use = t.cast();
   expect(await t.apply(use)).toEqual({ success: true });
   const { operationId } = t.player.operations.at(-1)!;
   const stable = { stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 };
+  // An earlier click from the GM cannot put saved failures back after the cantrip.
+  const stale = encounterRequest([{ type: "setDeathSaves", values: { targetId: ORIN, successes: 0, failures: 2 } }],
+    { encounterId: t.encounterId, baseVersion: version });
+  expect(await emitWithAck(t.table.socket, "encounter:request", stale)).toMatchObject({ success: false, error: expect.stringContaining("The encounter changed") });
   expect((await t.stored()).entityStates[ORIN]).toEqual({ ...before, ...stable });
   expect(await read()).toMatchObject({ kind: "live", vitals: { currentHp: 0 }, combat: stable });
   expect(await events()).toEqual(["damage", "success", "failure", "failure"]);
@@ -858,9 +863,14 @@ test("The third recorded success stabilizes in the same reversible operation and
   const t = await table();
   await t.send(damage(LIN, await t.hp(LIN)));
   await t.send({ type: "setDeathSaves", values: { targetId: LIN, successes: 2, failures: 1 } });
-  const before = (await t.stored()).entityStates[LIN];
-  await t.player.waitForVersion((await t.stored()).version);
-  await t.player.send({ type: "setDeathSaves", values: { targetId: LIN, successes: 3, failures: 1 } });
+  const { version: baseVersion, entityStates } = await t.stored();
+  const before = entityStates[LIN];
+  await t.player.waitForVersion(baseVersion);
+  const third = { type: "setDeathSaves", values: { targetId: LIN, successes: 3, failures: 1 } } as const;
+  await t.player.send(third);
+  // A second click gets a new request ID, even when the displayed counts haven't changed yet.
+  const repeat = encounterRequest([third], { encounterId: t.encounterId, baseVersion });
+  expect(await emitWithAck(t.player.socket, "encounter:request", repeat)).toMatchObject({ success: false, error: expect.stringContaining("The encounter changed") });
   const { operationId } = t.player.operations.at(-1)!;
   const after = (await t.stored()).entityStates[LIN];
   expect(after).toEqual({ ...before, stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
