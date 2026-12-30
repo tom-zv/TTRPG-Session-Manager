@@ -155,7 +155,6 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   const strikes = action.actionUse?.strikes;
   // A target that kept its own temporary HP left no event, so the row reads the same with or without one.
   const divided = !!action.actionUse && grantsTempHp(action.actionUse.request.intent.definition.key);
-  if (divided) labels.add("Temporary HP divided");
   // Whether and how much a hit healed its caster would tell what the target's defenses left of it.
   const drained = !exact && !!action.actionUse?.attack && action.actionUse.attack !== "miss" && drainsTarget(action.actionUse.request.intent.definition.key);
   if (action.actionUse) {
@@ -175,6 +174,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       }).join(" / "));
     } else if (attack || strikes) labels.add("Attack");
   }
+  if (divided) labels.add("Temporary HP divided");
   let added = 0;
   const outcomes = action.reviewedDamage?.outcomes;
   if (outcomes) {

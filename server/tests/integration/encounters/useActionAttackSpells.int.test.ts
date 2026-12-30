@@ -42,8 +42,11 @@ test.skipIf(!pinned)("Power Word Fortify leaves a higher hidden balance alone wi
   expect(appliedEvents.filter(event => event.type === "setTempHp")).toHaveLength(1);
   expect(await standing()).toEqual([100, 70, 0]);
   const entry = await t.entry(operationId);
-  expect([entry.summary, entry.results]).toEqual([expect.stringContaining("Temporary HP divided"), []]);
-  expect(JSON.stringify(entry)).not.toContain("100");
+  expect([entry.summary, entry.results]).toEqual([expect.stringMatching(/^Power Word Fortify.*Temporary HP divided/), []]);
+  // Random IDs and the time can hold the same digits.
+  const told = JSON.stringify(entry, (key, value: unknown) => /Id$|^createdAt$/.test(key) ? undefined : value);
+  expect(told).toContain("Orin");
+  expect(told).not.toContain("100");
   await t.reverse(operationId);
   expect(await standing()).toEqual([100, 5, 1]);
   await t.reverse(operationId);
