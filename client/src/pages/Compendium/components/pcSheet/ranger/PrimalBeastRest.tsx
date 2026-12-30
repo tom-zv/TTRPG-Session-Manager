@@ -3,6 +3,7 @@ import type { BeastDamage, PrimalBeast, PrimalBeastGrant } from "shared/DTO/pcSh
 import type { PcPlayState, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { needsMasteryAnswer } from "shared/domain/encounters/dnd5e/pcBeastMastery.js";
 import { PET_FAMILIES } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
+import { drakeCompanion, drakeStats } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
 import { bondedStats } from "shared/domain/encounters/dnd5e/pcBondedBeast.js";
 import { activeSpecialization, BEASTS, beastMastery, beastMax, bondedCompanion, petFamily, primalBeastCasting, primalBeastStats, primalCompanion } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { Button } from "src/components/Button/Button.js";
@@ -41,7 +42,7 @@ const nextForm = (grant: PrimalBeastGrant | undefined, { family }: PetDraft) => 
 function outdated(sheet: PcSheet, draft: PrimalBeastDraft | undefined) {
   if (!draft || !(draft.replace || draft.hitDice.length || draft.pet?.mastery)) return false;
   const companion = primalCompanion(sheet);
-  return (companion ?? bondedCompanion(sheet))?.beast?.stamp !== draft.stamp || lostMastery(companion?.grant, draft.pet ?? {});
+  return (companion ?? bondedCompanion(sheet) ?? drakeCompanion(sheet))?.beast?.stamp !== draft.stamp || lostMastery(companion?.grant, draft.pet ?? {});
 }
 
 /** Whether the choice needs the player: it is for an earlier body, or a ticked replacement still lacks an answer. */
@@ -51,6 +52,11 @@ export function primalBeastOpen(sheet: PcSheet, kind: PcRestKind, draft: PrimalB
 
 export function primalBeastRestChanges(sheet: PcSheet, play: PcPlayState) {
   const spell = sheet.play.beastSpellSpent && !play.beastSpellSpent ? [{ label: "Beast’s spell", ends: "Ready again" }] : [];
+  const drake = drakeCompanion(sheet);
+  if (drake?.beast && play.drake) {
+    const { max, dice } = drakeStats(drake, sheet.calculated.proficiency);
+    return [...spell, ...bodyChanges("Drake", drake.beast, play.drake, max, dice)];
+  }
   const bonded = bondedCompanion(sheet);
   if (bonded) return [...spell, ...bondedChanges(bonded, play)];
   const companion = primalCompanion(sheet);
@@ -133,11 +139,16 @@ export function PrimalBeastRest({ kind, value, change, after }: RestProps) {
   const { sheet } = usePcSheetAdapter();
   const bonded = bondedCompanion(sheet);
   const companion = primalCompanion(sheet);
+  const drake = drakeCompanion(sheet);
   if (outdated(sheet, value)) return <fieldset className={`${styles.fieldset} ${workshop.workshop}`}>
-    <legend>{bonded ? "Ranger’s Companion" : "Primal Companion"}</legend>
+    <legend>{drake ? "Drake Companion" : bonded ? "Ranger’s Companion" : "Primal Companion"}</legend>
     <p role="alert">Your beast has changed since you made this choice. Clear it, then check the present beast before you finish the rest.</p>
     <div className={workshop.line}><Button size="sm" onClick={() => change(undefined)}>Clear my earlier choice</Button></div>
   </fieldset>;
+  if (drake?.beast && kind === "short") {
+    return <BeastDice key={drake.beast.stamp} name="Drake" beast={drake.beast} stats={drakeStats(drake, sheet.calculated.proficiency)}
+      value={value} change={change} after={after?.drake} />;
+  }
   if (bonded?.beast && kind === "short") {
     return <BeastDice name={bonded.beast.beast.name} beast={bonded.beast} stats={bondedStats(bonded.beast, bonded.level, 0)} value={value} change={change} after={after?.bondedBeast} />;
   }

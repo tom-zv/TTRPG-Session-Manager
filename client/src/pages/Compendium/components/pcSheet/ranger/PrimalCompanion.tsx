@@ -263,7 +263,7 @@ function Returning({ desk, beast, name }: { desk: BeastDesk; beast: PrimalBeast;
 }
 
 /** Being down changes nothing. Only the table knows when the Ranger has died. */
-function OwnerDown({ desk, beast }: { desk: BeastDesk; beast: PrimalBeast }) {
+export function OwnerDown({ desk, beast }: { desk: BeastDesk; beast: Pick<PrimalBeast, "stamp"> }) {
   const [asking, ask] = useState(false);
   return <>
     <p>You are at 0 HP. The beast stays while you live and vanishes if you die.</p>
