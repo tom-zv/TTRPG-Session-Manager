@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
-import { PARALYZING_TENTACLES, SECOND_WIND, SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { lastingsOf, PARALYZING_TENTACLES, SECOND_WIND, SPELL_DEFINITIONS } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { spellRecordText, optionRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
@@ -45,12 +45,12 @@ test.skipIf(!pinned)("the importers still produce each reviewed printing, includ
       expect([def.name, def.school]).toEqual([def.name, named ? school : undefined]);
     }
     // Each effect a use leaves is in the reviewed pack, with the variant every slot asks for.
-    const missing = SPELL_DEFINITIONS.flatMap(({ name, resolution: { lasting }, slotVariants }) => {
-      if (!lasting) return [];
+    const missing = SPELL_DEFINITIONS.flatMap(def => lastingsOf(def).flatMap(lasting => {
       const preset = presets.find(row => `core/spells/${row.key}` === lasting.preset);
       const variants = preset?.preset.variants?.map(variant => variant.key) ?? [];
-      return preset && Object.values(slotVariants ?? {}).every(key => variants.includes(key)) ? [] : [name];
-    });
+      const wanted = [...Object.values(def.slotVariants ?? {}), ...lasting.variantKey ? [lasting.variantKey] : []];
+      return preset && wanted.every(key => variants.includes(key)) ? [] : [def.name];
+    }));
     expect(missing).toEqual([]);
     const block = await readEntity(db, bestiary.results[0].entityId!);
     expect(creatureUseEntries(dnd5eEntityDbToDomain(block!))).toContainEqual(expect.objectContaining({

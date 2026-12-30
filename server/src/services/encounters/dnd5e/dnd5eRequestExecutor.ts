@@ -477,6 +477,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             } else if ("stabilize" in prepared) {
                 // Only the locked Use review can authorize this benefit on another player's ally.
                 this.sheetEvents = [prepared.stabilize];
+            } else if ("fall" in prepared) {
+                this.authorizeEvent(prepared.fall, user);
+                this.sheetEvents = [prepared.fall];
             } else if ("grants" in prepared) {
                 this.sheetEvents = prepared.grants;
             } else if ("strikes" in prepared) {

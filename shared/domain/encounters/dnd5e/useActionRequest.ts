@@ -46,7 +46,7 @@ export const isHex = ({ cast, snapshot: { name, sources } }: EffectApplication) 
   sources.some(row => row.candidateId === "2024|xphb|spell|hex");
 
 /** A Death Ward cast through Use, whatever its preset is called, or one applied by hand, an item's included. */
-const isDeathWard = ({ cast, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
+export const isDeathWard = ({ cast, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
   /(?:^|—\s*)death ward$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|death%20ward");
 
 /** Who takes extra damage from this caster's hits. A Hex that moved to a new creature is applied by hand, so its

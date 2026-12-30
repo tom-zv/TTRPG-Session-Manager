@@ -4,6 +4,7 @@ import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applica
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { conditionOutcome } from "shared/domain/encounters/dnd5e/useAction/conditionOutcome.js";
+import { saveOf } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { UsePreview } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { fetchEffects, lockCatalogEffect, type EffectViewer } from "src/api/compendium/effects/effectModel.js";
@@ -27,6 +28,7 @@ const riders = new Map<string, SpellRider>([
   ["core/spells/shocking-grasp", "shockingGrasp"],
   ["core/spells/arms-of-hadar", "armsOfHadar"],
   ["core/spells/hex", "hex"],
+  ["core/spells/death-ward", "deathWard"],
 ]);
 
 // Use the same reviewed records as the Effect Library installer. A spell or creature can
@@ -89,6 +91,7 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
   }
   const preset = await actionPreset(db, viewer, lasting.preset);
   const name = riders.get(lasting.preset);
+  const save = saveOf(resolution);
   return {
     change: { type: "apply", source, targets, ...preset,
       ...(intent.impairment && { variantKey: intent.impairment }),
@@ -96,6 +99,6 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
       ...(lasting.reminder && { overrides: { reminders: [{ context: "active" as const, text: lasting.reminder }] } }),
       ...(name && { cast: { name, printing: "revised" } }),
       ...(intent.replaces && { concentration: "replace", replaces: intent.replaces }) },
-    ...(resolution.kind === "save" && { context: { sourceDC: resolution.dc } }),
+    ...(save && { context: { sourceDC: save.dc } }),
   };
 }

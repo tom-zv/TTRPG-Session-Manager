@@ -1,7 +1,7 @@
 import { countsEveryTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
-import { isHex } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { isDeathWard, isHex } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { EffectDuration, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ActionRecord } from "./actionRecord.js";
@@ -38,8 +38,14 @@ export const hexKey = (caster: EffectApplication["source"], target: number) => `
 const hexes = (applications: readonly EffectApplication[]) => new Set(applications.filter(isHex)
   .flatMap(app => app.recipients.filter(r => !r.dormant).map(r => hexKey(app.source, r.instanceId))));
 
+/** Whether a Death Ward is on a creature. */
+export const deathWardKey = (target: number) => `linkEdit:deathWard:${target}`;
+
+const wards = (applications: readonly EffectApplication[]) => new Set(applications.filter(isDeathWard)
+  .flatMap(app => app.recipients.filter(r => !r.dormant).map(r => deathWardKey(r.instanceId))));
+
 /** The stored keys and what older rows left out. An older anchor may have counted either way, so it stands for all of
- * them. Hexes are read from the change itself, which every row has: one that only ran down is still the same Hex. */
+ * them. Hexes and Death Wards are read from the change itself, which every row has: one that only ran down is still the same one. */
 export function writesOf({ writeKeys, changes }: Pick<ActionRecord, "writeKeys" | "changes">): Set<string> {
   const writes = new Set(writeKeys);
   for (const key of writeKeys) {
@@ -49,10 +55,12 @@ export function writesOf({ writeKeys, changes }: Pick<ActionRecord, "writeKeys" 
   }
   for (const change of changes) {
     if (change.scope !== "effects") continue;
-    const before = hexes(change.before.applications);
-    const after = hexes(change.after.applications);
-    for (const key of before) if (!after.has(key)) writes.add(key);
-    for (const key of after) if (!before.has(key)) writes.add(key);
+    for (const keysOf of [hexes, wards]) {
+      const before = keysOf(change.before.applications);
+      const after = keysOf(change.after.applications);
+      for (const key of before) if (!after.has(key)) writes.add(key);
+      for (const key of after) if (!before.has(key)) writes.add(key);
+    }
   }
   return writes;
 }

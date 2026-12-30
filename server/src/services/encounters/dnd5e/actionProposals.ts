@@ -144,6 +144,8 @@ function carryReview(previous: StoredProposal, intent: UseIntent, castLevel?: nu
     return { targets, rolls: keep ? old.rolls : { kind: "restore" } };
   }
   if (intent.rolls.kind === "heal" && intent.rolls.amounts) return carryAmounts(previous.intent, old, intent, targets);
+  // The GM's answer is about the creature they answered for. Apply reads its HP again.
+  if (intent.rolls.kind === "threshold") return { targets, rolls: sameJson(targets, old.targets) ? old.rolls : { kind: "threshold" } };
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
   // A target may choose to fail for one outcome and not for another, so a changed choice asks for the saves again.
   const sameSave = dc === previous.dc && previous.intent.impairment === intent.impairment && previous.intent.choice === intent.choice;

@@ -14,7 +14,7 @@ import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js"
 import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { PcAbility, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
-import { choiceName, saveOf, spellDefinition, targetType, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { branchOf, choiceName, saveOf, spellDefinition, targetType, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { agonizingBlast, tomeGrant } from "shared/domain/encounters/dnd5e/useAction/invocations.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -38,6 +38,8 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse; lasting?: ActionEffect } & (
   | { benefits: Extract<DnD5eEncounterEvent, { type: "heal" | "setTempHp" }>[] }
   | { stabilize: Extract<DnD5eEncounterEvent, { type: "stabilize" }> }
+  /** A death without damage. Only the locked review can say that the target dies of it. */
+  | { fall: Extract<DnD5eEncounterEvent, { type: "setCurrentHp" }> }
   /** Temporary HP divided among others, which only the locked review can authorize. */
   | { grants: Extract<DnD5eEncounterEvent, { type: "setTempHp" }>[] }
   /** `drain`: what the caster regains from the hit, unless something keeps it from regaining HP by then. */
@@ -230,7 +232,8 @@ export async function prepareActionUse(
   const templates = new Map<number, DnD5eEntityDetails>();
   const definition = spellDefinition(intent.definition.key);
   const rule = definition?.resolution;
-  const checksConditions = !!intent.impairment || intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
+  const branch = branchOf(intent.definition.key, intent.rolls);
+  const checksConditions = !!intent.impairment || branch?.does === "lasting" && branch.lasting.conditions.length > 0 || intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
   const checksType = !!(definition && targetType(definition.targeting.who)) || definition?.key === "xphb/blight";
   // A player may apply a condition buff to their own side. The immunities stay on the server.
   const buffsCondition = rule?.kind === "buff" && rule.lasting.conditions.length > 0;
@@ -328,6 +331,17 @@ export async function prepareActionUse(
     // The hit is refused unless these defenses still hold, so its healing rests on the same ones.
     const amount = request.defenses ? drainedHealing(outcomes[0], request.defenses.defenses) : 0;
     if (amount) prepared.drain = { type: "heal", values: { source, amount, targetId: actor.instanceId } };
+  } else if (resolution.kind === "threshold") {
+    const [outcome] = outcomes;
+    if (!viewer.isGm || outcomes.length !== 1) throw new Error("The GM resolves this action.");
+    if (outcome.effect.kind === "dies") {
+      prepared = { record, fall: { type: "setCurrentHp", values: { source, targetId: outcome.instanceId, hp: 0 } } };
+    } else if (outcome.effect.kind === "damage") {
+      if (!request.defenses) throw new Error("Review the target's defenses.");
+      const { portions } = outcome.effect;
+      prepared.hit = { encounterId: state.id, runId, source: actor, actionSource: source, mode: "rolled",
+        expression: String(portions.reduce((sum, part) => sum + part.amount, 0)), portions, recipients: saveRecipients(outcomes, [request.defenses]) };
+    }
   } else if (resolution.kind === "stabilize") {
     const [outcome] = outcomes;
     if (outcomes.length !== 1 || outcome.effect.kind !== "stabilize") throw new Error("Missing stabilization outcome.");
@@ -378,6 +392,6 @@ export async function prepareActionUse(
   const hits = "strikes" in prepared ? prepared.strikes.some(strike => strike.attack !== "miss") || !!prepared.blast && outcomes.some(row => row.effect.kind === "damage") : "hit" in prepared && !!prepared.hit;
   const grant = "benefits" in prepared && prepared.benefits.some(event => event.type === "setTempHp") ||
     "grants" in prepared && prepared.grants.length > 0;
-  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences: hits || grant });
+  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences: hits || grant || "fall" in prepared });
   return { ...prepared, sheetUse };
 }

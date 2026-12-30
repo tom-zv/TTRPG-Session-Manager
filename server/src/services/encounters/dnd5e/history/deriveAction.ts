@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { drainsTarget, grantsTempHp, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { branchOf, drainsTarget, grantsTempHp, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -23,7 +23,7 @@ import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
 import type { CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { beastParts } from "./beastHistory.js";
-import { anchorKeys, boundaryKeys, hexKey, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, deathWardKey, hexKey, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -655,6 +655,11 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       read.add(`linkEdit:restoration:${target.instanceId}`).add(`linkEdit:blindnessDeafness:${target.instanceId}`).add(`conditions:${target.instanceId}`);
       if (!recordedBy.isGm) read.add(`metadata:${target.instanceId}`);
     }
+    // Its branch was judged by the target's HP, also where it wrote none, and a death by there being no Death Ward.
+    if (rolls.kind === "threshold") for (const { instanceId } of targets) {
+      read.add(`vitals:${instanceId}`);
+      if (branchOf(actionUse.request.intent.definition.key, rolls)?.does === "dies") read.add(deathWardKey(instanceId));
+    }
     if (impairment && rolls.kind === "save") {
       for (const mark of rolls.marks) if (mark.mark === "fail") read.add(`linkEdit:blindnessDeafness:${mark.instanceId}`);
     }
@@ -732,7 +737,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (event.type === "nextTurn" || event.type === "endCombat") observeTurn("end");
     let statsEvent = event;
     let actorId = event.type === "damage" ? damage?.history.source?.instanceId : undefined;
-    if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
+    if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp" || event.type === "setCurrentHp" && event.values.source) {
       const { source } = event.values;
       if (source?.kind === "combatant") {
         const attacker = find(source.instanceId);

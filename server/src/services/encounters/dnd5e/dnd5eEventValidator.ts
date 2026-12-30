@@ -4,7 +4,7 @@ import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
-import { damagesOnMiss, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { branchOf, damagesOnMiss, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { isDamageRequest, knownDefenseFacts } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -360,7 +360,17 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         return Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
           targets.every(({ instanceId }, index) => knownDefenseFacts(saveDefenses[index], instanceId));
       }
-      if (saveDefenses !== undefined || saveDc !== undefined) return false;
+      if (saveDefenses !== undefined) return false;
+      if (rolls.kind === "threshold") {
+        // Defenses only for a branch that deals damage. The DC also where the branch asks for no save, so it tells nothing.
+        const { key } = parsed.value.definition;
+        const resolution = spellDefinition(key)?.resolution;
+        const branch = branchOf(key, rolls);
+        return resolution?.kind === "threshold" && !!branch && targets.length === 1 &&
+          (resolution.repeats ? id(saveDc) : saveDc === undefined) &&
+          (branch.does === "damage" ? knownDefenseFacts(defenses, targets[0].instanceId) : defenses === undefined);
+      }
+      if (saveDc !== undefined) return false;
       if (rolls.kind !== "attack") return defenses === undefined;
       const hit = rolls.grade !== "miss" || damagesOnMiss(parsed.value.definition.key);
       return targets.length === 1 && (hit ? knownDefenseFacts(defenses, targets[0].instanceId) : defenses === undefined);
@@ -427,7 +437,8 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "heal": return id(values.targetId) && validSource(values) && hpAmount(values.amount) && values.correction === undefined
       && values.stayAtOne === undefined;
     case "setHp":
-    case "setCurrentHp": return id(values.targetId) && hpAmount(values.hp) && values.correction === undefined;
+    // Only the server names whoever killed without damage.
+    case "setCurrentHp": return id(values.targetId) && hpAmount(values.hp) && values.correction === undefined && values.source === undefined;
     case "setTempHp": return id(values.targetId) && validSource(values) && hpAmount(values.tempHp) &&
       (values.correction === undefined || values.correction === true);
     case "setInitiative": return id(values.targetId) && finite(values.initiative);
