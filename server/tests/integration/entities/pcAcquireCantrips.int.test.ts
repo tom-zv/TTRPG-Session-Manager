@@ -336,6 +336,37 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
       : { ok: true, use: { sheet: { kind: "alreadyMarked", poolId } } });
   });
 
+  // One row per spell. Together they cover each class with slots of its own, Pact Magic and a changed cast.
+  test.each([
+    ["Sunburst", 8, "Druid", "wis", 8, "con", ["12d6"], "Radiant Soul"],
+    ["Synaptic Static", 5, "Warlock", "cha", 8, "int", ["8d6"], "Spell Overload"],
+    ["Mind Spike", 2, "Wizard", "int", 6, "wis", ["4d8"], "Expert Divination"],
+    ["Faerie Fire", 1, "Bard", "cha", 8, "dex", [], "Boon of Spell Recall"],
+    ["Slow", 3, "Wizard", "int", 6, "wis", [], "Transmutation Adept"],
+    ["Confusion", 4, "Sorcerer", "cha", 6, "wis", [], "Wild Magic Surge"],
+    ["Fear", 3, "Warlock", "cha", 8, "wis", [], "Spell Recall"],
+    ["Flame Strike", 5, "Cleric", "wis", 8, "dex", ["5d6", "5d6"], "Elemental Adept"],
+    ["Ice Storm", 4, "Druid", "wis", 8, "dex", ["2d10", "4d6"], "Furious Storm"],
+    ["Meteor Swarm", 9, "Sorcerer", "cha", 6, "dex", ["20d6", "20d6"], "Careful Spell"],
+    ["Destructive Wave", 5, "Paladin", "cha", 10, "con", ["5d6", "5d6"], "Enhanced Bond"],
+  ] as const)("%s asks its save from an ordinary rank %i %s choice", async (title, rank, name, ability, hitDie, save, dice, rider) => {
+    const { sheet, spell, source, evidence, offer } = await classSpellChoice(title, name, ability, hitDie, rank);
+    const castLevel = Math.max(3, rank);
+    const poolId = sheet.calculated.pools.find(pool => pool.id === (name === "Warlock" ? `pact:${ID}` : `slot:${castLevel}`))!.id;
+    const payment = { kind: "slot", poolId, marked: false } as const;
+    expect(offer).toMatchObject({ applies: true, timing: "action" });
+    const bound = bindPcUse(sheet, source, payment, evidence);
+    if (!bound.ok) throw new Error(bound.refusal.message);
+    expect(bound.use).toMatchObject({ castLevel, resolution: { kind: "save", ability: save, dc: spell.dc } });
+    const damage = bound.use.resolution.kind === "save" ? bound.use.resolution.damage : undefined;
+    expect(damage ? [damage.roll, ...(damage.others ?? []).map(part => part.roll)].map(roll => roll.text) : []).toEqual(dice);
+    const changed = { ...sheet, build: { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] } };
+    expect(bindPcUse(changed, source, { ...payment, marked: true }, evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
+    const other = { ...spell, sourceId: "another-grant" as PcSpellSourceId };
+    const mixed = { ...sheet, calculated: { ...sheet.calculated, spells: [...sheet.calculated.spells, other] } };
+    expect(bindPcUse(mixed, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
+  });
+
   test.each([["Sorcerer", "cha"], ["Wizard", "int"]])("a %s uses the exact False Life grant even for an already marked slot", async (name, ability) => {
     const { sheet, source, evidence, spell } = await classSpellChoice("False Life", name, ability, 6, 1);
     if (!("spell" in evidence) || !evidence.spell) throw new Error("Missing False Life");
