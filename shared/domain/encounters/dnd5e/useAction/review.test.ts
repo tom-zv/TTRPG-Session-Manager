@@ -603,6 +603,16 @@ describe("what the board gives each seat", () => {
     expect(facts(true).canStabilize).toBe(false);
   });
 
+  test("a Hex the caster concentrates on ends with that hold, but not for a creature that keeps it without", () => {
+    const roster = normalizeRoster(state(4));
+    const effects = changeEffects(normalizeEffects(roster), roster, { type: "apply", source: 0, preset: { name: "Hex", concentration: true },
+      targets: [{ instanceId: 2 }, { instanceId: 3, overrides: { concentration: false } }] })!;
+    const facts = (gm: boolean) => actionBoardFacts({ ...roster, effects }, "run", gm, roster.entityStates[0], roster.entityStates, () => undefined)
+      .participants.map(({ hexed, hexHeld }) => [hexed, hexHeld]);
+    const expected = [[undefined, undefined], [undefined, undefined], [true, true], [true, undefined]];
+    expect([facts(true), facts(false)]).toEqual([expected, expected]);
+  });
+
   test("the actor's own hold, and a creature's type for the GM alone", () => {
     const roster = normalizeRoster(state(3));
     const applied = changeEffects(normalizeEffects(roster), roster, { type: "apply", source: 0, targets: [{ instanceId: 2 }], preset: { name: "Hold", concentration: true } })!;

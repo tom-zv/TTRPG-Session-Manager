@@ -6,7 +6,7 @@ import { LESSER_RESTORATION } from "../../../DTO/pcSheets/paladin.js";
 import type { RestorationCause, UseIntent, UseBoard } from "./useAction/types.js";
 import { currentSlot, turnToken } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
-import { heldConcentration, projectEffects, spellRiders } from "./combat/applications.js";
+import { heldConcentration, projectEffects, spellRiders, type HeldConcentration } from "./combat/applications.js";
 import { normalizeEffects } from "./combat/legacyConditions.js";
 import type { RecipientDefenses } from "./combat/damageDefenses.js";
 import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
@@ -48,8 +48,9 @@ export const isHex = ({ cast, snapshot: { name, sources } }: EffectApplication) 
 /** Who takes extra damage from this caster's hits. A Hex that moved to a new creature is applied by hand, so its
  * source is enough. Hunter's Mark, and a Hex that names no caster, leave the hit to the manual tools.
  * The older paid Hunter's Mark only adds damage to weapon hits. */
-function spellHitRiders(state: EffectsState, caster: number) {
-  const hexed = new Map<number, number[]>();
+function spellHitRiders(state: EffectsState, caster: number, held?: HeldConcentration) {
+  /** Whether ending what the caster concentrates on also ends every Hex on that creature. */
+  const hexed = new Map<number, boolean>();
   const byHand = new Map<number, string>();
   for (const app of state.applications) {
     if (app.source !== caster && app.source !== "manual" || app.cast?.printing === "older") continue;
@@ -58,9 +59,13 @@ function spellHitRiders(state: EffectsState, caster: number) {
       sources.some(row => row.candidateId === "2024|xphb|spell|hunter's%20mark");
     const hex = isHex(app);
     if (!mark && !hex) continue;
-    for (const { dormant, instanceId } of app.recipients) {
+    for (const { id, dormant, instanceId } of app.recipients) {
       if (dormant) continue;
-      if (!mark && app.source === caster) hexed.set(instanceId, [...hexed.get(instanceId) ?? [], app.id]);
+      if (!mark && app.source === caster) {
+        // One recipient can keep the curse without concentration while another loses it.
+        const ends = !!held?.applications.some(row => row.id === app.id && row.recipients.includes(id));
+        hexed.set(instanceId, ends && hexed.get(instanceId) !== false);
+      }
       else byHand.set(instanceId, mark ? "Hunter’s Mark" : "Hex from an unnamed caster");
     }
   }
@@ -135,8 +140,8 @@ export function actionBoardFacts(
 ): UseBoard {
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
-  const { hexed, byHand } = spellHitRiders(state, actor.instanceId);
   const held = heldConcentration(state, actor.instanceId);
+  const { hexed, byHand } = spellHitRiders(state, actor.instanceId, held);
   const impairments = gm ? new Set(state.applications.filter(isBlindnessDeafness)
     .flatMap(app => app.recipients.filter(row => !row.dormant).map(row => row.instanceId))) : undefined;
   return {
@@ -159,7 +164,7 @@ export function actionBoardFacts(
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
         ...(row.instanceId === restoreTarget && { restoration: restorationCause(board, row.instanceId, profileOf) }),
         ...(impairments?.has(row.instanceId) && { hasBlindnessDeafness: true }),
-        ...(hexed.has(row.instanceId) && { hexed: true, ...(hexed.get(row.instanceId)!.every(id => held?.applications.some(app => app.id === id)) && { hexHeld: true }) }),
+        ...(hexed.has(row.instanceId) && { hexed: true, ...(hexed.get(row.instanceId) && { hexHeld: true }) }),
         ...(gm && byHand.has(row.instanceId) && { hitRider: byHand.get(row.instanceId) }),
       };
     }),
