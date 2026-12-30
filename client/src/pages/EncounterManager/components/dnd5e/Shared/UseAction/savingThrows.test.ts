@@ -44,3 +44,11 @@ test("Blight never offers dice for a Plant, even with Magic Resistance, or when 
   expect(check("humanoid (plant)").dice).toBeUndefined();
   expect(check("undead").dice).toBeDefined();
 });
+
+test("Fire Storm rolls the higher Dexterity save for Magic Resistance but leaves a PC’s save to the player", () => {
+  const target = { ...resistant, saves: { dex: "+4" } };
+  const save = (role: "pc" | "creature") => savingThrow({ ...target, role }, "xphb/fire-storm", { ability: "dex" }, false);
+  const dice = [3, 16];
+  expect(rollSave(save("creature").dice!, () => dice.shift()!).total).toBe(18);
+  expect(save("pc").dice).toBeUndefined();
+});

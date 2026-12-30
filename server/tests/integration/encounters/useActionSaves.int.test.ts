@@ -16,7 +16,7 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import { CAPTAIN, COPY, LIN, ORIN } from "../../fixtures/reactionTable.js";
 import { damage, turnRequest } from "../../fixtures/encounters.js";
 import { asToken } from "../../support/http.js";
-import { pinned, blaster, table, magicTable, pinnedCast, marks, noDefense, preparedWizard } from "./useActionFixtures.js";
+import { pinned, blaster, table, magicTable, pinnedCast, marks, noDefense, preparedCaster, preparedWizard } from "./useActionFixtures.js";
 
 // Saving throws: area damage, conditions and the GM's marks.
 
@@ -595,3 +595,27 @@ test.skipIf(!pinned).each([["Cone of Cold", 5, "cold"], ["Circle of Death", 6, "
     await t.reverse(operationId, true);
     expect([await t.hp(CAPTAIN), await t.left()]).toEqual([11, 0]);
   });
+
+test.skipIf(!pinned)("Fire Storm keeps 7d10 in an eighth-level slot and spends it once for the GM’s whole area", async () => {
+  const { t, sheet, grant } = await preparedCaster("Cleric", "Fire Storm", 7, 15, { resist: ["fire"] });
+  const slot = "slot:8";
+  const left = async () => (await t.sheet()).calculated.pools.find(row => row.id === slot)!.current;
+  const cast = (damage: number): UseActionRequest => {
+    const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+      { kind: "slot", poolId: slot, marked: false },
+      { kind: "save", damage, marks: [{ instanceId: CAPTAIN, mark: "pass" }, { instanceId: ORIN, mark: "fail" }] });
+    const request = t.draft(intent);
+    request.intent.targets = [t.copy(CAPTAIN), t.copy(ORIN)];
+    return { ...request, saveDc: grant.dc, saveDefenses: [
+      { targetId: CAPTAIN, status: "known", defenses: [{ kind: "resistance", damageType: "fire" }] }, noDefense(ORIN),
+    ] };
+  };
+  const use = cast(69);
+  expect(await t.apply(use, t.player)).toMatchObject({ success: false });
+  expect(await t.apply(cast(71), t.table)).toMatchObject({ success: false });
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN), await left()]).toEqual([30, 20, 1]);
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN), await left()]).toEqual([13, 0, 0]);
+  const entry = await t.entry(t.table.operations.at(-1)!.operationId, t.gm);
+  expect(entry.results.map(({ instanceId, event }) => [instanceId, event?.rawAmount])).toEqual([[CAPTAIN, 17], [ORIN, 69]]);
+});
