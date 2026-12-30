@@ -46,6 +46,7 @@ export class FieldReplay {
   private readonly values = new Map<string, ReplayField>();
   private readonly privateFields = new Map<ReplayField, KeptField>();
   readonly redo: boolean;
+  private unmet = false;
 
   constructor(readonly kind: ActionReversal["kind"], readonly previous?: ActionReversal) {
     this.redo = kind === "redo";
@@ -80,6 +81,11 @@ export class FieldReplay {
     return field;
   }
 
+  /** Something the action needs besides what it pays. A field kept earlier skips its own check, never this one. */
+  require(met: boolean) {
+    if (!met) this.unmet = true;
+  }
+
   /** Settle recorded skips first. A new mismatch outside that set still has to
    * pass the strict payment check, independent of registration order. */
   resolve() {
@@ -95,7 +101,7 @@ export class FieldReplay {
     propagate(fields.filter(field => field.kept));
     const moved = fields.filter(field => !field.kept && field.moved);
     propagate(moved);
-    return this.kind === "rewind" || !moved.some(field => field.strict);
+    return !this.unmet && (this.kind === "rewind" || !moved.some(field => field.strict));
   }
 
   keptFields() {

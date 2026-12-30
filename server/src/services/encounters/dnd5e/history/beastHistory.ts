@@ -188,14 +188,15 @@ function projectOffers(history: ReadonlyMap<string, ActionRecord>, selected: Rea
   return { current, corrected };
 }
 
-/** A drake can go at 0 HP while what its Ranger paid still stands. Taking that back needs no drake. Giving it an order again does, and
- * so does whatever else the drake itself did. */
-function needsDrake(change: BeastChange, redo: boolean) {
-  const { before, after } = change;
-  if (before.kind !== "drake") return true;
-  const parts = beastParts(change);
-  return parts.includes("vanished") || redo && (after.beast.turn?.action === "drakeBreath" && parts.includes("action")
-    || parts.some(part => part === "order" || part === "reaction" || part === "due"));
+const paidForDrake = new Set<Part>(["order", "reaction", "due"]);
+
+/** A drake can go at 0 HP while what its Ranger paid still stands. Taking or clearing that needs no drake. Giving it an order, a
+ * Reaction or a turn again does, and so does whatever else the drake itself did. */
+function needsDrake({ after }: BeastChange, part: Part, redo: boolean) {
+  if (part === "vanished") return true;
+  if (!redo) return false;
+  if (part === "action") return after.beast.turn?.action === "drakeBreath";
+  return paidForDrake.has(part) && (value(after, part) as unknown[]).some(given => given !== undefined);
 }
 
 /** Compare every step before applying any. A mismatch keeps just that field and its
@@ -208,25 +209,30 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
   const edits: (() => void)[] = [];
   for (const action of ordered) {
     const { sheetUse } = action;
-    if (replay.redo && sheetUse?.drake) {
-      const { classId, featureId, stamp } = sheetUse.drake;
-      const drake = stands?.get(sheetUse.entityId)?.owner?.play?.drake;
-      replay.payment(sheetUse.entityId, action.operationId)
-        .check(!!drake?.hp && drake.stamp === stamp && drake.classId === classId && drake.featureId === featureId);
-    }
+    const requireDrake = (entityId: number, { classId, featureId, stamp }: Pick<Held, "classId" | "featureId" | "stamp">) => {
+      const drake = stands?.get(entityId)?.owner?.play?.drake;
+      replay.require(!!drake?.hp && drake.stamp === stamp && drake.classId === classId && drake.featureId === featureId);
+    };
+    if (replay.redo && sheetUse?.drake) requireDrake(sheetUse.entityId, sheetUse.drake);
     const changes = action.beasts ?? [];
     for (const change of replay.redo ? changes : [...changes].reverse()) {
       const { entityId, before, after } = change;
       const stand = stands?.get(entityId);
       const current = stand?.body;
-      const present = current?.beast.stamp === before.beast.stamp;
-      const valid = !!current && (present || !needsDrake(change, replay.redo)) && current.beast.classId === before.beast.classId
+      const changed = beastParts(change);
+      const drake = before.kind === "drake";
+      const owned = !!current && current.beast.classId === before.beast.classId
         && current.beast.featureId === before.beast.featureId && stand?.buildRevision === change.buildRevision;
+      const present = current?.beast.stamp === before.beast.stamp;
+      const fits = (part: Part) => owned && (present || drake && !needsDrake(change, part, replay.redo));
       const payment = change.pools || change.cast ? replay.payment(entityId, action.operationId) : undefined;
-      payment?.check(valid);
+      payment?.check(owned && changed.every(fits));
+      if (payment && drake && replay.redo && changed.some(part => needsDrake(change, part, true))) requireDrake(entityId, before.beast);
       if (!current) continue;
       const field = (part: Part) => replay.field(entityId, `beast/${before.kind === "drake" ? before.kind : before.beast.stamp}/${part}`);
-      for (const part of beastParts(change)) {
+      for (const part of changed) {
+        // One use stands or falls as a whole. A new turn returns its Ranger's costs whether or not the drake is there for the rest.
+        const valid = fits(part);
         const step = field(part);
         step.check(valid);
         let offer: Offer;

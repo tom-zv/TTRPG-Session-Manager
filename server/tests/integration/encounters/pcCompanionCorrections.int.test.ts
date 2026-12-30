@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { corePool } from "src/db.js";
 import { beastTable, ok } from "../../support/beastTable.js";
+import { removeEntity } from "../../fixtures/encounters.js";
+import { asToken } from "../../support/http.js";
 import { olderTable, type OlderTable } from "../../support/olderTable.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 
@@ -284,6 +287,109 @@ describe.skipIf(!existsSync(pinnedData))("what a correction of an older companio
     await t.reverse(extra);
     expect(await stand(t)).toEqual({ pips: 0, marked: true });
     expect(await correction(t, extra)).toMatchObject({ ok: false, reason: "resource" });
+  }, 60_000);
+
+  const review = async (t: OlderTable, anchor: string, kind: "rewind" | "redo") => (await asToken(
+    t.app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history/${anchor}/rewind-preview`), t.app.gm.token).query({ kind }).expect(200)).body as RewindPreview;
+
+  test.each(PARENTS)("a %s's counter that was changed by hand stays, and never stands in for the drake in Redo of Reflexive Resistance", async parent => {
+    const t = await olderTable("drake", { parent, level: 15 });
+    const { resistance: poolId } = (await t.app.read()).ranger!.drake!;
+    const used = await react(t, "resistance");
+    await t.sheet({ kind: "spendPool", poolId, amount: 1 });
+    await t.board({ type: "damage", values: { targetId: t.goblin, amount: 1 } });
+    await t.group(used, "rewind");
+    expect(await stand(t)).toEqual({ pips: 2, marked: false });
+    // Wounded, it is still the same drake.
+    await t.wound(2);
+    await t.group(used, "redo");
+    expect(await stand(t)).toEqual({ pips: 2, marked: true });
+    await t.group(used, "rewind");
+    const opened = await review(t, used, "redo");
+    if (!opened.ok) throw new Error(JSON.stringify(opened));
+    await t.wound(200);
+    t.reload();
+    // Neither the review opened before nor a new one may go through.
+    expect(await t.send([{ type: "history", values: opened.preview }], opened.preview.version, true)).toMatchObject({ success: false });
+    expect(await review(t, used, "redo")).toMatchObject({ ok: false, reason: "resource" });
+    expect(await stand(t)).toEqual({ pips: 2, marked: false });
+  }, 60_000);
+
+  test.each(PARENTS)("a %s's drake Breath whose counter was changed by hand needs that drake in Redo", async parent => {
+    const t = await olderTable("drake", { parent, level: 11 });
+    const { breath: poolId } = (await t.app.read()).ranger!.drake!;
+    await t.does({ type: "breath", damage: "cold" });
+    const cone = await t.last();
+    await t.sheet({ kind: "restorePool", poolId, amount: 1 });
+    await t.group(cone, "rewind");
+    const kept = await t.costs();
+    await t.wound(200);
+    expect(await review(t, cone, "redo")).toMatchObject({ ok: false, reason: "resource" });
+    expect(await t.costs()).toEqual(kept);
+    expect(kept.pet).toEqual({ action: "drakeBreath" });
+  }, 60_000);
+
+  test.each(PARENTS.flatMap(parent => ([["before Undo", 200], ["after Undo", 200], ["after Undo", 2]] as const).map(row => [parent, ...row] as const)))(
+    "a %s's new turn comes back with a fresh action when the drake was hit %s for %i", async (parent, when, amount) => {
+      const t = await olderTable("drake", { parent, level: 11 });
+      await t.board(removeEntity(t.ogre));
+      await t.does(breath);
+      const { spent } = await t.costs();
+      await t.advance();
+      await t.advance();
+      const passed = await t.last();
+      if (when === "before Undo") await t.wound(amount);
+      await t.reverse(passed, true);
+      expect(await pet(t)).toEqual({ action: "breath", due: {} });
+      await t.denied(paidBreath);
+      if (when === "after Undo") await t.wound(amount);
+      t.reload();
+      await t.reverse(passed, true);
+      expect(await t.costs()).toMatchObject({ pet: {}, spent });
+      expect(await pet(t)).toEqual({});
+      expect(!!(await t.body())).toBe(amount === 2);
+      await t.denied(breath);
+      await t.does(paidBreath);
+      if (amount === 2) await t.does(order);
+      else await t.denied(order, reaction);
+    }, 60_000);
+
+  test.each(PARENTS.flatMap(parent => [[parent, 200], [parent, 2]] as const))("two turns of a %s in a row return both costs when the drake was hit for %i", async (parent, amount) => {
+    const t = await olderTable("drake", { parent, level: 11 });
+    for (const id of [t.ogre, t.goblin]) await t.board(removeEntity(id));
+    await t.does(order, breath);
+    const own = await pet(t);
+    await t.advance();
+    const passed = await t.last();
+    expect(await pet(t)).toEqual({ due: { order: "strike" } });
+    await t.reverse(passed, true);
+    expect(await pet(t)).toEqual(own);
+    await t.wound(amount);
+    t.reload();
+    await t.reverse(passed, true);
+    // Only a drake that is there gets the turn it was ordered to.
+    expect(await pet(t)).toEqual(amount === 2 ? { due: { order: "strike" } } : {});
+    await t.does(paidBreath);
+    await t.spell("word");
+  }, 60_000);
+
+  test("a Rewind over the drake's turn goes again without it: what its Ranger paid is refreshed, and its order is not given back", async () => {
+    const t = await olderTable("drake", { level: 11 });
+    await t.does(order);
+    const command = await t.last();
+    await t.does(breath);
+    await t.advance();
+    const ended = await t.last();
+    await t.advance();
+    await t.advance();
+    await t.group(ended, "rewind");
+    expect(await pet(t)).toEqual({ order: "strike", cost: "bonus", bonus: true, action: "breath" });
+    await t.wound(200);
+    await t.group(ended, "redo");
+    expect(await pet(t)).toEqual({});
+    await t.does(paidBreath);
+    await t.group(command, "rewind");
+    expect(await review(t, command, "redo")).toMatchObject({ ok: false, reason: "resource" });
   }, 60_000);
 
   test.each([[true, "resource"], [false, "allowed"]])("a correction saved before turn records were kept: later payment %s, Redo %s", async (later, answer) => {
