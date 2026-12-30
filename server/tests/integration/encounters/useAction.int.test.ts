@@ -743,16 +743,20 @@ async function pinnedCaster(name: string, level: number) {
   } });
 }
 
+function pinnedIntent(spell: PcSheet["calculated"]["spells"][number], slot: number, rolls: UseActionRequest["intent"]["rolls"]) {
+  const definition = SPELL_DEFINITIONS.find(entry => entry.name === spell.name)!;
+  return {
+    version: 1, definition: { key: definition.key, revision: definition.revision }, fingerprint: definition.text,
+    source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
+    payment: slot === 0 ? { kind: "none" } : { kind: "slot", poolId: `slot:${slot}` as PcPoolId, marked: false }, rolls,
+  } as UseActionRequest["intent"];
+}
+
 async function pinnedCast(name: string, level: number, monster: object = {}) {
   const t = await table(await pinnedCaster(name, level), LIN, monster);
-  const definition = SPELL_DEFINITIONS.find(entry => entry.name === name)!;
   const cast = async (slot: number, targets: number[], rolls: UseActionRequest["intent"]["rolls"]): Promise<UseActionRequest> => {
     const [spell] = (await t.sheet()).calculated.spells;
-    const request = t.draft({
-      version: 1, definition: { key: definition.key, revision: definition.revision }, fingerprint: definition.text,
-      source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
-      payment: slot === 0 ? { kind: "none" } : { kind: "slot", poolId: `slot:${slot}` as PcPoolId, marked: false }, rolls,
-    } as UseActionRequest["intent"]);
+    const request = t.draft(pinnedIntent(spell, slot, rolls));
     request.intent.targets = targets.map(t.copy);
     return rolls.kind === "save" ? { ...request, saveDc: spell.dc } : request;
   };
@@ -1714,7 +1718,8 @@ async function restorationTable() {
   };
   const restore = async (target: number, marked = false) => {
     const board = rosterState(await t.stored());
-    const cause = restorationCause(board, target, id => id === t.lin ? { name: "Lin", role: "pc" } : undefined);
+    const cause = restorationCause(board, target, id => id === t.lin ? { name: "Lin", role: "pc" }
+      : id === t.orin ? { name: "Orin", role: "pc" } : undefined);
     if (!cause) throw new Error("Missing reviewed cause");
     const use = t.draft(sheetIntent(sheet, source(1), { kind: "slot", poolId: "slot:2", marked }, { kind: "restore", cause }), target);
     use.intent.turn = turnToken(board, use.intent.turn.runId)!;
@@ -1723,6 +1728,63 @@ async function restorationTable() {
   const left = async () => (await t.sheet()).calculated.pools.find(row => row.id === "slot:2")!.current;
   return { ...t, inflict, restore, left, asCleric };
 }
+
+async function timedCause(name: "Color Spray" | "Ray of Sickness") {
+  const t = await restorationTable();
+  const build = await pinnedCaster(name, 5);
+  const read = () => t.sheet(t.sam, t.orin);
+  await asToken(t.http.put(t.path("/build", t.orin)), t.gm.token).send(build(await read())).expect(200);
+  await t.advance();
+  const [spell] = (await read()).calculated.spells;
+  const spray = name === "Color Spray";
+  const intent = pinnedIntent(spell, 1, spray ? marks([LIN, "fail"], [CAPTAIN, "fail"])
+    : { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [9] } });
+  const cast = t.draft(intent, CAPTAIN);
+  cast.intent.actor = t.copy(ORIN);
+  cast.intent.turn = turnToken(rosterState(await t.stored()), cast.intent.turn.runId)!;
+  cast.controllerRevision = (await getCombatProfiles([t.orin]))[0].controllerRevision;
+  if (spray) {
+    cast.intent.targets = [t.copy(LIN), t.copy(CAPTAIN)];
+    cast.saveDc = spell.dc;
+  } else cast.defenses = noDefense(CAPTAIN);
+  expect(await t.apply(cast, t.table)).toEqual({ success: true });
+  for (let i = 0; i < 3; ++i) await t.advance();
+  const apps = async () => (await t.stored()).effects?.applications ?? [];
+  return { ...t, apps };
+}
+
+test.skipIf(!pinned)("Lesser Restoration cures one Color Spray recipient and keeps the other's original expiry", async () => {
+  const t = await timedCause("Color Spray");
+  const [cast] = await t.apps();
+  expect(cast).toMatchObject({ cast: { name: "colorSpray" }, originalTracking: true });
+  expect(await t.apply(await t.restore(LIN))).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  const after = await t.apps();
+  expect(after).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }] }]);
+  await t.reverse(operationId);
+  expect(await t.apps()).toEqual([cast]);
+  await t.reverse(operationId);
+  expect(await t.apps()).toEqual(after);
+  await t.advance();
+  expect(await t.apps()).toHaveLength(1);
+  await t.advance();
+  expect(await t.apps()).toEqual([]);
+});
+
+test.skipIf(!pinned)("Lesser Restoration cures Ray of Sickness Poisoned without reversing the damage", async () => {
+  const t = await timedCause("Ray of Sickness");
+  const before = await t.apps();
+  expect(before).toMatchObject([{ cast: { name: "rayOfSickness" }, originalTracking: true }]);
+  expect(await t.apply(await t.restore(CAPTAIN), t.table)).toEqual({ success: true });
+  const { operationId } = t.table.operations.at(-1)!;
+  expect(await t.entry(operationId, t.gm)).toMatchObject({ actionLabel: expect.stringMatching(/Lesser Restoration.*Poisoned/) });
+  const outcome = async () => [await t.apps(), await t.hp(CAPTAIN), await t.left()];
+  expect(await outcome()).toEqual([[], 21, 2]);
+  await t.reverse(operationId, true);
+  expect(await outcome()).toEqual([before, 21, 3]);
+  await t.reverse(operationId, true);
+  expect(await outcome()).toEqual([[], 21, 2]);
+});
 
 test.skipIf(!pinned)("a player ends just one ally’s Blinded and deferred save, reversing both with the slot", async () => {
   const t = await restorationTable();
