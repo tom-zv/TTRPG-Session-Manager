@@ -5,7 +5,7 @@ import type { SlotId } from "./rosterTypes.js";
 import type { BuriedTurn, EffectClock } from "./timing.js";
 
 export type ApplicationSource = number | "manual" | "environment";
-export type SpellRider = "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar";
+export type SpellRider = "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar" | "blindnessDeafness";
 
 export interface EffectRecipient {
   readonly id: number;

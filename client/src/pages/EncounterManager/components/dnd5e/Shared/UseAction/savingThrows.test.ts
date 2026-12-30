@@ -27,7 +27,7 @@ test("Stunned rules out rolling Strength for Arms of Hadar but allows a Constitu
   expect(savingThrow({ ...construct, role: "pc" }, "xphb/shatter", { ability: "con" }, false).dice).toBeUndefined();
 });
 
-test.each(["xphb/cone-of-cold", "xphb/circle-of-death", "xphb/blight"] as const)(
+test.each(["xphb/cone-of-cold", "xphb/circle-of-death", "xphb/blight", "xphb/blindness-deafness"] as const)(
   "%s gives a Magic Resistant Construct Advantage without Shatter’s penalty", key => {
     const save = savingThrow(resistant, key, { ability: "con" }, false);
     expect(rollSave(save.dice!, () => 12).total).toBe(15);

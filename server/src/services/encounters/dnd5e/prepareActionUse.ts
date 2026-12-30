@@ -188,7 +188,7 @@ export async function prepareActionUse(
   const templates = new Map<number, DnD5eEntityDetails>();
   const definition = spellDefinition(intent.definition.key);
   const rule = definition?.resolution;
-  const checksConditions = intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
+  const checksConditions = !!intent.impairment || intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
   const checksType = definition?.targeting.who === "humanoid" || definition?.key === "xphb/blight";
   if (viewer.isGm && (checksConditions || checksType)) {
     for (const participant of board.participants) {
@@ -247,8 +247,9 @@ export async function prepareActionUse(
   }, { row: before });
   if (!resolved) throw new Error("Missing action outcome.");
   const { outcomes, use: { name: label, sheet, castLevel, resolution } } = resolved;
+  const action = intent.impairment ? `${label} · ${intent.impairment === "blinded" ? "Blinded" : "Deafened"}` : label;
   const record: NonNullable<NewAction["actionUse"]> = {
-    request, label: castLevel ? `${label} · level ${castLevel} slot` : label, ...(requestedBy !== undefined && { requestedBy }),
+    request, label: castLevel ? `${action} · level ${castLevel} slot` : action, ...(requestedBy !== undefined && { requestedBy }),
   };
   const lasting = await prepareActionEffect(db, owner, resolved, immunities);
   let prepared: Prepared = { record, lasting };

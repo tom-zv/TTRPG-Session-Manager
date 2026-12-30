@@ -50,6 +50,15 @@ function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): Us
   if (!sameJson(definition, intent.definition) || fingerprint !== intent.fingerprint) {
     return refused("changed", "The rules of this use changed. Start it again.");
   }
+  if (intent.impairment !== undefined) {
+    const { resolution } = bound.use;
+    if (definition.key !== "xphb/blindness-deafness" || resolution.kind !== "save" || !resolution.lasting) {
+      return refused("changed", "This use has no choice of condition.");
+    }
+    // The definition is shared by all drafts. Only this cast gets the selected condition.
+    const lasting = { ...resolution.lasting, conditions: [intent.impairment] };
+    return { ok: true, use: { ...bound.use, resolution: { ...resolution, lasting } } };
+  }
   return bound;
 }
 
@@ -269,6 +278,10 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         issues.block("answer", "Plants automatically fail against Blight. Resolve exceptions such as Legendary Resistance with the sheet and Damage.", { instanceId });
         return [];
       }
+      if (seat === "gm" && use.definition.key === "xphb/blindness-deafness" && mark === "fail" && target.hasBlindnessDeafness) {
+        issues.block("answer", "Blindness/Deafness is already on this target. Resolve overlapping casts manually.", { instanceId });
+        return [];
+      }
       const share = mark === "fail" ? "full" : damage?.onPass ?? "zero";
       if (damage && share !== "zero" && total === undefined) return [];
       return [{
@@ -304,6 +317,7 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const { use } = bound;
   const issues = new Issues();
   checkTiming(intent, subject, board, use, issues);
+  if (use.definition.key === "xphb/blindness-deafness" && !intent.impairment) issues.ask("Choose Blinded or Deafened for this cast.");
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
   const targets = checkTargets(chosen, board, use, issues);
   checkConcentration(intent, board, use, issues);

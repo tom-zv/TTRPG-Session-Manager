@@ -23,7 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
-  | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
+  | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
   | "xphb/guiding-bolt" | "xphb/shocking-grasp"
@@ -117,6 +117,8 @@ export interface UseIntent {
   fingerprint: string;
   actor: UseMember;
   payment: UsePayment;
+  /** The caster's choice for every failed save in this Blindness/Deafness cast. */
+  impairment?: "blinded" | "deafened";
   /** The turn it is used on. Another turn needs a fresh look. */
   turn: TurnToken;
   /** In the order chosen. Empty for a use on oneself is filled in. */
@@ -246,6 +248,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   creatureType?: string;
   /** GM only. A spell hit on this recipient may need extra damage. */
   hitRider?: string;
+  /** GM only. Another casting could still be running, even with a different choice. */
+  hasBlindnessDeafness?: boolean;
   /** GM only. Compare current and maximum HP, ignoring temporary HP. */
   wounded?: boolean;
   /** Absent when only the GM can judge the target. */

@@ -22,7 +22,8 @@ export function savingThrow(member: DnD5eEntity, key: UseDefinitionKey, { abilit
     if (target === "unknown") return { detail: "Check the type at the table. Plants automatically fail." };
   }
   const construct = shatter && /\bconstruct\b/i.test(member.creatureType ?? "");
-  const checksResistance = hadar || shatter || key === "xphb/cone-of-cold" || key === "xphb/circle-of-death" || key === "xphb/blight";
+  const checksResistance = hadar || shatter || key === "xphb/cone-of-cold" || key === "xphb/circle-of-death" ||
+    key === "xphb/blight" || key === "xphb/blindness-deafness";
   const resistance = checksResistance && member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim()));
   const keep = construct && !resistance ? "lower" : resistance && !construct ? "higher" : undefined;
   const rule = construct && resistance ? "Construct and Magic Resistance cancel · 1d20"

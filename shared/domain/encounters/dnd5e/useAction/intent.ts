@@ -146,7 +146,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     };
   };
 
-  const input = object(value, "", ["version", "definition", "source", "fingerprint", "actor", "payment", "turn", "targets", "rolls", "replaces"]);
+  const input = object(value, "", ["version", "definition", "source", "fingerprint", "actor", "payment", "turn", "targets", "rolls", "replaces", "impairment"]);
   if (input.version !== 1) fail("version", "Must be 1.");
   const definition = object(input.definition, "definition", ["key", "revision"]);
   const turn = object(input.turn, "turn", ["runId", "turnGeneration", "slotId"]);
@@ -161,6 +161,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     turn: { runId: text(turn.runId, "turn.runId"), turnGeneration: whole(turn.turnGeneration, "turn.turnGeneration"), slotId: text(turn.slotId, "turn.slotId") as SlotId },
     targets: list(input.targets, "targets", MAX_TARGETS, member),
     rolls: readRolls(input.rolls),
+    ...(input.impairment !== undefined && { impairment: oneOf(input.impairment, "impairment", ["blinded", "deafened"] as const) }),
     ...(input.replaces !== undefined && { replaces: readHeld(input.replaces) }),
   };
   return issues.length ? { ok: false, issues } : { ok: true, value: intent };

@@ -18,6 +18,7 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
   return {
     use: {
       proposal,
+      ...(intent.impairment && { impairment: intent.impairment }),
       actor: { ...intent.actor, controllerRevision: actor?.controllerRevision ?? proposal.controllerRevision },
       ...(payment.kind !== "none" && { poolId: payment.poolId, prior: payment.marked }),
       ...(replaces && { replaces }),

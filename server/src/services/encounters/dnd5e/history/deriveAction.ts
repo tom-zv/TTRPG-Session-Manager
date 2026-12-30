@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { isBlindnessDeafness } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -410,7 +411,9 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         }
         // Only the resolved side can start a clock or save, which depends on the turn it starts in.
         const old = resolved.applications.includes(app) ? previous.find(candidate => candidate.id === app.id) : app;
+        const manualImpairment = !app.cast && isBlindnessDeafness(app);
         for (const r of app.recipients) {
+          if (manualImpairment && !r.dormant) write.add(`linkEdit:blindnessDeafness:${r.instanceId}`);
           if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
           const kept = old?.recipients.find(candidate => candidate.id === r.id);
           if (startsTiming(kept && recipientTiming(old!, kept), recipientTiming(app, r))) read.add("turn");
@@ -627,6 +630,11 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
         read.add(`conditions:${instanceId}`).add(`exhaustion:${instanceId}`);
       }
       if (!recordedBy.isGm) read.add("settings:visibility").add(`metadata:${targets[0].instanceId}`);
+    }
+    // Restoring a dismissed casting cannot create an overlap that the next cast ruled out.
+    const { impairment, rolls } = actionUse.request.intent;
+    if (impairment && rolls.kind === "save") {
+      for (const mark of rolls.marks) if (mark.mark === "fail") read.add(`linkEdit:blindnessDeafness:${mark.instanceId}`);
     }
     // A miss still depends on earlier rolls having spent the attacker's Disadvantage
     // and any Advantage against this particular target.

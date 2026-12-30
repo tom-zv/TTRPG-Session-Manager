@@ -73,7 +73,7 @@ function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evid
     if (!record || record.id !== owner.origin.catalogId || record.kind !== "class" || record.origin !== "imported" ||
         record.name !== owner.origin.name || record.source !== owner.origin.book) return false;
   } else if ((sheet.catalogStates?.[`class:${owner.id}`] ?? "current") !== "current") return false;
-  const ability = owner.origin.name === "Wizard" ? "int" : owner.origin.name === "Druid" ? "wis" : "cha";
+  const ability = owner.origin.name === "Wizard" ? "int" : owner.origin.name === "Druid" || owner.origin.name === "Cleric" ? "wis" : "cha";
   return spell.availability !== "alwaysPrepared" && !spell.atWill && spell.withSlot !== false && spell.castLevel === undefined &&
     !spell.druidGrant && spell.ability === ability && classCasting(owner).ability === ability && spell.dcOverride === undefined && source.dcOverride === undefined;
 }
@@ -83,7 +83,9 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
   if (definition.ordinarySlot && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
-    notes.push("Use the sheet and Damage for Innate Sorcery or Metamagic.");
+    notes.push(definition.key === "xphb/blindness-deafness"
+      ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
+      : "Use the sheet and Damage for Innate Sorcery or Metamagic.");
   }
   if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter" || definition.key === "xphb/blight") {
     if (sheet.build.features.some(feature => feature.source.name === "Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");

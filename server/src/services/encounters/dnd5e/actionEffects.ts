@@ -17,6 +17,7 @@ export type ActionEffect = {
 };
 
 const riders = new Map<string, SpellRider>([
+  ["core/spells/blindness-deafness", "blindnessDeafness"],
   ["core/spells/chill-touch", "chillTouch"],
   ["core/spells/vicious-mockery", "viciousMockery"],
   ["core/spells/guiding-bolt", "guidingBolt"],
@@ -80,6 +81,7 @@ export async function prepareActionEffect(db: PoolConnection, viewer: EffectView
   const name = riders.get(lasting.preset);
   return {
     change: { type: "apply", source, targets, ...preset,
+      ...(intent.impairment && { variantKey: intent.impairment }),
       ...(name && { cast: { name, printing: "revised" } }),
       ...(intent.replaces && { concentration: "replace", replaces: intent.replaces }) },
     ...(resolution.kind === "save" && { context: { sourceDC: resolution.dc } }),

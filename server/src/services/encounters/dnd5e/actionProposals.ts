@@ -74,7 +74,8 @@ function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): 
   if (intent.rolls.kind === "attacks") return carryAttacks(previous.intent, old, intent);
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
-  const marks = dc === previous.dc && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
+  const sameSave = dc === previous.dc && previous.intent.impairment === intent.impairment;
+  const marks = sameSave && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
     target.instanceId === instanceId && old.targets.some(row => sameJson(row, target)))) : [];
   // The GM alone can enter the HP-dependent roll. Preserve it across a return
   // only for the same target and player's modifier choice. Apply rechecks HP.
@@ -170,7 +171,7 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   const row = await proposals.find(db, run, request.useId);
   if (!row && proposalRevision === undefined) return;
   if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
-      !sameSource(row.intent, intent) || !sameJson(row.intent.payment, intent.payment) ||
+      !sameSource(row.intent, intent) || row.intent.impairment !== intent.impairment || !sameJson(row.intent.payment, intent.payment) ||
       !sameJson(row.intent.replaces, intent.replaces) || row.dc !== request.saveDc) throw changed();
   const { requesterId } = row;
   const { selected } = await readCampaignAndCurrentEncounter(db, campaignId);

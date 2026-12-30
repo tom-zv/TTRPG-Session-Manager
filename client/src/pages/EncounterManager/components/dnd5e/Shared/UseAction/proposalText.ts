@@ -1,5 +1,5 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
-import { actionName } from "./actionKinds.js";
+import { actionName, conditionList } from "./actionKinds.js";
 
 export const proposalAction = ({ intent }: Pick<ActionProposal, "intent">) => actionName(intent.definition.key);
 
@@ -12,6 +12,7 @@ export function proposalLine({ intent, castLevel }: ActionProposal) {
     ? rolls.damage.totals.reduce<number>((sum, total) => sum + (total ?? 0), 0) : undefined;
   return [
     `${targets.length} ${targets.length === 1 ? "target" : "targets"}`,
+    intent.impairment && conditionList([intent.impairment]),
     rolls.kind === "attacks" && `${rolls.attacks.length} attack${rolls.attacks.length === 1 ? "" : "s"}`,
     rolls.kind === "attack" && rolls.grade && GRADES[rolls.grade],
     rolled !== undefined && `${rolled} rolled`,

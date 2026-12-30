@@ -21,6 +21,7 @@ export const actionName = (key: UseDefinitionKey) =>
 
 /** How long it lasts and when it is checked again, for the table to read before it commits. */
 const LASTING: Partial<Record<UseDefinitionKey, string>> = {
+  "xphb/blindness-deafness": "Up to 1 minute, no concentration. Each affected target repeats the CON save at the end of each of its turns. A success ends it for that target.",
   "xphb/hold-person": "Concentration, up to 1 minute. Each affected target is Paralyzed and repeats the Wisdom save at the end of each of its turns.",
   "xphb/ray-of-sickness": "A hit leaves the target Poisoned until the end of the caster’s next turn. No second save.",
   "xmm/carrion-crawler/paralyzing-tentacles": "A failure leaves the target Poisoned, and Paralyzed while Poisoned. It repeats the save at the end of each of its turns and succeeds after 1 minute.",

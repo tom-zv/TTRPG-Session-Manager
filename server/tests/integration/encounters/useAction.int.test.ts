@@ -1547,18 +1547,116 @@ async function wizardSave(name: string, rank: number, monster: object) {
   const [grant] = sheet.calculated.spells;
   const slot = "slot:7";
   const left = async () => (await t.sheet()).calculated.pools.find(row => row.id === slot)!.current;
-  const cast = (damage: number, mark: "pass" | "fail", marked = false): UseActionRequest => {
+  const save = (targets: number[], rolls: UseActionRequest["intent"]["rolls"], rank: number, marked = false): UseActionRequest => {
     const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
-      { kind: "slot", poolId: slot, marked }, { kind: "save", marks: [{ instanceId: CAPTAIN, mark }], damage });
-    return { ...t.draft(intent, CAPTAIN), saveDc: grant.dc, saveDefenses: [noDefense(CAPTAIN)] };
+      { kind: "slot", poolId: `slot:${rank}`, marked }, rolls);
+    const request = t.draft(intent);
+    request.intent.targets = targets.map(t.copy);
+    return { ...request, saveDc: grant.dc };
   };
+  const cast = (damage: number, mark: "pass" | "fail", marked = false): UseActionRequest => ({
+    ...save([CAPTAIN], { kind: "save", marks: [{ instanceId: CAPTAIN, mark }], damage }, 7, marked), saveDefenses: [noDefense(CAPTAIN)],
+  });
   const changeAbility = async () => {
     const metadata = wizard.authoring?.metadata;
     if (!metadata?.spellcasting) throw new Error("Expected Wizard casting rules");
     await world.edit(wizard.id, { metadata: { ...metadata, spellcasting: { ...metadata.spellcasting, ability: "wis" } } });
   };
-  return { ...t, cast, left, changeAbility };
+  return { ...t, cast, save, left, changeAbility };
 }
+
+test.skipIf(!pinned)("a single Blindness/Deafness choice follows both failures, then each saves out independently", async () => {
+  const t = await wizardSave("Blindness/Deafness", 2, { conditionImmune: ["deafened"] });
+  const { preset } = buildPack([]).effects.find(entry => entry.key === "blindness-deafness")!;
+  const id = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "core/spells/blindness-deafness", importRevision: "test", preset,
+  }));
+  await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
+    preset: { name: "Ward", concentration: true } } });
+  const apps = async () => (await t.stored()).effects!.applications;
+  const [ward] = await apps();
+  const use = t.save([ORIN, CAPTAIN], marks([ORIN, "fail"], [CAPTAIN, "fail"]), 3);
+  use.intent.impairment = "blinded";
+  const low = t.save([ORIN, CAPTAIN], use.intent.rolls, 2);
+  low.intent.impairment = "blinded";
+  expect(await t.apply(low, t.table)).toMatchObject({ success: false, error: expect.stringMatching(/at most 1/) });
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const applied = await apps();
+  expect(applied).toMatchObject([ward, { preset: { id }, recipients: [{ instanceId: ORIN }, { instanceId: CAPTAIN }],
+    snapshot: { conditions: [{ name: "blinded" }], variant: { key: "blinded" }, concentration: false,
+      duration: { kind: "rounds", count: 10 }, saves: [{ ability: "con", dc: use.saveDc, anchor: "target", boundary: "end" }] } }]);
+  const { operationId } = t.table.operations.at(-1)!;
+  await t.reverse(operationId, true);
+  expect([await apps(), await t.third()]).toEqual([[ward], 3]);
+  await t.reverse(operationId, true);
+  expect([await apps(), await t.third()]).toEqual([applied, 2]);
+
+  await t.advance();
+  const board = await t.stored();
+  const due = pendingForTurn(rosterState(board));
+  expect(due).toMatchObject([{ instanceId: ORIN, reason: "repeat", save: { dc: use.saveDc } }]);
+  const [{ controllerUserIds, controllerRevision }] = await getCombatProfiles([t.orin]);
+  const { values } = turnRequest(board, use.intent.turn.runId, [{ controllerUserIds, controllerRevision }]);
+  await t.send({ type: "advanceTurn", values: { ...values, pendingIds: [String(due[0].id)],
+    resolutions: [{ pendingId: due[0].id, revision: due[0].revision, outcome: "success" }] } });
+  expect(await apps()).toMatchObject([{ snapshot: { name: "Ward" } }, { recipients: [{ instanceId: CAPTAIN }] }]);
+});
+
+test.skipIf(!pinned)("the GM keeps a hidden target but cannot change the caster’s condition, even with a prior mark at zero", async () => {
+  const t = await wizardSave("Blindness/Deafness", 2, { conditionImmune: ["blinded"] });
+  await t.command({ kind: "spendPool", poolId: "slot:7", amount: 1 });
+  await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
+  const use = t.save([ORIN], marks(), 7, true);
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const submit = (revision: number, impairment?: string) => asToken(t.http.post(url), t.mira.token)
+    .send({ kind: "send", useId, revision, controllerRevision, intent: { ...intent, impairment } });
+  await submit(0).expect(409);
+  await submit(0, "paralyzed").expect(400);
+  await submit(0, "blinded").expect(200);
+  const review = { targets: [t.copy(CAPTAIN), t.copy(ORIN)], rolls: marks([CAPTAIN, "fail"], [ORIN, "pass"]) };
+  const approve = (proposalRevision: number, impairment: "blinded" | "deafened") =>
+    t.apply({ ...use, proposalRevision, intent: { ...intent, impairment, ...review } }, t.table);
+  expect(await approve(1, "deafened")).toMatchObject({ success: false });
+  await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the choice.", review }).expect(200);
+  const returned = await asToken(t.http.get(url), t.mira.token).expect(200);
+  expect(returned.body).toMatchObject({ proposals: [{ intent: { ...intent, impairment: "blinded" } }] });
+  expect(returned.text).not.toMatch(/"review"|captain|immune/i);
+  await submit(2, "deafened").expect(200);
+  expect((await asToken(t.http.get(url), t.gm.token).expect(200)).body).toMatchObject({
+    proposals: [{ review: { targets: review.targets, rolls: marks() } }],
+  });
+  expect(await approve(3, "deafened")).toEqual({ success: true });
+  const apps = async () => (await t.stored()).effects!.applications;
+  expect(await apps()).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }], snapshot: { conditions: [{ name: "deafened" }] } }]);
+  const { operationId } = t.table.operations.at(-1)!;
+  await t.reverse(operationId, true);
+  expect([await apps(), await t.left()]).toEqual([[], 0]);
+  await t.reverse(operationId, true);
+  expect([await apps(), await t.left()]).toMatchObject([[{ snapshot: { variant: { key: "deafened" } } }], 0]);
+});
+
+test.skipIf(!pinned)("a different Blindness/Deafness variant cannot overlap a previous cast, including by Undo", async () => {
+  const t = await wizardSave("Blindness/Deafness", 2, { conditionImmune: ["blinded"] });
+  await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
+    preset: { name: "Blindness/Deafness", conditions: [{ name: "blinded" }] } } });
+  const [old] = (await t.stored()).effects!.applications;
+  const use = t.save([ORIN], marks([ORIN, "fail"]), 7);
+  use.intent.impairment = "deafened";
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false, error: expect.stringMatching(/overlap/i) });
+  expect(await t.left()).toBe(1);
+  await t.send({ type: "effect", values: { type: "remove", applicationId: old.id, revision: old.revision } });
+  const removal = t.table.operations.at(-1)!.operationId;
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect((await t.entry(removal, t.gm)).correction?.ok).toBe(false);
+
+  const other = t.save([CAPTAIN], marks([CAPTAIN, "fail"]), 3);
+  other.intent.impairment = "blinded";
+  expect(await t.apply(other, t.table)).toEqual({ success: true });
+  expect(await t.third()).toBe(2);
+  expect((await t.stored()).effects!.applications).toMatchObject([{ recipients: [{ instanceId: ORIN }] }]);
+});
 
 test.skipIf(!pinned)("a Wizard class edit after opening Cone of Cold prevents the cast without spending a slot", async () => {
   const t = await wizardSave("Cone of Cold", 5, { type: "beast" });

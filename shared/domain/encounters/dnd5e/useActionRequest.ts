@@ -8,7 +8,7 @@ import type { RosterState } from "./combat/rosterTypes.js";
 import { heldConcentration, projectEffects, spellRiders } from "./combat/applications.js";
 import { normalizeEffects } from "./combat/legacyConditions.js";
 import type { RecipientDefenses } from "./combat/damageDefenses.js";
-import type { EffectsState } from "./combat/effectsState.js";
+import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
 
 /** Private action use. The transport request ID changes on retry, the use ID does not. */
 export interface UseActionRequest {
@@ -56,6 +56,12 @@ function spellHitRiders(state: EffectsState, caster: number) {
   return riders;
 }
 
+/** Even an unverified manual casting can make the outcome ambiguous. A separate cause of blindness alone does not. */
+export function isBlindnessDeafness({ cast, snapshot }: EffectApplication) {
+  return cast?.name === "blindnessDeafness" || /^blindness\s*\/\s*deafness$/i.test(snapshot.name.trim()) ||
+    snapshot.sources.some(row => /\|spell\|blindness%2fdeafness(?:\/|$)/i.test(row.candidateId));
+}
+
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
@@ -65,6 +71,8 @@ export function actionBoardFacts(
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
   const riders = gm ? spellHitRiders(state, actor.instanceId) : undefined;
+  const impairments = gm ? new Set(state.applications.filter(isBlindnessDeafness)
+    .flatMap(app => app.recipients.filter(row => !row.dormant).map(row => row.instanceId))) : undefined;
   return {
     seat: gm ? "gm" : "player",
     turn: turnToken(board, runId),
@@ -81,6 +89,7 @@ export function actionBoardFacts(
         ...(visible && { canStabilize: row.currentHp === 0 && usesDeathSaves(profile) && !deadForHealing(board, row) }),
         ...(gm && { wounded: row.currentHp < row.maxHp }),
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
+        ...(impairments?.has(row.instanceId) && { hasBlindnessDeafness: true }),
         ...(riders?.has(row.instanceId) && { hitRider: riders.get(row.instanceId) }),
       };
     }),

@@ -106,6 +106,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     ...saveForHalf("con", "necrotic", 8, 8),
   },
   {
+    // PHB 2024 pp. 238, 248. The caster selects the preset variant in the draft.
+    key: "xphb/blindness-deafness", revision: 1, name: "Blindness/Deafness", book: "XPHB", level: 2, text: "0hb0yhx1z82", timing: "action", applies: true,
+    ordinarySlot: { classes: ["Bard", "Cleric", "Sorcerer", "Wizard"], components: "1i84upx9yz5" },
+    byHand: ["Choose visible creatures within 120 feet without Total Cover. Use Effect for different choices or overlapping casts."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "con", lasting: { preset: "core/spells/blindness-deafness", conditions: [], concentration: false } },
+  },
+  {
     // PHB 2024 p. 248
     key: "xphb/burning-hands", revision: 1, name: "Burning Hands", book: "XPHB", level: 1, text: "04v7jm35ku5", timing: "action", applies: true,
     byHand: ["15-foot cone from the caster. The caster chooses whether to include the origin.", IGNITION],

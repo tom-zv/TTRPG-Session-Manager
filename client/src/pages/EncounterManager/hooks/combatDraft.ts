@@ -1,6 +1,6 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import type { UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { BoardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -26,6 +26,7 @@ export interface ActionDraft {
   attackTotal?: string;
   canceled?: import("../components/dnd5e/Shared/UseAction/strikes.js").AttackModifier;
   agonizing?: boolean;
+  impairment?: UseIntent["impairment"];
   /** HP category when the GM entered a variable damage roll. */
   wounded?: boolean;
   strikes?: import("../components/dnd5e/Shared/UseAction/strikes.js").StrikeDraft[];

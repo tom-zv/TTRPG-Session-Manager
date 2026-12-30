@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { FiZap } from "react-icons/fi";
 import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -11,12 +11,13 @@ import { parseAmount } from "../amount.js";
 import { rollDice } from "../dice.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ActionReview, type Mark, type Recipient } from "./ActionReview.js";
-import { affectedLabel, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
+import { affectedLabel, conditionList, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import { rollSave, savingThrow } from "./savingThrows.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { useHandoff } from "./useHandoff.js";
+import s from "./ActionReview.module.css";
 
 const copy = ({ instanceId, templateId }: DnD5eEntity) => ({ instanceId, templateId });
 const shown: Record<UseSaveMark, Mark> = { pass: "Pass", fail: "Fail" };
@@ -34,6 +35,8 @@ export function SaveReview(props: ChoiceProps) {
   const handoff = useHandoff(props);
   const { proposal, change, picking, returning, untimed } = handoff;
   const { payments, definition, fingerprint } = entry;
+  const chooseCondition = definition?.key === "xphb/blindness-deafness";
+  const group = useId();
   const slot = needsSlot(entry);
   const pool = payments.find(option => option.payment.poolId === use.poolId);
   const picked = targets.ids.flatMap(id => targets.members.filter(row => row.instanceId === id));
@@ -53,6 +56,7 @@ export function SaveReview(props: ChoiceProps) {
     targets: picked.map(copy), rolls: { kind: "save", marks, ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
       ...(damage !== null && { damage, ...(use.wounded !== undefined && { wounded: use.wounded }) }) },
     payment: pool ? { ...pool.payment, marked: !!use.prior } : { kind: "none" },
+    ...(use.impairment && { impairment: use.impairment }),
     ...(consent?.replaces && { replaces: consent.replaces }),
   } : undefined;
   // Keep the roll and the saves in view without the slot. Only the earlier mark can enable Apply.
@@ -93,6 +97,7 @@ export function SaveReview(props: ChoiceProps) {
     if (!outcome) return undefined;
     if (!save?.damage) {
       if (!outcome.affected) return "Saved · unaffected";
+      if (chooseCondition && !use.impairment) return "Failed · Choose a condition";
       // Without a condition there is nothing for an immunity to stop.
       if (!conditions.length) return `Failed · ${affectedLabel(definition!.key, entry.name)}`;
       const { label, ruling } = conditionPreview(member, conditions);
@@ -214,6 +219,15 @@ export function SaveReview(props: ChoiceProps) {
     onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false }, "")}
     priorUse={locked || !pool ? undefined : { label: priorLabel, checked: !!use.prior, change: prior => change({ prior }) }}
     consent={consent?.consent}
+    modifiers={chooseCondition && <div className={s.cost} role="group" aria-label="Condition on a failed save">
+      <span>On a failed save</span>
+      {locked && use.impairment ? <strong>{conditionList([use.impairment])}</strong> :
+        (["blinded", "deafened"] as const).map(impairment => <label key={impairment} className={s.tick}>
+          <input type="radio" name={group} checked={use.impairment === impairment}
+            onChange={() => change({ impairment, marks: {}, rolled: {} })} />
+          {conditionList([impairment])}
+        </label>)}
+    </div>}
     check={save && `${save.ability.toUpperCase()} save · DC ${save.dc}`}
     timing={[preview?.use.coverage.status === "assisted" && preview.use.coverage.byHand.join(" "), definition && lastingNote(definition.key),
       preview && tableFacts(preview.use.targeting.facts)].filter(Boolean).join(" ") || undefined}
