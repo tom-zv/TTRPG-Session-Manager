@@ -6,7 +6,7 @@ import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
-import { sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { feature, sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { spellCopyText, spellRecordText } from "shared/domain/encounters/dnd5e/useAction/source.js";
 import { bindPcUse, pcUseOffer } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { evidenceFor } from "src/services/encounters/dnd5e/prepareActionUse.js";
@@ -264,9 +264,9 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     }
   });
 
-  async function secondLevelChoice(title: string, name: string, ability: string, hitDie: 6 | 8 | 10) {
+  async function classSpellChoice(title: string, name: string, ability: string, hitDie: 6 | 8 | 10, level = 2) {
     const halfCaster = name === "Paladin" || name === "Ranger";
-    const pickedAt = halfCaster ? 5 : 3;
+    const pickedAt = level === 1 ? 1 : halfCaster ? 5 : 3;
     const throughLevel = halfCaster ? 9 : 5;
     const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel });
     const klass = await app.option("class", name);
@@ -275,9 +275,9 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     build.classes[0].origin = pcBuildOrigin(klass);
     build.classes[0].hitDie = hitDie;
     const sourceId = "class-list" as PcSpellSourceId;
-    const id = "level-two" as PcSpellId;
+    const id = "level-pick" as PcSpellId;
     build.spellSources.push({ id: sourceId, classId: ID, origin: pcCatalogOrigin(klass), spells: [
-      { id, spellId, name: title, level: 2, availability: "preparable", ...(name === "Wizard" ? { inSpellbook: true } : {}) },
+      { id, spellId, name: title, level, availability: "preparable", ...(name === "Wizard" ? { inSpellbook: true } : {}) },
     ] });
     let sheet = await app.saved(acquire, { build: { ...build, levels: build.levels.map(entry => ({
       ...entry, spells: entry.level === pickedAt ? [spellId] : [],
@@ -296,10 +296,28 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     return { sheet, spell, source, offer, evidence };
   }
 
+  test.each([["Sorcerer", "cha"], ["Wizard", "int"]])("a %s uses the exact False Life grant even for an already marked slot", async (name, ability) => {
+    const { sheet, source, evidence, spell } = await classSpellChoice("False Life", name, ability, 6, 1);
+    if (!("spell" in evidence) || !evidence.spell) throw new Error("Missing False Life");
+    const payment = { kind: "slot", poolId: "slot:3", marked: true } as const;
+    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({
+      ok: true, use: { castLevel: 3, targeting: { who: "self" }, resolution: { kind: "tempHp", roll: { text: "2d4+14", min: 16, max: 22 } } },
+    });
+    const edited = { ...evidence, spell: { ...evidence.spell, materialConsumed: true } };
+    expect(bindPcUse(sheet, source, payment, edited)).toMatchObject({ ok: false, refusal: { code: "edited" } });
+    const extra = { ...spell, sourceId: "lineage" as PcSpellSourceId, atWill: true };
+    const mixed = { ...sheet, calculated: { ...sheet.calculated, spells: [spell, extra] } };
+    expect(pcUseOffer(mixed, source, { from: "sheet" })).toMatchObject({ code: "ambiguous" });
+    for (const rider of ["Necromancy Adept", "Undead Vitality", "Wild Magic Surge", "Fiendish Vigor"]) {
+      const build = { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] };
+      expect(bindPcUse({ ...sheet, build }, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
+    }
+  });
+
   test.each([
     ["Wizard", "int", 6], ["Cleric", "wis", 8], ["Bard", "cha", 8], ["Sorcerer", "cha", 6],
   ] as const)("a %s can upcast Blindness/Deafness from a class level choice", async (name, ability, hitDie) => {
-    const { sheet, spell, source, offer, evidence } = await secondLevelChoice("Blindness/Deafness", name, ability, hitDie);
+    const { sheet, spell, source, offer, evidence } = await classSpellChoice("Blindness/Deafness", name, ability, hitDie);
     expect(offer).toMatchObject({ applies: true });
     for (const castLevel of [2, 3]) {
       const payment = { kind: "slot", poolId: `slot:${castLevel}`, marked: false } as const;
@@ -312,7 +330,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
   test.each([
     ["Bard", "cha", 8], ["Cleric", "wis", 8], ["Druid", "wis", 8], ["Paladin", "cha", 10], ["Ranger", "wis", 10],
   ] as const)("a %s can use Lesser Restoration on one creature even with a higher slot", async (name, ability, hitDie) => {
-    const { sheet, source, offer, evidence } = await secondLevelChoice("Lesser Restoration", name, ability, hitDie);
+    const { sheet, source, offer, evidence } = await classSpellChoice("Lesser Restoration", name, ability, hitDie);
     const definition = { key: "xphb/lesser-restoration" };
     expect(offer).toMatchObject({ applies: true, definition, payments: [2, 3].map(castLevel => ({
       castLevel, available: true, payment: { kind: "slot", poolId: `slot:${castLevel}` },

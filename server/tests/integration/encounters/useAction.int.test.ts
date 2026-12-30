@@ -1654,6 +1654,11 @@ test.skipIf(!pinned)("False Life requires a current choice even on a tie, spends
   const t = await falseLife();
   await t.send({ type: "setTempHp", values: { targetId: LIN, tempHp: 9 } });
   const prior = t.table.operations.at(-1)!.operationId;
+  // As with the concentration fixture above, seed an independent live class effect on this caster.
+  const row = await readPcSheetRow(dnd5ePool, t.lin), { build, play } = await t.sheet();
+  await storePcPlay(dnd5ePool, t.lin, { ...play, druid: { classId: build.classes[0].id, known: [], symbiosis: "halo" } },
+    { play: row.playRevision + 1, carry: row.carryRevision });
+  const spores = async () => (await readPcSheetRow(dnd5ePool, t.lin)).play?.druid?.symbiosis;
   const before = await t.stored();
   expect(await t.apply(t.cast(9, 8, "replace"))).toMatchObject({ success: false });
   expect(await t.apply(t.cast(9, 9))).toMatchObject({ success: false });
@@ -1661,6 +1666,8 @@ test.skipIf(!pinned)("False Life requires a current choice even on a tie, spends
   expect(await t.apply(t.cast(9, 9, "keep"))).toEqual({ success: true });
   const kept = t.player.operations.at(-1)!;
   expect(kept.appliedEvents).toEqual([]);
+  expect(await spores()).toBe("halo");
+  expect((await t.entry(kept.operationId)).summary).toContain("Kept 9 temporary HP");
   expect(await t.standing()).toEqual({ tempHp: 9, slots: 1 });
   expect((await t.entry(prior, t.gm)).correction).toMatchObject({ ok: false, reason: "dependency" });
   await t.reverse(kept.operationId);
@@ -1672,6 +1679,14 @@ test.skipIf(!pinned)("False Life requires a current choice even on a tie, spends
   expect(t.player.operations.at(-1)!.appliedEvents).toEqual([{ type: "setTempHp", values: {
     targetId: LIN, tempHp: 9, source: { kind: "combatant", instanceId: LIN },
   } }]);
+  const replaced = t.player.operations.at(-1)!.operationId;
+  expect(await t.standing()).toEqual({ tempHp: 9, slots: 0 });
+  expect(await spores()).toBeUndefined();
+  await t.reverse(replaced);
+  expect(await spores()).toBe("halo");
+  expect(await t.standing()).toEqual({ tempHp: 9, slots: 1 });
+  await t.reverse(replaced);
+  expect(await spores()).toBeUndefined();
   expect(await t.standing()).toEqual({ tempHp: 9, slots: 0 });
 });
 
@@ -1680,6 +1695,13 @@ test.skipIf(!pinned)("an already marked False Life can keep or lower temporary H
   await t.spend(2);
   await t.send({ type: "setTempHp", values: { targetId: LIN, tempHp: 12 } });
   const before = await t.rawPlay();
+  const version = (await t.stored()).version;
+  const stale = t.cast(6, 12, "replace", true);
+  await t.send(damage(LIN, 3));
+  await t.send({ type: "setTempHp", values: { targetId: LIN, tempHp: 12 } });
+  expect(await t.apply(stale, t.player, version)).toMatchObject({ success: false });
+  expect(await t.apply(t.cast(6, 12, "replace"))).toMatchObject({ success: false });
+  expect(await t.standing()).toEqual({ tempHp: 12, slots: 0 });
   for (const choice of ["keep", "replace"] as const) {
     const use = t.cast(6, 12, choice, true);
     expect(await t.apply(use)).toEqual({ success: true });
