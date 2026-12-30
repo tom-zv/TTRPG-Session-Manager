@@ -390,6 +390,8 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
 
 /** The one combatant an action was made by, as far as its results or the effects it wrote tell. */
 function actingId(action: ActionRecord, events: readonly CombatEventRecord[]): number | undefined {
+  // A cure changes another caster’s effect. Its remaining recipients still name that caster.
+  if (!events.length && action.actionUse) return action.actionUse.request.intent.actor.instanceId;
   const actors = new Set(events.map(event => event.actor?.instanceId ?? (event.correctedFrom ? event.correctedFrom.instanceId : event.sourceInstanceId)));
   if (!events.length) {
     for (const change of action.changes) {

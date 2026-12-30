@@ -1683,7 +1683,7 @@ async function restorationTable() {
   });
   const picks = names.map((name, index) => ({ name, id: "pick" + index, level: 2, availability: "preparable",
     spellId: results.find(row => row.name === name)!.spellId! }));
-  const t = await table(sheet => {
+  const asCleric = (sheet: PcSheet) => {
     const plan = levelTo(sheet, cleric, 5);
     const [owner] = plan.build.classes;
     owner.origin = pcBuildOrigin(cleric);
@@ -1691,7 +1691,8 @@ async function restorationTable() {
     return { ...plan, build: { ...plan.build,
       levels: plan.build.levels.map(row => ({ ...row, spells: picks[row.level - 3] ? [picks[row.level - 3].spellId] : [] })),
       spellSources: [{ id: "list", origin: pcCatalogOrigin(cleric), classId: owner.id, spells: picks }] } };
-  });
+  };
+  const t = await table(asCleric);
   for (const grant of (await t.sheet()).calculated.spells) {
     const prepare = { kind: "setPrepared", sourceId: grant.sourceId, spellId: grant.id, prepared: true } as const;
     if (!grant.prepared) await t.command(prepare);
@@ -1720,7 +1721,7 @@ async function restorationTable() {
     return use;
   };
   const left = async () => (await t.sheet()).calculated.pools.find(row => row.id === "slot:2")!.current;
-  return { ...t, inflict, restore, left };
+  return { ...t, inflict, restore, left, asCleric };
 }
 
 test.skipIf(!pinned)("a player ends just one ally’s Blinded and deferred save, reversing both with the slot", async () => {
@@ -1761,6 +1762,30 @@ test.skipIf(!pinned)("a player ends just one ally’s Blinded and deferred save,
   await t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: ORIN }],
     preset: { name: "Dust", conditions: [{ name: "blinded" }] } } });
   expect((await t.entry(operationId, t.gm)).correction?.ok).toBe(false);
+});
+
+test.skipIf(!pinned)("GM Activity attributes the cure to the acting Cleric, even when the original caster still has a recipient", async () => {
+  const t = await restorationTable();
+  const read = () => t.sheet(t.sam, t.orin);
+  await asToken(t.http.put(t.path("/build", t.orin)), t.gm.token).send(t.asCleric(await read())).expect(200);
+  const spell = (await read()).calculated.spells.find(row => row.name === "Lesser Restoration")!;
+  const source = { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id } as const;
+  if (!spell.prepared) await asToken(t.http.post(t.path("/commands", t.orin)), t.sam.token)
+    .send({ ...source, kind: "setPrepared", prepared: true, expected: (await read()).revisions }).expect(200);
+  const run = await t.inflict("blinded", ORIN, CAPTAIN);
+  await t.advance();
+  const board = rosterState(await t.stored());
+  const cause = restorationCause(board, ORIN, id => id === t.lin ? { name: "Lin", role: "pc" } : undefined);
+  const intent = sheetIntent(await read(), source, { kind: "slot", poolId: "slot:2", marked: false }, { kind: "restore", cause });
+  const [{ controllerRevision }] = await getCombatProfiles([t.orin]);
+  const client = await t.join(t.sam);
+  expect(await t.apply({ useId: crypto.randomUUID(), controllerRevision, intent: { ...intent,
+    actor: t.copy(ORIN), targets: [t.copy(ORIN)], turn: turnToken(board, run)! } }, client)).toEqual({ success: true });
+  const { operationId } = client.operations.at(-1)!;
+  const row = await t.entry(operationId, t.gm);
+  expect(row.turn?.name).toBe("Orin");
+  expect(row.offTurn).toBeUndefined();
+  expect((await t.entry(operationId, t.sam)).turn).toBeUndefined();
 });
 
 test.skipIf(!pinned)("a correction cannot bring another cause back across a cure or redo a group across a new cause", async () => {
