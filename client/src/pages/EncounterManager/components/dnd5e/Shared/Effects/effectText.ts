@@ -31,8 +31,11 @@ export function spanText(rounds: number) {
   }
   return parts.slice(0, 2).join(" ");
 }
-const counted = (count: number, unit: "rounds" | "minutes") =>
-  unit === "minutes" && count < 10 ? plural(count, "minute") : spanText(unit === "minutes" ? count * 10 : count);
+/** A chosen duration loses nothing: 109 rounds are not 10 minutes. */
+const counted = (count: number, unit: "rounds" | "minutes") => {
+  if (unit === "rounds") return count % 10 ? plural(count, "round") : spanText(count);
+  return count < 10 ? plural(count, "minute") : spanText(count * 10);
+};
 
 /** When a duration ends: "End of Seren’s next turn". */
 export function durationText(duration: EffectDuration, owners: TurnOwners) {

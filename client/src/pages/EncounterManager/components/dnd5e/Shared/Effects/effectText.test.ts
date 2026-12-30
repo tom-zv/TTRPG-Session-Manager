@@ -9,7 +9,8 @@ test.each([
 });
 
 test("a duration given in minutes reads the same way before it starts", () => {
-  const expiry = (count: number) => expiryText({ kind: "minutes", count, anchor: "source", boundary: "start" }, { source: "Seren", name: () => undefined });
+  const expiry = (count: number, kind: "minutes" | "rounds" = "minutes") => expiryText({ kind, count, anchor: "source", boundary: "start" }, { source: "Seren", name: () => undefined });
   expect(expiry(1)).toBe("Expires after 1 minute, at the start of Seren’s turn");
+  expect(expiry(109, "rounds")).toBe("Expires after 109 rounds, at the start of Seren’s turn");
   expect(expiry(480)).toBe("Expires after 8 hours, at the start of Seren’s turn");
 });

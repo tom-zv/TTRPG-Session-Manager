@@ -28,6 +28,7 @@ import { addEntity, combatProfile, damage, encounterEntity, encounterState, remo
 import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
 import { prepareDamageRequest, type PreparedDamage } from "../damageRequest.js";
 import { effectDelta, effectReplay, isPlacement, opensTurn } from "../dnd5eRequestExecutor.js";
+import { hexKey } from "./dependencyKeys.js";
 import { deriveAction } from "./deriveAction.js";
 import type { DruidStand } from "./druidHistory.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
@@ -1716,6 +1717,31 @@ test("an older row that did not say which turns its effect counted is protected 
   removed.writeKeys = [...removed.writeKeys.filter(key => !/round:|anchorKnown/.test(key)), "linkEdit:timing:0:start"];
   const extra = game.turns(1);
   expect(blockerOf(game, "undo", removed)).toBe(extra.operationId);
+});
+
+test("a hit holds the Hex it was judged by, in rows from before hits asked for it too, but not the turns it ran down in", () => {
+  const hex: EffectPreset = { name: "Hex", duration: { kind: "rounds", count: 600, anchor: "source", boundary: "start" } };
+  const hitBy = (game: Fight, caster: number) => {
+    const hit = game.play(damage(2, 5));
+    hit.readKeys.push(hexKey(caster, 2));
+    return hit;
+  };
+  const game = twoTurns([22, 17, 8]);
+  const cast = game.apply(hex, 0, 2);
+  expect(cast.writeKeys.filter(key => key.includes("hex"))).toEqual([]);
+  hitBy(game, 1);
+  expect(blockerOf(game, "undo", cast)).toBeUndefined();
+  const hit = hitBy(game, 0);
+  expect(blockerOf(game, "undo", cast)).toBe(hit.operationId);
+
+  const later = twoTurns([22, 17, 8]);
+  later.apply(hex, 0, 2);
+  const turn = later.turns(3);
+  expect(left(later)).toEqual([599]);
+  hitBy(later, 0);
+  expect(blockerOf(later, "undo", turn)).toBeUndefined();
+  const removed = later.remove("Hex");
+  expect(blockerOf(later, "undo", removed)).toBeUndefined();
 });
 
 test("a dead source without a score is protected where its own record counts it, at zero or behind everyone", () => {

@@ -1,5 +1,7 @@
 import { countsEveryTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { isHex } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { EffectDuration, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ActionRecord } from "./actionRecord.js";
@@ -30,13 +32,27 @@ export const anchorKeys = {
   numeric: (id: number) => `linkEdit:anchorNumeric:${id}`,
 };
 
-/** An older anchor may have counted either way, so it stands for all of them. */
-export function writesOf({ writeKeys }: Pick<ActionRecord, "writeKeys">): Set<string> {
+/** Whether a caster's Hex is on a creature. */
+export const hexKey = (caster: EffectApplication["source"], target: number) => `linkEdit:hex:${caster}:${target}`;
+
+const hexes = (applications: readonly EffectApplication[]) => new Set(applications.filter(isHex)
+  .flatMap(app => app.recipients.filter(r => !r.dormant).map(r => hexKey(app.source, r.instanceId))));
+
+/** The stored keys and what older rows left out. An older anchor may have counted either way, so it stands for all of
+ * them. Hexes are read from the change itself, which every row has: one that only ran down is still the same Hex. */
+export function writesOf({ writeKeys, changes }: Pick<ActionRecord, "writeKeys" | "changes">): Set<string> {
   const writes = new Set(writeKeys);
   for (const key of writeKeys) {
     const id = Number(/^linkEdit:anchor:(\d+)$/.exec(key)?.[1] ?? NaN);
     if (Number.isNaN(id) || writes.has(anchorKeys.known(id))) continue;
     writes.add(anchorKeys.extra(id)).add(anchorKeys.numeric(id));
+  }
+  for (const change of changes) {
+    if (change.scope !== "effects") continue;
+    const before = hexes(change.before.applications);
+    const after = hexes(change.after.applications);
+    for (const key of before) if (!after.has(key)) writes.add(key);
+    for (const key of after) if (!before.has(key)) writes.add(key);
   }
   return writes;
 }

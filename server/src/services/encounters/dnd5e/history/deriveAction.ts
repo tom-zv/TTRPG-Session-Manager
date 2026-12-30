@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { isBlindnessDeafness, isHex, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { activeConditions, endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -23,7 +23,7 @@ import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
 import type { CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { beastParts } from "./beastHistory.js";
-import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, hexKey, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -416,10 +416,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         const manualImpairment = !app.cast && isBlindnessDeafness(app);
         for (const r of app.recipients) {
           if (manualImpairment && !r.dormant) write.add(`linkEdit:blindnessDeafness:${r.instanceId}`);
-          // Only its own caster's hits rest on a Hex.
-          if (isHex(app)) {
-            if (!r.dormant) write.add(`linkEdit:hex:${app.source}:${r.instanceId}`);
-          } else if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
+          if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
           const kept = old?.recipients.find(candidate => candidate.id === r.id);
           if (startsTiming(kept && recipientTiming(old!, kept), recipientTiming(app, r))) read.add("turn");
           // Remember even a removed clock, so correction cannot skip the
@@ -660,7 +657,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (actionUse.attack || actionUse.strikes) read.add(`linkEdit:viciousMockery:${actionUse.request.intent.actor.instanceId}`);
     const observeAttack = (targetId: number, hit: boolean, ward?: number) => {
       // With or without the die, a hit was judged by whether the caster's Hex was on the target.
-      if (hit) read.add(`linkEdit:hex:${actor.instanceId}:${targetId}`);
+      if (hit) read.add(hexKey(actor.instanceId, targetId));
       read.add(`linkEdit:guidingBolt:${targetId}`).add(`linkEdit:bladeWard:${targetId}`);
       if (ward !== undefined) read.add(`linkEdit:pending:${ward}`);
     };
