@@ -76,6 +76,12 @@ function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): 
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
   const marks = dc === previous.dc && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
     target.instanceId === instanceId && old.targets.some(row => sameJson(row, target)))) : [];
+  // The GM alone can enter the HP-dependent roll. Preserve it across a return
+  // only for the same target and player's modifier choice. Apply rechecks HP.
+  if (old.rolls.kind === "save" && old.rolls.wounded !== undefined && sameJson(targets, old.targets) &&
+      previous.intent.rolls.kind === "save" && previous.intent.rolls.agonizing === intent.rolls.agonizing) {
+    return { targets, rolls: { ...old.rolls, marks } };
+  }
   return { targets, rolls: { ...intent.rolls, marks } };
 }
 

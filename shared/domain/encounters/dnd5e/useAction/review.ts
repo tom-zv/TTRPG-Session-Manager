@@ -40,7 +40,9 @@ function bindIntent(intent: UseIntent, subject: UseSubject, board: UseBoard): Us
     if (authority.kind !== "live" || authority.instanceId !== actor.instanceId) {
       return refused("unbound", "This combatant is not linked to its character sheet, so nothing can be marked there.");
     }
-    bound = bindPcUse(subject.sheet, source, payment, subject.evidence);
+    const { rolls } = intent;
+    bound = bindPcUse(subject.sheet, source, payment, subject.evidence,
+      rolls.kind === "attack" || rolls.kind === "save" ? rolls.agonizing : undefined);
   }
   if (!bound.ok) return bound;
   const { definition, fingerprint } = bound.use;
@@ -133,12 +135,16 @@ function checkTotal(total: number | null | undefined, roll: UseRoll, issues: Iss
 
 // ─── What follows ─────────────────────────────────────────────────────────────
 
-function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues): Settled {
+function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues, seat: UseBoard["seat"]): Settled {
   const { resolution } = use;
   const none = { rolls, outcomes: [] };
   if (rolls.kind !== resolution.kind) {
     issues.block("answer", "These answers belong to another kind of use.");
     return none;
+  }
+  if ((rolls.kind === "attack" || rolls.kind === "save") && rolls.agonizing !== undefined &&
+      (!("agonizing" in resolution) || !resolution.agonizing || rolls.kind === "attack" && (!rolls.grade || rolls.grade === "miss"))) {
+    issues.block("answer", "Agonizing Blast does not apply to this roll.");
   }
   if (resolution.kind === "heal" && rolls.kind === "heal") {
     const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
@@ -213,7 +219,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     if (totals.length !== parts.length || totals.some(total => total === undefined)) return none;
     const portions = parts.map((part, index) => ({ amount: totals[index]!, damageType: part.damageType }));
     return {
-      rolls: damage?.by === "average" ? rolls : { kind: "attack", grade, damage: { by: "rolled", totals: totals as number[] } },
+      rolls: damage?.by === "average" ? rolls : { ...rolls, grade, damage: { by: "rolled", totals: totals as number[] } },
       outcomes: targets.map(target => ({ ...member(target), result: grade, effect: { kind: "damage", portions, share: "full" }, affected: !!resolution.lasting })),
     };
   }
@@ -227,8 +233,22 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
     const { damage } = resolution;
     if (!damage && rolls.damage !== undefined) issues.block("answer", "This use deals no damage.");
     const allSaved = damage?.onPass === "zero" && targets.length > 0 && targets.every(t => marks.get(t.instanceId)?.mark === "pass");
-    const total = damage && (!allSaved || rolls.damage !== undefined)
-      ? checkTotal(rolls.damage, damage.roll, issues, `the ${damage.damageType} damage`) : undefined;
+    // The player sends a target without a total. Even a total in both ranges must
+    // be re-entered if the GM changes to a target that needs a different die.
+    let dice = damage?.roll;
+    if (damage?.woundedRoll) {
+      const wounded = targets.length === 1 && seat === "gm" ? targets[0].wounded : undefined;
+      if (wounded === undefined) {
+        dice = undefined;
+        if (rolls.damage !== undefined || rolls.wounded !== undefined) issues.block("answer", "The GM enters this damage.");
+        if (seat === "gm" && targets.length === 1) issues.block("answer", "Check the target’s current HP.");
+      } else {
+        if (wounded) dice = damage.woundedRoll;
+        if (rolls.damage !== undefined && rolls.wounded !== wounded) issues.block("answer", "The damage dice changed. Enter a new total.");
+      }
+    } else if (rolls.wounded !== undefined) issues.block("answer", "This damage does not depend on HP.");
+    const total = damage && dice && (!allSaved || rolls.damage !== undefined)
+      ? checkTotal(rolls.damage, dice, issues, `the ${damage.damageType} damage`) : undefined;
     const outcomes = targets.flatMap((target): UseOutcome[] => {
       const { instanceId } = target;
       const mark = marks.get(instanceId)?.mark;
@@ -244,7 +264,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       }];
     });
     return {
-      rolls: { kind: "save", ...(rolls.damage !== undefined && { damage: rolls.damage }), marks: intended.flatMap(({ instanceId }) => marks.get(instanceId) ?? []) },
+      rolls: { ...rolls, marks: intended.flatMap(({ instanceId }) => marks.get(instanceId) ?? []) },
       outcomes,
     };
   }
@@ -273,7 +293,7 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
   const targets = checkTargets(chosen, board, use, issues);
   checkConcentration(intent, board, use, issues);
-  const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues);
+  const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues, board.seat);
   const status = issues.wrong.length ? "blocked" : issues.missing.length ? "incomplete" : "ready";
   const lasting = lastingOf(use);
   const recipients = outcomes.filter(outcome => outcome.affected).map(member);

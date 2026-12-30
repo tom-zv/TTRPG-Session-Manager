@@ -72,6 +72,7 @@ export function actionBoardFacts(
       return {
         instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
         affiliation: directBenefitTarget(row, profile) ? "ally" : row.affiliation,
+        ...(gm && { wounded: row.currentHp < row.maxHp }),
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
         ...(riders?.has(row.instanceId) && { hitRider: riders.get(row.instanceId) }),
       };

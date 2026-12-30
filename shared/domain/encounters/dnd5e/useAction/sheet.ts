@@ -46,8 +46,21 @@ const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: shee
 interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string; bonus: number; needsFocus: boolean }
 
 const FOCUS = "Cast on the sheet with your Artificer focus first, then use the already marked slot.";
-const spellCoverage = ({ definition, needsFocus }: FoundSpell) =>
-  coverage([...(definition.byHand ?? []), ...(needsFocus ? [FOCUS] : [])]);
+function spellCoverage({ definition, needsFocus }: FoundSpell, sheet: PcSheet) {
+  const notes = [...definition.byHand ?? []];
+  if (needsFocus) notes.push(FOCUS);
+  if (definition.level === 0) {
+    const features = new Set(sheet.build.features.map(feature => feature.source.name));
+    const { resolution } = definition;
+    if (features.has("Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
+    if (features.has("Piercer") && definition.checks === "piercing") notes.push("Use Damage for Piercer’s extra critical die.");
+    if (resolution.kind === "attack" || resolution.kind === "attacks") {
+      if (features.has("Repelling Blast")) notes.push("Resolve any Repelling Blast push at the table.");
+    }
+    if (features.has("Eldritch Spear") || features.has("Spell Sniper")) notes.push("Check any range extension on the sheet.");
+  }
+  return coverage(notes);
+}
 
 function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): Bound<FoundSpell> {
   const spells = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.spellId);
@@ -69,7 +82,7 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
     if (!record || record.id !== spell.spellId) return refused("unverified", UNREAD);
     if (record.origin !== "imported" || spellRecordText(record) !== definition.text) return refused("edited", EDITED);
   }
-  const bonus = definition.key === "xphb/eldritch-blast" ? blastBonus(sheet, spell, evidence) : 0;
+  const bonus = definition.level === 0 ? blastBonus(sheet, spell, evidence) : 0;
   if (typeof bonus !== "number") return { ok: false, refusal: bonus };
   const fingerprint = bonus ? useFingerprint(definition.text, bonus) : definition.text;
   // Payment previews defer the focus choice. A leveled cast made on the sheet can still use its prior mark.
@@ -81,9 +94,12 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
 const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
   ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
 
-function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSpellView, above: number, bonus: number): UseResolution | UseRefusal {
+function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
   const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
   const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
+  // One modifier per roll, including on a critical hit or a shared area roll.
+  const flat = (agonizing ?? bonus > 0) ? bonus : 0;
+  const invocation = bonus ? { agonizing: bonus } : {};
   switch (resolution.kind) {
     case "heal":
       return spell.abilityModifier === undefined ? missing : { kind: "heal", roll: roll(resolution.dice, spell.abilityModifier) };
@@ -101,16 +117,19 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
       const { count, sides, perLevel } = resolution.dice;
       const dice = count + perLevel * above;
       return {
-        kind: "attack", bonus: spell.attack, ...(resolution.lasting && { lasting: resolution.lasting }),
-        damage: [{ damageType: resolution.damageType, roll: useRoll(dice, sides), critical: useRoll(dice * 2, sides) }],
+        kind: "attack", bonus: spell.attack, ...invocation, ...(resolution.melee && { melee: true }), ...(resolution.lasting && { lasting: resolution.lasting }),
+        damage: [{ damageType: resolution.damageType, roll: useRoll(dice, sides, flat), critical: useRoll(dice * 2, sides, flat) }],
       };
     }
     case "save": {
       if (spell.dc === undefined) return missing;
       const { damage } = resolution;
       return {
-        kind: "save", ability: resolution.ability, dc: spell.dc, ...(resolution.lasting && { lasting: resolution.lasting }),
-        ...(damage && { damage: { damageType: damage.damageType, roll: roll(damage.dice), onPass: damage.onPass } }),
+        kind: "save", ability: resolution.ability, dc: spell.dc, ...invocation, ...(resolution.lasting && { lasting: resolution.lasting }),
+        ...(damage && { damage: {
+          damageType: damage.damageType, roll: roll(damage.dice, flat), onPass: damage.onPass,
+          ...(damage.woundedSides && { woundedRoll: roll({ ...damage.dice, sides: damage.woundedSides }, flat) }),
+        } }),
       };
     }
     case "buff": return { kind: "buff", lasting: resolution.lasting };
@@ -124,11 +143,10 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: Spell
     return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
   }
   if (!checks) return null;
-  // The printed invocation modifies only a chosen cantrip. For beams, blastBonus already checked that choice.
-  const build = level > 0 || resolution.kind === "attacks" && resolution.unit === "Beam"
-    ? { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)) } : sheet.build;
+  // The invocation only modifies a chosen cantrip. blastBonus already checked that choice.
+  const build = { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)) };
   const changes = checks === "healing" ? healingFeatures(build, name)
-    : damageFeatures(build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0);
+    : damageFeatures(build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0, resolution.kind === "attack" && resolution.melee);
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
     + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);
@@ -144,7 +162,7 @@ function cantripCommand(sheet: PcSheet, spell: PcSpellView): UseSheetCommand | U
   return command;
 }
 
-function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evidence: UseEvidence): UseBinding {
+function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evidence: UseEvidence, agonizing?: boolean): UseBinding {
   const found = findSpell(sheet, source, evidence);
   if (!found.ok) return found;
   const { spell, definition, fingerprint } = found.value;
@@ -169,12 +187,12 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
     change = payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command };
   }
   const above = definition.level === 0 ? sheet.calculated.cantripMultiplier - 1 : castLevel - definition.level;
-  const resolution = spellResolution(definition, spell, above, found.value.bonus);
+  const resolution = spellResolution(definition, spell, above, found.value.bonus, agonizing);
   if ("code" in resolution) return { ok: false, refusal: resolution };
   const { who, max, facts } = definition.targeting;
   return { ok: true, use: {
     definition: { key: definition.key, revision: definition.revision }, source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
-    fingerprint, name: spell.name, coverage: spellCoverage(found.value), applies: definition.applies, checkedBy: evidence.from,
+    fingerprint, name: spell.name, coverage: spellCoverage(found.value, sheet), applies: definition.applies, checkedBy: evidence.from,
     actorTemplateId: sheet.entity.templateId, timing: definition.timing, castLevel,
     targeting: { who, max: max && max.base + max.perLevel * above, facts },
     resolution, payment, sheet: change,
@@ -258,9 +276,9 @@ function bindWind(sheet: PcSheet, source: FeatureSource, payment: UsePayment, ev
 
 /** Bind one grant and the payment chosen for it. Nothing is substituted: another copy, slot or printing is refused. */
 export function bindPcUse(
-  sheet: PcSheet, source: SpellSource | FeatureSource, payment: UsePayment, evidence: UseEvidence,
+  sheet: PcSheet, source: SpellSource | FeatureSource, payment: UsePayment, evidence: UseEvidence, agonizing?: boolean,
 ): UseBinding {
-  return source.kind === "pcSpell" ? bindSpell(sheet, source, payment, evidence) : bindWind(sheet, source, payment, evidence);
+  return source.kind === "pcSpell" ? bindSpell(sheet, source, payment, evidence, agonizing) : bindWind(sheet, source, payment, evidence);
 }
 
 type Offer = Pick<BoundUse, "coverage" | "applies" | "definition" | "fingerprint" | "timing"> & { payments: UsePaymentOption[] };
@@ -280,7 +298,7 @@ export function pcUseOffer(sheet: PcSheet, source: SpellSource | FeatureSource, 
     } else if (!payments.length) return refuse("resource", "No spell slot fits this spell right now.");
     return {
       definition: { key: definition.key, revision: definition.revision }, fingerprint, timing: definition.timing,
-      coverage: spellCoverage(found.value), applies: definition.applies, payments,
+      coverage: spellCoverage(found.value, sheet), applies: definition.applies, payments,
     };
   }
   const found = findWind(sheet, source, evidence);

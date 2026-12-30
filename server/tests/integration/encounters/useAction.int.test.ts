@@ -1206,3 +1206,101 @@ test.skipIf(!pinned).each([["Conjure Barrage", 4, 48], ["Conjure Volley", 6, 64]
     await t.reverse(id, true);
     expect([await t.hp(CAPTAIN), await t.left(slot)]).toEqual([8, 0]);
   });
+
+test.skipIf(!pinned).each(["Thunderclap", "Word of Radiance"])("%s includes a chosen origin and applies the shared total only on a failure", async name => {
+  const t = await pinnedCast(name, 5);
+  const targets = [LIN, ORIN, CAPTAIN];
+  const use = await t.cast(0, targets, { kind: "save", damage: 12, marks: targets.map(instanceId =>
+    ({ instanceId, mark: instanceId === ORIN ? "pass" : "fail" })) });
+  use.saveDefenses = targets.map(noDefense);
+  const before = await Promise.all(targets.map(t.hp));
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect(await Promise.all(targets.map(t.hp))).toEqual([before[0] - 12, before[1], before[2] - 12]);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect(await Promise.all(targets.map(t.hp))).toEqual(before);
+});
+
+test.skipIf(!pinned)("Toll the Dead keeps the GM’s target and damage private and checks the die again even for overlapping totals", async () => {
+  const t = await pinnedCast("Toll the Dead", 5);
+  await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
+  const use = await t.cast(0, [ORIN], { kind: "save", marks: [] });
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const send = { kind: "send", useId, revision: 0, controllerRevision, intent };
+  const rolls: UseActionRequest["intent"]["rolls"] = {
+    kind: "save", marks: [{ instanceId: CAPTAIN, mark: "fail" }], damage: 7, wounded: false,
+  };
+  await asToken(t.http.post(url), t.mira.token).send({ ...send, intent: { ...intent, rolls: { ...rolls, marks: [] } } }).expect(409);
+  await asToken(t.http.post(url), t.mira.token).send(send).expect(200);
+  const review = { targets: [t.copy(CAPTAIN)], rolls };
+  await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check sight.", review }).expect(200);
+  const returned = await asToken(t.http.get(url), t.mira.token).expect(200);
+  expect(returned.body).toMatchObject({ proposals: [{ intent }] });
+  expect(returned.text).not.toMatch(/"review"|"wounded"|"damage"/);
+  await asToken(t.http.post(url), t.mira.token).send({ ...send, revision: 2 }).expect(200);
+  expect((await asToken(t.http.get(url), t.gm.token).expect(200)).body).toMatchObject({ proposals: [{ review }] });
+  const approve = { ...use, intent: { ...intent, ...review }, proposalRevision: 3, saveDefenses: [noDefense(CAPTAIN)] };
+  const wounded = { ...approve, intent: { ...approve.intent, rolls: { ...review.rolls, wounded: true, damage: 24 } } };
+  expect(await t.apply(wounded, t.table)).toMatchObject({ success: false });
+  await t.send(damage(CAPTAIN, 1));
+  await t.send({ type: "setTempHp", values: { targetId: CAPTAIN, tempHp: 4, correction: true } });
+  expect(await t.apply(approve, t.table)).toMatchObject({ success: false });
+  expect(await t.hp(CAPTAIN)).toBe(29);
+  expect(await t.apply(wounded, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(9);
+  const id = t.table.operations.at(-1)!.operationId;
+  expect(await t.historyText(t.mira)).not.toContain(id);
+  await t.reverse(id, true);
+  expect((await t.stored()).entityStates[CAPTAIN]).toMatchObject({ currentHp: 29, tempHp: 4 });
+});
+
+test.skipIf(!pinned).each([
+  ["Ray of Frost", "cold", 4], ["Starry Wisp", "radiant", 5], ["Chill Touch", "necrotic", 5],
+] as const)("%s leaves its rider even at zero damage and expires on the right caster boundary", async (name, damageType, turns) => {
+  const t = await pinnedCast(name, 5, { immune: [damageType] });
+  const miss = await t.cast(0, [CAPTAIN], { kind: "attack", grade: "miss" });
+  expect(await t.apply(miss, t.table)).toEqual({ success: true });
+  expect(await t.apps()).toEqual([]);
+  const hit = await t.cast(0, [CAPTAIN], { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [12] } });
+  hit.defenses = { ...noDefense(CAPTAIN), defenses: [{ kind: "immunity", damageType }] };
+  expect(await t.apply(hit, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(30);
+  for (let i = 1; i < turns; ++i) await t.advance();
+  expect(await t.apps()).toMatchObject([{ source: LIN, snapshot: { name }, recipients: [{ instanceId: CAPTAIN }] }]);
+  await t.advance();
+  expect(await t.apps()).toEqual([]);
+});
+
+test.skipIf(!pinned)("Vicious Mockery applies on a failed save, lasts through the target’s next turn and reverses with damage", async () => {
+  const t = await pinnedCast("Vicious Mockery", 5);
+  const saved = await t.cast(0, [ORIN], marks([ORIN, "pass"]));
+  saved.saveDefenses = [noDefense(ORIN)];
+  expect(await t.apply(saved, t.table)).toEqual({ success: true });
+  expect(await t.apps()).toEqual([]);
+  const before = await t.hp(ORIN);
+  const failed = await t.cast(0, [ORIN], { kind: "save", damage: 3, marks: [{ instanceId: ORIN, mark: "fail" }] });
+  failed.saveDefenses = [noDefense(ORIN)];
+  expect(await t.apply(failed, t.table)).toEqual({ success: true });
+  const id = t.table.operations.at(-1)!.operationId;
+  expect(await t.hp(ORIN)).toBe(before - 3);
+  await t.reverse(id, true);
+  expect(await t.hp(ORIN)).toBe(before);
+  expect(await t.apps()).toEqual([]);
+  await t.reverse(id, true);
+  await t.advance();
+  expect(await t.apps()).toMatchObject([{ snapshot: { name: "Vicious Mockery" }, recipients: [{ instanceId: ORIN }] }]);
+  await t.advance();
+  expect(await t.apps()).toEqual([]);
+});
+
+test.skipIf(!pinned)("Thorn Whip checks critical dice by character level and never adds an unearned invocation", async () => {
+  const t = await pinnedCast("Thorn Whip", 5);
+  const hit = await t.cast(0, [CAPTAIN], { kind: "attack", grade: "critical", damage: { by: "rolled", totals: [24] } });
+  hit.defenses = noDefense(CAPTAIN);
+  expect(await t.apply({ ...hit, intent: { ...hit.intent, rolls: { kind: "attack", grade: "critical",
+    agonizing: true, damage: { by: "rolled", totals: [24] } } } }, t.table)).toMatchObject({ success: false });
+  expect(await t.apply(hit, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(6);
+  expect(await t.apps()).toEqual([]);
+});

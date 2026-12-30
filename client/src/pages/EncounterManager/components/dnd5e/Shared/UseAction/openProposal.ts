@@ -13,7 +13,8 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
   const { payment, rolls, replaces } = intent;
   const attacks = kept?.rolls.kind === "attacks" ? kept.rolls : rolls;
   const totals = rolls.kind === "attack" && rolls.damage?.by === "rolled" ? rolls.damage.totals.map(total => String(total ?? "")) : undefined;
-  const total = rolls.kind === "save" ? rolls.damage : rolls.kind === "heal" ? rolls.total : undefined;
+  const save = kept?.rolls.kind === "save" ? kept.rolls : rolls.kind === "save" ? rolls : undefined;
+  const total = rolls.kind === "heal" ? rolls.total : save?.damage;
   return {
     use: {
       proposal,
@@ -21,7 +22,8 @@ export function proposalOpening(proposal: ActionProposal, gm: boolean, actor: Dn
       ...(payment.kind !== "none" && { poolId: payment.poolId, prior: payment.marked }),
       ...(replaces && { replaces }),
       ...(attacks.kind === "attacks" && { strikes: attacks.attacks.map(openStrike) }),
-      ...(rolls.kind === "attack" && { attack: rolls.grade, ...(totals && { otherTotals: totals.slice(1) }) }),
+      ...(save && { agonizing: save.agonizing, wounded: save.wounded }),
+      ...(rolls.kind === "attack" && { attack: rolls.grade, agonizing: rolls.agonizing, ...(totals && { otherTotals: totals.slice(1) }) }),
       ...(kept?.rolls.kind === "save" && { marks: Object.fromEntries(kept.rolls.marks.map(({ instanceId, mark }) => [instanceId, mark])) }),
     },
     ids: (kept?.targets ?? intent.targets).map(target => target.instanceId),

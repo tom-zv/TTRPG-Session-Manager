@@ -41,6 +41,8 @@ export interface ReviewProps {
   priorUse?: { label: string; checked: boolean; change: (checked: boolean) => void };
   /** What ends with this cast, confirmed by the player. */
   consent?: { label: string; checked: boolean; disabled?: boolean; change: (checked: boolean) => void };
+  mockery?: { canceled: boolean; change: (canceled: boolean) => void };
+  agonizing?: { modifier: number; selected?: boolean; change: (selected: boolean) => void };
   extraAmounts?: ReviewProps["amount"][];
   amount?: { dice: string; label: string; value: string; hint?: string; change: (value: string) => void; roll: () => void };
   strikes?: ReactNode;
@@ -141,12 +143,24 @@ export function ActionReview(p: ReviewProps) {
             {p.consent.label}
           </label></div>}
           {p.timing && <p className={s.alert}>{p.timing}</p>}
+          {p.mockery && <div className={s.alert}>
+            Vicious Mockery gives Disadvantage on the first attack, even if it misses.
+            <label className={s.tick}>
+              <input type="checkbox" checked={p.mockery.canceled} onChange={e => p.mockery?.change(e.target.checked)} />
+              Advantage cancels it for the roll
+            </label>
+          </div>}
           {p.attack && <div className={s.amount}>
             <div className={s.identity}><strong>Attack total</strong><span>{p.attack.dice} · Optional</span></div>
             <AmountField inline brief inputMode="numeric" aria-label="Attack total" placeholder="Total"
               value={p.attack.value} amount={parseAmount(p.attack.value)} onChange={e => p.attack?.change(e.target.value)} />
             {p.attack.roll && <Button variant="ghost" icon={<GiDiceSixFacesFive />} onClick={p.attack.roll}>Roll</Button>}
           </div>}
+          {p.agonizing && <label className={s.tick}>
+            <input type="checkbox" checked={p.agonizing.selected ?? p.agonizing.modifier > 0}
+              onChange={e => p.agonizing?.change(e.target.checked)} />
+            Agonizing Blast ({p.agonizing.modifier > 0 && "+"}{p.agonizing.modifier})
+          </label>}
           {[a, ...p.extraAmounts ?? []].map((field, i) => field && <div key={i} className={s.amount}>
             <div className={s.identity}><strong>{field.label}</strong><span>{field.dice}{field.hint && " · " + field.hint}</span></div>
             <AmountField inline brief inputMode="numeric" placeholder="Total" aria-label={field.label}

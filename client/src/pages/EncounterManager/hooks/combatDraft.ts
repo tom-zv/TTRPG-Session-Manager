@@ -24,6 +24,10 @@ export interface ActionDraft {
   prior?: boolean;
   attack?: "hit" | "critical" | "miss";
   attackTotal?: string;
+  canceledDisadvantage?: boolean;
+  agonizing?: boolean;
+  /** HP category when the GM entered a variable damage roll. */
+  wounded?: boolean;
   strikes?: import("../components/dnd5e/Shared/UseAction/strikes.js").StrikeDraft[];
   /** The concentration the player confirmed this cast ends. */
   replaces?: import("shared/domain/encounters/dnd5e/combat/applications.js").HeldConcentration;
@@ -222,6 +226,8 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
   return singleTarget({
     ...rest, dirty: true, ...selection,
     ...(rest.use?.marks && { use: { ...rest.use, marks: keepOnly(rest.use.marks, selection.ids), rolled: keepOnly(rest.use.rolled, selection.ids) } }),
+    ...(rest.use?.wounded !== undefined && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
+      { input: "", use: { ...rest.use, wounded: undefined, marks: {}, rolled: {} } }),
     // The grade and damage belong to the creature attacked, even for a single-target action.
     ...(rest.use?.attack && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
       { input: "", use: { ...rest.use, attack: undefined, attackTotal: undefined, otherTotals: undefined } }),

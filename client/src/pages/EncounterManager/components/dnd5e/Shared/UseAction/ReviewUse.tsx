@@ -14,7 +14,7 @@ import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { StrikeRows } from "./StrikeRows.js";
-import { signedTotal, strikeRolls } from "./strikes.js";
+import { attackFormula, attackRoll, signedTotal, strikeRolls } from "./strikes.js";
 import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
 
@@ -71,7 +71,8 @@ export function ReviewUse(props: ChoiceProps) {
   const inputs = [draft.input, ...use.otherTotals ?? []];
   const totals = inputs.map(text => parseAmount(text, true));
   const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked) } : attacking
-    ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals } }) }
+    ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals },
+      ...(use.agonizing !== undefined && { agonizing: use.agonizing }) }) }
     : buff ? { kind: "buff" } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
   const consent = concentrationConsent({ board, definition: definition.key,
@@ -159,7 +160,8 @@ export function ReviewUse(props: ChoiceProps) {
       else {
         const condition = target && conditions.length ? conditionPreview(target, conditions) : undefined;
         if (condition?.ruling) blocked ??= "A conditional immunity needs a ruling. Resolve this action manually.";
-        outcome = [hit.status === "zero" ? "No damage" : hit.amount + " damage", condition?.label].filter(Boolean).join(" · ");
+        outcome = [hit.status === "zero" ? "No damage" : hit.amount + " damage", condition?.label ??
+          (preview?.lasting ? affectedLabel(definition.key, entry.name) : undefined)].filter(Boolean).join(" · ");
       }
     }
   } else if (attacking && use.attack === "miss") outcome = "Miss · no damage";
@@ -183,7 +185,8 @@ export function ReviewUse(props: ChoiceProps) {
     const attack = answer === "Hit" ? "hit" : answer === "Critical" ? "critical" : "miss";
     if (attack !== use.attack) change({ attack, otherTotals: parts.slice(1).map(() => "") }, "");
   };
-  const attackDice = resolution?.kind === "attack" ? "1d20+" + resolution.bonus : undefined;
+  const mocked = (attacking || repeated) && factsOnBoard.actor.mocked;
+  const disadvantage = !!mocked && !use.canceledDisadvantage;
   const changeAttack = (attackTotal: string) => change({ attackTotal, attack: undefined, otherTotals: undefined }, "");
   const apply = () => {
     if (!targets.actions || preview?.status !== "ready" || unavailable) return;
@@ -210,7 +213,9 @@ export function ReviewUse(props: ChoiceProps) {
     : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"
-    : buff ? `Up to ${max ?? "several"} creature${max === 1 ? "" : "s"}` : attacking ? "Ranged spell attack · One creature" : "Touch · One creature within reach";
+    : buff ? `Up to ${max ?? "several"} creature${max === 1 ? "" : "s"}` : attacking ?
+      resolution?.kind === "attack" && resolution.melee ? "Melee spell attack · One creature" : "Ranged spell attack · One creature"
+      : "Touch · One creature within reach";
   return <ActionReview actor={actorName} action={entry.name} icon={<FiZap />} source={preview?.use.timing ?? entry.timing}
     subtitle={subtitle}
     {...handoff.frame({ picked, handoff: sending, blocked, apply, intent: preview?.intent, onBack: back })}
@@ -223,12 +228,17 @@ export function ReviewUse(props: ChoiceProps) {
     onEditTargets={self ? undefined : () => change({ picking: true })}
     strikes={resolution?.kind === "attacks" && <>
       {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}
-      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes}
+      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} disadvantage={disadvantage}
         change={rows => change({ strikes: [...rows, ...saved.slice(rows.length)] })} />
     </>}
-    attack={attackDice ? { dice: attackDice, value: use.attackTotal ?? "", change: changeAttack,
-      roll: () => changeAttack(String(rollDice(attackDice).total)) } : undefined}
+    mockery={mocked ? { canceled: !!use.canceledDisadvantage,
+      change: canceledDisadvantage => change({ canceledDisadvantage }) } : undefined}
+    attack={resolution?.kind === "attack" ? { dice: attackFormula(resolution.bonus, disadvantage),
+      value: use.attackTotal ?? "", change: changeAttack,
+      roll: () => changeAttack(String(attackRoll(resolution.bonus, disadvantage))) } : undefined}
     marks={attacking && target ? ["Hit", "Miss", "Critical"] : undefined} onMark={attacking ? (_, answer) => mark(answer) : undefined}
+    agonizing={needsDamage && resolution?.kind === "attack" && resolution.agonizing !== undefined
+      ? { modifier: resolution.agonizing, selected: use.agonizing, change: agonizing => change({ agonizing }, "") } : undefined}
     amount={fields[0]} extraAmounts={fields.slice(1)}
     resource={pool && [locked && slot && `Level ${preview?.use.castLevel ?? proposal.castLevel} slot`, `${pool.current} of ${pool.capacity} left`,
       locked && use.prior && "Already marked"].filter(Boolean).join(" · ")}

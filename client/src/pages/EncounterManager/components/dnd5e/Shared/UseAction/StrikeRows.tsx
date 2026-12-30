@@ -4,20 +4,21 @@ import type { UseResolution } from "shared/domain/encounters/dnd5e/useAction/typ
 import { Button } from "src/components/Button/Button.js";
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
-import { rollDice, rollDie } from "../dice.js";
+import { rollDice } from "../dice.js";
 import type { Recipient } from "./ActionReview.js";
-import { signedTotal, type StrikeDraft } from "./strikes.js";
+import { attackFormula, attackRoll, signedTotal, type StrikeDraft } from "./strikes.js";
 import s from "./ActionReview.module.css";
 
 const marks = { hit: "Hit", miss: "Miss", critical: "Critical" } as const;
 
 type Attacks = Extract<UseResolution, { kind: "attacks" }>;
 
-export function StrikeRows({ resolution, rows, targets, outcomes, change }: {
+export function StrikeRows({ resolution, rows, targets, outcomes, disadvantage, change }: {
   resolution: Attacks;
   rows: StrikeDraft[];
   targets: Recipient[];
   outcomes: Map<number, string>;
+  disadvantage: boolean;
   change: (rows: StrikeDraft[]) => void;
 }) {
   const { unit, bonus, damage } = resolution;
@@ -26,6 +27,7 @@ export function StrikeRows({ resolution, rows, targets, outcomes, change }: {
     const selected = targets.find(t => t.instanceId === row.instanceId);
     const edit = (patch: Partial<StrikeDraft>) => change(rows.map((r, i) => i === index ? { ...r, ...patch } : r));
     const { roll: dice, applied } = strikeDice(resolution, row);
+    const lower = index === 0 && disadvantage;
     const hit = row.grade === "hit" || row.grade === "critical";
     return <div key={index} role="group" aria-label={label} className={s.strike}>
       <label className={s.heading}><strong>{label}</strong>
@@ -36,11 +38,11 @@ export function StrikeRows({ resolution, rows, targets, outcomes, change }: {
         </select>
       </label>
       <div className={s.amount}>
-        <div className={s.identity}><strong>Attack total</strong><span>1d20{bonus >= 0 && "+"}{bonus} · Optional note</span></div>
+        <div className={s.identity}><strong>Attack total</strong><span>{attackFormula(bonus, lower)} · Optional note</span></div>
         <AmountField inline brief aria-label={label + " attack total"} placeholder="Total" title="Optional signed whole number"
           value={row.attackTotal ?? ""} amount={signedTotal(row.attackTotal ?? "")} onChange={e => edit({ attackTotal: e.target.value })} />
         <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + label + " attack"}
-          onClick={() => edit({ attackTotal: String(rollDie(20) + bonus), grade: undefined, damage: undefined })}>Roll</Button>
+          onClick={() => edit({ attackTotal: String(attackRoll(bonus, lower)), grade: undefined, damage: undefined })}>Roll</Button>
       </div>
       <div className={s.marks}>
         {(["hit", "miss", "critical"] as const).map(grade => <button type="button" key={grade}

@@ -23,6 +23,8 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
+  | "xphb/chill-touch" | "xphb/ray-of-frost" | "xphb/starry-wisp" | "xphb/thorn-whip"
+  | "xphb/thunderclap" | "xphb/toll-the-dead" | "xphb/vicious-mockery" | "xphb/word-of-radiance"
   | "xphb/eldritch-blast" | "xphb/scorching-ray"
   | "xphb/acid-splash" | "xphb/bane" | "xphb/barkskin" | "xphb/bless" | "xphb/burning-hands" | "xphb/color-spray"
   | "xphb/cure-wounds" | "xphb/darkvision" | "xphb/fire-bolt" | "xphb/fireball" | "xphb/healing-word" | "xphb/hold-monster"
@@ -93,10 +95,11 @@ export type UseRolls =
   | {
     kind: "attack";
     grade?: UseAttackGrade;
+    agonizing?: boolean;
     /** `rolled`: one total for each printed damage part, in order, a critical hit's doubled dice included. */
     damage?: { by: "rolled"; totals: (number | null)[] } | { by: "average" };
   }
-  | { kind: "save"; damage?: number; marks: { instanceId: number; mark: UseSaveMark }[] }
+  | { kind: "save"; damage?: number; agonizing?: boolean; wounded?: boolean; marks: { instanceId: number; mark: UseSaveMark }[] }
   /** Nothing to roll or mark. Every target takes the lasting effect. */
   | { kind: "buff" };
 
@@ -152,10 +155,10 @@ export type UseResolution =
     kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never;
     agonizing?: { modifier: number; roll: UseRoll; critical: UseRoll };
   }
-  | { kind: "attack"; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
+  | { kind: "attack"; melee?: boolean; agonizing?: number; bonus: number; damage: UseDamagePart[]; lasting?: UseLasting }
   | {
-    kind: "save"; ability: PcAbility; dc: number;
-    damage?: { damageType: string; roll: UseRoll; onPass: "half" | "zero" };
+    kind: "save"; ability: PcAbility; dc: number; agonizing?: number;
+    damage?: { damageType: string; roll: UseRoll; woundedRoll?: UseRoll; onPass: "half" | "zero" };
     lasting?: UseLasting;
   }
   | { kind: "buff"; lasting: UseLasting };
@@ -237,9 +240,12 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   creatureType?: string;
   /** GM only. A spell hit on this recipient may need extra damage. */
   hitRider?: string;
+  /** GM only. Compare current and maximum HP, ignoring temporary HP. */
+  wounded?: boolean;
 }
 
 export interface UseActor extends UseParticipant, Pick<DnD5eEntityState, "currentHp"> {
+  mocked?: boolean;
   conditions: readonly { name: string }[];
 }
 

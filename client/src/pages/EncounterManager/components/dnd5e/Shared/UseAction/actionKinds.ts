@@ -35,8 +35,16 @@ export const tableFacts = (facts: readonly UseTableFact[]) =>
   facts.length ? `Check at the table: ${facts.map(fact => FACTS[fact]).join(", ")}.` : undefined;
 
 /** What a preview says of a target that takes a lasting effect with no condition to name. */
-export const affectedLabel = (key: UseDefinitionKey, name: string) =>
-  key === "xphb/bless" ? `+1d4 from ${name}` : `Affected by ${name}`;
+export function affectedLabel(key: UseDefinitionKey, name: string) {
+  switch (key) {
+    case "xphb/bless": return `+1d4 from ${name}`;
+    case "xphb/ray-of-frost": return "Speed −10 ft";
+    case "xphb/starry-wisp": return "Dim Light · No Invisible benefits";
+    case "xphb/chill-touch": return "Can’t regain HP";
+    case "xphb/vicious-mockery": return "Disadvantage on next attack";
+    default: return `Affected by ${name}`;
+  }
+}
 
 export const conditionList = (conditions: readonly string[]) =>
   conditions.map(name => name[0].toUpperCase() + name.slice(1)).join(" and ");

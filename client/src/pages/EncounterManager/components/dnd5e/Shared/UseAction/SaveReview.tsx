@@ -51,7 +51,8 @@ export function SaveReview(props: ChoiceProps) {
     held: factsOnBoard?.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
   const intent: UseIntent | undefined = definition && fingerprint && (pool || !slot) && factsOnBoard?.turn ? {
     version: 1, source: entry.source, definition, fingerprint, actor: copy(actor), turn: factsOnBoard.turn,
-    targets: picked.map(copy), rolls: { kind: "save", ...(damage !== null && { damage }), marks },
+    targets: picked.map(copy), rolls: { kind: "save", marks, ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
+      ...(damage !== null && { damage, ...(use.wounded !== undefined && { wounded: use.wounded }) }) },
     payment: pool ? { ...pool.payment, marked: !!use.prior } : { kind: "none" },
     ...(consent?.replaces && { replaces: consent.replaces }),
   } : undefined;
@@ -108,7 +109,8 @@ export function SaveReview(props: ChoiceProps) {
       return "Needs a ruling on its defenses";
     }
     const amount = hit.status === "zero" ? 0 : hit.amount;
-    return [outcome.result === "pass" && "Save halves", amount ? `${amount} damage` : "No damage"].filter(Boolean).join(" · ");
+    return [outcome.result === "pass" && "Save halves", amount ? `${amount} damage` : "No damage",
+      outcome.affected && affectedLabel(definition!.key, entry.name)].filter(Boolean).join(" · ");
   };
   const recipient = (member: DnD5eEntity, index?: number): Recipient => {
     const { instanceId } = member;
@@ -179,8 +181,12 @@ export function SaveReview(props: ChoiceProps) {
     void targets.submit((_, version) => targets.actions!.combat.useAction(request, version), { runId: preview.intent.turn.runId, useId: handoff.useId });
   };
 
-  const dice = save?.damage?.roll;
-  const enter = (value: string) => change({}, value);
+  const wounded = save?.damage?.woundedRoll && isGm && picked.length === 1
+    ? factsOnBoard?.participants.find(row => row.instanceId === picked[0].instanceId)?.wounded : undefined;
+  const dice = save?.damage?.woundedRoll
+    ? wounded === undefined ? undefined : wounded ? save.damage.woundedRoll : save.damage.roll
+    : save?.damage?.roll;
+  const enter = (value: string) => change({ wounded: value ? wounded : undefined }, value);
   const level = pool ? payments.indexOf(pool) : undefined;
   // What a request chose is the player's to change, not the GM's.
   const locked = isGm && !!proposal;
@@ -196,8 +202,10 @@ export function SaveReview(props: ChoiceProps) {
     onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={() => change({ picking: true })}
     marks={isGm ? ["Pass", "Fail"] : undefined} onMark={isGm ? (id, answer) => mark(id, answer) : undefined} onRoll={isGm ? roll : undefined}
-    amount={dice && { label: `${save.damage!.damageType[0].toUpperCase()}${save.damage!.damageType.slice(1)} damage`, dice: dice.text,
-      value: draft.input, hint: "One total", change: enter, roll: () => enter(String(rollDice(dice.text).total)) }}
+    agonizing={save?.agonizing !== undefined
+      ? { modifier: save.agonizing, selected: use.agonizing, change: agonizing => change({ agonizing, wounded: undefined }, "") } : undefined}
+    amount={dice && save?.damage && { label: `${save.damage.damageType[0].toUpperCase()}${save.damage.damageType.slice(1)} damage`, dice: dice.text,
+      value: draft.input, hint: wounded === undefined ? "One total" : wounded ? "Missing HP" : "Full HP", change: enter, roll: () => enter(String(rollDice(dice.text).total)) }}
     resource={pool && [locked && `Level ${preview?.use.castLevel ?? proposal.castLevel} slot`, `${pool.current} of ${pool.capacity} left`,
       locked && use.prior && "Already marked"].filter(Boolean).join(" · ")}
     levels={!slot || locked ? undefined : payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` }))}

@@ -40,3 +40,24 @@ test("an earlier mark cannot turn a grant without slot rights into a slot cast",
   expect(bindPcUse(sheet, source, { kind: "slot", poolId: "slot:1", marked: true },
     { from: "record", spell: spellRecord("cure") })).toMatchObject({ ok: false, refusal: { code: "resource" } });
 });
+
+test("Thorn Whip and Vicious Mockery check their own schools and Ray of Frost checks Cold", () => {
+  const { build } = mira();
+  build.features.push(
+    feature("thorn", "Thorns", "Add extra damage to your Transmutation spells."),
+    feature("mock", "Mockery", "Add extra damage to your Enchantment spells."),
+    feature("cold", "Cold bonus", "Your spells deal extra Cold damage."),
+    feature("evoke", "Evoker", "Add extra damage to your Evocation spells."),
+  );
+  expect(damageFeatures(build, "piercing", true, true)).toEqual(["Thorns"]);
+  expect(damageFeatures(build, "psychic", false, true)).toEqual(["Mockery"]);
+  expect(damageFeatures(build, "cold", true, true)).toEqual(["Cold bonus", "Evoker"]);
+});
+
+test("a melee hit rider matters to Thorn Whip and Chill Touch, without ruling out ranged cantrips", () => {
+  const { build } = mira();
+  build.features.push(feature("melee", "Heavy hit", "When you hit with a melee attack, deal extra damage."));
+  expect(damageFeatures(build, "piercing", true, true, true)).toEqual(["Heavy hit"]);
+  expect(damageFeatures(build, "necrotic", true, true, true)).toEqual(["Heavy hit"]);
+  expect(damageFeatures(build, "cold", true, true)).toEqual([]);
+});

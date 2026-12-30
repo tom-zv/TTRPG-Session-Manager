@@ -80,6 +80,10 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     if (typeof marked !== "boolean") fail("payment.marked", "Must be true or false.");
     return { kind, poolId: text(poolId, "payment.poolId") as PcPoolId, marked: marked === true };
   };
+  const optionalFlag = (value: unknown, field: string) => {
+    if (value !== undefined && typeof value !== "boolean") fail(`rolls.${field}`, "Must be true or false.");
+    return typeof value === "boolean" ? value : undefined;
+  };
   const readRolls = (raw: unknown): UseRolls => {
     const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "attacks", "save", "buff"]);
     switch (kind) {
@@ -103,8 +107,11 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
         }) };
       }
       case "attack": {
-        const { grade, damage } = object(raw, "rolls", ["kind", "grade", "damage"]);
-        const graded = grade === undefined ? {} : { grade: oneOf(grade, "rolls.grade", ["hit", "miss", "critical"]) };
+        const { grade, damage, agonizing } = object(raw, "rolls", ["kind", "grade", "damage", "agonizing"]);
+        const graded = {
+          ...(grade !== undefined && { grade: oneOf(grade, "rolls.grade", ["hit", "miss", "critical"] as const) }),
+          ...(agonizing !== undefined && { agonizing: optionalFlag(agonizing, "agonizing") }),
+        };
         if (damage === undefined) return { kind, ...graded };
         const by = oneOf(isPlainObject(damage) ? damage.by : undefined, "rolls.damage.by", ["rolled", "average"]);
         const { totals } = object(damage, "rolls.damage", by === "rolled" ? ["by", "totals"] : ["by"]);
@@ -112,8 +119,10 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
           : { by, totals: list(totals, "rolls.damage.totals", MAX_PARTS, (entry, path) => entry === null ? null : whole(entry, path)) } };
       }
       case "save": {
-        const { damage, marks } = object(raw, "rolls", ["kind", "damage", "marks"]);
+        const { damage, marks, agonizing, wounded } = object(raw, "rolls", ["kind", "damage", "marks", "agonizing", "wounded"]);
         return { kind, ...(damage !== undefined && { damage: whole(damage, "rolls.damage") }),
+          ...(agonizing !== undefined && { agonizing: optionalFlag(agonizing, "agonizing") }),
+          ...(wounded !== undefined && { wounded: optionalFlag(wounded, "wounded") }),
           marks: list(marks, "rolls.marks", MAX_TARGETS, (entry, path) => {
             const { instanceId, mark } = object(entry, path, ["instanceId", "mark"]);
             return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };

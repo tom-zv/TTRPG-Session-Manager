@@ -11,7 +11,7 @@ export const printedAgonizingBlast = (feature: PcFeature) => agonizingBlast(feat
 
 /** The same invocation can be acquired several times, each for a different known cantrip. */
 export function blastBonus(sheet: PcSheet, spell: PcSpellView, evidence: UseEvidence): number | UseRefusal {
-  const manual = refuse("modified", "Check the Agonizing Blast choice on the sheet and resolve the beams with Damage.");
+  const manual = refuse("modified", "Check the Agonizing Blast choice on the sheet and resolve the damage manually.");
   const grant = sheet.build.spellSources.find(entry => entry.id === spell.sourceId);
   const warlock = sheet.build.classes.find(entry => entry.id === grant?.classId);
   let applies = false;

@@ -16,8 +16,8 @@ interface SpellDice {
 type SpellResolution =
   | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
   | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
-  | { kind: "attack"; damageType: string; dice: SpellDice; lasting?: UseLasting }
-  | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SpellDice; onPass: "half" | "zero" }; lasting?: UseLasting }
+  | { kind: "attack"; melee?: boolean; damageType: string; dice: SpellDice; lasting?: UseLasting }
+  | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SpellDice; woundedSides?: number; onPass: "half" | "zero" }; lasting?: UseLasting }
   | { kind: "buff"; lasting: UseLasting };
 
 interface Reviewed {
@@ -37,7 +37,7 @@ export interface SpellDefinition extends Reviewed {
   targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
-  checks?: "healing" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
+  checks?: "healing" | "cold" | "piercing" | "psychic" | "acid" | "radiant" | "fire" | "force" | "lightning" | "thunder" | "necrotic" | "poison";
 }
 
 /** One shared roll, an extra die per slot level, and the same type for damage and caster feature checks. */
@@ -87,6 +87,16 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     byHand: ["15-foot cone from the caster. The caster chooses whether to include the origin.", IGNITION],
     targeting: { who: "creature", max: null, facts: ["area"] },
     ...saveForHalf("dex", "fire", 3, 6),
+  },
+  {
+    // PHB 2024 p. 249
+    key: "xphb/chill-touch", revision: 1, name: "Chill Touch", book: "XPHB", level: 0, text: "0y1jytzu7fa", timing: "action", applies: true,
+    byHand: ["On a hit the target can’t regain HP until the end of the caster’s next turn. Resolve object attacks at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: {
+      kind: "attack", melee: true, damageType: "necrotic", dice: { sides: 10, count: 1, perLevel: 1 },
+      lasting: { preset: "core/spells/chill-touch", conditions: [], concentration: false },
+    }, checks: "necrotic",
   },
   {
     // PHB 2024 p. 251
@@ -220,6 +230,16 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "attack", damageType: "poison", dice: { sides: 12, count: 1, perLevel: 1 } }, checks: "poison",
   },
   {
+    // PHB 2024 p. 311
+    key: "xphb/ray-of-frost", revision: 1, name: "Ray of Frost", book: "XPHB", level: 0, text: "2artz0ozmc0", timing: "action", applies: true,
+    byHand: ["Within 60 feet. On a hit reduce Speed by 10 feet until the start of the caster’s next turn."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: {
+      kind: "attack", damageType: "cold", dice: { sides: 8, count: 1, perLevel: 1 },
+      lasting: { preset: "core/spells/ray-of-frost", conditions: [], concentration: false },
+    }, checks: "cold",
+  },
+  {
     // PHB 2024 p. 311. The revised spell has no save after the hit.
     key: "xphb/ray-of-sickness", revision: 1, name: "Ray of Sickness", book: "XPHB", level: 1, text: "18fm4f8hxmz", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
@@ -258,6 +278,31 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/spider-climb", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 320
+    key: "xphb/starry-wisp", revision: 1, name: "Starry Wisp", book: "XPHB", level: 0, text: "1zrypfot688", timing: "action", applies: true,
+    byHand: ["Within 60 feet. On a hit the target sheds Dim Light for 10 feet and gains no Invisible benefits until the end of the caster’s next turn. Handle objects at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: {
+      kind: "attack", damageType: "radiant", dice: { sides: 8, count: 1, perLevel: 1 },
+      lasting: { preset: "core/spells/starry-wisp", conditions: [], concentration: false },
+    }, checks: "radiant",
+  },
+  {
+    // PHB 2024 p. 333
+    key: "xphb/thorn-whip", revision: 1, name: "Thorn Whip", book: "XPHB", level: 0, text: "2gg7hj7frgu", timing: "action", applies: true,
+    byHand: ["Within 30 feet. Use a thorny stem, pouch or suitable focus. On a hit you can pull a Large or smaller creature up to 10 feet closer."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "attack", melee: true, damageType: "piercing", dice: { sides: 6, count: 1, perLevel: 1 } }, checks: "piercing",
+  },
+  {
+    // PHB 2024 pp. 333, 366
+    key: "xphb/thunderclap", revision: 1, name: "Thunderclap", book: "XPHB", level: 0, text: "18c0mwxriv2", timing: "action", applies: true,
+    byHand: ["Include every creature in the 5-foot Emanation, even unseen creatures and allies. The caster can include themselves. Audible for 100 feet."],
+    targeting: { who: "creature", max: null, facts: ["area"] },
+    resolution: { kind: "save", ability: "con", damage: { damageType: "thunder", dice: { sides: 6, count: 1, perLevel: 1 }, onPass: "zero" } },
+    checks: "thunder",
+  },
+  {
     // PHB 2024 p. 334
     key: "xphb/thunderwave", revision: 1, name: "Thunderwave", book: "XPHB", level: 1, text: "0ii7ei9x8ad", timing: "action", applies: true,
     byHand: ["15-foot cube from the caster. Move creatures that fail and unsecured objects entirely inside 10 feet away. The boom carries 300 feet."],
@@ -266,10 +311,36 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
   },
   {
     // PHB 2024 p. 334
+    key: "xphb/toll-the-dead", revision: 1, name: "Toll the Dead", book: "XPHB", level: 0, text: "155eckke5yp", timing: "action", applies: true,
+    byHand: ["Choose a creature you can see within 60 feet. The GM enters damage after a failed save, using d12s for missing HP or d8s at full HP."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", damage: { damageType: "necrotic", dice: { sides: 8, count: 1, perLevel: 1 }, woundedSides: 12, onPass: "zero" } },
+    checks: "necrotic",
+  },
+  {
+    // PHB 2024 p. 334
     key: "xphb/tongues", revision: 1, name: "Tongues", book: "XPHB", level: 3, text: "1r5utiv0bao", timing: "action", applies: true,
     byHand: ["For 1 hour, the target understands spoken and signed languages. Creatures that know a language understand its speech and signs."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/tongues", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 337
+    key: "xphb/vicious-mockery", revision: 1, name: "Vicious Mockery", book: "XPHB", level: 0, text: "2fmuwyp04g9", timing: "action", applies: true,
+    byHand: ["Choose one creature you can see or hear within 60 feet. On a failed save its next attack roll before the end of its next turn has Disadvantage. End the effect after an attack outside Use."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: {
+      kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { sides: 6, count: 1, perLevel: 1 }, onPass: "zero" },
+      lasting: { preset: "core/spells/vicious-mockery", conditions: [], concentration: false },
+    }, checks: "psychic",
+  },
+  {
+    // PHB 2024 pp. 343, 366
+    key: "xphb/word-of-radiance", revision: 1, name: "Word of Radiance", book: "XPHB", level: 0, text: "0vz3ij9ssjj", timing: "action", applies: true,
+    byHand: ["Use a sunburst token, pouch or suitable focus. Choose creatures the caster can see in the 5-foot Emanation. The caster can include themselves."],
+    targeting: { who: "creature", max: null, facts: ["area", "sight"] },
+    resolution: { kind: "save", ability: "con", damage: { damageType: "radiant", dice: { sides: 6, count: 1, perLevel: 1 }, onPass: "zero" } },
+    checks: "radiant",
   },
 ];
 

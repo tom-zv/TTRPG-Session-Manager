@@ -65,11 +65,13 @@ function changesDamageSpell(sentence: string, type: RegExp, school: RegExp) {
 const sparesOnSave = (sentence: string) => /\bspells?\b/i.test(sentence) && /\btakes? no damage\b/i.test(sentence);
 
 /** Genie's Wrath and the like add to any attack that hits, a spell's included and whatever the added type. */
-const raisesAnyHit = (sentence: string) => /\byou\b[^.]*\bhits?\b/i.test(sentence) && /\battack\b/i.test(sentence) && /\bdamage\b/i.test(sentence)
+const raisesAnyHit = (sentence: string, melee: boolean) => /\byou\b[^.]*\bhits?\b/i.test(sentence) && /\battack\b/i.test(sentence) && /\bdamage\b/i.test(sentence)
   && /\b(?:add|bonus|additional|extra)\b/i.test(sentence.replace(/\bproficiency bonus\b/gi, " "))
-  && !/\b(?:weapons?|unarmed|melee|strength|superiority|wild shape)\b/i.test(sentence);
+  && !/\b(?:weapons?|unarmed|strength|superiority|wild shape)\b/i.test(sentence)
+  && !(melee ? /\branged\b/i : /\bmelee\b/i).test(sentence);
 
 const DAMAGE_TYPES = {
+  cold: /\bcold\b/i, piercing: /\bpiercing\b/i, psychic: /\bpsychic\b/i,
   acid: /\bacid\b/i, radiant: /\bradiant\b/i, poison: /\bpoison\b/i,
   fire: /\bfire\b/i, force: /\bforce\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i,
 };
@@ -88,11 +90,12 @@ function damageRiders(build: PcBuild, type: keyof typeof DAMAGE_TYPES, changes: 
 }
 
 /** Use the matching school and distinguish an attack rider from a change to a save. */
-export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, attack: boolean, cantrip: boolean) {
-  const school = type === "necrotic" || type === "poison" ? /\bnecromancy\b/i
+export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, attack: boolean, cantrip: boolean, melee = false) {
+  const school = type === "piercing" ? /\btransmutation\b/i : type === "psychic" ? /\benchantment\b/i
+    : type === "necrotic" || type === "poison" ? /\bnecromancy\b/i
     : type === "force" && !attack ? /\bconjuration\b/i : /\bevocation\b/i;
   const changes = named(build, sentence => {
-    const rider = attack ? raisesAnyHit(sentence) : sparesOnSave(sentence);
+    const rider = attack ? raisesAnyHit(sentence, melee) : sparesOnSave(sentence);
     const changesCantrip = cantrip && /\bcantrips?\b/i.test(sentence) && /\bdamage\b/i.test(sentence)
       && (CHANGES.test(sentence) || /\b(?:half|also deal)\b/i.test(sentence));
     return (rider || changesCantrip || changesDamageSpell(sentence, DAMAGE_TYPES[type], school)) && !keepsRange(sentence);

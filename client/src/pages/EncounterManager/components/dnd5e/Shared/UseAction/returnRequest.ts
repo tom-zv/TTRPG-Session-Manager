@@ -21,7 +21,8 @@ function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly Us
     const mark = use.marks?.[instanceId];
     return mark ? [{ instanceId, mark }] : [];
   });
-  return { kind, ...(damage !== null && { damage }), marks };
+  return { kind, marks, ...(use.agonizing !== undefined && { agonizing: use.agonizing }),
+    ...(damage !== null && { damage, ...(use.wounded !== undefined && { wounded: use.wounded }) }) };
 }
 
 /** The GM's targets and answers as a draft holds them, to be kept privately until the request comes back. */
