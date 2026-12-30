@@ -51,6 +51,8 @@ export type PcMarkBoard = {
   ends?: string;
   /** It is a mark that a cast put there. Any other cast that needs concentration ends it on the board too. */
   marked?: boolean;
+  /** The caster's temporary HP on this board, which a sheet still being read can lag behind. */
+  tempHp?: number;
   /** Pays for the cast and marks the quarry, or does neither. `held` is what the user saw ending. */
   cast?(command: PcCast, quarryId: number, held?: HeldConcentration): Promise<PcCommandOutcome>;
 };

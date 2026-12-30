@@ -1,5 +1,6 @@
 import type { PcCauldron, PcCauldronAction } from "./bubblingCauldron.js";
 import type { PcStartingChoices, PcStartingReceipts } from "./startingGear.js";
+import type { WinterCasting, WinterWalker } from "./winterWalker.js";
 import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState, TempHpChoice } from "./artificer.js";
 import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDruidPlay } from "./druid.js";
 import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./warcraft.js";
@@ -873,6 +874,7 @@ export interface PcSheet {
   };
   /** While an encounter holds the character: the copies of an official Hunter's Mark. A cast has to say who the quarry is, or that they are off the board. */
   huntersMarks?: { sourceId: PcSpellSourceId; spellId: PcSpellId; printing: "revised" | "older" }[];
+  winterWalker?: WinterWalker;
   wizardBeasts?: WizardBeastChoice[];
   /** The Beasts a 2014 Beast Master may bond with now. */
   companionBeasts?: CompanionBeastChoice[];
@@ -1085,7 +1087,7 @@ export type PcSheetCommand =
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true } }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean; mysticSlot?: PcPoolId }
   ))

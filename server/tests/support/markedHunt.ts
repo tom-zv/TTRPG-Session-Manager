@@ -16,6 +16,7 @@ import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportServi
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
 import { addEntity, turnRequest } from "../fixtures/encounters.js";
 import { asToken } from "./http.js";
+import { ID } from "./pcAcquireSetup.js";
 import { pinnedClasses, pinnedData, pinnedWorld } from "./pinnedPcCatalog.js";
 import { wizardEncounter } from "./wizardEncounter.js";
 
@@ -45,8 +46,9 @@ export async function rebuild(id: number, change: (build: PcBuild) => void) {
 }
 
 /** A character with the free Hunter's Mark, bound beside a goblin and an ogre. Instance 0 is the caster. */
-export async function hunt({ klass = "Ranger", second = false, level = 17 }: { klass?: "Ranger" | "Hunter" | "Demon Hunter"; second?: boolean; level?: number } = {}) {
-  const app = await pinnedWorld({ classFile: pinnedClasses(["ranger", "XPHB"], ...klass === "Ranger" ? []
+export async function hunt({ klass = "Ranger", second = false, level = 17, winter = false }:
+  { klass?: "Ranger" | "Hunter" | "Demon Hunter"; second?: boolean; level?: number; winter?: boolean } = {}) {
+  const app = await pinnedWorld({ classFile: pinnedClasses(["ranger", "XPHB", ...winter ? ["Winter Walker|FRHoF"] : []], ...klass === "Ranger" ? []
     : [["hunter", "WoW"], ["demonhunter", "WoW", "Demon Hunter|WoW"]] as [string, string][]) });
   const rows = ["xphb", "phb"].flatMap(book => parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, `spells/spells-${book}.json`), "utf8"))));
   const { results } = await import5eToolsSpells(rows.filter(row => row.name === mark || (row.name === "Bless" && row.source === "XPHB")));
@@ -56,7 +58,21 @@ export async function hunt({ klass = "Ranger", second = false, level = 17 }: { k
   const { build, expectedRevision } = app.levelTo(blank, option, level);
   const early = klass === "Demon Hunter";
   if (early) build.classes[0].subclass = pcBuildOrigin((await app.previewOptions()).find(row => row.kind === "subclass" && row.name === klass)!);
-  await app.save({ build, expectedRevision, acquire: [app.asks({ build, entity: blank.entity }, option)], ...(early && { earlyDemonHunter: true }) }).expect(200);
+  const acquire = [app.asks({ build, entity: blank.entity }, option)];
+  if (winter) {
+    const options = await app.previewOptions();
+    const subclass = options.find(row => row.kind === "subclass" && row.name === "Winter Walker")!;
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    acquire.push(app.asks({ build, entity: blank.entity }, subclass));
+    // Its level 3 entry leads to the features of that level, as the Build dialog follows it.
+    acquire.push(app.asks({ build, entity: blank.entity }, options.find(row => row.kind === "subclassFeature" && row.name === "Winter Walker")!));
+    for (const { id, kind, level: from, metadata } of options) {
+      if (kind === "subclassFeature" && from && from <= level && metadata.resources?.length) {
+        acquire.push({ optionId: id, classId: ID, keys: metadata.resources.map(({ key }) => `${id}:pool:${key}`) });
+      }
+    }
+  }
+  await app.save({ build, expectedRevision, acquire, ...(early && { earlyDemonHunter: true }) }).expect(200);
 
   /** Saves more copies of spells on the class's own list, as a sheet from before the import could hold them. */
   const hold = (...spells: HeldSpell[]) => rebuild(app.id, build => { holdSpells(build, ...spells); });

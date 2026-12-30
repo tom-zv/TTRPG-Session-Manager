@@ -78,6 +78,7 @@ import { holdsMark, markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark
 import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { huntersMarks } from "./pcRangerMarkModel.js";
 import { readCompanionBeast } from "./pcRangerBeastModel.js";
+import { readWinterWalker } from "./pcWinterWalkerModel.js";
 import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
 import { bondedCompanion, settleRangerPlay } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
@@ -778,6 +779,7 @@ export async function commandOnLockedSheet(
     // Known by its import. The planner needs it for a copy whose printing this viewer cannot read.
     const marks = await huntersMarks(connection, build);
     if (marks) input.huntersMarks = marks;
+    if (marks && markCopy(marks, chosen)) input.winterWalker = await readWinterWalker(connection, build, marks);
     if (!chosen.noQuarry && !live?.markLive && authority.kind !== "persistent" && markCopy(marks, chosen)) {
       throw await conflict(connection, locked, viewer, "liveAuthority", authority.kind === "live"
         ? "Choose the quarry on My Sheet in the encounter, or say there that it is not on the board."
@@ -818,7 +820,7 @@ export async function commandOnLockedSheet(
   const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
     ...facts, rangerGrant, paladinBoardTurn: live?.paladinBoardTurn,
-    wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, artificerLive: live?.artificerLive,
+    wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, artificerLive: live?.artificerLive,
     druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,
     ...(typeof command === "function" ? { reaction: true } : {}),
@@ -902,7 +904,7 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.stone !== undefined || change.build !== undefined || change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, artificerVitals: change.artificerVitals };
+  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, winterTempHp: change.winterTempHp, artificerVitals: change.artificerVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {

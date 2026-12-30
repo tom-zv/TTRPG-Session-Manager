@@ -383,7 +383,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       const fields = ["targetId", "command", "quarryId", "replaces"];
       return Object.keys(e).length === 2 && Object.keys(values).every(key => fields.includes(key)) && rosterId(values.targetId)
         && checked.ok && checked.value.kind === "cast" && !checked.value.feyMinute
-        && (quarryId === undefined ? replaces !== undefined : rosterId(quarryId) && !checked.value.noQuarry)
+        && (quarryId === undefined ? replaces !== undefined || (!!checked.value.noQuarry && !!checked.value.winter) : rosterId(quarryId) && !checked.value.noQuarry)
         && validReplacement({ concentration: "replace", replaces });
     }
     case "moveMark":

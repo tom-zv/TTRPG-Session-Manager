@@ -107,11 +107,11 @@ const reminders = {
   older: "The caster's weapon hits add 1d6 damage. Advantage on Perception and Survival checks to find the target. If it drops to 0 HP, a Bonus Action on a later turn can move the mark.",
 };
 
-/** Both printings last longer from a level 3 and a level 5 slot. */
-export function markEffect(castLevel: number, printing: MarkPrinting, die: "1d6" | "1d10" = "1d6"): EffectPreset {
+/** Both printings last longer from a level 3 and a level 5 slot. `rimed`: a Winter Walker cast it. */
+export function markEffect(castLevel: number, printing: MarkPrinting, die: "1d6" | "1d10" = "1d6", rimed = false): EffectPreset {
   return {
     name: "Hunter's Mark", concentration: true,
     duration: { kind: "minutes", count: castLevel >= 5 ? 1440 : castLevel >= 3 ? 480 : 60, anchor: "source", boundary: "start" },
-    reminders: [{ context: "active", text: reminders[printing].replace("1d6", die) }],
+    reminders: [{ context: "active", text: reminders[printing].replace("1d6", die) + (rimed ? " The target can't take the Disengage action." : "") }],
   };
 }

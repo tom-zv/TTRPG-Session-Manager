@@ -402,6 +402,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         let send;
         const rules: PcCastRules = { catalog: spell => resolve(catalogSpellRef(spell)) };
         const ending = command.kind === "cast" && endsConcentration(liveSheet, command, rules) ? command : undefined;
+        const rimed = command.kind === "cast" && command.winter && command.winter.tempHp !== "keep" ? command : undefined;
         if (requiresWizardBoard(liveSheet, command, rules)) {
           const dispatch = reaction?.sendWizard;
           if (!bound || !dispatch) return PAUSED;
@@ -409,6 +410,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         // The board holds the mark, so it ends there together with the payment.
         } else if (bound && sendMark && hunt?.marked && ending) {
           send = () => sendMark({ command: ending, replaces: hunt.held });
+        // So do the temporary HP of a Winter Walker's cast. Keeping what is there leaves nothing for the board to do.
+        } else if (bound && sendMark && rimed) {
+          send = () => sendMark({ command: rimed });
         }
         if (command.kind === "artificer" && authority.kind === "live" && artificerBoardAction(command.action)) {
           const dispatch = reaction?.sendArtificer;

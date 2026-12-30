@@ -246,6 +246,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     actionUse?: NewAction["actionUse"];
     paidReaction?: SheetUse;
     private sheetEvents?: DnD5eEncounterEvent[];
+    /** Applied once the mark it follows stands. */
+    private markForm?: EffectChange;
     /** Takes the cost on the locked sheet. A test without a database replaces it. */
     payForReaction = payForReaction;
     /** Checks a reviewed hit against the locked board. A test without a database replaces it. */
@@ -489,13 +491,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
             if (sheetUse.type === "useMark") {
                 // The player saw what this cast ends. Refuse to end anything else.
-                const { targetId, quarryId, replaces } = sheetUse.values;
+                const { targetId, quarryId, replaces, command } = sheetUse.values;
                 const effects = normalizeEffects(rosterState(this.state));
                 const held = heldConcentration(effects, targetId);
-                if (held.manual || held.applications.length ? !replaces || !sameConcentration(held, replaces) : replaces) {
+                // Off the board it can still bring temporary HP. Then only a mark of its own stands in the way.
+                const apart = quarryId === undefined && !replaces && !!command.winter && !holdsMark(effects, held);
+                if (!apart && (held.manual || held.applications.length ? !replaces || !sameConcentration(held, replaces) : replaces)) {
                     throw new Error("Concentration changed. Choose again.");
                 }
-                if (quarryId === undefined && !holdsMark(effects, held)) throw new Error("There is no mark to replace.");
+                if (!apart && quarryId === undefined && !holdsMark(effects, held)) throw new Error("There is no mark to replace.");
             }
             const before = this.pcAuthority.commandRow(member);
             const paid = sheetUse.type === "useDruid"
@@ -507,11 +511,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 ? await payForMark(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
             if ("effect" in paid && paid.effect) this.effect = this.resolveEffect(paid.effect);
-            if (sheetUse.type === "useMark") this.authorizeMark(paid.events, sheetUse.values.targetId, user);
-            else for (const event of paid.events) this.authorizeEvent(event, user);
+            const ownEffect = (event: DnD5eEncounterEvent) => sheetUse.type === "useMark" && event.type === "effect";
+            if (sheetUse.type === "useMark") this.authorizeMark(paid.events.filter(ownEffect), sheetUse.values.targetId, user);
+            for (const event of paid.events) if (!ownEffect(event)) this.authorizeEvent(event, user);
             if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, ...paid.payment.reaction };
             this.pcAuthority.stageCommand(member, before, paid.after, paid.payment);
             this.sheetEvents = paid.events;
+            if ("form" in paid) this.markForm = paid.form;
         }
         if (move) {
             this.authorizeEvent(move, user);
@@ -790,7 +796,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         if (requested.type === "useWizard" || requested.type === "useMark" || requested.type === "useDruid" || requested.type === "useArtificer") {
             if (!this.sheetEvents?.length) throw new Error("Missing live sheet payment");
-            return this.sheetEvents.flatMap(event => this.applyRequested(event));
+            const applied = this.sheetEvents.flatMap(event => this.applyRequested(event));
+            if (this.markForm) {
+                // Resolved on the new board, so that it follows the casting just made and no earlier one.
+                this.effect = this.resolveEffect(this.markForm);
+                applied.push(...this.applyRequested({ type: "effect", values: this.markForm }));
+            }
+            return applied;
         }
         if (requested.type === "effect" || requested.type === "moveMark") {
             if (!this.effect) throw new Error("Missing resolved effect");

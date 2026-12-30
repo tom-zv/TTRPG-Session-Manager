@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
-import type { PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
 import { favored, rangerFixture, tireless } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -51,6 +51,75 @@ test("a sheet away from the board points to the encounter instead of paying for 
   expect(popup.getByText("Open this character’s sheet on the encounter board to cast Hunter's Mark.")).toBeVisible();
   expect(popup.queryByRole("button", { name: /Favored Enemy|slot/ })).toBeNull();
   expect(recorder.runs).toEqual([]);
+});
+
+/** A level 17 Winter Walker, as the server reads one. */
+function winterRanger(tempHp = 0, spent: Record<string, number> = {}) {
+  const base = rangerFixture(17);
+  const haunt = "haunt" as PcManualPoolId;
+  const [{ id: classId }] = base.build.classes;
+  base.build.pools.push({ id: haunt, label: "Frozen Haunt", source: { name: "Frozen Haunt" }, resourceKey: "frozen-haunt", capacity: 0,
+    scaling: { kind: "fixed", amount: 1, classId }, recovery: [{ on: "long", kind: "all" }] });
+  const sheet = reprojectSheet(base, { ranger: base.ranger, play: { ...base.play, tempHp, spent } });
+  const { sourceId, id: spellId } = sheet.calculated.spells[0];
+  return { ...sheet, winterWalker: { level: 17, marks: [{ sourceId, spellId }], haunt } };
+}
+const winterDialog = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(button("Cast Hunter's Mark"));
+  return within(screen.getByRole("dialog", { name: "Cast Hunter's Mark" }));
+};
+
+test("a Winter Walker's cast waits for the d10 and for each choice about temporary HP, and Escape sends nothing", async () => {
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet: winterRanger(8) });
+  let popup = await winterDialog(user);
+  const roll = popup.getByRole("spinbutton", { name: "d10 result" });
+  expect(roll).toHaveFocus();
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  await user.type(roll, "11");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  await user.clear(roll);
+  await user.type(roll, "4");
+  expect(popup.getByText("21 temporary HP")).toBeVisible();
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ })); // Nothing says what happens to the 8 yet.
+  await user.selectOptions(popup.getByRole("combobox", { name: /Temporary HP/ }), "Replace with new 21");
+  await user.keyboard("{Escape}");
+  expect(recorder.runs).toEqual([]);
+  popup = await winterDialog(user);
+  expect(popup.getByRole("spinbutton", { name: "d10 result" })).toHaveValue(null);
+  await user.type(popup.getByRole("spinbutton", { name: "d10 result" }), "4");
+  await user.selectOptions(popup.getByRole("combobox", { name: /Temporary HP/ }), "Replace with new 21");
+  // Another roll is another amount to agree to.
+  await user.clear(popup.getByRole("spinbutton", { name: "d10 result" }));
+  await user.type(popup.getByRole("spinbutton", { name: "d10 result" }), "2");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(recorder.runs).toEqual([]);
+  await user.selectOptions(popup.getByRole("combobox", { name: /Temporary HP/ }), "Keep existing 8");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "cast", winter: { roll: 2, tempHp: "keep" } })]);
+});
+
+test("Frozen Haunt is chosen in the cast: free first, then with a level 4+ slot that the cast cannot take as well", async () => {
+  const user = userEvent.setup();
+  const first = renderSheet(<PlayTab layout="compact" />, { sheet: winterRanger() });
+  let popup = await winterDialog(user);
+  const options = () => within(popup.getByRole("combobox", { name: /Frozen Haunt/ })).getAllByRole("option").map(option => option.textContent);
+  expect(options()).toEqual(["Stay as you are", "Adopt the form · free use"]);
+  await user.type(popup.getByRole("spinbutton", { name: "d10 result" }), "4");
+  await user.selectOptions(popup.getByRole("combobox", { name: /Frozen Haunt/ }), "Adopt the form · free use");
+  await user.click(popup.getByRole("button", { name: /Favored Enemy/ }));
+  expect(first.recorder.runs).toEqual([expect.objectContaining({ winter: { roll: 4, haunt: "haunt" } })]);
+  first.unmount();
+
+  const later = renderSheet(<PlayTab layout="compact" />, { sheet: winterRanger(0, { haunt: 1 }) });
+  popup = await winterDialog(user);
+  expect(options()).toEqual(["Stay as you are", "Adopt the form · Level 4 slot · 3 left", "Adopt the form · Level 5 slot · 1 left"]
+    .map(text => expect.stringMatching(new RegExp(text.replace(/Level (\d) slot/, "Level $1.*slots?"))) as string));
+  await user.type(popup.getByRole("spinbutton", { name: "d10 result" }), "4");
+  await user.selectOptions(popup.getByRole("combobox", { name: /Frozen Haunt/ }), "slot:5");
+  expect(popup.queryByRole("button", { name: /^Level 5/ })).toBeNull();
+  await user.click(popup.getByRole("button", { name: /^Level 4/ }));
+  expect(later.recorder.runs).toEqual([expect.objectContaining({ payment: { kind: "slot", poolId: "slot:4" }, winter: { roll: 4, haunt: "slot:5" } })]);
 });
 
 test("a concealed character's sheet pays only for a quarry off the board, and says no more than that", async () => {

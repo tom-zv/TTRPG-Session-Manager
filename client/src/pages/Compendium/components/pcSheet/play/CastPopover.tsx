@@ -27,6 +27,7 @@ import { useArtificerCast } from "../artificer/Casting.js";
 import { usesLeft } from "./counterText.js";
 import { describeCounter } from "./ResourceCounter.js";
 import { CommandNote } from "../CommandNote.js";
+import { useWinterCast } from "./useWinterCast.js";
 import { useQuarry } from "./useQuarry.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
@@ -78,7 +79,7 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   return pool.recovery.some(rule => rule.on === "short") ? "Spent · short or long rest" : "Spent · long rest";
 }
 
-type CastChoices = Pick<Extract<PcSheetCommand, { kind: "cast" }>, "plantGrowth" | "feyMinute" | "noQuarry">;
+type CastChoices = Pick<Extract<PcSheetCommand, { kind: "cast" }>, "plantGrowth" | "feyMinute" | "noQuarry" | "winter">;
 
 /** Offer each payment the shared planner accepts for this projected spell. */
 export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId, rules?: PcCastRules, chosen?: CastChoices): PcCastChoice[] {
@@ -183,11 +184,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   }, []);
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   const quarry = useQuarry(spell, sent || command.pending);
+  const winter = useWinterCast(spell, !!quarry?.cast, sent || command.pending);
   const quarryRef = quarry?.ref;
+  const winterRef = winter?.ref;
   // On opening, and whenever the list comes back in place of a review.
   useEffect(() => {
-    (quarryRef?.current ?? listRef.current?.querySelector("button"))?.focus({ preventScroll: true });
-  }, [excepted, moved, quarryRef]);
+    (quarryRef?.current ?? winterRef?.current?.querySelector("input") ?? listRef.current?.querySelector("button"))?.focus({ preventScroll: true });
+  }, [excepted, moved, quarryRef, winterRef]);
 
   // An accepted send is not a canceled one: only a chooser that had not sent anything says so.
   const sending = useRef(false);
@@ -213,7 +216,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const chosen: CastChoices = { ...(growth && { plantGrowth }), ...(reinforcements && feyMinute && { feyMinute }),
     ...(quarry?.off && { noQuarry: true as const }) };
   const rules = chosenCasting(spell, chosen, { catalog });
-  const options = pcCastChoices(sheet, sourceId, spellId, rules, chosen).filter(row => !clearcasting || row.payment.kind !== "ritual");
+  const options = pcCastChoices(sheet, sourceId, spellId, rules, { ...chosen, ...(winter?.preview && { winter: winter.preview }) }).filter(row => !clearcasting || row.payment.kind !== "ritual");
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
@@ -228,7 +231,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     spell.attack !== undefined ? `Attack ${formatModifier(spell.attack)}` : undefined,
   ].filter(Boolean).join(" · ");
 
-  const unready = timing || (cauldron && !cauldron.potionId) || (quarry && !quarry.ready);
+  const unready = timing || (cauldron && !cauldron.potionId) || (quarry && !quarry.ready) || (winter && !winter.ready);
 
   const finish = () => {
     if (!mounted.current) return;
@@ -258,7 +261,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
     const { payment } = choice;
     const request: Extract<PcSheetCommand, { kind: "cast" }> =
-      { kind: "cast", sourceId, spellId, payment, ...chosen, ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
+      { kind: "cast", sourceId, spellId, payment, ...chosen, ...(winter?.casting && { winter: winter.casting }), ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
         ...artificer && { artificer: artificer.input },
         ...cauldron && { potionId: cauldron.potionId }, ...(forms?.length && { druidChoice }),
         expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } };
@@ -324,6 +327,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
         </label>}
         {desk && <WarcraftReactionNotice sheet={sheet} spell={spell} />}
         {quarry?.control}
+        {!quarry?.elsewhere && winter?.control}
         {artificer?.control}
         {cauldron?.control}
         <DruidCallChoice call={call} choice={druidChoice} choose={setDruidChoice} spell={spell} options={options} brief={rules?.brief} />

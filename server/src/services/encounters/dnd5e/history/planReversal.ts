@@ -185,7 +185,11 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
           && appliedEvents.every(other => other === event || ((other.type === "setTempHp" || other.type === "setReactionUsed")
             && other.values.targetId === row.instanceId))
           && row.decisions.some(d => d.before.form || d.after.form));
-        if (appliedEvents.length !== 1 && !paired) return false;
+        // A Winter Walker's cast can also give its caster temporary HP and a form. Each part is judged on its own as well.
+        const cast = action.wizard?.some(row => row.use === "mark" && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
+          && [...change.affectedIds, ...change.references].includes(row.instanceId)
+          && appliedEvents.every(other => other.type === "effectChange" || (other.type === "setTempHp" && other.values.targetId === row.instanceId)));
+        if (appliedEvents.length !== 1 && !paired && !cast) return false;
       }
       // Only a new preset requires control of its caster. Existing applications
       // can be edited by any participant, even when the edit changes the source.

@@ -265,6 +265,61 @@ describe("Hunter's Mark on the board", () => {
     expect(asked()).toEqual([]);
   });
 
+  test.each([390, 1440])("a Winter Walker's roll and form go to the board with the mark, and new temporary HP asks again at %i px", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    liveRanger();
+    served = { ...served, winterWalker: { level: 5, marks: [{ sourceId: "source" as PcSpellSourceId, spellId: "mark" as PcSpellId }] } };
+    joinState.entityStates[0].tempHp = 3;
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await castDialog(user, "Hunter's Mark");
+    const quarry = dialog.getByRole("combobox", { name: /Quarry/ });
+    await user.selectOptions(quarry, "Goblin");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    await user.type(dialog.getByRole("spinbutton", { name: "d10 result" }), "6");
+    await user.selectOptions(dialog.getByRole("combobox", { name: /Temporary HP/ }), "Replace with new 11");
+    expect(dialog.queryByRole("combobox", { name: /Frozen Haunt/ })).toBeNull();
+    // Someone gives them better temporary HP before they press.
+    deliver(operation(5, [{ type: "setTempHp", values: { targetId: 0, tempHp: 12 } }]));
+    expect(await dialog.findByRole("option", { name: "Keep existing 12" })).toBeInTheDocument();
+    expect(dialog.getByRole("combobox", { name: /Temporary HP/ })).toHaveValue("");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    expect(asked()).toEqual([]);
+    await user.selectOptions(dialog.getByRole("combobox", { name: /Temporary HP/ }), "Replace with new 11");
+    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({ baseVersion: 5, requestedEvents: [{ type: "useMark", values: { targetId: 0, quarryId: 1,
+      command: { winter: { roll: 6, tempHp: "replace" } } } }] });
+    expect(commands).toEqual([]);
+  });
+
+  test("a Winter Walker's quarry off the board still brings temporary HP there, unless they keep what they have", async () => {
+    liveRanger();
+    served = { ...served, winterWalker: { level: 5, marks: [{ sourceId: "source" as PcSpellSourceId, spellId: "mark" as PcSpellId }] } };
+    joinState.entityStates[0].tempHp = 3;
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      commands.push(await request.json() as PcSheetCommand);
+      return json(served);
+    }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    for (const choice of ["Keep existing 3", "Replace with new 11"]) {
+      const dialog = await castDialog(user, "Hunter's Mark");
+      await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Not on the board");
+      await user.type(dialog.getByRole("spinbutton", { name: "d10 result" }), "6");
+      await user.selectOptions(dialog.getByRole("combobox", { name: /Temporary HP/ }), choice);
+      await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Hunter's Mark" })).toBeNull());
+    }
+    expect(commands).toMatchObject([{ noQuarry: true, winter: { roll: 6, tempHp: "keep" } }]);
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0][0]).toMatchObject({ requestedEvents: [{ type: "useMark", values: { targetId: 0, command: { noQuarry: true, winter: { roll: 6, tempHp: "replace" } } } }] });
+  });
+
   test("names what ends, and asks again when that or the quarry changed", async () => {
     liveRanger();
     joinState.effects = effectsOf(markedBy(7, 1, "Bane", false));

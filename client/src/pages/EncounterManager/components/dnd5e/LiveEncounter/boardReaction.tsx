@@ -81,6 +81,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
       quarries,
       held, ends: effects && held && heldNames(effects, held, controller.visibleEntities, controller.viewer),
       marked: !!held && holdsMark(effects, held),
+      tempHp: entity.tempHp ?? 0,
     },
     mark: mayMark && <ReactionMark diamond used={!!entity.reactionUsed} locked={uses.locked || !!marking}
       onMark={used => targets ? targets.mark(id, used) : actions.combat.setReactionUsed(id, used)}

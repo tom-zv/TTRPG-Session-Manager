@@ -7,6 +7,7 @@ import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js
 import { readDruidCalls, readDruidChoices } from "./pcDruidModel.js";
 import { readCompanionChoices } from "./pcRangerBeastModel.js";
 import { huntersMarks } from "./pcRangerMarkModel.js";
+import { readWinterWalker } from "./pcWinterWalkerModel.js";
 import type { PoolConnection } from "mysql2/promise";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
 import type {
@@ -494,6 +495,7 @@ export async function project(
   const companionBeasts = bondedCompanion(sheet) && await readCompanionChoices(connection, viewer.campaignId);
   const druidCalls = await readDruidCalls(connection, viewer.campaignId, sheet.build);
   const marked = context.authority.kind !== "persistent" ? await huntersMarks(connection, row.build) : undefined;
+  const winter = await readWinterWalker(connection, row.build, marked);
   const wizardBeasts = row.build && await wizardBeastChoices(connection, context.campaignId, row.build, sheet.play);
   const shown: PcSheet = {
     ...(druidCalls && { druidCalls }),
@@ -501,6 +503,7 @@ export async function project(
     ...(companionBeasts && { companionBeasts }),
     ...sheet,
     ...(marked && { huntersMarks: marked }),
+    ...(winter && { winterWalker: winter }),
     ...(wizardBeasts && { wizardBeasts }),
     ...(scope.lineageFeatureId ? { lineageFeatureId: scope.lineageFeatureId } : {}),
     ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),

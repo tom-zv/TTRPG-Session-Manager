@@ -1,4 +1,5 @@
 import { tirelessHp } from "./pcRanger.js";
+import { payHaunt, planWinterCast } from "./pcWinterWalker.js";
 import { planStartingGear, type StartingCatalog } from "./startingGear/award.js";
 import type { CauldronPotion } from "shared/DTO/pcSheets/bubblingCauldron.js";
 import { canConsumeVial, planCauldron, withCauldron } from "./bubblingCauldron.js";
@@ -128,6 +129,8 @@ export interface PcCommandOptions {
   /** Only the encounter executor can commit the associated live vitals change. */
   artificerLive?: true;
   druidLive?: true;
+  /** Only the encounter executor can put a mark and its temporary HP on the board with the payment. */
+  markLive?: true;
   druidBeasts?: ReadonlyMap<number, PcDruidBeast>;
   /** The Beasts named by a 2014 companion's bond, read in the player's scope on the locked sheet. */
   companionBeasts?: ReadonlyMap<number, BondedBeast["beast"]>;
@@ -161,6 +164,10 @@ interface PcCommandChange {
   /** Planner only. The character accepted a new grant over existing temporary HP, even if the values match. */
   replacedTempHp?: true;
   artificerVitals?: { tempHp: number } | { reaction: true; currentHp?: number };
+  /** Hunter's Rime on a bound character: the board writes it in the operation that pays. */
+  winterTempHp?: number;
+  /** Planner only. The payment of Frozen Haunt, taken after the cast's own. */
+  winterHaunt?: PcPoolId;
   druidVitals?: { currentHp?: number; tempHp?: number; reaction?: true };
   /** A spell was cast by a class action without a slot or a standalone spell receipt. Never persisted. */
   castsSpell?: true;
@@ -784,6 +791,15 @@ function planSettleMaxHp(sheet: PcSheet): Plan {
   return { change: { build, maxHp, ...(full || currentHp > adjusted ? { currentHp: adjusted } : {}) } };
 }
 
+/** Adds what a Winter Walker gains from this cast. A refusal of any part leaves the whole cast unpaid. */
+function withWinter(sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "cast" }>, plan: Plan, where: Parameters<typeof planWinterCast>[3]): Plan {
+  if ("ok" in plan) return plan;
+  const winter = planWinterCast(sheet, command, plan.change.play, where);
+  if ("field" in winter) return invalid(winter.field, winter.message);
+  if ("reason" in winter) return conflict(winter.reason, winter.message, winter.domain);
+  return { ...plan, change: { ...plan.change, ...winter } };
+}
+
 function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions, preview: boolean): Plan {
   const play = sheet.play;
   switch (command.kind) {
@@ -926,7 +942,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       const denied = checkClearcasting(sheet, command, !!options.wizardLive);
       if (denied) return denied;
       const cast = withCastingTools(sheet, command.artificer, withHomunculus(sheet, planSpell(sheet, command)), preview);
-      return withCauldron(sheet, command, options, cast);
+      return withWinter(sheet, command, withCauldron(sheet, command, options, cast), { board: options.markLive, preview });
     }
     case "castItem":
       return planItemCast(sheet, command, options);
@@ -1146,7 +1162,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   afterWizardShape(sheet, command, change);
   settleVampiricBlood(sheet, command, change, options.rollDie);
   const after = change.play ?? sheet.play;
-  const hpChanged = command.kind === "setTempHp" || change.replacedTempHp || after.tempHp !== sheet.play.tempHp
+  const hpChanged = command.kind === "setTempHp" || change.replacedTempHp || change.winterTempHp !== undefined || after.tempHp !== sheet.play.tempHp
     || took > 0;
   if (hpChanged) {
     const expired = expireVolumeTriggers(after, id => sheet.inventory.items.find(item => item.rowId === id)?.rules?.wizardBook === "verses");
@@ -1179,6 +1195,8 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     if (!isPcInteger(revisions[domain], 0, PC_LIMITS.revision)) return conflict("resource", "The revision limit has been reached.", domain);
   }
   settleCastPayment(resolved, result, revisions.play, options);
+  if (change.winterHaunt !== undefined && change.play) change.play = payHaunt(change.play, calculated.pools, change.winterHaunt);
+  delete change.winterHaunt;
   if (resolved.play.paladin?.turn) recordPaladinSlot(resolved, result, options);
   return { ok: true, ...result, revisions };
 }
