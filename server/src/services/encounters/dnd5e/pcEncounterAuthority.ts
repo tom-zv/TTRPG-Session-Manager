@@ -658,7 +658,7 @@ export class PcEncounterAuthority {
     let printed;
     for (const pc of authority.pcs.values()) {
       const beast = pc.row.play?.primalBeast;
-      if (!beast || !pc.row.build || beast.printing || beast.family) continue;
+      if (!beast || !pc.row.build || beast.printing) continue;
       printed ??= await readRangerPrintings(db);
       pc.revisedBeast = primalBeastGrants(pc.row.build, printed).some(grant =>
         revisedMaster(grant) && grant.classId === beast.classId && grant.featureId === beast.featureId);

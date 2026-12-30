@@ -1,5 +1,5 @@
 import type { DnD5eEntityState } from "./entity.js";
-import { beastOrder, planBeastOrder, rangerUnable, revisedMaster, type BeastBoard } from "./pcBeastTurn.js";
+import { beastOrder, commandBeast, planBeastOrder, rangerUnable, revisedMaster, type BeastBoard } from "./pcBeastTurn.js";
 import type { BeastDamage, BeastFamilyChoice, BeastForm, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { hasFoeSlayer } from "./pcRangerFocus.js";
@@ -72,12 +72,12 @@ export function primalBeastGrants(build: PcBuild, printed: BeastPrintings): Prim
     const form = answer === undefined ? undefined : FORMS[answer];
     if (older) return [{ classId: id, featureId: feature.id, printing: older.printing, ...(form && { form }) }];
     const specialized = direct && level >= 6 && petSpecialization !== undefined && !!beastFeature(build, id, petSpecialization, printed);
-    const earned = (at: number, key?: number) => !warcraft && level >= at && key && beastFeature(build, id, key, printed);
+    const earned = (at: number, key?: number) => level >= at && key && beastFeature(build, id, key, printed);
     const awards = {
       ...(earned(7, printed.training) && { training: true as const }),
       ...(earned(11, printed.fury) && { fury: true as const }),
       ...(earned(15, printed.share) && { share: true as const }),
-      ...(!warcraft && printed.classes && hasFoeSlayer(build, { ...printed, classes: printed.classes }) && { markDie: "1d10" as const }),
+      ...(printed.classes && hasFoeSlayer(build, { ...printed, classes: printed.classes }) && { markDie: "1d10" as const }),
     };
     return [{ classId: id, featureId: feature.id, ...awards, ...(form && { form }), ...(warcraft && { warcraft: {
       ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build),
@@ -237,7 +237,7 @@ export const revivalSlots = (pools: readonly PcPoolView[]) =>
 export const BEAST_ELSEWHERE = "This copy doesn’t hold the character’s sheet. Use the copy that does, or the full sheet.";
 export const BEAST_IN_COMBAT = "Your Primal Companion can’t be summoned, replaced or revived from the sheet during an encounter.";
 
-export const BEAST_SPELL_IN_COMBAT = "Record the beast’s spell on your sheet after this encounter.";
+export const BEAST_SPELL_IN_COMBAT = "Record the beast’s spell in Companion turn on My Sheet of the running encounter.";
 
 /** The Strike's damage as asked: a revised beast's type is chosen, TCE prints its own. */
 function damageOf({ printing }: PrimalBeastGrant, form: BeastForm, damage: BeastDamage | true | undefined): { damage?: BeastDamage } | BeastFailure {
@@ -330,11 +330,15 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
     }
     case "spell": {
       if (!grant.warcraft?.specialized || !pet) return refuseBeast("The beast’s spell comes from Beast Mastery at Hunter level 6.");
-      if (!persistent) return refuseBeast(BEAST_SPELL_IN_COMBAT, "liveAuthority");
+      if (persistent && (action.cost || action.maneuver)) return refuseBeast("An order needs a running encounter.");
+      if (!persistent && (!board || !action.cost)) return refuseBeast(BEAST_SPELL_IN_COMBAT, "liveAuthority");
       if (!hp) return refuseBeast("The beast has fallen.");
       if (beast.apart) return refuseBeast("The beast must be within 60 feet of you.");
       if (sheet.play.beastSpellSpent) return refuseBeast(`The beast can cast ${SPECIALIZATIONS[pet.specialization].spell} again when you finish a Long Rest.`, "resource");
-      return { change: { play: withOneBeastSpell({ ...sheet.play, beastSpellSpent: true }, sheet.ranger?.beastSpellPools) } };
+      const play = withOneBeastSpell({ ...sheet.play, beastSpellSpent: true }, sheet.ranger?.beastSpellPools);
+      if (!board || !action.cost) return { change: { play } };
+      const turn = { ...beast.turn };
+      return commandBeast(sheet, grant, turn, { order: "spell", cost: action.cost, maneuver: action.maneuver }, board) ?? store({ ...beast, turn }, play);
     }
   }
   if (!hp) return refuseBeast("The beast has fallen. Revive it, or replace it when you finish a Long Rest.");

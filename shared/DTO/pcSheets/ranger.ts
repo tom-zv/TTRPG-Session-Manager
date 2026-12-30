@@ -48,7 +48,8 @@ export interface BeastMastery {
 export const BEAST_ORDERS = ["strike", "dash", "disengage", "dodge", "help", "other"] as const;
 export const BEAST_MANEUVERS = ["dash", "disengage", "dodge", "help"] as const;
 export interface BeastTurn {
-  order?: typeof BEAST_ORDERS[number];
+  /** `spell`: the one of its specialization, cast by the beast itself. */
+  order?: typeof BEAST_ORDERS[number] | "spell";
   cost?: "bonus" | "attack" | "free";
   maneuver?: typeof BEAST_MANEUVERS[number];
   attacks?: number;
@@ -61,7 +62,7 @@ export interface BeastTurn {
 }
 
 export type BeastOrder =
-  | { type: "order"; stamp: number; cost: NonNullable<BeastTurn["cost"]>; order: NonNullable<BeastTurn["order"]>; maneuver?: BeastTurn["maneuver"] }
+  | { type: "order"; stamp: number; cost: NonNullable<BeastTurn["cost"]>; order: typeof BEAST_ORDERS[number]; maneuver?: BeastTurn["maneuver"] }
   | { type: "attack" | "reaction"; stamp: number }
   | { type: "markedHit"; stamp: number; applicationId: number; quarryId: number }
   | { type: "share"; stamp: number; castAt: number; selfWithin30: true };
@@ -144,8 +145,9 @@ export type PrimalBeastAction =
   | { type: "return"; stamp: number; minutePassed: true }
   /** The table decides whether both are within 60 feet of each other. */
   | { type: "distance"; stamp: number; within: boolean }
-  /** The beast casts the spell of its specialization, once per Long Rest of its Ranger. */
-  | { type: "spell"; stamp: number }
+  /** The beast casts the spell of its specialization, once per Long Rest of its Ranger. In an encounter it is the beast's action, so the
+   * order names its cost. It never takes the place of an attack. */
+  | { type: "spell"; stamp: number; cost?: Exclude<BeastTurn["cost"], "attack">; maneuver?: BeastTurn["maneuver"] }
   /** The Ranger died, not merely fell. The beast vanishes. */
   | { type: "ownerDied"; stamp: number };
 

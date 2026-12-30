@@ -70,9 +70,10 @@ export const sameFamily = (one: PetFamily | undefined, other: PetFamily | undefi
   !!one && !!other && PET_FAMILIES[one].name === PET_FAMILIES[other].name;
 export const PET_FAMILY_IDS = Object.keys(PET_FAMILIES) as PetFamily[];
 
-/** What each specialization gives (WoW 35). The beast casts its spell without components, on itself and its Ranger. */
-export const SPECIALIZATIONS: Record<BeastSpecialization, { name: string; spell: string }> = {
-  cunning: { name: "Cunning", spell: "Freedom of Movement" },
-  ferocity: { name: "Ferocity", spell: "Haste" },
-  tenacity: { name: "Tenacity", spell: "Stoneskin" },
+/** What each specialization gives (WoW 35). The beast casts its spell without components, on itself and its Ranger, who
+ * must be within the spell's own `range`. The concentration is the beast's, apart from the Ranger's. */
+export const SPECIALIZATIONS: Record<BeastSpecialization, { name: string; spell: string; range: "touch" | "30 ft."; concentration?: true }> = {
+  cunning: { name: "Cunning", spell: "Freedom of Movement", range: "touch" },
+  ferocity: { name: "Ferocity", spell: "Haste", range: "30 ft.", concentration: true },
+  tenacity: { name: "Tenacity", spell: "Stoneskin", range: "touch", concentration: true },
 };

@@ -10,6 +10,7 @@ import type { EffectApplication, EffectsState } from "shared/domain/encounters/d
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import type { PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -17,7 +18,7 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
-import { beastMaster, companion, drakewarden, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
+import { beastMaster, companion, drakewarden, petHunter, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -1369,6 +1370,14 @@ function beastSheet(hp: number, bound = true): PcSheet {
     play: { ...base.play, primalBeast: { classId: base.build.classes[0].id, featureId: companion, form: "land", damage: "slashing", hp, stamp: 2 } },
   });
 }
+/** Neris as a level 7 Beast Mastery Hunter with a wolf. */
+function petSheet(play: Partial<PcSheet["play"]> = {}, body: Partial<PrimalBeast> = {}): PcSheet {
+  const base = petHunter(7);
+  return reprojectSheet(base, {
+    entity: neris, revisions: { build: 1, play: 4, inventory: 1 }, context: liveContext(),
+    play: { ...base.play, ...play, primalBeast: { classId: base.build.classes[0].id, featureId: companion, form: "land", damage: "slashing", family: "wolf", hp: 30, stamp: 2, ...body } },
+  });
+}
 const twoCopies = () => fight([{ ...entity({ instanceId: 3, templateId: NERIS, maxHp: 40, currentHp: 18 }), displayName: "Neris Voss" }]);
 function drakeSheet(): PcSheet {
   const base = drakewarden(3);
@@ -1406,6 +1415,49 @@ describe("a Ranger companion on a quick sheet", () => {
       targetId: 0, command: { kind: "primalBeast", expected: { build: 1, play: 4 }, action: { type: "order", stamp: 2, cost: "bonus", order: "strike" } },
     } }] });
     expect(commands).toEqual([]);
+  });
+
+  test.each([320, 1440])("a Hunter's beast casts its spell as its action once at %i px, and then no more", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    served = petSheet();
+    joinState.currentTurn = 0;
+    recordCommands();
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => {
+      served = petSheet({ beastSpellSpent: true }, { turn: { order: "spell", cost: "bonus", maneuver: "dash", bonus: true } });
+      served.revisions.play++;
+      return undefined;
+    });
+    await openPlayerBoard(undefined, undefined, turnLabel("Your turn", "Neris Voss"));
+    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
+    await user.click(await screen.findByRole("button", { name: /^Primal Companion ·/ }));
+    const sheet = within(screen.getByRole("dialog", { name: "Primal Companion" }));
+    await user.selectOptions(await sheet.findByRole("combobox", { name: "Beast action" }), "Cast Haste");
+    await user.selectOptions(sheet.getByRole("combobox", { name: /Extra maneuver/ }), "Dash");
+    await user.click(sheet.getByRole("button", { name: "Command · Bonus Action" }));
+    expect(await sheet.findByText("Cast Haste + Dash · Bonus Action spent")).toBeVisible();
+    expect(sheet.getByText("Beast’s spell used")).toBeVisible();
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0][0]).toMatchObject({ requestedEvents: [{ type: "useBeast", values: { targetId: 0, command: { kind: "primalBeast",
+      expected: { build: 1, play: 4 }, action: { type: "spell", stamp: 2, cost: "bonus", maneuver: "dash" } } } }] });
+    expect(commands).toEqual([]);
+  });
+
+  test("a picked spell that is gone asks for another action instead of ordering a Strike", async () => {
+    served = petSheet();
+    joinState.currentTurn = 0;
+    const user = userEvent.setup();
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
+    const sheet = await beastWindow(user);
+    await user.selectOptions(await sheet.findByRole("combobox", { name: "Beast action" }), "Cast Haste");
+    served = petSheet({}, { apart: true });
+    served.revisions.play++;
+    await sheetSignal("sheet");
+    expect(await sheet.findByText("Out of range")).toBeVisible();
+    expect(sheet.getByRole("combobox", { name: "Beast action" })).toHaveDisplayValue("Choose one");
+    expect(sheet.getByRole("button", { name: "Command · Bonus Action" })).toBeDisabled();
+    await user.selectOptions(sheet.getByRole("combobox", { name: "Beast action" }), "Help");
+    expect(sheet.getByRole("button", { name: "Command · Bonus Action" })).toBeEnabled();
   });
 
   test("a missing revival answer rereads the paid body without spending again", async () => {

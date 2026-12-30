@@ -7,10 +7,11 @@ import type { SqlExecutor } from "src/db.js";
 import type { ActionRecord } from "./actionRecord.js";
 import type { FieldReplay } from "./fieldReplay.js";
 
-type Body = { beast: PrimalBeast; vanished: boolean };
+/** `used`: its specialization's spell is spent. Absent: not spent, or for `putBeast` nothing to change. */
+type Body = { beast: PrimalBeast; vanished: boolean; used?: boolean };
 const body = (play?: PcPlayState | null): Body | undefined => {
   const beast = play?.primalBeast ?? play?.beastOnReset;
-  return beast && { beast, vanished: !play?.primalBeast };
+  return beast && { beast, vanished: !play?.primalBeast, ...(play?.beastSpellSpent && { used: true }) };
 };
 
 export interface BeastChange {
@@ -37,6 +38,8 @@ export function putBeast(play: PcPlayState, state: Body): PcPlayState {
   delete next.beastOnReset;
   if (state.vanished) next.beastOnReset = state.beast;
   else next.primalBeast = state.beast;
+  if (state.used) next.beastSpellSpent = true;
+  else if (state.used === false) delete next.beastSpellSpent;
   return next;
 }
 
@@ -56,23 +59,32 @@ const turnParts = {
   reaction: ["reaction"], markedHit: ["markedHit"], spell: ["spell"],
 } as const satisfies Record<string, readonly (keyof BeastTurn)[]>;
 const health = ["hp", "tempHp", "returning", "returnRound"] as const;
-type Part = keyof typeof turnParts | "health" | "vanished";
-const parts: Part[] = ["vanished", "health", ...Object.keys(turnParts) as (keyof typeof turnParts)[]];
+type Part = keyof typeof turnParts | "health" | "vanished" | "used" | "apart";
+const parts: Part[] = ["vanished", "health", "used", "apart", ...Object.keys(turnParts) as (keyof typeof turnParts)[]];
 
-function value({ beast, vanished }: Body, part: Part) {
+function value({ beast, vanished, used }: Body, part: Part) {
   if (part === "vanished") return vanished;
+  if (part === "used") return !!used;
+  if (part === "apart") return !!beast.apart;
   if (part === "health") return health.map(key => beast[key]);
   return turnParts[part].map(key => beast.turn?.[key]);
 }
 
-/** Action and bonus costs are independent of which cast the player can still share. */
+/** Action and bonus costs are independent of which cast the player can still share. A beast returns beside its Ranger with the
+ * HP that being near gives, so its return always owns the distance too. */
 export function beastParts({ before, after }: BeastChange) {
-  return parts.filter(part => !sameJson(value(before, part), value(after, part)));
+  const returned = !!before.beast.returning && after.beast.hp > 0;
+  return parts.filter(part => part === "apart" && returned || !sameJson(value(before, part), value(after, part)));
 }
 
 function restore(state: Body, part: Part, to: Body, offer?: BeastTurn["spell"]) {
   if (part === "vanished") {
     state.vanished = to.vanished;
+  } else if (part === "used") {
+    state.used = !!to.used;
+  } else if (part === "apart") {
+    if (to.beast.apart) state.beast.apart = true;
+    else delete state.beast.apart;
   } else if (part === "health") {
     for (const key of health) {
       if (to.beast[key] === undefined) delete state.beast[key];

@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { BEAST_MANEUVERS, BEAST_ORDERS, type BeastTurn, type PrimalBeast, type PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
+import { SPECIALIZATIONS } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
+import { activeSpecialization, petFamily } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
 import { Button } from "src/components/Button/Button.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
@@ -17,6 +19,15 @@ export function BeastActions({ desk, grant, beast }: { desk: BeastDesk; grant: P
   const { stamp, turn = {} } = beast;
   const down = rangerUnable(sheet);
   const locked = desk.locked || board.locked;
+  const pet = petFamily(grant, beast);
+  const title = (key: NonNullable<BeastTurn["order"]>) => key === "spell" ? `Cast ${pet ? SPECIALIZATIONS[pet.specialization].spell : "its spell"}` : names[key];
+  const cast = !!activeSpecialization(grant, beast) && !sheet.play.beastSpellSpent;
+  const choices = [...BEAST_ORDERS.map(key => [key, names[key]] as const), ...(cast ? [["spell", title("spell")] as const] : [])];
+  // A spell that has gone since it was picked asks again. It never turns into another order.
+  const gone = order === "spell" && !cast;
+  const command = (cost: "bonus" | "free", describe: string) => desk.run({
+    ...(order === "spell" ? { type: "spell" } : { type: "order", order }), cost, stamp, ...(cost === "bonus" && grant.training && extra && { maneuver: extra }),
+  }, order === "spell" ? `${title(order)}: the beast’s use is spent until your next Long Rest.` : describe);
   const attacks = turn.action ? 0 : Math.max(0, sheet.calculated.attacksPerAction - (turn.attacks ?? 0));
   const mark = markBoard?.beastMark;
   const quarry = mark && markBoard.quarries.find(row => row.id === mark.quarryId);
@@ -24,19 +35,17 @@ export function BeastActions({ desk, grant, beast }: { desk: BeastDesk; grant: P
   const strike = grant.fury ? "Two Strikes" : "One Strike";
   return <Entry title="Companion turn" meta={board.own ? "Your turn" : "Another turn"}>
     {board.own && <>
-      {turn.order ? <p>{turn.order === "strike" && turn.cost !== "free" ? strike : names[turn.order]}
+      {turn.order ? <p>{turn.order === "strike" && turn.cost !== "free" ? strike : title(turn.order)}
         {turn.maneuver && " + " + names[turn.maneuver]} · {turn.cost === "bonus" ? "Bonus Action spent" : turn.cost === "attack" ? "Attack exchanged" : "No order needed"}</p>
         : <>
           <p>{down ? "You’re incapacitated. The beast chooses its own action." : "The beast Dodges unless you give an order."}</p>
-          <Pick label="Beast action" choices={BEAST_ORDERS.map(key => [key, names[key]] as const)} value={order} change={choose} />
+          <Pick label="Beast action" choices={choices} value={order} change={choose} />
           {grant.training && !down && !turn.bonus && <Pick label="Extra maneuver with Bonus Action" value={extra} change={add}
             choices={[["", "None"], ...BEAST_MANEUVERS.map(key => [key, names[key]] as const)]} />}
           <div className={styles.line}>
-            {down ? <Button disabled={locked} onClick={() => void desk.run({ type: "order", cost: "free", order, stamp }, names[order])}>Act independently</Button>
+            {down ? <Button disabled={locked || gone} onClick={() => void command("free", title(order))}>Act independently</Button>
               : <>
-                <Button disabled={locked || !!turn.bonus} onClick={() => void desk.run({
-                  type: "order", cost: "bonus", order, stamp, ...(grant.training && extra && { maneuver: extra }),
-                }, "Order given.")}>Command · Bonus Action</Button>
+                <Button disabled={locked || gone || !!turn.bonus} onClick={() => void command("bonus", "Order given.")}>Command · Bonus Action</Button>
                 <Button disabled={locked || !attacks} onClick={() => void desk.run({ type: "order", cost: "attack", order: "strike", stamp }, "Attack exchanged.")}>
                   Trade one attack for Strike
                 </Button>

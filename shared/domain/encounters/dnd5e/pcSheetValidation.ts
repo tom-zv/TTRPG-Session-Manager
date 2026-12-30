@@ -530,7 +530,7 @@ const primalBeast = taggedVariant<PrimalBeastAction["type"]>("type", {
   revive: object({ type: choices("revive"), stamp: beastStamp, poolId, withinHour: confirmed }),
   return: object({ type: choices("return"), stamp: beastStamp, minutePassed: confirmed }),
   distance: object({ type: choices("distance"), stamp: beastStamp, within: flag }),
-  spell: object({ type: choices("spell"), stamp: beastStamp }),
+  spell: object({ type: choices("spell"), stamp: beastStamp, cost: optional(choices("bonus", "free")), maneuver: optional(choices(...BEAST_MANEUVERS)) }),
   ownerDied: object({ type: choices("ownerDied"), stamp: beastStamp }),
 });
 const rest = taggedVariant<PcRest["kind"]>("kind", {

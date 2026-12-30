@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { BeastMasteryAnswer, PrimalBeastAction, PrimalBeastLongRest } from "shared/DTO/pcSheets/ranger.js";
+import type { BeastMasteryAnswer, PrimalBeast, PrimalBeastAction, PrimalBeastLongRest } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { givenWeapon } from "./pcBeastMastery.js";
 import { pcMasteryMark } from "./pcMastery.js";
@@ -118,6 +118,72 @@ test("the beast's spell is one use for its Ranger until a completed Long Rest, w
   expect(again(summon(up, "bear"))).toBe(false);
   expect(again(after(used, sleep(used, plainLong)))).toBe(true);
   expect(again(run(start, { type: "damage", stamp: beast(start).stamp, amount: 99 }))).toBe(false);
+});
+
+test.each([["Beast Mastery", false], ["Survival", true]])("%s has each later benefit of the Beast Master once its class awards it", (_, survival) => {
+  const grant = (level: number, lost?: number) => {
+    const sheet = petHunter(level, survival);
+    const build = structuredClone(sheet.build);
+    build.features = build.features.filter(row => row.source.catalogId !== lost);
+    const { training, fury, share, markDie, warcraft } = primalCompanion(rebuilt(sheet, build))!.grant;
+    return [training, fury, share, markDie, warcraft?.specialized];
+  };
+  const special = survival ? undefined : true;
+  expect(grant(6)).toEqual([undefined, undefined, undefined, undefined, special]);
+  expect(grant(7)).toEqual([true, undefined, undefined, undefined, special]);
+  expect(grant(11)).toEqual([true, true, undefined, undefined, special]);
+  expect(grant(15)).toEqual([true, true, true, undefined, special]);
+  expect(grant(15, printed.fury)).toEqual([true, undefined, true, undefined, special]);
+});
+
+describe("the beast's spell on the running board", () => {
+  const live = (sheet: PcSheet, currentHp = sheet.vitals.currentHp): PcSheet => {
+    const vitals = { ...sheet.vitals, currentHp };
+    return { ...sheet, vitals, context: { ...sheet.context,
+      authority: { kind: "live", encounterId: 1, instanceId: 2, vitals, combat: { conditions: [], ownTurn: true } } as unknown as PcSheet["context"]["authority"] } };
+  };
+  const order = (sheet: PcSheet, action: object, own = true) => applyPcSheetCommand(sheet,
+    { kind: "primalBeast", action: { type: "spell", stamp: beast(sheet).stamp, ...action } as PrimalBeastAction, expected: sheet.revisions }, { beastLive: { own, round: 1 } });
+  const turned = (sheet: PcSheet, turn: PrimalBeast["turn"], change: Partial<PrimalBeast> = {}) =>
+    live({ ...sheet, play: { ...sheet.play, primalBeast: { ...beast(sheet), ...change, turn } } });
+  const start = summon(petHunter(7), "wolf");
+
+  test("takes the beast's action and the Hunter's Bonus Action, and nothing else", () => {
+    const sheet = turned(start, { action: "spell", attacks: 1, spell: { name: "Bless", at: 4 } });
+    const cast = order(sheet, { cost: "bonus", maneuver: "dodge" });
+    if (!cast.ok) throw new Error(JSON.stringify(cast.issue));
+    expect(cast.change.play).toEqual({ ...sheet.play, beastSpellSpent: true, primalBeast: { ...beast(sheet),
+      turn: { ...beast(sheet).turn, order: "spell", cost: "bonus", maneuver: "dodge", bonus: true } } });
+  });
+
+  test.each<[string, PcSheet, object, boolean?]>([
+    ["without a cost", live(start), {}],
+    ["for free while the Hunter is able", live(start), { cost: "free" }],
+    ["for a Bonus Action while the Hunter is down", live(start, 0), { cost: "bonus" }],
+    ["with a maneuver on a free action", live(start, 0), { cost: "free", maneuver: "dash" }],
+    ["with a maneuver before level 7", live(summon(petHunter(6), "wolf")), { cost: "bonus", maneuver: "dash" }],
+    ["on another turn", live(start), { cost: "bonus" }, false],
+    ["with the Bonus Action spent", turned(start, { bonus: true }), { cost: "bonus" }],
+    ["after another action", turned(start, { order: "dodge", cost: "free" }), { cost: "bonus" }],
+    ["while it is fallen", turned(start, {}, { hp: 0 }), { cost: "bonus" }],
+    ["while it is apart", turned(start, {}, { apart: true }), { cost: "bonus" }],
+    ["for Survival", live(summon(petHunter(7, true), "wolf")), { cost: "bonus" }],
+    ["by a beast from before families", turned(start, {}, { family: undefined }), { cost: "bonus" }],
+  ])("is refused %s", (_, sheet, action, own) => {
+    expect(order(sheet, action, own).ok).toBe(false);
+  });
+
+  test("a companion on the Ranger's own award takes no spell from a Hunter's award beside it", () => {
+    const hunter = start.ranger!.beasts![0];
+    const ranger = { ...hunter, featureId: "other" as PcFeatureId, warcraft: undefined };
+    const pair = live({ ...start, ranger: { ...start.ranger!, beasts: [hunter, ranger] }, play: { ...start.play, primalBeast: { ...beast(start), family: undefined, featureId: ranger.featureId } } });
+    expect(order(pair, { cost: "bonus" }).ok).toBe(false);
+    expect(order(pair, { type: "order", order: "strike", cost: "bonus", maneuver: "help" }).ok).toBe(true);
+  });
+
+  test("outside an encounter it has no cost", () => {
+    expect(act(start, { type: "spell", stamp: beast(start).stamp, cost: "bonus" }).ok).toBe(false);
+  });
 });
 
 describe("the weapon mastery given up for the beast's", () => {
@@ -413,9 +479,11 @@ test("a saved Hunter without the new fields gains nothing from a rest or a save"
 test("the decoder takes a family and never what follows from it", () => {
   const read = (action: unknown) => validatePcSheetCommand({ kind: "primalBeast", action, expected: { build: 1, play: 1 } }).ok;
   const wolf = { type: "summon", damage: "slashing", family: "wolf" };
-  const good: unknown[] = [wolf, { ...wolf, mastery: answer("longbow") }, { ...wolf, tamed: true, mastery: "none" }, { type: "distance", stamp: 2, within: false }, { type: "spell", stamp: 2 }];
+  const good: unknown[] = [wolf, { ...wolf, mastery: answer("longbow") }, { ...wolf, tamed: true, mastery: "none" }, { type: "distance", stamp: 2, within: false }, { type: "spell", stamp: 2 }, { type: "spell", stamp: 2, cost: "bonus", maneuver: "help" },
+    { type: "spell", stamp: 2, cost: "free" }];
   expect(good.map(read)).toEqual(good.map(() => true));
   const bad: unknown[] = [{ ...wolf, family: "serpent" }, { ...wolf, family: "toString" }, { ...wolf, tamed: false }, { ...wolf, specialization: "tenacity" },
-    { ...wolf, mastery: "Slow" }, { ...wolf, mastery: { ...answer("longbow") as object, property: "Push" } }, { type: "spell", stamp: 2, spell: "Haste" }, { type: "distance", stamp: 2 }];
+    { ...wolf, mastery: "Slow" }, { ...wolf, mastery: { ...answer("longbow") as object, property: "Push" } }, { type: "spell", stamp: 2, spell: "Haste" }, { type: "spell", stamp: 2, cost: "attack" },
+    { type: "order", stamp: 2, cost: "bonus", order: "spell" }, { type: "distance", stamp: 2 }];
   expect(bad.map(read)).toEqual(bad.map(() => false));
 });

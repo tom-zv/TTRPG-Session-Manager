@@ -92,6 +92,14 @@ test("Beast Mastery casts the family's spell once, and only within range", async
   expect(await screen.findByRole("button", { name: "Beast’s spell used" })).toBeDisabled();
 });
 
+test.each([
+  ["wolf", /Haste .* on you if you are within 30 ft\. .*your own concentration stays/],
+  ["bear", /Stoneskin .* on you if you are within its touch\. .*your own concentration stays/],
+] as const)("the %s's spell names its own range and concentration", async (family, text) => {
+  await open(hunter({ beast: { family } }));
+  expect(screen.getByText(text)).toBeVisible();
+});
+
 test("Tenacity shows the Ranger's own higher maximum as a table note", async () => {
   await open(hunter({ beast: { family: "bear", hp: 41 } }));
   expect(screen.getByText("AC 16 · 41/41 HP")).toBeVisible();
@@ -104,10 +112,10 @@ test("Survival has families but no specialization, and an encounter holds the sp
   expect(screen.queryByText(/Pet Specialization/)).toBeNull();
 });
 
-test("during an encounter the beast's spell waits", async () => {
+test("a bound sheet away from the board sends the beast's spell to My Sheet", async () => {
   await open(hunter({ bound: true, beast: {} }));
-  expect(button("Beast casts Haste")).toBeDisabled();
-  expect(screen.getByText("Record it on your sheet after this encounter.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /casts Haste/ })).toBeNull();
+  expect(screen.getByText(/Use My Sheet on the bound copy to have it cast/)).toBeVisible();
 });
 
 test("a mastery whose property the present family lacks says why it is idle", async () => {

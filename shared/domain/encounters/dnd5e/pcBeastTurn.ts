@@ -3,14 +3,14 @@ import type { PcSheet, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { linked } from "./combat/applications.js";
 import type { EffectsState } from "./combat/effectsState.js";
 import { pcIncapacitated } from "./pcConditions.js";
-import { refuseBeast, type BeastPlan } from "./pcBeastBody.js";
+import { refuseBeast, type BeastFailure, type BeastPlan } from "./pcBeastBody.js";
 
 export function beastOrder(action: PrimalBeastAction): action is BeastOrder {
   return action.type === "order" || action.type === "attack" || action.type === "reaction" || action.type === "share" || action.type === "markedHit";
 }
 
-export const beastBoardAction = (action: PrimalBeastAction) => beastOrder(action) || action.type === "revive" || action.type === "return";
-export const revisedMaster = (grant: PrimalBeastGrant) => !grant.printing && !grant.warcraft;
+export const beastBoardAction = (action: PrimalBeastAction) => beastOrder(action) || action.type === "spell" || action.type === "revive" || action.type === "return";
+export const revisedMaster = (grant: PrimalBeastGrant) => !grant.printing;
 
 /** Only a paid, still linked mark held by its original caster. The viewer also needs to see the quarry. */
 export function beastMark(effects: EffectsState | undefined, caster: number) {
@@ -52,28 +52,35 @@ export function beastCast(sheet: PcSheet, grant: PrimalBeastGrant, beast: Primal
   return { ...beast, turn };
 }
 
+/** Gives the beast its one action of the turn, with what that costs its Ranger. */
+export function commandBeast(sheet: PcSheet, grant: PrimalBeastGrant, turn: BeastTurn,
+  { order, cost, maneuver }: Required<Pick<BeastTurn, "order" | "cost">> & Pick<BeastTurn, "maneuver">, { own }: BeastBoard): BeastFailure | undefined {
+  if (!own) return refuseBeast("Wait for your turn.");
+  if (turn.order) return refuseBeast("The beast already acted.");
+  const down = rangerUnable(sheet);
+  if (cost === "free" ? !down && order !== "dodge" : down) return refuseBeast("Check whether the Ranger can give that order.");
+  if (maneuver && (!grant.training || cost !== "bonus")) return refuseBeast("Exceptional Training needs a Bonus Action command.");
+  if (cost === "bonus") {
+    if (turn.bonus) return refuseBeast("The Bonus Action is spent.");
+    turn.bonus = true;
+  }
+  if (cost === "attack" && order !== "strike") return refuseBeast("Exchange an attack only for Beast’s Strike.");
+  Object.assign(turn, { order, cost, ...(maneuver && { maneuver }) });
+}
+
 /** The table resolves hits, movement and range. Only the order, its cost and the confirmed benefits belong here. */
 export function planBeastOrder(sheet: PcSheet, grant: PrimalBeastGrant, beast: PrimalBeast, action: BeastOrder, board: BeastBoard): BeastPlan {
   const turn: BeastTurn = { ...beast.turn };
-  const down = rangerUnable(sheet);
   if (!beast.hp) return refuseBeast("The beast has fallen.");
-  if (action.type !== "reaction" && action.type !== "markedHit" && action.type !== "share" && !board.own) return refuseBeast("Wait for your turn.");
   switch (action.type) {
-    case "order":
-      if (turn.order) return refuseBeast("The beast already acted.");
-      if (action.cost === "free" ? !down && action.order !== "dodge" : down) return refuseBeast("Check whether the Ranger can give that order.");
-      if (action.maneuver && (!grant.training || action.cost !== "bonus")) return refuseBeast("Exceptional Training needs a Bonus Action command.");
-      if (action.cost === "bonus") {
-        if (turn.bonus) return refuseBeast("The Bonus Action is spent.");
-        turn.bonus = true;
-      }
-      if (action.cost === "attack" && action.order !== "strike") return refuseBeast("Exchange an attack only for Beast’s Strike.");
-      turn.order = action.order;
-      turn.cost = action.cost;
-      if (action.maneuver) turn.maneuver = action.maneuver;
+    case "order": {
+      const refused = commandBeast(sheet, grant, turn, action, board);
+      if (refused) return refused;
       break;
+    }
     case "attack":
-      if (down) return refuseBeast("You cannot attack right now.");
+      if (!board.own) return refuseBeast("Wait for your turn.");
+      if (rangerUnable(sheet)) return refuseBeast("You cannot attack right now.");
       break;
     case "reaction":
       if (turn.reaction) return refuseBeast("The beast already used its Reaction.");
