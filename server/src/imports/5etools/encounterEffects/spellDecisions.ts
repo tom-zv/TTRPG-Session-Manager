@@ -591,7 +591,7 @@ export const decisions: Decision[] = [
   {
     name: "False Life",
     scaling: "slot",
-    rules: { duration: manual, ...remind("2d4 + 4 Temporary HP, +5 per slot level above 1, until used or replaced.") },
+    rules: { duration: manual, ...remind("2d4 + 4 Temporary HP, +5 per slot level above 1. Keep the old amount or take the new one. The new grant ends when depleted, replaced or after a Long Rest.") },
   },
   {
     name: "Fear",

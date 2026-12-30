@@ -161,7 +161,7 @@ function checkTotal(total: number | null | undefined, roll: UseRoll, issues: Iss
 
 // ─── What follows ─────────────────────────────────────────────────────────────
 
-function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues, seat: UseBoard["seat"]): Settled {
+function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant[], intended: readonly UseMember[], issues: Issues, { seat, actor }: UseBoard): Settled {
   const { resolution } = use;
   const none = { rolls, outcomes: [] };
   if (rolls.kind !== resolution.kind) {
@@ -189,6 +189,19 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       }
     }
     return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "stabilize" }, affected: false })) };
+  }
+  if (resolution.kind === "tempHp" && rolls.kind === "tempHp") {
+    const total = checkTotal(rolls.total, resolution.roll, issues, "the temporary HP");
+    if (rolls.expected !== actor.tempHp || (!actor.tempHp && rolls.choice)) {
+      issues.block("answer", "Temporary HP changed. Review the current amount.");
+    } else if (actor.tempHp && !rolls.choice) {
+      issues.ask("Choose whether to keep or replace your temporary HP.");
+    } else if (total !== undefined && targets.length === 1) {
+      const choice = rolls.choice ?? "replace";
+      const amount = choice === "keep" ? actor.tempHp : total;
+      return { rolls, outcomes: [{ ...member(actor), effect: { kind: "tempHp", choice, amount }, affected: false }] };
+    }
+    return none;
   }
   if (resolution.kind === "heal" && rolls.kind === "heal") {
     const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
@@ -336,7 +349,7 @@ function routeOf(use: BoundUse, board: UseBoard, chosen: readonly UseMember[], t
   const friendly = targets.length === chosen.length && targets.every(target => sameMember(target, board.actor)
     || target.affiliation === "party" || target.affiliation === "ally");
   if (use.resolution.kind === "stabilize") return friendly && targets.every(row => row.canStabilize !== undefined) ? "direct" : "gm";
-  return (use.resolution.kind === "heal" || use.resolution.kind === "buff" || use.resolution.kind === "restore") && friendly ? "direct" : "gm";
+  return (use.resolution.kind === "tempHp" || use.resolution.kind === "heal" || use.resolution.kind === "buff" || use.resolution.kind === "restore") && friendly ? "direct" : "gm";
 }
 
 /**
@@ -354,7 +367,7 @@ export function reviewUse(intent: UseIntent, subject: UseSubject, board: UseBoar
   const chosen = (use.targeting.who === "self" && !intent.targets.length ? [board.actor] : intent.targets).map(member);
   const targets = checkTargets(chosen, board, use, issues);
   checkConcentration(intent, board, use, issues);
-  const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues, board.seat);
+  const { rolls, outcomes } = settle(use, intent.rolls, targets, chosen, issues, board);
   const status = issues.wrong.length ? "blocked" : issues.missing.length ? "incomplete" : "ready";
   const lasting = lastingOf(use);
   const recipients = outcomes.filter(outcome => outcome.affected).map(member);

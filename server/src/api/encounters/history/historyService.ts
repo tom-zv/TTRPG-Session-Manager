@@ -157,6 +157,9 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
     if (gm || own) {
       labels.add(label);
       if (alreadyMarked) labels.add("Already marked on sheet");
+      const { rolls } = action.actionUse.request.intent;
+      if (rolls.kind === "tempHp" && rolls.choice === "keep") labels.add(exact ? `Kept ${rolls.expected} temporary HP` : "Kept temporary HP");
+      if (rolls.kind === "tempHp" && rolls.choice === "replace") labels.add("Replaced temporary HP");
       if (attack) labels.add(({ hit: "Hit", critical: "Critical hit", miss: "Miss" })[attack]);
       if (strikes) labels.add(strikes.map(strike => {
         if (strike.attack === "miss") return "Miss";

@@ -23,7 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
-  | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
+  | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"
   | "xphb/lesser-restoration" | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
   | "xphb/guiding-bolt" | "xphb/shocking-grasp"
@@ -107,6 +107,8 @@ export interface RestorationCause {
 export type UseRolls =
   | { kind: "restore"; cause?: RestorationCause }
   | { kind: "stabilize" }
+  /** Only a positive balance calls for a choice, including a tie. */
+  | { kind: "tempHp"; expected: number; total?: number; choice?: "keep" | "replace" }
   | { kind: "heal"; total?: number }
   | { kind: "attacks"; attacks: UseStrike[] }
   | {
@@ -173,6 +175,7 @@ export interface UseLasting {
 export type UseResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; range: number; lasting?: never }
+  | { kind: "tempHp"; roll: UseRoll; lasting?: never }
   | { kind: "heal"; roll: UseRoll }
   | {
     kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never;
@@ -275,7 +278,7 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   restoration?: RestorationCause;
 }
 
-export interface UseActor extends UseParticipant, Pick<DnD5eEntityState, "currentHp"> {
+export interface UseActor extends UseParticipant, Pick<DnD5eEntityState, "currentHp" | "tempHp"> {
   mocked?: boolean;
   conditions: readonly { name: string }[];
 }
@@ -321,6 +324,8 @@ export type UseOutcome = UseMember & {
     | { kind: "none" }
     | { kind: "restore"; cause: RestorationCause }
     | { kind: "stabilize" }
+    /** The resulting balance, never an amount to add. */
+    | { kind: "tempHp"; amount: number; choice: "keep" | "replace" }
     | { kind: "heal"; amount: number }
     /** Whole portions with the share to take of each, as the damage review reads them. */
     | { kind: "damage"; portions: DamagePortion[]; share: RolledShare };

@@ -6,7 +6,7 @@ import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { damageFeatures, healingFeatures, restorationChanges, secondWindFeatures, stabilizationChanges } from "./modifiers.js";
+import { damageFeatures, falseLifeChanges, healingFeatures, restorationChanges, secondWindFeatures, stabilizationChanges } from "./modifiers.js";
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, sameComponents, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
@@ -84,7 +84,8 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
   if (definition.ordinaryClass && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
-    notes.push(definition.resolution.kind === "restore" || definition.key === "xphb/blade-ward" ? "Use the sheet and Effect for Metamagic."
+    notes.push(definition.resolution.kind === "tempHp" ? "Resolve Metamagic on the sheet."
+      : definition.resolution.kind === "restore" || definition.key === "xphb/blade-ward" ? "Use the sheet and Effect for Metamagic."
       : definition.key === "xphb/blindness-deafness"
       ? "Use the sheet and Effect for Innate Sorcery or Metamagic, including Twinned Spell."
       : "Use the sheet and Damage for Innate Sorcery or Metamagic.");
@@ -173,6 +174,8 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
   const flat = (agonizing ?? bonus > 0) ? bonus : 0;
   const invocation = bonus ? { agonizing: bonus } : {};
   switch (resolution.kind) {
+    case "tempHp":
+      return { kind: "tempHp", roll: roll(resolution.dice, resolution.flat + resolution.flatPerLevel * above) };
     case "heal":
       return spell.abilityModifier === undefined ? missing : { kind: "heal", roll: roll(resolution.dice, spell.abilityModifier) };
     case "attacks": {
@@ -216,6 +219,9 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   const held = resolution.kind !== "heal" && resolution.lasting?.concentration ? sheetConcentration(sheet) : undefined;
   if (held) {
     return refuse("modified", `The sheet is concentrating on ${held}, which this would end. End it on the sheet first, or cast ${name} there and use Effect.`);
+  }
+  if (resolution.kind === "tempHp" && falseLifeChanges(sheet.build)) {
+    return refuse("modified", "Another feature can change this cast. Use the sheet and resolve temporary HP manually.");
   }
   if (resolution.kind === "restore" && restorationChanges(sheet.build)) {
     return refuse("modified", "A ward or other feature can change this cast. Use the sheet and Effect.");

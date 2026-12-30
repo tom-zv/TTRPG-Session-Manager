@@ -35,7 +35,7 @@ import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse; lasting?: ActionEffect } & (
-  | { heals: Extract<DnD5eEncounterEvent, { type: "heal" }>[] }
+  | { benefits: Extract<DnD5eEncounterEvent, { type: "heal" | "setTempHp" }>[] }
   | { stabilize: Extract<DnD5eEncounterEvent, { type: "stabilize" }> }
   | { hit?: DamageRequest }
   | { strikes: PreparedStrike[] }
@@ -279,13 +279,20 @@ export async function prepareActionUse(
     const [outcome] = outcomes;
     if (outcomes.length !== 1 || outcome.effect.kind !== "stabilize") throw new Error("Missing stabilization outcome.");
     prepared = { record, stabilize: { type: "stabilize", values: { targetId: outcome.instanceId } } };
+  } else if (resolution.kind === "tempHp") {
+    const [outcome] = outcomes;
+    if (outcomes.length !== 1 || outcome.effect.kind !== "tempHp") throw new Error("Missing temporary HP outcome.");
+    // A new grant can end the old source even on a tie. Keeping it only pays for the cast.
+    prepared = { record, benefits: outcome.effect.choice === "keep" ? [] : [
+      { type: "setTempHp", values: { source, targetId: outcome.instanceId, tempHp: outcome.effect.amount } },
+    ] };
   } else if (resolution.kind === "heal") {
     if (outcomes.length !== targets.length) throw new Error("Missing healing outcome.");
     const heals = outcomes.map(({ instanceId, effect }) => {
       if (effect.kind !== "heal") throw new Error("Missing healing outcome.");
       return { type: "heal", values: { source, amount: effect.amount, targetId: instanceId } } as const;
     });
-    prepared = { record, heals };
+    prepared = { record, benefits: heals };
   }
   if (sheet.kind === "alreadyMarked") {
     record.alreadyMarked = true;
@@ -303,6 +310,7 @@ export async function prepareActionUse(
   const sheetUse = { entityId: actor.templateId, use: { name: label, spell, costs }, pools,
     ...(monk && { monk }), ...(cast && { cast }) };
   const hits = "strikes" in prepared ? prepared.strikes.some(strike => strike.attack !== "miss") : "hit" in prepared && !!prepared.hit;
-  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { hits });
+  const grant = "benefits" in prepared && prepared.benefits.some(event => event.type === "setTempHp");
+  authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences: hits || grant });
   return { ...prepared, sheetUse };
 }

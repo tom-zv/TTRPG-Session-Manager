@@ -50,6 +50,13 @@ export function stabilizationChanges(build: PcBuild) {
       texts(feature).some(text => /\bspare the dying\b/i.test(useWords(text))));
 }
 
+/** A slotted Necromancy cast can heal another creature or trigger a surge. */
+export function falseLifeChanges(build: PcBuild) {
+  return build.classes.some(row => /^(?:Necromancer|Wild Magic(?: Sorcery)?)$/i.test(row.subclass?.name.trim() ?? "")) ||
+    build.features.some(feature => /^(?:Necromancy Spellbook|Undead Vitality|Necromancy Adept|Wild Magic Surge|Tides of Chaos|Fiendish Vigor)$/i.test(feature.source.name.trim()) ||
+      texts(feature).some(text => /\bcast\b[^.]*\b(?:Necromancy|False Life)\b|\b(?:additional|extra|more) temporary hit points\b/i.test(useWords(text))));
+}
+
 /** An Abjuration spell can also raise a ward, even when cast through another class. */
 export function restorationChanges(build: PcBuild) {
   return build.classes.some(row => /^(?:Abjurer|School of Abjuration|Abjuration)$/i.test(row.subclass?.name.trim() ?? "")) ||

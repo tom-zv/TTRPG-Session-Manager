@@ -104,6 +104,8 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   const id = intent.actor.templateId;
   const ids = new Set([id, ...intent.targets.map(target => target.templateId)]);
   const { rolls } = intent;
+  // Only the caster chooses whether to replace their own temporary HP.
+  if (rolls.kind === "tempHp") throw new ValidationError("Apply this action directly.");
   const restoreTarget = rolls.kind === "restore" ? intent.targets[0]?.instanceId : undefined;
   if (rolls.kind === "restore") {
     const source = state.effects?.applications.find(app => app.id === rolls.cause?.applicationId)?.source;

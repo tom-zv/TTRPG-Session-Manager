@@ -627,9 +627,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (actionUse) {
     for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
-    if (actionUse.request.intent.rolls.kind === "stabilize") {
-      // The caster could act, and the recipient was alive even if already stable.
-      const { actor, targets } = actionUse.request.intent;
+    const { actor, targets, impairment, rolls } = actionUse.request.intent;
+    if (rolls.kind === "tempHp" || rolls.kind === "stabilize") {
+      // Keep depends on the original balance even though it writes no HP.
+      if (rolls.kind === "tempHp") read.add(`vitals:${actor.instanceId}`);
       read.add("turn").add(`zeroHp:${actor.instanceId}`);
       for (const { instanceId } of [actor, ...targets]) {
         read.add(`conditions:${instanceId}`).add(`exhaustion:${instanceId}`);
@@ -637,9 +638,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       if (!recordedBy.isGm) read.add("settings:visibility").add(`metadata:${targets[0].instanceId}`);
     }
     // Restoring a dismissed casting cannot create an overlap that the next cast ruled out.
-    const { impairment, rolls } = actionUse.request.intent;
     if (rolls.kind === "restore") {
-      const { actor, targets: [target] } = actionUse.request.intent;
+      const [target] = targets;
       read.add("turn").add(`zeroHp:${actor.instanceId}`).add(`conditions:${actor.instanceId}`).add(`exhaustion:${actor.instanceId}`);
       read.add(`linkEdit:restoration:${target.instanceId}`).add(`linkEdit:blindnessDeafness:${target.instanceId}`).add(`conditions:${target.instanceId}`);
       if (!recordedBy.isGm) read.add(`metadata:${target.instanceId}`);

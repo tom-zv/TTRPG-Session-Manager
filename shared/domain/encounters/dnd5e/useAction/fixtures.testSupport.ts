@@ -170,7 +170,7 @@ export const participant = (instanceId: number, changes: Partial<UseParticipant>
   ({ instanceId, templateId: 100 + instanceId, inGrave: false, affiliation: "enemy", ...changes });
 
 export function board(seat: UseBoard["seat"], others: UseParticipant[] = [], changes: Partial<UseBoard> = {}, actor: Partial<UseActor> = {}): UseBoard {
-  const own: UseActor = { ...PC, inGrave: false, affiliation: "party", currentHp: 20, conditions: [], ...actor };
+  const own: UseActor = { ...PC, inGrave: false, affiliation: "party", currentHp: 20, tempHp: 0, conditions: [], ...actor };
   return { seat, turn, actor: own, ownTurn: true, participants: [own, ...others], ...changes };
 }
 

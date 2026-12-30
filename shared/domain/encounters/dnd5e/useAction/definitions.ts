@@ -16,6 +16,7 @@ interface SpellDice {
 type SpellResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; lasting?: never }
+  | { kind: "tempHp"; dice: SpellDice; flat: number; flatPerLevel: number; lasting?: never }
   | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
   | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
   | { kind: "attack"; melee?: boolean; damageType: string; dice: SpellDice; lasting?: UseLasting }
@@ -61,6 +62,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     key: "xphb/spare-the-dying", revision: 1, name: "Spare the Dying", book: "XPHB", level: 0, text: "293yluolchi", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
     resolution: { kind: "stabilize" },
+  },
+  {
+    // PHB 2024 pp. 29, 271
+    key: "xphb/false-life", revision: 1, name: "False Life", book: "XPHB", level: 1, text: "2bfm6jo2p6f", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0iym1hdy18w" },
+    byHand: ["Check V, S and M (a drop of alcohol or a focus). Temporary HP last until depleted, replaced or you finish a Long Rest."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "tempHp", dice: { count: 2, sides: 4, perLevel: 0 }, flat: 4, flatPerLevel: 5 },
   },
   {
     // PHB 2024 p. 239

@@ -466,9 +466,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, approval);
             this.actionUse = prepared.record;
             this.paidReaction = prepared.sheetUse;
-            if ("heals" in prepared) {
-                for (const heal of prepared.heals) this.authorizeEvent(heal, user);
-                this.sheetEvents = prepared.heals;
+            if ("benefits" in prepared) {
+                for (const benefit of prepared.benefits) this.authorizeEvent(benefit, user);
+                this.sheetEvents = prepared.benefits;
             } else if ("stabilize" in prepared) {
                 // Only the locked Use review can authorize this benefit on another player's ally.
                 this.sheetEvents = [prepared.stabilize];
