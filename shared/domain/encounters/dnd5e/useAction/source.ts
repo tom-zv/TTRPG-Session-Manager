@@ -10,12 +10,13 @@ import type { UseBinding, UseRefusal, UseRefusalCode } from "./types.js";
  * The records behind a sheet's copy, as the acting user may read them. A copy keeps its text when the Compendium changes,
  * so a sheet alone cannot say that the campaign still plays the printed rule.
  *
- * `sheet` is enough for a draft. To apply, the server reads the one record the use names in its own transaction and gives
- * it here, null when that user cannot read it.
+ * `sheet` is enough for a draft. To apply, the server reads the grant's records in its own transaction.
+ * Only the records available to that user can establish the grant.
  */
 export type UseEvidence =
   | { from: "sheet" }
-  | { from: "record"; spell: UseSpellRecord | null; agonizing?: UseOptionRecord | null; tome?: UseOptionRecord | null }
+  | { from: "record"; spell: UseSpellRecord | null; slotClass?: Pick<PcCatalogOptionDetail, "id" | "kind" | "name" | "source" | "origin">;
+      agonizing?: UseOptionRecord | null; tome?: UseOptionRecord | null }
   | { from: "record"; option: UseOptionRecord | null };
 
 export type UseSpellRecord = Pick<Spell,

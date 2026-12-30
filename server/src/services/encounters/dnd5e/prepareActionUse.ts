@@ -12,7 +12,7 @@ import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js"
 import { deadForHealing, directBenefitTarget, actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { PcAbility, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseEvidence } from "shared/domain/encounters/dnd5e/useAction/source.js";
-import { spellDefinition, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import { spellDefinition, SPELL_DEFINITIONS, PARALYZING_TENTACLES } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { agonizingBlast, tomeGrant } from "shared/domain/encounters/dnd5e/useAction/invocations.js";
 import { halfDamageTraits } from "shared/domain/encounters/dnd5e/useAction/modifiers.js";
 import type { UseMember, UseOutcome, UsePreview, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -47,6 +47,12 @@ export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, she
     const row = spell?.spellId && await fetchSpellById(db, spell.spellId, viewer);
     const optionId = spell?.level === 0 ? sheet.build.features.find(agonizingBlast)?.source.catalogId : undefined;
     const option = (optionId: number) => readPcCatalogOption({ campaignId: viewer.campaignId, includeHidden: viewer.isGm, optionId }, db);
+    if (spell && SPELL_DEFINITIONS.some(definition => definition.ordinarySlot && definition.name === spell.name)) {
+      const grant = sheet.build.spellSources.find(entry => entry.id === spell.sourceId);
+      const id = sheet.build.classes.find(entry => entry.id === grant?.classId)?.origin.catalogId;
+      const slotClass = id && await option(id);
+      return { from: "record", spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null, ...(slotClass && { slotClass }) };
+    }
     const agonizing = optionId && await option(optionId);
     const tomeId = spell && agonizing && tomeGrant(sheet, spell)?.source.catalogId;
     const tome = tomeId && await option(tomeId);

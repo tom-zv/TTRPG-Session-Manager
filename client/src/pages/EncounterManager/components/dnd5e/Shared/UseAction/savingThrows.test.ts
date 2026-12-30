@@ -40,5 +40,7 @@ test("Blight never offers dice for a Plant, even with Magic Resistance, or when 
   expect(check("Plant").dice).toBeUndefined();
   expect(check("").dice).toBeUndefined();
   expect(check("plant or beast").dice).toBeUndefined();
+  expect(check("swarm of Tiny plants").dice).toBeUndefined();
+  expect(check("humanoid (plant)").dice).toBeUndefined();
   expect(check("undead").dice).toBeDefined();
 });

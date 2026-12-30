@@ -150,5 +150,6 @@ export function halfDamageTraits({ traits = [] }: Pick<DnD5eEntityDetails, "trai
 export function blightTarget(creatureType?: string | null) {
   const type = creatureType?.trim();
   if (!type || /\bor\b|[,/]/i.test(type)) return "unknown";
-  return /^plant\b/i.test(type) ? "plant" : "other";
+  if (/^plant$/i.test(type)) return "plant";
+  return /\bplants?\b/i.test(type) ? "unknown" : "other";
 }

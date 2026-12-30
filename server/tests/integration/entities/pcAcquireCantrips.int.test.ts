@@ -301,39 +301,43 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
       const pool = sheet.calculated.pools.find(pool => pool.id === `slot:${castLevel}`)!;
       expect(pool.slotLevel).toBe(castLevel);
       const payment = { kind: "slot", poolId: pool.id, marked: false } as const;
-      expect.soft(offer, `${row.name} (${spell.details?.components})`).toMatchObject({ applies: true, definition: { key } });
-      expect.soft(bindPcUse(sheet, source, payment, evidence), row.name).toMatchObject({
+      expect(offer, `${row.name} (${spell.details?.components})`).toMatchObject({ applies: true, definition: { key } });
+      expect(bindPcUse(sheet, source, payment, evidence), row.name).toMatchObject({
         ok: true, use: { castLevel, resolution: { kind: "save", ability: "con", dc: spell.dc,
           damage: { damageType, roll: { text: roll } } } },
       });
       const other = { ...spell, sourceId: "another-grant" as PcSpellSourceId };
       const mixed = { ...sheet, calculated: { ...sheet.calculated, spells: [...sheet.calculated.spells, other] } };
-      expect.soft(pcUseOffer(mixed, source, { from: "sheet" })).toMatchObject({ code: "ambiguous" });
-      expect.soft(bindPcUse(mixed, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
-      if (row.name === "Circle of Death") {
-        const record = evidence.spell;
-        for (const edit of [{ materialCostCp: 100 }, { materialConsumed: !record.materialConsumed }]) {
-          expect.soft(bindPcUse(sheet, source, payment, { ...evidence, spell: { ...record, ...edit } })).toMatchObject({
-            ok: false, refusal: { code: "edited" },
-          });
-        }
-        const changed = { ...spell, details: { ...spell.details!, materialCost: "worth 1 GP" } };
-        const copies = sheet.calculated.spells.map(entry => entry === spell ? changed : entry);
-        expect.soft(pcUseOffer({ ...sheet, calculated: { ...sheet.calculated, spells: copies } }, source, { from: "sheet" }))
-          .toMatchObject({ code: "edited" });
-      }
-      if (row.name === "Cone of Cold") {
-        const features = [...sheet.build.features, { id: "sculpt" as PcFeatureId, name: "Safe targets",
-          source: { name: "Sculpt Spells", book: "XPHB" }, category: "subclass" as const, choices: [], paragraphs: [] }];
-        const sculptor = { ...sheet, build: { ...sheet.build, features } };
-        expect.soft(bindPcUse(sculptor, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
-      }
+      expect(pcUseOffer(mixed, source, { from: "sheet" })).toMatchObject({ code: "ambiguous" });
+      expect(bindPcUse(mixed, source, payment, evidence)).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
       const cast = { kind: "cast", ...target, expected: sheet.revisions };
       await app.command({ ...cast, payment: { kind: "slot", poolId: `slot:${row.level - 1}` } }).expect(409);
       await app.command({ ...cast, payment: { kind: "slot", poolId: pool.id } }).expect(200);
       sheet = await app.read();
       expect(sheet.calculated.pools.find(entry => entry.id === pool.id)!.current).toBe(pool.current - 1);
     }
+
+    // A prior slot mark at zero still checks components and class riders.
+    const payment = { kind: "slot", poolId: "slot:7", marked: true } as const;
+    const circle = await binding(app, sheet, "Circle of Death", sourceId);
+    const { source, evidence } = circle;
+    if (!("spell" in evidence) || !evidence.spell) throw new Error("Expected the imported Circle of Death");
+    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({ ok: true });
+    for (const edit of [{ materialCostCp: 100 }, { materialConsumed: true }]) {
+      expect(bindPcUse(sheet, source, payment, { ...evidence, spell: { ...evidence.spell, ...edit } })).toMatchObject({
+        ok: false, refusal: { code: "edited" },
+      });
+    }
+    const copies = sheet.calculated.spells.map(spell => spell.id === source.spellId
+      ? { ...spell, details: { ...spell.details!, materialCost: "worth 1 GP" } } : spell);
+    expect(pcUseOffer({ ...sheet, calculated: { ...sheet.calculated, spells: copies } }, source, { from: "sheet" }))
+      .toMatchObject({ code: "edited" });
+
+    const cone = await binding(app, sheet, "Cone of Cold", sourceId);
+    const features = [...sheet.build.features, { id: "sculpt" as PcFeatureId, name: "Safe targets",
+      source: { name: "Sculpt Spells", book: "XPHB" }, category: "subclass" as const, choices: [], paragraphs: [] }];
+    const sculptor = { ...sheet, build: { ...sheet.build, features } };
+    expect(bindPcUse(sculptor, cone.source, payment, cone.evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
   });
 
   test("a Warlock's imported Circle of Death uses Mystic Arcanum without offering a slot cast", async () => {

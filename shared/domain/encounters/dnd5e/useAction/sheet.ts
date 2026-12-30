@@ -58,7 +58,7 @@ const spareRange = (tiersAboveFirst: number) => 15 * 2 ** tiersAboveFirst;
 
 // The same spell record can also come from a subclass, a feature or an older list.
 // Only a normal level choice proves the timing and range we offer here.
-function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[]) {
+function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[], evidence: UseEvidence) {
   const source = sheet.build.spellSources.find(row => row.id === spell.sourceId);
   const owner = sheet.build.classes.find(row => row.id === source?.classId);
   if (!source || source.featureId || !owner || owner.origin.book !== "XPHB" ||
@@ -67,8 +67,15 @@ function levelChoice(sheet: PcSheet, spell: PcSpellView, classes: string[]) {
   const marks = pcSpellMarks(owner.origin).filter(row => row.id === spell.id);
   if (marks.length !== 1 || marks[0].line !== "level" || !marks[0].classLevel) return false;
   if (spell.level === 0) return true;
+  // The class rules saved at acquisition can themselves be a local edit.
+  if (evidence.from === "record") {
+    const record = "spell" in evidence && evidence.slotClass;
+    if (!record || record.id !== owner.origin.catalogId || record.kind !== "class" || record.origin !== "imported" ||
+        record.name !== owner.origin.name || record.source !== owner.origin.book) return false;
+  } else if ((sheet.catalogStates?.[`class:${owner.id}`] ?? "current") !== "current") return false;
+  const ability = owner.origin.name === "Wizard" ? "int" : owner.origin.name === "Druid" ? "wis" : "cha";
   return spell.availability !== "alwaysPrepared" && !spell.atWill && spell.withSlot !== false && spell.castLevel === undefined &&
-    !spell.druidGrant && spell.ability !== undefined && spell.ability === classCasting(owner).ability && spell.dcOverride === undefined && source.dcOverride === undefined;
+    !spell.druidGrant && spell.ability === ability && classCasting(owner).ability === ability && spell.dcOverride === undefined && source.dcOverride === undefined;
 }
 
 const FOCUS = "Cast on the sheet with your Artificer focus first, then use the already marked slot.";
@@ -78,7 +85,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   if (definition.ordinarySlot && sheet.build.classes.some(row => row.origin.name === "Sorcerer")) {
     notes.push("Use the sheet and Damage for Innate Sorcery or Metamagic.");
   }
-  if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") {
+  if (definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter" || definition.key === "xphb/blight") {
     if (sheet.build.features.some(feature => feature.source.name === "Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
     if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
     if (sheet.build.features.some(feature => feature.source.name === "Psionic Sorcery")) notes.push("Use the sheet and manual tools for a cast with Sorcery Points.");
@@ -130,13 +137,13 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
     if (record.origin !== "imported" || spellRecordText(record) !== definition.text) return refused("edited", EDITED);
   }
   if (definition.ordinarySlot) {
-    if (!levelChoice(sheet, spell, definition.ordinarySlot.classes)) {
+    if (!levelChoice(sheet, spell, definition.ordinarySlot.classes, evidence)) {
       return refused("modified", "Only an ordinary class level choice paid with a spell slot is supported. Resolve this grant on the sheet.");
     }
     if (!sameComponents(spell, evidence, definition.ordinarySlot.components)) return refused("edited", EDITED);
   }
   if (definition.resolution.kind === "stabilize") {
-    if (!levelChoice(sheet, spell, ["Cleric", "Druid"]) || stabilizationChanges(sheet.build)) {
+    if (!levelChoice(sheet, spell, ["Cleric", "Druid"], evidence) || stabilizationChanges(sheet.build)) {
       return refused("modified", "Use the sheet and resolve this grant manually. Only an ordinary Cleric or Druid cantrip choice is supported.");
     }
     return { ok: true, value: { spell, definition, fingerprint: definition.text, bonus: 0, needsFocus: false } };

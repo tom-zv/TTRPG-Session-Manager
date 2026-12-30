@@ -1552,8 +1552,21 @@ async function wizardSave(name: string, rank: number, monster: object) {
       { kind: "slot", poolId: slot, marked }, { kind: "save", marks: [{ instanceId: CAPTAIN, mark }], damage });
     return { ...t.draft(intent, CAPTAIN), saveDc: grant.dc, saveDefenses: [noDefense(CAPTAIN)] };
   };
-  return { ...t, cast, left };
+  const changeAbility = async () => {
+    const metadata = wizard.authoring?.metadata;
+    if (!metadata?.spellcasting) throw new Error("Expected Wizard casting rules");
+    await world.edit(wizard.id, { metadata: { ...metadata, spellcasting: { ...metadata.spellcasting, ability: "wis" } } });
+  };
+  return { ...t, cast, left, changeAbility };
 }
+
+test.skipIf(!pinned)("a Wizard class edit after opening Cone of Cold prevents the cast without spending a slot", async () => {
+  const t = await wizardSave("Cone of Cold", 5, { type: "beast" });
+  const attempt = t.cast(16, "fail");
+  await t.changeAbility();
+  expect(await t.apply(attempt, t.table)).toMatchObject({ success: false, error: expect.stringMatching(/class/) });
+  expect([await t.hp(CAPTAIN), await t.left()]).toEqual([30, 1]);
+});
 
 test.skipIf(!pinned)("Blight rechecks the GM’s Plant target before accepting a save and spending the slot", async () => {
   const t = await wizardSave("Blight", 4, { type: "plant" });
