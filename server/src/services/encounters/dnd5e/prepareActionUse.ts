@@ -1,4 +1,5 @@
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { conditionLabel } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { prepareActionEffect, type ActionEffect } from "./actionEffects.js";
 import type { ApprovedProposal } from "./actionProposals.js";
 import type { PoolConnection } from "mysql2/promise";
@@ -249,7 +250,7 @@ export async function prepareActionUse(
   if (!resolved) throw new Error("Missing action outcome.");
   const { outcomes, use: { name: label, sheet, castLevel, resolution } } = resolved;
   const cure = outcomes[0]?.effect;
-  const ended = cure?.kind === "restore" ? ` · End ${cure.cause.condition === "blinded" ? "Blinded" : "Deafened"}` : "";
+  const ended = cure?.kind === "restore" ? ` · End ${conditionLabel(cure.cause.condition)}` : "";
   const action = intent.impairment ? `${label} · ${intent.impairment === "blinded" ? "Blinded" : "Deafened"}` : label;
   const record: NonNullable<NewAction["actionUse"]> = {
     request, label: castLevel ? `${action}${ended} · level ${castLevel} slot` : action, ...(requestedBy !== undefined && { requestedBy }),

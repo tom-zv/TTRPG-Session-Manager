@@ -442,7 +442,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!base.value.endsWhen) delete base.value.endsWhen;
     const app: EffectApplication = {
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }),
-      ...(cast?.name === "blindnessDeafness" && { originalTracking: true }),
+      ...((cast?.name === "blindnessDeafness" || cast?.name === "colorSpray" || cast?.name === "rayOfSickness") && { originalTracking: true }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,

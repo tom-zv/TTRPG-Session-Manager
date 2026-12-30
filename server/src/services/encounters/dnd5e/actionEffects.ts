@@ -18,6 +18,8 @@ export type ActionEffect = {
 
 const riders = new Map<string, SpellRider>([
   ["core/spells/blindness-deafness", "blindnessDeafness"],
+  ["core/spells/color-spray", "colorSpray"],
+  ["core/spells/ray-of-sickness", "rayOfSickness"],
   ["core/spells/chill-touch", "chillTouch"],
   ["core/spells/vicious-mockery", "viciousMockery"],
   ["core/spells/guiding-bolt", "guidingBolt"],

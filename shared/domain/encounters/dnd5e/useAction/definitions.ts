@@ -260,7 +260,7 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     // PHB 2024 pp. 248, 291
     key: "xphb/lesser-restoration", revision: 1, name: "Lesser Restoration", book: "XPHB", level: 2, text: "2f1xu98ddpr", timing: "bonus action", applies: true,
     ordinarySlot: { classes: ["Bard", "Cleric", "Druid", "Paladin", "Ranger"], components: "17g64q4awoz" },
-    byHand: ["Only a single effect from Blindness/Deafness is supported. Use the sheet and Effect for other causes or special cures."],
+    byHand: ["End one condition from Blindness/Deafness, Color Spray or Ray of Sickness. Use the sheet and Effect for other causes or special cures."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "restore" },
   },

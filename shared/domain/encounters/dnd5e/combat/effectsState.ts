@@ -5,7 +5,8 @@ import type { SlotId } from "./rosterTypes.js";
 import type { BuriedTurn, EffectClock } from "./timing.js";
 
 export type ApplicationSource = number | "manual" | "environment";
-export type SpellRider = "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar" | "blindnessDeafness";
+export type SpellRider = "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar"
+  | "blindnessDeafness" | "colorSpray" | "rayOfSickness";
 
 export interface EffectRecipient {
   readonly id: number;
@@ -28,7 +29,7 @@ export interface EffectApplication {
   /** The verified cast that put it here, set by the server alone. An edit keeps it. */
   readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };
-  /** Blindness/Deafness still has the original tracking. Clocks and saves also advance revision. */
+  /** A curable spell still has its original tracking. Clocks and saves also advance revision. */
   originalTracking?: true;
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;

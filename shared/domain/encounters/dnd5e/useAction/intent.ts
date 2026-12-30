@@ -134,7 +134,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
         const row = object(cause, "rolls.cause", ["applicationId", "recipientId", "revision", "condition"]);
         return { kind, cause: {
           applicationId: whole(row.applicationId, "rolls.cause.applicationId"), recipientId: whole(row.recipientId, "rolls.cause.recipientId"),
-          revision: whole(row.revision, "rolls.cause.revision"), condition: oneOf(row.condition, "rolls.cause.condition", ["blinded", "deafened"]),
+          revision: whole(row.revision, "rolls.cause.revision"), condition: oneOf(row.condition, "rolls.cause.condition", ["blinded", "deafened", "poisoned"]),
         } };
       }
       case "stabilize":

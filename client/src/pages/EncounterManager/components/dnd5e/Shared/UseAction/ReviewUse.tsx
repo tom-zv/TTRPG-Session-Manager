@@ -123,8 +123,9 @@ export function ReviewUse(props: ChoiceProps) {
   const original = sent && target && proposal?.intent.targets[0]?.instanceId === target.instanceId;
   const mismatch = cause && sent && (cause.condition !== sent.condition || original && !sameJson(cause, sent));
   if (mismatch) blocked = "This target no longer matches the requested cure. Choose another or send it back.";
+  const repeats = cause && roster?.effects?.applications.some(app => app.id === cause.applicationId && app.snapshot.saves.length);
   const cure = cause && !mismatch ? {
-    label: `End ${conditionList([cause.condition])} and its repeat saves`,
+    label: `End ${conditionList([cause.condition])}${repeats ? " and its repeat saves" : ""}`,
     checked: sameJson(use.cure, cause),
     change: (checked: boolean) => change({ cure: checked ? cause : undefined }),
   } : undefined;

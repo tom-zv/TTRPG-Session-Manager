@@ -105,3 +105,25 @@ test("Lesser Restoration needs one public, verified cause even when the badge an
     preset: { name: "Poison", conditions: [{ name: "poisoned" }, { name: "paralyzed", dependsOn: "poisoned" }] } });
   expect(target({ ...board, effects: other! })).toEqual(unknown);
 });
+
+test.each([
+  ["colorSpray", "blinded"], ["rayOfSickness", "poisoned"],
+] as const)("Lesser Restoration recognizes an unchanged %s, even under a different display name", (name, condition) => {
+  const board = withRider(encounterState([encounterEntity(0), encounterEntity(1)]), name);
+  const [cast] = board.effects.applications;
+  const cure = (current = board) => actionBoardFacts(current, "run", false, current.entityStates[1],
+    [current.entityStates[1]], () => ({ role: "pc", name: "Lin" }), 1).participants[0].restoration;
+  expect(cure()).toEqual({ applicationId: cast.id, recipientId: cast.recipients[0].id, revision: cast.revision, condition });
+  const hidden = structuredClone(board);
+  hidden.entityStates[0].hidden = true;
+  expect(cure(hidden)).toBeUndefined();
+  const old = structuredClone(board);
+  old.effects.applications = [{ ...cast, cast: undefined, originalTracking: undefined }];
+  expect(cure(old)).toBeUndefined();
+  // An edit can leave the condition and the shared snapshot unchanged.
+  const edited = changeEffects(board.effects, board, { type: "recipient", applicationId: cast.id, revision: cast.revision,
+    recipientId: cast.recipients[0].id, overrides: { duration: { kind: "manual" } } });
+  expect(cure({ ...board, effects: edited! })).toBeUndefined();
+  const overlap = withRider(board, "colorSpray");
+  expect(cure(overlap)).toBeUndefined();
+});

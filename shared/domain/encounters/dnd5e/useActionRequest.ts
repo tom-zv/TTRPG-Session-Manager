@@ -79,16 +79,23 @@ export function restorationCause(board: RosterState, instanceId: number,
   const [cause] = causes;
   if (causes.length !== 1 || cause === "fall" || !("applicationId" in cause)) return;
   const app = state.applications.find(row => row.id === cause.applicationId);
-  // An older verified cast without tracking provenance is safe only at its initial revision.
-  if (app?.cast?.name !== "blindnessDeafness" || app.cast.printing !== "revised" ||
-      !app.originalTracking && app.revision !== 1 || app.formerSources?.length || app.boundTo !== undefined) return;
+  if (app?.cast?.printing !== "revised" || app.formerSources?.length || app.boundTo !== undefined) return;
+  // Only Blindness/Deafness had a verified marker before originalTracking was recorded.
+  if (!app.originalTracking && !(app.cast.name === "blindnessDeafness" && app.revision === 1)) return;
   const source = board.entityStates.find(row => row.instanceId === app.source);
   if (!source || !isInPlay(source) || profileOf(source.templateId)?.role !== "pc") return;
   const { variant, conditions, concentration, saves, duration, suppress, damageTiming, endsWhen } = app.snapshot;
+  if (conditions.length !== 1 || conditions[0].dependsOn || concentration || suppress.length || damageTiming || endsWhen?.length) return;
+  if (app.cast.name === "colorSpray" || app.cast.name === "rayOfSickness") {
+    const condition = app.cast.name === "colorSpray" ? "blinded" : "poisoned";
+    if (variant || conditions[0].name !== condition || saves.length ||
+        duration.kind !== "nextTurn" || duration.anchor !== "source" || duration.boundary !== "end") return;
+    return { ...cause, revision: app.revision, condition };
+  }
   const condition = variant?.key;
   const [save] = saves;
-  if ((condition !== "blinded" && condition !== "deafened") || conditions.length !== 1 ||
-      conditions[0].name !== condition || conditions[0].dependsOn || concentration || suppress.length || damageTiming || endsWhen?.length ||
+  if (app.cast.name !== "blindnessDeafness" || (condition !== "blinded" && condition !== "deafened") ||
+      conditions[0].name !== condition ||
       duration.kind !== "rounds" || duration.count !== 10 || duration.anchor !== "source" || duration.boundary !== "start" ||
       saves.length !== 1 || save.ability !== "con" || save.dc === null || save.anchor !== "target" || save.boundary !== "end" ||
       save.onSuccess !== "endRecipient" || save.onFailure !== "continue") return;

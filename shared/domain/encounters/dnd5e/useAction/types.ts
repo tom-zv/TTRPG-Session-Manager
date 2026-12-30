@@ -97,7 +97,7 @@ export interface RestorationCause {
   applicationId: number;
   recipientId: number;
   revision: number;
-  condition: "blinded" | "deafened";
+  condition: "blinded" | "deafened" | "poisoned";
 }
 
 /** Entered results. A missing one is unanswered, never a miss, a pass or a zero. */
