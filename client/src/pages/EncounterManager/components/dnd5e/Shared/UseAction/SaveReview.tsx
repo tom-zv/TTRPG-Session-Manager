@@ -224,7 +224,7 @@ export function SaveReview(props: ChoiceProps) {
       {locked && use.impairment ? <strong>{conditionList([use.impairment])}</strong> :
         (["blinded", "deafened"] as const).map(impairment => <label key={impairment} className={s.tick}>
           <input type="radio" name={group} checked={use.impairment === impairment}
-            onChange={() => change({ impairment, marks: {}, rolled: {} })} />
+            onChange={() => change({ impairment, ...(use.impairment && { marks: {}, rolled: {} }) })} />
           {conditionList([impairment])}
         </label>)}
     </div>}
