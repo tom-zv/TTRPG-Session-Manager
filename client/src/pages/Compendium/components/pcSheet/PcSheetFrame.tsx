@@ -2,6 +2,7 @@ import { GmReaderContext, PlayerReaderContext } from "./ui/gmReader.js";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { GiCampfire } from "react-icons/gi";
 import { LuCoffee } from "react-icons/lu";
+import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -31,7 +32,7 @@ export type PcQuickVitals = {
   exhaustion: number;
   concentrating: boolean;
   reactionUsed: boolean;
-  deathSaves?: { successes: number; failures: number };
+  deathSaves?: Pick<DnD5eEntityState, "deathSaveSuccesses" | "deathSaveFailures" | "stable">;
   /** In the encounter's Grave: the quick header says so. */
   inGrave?: boolean;
   /** The public name the board shows, when it differs from the sheet's own. */
@@ -291,7 +292,7 @@ function QuickHeader({ quickVitals, headerAction, identitySwitch }: { quickVital
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,
     reactionUsed: combat?.reactionUsed ?? false,
-    deathSaves: combat ? { successes: combat.deathSaveSuccesses, failures: combat.deathSaveFailures } : undefined,
+    deathSaves: combat,
   };
   if (gm) {
     // The GM reads beside the board: the title, then one line of AC, HP with temp and Speed. HP changes on the board.
@@ -339,7 +340,7 @@ function PlayerStatus({ quickVitals }: { quickVitals?: PcQuickVitals }) {
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,
     reactionUsed: combat?.reactionUsed ?? false,
-    deathSaves: combat ? { successes: combat.deathSaveSuccesses, failures: combat.deathSaveFailures } : undefined,
+    deathSaves: combat,
   };
   return (
     <div className={styles.playerStatus}>

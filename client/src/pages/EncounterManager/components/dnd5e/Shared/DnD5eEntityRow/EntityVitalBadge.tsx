@@ -13,8 +13,8 @@ const STATUS_CLASS: Record<VitalStatus, string | undefined> = {
 const STATUS_HINT: Record<VitalStatus, string> = {
   down: "0 HP — awaiting the DM's decision",
   dying: "0 HP — making death saves",
-  stable: "0 HP — stable after three successful death saves",
-  dead: "Three failed death saves — awaiting the DM's decision",
+  stable: "0 HP — stable, no death save needed",
+  dead: "Dead — awaiting the DM's decision",
 };
 
 /** Small pill next to the entity name describing a 0 HP state. */

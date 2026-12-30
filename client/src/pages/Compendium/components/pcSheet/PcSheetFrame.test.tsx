@@ -133,6 +133,20 @@ describe("PcSheetFrame with a subset of tabs", () => {
 });
 
 describe("PcSheetFrame while bound to an encounter", () => {
+  test("the live sheet replaces death saves with Stable until an explicit death", () => {
+    const context = structuredClone(boundNeris.context);
+    const { authority } = context;
+    if (authority.kind !== "live") throw new Error("Expected a live sheet");
+    authority.vitals.currentHp = 0;
+    authority.combat.stable = true;
+    const chips = () => statusChips(reprojectSheet(boundNeris, { context }));
+    expect(chips()).toContain("Stable");
+    expect(chips().some(label => label.startsWith("Death saves"))).toBe(false);
+    authority.vitals.exhaustion = 6;
+    expect(chips()).toContain("Dead");
+    expect(chips()).not.toContain("Stable");
+  });
+
   test("shows the live binding, combat status and read-only vitals with rests disabled for a visible reason", () => {
     renderFrame({ liveEncounterName: BOUND_ENCOUNTER_NAME }, { sheet: boundNeris });
     expect(screen.getByText("Live in Ambush at the ford")).toBeInTheDocument();

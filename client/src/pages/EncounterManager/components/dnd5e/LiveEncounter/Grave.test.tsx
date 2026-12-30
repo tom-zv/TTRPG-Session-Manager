@@ -280,6 +280,14 @@ test("a held Enter and a double-click neither open and confirm, nor send twice",
   expect(requests()).toHaveLength(2);
 });
 
+test("the Grave shows a stabilized PC despite both death save counts being zero", async () => {
+  others({ type: "setDeathSaves", values: { targetId: NERIS, successes: 1, failures: 2 } },
+    { type: "stabilize", values: { targetId: NERIS } }, bury(NERIS));
+  const user = await open();
+  await openTool(user);
+  expect(tool().getByRole("button", { name: /Inspect Neris.*Stable/ })).toBeVisible();
+});
+
 test("the Grave lists the newest burial first by member, and one without facts last with neither a time nor a link", async () => {
   others(bury(SECOND));
   others({ type: "moveToGrave", values: { targetId: NERIS, burial: { version: 22, round: 4, automatic: true } } });

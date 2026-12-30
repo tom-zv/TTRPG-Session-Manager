@@ -156,7 +156,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const statuses = !gmView && isLive ? statusEntries(entity, board) : [];
   const vitalStatus = isLive && hpDisplay === "exact" ? getVitalStatus(entity) : null;
   const offerBurial = isAwaitingBurial(vitalStatus);
-  const showDeathSaves = vitalStatus === "dying" || vitalStatus === "stable" || vitalStatus === "dead";
+  const canEditSaves = canControl && !readOnly;
+  const showDeathSaves = vitalStatus === "dying" || vitalStatus === "dead" || (vitalStatus === "stable" && canEditSaves);
   // A player is shown the mark of their own and of the party's characters. The GM sees and corrects every one.
   const inPlay = !entity.inGrave && !entity.inReserve;
   const showReaction = isLive && inPlay && !watching && (gmView || canControl || entity.role === "pc");
@@ -343,7 +344,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             entityName={entityName}
             successes={entity.deathSaveSuccesses}
             failures={entity.deathSaveFailures}
-            onChange={canControl ? handleDeathSavesChange : undefined}
+            onChange={canEditSaves ? handleDeathSavesChange : undefined}
+            stable={vitalStatus === "stable"}
             compact={gmView}
           />
         </div>

@@ -62,7 +62,7 @@ export function boardQuickVitals(entity: DnD5eEntity, sheet: PcSheet, encounterI
     exhaustion: entity.exhaustion ?? 0,
     concentrating: entity.isConcentrating,
     reactionUsed: entity.reactionUsed,
-    deathSaves: { successes: entity.deathSaveSuccesses, failures: entity.deathSaveFailures },
+    deathSaves: entity,
     inGrave: entity.inGrave || undefined,
     displayName: entity.displayName ?? undefined,
   };

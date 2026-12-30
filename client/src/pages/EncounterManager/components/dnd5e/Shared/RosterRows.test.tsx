@@ -75,6 +75,24 @@ test("the current turn, inspection and selection show together on one row", () =
   expect(row).toHaveAttribute("aria-pressed", "true");
 });
 
+test("Stable replaces the save pips until the GM resumes saves, even with both counts cleared", async () => {
+  const { user, transmit } = list([member(1, { role: "pc", currentHp: 0, stable: true })]);
+  expect(screen.getByText("Stable")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Set successes/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /Resume death saves for Guard 1/ }));
+  expect(transmit).toHaveBeenCalledWith({ type: "setDeathSaves", values: { targetId: 1, successes: 0, failures: 0 } });
+});
+
+test("players see legacy stability only on exact rows, and death takes precedence", () => {
+  const down = { role: "pc", currentHp: 0, deathSaveSuccesses: 3 } as const;
+  list([member(1, down), member(2, { ...down, exhaustion: 6 }), member(3, down),
+    member(4, { ...down, conditions: [{ name: "Dead", duration: null, startedOnRound: null }] })],
+  { gmView: false, canMutate: false, hpDisplayFor: row => row.instanceId === 3 ? "status" : "exact" });
+  expect(screen.getAllByText("Stable")).toHaveLength(1);
+  expect(screen.getAllByTitle(/Dead.*awaiting/)).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /Resume death saves/ })).toBeNull();
+});
+
 test("Down and Dead offer the Grave in its reserved space, Dying keeps its saves and the damage press stays put", async () => {
   const dying = member(3, { role: "pc", currentHp: 0, settings: { combat: { deathSaves: true } } } as Partial<DnD5eEntity>);
   const begin = vi.fn();

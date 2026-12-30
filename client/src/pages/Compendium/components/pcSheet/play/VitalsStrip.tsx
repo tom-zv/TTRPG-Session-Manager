@@ -1,3 +1,4 @@
+import { isStable } from "shared/domain/encounters/dnd5e/entity.js";
 import { useId, useRef, useState } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
@@ -69,25 +70,23 @@ export function statusChips(sheet: PcSheet, quick?: PcQuickVitals): string[] {
   const authority = sheet.context.authority;
   const combat = authority.kind === "live" ? authority.combat : undefined;
   const chips: string[] = [];
-  if (quick) {
-    if (quick.exhaustion > 0) chips.push(`Exhaustion ${quick.exhaustion}`);
-    chips.push(...quick.conditions.map(conditionLabel));
-    if (quick.concentrating) chips.push("Concentrating");
-    if (quick.reactionUsed) chips.push("Reaction used");
-    if (quick.deathSaves && (quick.currentHp === 0 || quick.deathSaves.successes + quick.deathSaves.failures > 0)) {
-      chips.push(`Death saves ${quick.deathSaves.successes}✓ ${quick.deathSaves.failures}✗`);
-    }
-  } else {
-    if (sheet.vitals.exhaustion > 0) chips.push(`Exhaustion ${sheet.vitals.exhaustion}`);
-    chips.push(...sheet.vitals.conditions.map(condition => conditionLabel(condition.name)));
-    if (combat) {
-      chips.push(...(combat.conditions ?? []).map(condition => conditionLabel(condition.name)));
-      if (combat.isConcentrating) chips.push("Concentrating");
-      if (combat.reactionUsed) chips.push("Reaction used");
-      if (sheet.vitals.currentHp === 0 || combat.deathSaveSuccesses + combat.deathSaveFailures > 0) {
-        chips.push(`Death saves ${combat.deathSaveSuccesses} successes, ${combat.deathSaveFailures} failures`);
-      }
-    }
+  const { currentHp, exhaustion } = quick ?? sheet.vitals;
+  const conditions = quick?.conditions ?? [
+    ...sheet.vitals.conditions.map(condition => condition.name),
+    ...(combat?.conditions ?? []).map(condition => condition.name),
+  ];
+  if (exhaustion > 0) chips.push(`Exhaustion ${exhaustion}`);
+  chips.push(...conditions.map(conditionLabel));
+  if (quick ? quick.concentrating : combat?.isConcentrating) chips.push("Concentrating");
+  if (quick ? quick.reactionUsed : combat?.reactionUsed) chips.push("Reaction used");
+
+  const saves = quick ? quick.deathSaves : combat;
+  if (saves && (currentHp === 0 || saves.deathSaveSuccesses + saves.deathSaveFailures > 0)) {
+    const { deathSaveSuccesses: successes, deathSaveFailures: failures } = saves;
+    if (conditions.some(name => /^dead(?: · lasting)?$/i.test(name))) return chips;
+    if (exhaustion >= 6 || failures >= 3) chips.push("Dead");
+    else if (isStable({ currentHp, deathSaveSuccesses: successes, deathSaveFailures: failures, stable: saves.stable })) chips.push("Stable");
+    else chips.push(quick ? `Death saves ${successes}✓ ${failures}✗` : `Death saves ${successes} successes, ${failures} failures`);
   }
   return chips;
 }

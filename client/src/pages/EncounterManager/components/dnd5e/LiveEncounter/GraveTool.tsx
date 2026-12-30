@@ -4,6 +4,7 @@ import { FiX } from "react-icons/fi";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { forecastChange } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { getVitalStatus } from "../Shared/DnD5eEntityRow/vitalStatus.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
 import { useBoardHeld } from "../Shared/BoardHold.js";
@@ -20,7 +21,8 @@ import styles from "./Grave.module.css";
 /** "Round 4 · Automatic". Empty where nothing recorded what buried it. */
 const burialText = ({ burial }: DnD5eEntity) => burial
   ? [burial.round !== undefined && `Round ${burial.round}`, burial.automatic ? "Automatic" : "Manual"].filter(Boolean).join(" · ") : "";
-const savesText = (member: DnD5eEntity) => usesDeathSaves(member) && (member.deathSaveSuccesses > 0 || member.deathSaveFailures > 0)
+const savesText = (member: DnD5eEntity) => getVitalStatus(member) === "stable" ? "Stable"
+  : usesDeathSaves(member) && (member.deathSaveSuccesses > 0 || member.deathSaveFailures > 0)
   ? `Death saves ${member.deathSaveSuccesses} ✓ ${member.deathSaveFailures} ✗` : "";
 
 /** The GM's Grave: newest first, one line each, with the return to initiative opening under its row. */

@@ -859,6 +859,9 @@ describe("encounter quick sheet", () => {
     ]));
     expect(await status().findByText("Prone")).toBeInTheDocument();
     expect(status().getByText(/Death saves 1✓ 2✗/)).toBeInTheDocument();
+    deliver(operation(7, [{ type: "stabilize", values: { targetId: 0 } }]));
+    expect(await status().findByText("Stable")).toBeVisible();
+    expect(status().queryByText(/Death saves/)).toBeNull();
     expect(sheetReads).toHaveLength(reads);
 
     for (const name of [/hit points/i, /damage/i, /heal/i, /death save/i, /short rest/i, /long rest/i, /temporary/i]) {

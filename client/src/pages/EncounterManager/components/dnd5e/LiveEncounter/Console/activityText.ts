@@ -117,7 +117,7 @@ export function entryAmount(entry: HistorySummary): { kind: "damage" | "heal" | 
   return { kind: kind === "damage" ? "damage" : "heal", text: `${kind === "damage" ? "−" : "+"}${amount}` };
 }
 
-const LIFE: Record<string, string> = { up: "Up", down: "Down", dead: "Dead", grave: "In the Grave" };
+const LIFE: Record<string, string> = { up: "Up", down: "Down", stable: "Stable", dead: "Dead", grave: "In the Grave" };
 const PLACE: Record<string, string> = { play: "In play", reserve: "In reserve", null: "Not in the fight" };
 const REMINDER: Record<string, string> = { scheduled: "Scheduled", pending: "Pending", done: "Done", null: "None" };
 const CHECK: Record<string, string> = { due: "Due now", deferred: "Deferred", passed: "Passed", failed: "Failed", dismissed: "Dismissed", null: "Not asked" };

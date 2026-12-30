@@ -29,7 +29,7 @@ function canReceiveBenefit(member: DnD5eEntity) {
   return directBenefitTarget(member.identity ? { ...member, displayName: undefined } : member, member);
 }
 
-/** A heal, an attack or a buff. A player applies a benefit to their own side, and the GM decides the rest. */
+/** A player applies a benefit to their own side, and the GM decides the rest. */
 export function ReviewUse(props: ChoiceProps) {
   const { actor, entry, subject, targets, board } = props;
   const { viewer, encounterId, roster, reads: { run } } = board;
@@ -74,7 +74,7 @@ export function ReviewUse(props: ChoiceProps) {
   const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked) } : attacking
     ? { kind: "attack", ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals },
       ...(use.agonizing !== undefined && { agonizing: use.agonizing }) }) }
-    : buff ? { kind: "buff" } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
+    : kind === "stabilize" || kind === "buff" ? { kind } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
   const consent = concentrationConsent({ board, definition: definition.key,
     held: factsOnBoard.held, use, actorName: name(actor), change: replaces => change({ replaces }) });
@@ -101,7 +101,7 @@ export function ReviewUse(props: ChoiceProps) {
   const actorName = name(actor);
   const unfriendly = !isGm && picked.some(member => (kind === "heal" || member.instanceId !== actor.instanceId) && !canReceiveBenefit(member));
   // A returned request still goes back to the GM even if its new targets are all allies.
-  const benefit = buff || kind === "heal" && entry.source.kind === "pcSpell";
+  const benefit = buff || kind === "stabilize" || kind === "heal" && entry.source.kind === "pcSpell";
   const sending = !isGm && (!!proposal || attacking || repeated || benefit && (unfriendly || preview?.route === "gm"));
   const issue = kind === "heal" && roster && picked.some(member => board.hpDisplay(member) === "exact" && deadForHealing(roster, member))
     ? "Choose a living creature."
@@ -154,6 +154,9 @@ export function ReviewUse(props: ChoiceProps) {
     const gain = Math.min(heal.amount, Math.max(0, member.maxHp - member.currentHp));
     return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${gain < heal.amount ? " (at maximum)" : ""}`;
   };
+  if (effect?.kind === "stabilize" && preview?.status === "ready") {
+    outcome = preview.route === "gm" ? "GM checks eligibility" : "Stable at 0 HP · Death saves reset";
+  }
   if (isGm && needsDamage && effect?.kind === "damage") {
     if (!facts) blocked ??= defenses.status === "pending" ? "Checking defenses…" : "Review defenses using Damage.";
     else {
@@ -210,7 +213,7 @@ export function ReviewUse(props: ChoiceProps) {
   const facing = preview && tableFacts(preview.use.targeting.facts);
   const notes = [shocked && "Shocking Grasp prevents this actor from making Opportunity Attacks.",
     coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
-    !weapon && (kind !== "heal" || massHeal) && facing].filter(Boolean).join(" ");
+    !weapon && kind !== "stabilize" && (kind !== "heal" || massHeal) && facing].filter(Boolean).join(" ");
   // Keep the phone drawer steady when the concentration warning clears. Otherwise
   // the previous-slot checkbox can slide under a second tap on the confirmation.
   const slotHint = !isGm && buff && consent.consent && pool?.castLevel
@@ -218,6 +221,7 @@ export function ReviewUse(props: ChoiceProps) {
     : undefined;
   const subtitle = resolution?.kind === "attacks"
     ? `${resolution.count} ${resolution.unit.toLowerCase()}${resolution.count === 1 ? "" : "s"} · Assign each to a chosen target. Targets can repeat.`
+    : resolution?.kind === "stabilize" ? `One living creature at 0 HP within ${resolution.range} feet · No healing`
     : self ? "Self" : weapon ? "One target · Check reach or range at the table. Creature uses are not tracked."
     : massHeal ? `Up to ${max} different creatures, including yourself · One healing total for all`
     : definition.key === "xphb/healing-word" ? "One creature you can see within 60 feet"

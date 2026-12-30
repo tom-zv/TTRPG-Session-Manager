@@ -3,7 +3,8 @@ import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js"
 import React, { useCallback } from "react";
 import { GraveIcon } from "../toolIcons.js";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
+import { getVitalStatus } from "./vitalStatus.js";
+import { EntityVitalBadge } from "./EntityVitalBadge.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { EntityHpStats } from "./EntityHpStats.js";
 import { DeathSaveTracker } from "./DeathSaveTracker.js";
@@ -32,7 +33,8 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
   onSelect,
 }) => {
   const entityName = entity.displayName ?? entity.name;
-  const showDeathSaves = hpDisplay === "exact" && usesDeathSaves(entity) &&
+  const status = hpDisplay === "exact" ? getVitalStatus(entity) : null;
+  const showDeathSaves = (status === "dying" || status === "dead") &&
     (entity.deathSaveSuccesses > 0 || entity.deathSaveFailures > 0);
 
   const handleSelectRow = useCallback(() => {
@@ -79,6 +81,7 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
           onMaxHpChange={noop}
           onCurrentHpChange={noop}
         />
+        {status === "stable" && <EntityVitalBadge status={status} />}
         {showDeathSaves && (
           <DeathSaveTracker
             entityName={entityName}

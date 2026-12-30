@@ -1199,6 +1199,20 @@ describe("player actions and history", () => {
     }
   });
 
+  test("a controlled stable PC can resume saves without a turn reminder to roll", async () => {
+    const user = userEvent.setup();
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
+    const board = fight(ambush.id, { currentTurn: 0 });
+    Object.assign(board.entityStates[0], { currentHp: 0, stable: true });
+    states[ambush.id] = board;
+    current[ashes.id] = ambush;
+    renderShell(`/encounter-manager/${ashes.id}`);
+    await waitFor(() => expect(within(row("Bram")).getByText("Stable")).toBeVisible());
+    expect(encounterPage().queryByText("Death save")).toBeNull();
+    await user.click(within(row("Bram")).getByRole("button", { name: /Resume death saves/ }));
+    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setDeathSaves", values: { targetId: 0, successes: 0, failures: 0 } }]);
+  });
+
   test("own death saves can be marked while making them", async () => {
     const user = userEvent.setup();
     fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));

@@ -10,6 +10,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { changeEffects, heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { crawler, creature, mira, sheetIntent, sheetSpell, CLERIC } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
@@ -407,6 +408,99 @@ test.each([["while warded", "Needs a ruling"], ["", "Immune"]])("the GM sees the
   const apply = form.getByRole("button", { name: "Apply" });
   expect(form.getByText(conditionNote ? /Possible immunity to Paralyzed · while warded/ : /Immune to Paralyzed/)).toBeVisible();
   expect(apply.hasAttribute("disabled")).toBe(!!conditionNote);
+});
+
+function spareTheDying() {
+  const spell = sheetSpell("sacredFlame", "spare", {
+    spellId: 511, name: "Spare the Dying", availability: "learned",
+    magic: { school: "necromancy", castingUnit: "action", rangeFeet: 15, damage: [] },
+    details: {
+      castingTime: "1 action", range: "15 feet", duration: "Instantaneous", components: "V, S",
+      paragraphs: ["Choose a creature within range that has 0 Hit Points and isn't dead. The creature becomes Stable."],
+      higherLevels: ["The range doubles when you reach levels 5 (30 feet), 11 (60 feet), and 17 (120 feet)."],
+    },
+  });
+  const base = mira({ instanceId: PC, build: build => {
+    build.classes[0].origin.applied = [pcSpellMark(spell.id, "level", 1, "classLevel")];
+    build.playChoices = { actions: { [`spell:${CLERIC}:${spell.id}`]: true } };
+    build.spellSources[0].spells.push(spell);
+  } });
+  const current = { ...base, context: sheet.context };
+  server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(current)));
+  const row = proposal();
+  const intent = sheetIntent(current, { kind: "pcSpell", sourceId: CLERIC, spellId: spell.id },
+    { kind: "none" }, { kind: "stabilize" });
+  return { ...row, castLevel: 0, dc: undefined,
+    intent: { ...intent, actor: row.intent.actor, turn: row.intent.turn, targets: row.intent.targets } };
+}
+
+test("Spare the Dying applies directly to a stable ally without rolls or a slot", async () => {
+  spareTheDying();
+  const board = joined(false, { ...goblin, role: "pc" });
+  Object.assign(board.entityStates[1], { affiliation: "ally", currentHp: 0, stable: true });
+  const user = open("phone");
+  const form = await openFromSheet(user, /Spare the Dying.*Cleric/, "Spare the Dying action");
+  await choose(user, form, /Goblin/);
+  expectNoSlot(form);
+  expect(form.getByText(/Stable at 0 HP/)).toBeVisible();
+  expect(form.getByText(/One living creature.*30 feet/)).toBeVisible();
+  expect(form.queryByRole("textbox")).toBeNull();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests()[0]?.requestedEvents).toMatchObject([{ type: "useAction", values: { intent: {
+    payment: { kind: "none" }, rolls: { kind: "stabilize" }, targets: [{ instanceId: GOBLIN }],
+  } } }]));
+  expect(commands).toEqual([]);
+});
+
+test.each(["private HP", "a disguise"])("a player can send Spare the Dying without learning eligibility behind %s", async privacy => {
+  spareTheDying();
+  const board = joined(false);
+  board.entityStates[1].affiliation = "ally";
+  if (privacy === "a disguise") {
+    board.settings = { ...board.settings, visibility: { monsterHp: "exact" } };
+    board.entityStates[1].displayName = "Stranger";
+  }
+  const user = open("phone");
+  const form = await openFromSheet(user, /Spare the Dying.*Cleric/, "Spare the Dying action");
+  await choose(user, form, privacy === "a disguise" ? /Stranger/ : /Goblin/);
+  expect(form.getByText("GM checks eligibility")).toBeVisible();
+  expect(form.queryByText(/Stable at 0 HP|40 HP|Orc/)).toBeNull();
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: {
+    payment: { kind: "none" }, rolls: { kind: "stabilize" }, targets: [{ instanceId: GOBLIN }],
+  } }]));
+  expect(requests()).toEqual([]);
+});
+
+test("the GM can return an ineligible Spare the Dying with a private replacement and no save answers", async () => {
+  proposals = [spareTheDying()];
+  const user = open("gm");
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Spare the Dying/ }));
+  const form = within(await screen.findByRole("region", { name: "Spare the Dying action" }));
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.click(form.getByRole("button", { name: /Remove Goblin/ }));
+  await choose(user, form, /Orc/);
+  await user.click(form.getByRole("button", { name: "Send back" }));
+  await user.click(form.getByRole("button", { name: "Return to player" }));
+  await waitFor(() => expect(commands[0]).toMatchObject({ kind: "return", review: {
+    targets: [{ instanceId: ORC }], rolls: { kind: "stabilize" },
+  } }));
+  expect(commands[0].kind === "return" && commands[0].review.rolls).toEqual({ kind: "stabilize" });
+});
+
+test("a returned Spare the Dying reopens only the player's target and goes back to the GM", async () => {
+  const sent = spareTheDying();
+  proposals = [{ ...sent, status: "returned", revision: 2, review: {
+    targets: [{ instanceId: ORC, templateId: orc.templateId }], rolls: { kind: "stabilize" },
+  } }];
+  const user = open("desktop");
+  await user.click(await screen.findByRole("button", { name: "Fix Spare the Dying" }));
+  const form = within(await screen.findByRole("region", { name: "Spare the Dying action" }));
+  expect(form.queryByText(/Orc/)).toBeNull();
+  await user.click(form.getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", revision: 2,
+    intent: { rolls: { kind: "stabilize" }, targets: sent.intent.targets } }]));
 });
 
 function withSpell(key: "fireBolt" | "sacredFlame" | "massWord" | "scorchingRay" | "eldritchBlast", spent = {}) {
