@@ -1380,8 +1380,8 @@ function petSheet(play: Partial<PcSheet["play"]> = {}, body: Partial<PrimalBeast
   });
 }
 const twoCopies = () => fight([{ ...entity({ instanceId: 3, templateId: NERIS, maxHp: 40, currentHp: 18 }), displayName: "Neris Voss" }]);
-function drakeSheet(): PcSheet {
-  const base = drakewarden(3);
+function drakeSheet(level = 3): PcSheet {
+  const base = drakewarden(level);
   const { classId, featureId } = base.ranger!.drake!;
   return reprojectSheet(base, {
     entity: neris, context: liveContext(),
@@ -1533,6 +1533,36 @@ describe("a Ranger companion on a quick sheet", () => {
     } }] });
   });
 
+  test("a drake's order and Breath go to the board, and Reflexive Resistance asks about its Ranger's own reaction", async () => {
+    served = drakeSheet(15);
+    joinState.currentTurn = 0;
+    recordCommands();
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
+    const sheet = await beastWindow(user, "Drake Companion");
+    await user.click(await sheet.findByRole("button", { name: "Command · Bonus Action" }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    await user.click(sheet.getByRole("checkbox", { name: "The cone starts at the drake" }));
+    await user.selectOptions(sheet.getByRole("combobox", { name: "Breath damage" }), "Acid");
+    await waitFor(() => expect(sheet.getByRole("button", { name: "Use Breath · free" })).toBeEnabled());
+    await user.click(sheet.getByRole("button", { name: "Use Breath · free" }));
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    const use = sheet.getByRole("button", { name: /^Use Reflexive Resistance · .*Reaction$/ });
+    await waitFor(() => expect(use).not.toHaveAttribute("aria-disabled"));
+    await user.click(use);
+    // This Ranger's own reaction is spent already. The drake's order and Breath took none of it.
+    await user.click(await sheet.findByRole("button", { name: "Use anyway" }));
+    await waitFor(() => expect(asked()).toHaveLength(3));
+    const events = asked().map(([request]) => (request as { requestedEvents: unknown[] }).requestedEvents[0]);
+    expect(events).toMatchObject([
+      { type: "useBeast", values: { targetId: 0, command: { action: { type: "order", stamp: 2, cost: "bonus", order: "strike" } } } },
+      { type: "useBeast", values: { targetId: 0, command: { action: { type: "breath", stamp: 2, damage: "acid" } } } },
+      { type: "useReaction", values: { targetId: 0, payment: { kind: "pool", poolId: "reflexive-resistance" }, override: true } },
+    ]);
+    expect(commands).toEqual([]);
+  });
+
   test("only the copy that holds the sheet changes the beast, and a second copy cannot after a switch or a refresh", async () => {
     const user = userEvent.setup();
     served = beastSheet(12);
@@ -1596,7 +1626,7 @@ describe("a Ranger companion on a quick sheet", () => {
 
   test.each([
     ["Primal Companion", () => beastSheet(12)],
-    ["Drake Companion", drakeSheet],
+    ["Drake Companion", () => drakeSheet()],
   ] as const)("the %s window follows the bound Ranger down to 0 HP and back up on the board", async (title, makeSheet) => {
     const user = userEvent.setup();
     served = makeSheet();
