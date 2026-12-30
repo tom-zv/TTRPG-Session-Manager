@@ -27,7 +27,7 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
   if (viewing && fresh && !viewed) setViewing(undefined);
   const { targets } = board;
   const open = targets?.draft?.use?.proposal?.useId;
-  if (!own.length && !applied.length && !failed) return null;
+  if (!own.length && !applied && !failed) return null;
   return <div className={styles.requests}>
     {failed && <p role="alert">Could not load your pending actions. <Button size="sm" onClick={retry}>Retry</Button></p>}
     {own.filter(row => row.useId !== open).map(proposal => {
@@ -40,25 +40,29 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
           : <Button size="sm" variant="ghost" onClick={() => setViewing(proposal.useId)}>View {action}</Button>}
       </div>;
     })}
-    {applied.map(row => <div key={row.useId} className={styles.request} role="status">
-      <span><strong>{proposalAction(row)}</strong> · Applied</span>
-      <Button size="sm" variant="ghost" onClick={() => { dismiss(row.useId); controller.showActivity(); }}>Activity</Button>
-      <Button size="sm" variant="ghost" onClick={() => dismiss(row.useId)}>Dismiss</Button>
-    </div>)}
+    {applied && <div key={applied.useId} className={styles.request} role="status">
+      <span><strong>{proposalAction(applied)}</strong> · Applied</span>
+      <Button size="sm" variant="ghost" onClick={() => { dismiss(); controller.showActivity(); }}>Activity</Button>
+      <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
+    </div>}
     {viewed && <Waiting proposal={viewed} where={where} members={controller.visibleEntities} close={() => setViewing(undefined)} />}
   </div>;
 }
 
-/** A request that left the list may have been applied. Its receipt says so, the same for a request as for any use. */
+/** A request that left the list may have been applied. Its receipt says so, the same for a request as for any use.
+ * Only the latest keeps a line. A fight's worth of them would push the board and the sheet off a phone, and Activity lists them all. */
 function useApplied({ encounterId, runId }: ProposalBoard, own: ActionProposal[], fresh: boolean) {
   const seen = useRef(new Map<string, ActionProposal>());
-  const [applied, setApplied] = useState<ActionProposal[]>([]);
+  const [applied, setApplied] = useState<ActionProposal>();
   const run = useRef(runId);
+  /** Kept after a dismissal: receipts can arrive out of order, and an older one never takes the line back. */
+  const latest = useRef(-1);
   useEffect(() => {
     if (run.current !== runId) {
       run.current = runId;
       seen.current.clear();
-      setApplied([]);
+      latest.current = -1;
+      setApplied(undefined);
     }
     if (!runId || !fresh) return;
     const open = new Set(own.map(row => row.useId));
@@ -66,15 +70,14 @@ function useApplied({ encounterId, runId }: ProposalBoard, own: ActionProposal[]
       if (open.has(useId)) continue;
       seen.current.delete(useId);
       void getUseReceipt(encounterId, runId, useId).then(receipt => {
-        if (receipt.saved && receipt.isEffective && run.current === runId) setApplied(rows => [...rows, row]);
+        if (!receipt.saved || !receipt.isEffective || run.current !== runId || receipt.version <= latest.current) return;
+        latest.current = receipt.version;
+        setApplied(row);
       }, () => {});
     }
     for (const row of own) seen.current.set(row.useId, row);
   }, [encounterId, runId, own, fresh]);
-  return {
-    applied,
-    dismiss: (useId: string) => setApplied(rows => rows.filter(row => row.useId !== useId)),
-  };
+  return { applied, dismiss: () => setApplied(undefined) };
 }
 
 function Waiting({ proposal, where, members, close }: {

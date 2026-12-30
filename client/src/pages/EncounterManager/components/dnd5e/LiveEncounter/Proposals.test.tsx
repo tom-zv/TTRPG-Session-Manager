@@ -182,6 +182,36 @@ test.each(["conflict", "lost reply"])("Apply wins a race with Withdraw (%s) and 
   expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
 });
 
+test("only the latest applied request keeps a line, even when an older receipt arrives last", async () => {
+  const older = proposal({ useId: "older" }), newer = proposal({ useId: "newer" });
+  newer.intent.definition = { ...newer.intent.definition, key: "xphb/bless" };
+  proposals = [older, newer];
+  let releaseOlder = () => {};
+  const held = new Promise<void>(resolve => { releaseOlder = resolve; });
+  const receipts: unknown[] = [];
+  server.use(
+    http.post("/api/dnd5e/encounters/7/history/:runId/proposals", () => {
+      proposals = [];
+      return new Response(null, { status: 409 });
+    }),
+    http.get(`/api/dnd5e/encounters/7/history/${RUN}/uses/:useId`, async ({ params }) => {
+      if (params.useId === "older") await held;
+      receipts.push(params.useId);
+      return json({ saved: true, operationId: String(params.useId), version: params.useId === "older" ? 42 : 43, isEffective: true });
+    }),
+  );
+  const user = open("phone");
+  await user.click((await screen.findAllByRole("button", { name: /^View / }))[0]);
+  await user.click(await screen.findByRole("button", { name: "Withdraw" }));
+  await screen.findByText(/· Applied/);
+  releaseOlder();
+  await waitFor(() => expect(receipts).toEqual(["newer", "older"]));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(screen.getAllByText(/· Applied/).map(line => line.textContent)).toEqual(["Bless · Applied"]);
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText(/· Applied/)).toBeNull();
+});
+
 test("the GM records saves, adds a hidden target and applies the request once with its frozen control revision", async () => {
   proposals = [proposal()];
   const user = open("gm");
