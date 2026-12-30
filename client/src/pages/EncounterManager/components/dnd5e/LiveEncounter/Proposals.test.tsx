@@ -1396,9 +1396,13 @@ test("the GM who takes the attacked creature off an Ice Knife names another and 
 });
 
 test("the GM who moves an Ice Knife's attack to another target rolls it again", async () => {
+  wardTarget(ORC);
   const { user, form } = await reviewKnife();
   await choose(user, form, /Orc/);
   await user.selectOptions(form.getByLabelText("Attack target"), String(ORC));
+  // Its Blade Ward was there before the attack, so nothing changed.
+  expect(form.queryByText(/Blade Ward changed/)).toBeNull();
+  expect(form.getByText(/1d20.*− 1d4/)).toBeVisible();
   expect(form.getByLabelText("Attack total")).toHaveValue("");
   expect(form.queryByLabelText("Attack damage")).toBeNull();
   expect(form.getByLabelText("Cold damage")).toHaveValue("9");

@@ -299,7 +299,7 @@ export function SaveReview(props: ChoiceProps) {
     priorUse={locked || !pool ? undefined : { label: priorLabel, checked: !!use.prior, change: prior => change({ prior }) }}
     consent={consent?.consent}
     modifiers={resolution?.kind === "attackSave" && picked.length ? <>
-      {wardChanged && <p className={s.alert}>Blade Ward changed. Enter the attack again.</p>}
+      {wardChanged && (entered.grade || entered.attackTotal) && <p className={s.alert}>Blade Ward changed. Enter the attack again.</p>}
       <StrikeRows resolution={resolution.attack} rows={[strike]} targets={picked.map(member => recipient(member))}
         outcomes={new Map(attackResult === undefined ? [] : [[0, attackResult]])} mocked={!!factsOnBoard?.actor.mocked} guided={guided} hexed={hexed} wards={wards}
         change={strikes => change({ strikes })} />
