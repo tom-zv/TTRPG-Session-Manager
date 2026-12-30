@@ -41,6 +41,7 @@ const SPELLS = {
   destructiveWave: { className: "Paladin", level: 17, components: "V" },
   flameStrike: { className: "Cleric", level: 11, components: "V, S, M (a pinch of sulfur)" },
   sunburst: { className: "Cleric", level: 15, components: "V, S, M (a piece of sunstone)" },
+  energy: { className: "Cleric", level: 5, components: "V, S" },
 } satisfies Partial<Record<SpellKey, { className: string; level: number; components: string }>>;
 type Cast = keyof typeof SPELLS;
 
@@ -261,4 +262,26 @@ test.each([
   expect(await form.findByText(`21 damage · ${line}`)).toBeVisible();
   await waitFor(() => expect(form.getByRole("button", { name: "Apply" }).hasAttribute("disabled")).toBe(!applies));
   expect(form.queryAllByText(/Goblin has a conditional immunity/)).toHaveLength(applies ? 0 : 1);
+});
+
+test("Protection from Energy waits for a damage type, chosen with the keyboard", async () => {
+  table("energy");
+  const user = open("phone");
+  const use = await within(await screen.findByRole("region", { name: "My Sheet" })).findByRole("button", { name: "Use" });
+  await waitFor(() => expect(use).toBeEnabled());
+  await user.click(use);
+  await user.click(await screen.findByRole("button", { name: /Protection from Energy.*Cleric/ }));
+  const form = await review("Protection from Energy");
+  await user.click(form.getByRole("button", { name: "Change targets" }));
+  await user.click(form.getByRole("button", { name: /Goblin/ }));
+  await user.click(form.getByRole("button", { name: "Done" }));
+  const send = form.getByRole("button", { name: "Send to GM" });
+  expect(send).toBeDisabled();
+  expect(form.getByText("Choose the damage type for this cast.")).toBeVisible();
+  const choice = within(form.getByRole("radiogroup", { name: "Damage type" }));
+  choice.getByRole("radio", { name: "Acid" }).focus();
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(choice.getByRole("radio", { name: "Fire" })).toBeChecked();
+  await user.click(send);
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: { choice: "fire" } }]));
 });
