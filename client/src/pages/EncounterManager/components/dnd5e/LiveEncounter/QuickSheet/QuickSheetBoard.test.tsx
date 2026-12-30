@@ -624,7 +624,7 @@ describe("encounter quick sheet", () => {
     joinState.entityStates[0].tempHp = 6;
     socket().autoAck("encounter:request", () => ({ success: true }));
     await openPlayerBoard();
-    await user.click(mySheet());
+    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
     await user.click(await screen.findByRole("button", { name: "Transmuter · Wolf" }));
     const dialog = within(screen.getByRole("dialog", { name: /Wizard · Level 10/ }));
     await user.click(dialog.getByRole("button", { name: "End concentration · lose 6 Temporary HP" }));
