@@ -234,7 +234,7 @@ export const noDefense = (targetId: number): NonNullable<UseActionRequest["attac
   ({ targetId, status: "known", defenses: [] });
 
 /** A real level choice on a bound character. The template's type is private to the GM. */
-export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard" | "Paladin", name: string, rank: number, level: number, monster: object = {}) {
+export async function preparedCaster(className: "Wizard" | "Cleric" | "Bard" | "Paladin" | "Warlock", name: string, rank: number, level: number, monster: object = {}) {
   const world = await pinnedWorld({ classFile: pinnedClasses([className.toLowerCase(), "XPHB"]), throughLevel: level });
   const klass = await world.option("class", className);
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };

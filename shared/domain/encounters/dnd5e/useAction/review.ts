@@ -146,6 +146,10 @@ function checkTargets(targets: readonly UseMember[], { rolls }: UseIntent, board
       issues.block("targetUnavailable", "This target is not available.", { instanceId });
       return [];
     }
+    if (who === "other" && sameMember(found, board.actor)) {
+      issues.block("targetKind", "Choose a creature other than yourself.", { instanceId });
+      return [];
+    }
     if (who === "self" && !sameMember(found, board.actor)) {
       issues.block("targetKind", "This affects only the one using it.", { instanceId });
       return [];

@@ -114,6 +114,15 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     const name = source.name.trim();
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);
   }
+  const has = (name: string) => sheet.build.features.some(feature => feature.source.name.trim() === name);
+  if (definition.key === "xphb/hex" && has("Eldritch Hex")) {
+    notes.push("Eldritch Hex also gives Disadvantage on saves with the chosen ability. Apply that at the table.");
+  }
+  if ((definition.key === "xphb/phantasmal-killer" || definition.key === "xphb/weird") && has("Improved Illusions")) {
+    notes.push("Improved Illusions can drop V and add 60 feet to the range. Check both at the table.");
+  }
+  // It changes the damage type, which these do not already deal.
+  if (definition.key === "xphb/finger-of-death" && has("Psychic Spells")) notes.push("Use Damage for a change to Psychic damage.");
   // It follows any Enchantment or Illusion cast with a slot, a benefit included.
   if ((definition.school === "enchantment" || definition.school === "illusion") && sheet.build.features.some(feature => feature.source.name.trim() === "Beguiling Magic")) {
     notes.push("Resolve Beguiling Magic with Effect.");
@@ -196,12 +205,14 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
 const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
   ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
 
-function spellResolution({ resolution, targeting, level, slotVariants }: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
+function spellResolution({ resolution, targeting, level, slotVariants, slotReminder }: SpellDefinition, spell: PcSpellView, above: number, bonus: number, agonizing?: boolean): UseResolution | UseRefusal {
   const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
   const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
   // One modifier per roll, including on a critical hit or a shared area roll.
   const flat = (agonizing ?? bonus > 0) ? bonus : 0;
   const invocation = bonus ? { agonizing: bonus } : {};
+  const variantKey = Object.entries(slotVariants ?? {}).filter(([from]) => Number(from) <= level + above).at(-1)?.[1];
+  const slotted = { ...(variantKey && { variantKey }), ...(slotReminder && { reminder: slotReminder(above) }) };
   switch (resolution.kind) {
     case "tempHp":
       return { kind: "tempHp", roll: roll(resolution.dice, resolution.flat + resolution.flatPerLevel * above) };
@@ -228,21 +239,21 @@ function spellResolution({ resolution, targeting, level, slotVariants }: SpellDe
     case "save": {
       if (spell.dc === undefined) return missing;
       const { damage } = resolution;
-      const variantKey = Object.entries(slotVariants ?? {}).filter(([from]) => Number(from) <= level + above).at(-1)?.[1];
+      const fixed = flat + (damage?.flat ?? 0);
       return {
         kind: "save", ability: resolution.ability, dc: spell.dc, ...invocation,
-        ...(resolution.lasting && { lasting: { ...resolution.lasting, ...(variantKey && { variantKey }) } }),
+        ...(resolution.lasting && { lasting: { ...resolution.lasting, ...slotted } }),
         ...(damage && { damage: {
-          damageType: damage.damageType, roll: roll(damage.dice, flat), onPass: damage.onPass,
+          damageType: damage.damageType, roll: roll(damage.dice, fixed), onPass: damage.onPass,
           ...(damage.others && { others: damage.others.map(part => ({ damageType: part.damageType, roll: roll(part.dice) })) }),
           ...(damage.choice && { choice: true }),
-          ...(damage.woundedSides && { woundedRoll: roll({ ...damage.dice, sides: damage.woundedSides }, flat) }),
+          ...(damage.woundedSides && { woundedRoll: roll({ ...damage.dice, sides: damage.woundedSides }, fixed) }),
         } }),
       };
     }
     case "restore": return resolution;
     case "stabilize": return { kind: "stabilize", range: spareRange(above) };
-    case "buff": return { kind: "buff", lasting: resolution.lasting };
+    case "buff": return { kind: "buff", lasting: { ...resolution.lasting, ...slotted } };
   }
 }
 

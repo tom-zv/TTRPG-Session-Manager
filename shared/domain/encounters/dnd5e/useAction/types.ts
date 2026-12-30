@@ -50,6 +50,10 @@ export type UseDefinitionKey =
   | "xphb/mass-cure-wounds" | "xphb/mass-healing-word" | "xphb/poison-spray"
   | "xphb/ray-of-sickness" | "xphb/sacred-flame" | "xphb/second-wind" | "xphb/thunderwave"
   | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles"
+  | "xphb/dissonant-whispers" | "xphb/finger-of-death" | "xphb/disintegrate" | "xphb/harm" | "xphb/befuddlement"
+  | "xphb/vitriolic-sphere" | "xphb/phantasmal-killer" | "xphb/weird"
+  | "xphb/hex" | "xphb/heroism" | "xphb/blink" | "xphb/detect-magic" | "xphb/detect-evil-and-good" | "xphb/detect-poison-and-disease"
+  | "xphb/telepathy"
   | "xphb/conjure-barrage" | "xphb/conjure-volley" | "xphb/fly" | "xphb/shield-of-faith" | "xphb/spider-climb" | "xphb/tongues";
 
 export interface UseDefinitionRef {
@@ -229,7 +233,8 @@ export type UseResolution =
 export type UseTableFact = "touch" | "range" | "sight" | "area" | "humanoid" | "beast";
 
 export interface UseTargeting {
-  who: "self" | "creature" | "humanoid" | "beast";
+  /** `other`: a creature that is not the one using it. */
+  who: "self" | "creature" | "other" | "humanoid" | "beast";
   /** Null where the area decides. */
   max: number | null;
   facts: UseTableFact[];

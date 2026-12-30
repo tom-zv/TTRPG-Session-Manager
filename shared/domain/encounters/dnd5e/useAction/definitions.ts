@@ -20,6 +20,8 @@ interface SpellDice {
 interface SaveDamage {
   damageType: string;
   dice: SpellDice;
+  /** A fixed amount added to the first roll. No slot changes it. */
+  flat?: number;
   /** Further types, each with its own roll and scaling. */
   others?: { damageType: string; dice: SpellDice }[];
   /** The caster names the last type. The one listed stands in until then. */
@@ -34,7 +36,7 @@ type SpellResolution =
   | { kind: "restore"; lasting?: never }
   | { kind: "stabilize"; lasting?: never }
   | { kind: "tempHp"; dice: SpellDice; flat: number; flatPerLevel: number; lasting?: never }
-  | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
+  | { kind: "heal"; dice: SpellDice; plus: "castingModifier"; lasting?: never }
   | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
   | { kind: "attack"; melee?: boolean; damageType: string; dice: SpellDice; lasting?: UseLasting }
   | { kind: "save"; ability: PcAbility; damage?: SaveDamage; lasting?: UseLasting }
@@ -61,10 +63,12 @@ export interface SpellDefinition extends Reviewed {
   choice?: UseChoice;
   /** The preset's variant for the slot used, keyed by the lowest slot level it covers. */
   slotVariants?: Record<number, string>;
+  /** A save's reminder that names an amount of the slot used, from the slot levels above the spell's own. */
+  slotReminder?: (above: number) => string;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];
   /** Where the damage type suggests another school, or a feature follows casts of this one. */
-  school?: "abjuration" | "conjuration" | "divination" | "enchantment" | "evocation" | "illusion";
+  school?: "abjuration" | "conjuration" | "divination" | "enchantment" | "evocation" | "illusion" | "necromancy" | "transmutation";
   /** Also look for a surge, a recovered slot, a school feature and a target whose own defense changes the whole result. */
   checksCast?: true;
 }

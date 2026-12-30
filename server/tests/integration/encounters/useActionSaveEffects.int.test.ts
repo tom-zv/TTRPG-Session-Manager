@@ -241,3 +241,60 @@ test.skipIf(!pinned).each([
   const names = (id: number) => (rows[id].conditions ?? []).map(condition => condition.name).sort();
   expect([names(CAPTAIN), names(ORIN)]).toEqual([held, ["charmed", "incapacitated"]]);
 });
+
+/** A creature with the HP to outlast the largest spells. */
+const sturdy = { hp: { average: 200, formula: "16d8 + 128" } };
+
+test.skipIf(!pinned)("Disintegrate adds its fixed 40 to the bounds and deals nothing on a success", async () => {
+  const t = await wizard("Disintegrate", 6, 11, sturdy);
+  const ray = (mark: "pass" | "fail", damage: number) => t.cast(6, [CAPTAIN], { kind: "save", damage, marks: [{ instanceId: CAPTAIN, mark }] });
+  for (const total of [49, 101]) {
+    expect(await t.apply(ray("fail", total), t.table)).toMatchObject({ success: false, error: expect.stringMatching(/50 to 100 \(10d6\+40\)/) });
+  }
+  expect(await t.apply(ray("pass", 75), t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.left(6)]).toEqual([200, 0]);
+});
+
+test.skipIf(!pinned)("a saved Finger of Death halves the whole total, the fixed 30 included, and leaves nothing behind", async () => {
+  const t = await wizard("Finger of Death", 7, 13, sturdy);
+  const use = t.cast(7, [CAPTAIN], { kind: "save", damage: 61, marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.apps(), await t.left(7)]).toEqual([170, [], 0]);
+});
+
+test.skipIf(!pinned)("a failed Harm records its maximum HP reminder, and Undo and Redo move the damage, the reminder and the slot", async () => {
+  const { t, sheet, grant } = await preparedCaster("Cleric", "Harm", 6, 11, sturdy);
+  const request = t.draft(sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+    { kind: "slot", poolId: "slot:6", marked: false }, { kind: "save", damage: 49, marks: [{ instanceId: CAPTAIN, mark: "fail" }] }), CAPTAIN);
+  const use = { ...request, saveDc: grant.dc, saveDefenses: [noDefense(CAPTAIN)] };
+  const standing = async () => [await t.hp(CAPTAIN), (await t.stored()).effects?.applications ?? [],
+    (await t.sheet()).calculated.pools.find(pool => pool.id === "slot:6")!.current];
+  const before = await standing();
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  const after = await standing();
+  expect(after).toMatchObject([151, [{ source: LIN, recipients: [{ instanceId: CAPTAIN }],
+    snapshot: { name: "Harm", reminders: [{ text: expect.stringMatching(/Hit Point maximum by the damage taken/) }] } }], 0]);
+  const { operationId } = t.table.operations.at(-1)!;
+  await t.reverse(operationId, true);
+  expect(await standing()).toMatchObject(before);
+  await t.reverse(operationId, true);
+  expect(await standing()).toEqual(after);
+});
+
+test.skipIf(!pinned)("Phantasmal Killer from a higher slot stores the repeat save and names its larger damage", async () => {
+  const t = await wizard("Phantasmal Killer", 4, 9, sturdy);
+  const use = t.cast(5, [CAPTAIN], { kind: "save", damage: 50, marks: [{ instanceId: CAPTAIN, mark: "fail" }] });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ recipients: [{ instanceId: CAPTAIN }], snapshot: {
+    concentration: true, saves: [{ ability: "wis", dc: use.saveDc }],
+    reminders: [{ text: expect.stringMatching(/5d10 Psychic/) }],
+  } }]);
+});
+
+test.skipIf(!pinned)("Weird deals only its first damage to a creature immune to Frightened", async () => {
+  const t = await wizard("Weird", 9, 17, { ...sturdy, conditionImmune: ["frightened"] });
+  const use = t.cast(9, [CAPTAIN, ORIN], { kind: "save", damage: 12, marks: [CAPTAIN, ORIN].map(instanceId => ({ instanceId, mark: "fail" as const })) });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await t.hp(ORIN)]).toEqual([188, 8]);
+  expect(await t.apps()).toMatchObject([{ recipients: [{ instanceId: ORIN }], snapshot: { name: "Weird", concentration: true } }]);
+});

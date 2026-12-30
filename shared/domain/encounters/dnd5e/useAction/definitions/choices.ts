@@ -15,6 +15,11 @@ export const ALTER_SELF_CHOICE: UseChoice = { label: "Form", options: [
 
 export const ABILITY_CHOICE: UseChoice = { label: "Ability", options: options(["strength", "dexterity", "intelligence", "wisdom", "charisma"]) };
 
+export const HEX_CHOICE: UseChoice = {
+  label: "Ability", options: options(["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"]),
+  reminder: ability => `Your attack hits on it add 1d6 Necrotic. It has Disadvantage on ${ability} checks. If it drops to 0 HP, a Bonus Action on a later turn can move the curse.`,
+};
+
 export const SKILL_CHOICE: UseChoice = {
   label: "Skill", options: options(Object.keys(PC_SKILL_ABILITIES)), reminder: skill => `Add 1d4 to ${skill} checks.`,
 };

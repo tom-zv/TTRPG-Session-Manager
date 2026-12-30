@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { bindPcUse } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { sheetIntent } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { asToken } from "../../support/http.js";
 import { CAPTAIN, LIN, ORIN } from "../../fixtures/reactionTable.js";
 import { classCantrip, pinned, pinnedIntent, preparedCaster } from "./useActionFixtures.js";
@@ -213,4 +215,48 @@ test.skipIf(!pinned)("a player wards an ally with Sanctuary directly, beside a h
   expect(await t.apps()).toEqual([...ward.apps, expect.objectContaining({ source: LIN,
     recipients: [expect.objectContaining({ instanceId: ORIN })] })]);
   expect((await t.apps()).at(-1)!.snapshot).toMatchObject({ name: "Sanctuary", duration: { kind: "rounds", count: 10 } });
+});
+
+test.skipIf(!pinned)("Hex on an enemy waits for the GM, keeps the named ability and the slot's clock, and marks later hits", async () => {
+  const { t, sheet, grant } = await preparedCaster("Warlock", "Hex", 1, 5);
+  const pool = sheet.calculated.pools.find(row => row.slotLevel === 3)!.id;
+  const use = t.draft(sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
+    { kind: "slot", poolId: pool, marked: false }, { kind: "buff" }), CAPTAIN);
+  use.intent.choice = "wisdom";
+  const { useId, controllerRevision, intent } = use;
+  const left = async () => (await t.sheet()).calculated.pools.find(row => row.id === pool)!.current;
+  const apps = async () => (await t.stored()).effects?.applications ?? [];
+  const riders = async (gm: boolean) => {
+    const board = rosterState(await t.stored());
+    const members = board.entityStates.map(row => ({ ...row, identity: undefined }));
+    return actionBoardFacts(board, intent.turn.runId, gm, members.find(row => row.instanceId === LIN)!, members,
+      () => ({ role: "creature", name: "" })).participants.flatMap(row => row.hitRider ? [[row.instanceId, row.hitRider]] : []);
+  };
+  const before = await left();
+
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  expect([await apps(), await left()]).toEqual([[], before]);
+  expect(await t.apply({ ...use, proposalRevision: 1 }, t.table)).toEqual({ success: true });
+  const applied = await apps();
+  expect(applied).toMatchObject([{ source: LIN, recipients: [{ instanceId: CAPTAIN }], snapshot: {
+    name: "Hex", concentration: true, variant: { key: "slot-3-4" }, duration: { kind: "rounds", count: 4800 },
+    reminders: [{ text: expect.stringMatching(/Disadvantage on Wisdom checks/) }],
+  } }]);
+  expect(await left()).toBe(before - 1);
+  expect(await riders(true)).toEqual([[CAPTAIN, "Hex"]]);
+  expect(await riders(false)).toEqual([]);
+  const operation = t.table.operations.at(-1)!.operationId;
+  await t.reverse(operation, true);
+  expect([await apps(), await left()]).toEqual([[], before]);
+});
+
+test.skipIf(!pinned)("Telepathy links one other creature, never the caster", async () => {
+  const t = await caster("Telepathy", 8);
+  const before = await t.left();
+  expect(await t.apply(t.cast([LIN]))).toMatchObject({ success: false, error: expect.stringMatching(/other than yourself/) });
+  expect([await t.apps(), await t.left()]).toEqual([[], before]);
+  expect(await t.apply(t.cast([ORIN]))).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ recipients: [{ instanceId: ORIN }], snapshot: { name: "Telepathy" } }]);
 });

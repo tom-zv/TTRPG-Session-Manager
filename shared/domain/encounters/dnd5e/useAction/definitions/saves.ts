@@ -4,7 +4,7 @@ import type { SpellDefinition } from "../definitions.js";
 import { CALM_CHOICE, COMMAND_CHOICE } from "./choices.js";
 
 /** One shared roll, an extra die per slot level, and the same type for damage and caster feature checks. */
-function saveForHalf(ability: PcAbility, damageType: "cold" | "fire" | "lightning" | "thunder" | "necrotic", count: number, sides: number, lasting?: UseLasting):
+function saveForHalf(ability: PcAbility, damageType: "cold" | "fire" | "lightning" | "thunder" | "necrotic" | "psychic", count: number, sides: number, lasting?: UseLasting):
   Pick<SpellDefinition, "resolution" | "checks"> {
   return {
     resolution: { kind: "save", ability, ...(lasting && { lasting }), damage: { damageType, dice: { sides, count, perLevel: 1 }, onPass: "half" } },
@@ -94,6 +94,18 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Choose visible creatures within 120 feet without Total Cover. Use Effect for different choices or overlapping casts."],
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["range", "sight"] },
     resolution: { kind: "save", ability: "con", lasting: { preset: "core/spells/blindness-deafness", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 245
+    key: "xphb/befuddlement", revision: 1, name: "Befuddlement", book: "XPHB", level: 8, text: "0tyg4u8hjv9", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Druid", "Warlock", "Wizard"], components: "278fjyurf5o" },
+    byHand: ["Check V, S and M (a key ring with no keys). Choose one creature you can see within 150 feet.",
+      "A creature that fails can’t cast spells or take the Magic action. Track its save every 30 days, and Greater Restoration, Heal or Wish, at the table."],
+    school: "enchantment",
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "int", damage: { damageType: "psychic", dice: { count: 10, sides: 12, perLevel: 0 }, onPass: "half" },
+      lasting: { preset: "core/spells/befuddlement", conditions: [], concentration: false } },
+    checks: "psychic", checksCast: true,
   },
   {
     // PHB 2024 p. 248
@@ -253,6 +265,28 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     checks: ["thunder", "radiant", "necrotic"], school: "evocation", checksCast: true,
   },
   {
+    // PHB 2024 p. 263
+    key: "xphb/disintegrate", revision: 1, name: "Disintegrate", book: "XPHB", level: 6, text: "2a3ofbqocfw", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0am3gipf4zw" },
+    byHand: ["Check V, S and M (a lodestone and dust). Choose one target within 60 feet. A successful save takes nothing.",
+      "A creature this reduces to 0 HP turns to dust with what it wears and carries. Objects and magical force are resolved at the table."],
+    school: "transmutation",
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "save", ability: "dex", damage: { damageType: "force", dice: { count: 10, sides: 6, perLevel: 3 }, flat: 40, onPass: "zero" } },
+    checks: "force", checksCast: true,
+  },
+  {
+    // PHB 2024 p. 264
+    key: "xphb/dissonant-whispers", revision: 1, name: "Dissonant Whispers", book: "XPHB", level: 1, text: "203ecszppxs", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard"], components: "1i84upx9yz5" },
+    byHand: ["Check V. Choose one creature you can see within 60 feet.",
+      "A creature that fails uses its Reaction, if available, to move as far from you as it can by the safest route. The app does not move anyone or spend the Reaction."],
+    school: "enchantment",
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    ...saveForHalf("wis", "psychic", 3, 6),
+    checksCast: true,
+  },
+  {
     // PHB 2024 p. 265. The slot picks the preset variant.
     key: "xphb/dominate-beast", revision: 1, name: "Dominate Beast", book: "XPHB", level: 4, text: "2e82wkgrnlm", timing: "action", applies: true,
     ordinaryClass: { classes: ["Druid", "Ranger", "Sorcerer"], components: "17g64q4awoz" },
@@ -317,6 +351,16 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     checksCast: true,
   },
   {
+    // PHB 2024 p. 273
+    key: "xphb/finger-of-death", revision: 1, name: "Finger of Death", book: "XPHB", level: 7, text: "0yee1zfxxvt", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose one creature you can see within 60 feet.",
+      "A Humanoid killed by this spell rises at the start of your next turn as a Zombie that follows your verbal orders. Add it at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "con", damage: { damageType: "necrotic", dice: { count: 7, sides: 8, perLevel: 0 }, flat: 30, onPass: "half" } },
+    checks: "necrotic", checksCast: true,
+  },
+  {
     // PHB 2024 p. 275
     key: "xphb/fire-storm", revision: 1, name: "Fire Storm", book: "XPHB", level: 7, text: "0169vilmfma", timing: "action", applies: true,
     ordinaryClass: { classes: ["Cleric", "Druid", "Sorcerer"], components: "17g64q4awoz" },
@@ -343,6 +387,18 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     targeting: { who: "creature", max: null, facts: ["range", "area"] },
     resolution: { kind: "save", ability: "dex", damage: splitDamage(["fire", 5, 6, 1], ["radiant", 5, 6, 1]) },
     checks: ["fire", "radiant"], checksCast: true,
+  },
+  {
+    // PHB 2024 pp. 283, 370
+    key: "xphb/harm", revision: 1, name: "Harm", book: "XPHB", level: 6, text: "1itxk3g0mks", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose one creature you can see within 60 feet.",
+      "On a failed save, lower its Hit Point maximum by the Necrotic damage it took, to no less than 1. The app does not change the maximum."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "con", damage: { damageType: "necrotic", dice: { count: 14, sides: 6, perLevel: 0 }, onPass: "half" },
+      lasting: { preset: "core/spells/harm", conditions: [], concentration: false,
+        reminder: "Lower its Hit Point maximum by the damage taken, to no less than 1, until a Long Rest or Greater Restoration." } },
+    checks: "necrotic", checksCast: true,
   },
   {
     // PHB 2024 p. 285
@@ -429,6 +485,19 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { count: 3, sides: 8, perLevel: 1 }, onPass: "half" },
       lasting: { preset: "core/spells/mind-spike", conditions: [], concentration: true } },
     checks: "psychic", school: "divination", checksCast: true,
+  },
+  {
+    // PHB 2024 p. 304. The slot sets the damage of the repeat saves too.
+    key: "xphb/phantasmal-killer", revision: 1, name: "Phantasmal Killer", book: "XPHB", level: 4, text: "0pu9vrflfba", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose one creature you can see within 120 feet. Concentration, up to 1 minute. A successful save ends the spell.",
+      "A creature that fails has Disadvantage on ability checks and attack rolls. It repeats the save at the end of each of its turns. Roll the damage again on a failure, 4d10 plus 1d10 per slot level above 4, and apply it at the table."],
+    school: "illusion",
+    slotReminder: above => `Disadvantage on ability checks and attack rolls. A failed repeat save deals ${4 + above}d10 Psychic, rolled at the table.`,
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { count: 4, sides: 10, perLevel: 1 }, onPass: "half" },
+      lasting: { preset: "core/spells/phantasmal-killer", conditions: [], concentration: true } },
+    checks: "psychic", checksCast: true,
   },
   {
     // PHB 2024 p. 313
@@ -525,6 +594,29 @@ export const SAVE_SPELLS: readonly SpellDefinition[] = [
       kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { sides: 6, count: 1, perLevel: 1 }, onPass: "zero" },
       lasting: { preset: "core/spells/vicious-mockery", conditions: [], concentration: false },
     }, checks: "psychic",
+  },
+  {
+    // PHB 2024 p. 337. The later 5d4 does not grow with the slot.
+    key: "xphb/vitriolic-sphere", revision: 1, name: "Vitriolic Sphere", book: "XPHB", level: 4, text: "0n7qr338n43", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "19t3hsket2w" },
+    byHand: ["Check V, S and M (a drop of bile). Include every creature in a 20-foot-radius sphere centered within 150 feet.",
+      "A creature that fails takes another 5d4 Acid at the end of its next turn. Roll and apply that at the table."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "dex", damage: { damageType: "acid", dice: { count: 10, sides: 4, perLevel: 2 }, onPass: "half" },
+      lasting: { preset: "core/spells/vitriolic-sphere", conditions: [], concentration: false } },
+    checks: "acid", checksCast: true,
+  },
+  {
+    // PHB 2024 p. 341
+    key: "xphb/weird", revision: 1, name: "Weird", book: "XPHB", level: 9, text: "21ee9v26kn1", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Choose creatures in a 30-foot-radius sphere centered within 120 feet. Concentration, up to 1 minute.",
+      "A Frightened creature repeats the save at the end of each of its turns. Roll 5d10 Psychic on a failure and apply it at the table. A creature immune to Frightened takes only the first damage."],
+    school: "illusion",
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "wis", damage: { damageType: "psychic", dice: { count: 10, sides: 10, perLevel: 0 }, onPass: "half" },
+      lasting: { preset: "core/spells/weird", conditions: ["frightened"], concentration: true } },
+    checks: "psychic", checksCast: true,
   },
   {
     // PHB 2024 pp. 343, 366

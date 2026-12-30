@@ -1,5 +1,5 @@
 import type { SpellDefinition } from "../definitions.js";
-import { ABILITY_CHOICE, ALTER_SELF_CHOICE, ENERGY_CHOICE, FIRE_SHIELD_CHOICE, RESISTANCE_CHOICE, SKILL_CHOICE } from "./choices.js";
+import { ABILITY_CHOICE, ALTER_SELF_CHOICE, ENERGY_CHOICE, FIRE_SHIELD_CHOICE, HEX_CHOICE, RESISTANCE_CHOICE, SKILL_CHOICE } from "./choices.js";
 
 export const BUFF_SPELLS: readonly SpellDefinition[] = [
   {
@@ -68,6 +68,15 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
   },
   {
     // PHB 2024 p. 248
+    key: "xphb/blink", revision: 1, name: "Blink", book: "XPHB", level: 3, text: "15x7rewggcq", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. It lasts 1 minute without concentration.",
+      "Roll 1d6 at the end of each of your turns. On 4 to 6 you are in the Ethereal Plane until your next turn starts. Move or hide the creature at the table."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/blink", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 248
     key: "xphb/blur", revision: 1, name: "Blur", book: "XPHB", level: 2, text: "193ywe0y3bq", timing: "action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "1i84upx9yz5" },
     school: "illusion",
@@ -119,6 +128,32 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Check V, S and touch. For 8 hours, the first drop to 0 HP leaves 1 HP, or one instant death without damage is stopped, and then the spell ends."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/death-ward", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 261
+    key: "xphb/detect-evil-and-good", revision: 1, name: "Detect Evil and Good", book: "XPHB", level: 1, text: "01o9xcdd7n6", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Paladin"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Concentration, up to 10 minutes. It sits on you and senses within 30 feet. Answer what it finds at the table."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/detect-evil-and-good", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 262
+    key: "xphb/detect-magic", revision: 1, name: "Detect Magic", book: "XPHB", level: 1, text: "2ezpp07f3pj", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Cleric", "Druid", "Paladin", "Ranger", "Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Concentration, up to 10 minutes. It senses magic within 30 feet. Answer what it finds at the table.",
+      "Cast it as a Ritual on the sheet, not here."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/detect-magic", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 262
+    key: "xphb/detect-poison-and-disease", revision: 1, name: "Detect Poison and Disease", book: "XPHB", level: 1, text: "08havuq54vn", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Druid", "Paladin", "Ranger"], components: "23iub33tzay" },
+    byHand: ["Check V, S and M (a yew leaf). Concentration, up to 10 minutes. It senses within 30 feet. Answer what it finds at the table.",
+      "Cast it as a Ritual on the sheet, not here."],
+    targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/detect-poison-and-disease", conditions: [], concentration: true } },
   },
   {
     // PHB 2024 p. 262
@@ -216,6 +251,29 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Check V, S, touch and willingness. Concentration, up to 1 minute; add 1d4 to ability checks using the chosen skill."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/guidance", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 285
+    key: "xphb/heroism", revision: 1, name: "Heroism", book: "XPHB", level: 1, text: "1j92nuh9p41", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Paladin"], components: "17g64q4awoz" },
+    byHand: ["Check V and S. Touch willing creatures, one more per slot level above 1. Concentration, up to 1 minute.",
+      "The app does not grant the immunity to Frightened or the temporary HP. Give each target temporary HP equal to your spellcasting modifier at the start of each of its turns."],
+    school: "enchantment",
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/heroism", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 285. Moving the curse stays with the table.
+    key: "xphb/hex", revision: 1, name: "Hex", book: "XPHB", level: 1, text: "1dvrlulsl4h", timing: "bonus action", applies: true,
+    ordinaryClass: { classes: ["Warlock"], components: "0222s5ruzs6" },
+    choice: HEX_CHOICE,
+    byHand: ["Check V, S and M (the petrified eye of a newt). Choose one creature you can see within 90 feet. There is no save.",
+      "Concentration, up to 1 hour, 4 hours with a level 2 slot, 8 hours with 3 or 4, 24 hours with 5 or higher. Add the 1d6 Necrotic on each attack hit at the table.",
+      "If it drops to 0 HP, move the curse to another creature with a Bonus Action on a later turn and change the record by hand."],
+    school: "enchantment",
+    slotVariants: { 2: "slot-2", 3: "slot-3-4", 5: "slot-5" },
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/hex", conditions: [], concentration: true } },
   },
   {
     // PHB 2024 p. 286
@@ -376,6 +434,15 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Check V, S, M (diamond dust worth 100+ GP), touch and willingness. The cast consumes the dust, so take it off the sheet’s inventory. Concentration, up to 1 hour; apply Resistance to Bludgeoning, Piercing and Slashing at the table."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/stoneskin", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 331
+    key: "xphb/telepathy", revision: 1, name: "Telepathy", book: "XPHB", level: 8, text: "0j1aioh867m", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Wizard"], components: "1f5767aoqis" },
+    byHand: ["Check V, S and M (a pair of linked silver rings). Choose one other willing creature you know. It lasts 24 hours without concentration.",
+      "It ends if you or the target leave the same plane. Carry messages and senses at the table."],
+    targeting: { who: "other", max: { base: 1, perLevel: 0 }, facts: [] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/telepathy", conditions: [], concentration: false } },
   },
   {
     // PHB 2024 p. 334

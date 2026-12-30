@@ -6,6 +6,7 @@ import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/ent
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { dnd5ePool } from "src/db.js";
+import { buildPack } from "src/imports/5etools/encounterEffects/spells.js";
 import { pinnedClasses, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
@@ -28,6 +29,7 @@ test.skipIf(!pinned)("the importers still produce each reviewed printing, includ
   const books = await import5eToolsSpells(spell.filter(entry => SPELL_DEFINITIONS.some(def => def.name === entry.name)));
   const bestiary = await import5eToolsEntities(monster.filter(entry => entry.name === PARALYZING_TENTACLES.creature));
   const viewer = { campaignId: null, isGm: true };
+  const presets = buildPack([]).effects;
   const db = await dnd5ePool.getConnection();
   try {
     for (const def of SPELL_DEFINITIONS) {
@@ -42,6 +44,14 @@ test.skipIf(!pinned)("the importers still produce each reviewed printing, includ
       const named = def.school || def.level && /^(?:enchantment|illusion)$/.test(school);
       expect([def.name, def.school]).toEqual([def.name, named ? school : undefined]);
     }
+    // Each effect a use leaves is in the reviewed pack, with the variant every slot asks for.
+    const missing = SPELL_DEFINITIONS.flatMap(({ name, resolution: { lasting }, slotVariants }) => {
+      if (!lasting) return [];
+      const preset = presets.find(row => `core/spells/${row.key}` === lasting.preset);
+      const variants = preset?.preset.variants?.map(variant => variant.key) ?? [];
+      return preset && Object.values(slotVariants ?? {}).every(key => variants.includes(key)) ? [] : [name];
+    });
+    expect(missing).toEqual([]);
     const block = await readEntity(db, bestiary.results[0].entityId!);
     expect(creatureUseEntries(dnd5eEntityDbToDomain(block!))).toContainEqual(expect.objectContaining({
       name: PARALYZING_TENTACLES.name, fingerprint: PARALYZING_TENTACLES.text,

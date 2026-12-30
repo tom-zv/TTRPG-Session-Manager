@@ -59,11 +59,11 @@ export function slotCastChanges(build: PcBuild, { key, level, resolution, ordina
     const name = feature.source.name.trim();
     if (/^(?:Wild Magic Surge|Tides of Chaos)$/i.test(name)) return true;
     if (level <= 4 && /^(?:Boon of )?Spell Recall$/i.test(name)) return true;
-    if (/^xphb\/(?:mind-spike|true-seeing|comprehend-languages|speak-with-animals)$/.test(key) && /^Expert Divination$/i.test(name)) return true;
+    if (/^xphb\/(?:mind-spike|true-seeing|comprehend-languages|speak-with-animals|detect-magic|detect-evil-and-good|detect-poison-and-disease|telepathy)$/.test(key) && /^Expert Divination$/i.test(name)) return true;
     if (key === "xphb/see-invisibility") return /^(?:Expert Divination|The Third Eye|Mark of Detection)$/i.test(name);
     if (key === "xphb/water-breathing" && /^Gift of the Depths$/i.test(name)) return true;
     return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk" || key === "xphb/slow"
-      || key === "xphb/gaseous-form" || key === "xphb/enhance-ability" || key === "xphb/stoneskin" || key === "xphb/alter-self" || key === "xphb/divine-favor")
+      || key === "xphb/blink" || key === "xphb/disintegrate" || key === "xphb/gaseous-form" || key === "xphb/enhance-ability" || key === "xphb/stoneskin" || key === "xphb/alter-self" || key === "xphb/divine-favor")
       && /^(?:Empowered Transmutation|Transmutation Adept)$/i.test(name);
   });
 }
