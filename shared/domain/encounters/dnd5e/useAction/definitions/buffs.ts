@@ -91,7 +91,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     // PHB 2024 p. 289
     key: "xphb/invisibility", revision: 1, name: "Invisibility", book: "XPHB", level: 2, text: "047vazsgcg3", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "00x89tc68gk" },
-    byHand: ["Check V, S, M (an eyelash in gum arabic or a focus) and touch. Concentration, up to 1 hour; it ends for a creature after it attacks, deals damage or casts a spell."],
+    byHand: ["Check V, S, M (an eyelash in gum arabic or a focus) and touch. Concentration, up to 1 hour; it ends for a creature after it makes an attack roll, deals damage or casts a spell."],
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/invisibility", conditions: ["invisible"], concentration: true } },
   },

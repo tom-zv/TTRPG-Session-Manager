@@ -302,7 +302,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
   const lasts = { kind: "buff", lasting: { concentration: false } }, held = { kind: "buff", lasting: { concentration: true } };
   const storm = { kind: "save", damage: { roll: { text: "7d10" } } };
   // Said to a character with an Abjurer's ward features.
-  const none: string[] = [], ward = ["Update Arcane Ward by hand.", "Add Abjuration Adept's temporary HP by hand."];
+  const none: string[] = [], ward = ["Check Arcane Ward on the sheet after casting. A damaged ward recharges by itself.", "Add Abjuration Adept's temporary HP by hand."];
 
   test.each([
     ["See Invisibility", 2, "Bard", "cha", 8, "Expert Divination", self, lasts, none],

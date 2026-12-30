@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { PcFeature } from "../../../../DTO/pcSheets/types.js";
 import { projectPcSheet } from "../pcSheet.js";
 import { pcSpellMark } from "../pcSpellGrants.js";
 import { spellDefinition } from "./definitions.js";
@@ -11,7 +12,7 @@ const enemy = participant(3);
 const other = participant(4);
 
 /** Mira at Cleric 11 with Flame Strike as an ordinary level choice. */
-function flameStrike(rolls: Partial<Extract<UseRolls, { kind: "save" }>>, level = 5, changes: Partial<UseIntent> = {}, saved = other) {
+function flameStrike(rolls: Partial<Extract<UseRolls, { kind: "save" }>>, level = 5, changes: Partial<UseIntent> = {}, saved = other, features: PcFeature[] = []) {
   const spell = sheetSpell("flameStrike", "flameStrike", { availability: "preparable" });
   const components = { verbal: true, somatic: true, material: "a pinch of sulfur" };
   spell.details = { ...spell.details!, components: `V, S, M (${components.material})` };
@@ -21,6 +22,7 @@ function flameStrike(rolls: Partial<Extract<UseRolls, { kind: "save" }>>, level 
     cleric.origin.applied = [pcSpellMark(spell.id, "level", 9, "classLevel")];
     draft.spellSources[0].origin = { name: "Cleric", book: "XPHB", catalogId: cleric.origin.catalogId };
     draft.spellSources[0].spells = [spell];
+    draft.features.push(...features);
   } });
   const sheet = projectPcSheet({ entity, build, revisions, context, play: { ...play, preparedSpellIds: [spell.id] } });
   const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: CLERIC, spellId: spell.id }, { kind: "slot", poolId: `slot:${level}`, marked: false },
@@ -53,6 +55,11 @@ test("an extra total or a damage type the spell never offers cannot be applied",
 test("a Petrified target is left for the GM to settle", () => {
   expect(flameStrike({ damage: 21, others: [19] }, 5, {}, participant(4, { petrified: true })))
     .toMatchObject({ ok: true, preview: { status: "blocked", issues: [{ code: "answer", instanceId: 4 }] } });
+});
+
+test("a feature for Artificer spells leaves a Cleric's cast alone", () => {
+  const firearm = feature("firearm", "Arcane Firearm", "When you cast an Artificer spell through the firearm, roll a d8 and add it to one of the spell's damage rolls.");
+  expect(flameStrike({ damage: 21, others: [19] }, 5, {}, other, [firearm])).toMatchObject({ ok: true, preview: { status: "ready" } });
 });
 
 test("Mind Spike checks Divination and Synaptic Static checks its own school", () => {

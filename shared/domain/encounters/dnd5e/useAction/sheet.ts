@@ -93,7 +93,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
   }
   if (definition.school === "abjuration") {
     const features = new Set(sheet.build.features.map(feature => feature.source.name.trim()));
-    if (features.has("Arcane Ward")) notes.push("Update Arcane Ward by hand.");
+    if (features.has("Arcane Ward")) notes.push("Check Arcane Ward on the sheet after casting. A damaged ward recharges by itself.");
     if (features.has("Abjuration Adept")) notes.push("Add Abjuration Adept's temporary HP by hand.");
   }
   if (definition.checksCast) for (const { source } of sheet.build.features) {
@@ -244,12 +244,13 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   }
   if (!checks) return null;
   // The invocation only modifies a chosen cantrip. blastBonus already checked that choice.
-  const build = { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)) };
+  // Arcane Firearm changes only Artificer casts, which a checked cast never is.
+  const build = { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)
+    && !(definition.checksCast && /^Arcane Firearm$/i.test(feature.source.name.trim()))) };
   const changes = checks === "healing" ? healingFeatures(build, name)
     : [...new Set([checks].flat().flatMap(type => damageFeatures(build, type, definition)))];
   const riders = key === "xphb/guiding-bolt" ? /^(?:Guided Precision|Radiant Soul)$/i
     : key === "xphb/cone-of-cold" ? /^(?:Arcane Firearm|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell)$/i
-    // Arcane Firearm changes only Artificer casts, which these never are.
     : definition.checksCast ? /^(?:Enhanced Bond|Radiant Soul|Evocation Adept|Sculpt Spells|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Careful Spell|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : key === "xphb/blight" ? /^(?:Overchannel|Careful Spell)$/i
     : key === "xphb/circle-of-death" ? /^Careful Spell$/i
