@@ -133,6 +133,35 @@ test("only the failed Humanoid is held beside a Beast that passes, and its succe
   expect(await t.third()).toBe(1);
 });
 
+test.each(["hold", "bless", "ray"] as const)("what let the caster cast %s stays while the cast stands", async key => {
+  const t = await magicTable();
+  await t.send({ type: "setCurrentHp", values: { targetId: LIN, hp: 0 } });
+  await t.send({ type: "heal", values: { targetId: LIN, amount: 1 } });
+  const last = () => t.table.operations.at(-1)!.operationId;
+  const heal = last();
+  const use = key === "hold" ? t.hold([[CAPTAIN, "fail"]]) : key === "bless" ? t.bless() : t.ray();
+  expect(await t.apply(await use, t.table)).toEqual({ success: true });
+  const cast = last();
+  await expect(t.reverse(heal, true)).rejects.toThrow(/dependency/);
+  await t.reverse(cast, true);
+  await t.reverse(heal, true);
+  expect(await t.hp(LIN)).toBe(0);
+  // Without the healing nobody could have cast it.
+  await expect(t.reverse(cast, true)).rejects.toThrow(/dependency/);
+});
+
+test("a cast that drops its own caster is undone and redone, also once the turn has passed", async () => {
+  const t = await table(await blaster());
+  expect(await t.apply(await t.blast(24, [[LIN, "fail"]]), t.table)).toEqual({ success: true });
+  const { operationId } = t.table.operations.at(-1)!;
+  expect([await t.hp(LIN), await t.third()]).toEqual([0, 1]);
+  await t.reverse(operationId, true);
+  expect([await t.hp(LIN), await t.third()]).toEqual([20, 2]);
+  await t.advance();
+  await t.reverse(operationId, true);
+  expect([await t.hp(LIN), await t.third()]).toEqual([0, 1]);
+});
+
 test("the GM cannot apply a failed save to a known Beast", async () => {
   const t = await magicTable({ type: "beast" });
   expect(await t.apply(await t.hold([[CAPTAIN, "fail"]]), t.table)).toMatchObject({ success: false });

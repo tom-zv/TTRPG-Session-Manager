@@ -630,14 +630,16 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
     observe(find(actionUse.request.intent.actor.instanceId));
     const { actor, targets, impairment, rolls } = actionUse.request.intent;
+    // Every use needed someone up and able to act, so whatever made them so is undone after it.
+    for (const key of ["zeroHp", "conditions", "exhaustion"]) read.add(`${key}:${actor.instanceId}`);
     // A concentration cast found the caster free or ended the earlier hold, even when nobody was affected.
     const resolution = spellDefinition(actionUse.request.intent.definition.key)?.resolution;
     if (resolution && "lasting" in resolution && resolution.lasting?.concentration) read.add(`concentration:${actor.instanceId}`);
     if (rolls.kind === "tempHp" || rolls.kind === "stabilize") {
       // Keep depends on the original balance even though it writes no HP.
       if (rolls.kind === "tempHp") read.add(`vitals:${actor.instanceId}`);
-      read.add("turn").add(`zeroHp:${actor.instanceId}`);
-      for (const { instanceId } of [actor, ...targets]) {
+      read.add("turn");
+      for (const { instanceId } of targets) {
         read.add(`conditions:${instanceId}`).add(`exhaustion:${instanceId}`);
       }
       if (!recordedBy.isGm) read.add("settings:visibility").add(`metadata:${targets[0].instanceId}`);
@@ -651,14 +653,13 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // Restoring a dismissed casting cannot create an overlap that the next cast ruled out.
     if (rolls.kind === "restore") {
       const [target] = targets;
-      read.add("turn").add(`zeroHp:${actor.instanceId}`).add(`conditions:${actor.instanceId}`).add(`exhaustion:${actor.instanceId}`);
+      read.add("turn");
       read.add(`linkEdit:restoration:${target.instanceId}`).add(`linkEdit:blindnessDeafness:${target.instanceId}`).add(`conditions:${target.instanceId}`);
       if (!recordedBy.isGm) read.add(`metadata:${target.instanceId}`);
     }
     // Its branch was judged by the target's HP, also where it wrote none, and a death by there being no Death Ward.
     if (rolls.kind === "threshold") {
-      // It also needed a caster who could act, on their own turn.
-      read.add("turn").add(`zeroHp:${actor.instanceId}`).add(`conditions:${actor.instanceId}`).add(`exhaustion:${actor.instanceId}`);
+      read.add("turn");
       for (const { instanceId } of targets) {
         read.add(`vitals:${instanceId}`);
         if (branchOf(actionUse.request.intent.definition.key, rolls)?.does === "dies") read.add(deathWardKey(instanceId));
