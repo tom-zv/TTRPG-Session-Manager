@@ -7,20 +7,24 @@ import type { ActionRecord } from "./actionRecord.js";
 import { FieldReplay } from "./fieldReplay.js";
 import { checkOwnerTurn } from "./ownerTurnReplay.js";
 
-type Claims = Pick<PaladinState, "turn" | "attacks">;
-type Step = { pet?: [BeastTurn, BeastTurn]; holy?: [Claims, Claims] };
+type Claims = Pick<PaladinState, "turn" | "turnRevision" | "attacks">;
+type Step = { pet?: [BeastTurn | undefined, BeastTurn | undefined]; holy?: [Claims, Claims]; advance?: true };
 const beast: PrimalBeast = { hp: 20, stamp: 1, form: "land", classId: "hunter" as PcClassId, featureId: "pet" as PcFeatureId };
 const { build, play } = knight(1);
 
 /** Whether Redo of `steps` finds every cost, from a sheet whose two records stand at `pet` and `holy`. */
-function redo(pet: BeastTurn, holy: Claims, ...steps: Step[]) {
+const redo = (pet: BeastTurn, holy: Claims, ...steps: Step[]) => redoFrom(undefined, pet, holy, ...steps);
+
+/** The same after a correction that recorded what it left. */
+function redoFrom(left: { pet?: BeastTurn; holy?: Claims } | undefined, pet: BeastTurn, holy: Claims, ...steps: Step[]) {
   const owner = { build, play: { ...play, primalBeast: { ...beast, turn: pet }, paladin: { owner: PALADIN_ID, ...holy } } };
-  const body = (turn: BeastTurn) => ({ vanished: false, beast: { ...beast, turn } });
+  const body = (turn?: BeastTurn) => ({ vanished: false, beast: { ...beast, turn } });
   const shared = { entityId: 1, instanceId: 0, buildRevision: 1 };
   const ordered = steps.map((step, index) => ({ operationId: String(index),
+    appliedEvents: step.advance ? [{ type: "nextTurn", values: {} }] : [],
     ...(step.pet && { beasts: [{ ...shared, before: body(step.pet[0]), after: body(step.pet[1]), pools: [] }] }),
     ...(step.holy && { paladin: [{ ...shared, owner: PALADIN_ID, use: "druid", before: step.holy[0], after: step.holy[1] }] }) }) as unknown as ActionRecord);
-  const replay = new FieldReplay("redo");
+  const replay = new FieldReplay("redo", left && { kind: "rewind", targets: [], turns: [{ entityId: 1, companion: left.pet, paladin: left.holy }] });
   checkOwnerTurn({ beasts: new Map([[1, { buildRevision: 1, owner }]]), paladins: undefined }, ordered, replay);
   return replay.resolve();
 }
@@ -41,7 +45,38 @@ test.each<[string, boolean, Parameters<typeof redo>]>([
   ["one cast that both records counted", true, [{}, { turn: {} }, { pet: [{}, { bonus: true }], holy: [{ turn: {} }, { turn: { "bonus action": "Healing Word" } }] }]],
   ["an order while nothing is tracked", true, [{}, { attacks: { count: 1 } }, { pet: [{}, { bonus: true }] }]],
   ["the next turn, whose order finds a fresh Bonus Action", true, [{}, { turn: bonus },
-    { holy: [{ turn: bonus }, { turn: {} }] }, { pet: [{}, { order: "help", cost: "bonus", bonus: true }] }]],
+    { advance: true, holy: [{ turn: bonus }, { turn: {} }] }, { pet: [{}, { order: "help", cost: "bonus", bonus: true }] }]],
 ])("Redo of %s: %s", (_, allowed, input) => {
   expect(redo(...input)).toBe(allowed);
+});
+
+const help = { order: "help", cost: "bonus", bonus: true } as const;
+const strike = { order: "strike", cost: "attack", attacks: 1 } as const;
+const later = { turn: bonus, turnRevision: 2 };
+const early = { turn: {}, turnRevision: 1 };
+const fresh = { turn: {}, turnRevision: 2 };
+const twice = { turn: mace.turn, turnRevision: 2, attacks: { count: 2 } };
+const next = (pet: BeastTurn, holy: Claims = early): Step => ({ advance: true, pet: [pet, undefined], holy: [holy, fresh] });
+
+test.each<[string, boolean, Parameters<typeof redoFrom>]>([
+  ["an order before a later turn's Bonus Action", true, [{ holy: later }, {}, later, { pet: [{}, help] }, next(help)]],
+  ["a trade before a later turn's two attacks", true, [{ holy: twice }, {}, twice, { pet: [{}, strike] }, next(strike)]],
+  ["orders on both turns, the second beside its own payment", true,
+    [{ holy: later }, {}, later, { pet: [{}, help] }, next(help), { pet: [{}, strike] }]],
+  ["an order before a later payment, over one made since by new tracking", false,
+    [{ holy: later }, {}, { turn: bonus, turnRevision: 9 }, { pet: [{}, help] }, next(help)]],
+  ["a trade before a later payment, over an attack made since", false,
+    [{ holy: later }, {}, { ...later, turn: { ...bonus, ...mace.turn }, attacks: { count: 1 } }, { pet: [{}, strike] }, next(strike)]],
+  ["a trade beside the attack its own turn had already made, over another since", false,
+    [{ holy: { turnRevision: 2, turn: {} } }, {}, { turnRevision: 2, ...mace }, { pet: [{}, strike] }, next(strike, { ...early, ...mace })]],
+  ["a Paladin's Bonus Action before a later order", true,
+    [{ pet: help, holy: early }, help, early, { holy: [early, { ...early, turn: bonus }] }, { advance: true, holy: [{ ...early, turn: bonus }, fresh] }]],
+  ["a Paladin's Bonus Action over an order given since", false,
+    [{ holy: early }, help, early, { holy: [early, { ...early, turn: bonus }] }, { advance: true, holy: [{ ...early, turn: bonus }, fresh] }]],
+  ["a revival beside an attack counted when tracking began", true,
+    [{ holy: { attacks: { count: 1 } } }, {}, { turn: { action: "Attack" }, attacks: { count: 1 } }, { pet: [{}, { action: "magic" }] }]],
+  ["an order when tracking first began after the correction", false, [{}, {}, later, { pet: [{}, help] }, next(help)]],
+  ["an order when a later turn's tracking stopped since", true, [{ holy: later }, {}, {}, { pet: [{}, help] }, next(help)]],
+])("Redo after a correction, of %s: %s", (_, allowed, input) => {
+  expect(redoFrom(...input)).toBe(allowed);
 });

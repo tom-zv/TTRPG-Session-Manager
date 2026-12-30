@@ -430,6 +430,84 @@ describe.skipIf(!existsSync(pinnedData))("a Hunter whose Paladin turn is tracked
     expect(await t.costs()).toEqual({ ...all, pet: undefined, attacks: 2 });
   }, 60_000);
 
+  const nextTurn = async (t: Awaited<ReturnType<typeof crusader>>) => { for (let i = 0; i < 3; i++) await t.advance(); };
+  const reload = (t: Awaited<ReturnType<typeof crusader>>) => { encounterEngineManager.discardEngine(t.encounterId); };
+
+  test.each([true, false])("a Bonus Action on the next turn does not block an earlier Haste order from coming back (tracked from the start: %s)", async tracked => {
+    const t = await crusader("mastery", 7, 1, tracked);
+    const paid = { turn: { "bonus action": "Lay on Hands" }, hands: 1 };
+    expect(await t.act(haste(t))).toEqual(ok);
+    const order = (await t.history())[0].operationId;
+    await nextTurn(t);
+    await (tracked ? Promise.resolve() : t.paladin({ kind: "turn", step: "start" }));
+    await t.hands();
+    const all = await t.costs();
+    for (let i = 0; i < 2; i++) {
+      await t.group(order, "rewind");
+      reload(t);
+      expect(await t.costs()).toMatchObject({ ...paid, pet: undefined });
+      expect(await used(t)).toBeUndefined();
+      await t.group(order, "redo");
+      reload(t);
+      expect(await t.costs()).toEqual(all);
+      expect(await used(t)).toBe(true);
+    }
+    // The payment kept is still the one of this turn.
+    await t.refused(() => t.act({ type: "order", order: "strike", cost: "bonus", stamp: t.stamp }));
+    // Paid again after the Rewind, it is one of the order's own turn.
+    await t.group(order, "rewind");
+    await t.paladin({ kind: "turn", step: "stop" });
+    await t.paladin({ kind: "turn", step: "start" });
+    await t.hands();
+    await expect(t.group(order, "redo")).rejects.toThrow("resource");
+    expect(await t.costs()).toMatchObject({ ...paid, pet: undefined, hands: 2 });
+    expect(await used(t)).toBeUndefined();
+  }, 60_000);
+
+  test("two attacks on the next turn do not block an earlier trade, but one more on its own turn does", async () => {
+    const t = await crusader("survival", 5, 1);
+    await t.attack();
+    expect(await t.act(t.trade)).toEqual(ok);
+    const trade = (await t.history())[0].operationId;
+    await nextTurn(t);
+    await t.attack();
+    const one = await t.costs();
+    await t.group(trade, "rewind");
+    await t.group(trade, "redo");
+    expect(await t.costs()).toEqual(one);
+    await t.attack();
+    const two = await t.costs();
+    expect(two).toMatchObject({ pet: undefined, attacks: 2 });
+    await t.group(trade, "rewind");
+    reload(t);
+    await t.group(trade, "redo");
+    expect(await t.costs()).toEqual(two);
+    await t.group(trade, "rewind");
+    await t.paladin({ kind: "turn", step: "stop" });
+    await t.paladin({ kind: "turn", step: "start" });
+    await t.attack();
+    await expect(t.group(trade, "redo")).rejects.toThrow("resource");
+  }, 60_000);
+
+  test("orders on two turns come back over a later turn's payment", async () => {
+    const t = await crusader("mastery", 7, 1);
+    expect(await t.act(haste(t))).toEqual(ok);
+    const order = (await t.history())[0].operationId;
+    await nextTurn(t);
+    await t.hands();
+    expect(await t.act(t.trade)).toEqual(ok);
+    await nextTurn(t);
+    await t.hands();
+    await t.attack();
+    const all = await t.costs();
+    await t.group(order, "rewind");
+    await t.group(order, "redo");
+    expect(await t.costs()).toEqual(all);
+    await t.group(order, "rewind");
+    const text = JSON.stringify([await t.history(), await t.stored()]);
+    expect(text).not.toMatch(/turnRevision|Lay on Hands|companion"/);
+  }, 60_000);
+
   test("a trade taken back before the turn ended is not replayed after it", async () => {
     const t = await crusader("survival", 5, 1);
     await t.attack();

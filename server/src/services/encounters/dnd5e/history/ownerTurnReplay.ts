@@ -1,5 +1,6 @@
 import type { PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { BeastTurn } from "shared/DTO/pcSheets/ranger.js";
+import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { companionCosts, paladinCosts, type TurnCosts } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
 import { pcAttacksPerAction } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
 import { paladinAttackCount } from "shared/domain/encounters/dnd5e/pcPaladin/aura.js";
@@ -7,55 +8,90 @@ import type { ActionRecord } from "./actionRecord.js";
 import type { FieldReplay } from "./fieldReplay.js";
 import type { ReversalContext } from "./planReversal.js";
 
-type Claims = Pick<PaladinState, "turn" | "attacks">;
+type Claims = Pick<PaladinState, "turn" | "turnRevision" | "attacks">;
+type Stands = Pick<ReversalContext, "beasts" | "paladins">;
+
+/** What a correction left in both turn records of one character. A Rewind can keep a payment made on a later turn, and only
+ * this tells it apart from one made after the Rewind. */
+export interface OwnerTurn {
+  entityId: number;
+  companion?: BeastTurn;
+  paladin?: Claims;
+}
+
+const rowOf = ({ beasts, paladins }: Stands, entityId: number) => beasts?.get(entityId)?.owner ?? paladins?.get(entityId);
+
+function recordsOf(entityId: number, play: PcPlayState): OwnerTurn {
+  const { turn, turnRevision, attacks } = play.paladin ?? {};
+  return { entityId, companion: play.primalBeast?.turn, ...((turn || attacks) && { paladin: { turn, turnRevision, attacks } }) };
+}
+
+/** Both records as the correction leaves them, for the Redo that may follow. Only a character with a companion has two. */
+export function ownerTurns(stands: Stands, targets: readonly ActionRecord[], apply: (entityId: number, play: PcPlayState) => PcPlayState): OwnerTurn[] {
+  const ids = new Set(targets.flatMap(action => [...action.beasts ?? [], ...action.paladin ?? []].map(row => row.entityId)));
+  return [...ids].flatMap(entityId => {
+    const play = rowOf(stands, entityId)?.play;
+    return play?.primalBeast || play?.beastOnReset ? [recordsOf(entityId, apply(entityId, play))] : [];
+  });
+}
 
 const acted = ({ action, attacking }: TurnCosts) => action || attacking;
+const nothing: TurnCosts = { bonus: false, action: false, attacking: false, attacks: 0 };
 
-/** Whether `after` buys something on top of `before` that the other record has already spent. A turn has one
- * action. When it ends, the Paladin's attack count goes and the action's name stays, which buys nothing. */
-const overspends = (before: TurnCosts, after: TurnCosts, other: TurnCosts, limit: number) =>
-  after.bonus && !before.bonus && other.bonus
-  || acted(after) && !acted(before) && (other.action || after.action && other.attacking)
-  || after.attacks > before.attacks && (other.action || after.attacks + other.attacks > limit);
+/** What `now` paid beyond `left`. A turn has one action. When it ends, the Paladin's attack count goes and the action's
+ * name stays, which buys nothing. */
+function bought(left: TurnCosts, now: TurnCosts): TurnCosts {
+  const attacks = Math.max(0, now.attacks - left.attacks);
+  const fresh = !acted(left);
+  return { bonus: now.bonus && !left.bonus, action: now.action && fresh, attacking: attacks > 0 || now.attacking && fresh, attacks };
+}
+
+/** Attacks already recorded count from the moment tracking starts, so they are no new payment then. Tracking that was
+ * stopped and started again remembers nothing from before. */
+function paladinBought(left: Claims | undefined, now: Claims | undefined) {
+  const restarted = left?.turn && left.turnRevision !== now?.turnRevision;
+  return bought(left && !restarted ? paladinCosts({ ...left, turn: left.turn ?? {} }) : nothing, paladinCosts(now));
+}
+
+const clashes = (step: TurnCosts, other: TurnCosts) =>
+  step.bonus && other.bonus || step.action && acted(other) || step.attacking && other.action;
+
+const endsTurn = ({ appliedEvents, beasts, paladin }: ActionRecord) => appliedEvents.some(event => event.type === "nextTurn")
+  || beasts?.some(({ before, after }) => before.beast.turn && !after.beast.turn)
+  || paladin?.some(({ before, after }) => after.turn && before.turnRevision !== after.turnRevision);
 
 /**
- * A Paladin's tracked turn and a companion's turn replay as separate fields, each against its own record. Redo also has to
- * find the cost unspent in the other one: a player can use Lay on Hands on the sheet after undoing a Bonus Action command.
- * One cast that both recorded paid once, so an action is compared with what stood before it.
+ * A Paladin's tracked turn and a companion's turn replay as separate fields, each against its own record. What the range did
+ * was paid correctly when it happened, on however many turns. Redo only has to refuse a cost that the other record has paid
+ * for since the correction: a player can use Lay on Hands on the sheet after undoing a Bonus Action command. Such a payment
+ * belongs to the turn being played now, which is the range's first.
  */
-export function checkOwnerTurn({ beasts, paladins }: Pick<ReversalContext, "beasts" | "paladins">, ordered: readonly ActionRecord[], replay: FieldReplay) {
-  const turns = new Map<number, { limit: number; companion?: BeastTurn; paladin?: Claims }>();
-  const turnOf = (entityId: number) => {
-    let held = turns.get(entityId);
-    const row = beasts?.get(entityId)?.owner ?? paladins?.get(entityId);
-    if (!held && row?.play && row.build) {
-      const { build, play } = row;
-      const { attacksPerAction } = paladinAttackCount(pcAttacksPerAction(build, []), build, play, play.conditions);
-      held = { limit: attacksPerAction, companion: play.primalBeast?.turn, paladin: play.paladin };
-      turns.set(entityId, held);
-    }
-    return held;
-  };
-  for (const { operationId, beasts: commands = [], paladin: claims = [] } of ordered) {
-    const next: (() => void)[] = [];
-    for (const { entityId, before, after } of commands) {
-      const held = turnOf(entityId);
-      if (!held) continue;
-      const turn = after.vanished ? undefined : after.beast.turn;
-      if (overspends(companionCosts(before.beast.turn), companionCosts(turn), paladinCosts(held.paladin), held.limit)) {
-        replay.payment(entityId, operationId).check(false);
+export function checkOwnerTurn(stands: Stands, ordered: readonly ActionRecord[], replay: FieldReplay) {
+  const last = ordered.findIndex(endsTurn);
+  const turn = last < 0 ? ordered : ordered.slice(0, last + 1);
+  const ids = new Set(turn.flatMap(action => [...action.beasts ?? [], ...action.paladin ?? []].map(row => row.entityId)));
+  for (const entityId of ids) {
+    const row = rowOf(stands, entityId);
+    if (!row?.play || !row.build) continue;
+    const { build, play } = row;
+    const left = replay.previous?.turns?.find(held => held.entityId === entityId);
+    const now = recordsOf(entityId, play);
+    const since = { paladin: paladinBought(left?.paladin, now.paladin),
+      companion: bought(left ? companionCosts(left.companion) : nothing, companionCosts(now.companion)) };
+    // The attacks this turn held before the correction. A kept record can already count those of a later one.
+    const recorded = turn.flatMap(action => action.paladin ?? []).filter(change => change.entityId === entityId).map(change => change.before);
+    const made = Math.max(0, ...[...recorded, ...(last < 0 && left?.paladin ? [left.paladin] : [])].map(held => held.attacks?.count ?? 0));
+    const { attacksPerAction } = paladinAttackCount(pcAttacksPerAction(build, []), build, play, play.conditions);
+    for (const { operationId, beasts = [], paladin = [] } of turn) {
+      for (const { before, after } of beasts.filter(change => change.entityId === entityId)) {
+        const costs = companionCosts(after.vanished ? undefined : after.beast.turn);
+        const step = bought(companionCosts(before.beast.turn), costs);
+        const over = step.attacks && since.paladin.attacks && costs.attacks + made + since.paladin.attacks > attacksPerAction;
+        if (clashes(step, since.paladin) || over) replay.payment(entityId, operationId).check(false);
       }
-      next.push(() => { held.companion = turn; });
-    }
-    for (const { entityId, before, after } of claims) {
-      const held = turnOf(entityId);
-      // Only a change that touched the turn carries it.
-      if (!held || !before.turn && !after.turn) continue;
-      if (overspends(paladinCosts(before), paladinCosts(after), companionCosts(held.companion), held.limit)) {
-        replay.payment(entityId, operationId).check(false);
+      for (const { before, after } of paladin.filter(change => change.entityId === entityId)) {
+        if (clashes(bought(paladinCosts(before), paladinCosts(after)), since.companion)) replay.payment(entityId, operationId).check(false);
       }
-      next.push(() => { held.paladin = after; });
     }
-    for (const step of next) step();
   }
 }

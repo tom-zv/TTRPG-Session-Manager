@@ -22,7 +22,7 @@ import { wizardConsequence, type wizardStands } from "./wizardHistory.js";
 import { planWizardChanges } from "./wizardReplay.js";
 import { reconcileWizardForms, wizardLinkDependency } from "./wizardReconciliation.js";
 import { onlyPrivateSince } from "./privateWork.js";
-import { type paladinStands, planPaladinChanges } from "./paladinHistory.js";
+import { type paladinStands, planPaladinChanges, restorePaladinState } from "./paladinHistory.js";
 import { type druidStands, removedGuardianGrant } from "./druidHistory.js";
 import { FieldReplay } from "./fieldReplay.js";
 import { planPools } from "./sheetPayments.js";
@@ -30,8 +30,8 @@ import { planDruidChanges } from "./druidReplay.js";
 import { appendRepairs, originalSteps } from "./boardRepairs.js";
 import { guardianLinkDependency, reconcileForms } from "./druidReconciliation.js";
 import type { MonkStand } from "./monkHistory.js";
-import { checkOwnerTurn } from "./ownerTurnReplay.js";
-import { planBeastChanges, type beastStands } from "./beastHistory.js";
+import { checkOwnerTurn, ownerTurns } from "./ownerTurnReplay.js";
+import { planBeastChanges, putBeast, type beastStands } from "./beastHistory.js";
 import { planMonkChanges } from "./monkReplay.js";
 
 export interface ReversalContext extends ActionRun {
@@ -335,6 +335,11 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   }
   const monks = martial(restored);
   const paladins = holy(restored);
+  const beasts = companions();
+  const turns = ownerTurns(context, targets, (entityId, play) => {
+    const beast = beasts.get(entityId);
+    return restorePaladinState(beast ? putBeast(play, beast) : play, paladins.get(entityId));
+  });
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
   // A separate effect can appear without touching the original application's history.
@@ -355,7 +360,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
   return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer, ...fieldPlan,
-    beasts: companions(), druids, paladins, monks, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
+    beasts, turns, druids, paladins, monks, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.
