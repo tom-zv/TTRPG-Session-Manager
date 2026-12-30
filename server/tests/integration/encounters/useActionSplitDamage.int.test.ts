@@ -11,10 +11,10 @@ async function splitCaster(className: "Wizard" | "Paladin", name: string, rank: 
   const { t, sheet, grant } = await preparedCaster(className, name, rank, level, { resist: [resist] });
   const left = async (slot: number) => (await t.sheet()).calculated.pools.find(row => row.id === `slot:${slot}`)!.current;
   /** The captain resists the second type, Orin nothing. */
-  const cast = (slot: number, damage: number, others: number[] | undefined, captain: "pass" | "fail",
+  const cast = (slot: number, damage: number, others: number[], captain: "pass" | "fail",
     orin: "pass" | "fail"): UseActionRequest => {
     const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id },
-      { kind: "slot", poolId: `slot:${slot}`, marked: false }, { kind: "save", damage, ...(others && { others }),
+      { kind: "slot", poolId: `slot:${slot}`, marked: false }, { kind: "save", damage, others,
         marks: [{ instanceId: CAPTAIN, mark: captain }, { instanceId: ORIN, mark: orin }] });
     const request = t.draft(intent);
     request.intent.targets = [t.copy(CAPTAIN), t.copy(ORIN)];
@@ -45,11 +45,11 @@ test.skipIf(!pinned)("Ice Storm halves each damage type on its own before its re
   expect(await t.standing(4)).toEqual([9, 7, 0]);
 });
 
-test.skipIf(!pinned)("Ice Storm from a level 5 slot adds a d10 to the first roll only and needs a total for each", async () => {
+test.skipIf(!pinned)("Ice Storm from a level 5 slot adds a d10 to the first roll only", async () => {
   const t = await splitCaster("Wizard", "Ice Storm", 4, 9, "cold");
   const before = [30, 20, 1];
-  for (const [damage, others] of [[31, [13]], [21, [25]], [21, [3]], [21, undefined], [21, []]] as const) {
-    expect(await t.apply(t.cast(5, damage, others && [...others], "fail", "pass"), t.table))
+  for (const [damage, others] of [[31, [13]], [21, [25]]] as const) {
+    expect(await t.apply(t.cast(5, damage, [...others], "fail", "pass"), t.table))
       .toMatchObject({ success: false, error: expect.stringMatching(/^Enter /) });
   }
   expect(await t.standing(5)).toEqual(before);

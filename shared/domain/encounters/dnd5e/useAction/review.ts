@@ -164,7 +164,7 @@ function checkConcentration({ replaces }: UseIntent, { held }: UseBoard, use: Bo
 function checkTotal(total: number | null | undefined, roll: UseRoll, issues: Issues, what: string, part?: number): number | undefined {
   const more = part === undefined ? {} : { part };
   if (total === null || total === undefined) issues.ask(`Enter ${what} (${roll.text}).`, more);
-  else if (!inRoll(total, roll)) issues.block("range", rollIssue(roll), more);
+  else if (!inRoll(total, roll)) issues.block("range", rollIssue(roll, part === undefined ? undefined : what), more);
   else return total;
   return undefined;
 }

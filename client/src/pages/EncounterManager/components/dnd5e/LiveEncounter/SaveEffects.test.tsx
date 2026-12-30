@@ -209,8 +209,8 @@ test("the GM sees the player’s damage type fixed, each type halved and resiste
   await user.click(row(form, /Goblin/).getByRole("button", { name: "Fail" }));
   await user.click(row(form, /Orc/).getByRole("button", { name: "Pass" }));
   // Failed: 21 + 17 resisted to 8. Passed: 21 halved to 10, and 17 halved then resisted to 4.
-  expect(await form.findByText("29 damage · Prone")).toBeVisible();
-  expect(form.getByText("Save halves · 14 damage")).toBeVisible();
+  expect(await form.findByText("29 damage (21 thunder, 8 radiant) · Prone")).toBeVisible();
+  expect(form.getByText("Save halves · 14 damage (10 thunder, 4 radiant)")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(requests()).toHaveLength(1));
   expect(requests()[0].requestedEvents).toMatchObject([{ type: "useAction", values: {

@@ -113,16 +113,23 @@ export function SaveReview(props: ChoiceProps) {
     if (outcome.effect.kind !== "damage") return "Saved · no damage";
     const known = facts[index];
     if (!known) return undefined;
-    const hit = resolveDamage({ ...outcome.effect, mode: "rolled", targetId: known.targetId, defenses: known.defenses });
+    const { portions, share } = outcome.effect;
+    const resolve = (rows: typeof portions) => resolveDamage({ portions: rows, share, mode: "rolled", targetId: known.targetId, defenses: known.defenses });
+    const hit = resolve(portions);
     if (hit.status === "pending") {
       rulings.push(member.instanceId);
       return "Needs a ruling on its defenses";
     }
     const amount = hit.status === "zero" ? 0 : hit.amount;
+    // Each type meets its own defenses, so the GM sees what is left of both.
+    const split = portions.length > 1 ? ` (${portions.map(row => {
+      const part = resolve([row]);
+      return `${part.status === "damage" ? part.amount : 0} ${row.damageType}`;
+    }).join(", ")})` : "";
     // Immunity to the condition leaves the damage alone.
     const condition = outcome.affected && conditions.length ? conditionPreview(member, conditions) : undefined;
     if (condition?.ruling) specialSave ??= `${name(member)} has a conditional immunity. Resolve this action manually.`;
-    return [outcome.result === "pass" && "Save halves", amount ? `${amount} damage` : "No damage",
+    return [outcome.result === "pass" && "Save halves", amount ? `${amount} damage${split}` : "No damage",
       outcome.affected && (condition?.label ?? affectedLabel(definition!.key, entry.name))].filter(Boolean).join(" · ");
   };
   const recipient = (member: DnD5eEntity, index?: number): Recipient => {

@@ -38,7 +38,7 @@ test("two damage types keep a total each, and both are shared by the pass and th
 
 test("a level 6 slot adds a die to both rolls, so a five on the second no longer fits", () => {
   expect(flameStrike({ damage: 6, others: [5] }, 5)).toMatchObject({ preview: { status: "ready" } });
-  expect(flameStrike({ damage: 6, others: [5] }, 6)).toMatchObject({ preview: { issues: [{ code: "range", part: 1 }], outcomes: [] } });
+  expect(flameStrike({ damage: 6, others: [5] }, 6)).toMatchObject({ preview: { issues: [{ code: "range", part: 1, message: "Enter 6 to 36 for the radiant damage (6d6)." }], outcomes: [] } });
 });
 
 test.each([[undefined], [[null]]])("a second total that is still missing (%j) is asked for before anyone is damaged", others => {

@@ -14,7 +14,8 @@ export function printedRolls(dice: string): { roll: UseRoll; critical: UseRoll; 
   return { roll: useRoll(count, sides, flat), critical: useRoll(count * 2, sides, flat), average: Math.floor(count * (sides + 1) / 2 + flat) };
 }
 
-export const rollIssue = ({ text, min, max }: UseRoll) => min === max ? `Enter ${min}.` : `Enter ${min} to ${max} (${text}).`;
+export const rollIssue = ({ text, min, max }: UseRoll, what?: string) =>
+  `Enter ${min === max ? min : `${min} to ${max}`}${what ? ` for ${what}` : ""}${min === max ? "" : ` (${text})`}.`;
 export const inRoll = (total: number, { min, max }: UseRoll) => Number.isInteger(total) && total >= min && total <= max;
 
 /** Agonizing Blast is optional on each hit. Use a helpful modifier by default and never assume a penalty. */
