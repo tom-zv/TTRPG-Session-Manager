@@ -147,6 +147,35 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
   if (resolution.kind === "buff" && rolls.kind === "buff") {
     return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "none" }, affected: true })) };
   }
+  if (resolution.kind === "attacks" && rolls.kind === "attacks") {
+    const { count, unit, damage } = resolution;
+    if (rolls.attacks.length !== count) {
+      issues.block("answer", `Assign exactly ${count} ${unit.toLowerCase()}${count === 1 ? "" : "s"} for this cast.`);
+      return none;
+    }
+    const assigned = new Set<number>();
+    const outcomes = rolls.attacks.flatMap(({ instanceId, grade, damage: total }, strike): UseOutcome[] => {
+      const label = `${unit} ${strike + 1}`;
+      const target = targets.find(row => row.instanceId === instanceId);
+      if (instanceId === undefined) issues.ask(`${label}: choose a target.`);
+      else if (!target) issues.block("targetUnavailable", `${label}: choose an available target.`);
+      else assigned.add(instanceId);
+      if (!grade) issues.ask(`${label}: mark a hit, a miss or a critical hit.`);
+      if (grade === "miss" && total !== undefined) issues.block("answer", `${label}: a miss deals no damage.`);
+      if (!target || !grade) return [];
+      const result = { ...member(target), result: grade, strike, affected: false };
+      if (grade === "miss") return [{ ...result, effect: { kind: "none" } }];
+      const roll = grade === "critical" ? damage.critical : damage.roll;
+      if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
+      else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
+      else return [{ ...result, effect: { kind: "damage", portions: [{ damageType: damage.damageType, amount: total }], share: "full" } }];
+      return [];
+    });
+    if (targets.some(target => !assigned.has(target.instanceId)) && assigned.size && rolls.attacks.every(row => row.instanceId !== undefined)) {
+      issues.block("answer", "Assign an attack to each selected target or remove the unused targets.");
+    }
+    return { rolls, outcomes };
+  }
   if (resolution.kind === "attack" && rolls.kind === "attack") {
     const { grade, damage } = rolls;
     if (!grade) {

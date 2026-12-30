@@ -48,10 +48,30 @@ function canPropose(state: DnD5eEncounterState, intent: UseIntent, profile: Enti
   throw unavailable();
 }
 
-/** Preserve the GM's selection for a slot-only change. Totals always come from the new submission. */
+/** A corrected attack replaces only its own row. Keep the GM's private assignments and
+ * answers on unchanged rows even when a higher slot adds another attack. */
+function carryAttacks(previous: UseIntent, review: ProposalReview, intent: UseIntent): ProposalReview {
+  const before = previous.rolls;
+  const kept = review.rolls;
+  const { targets, rolls } = intent;
+  if (before.kind !== "attacks" || kept.kind !== "attacks" || rolls.kind !== "attacks") return { targets, rolls };
+  const attacks = rolls.attacks.map((row, index) => {
+    const target = targets.find(target => target.instanceId === row.instanceId);
+    return kept.attacks[index] && sameJson(before.attacks[index], row) &&
+      previous.targets.some(old => sameJson(old, target)) ? kept.attacks[index] : row;
+  });
+  const ids = new Set(attacks.map(row => row.instanceId));
+  return {
+    targets: [...review.targets, ...targets].filter(target => ids.delete(target.instanceId)),
+    rolls: { kind: "attacks", attacks },
+  };
+}
+
+/** Preserve the GM's selection for a slot-only change. Shared totals come from the new submission. */
 function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): ProposalReview | undefined {
   const old = previous.review;
   if (!old) return;
+  if (intent.rolls.kind === "attacks") return carryAttacks(previous.intent, old, intent);
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
   if (intent.rolls.kind !== "save") return { targets, rolls: intent.rolls };
   const marks = dc === previous.dc && old.rolls.kind === "save" ? old.rolls.marks.filter(({ instanceId }) => targets.some(target =>
@@ -97,8 +117,9 @@ function returnReview(original: UseIntent, input: Record<string, unknown>): Prop
   if (!parsed.ok || parsed.value.rolls.kind !== original.rolls.kind) throw new ValidationError("Check the review.");
   const { targets, rolls } = parsed.value;
   const ids = new Set(targets.map(row => row.instanceId));
-  if (ids.size !== targets.length || (rolls.kind === "save" && rolls.marks.some(row => !ids.delete(row.instanceId)))) {
-    throw new ValidationError("Check the save marks.");
+  if (ids.size !== targets.length || (rolls.kind === "save" && rolls.marks.some(row => !ids.delete(row.instanceId))) ||
+      (rolls.kind === "attacks" && rolls.attacks.some(row => row.instanceId !== undefined && !ids.has(row.instanceId)))) {
+    throw new ValidationError("Check the review targets.");
   }
   return { targets, rolls };
 }

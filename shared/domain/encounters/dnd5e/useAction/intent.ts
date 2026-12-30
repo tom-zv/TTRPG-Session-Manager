@@ -8,6 +8,7 @@ import type { UseDefinitionKey, UseIntent, UseMember, UsePayment, UseRolls, UseS
 const MAX_TARGETS = 200;
 const MAX_TEXT = 256;
 const MAX_PARTS = 8;
+const MAX_ATTACKS = 10; // Scorching Ray from a level 9 slot.
 const MAX_HELD = 100;
 
 /**
@@ -80,11 +81,24 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     return { kind, poolId: text(poolId, "payment.poolId") as PcPoolId, marked: marked === true };
   };
   const readRolls = (raw: unknown): UseRolls => {
-    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "save", "buff"]);
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "attacks", "save", "buff"]);
     switch (kind) {
       case "heal": {
         const { total } = object(raw, "rolls", ["kind", "total"]);
         return { kind, ...(total !== undefined && { total: whole(total, "rolls.total") }) };
+      }
+      case "attacks": {
+        const { attacks } = object(raw, "rolls", ["kind", "attacks"]);
+        return { kind, attacks: list(attacks, "rolls.attacks", MAX_ATTACKS, (entry, path) => {
+          const { instanceId, attackTotal, grade, damage } = object(entry, path, ["instanceId", "attackTotal", "grade", "damage"]);
+          if (attackTotal !== undefined && !Number.isSafeInteger(attackTotal)) fail(`${path}.attackTotal`, "Must be a whole number.");
+          return {
+            ...(instanceId !== undefined && { instanceId: whole(instanceId, `${path}.instanceId`) }),
+            ...(typeof attackTotal === "number" && { attackTotal }),
+            ...(grade !== undefined && { grade: oneOf(grade, `${path}.grade`, ["hit", "miss", "critical"]) }),
+            ...(damage !== undefined && { damage: whole(damage, `${path}.damage`) }),
+          };
+        }) };
       }
       case "attack": {
         const { grade, damage } = object(raw, "rolls", ["kind", "grade", "damage"]);

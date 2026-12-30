@@ -327,14 +327,21 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "schedule": return Object.keys(e).length === 2 && validSchedule(values);
     case "history": return Object.keys(e).length === 2 && validPreview(values);
     case "useAction": {
-      const { useId, controllerRevision, intent, defenses, saveDefenses, saveDc, proposalRevision } = values;
+      const { useId, controllerRevision, intent, defenses, attackDefenses, saveDefenses, saveDc, proposalRevision } = values;
       const parsed = parseUseIntent(intent);
-      const optional = [defenses, saveDefenses, saveDc, proposalRevision].filter(field => field !== undefined).length;
+      const optional = [defenses, attackDefenses, saveDefenses, saveDc, proposalRevision].filter(field => field !== undefined).length;
       if (Object.keys(e).length !== 2 || Object.keys(values).length !== 3 + optional ||
         !historyId(useId) || !id(controllerRevision) || !parsed.ok || !historyId(parsed.value.turn.runId) ||
         (proposalRevision !== undefined && !id(proposalRevision))) return false;
       const { targets, rolls } = parsed.value;
       if (!targets.length || new Set(targets.map(target => target.instanceId)).size !== targets.length) return false;
+      if (rolls.kind === "attacks") {
+        const hits = rolls.attacks.filter(row => row.grade === "hit" || row.grade === "critical");
+        return defenses === undefined && saveDefenses === undefined && saveDc === undefined &&
+          Array.isArray(attackDefenses) && attackDefenses.length === hits.length &&
+          hits.every(({ instanceId }, i) => instanceId !== undefined && knownDefenseFacts(attackDefenses[i], instanceId));
+      }
+      if (attackDefenses !== undefined) return false;
       if (rolls.kind === "save") {
         if (defenses !== undefined || !id(saveDc)) return false;
         // Only a damaging save needs the reviewed defenses of every target.
