@@ -646,6 +646,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // so what is refused later tells nothing of which it was.
     if (grantsTempHp(actionUse.request.intent.definition.key)) {
       for (const { instanceId } of targets) { read.add(`vitals:${instanceId}`); write.add(`vitals:${instanceId}`); }
+      if (!recordedBy.isGm) read.add("settings:visibility");
     }
     // Restoring a dismissed casting cannot create an overlap that the next cast ruled out.
     if (rolls.kind === "restore") {

@@ -1268,6 +1268,12 @@ test("a phone sends a Chromatic Orb with the damage type changed after the roll 
   await user.click(form.getByRole("radio", { name: "Fire" }));
   await user.click(form.getByRole("radio", { name: "Cold" }));
   expect(form.getByLabelText("cold damage")).toHaveValue("14");
+  // The table needs the faces of a roll made here to see whether the orb leaps.
+  await user.click(form.getAllByRole("button", { name: "Roll" }).at(-1)!);
+  expect(form.getByText(/^3d8 · d8s: \d, \d, \d$/)).toBeInTheDocument();
+  await user.clear(form.getByLabelText("cold damage"));
+  await type(user, form.getByLabelText("cold damage"), "14");
+  expect(form.queryByText(/d8s:/)).toBeNull();
   await user.click(form.getByRole("button", { name: "Send to GM" }));
   await waitFor(() => expect(commands).toHaveLength(1));
   expect(commands[0]).toMatchObject({ kind: "send", intent: { choice: "cold", rolls: { kind: "attack", damage: { totals: [14] } } } });

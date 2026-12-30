@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { sheetIntent } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { CAPTAIN, LIN, ORIN } from "../../fixtures/reactionTable.js";
+import { CAPTAIN, COPY, LIN, ORIN } from "../../fixtures/reactionTable.js";
+import { asToken } from "../../support/http.js";
 import { classCantrip, noDefense, pinned, preparedCaster } from "./useActionFixtures.js";
 
 // Power Word Fortify and the spell attacks with a chosen type, one strike per target or concentration on a miss.
@@ -53,6 +54,10 @@ test.skipIf(!pinned)("Power Word Fortify leaves a higher hidden balance alone wi
   expect((await t.entry(kept)).summary).toContain("Temporary HP divided");
   await t.reverse(kept);
   expect(await standing()).toEqual([100, 5, 1]);
+  // A new visibility holds back Redo of a kept balance as it does of a replaced one.
+  await t.send({ type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "status" } } } });
+  expect((await t.entry(kept)).correction).toMatchObject({ ok: false });
+  expect((await t.entry(operationId)).correction).toMatchObject({ ok: false });
 });
 
 test.skipIf(!pinned)("Steel Wind Strike strikes the chosen targets once each in one reversible cast", async () => {
@@ -70,6 +75,28 @@ test.skipIf(!pinned)("Steel Wind Strike strikes the chosen targets once each in 
   expect(await standing()).toEqual(before);
   await t.reverse(operationId, true);
   expect(await standing()).toEqual(after);
+});
+
+test.skipIf(!pinned)("a returned Steel Wind Strike keeps the GM's targets and answers with their creatures when the player moves one", async () => {
+  const t = await chosen("Wizard", "Steel Wind Strike", 5, 9);
+  const strike = (instanceId: number, damage: number) => ({ instanceId, grade: "hit", damage });
+  const { useId, controllerRevision, intent } = t.cast([CAPTAIN, ORIN], { kind: "attacks", attacks: [
+    { instanceId: CAPTAIN, grade: "hit", damage: 20 }, { instanceId: ORIN, grade: "hit", damage: 21 }] });
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const send = (revision: number, changes: object) => asToken(t.http.post(url), t.mira.token)
+    .send({ kind: "send", useId, controllerRevision, revision, intent: { ...intent, ...changes } }).expect(200);
+  const reviewed = async () => (await asToken(t.http.get(url), t.gm.token).expect(200)).body.proposals[0].review as object;
+  const back = (revision: number, review: object) => asToken(t.http.post(url), t.gm.token)
+    .send({ kind: "return", useId, revision, note: "Check the slot.", review }).expect(200);
+  await send(0, {});
+  // The GM corrects the second strike and adds a creature of their own.
+  const review = { targets: [CAPTAIN, ORIN, COPY].map(t.copy), rolls: { kind: "attacks", attacks: [strike(CAPTAIN, 20), strike(ORIN, 9), strike(COPY, 30)] } };
+  await back(1, review);
+  await send(2, {});
+  expect(await reviewed()).toEqual(review);
+  await back(3, review);
+  await send(4, { targets: [ORIN].map(t.copy), rolls: { kind: "attacks", attacks: [strike(ORIN, 21)] } });
+  expect(await reviewed()).toEqual({ targets: [ORIN, COPY].map(t.copy), rolls: { kind: "attacks", attacks: [strike(ORIN, 9), strike(COPY, 30)] } });
 });
 
 test.skipIf(!pinned)("Sorcerous Burst deals the chosen type, so a matching Resistance halves it", async () => {
@@ -104,4 +131,24 @@ test.skipIf(!pinned)("Witch Bolt that misses replaces the earlier concentration 
   expect([await t.left(), await t.hp(CAPTAIN)]).toEqual([before.slots - 1, before.hp]);
   await t.reverse(t.table.operations.at(-1)!.operationId, true);
   expect({ apps: await apps(), slots: await t.left(), hp: await t.hp(CAPTAIN) }).toEqual(before);
+});
+
+test.skipIf(!pinned)("Witch Bolt that replaces the caster's Hex hits without its die, and Undo brings the Hex back", async () => {
+  const t = await chosen("Warlock", "Witch Bolt", 1, 1);
+  await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: CAPTAIN }], preset: { name: "Hex", concentration: true } } });
+  const held = async () => (await t.stored()).effects!.applications.map(app => app.snapshot.name);
+  const before = await t.hp(CAPTAIN);
+  const cast = (hex: object) => {
+    const use = t.cast([CAPTAIN], { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [12] }, ...hex });
+    use.defenses = noDefense(CAPTAIN);
+    return use;
+  };
+  const replaces = heldConcentration((await t.stored()).effects!, LIN);
+  const extra = cast({ hex: 4 }), use = cast({});
+  extra.intent.replaces = use.intent.replaces = replaces;
+  expect(await t.apply(extra, t.table)).toMatchObject({ success: false });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect([await t.hp(CAPTAIN), await held()]).toEqual([before - 12, ["Witch Bolt"]]);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect([await t.hp(CAPTAIN), await held()]).toEqual([before, ["Hex"]]);
 });

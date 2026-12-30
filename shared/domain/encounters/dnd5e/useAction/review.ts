@@ -191,8 +191,11 @@ function checkTotal(total: number | null | undefined, roll: UseRoll, issues: Iss
   return undefined;
 }
 
+/** Whether the caster's Hex is still on the target when this cast hits it. */
+export const hexStays = ({ hexed, hexHeld }: Pick<UseParticipant, "hexed" | "hexHeld">, concentrates: boolean) => !!hexed && !(hexHeld && concentrates);
+
 /** The Hex die of one hit, 0 for a target without the curse and undefined while it is still to come. */
-function hexDamage({ hexed }: UseParticipant, { grade, hex }: Pick<UseStrike, "grade" | "hex">, issues: Issues, label = "") {
+function hexDamage(hexed: boolean, { grade, hex }: Pick<UseStrike, "grade" | "hex">, issues: Issues, label = "") {
   const dice = hexDice(grade);
   if (!hexed) {
     if (hex === undefined) return 0;
@@ -336,7 +339,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       const { roll } = strikeDice(resolution, { grade, agonizing });
       if (total === undefined) issues.ask(`${label}: enter the ${damage.damageType} damage (${roll.text}).`);
       else if (!inRoll(total, roll)) issues.block("range", `${label}: ${rollIssue(roll)}`);
-      const hex = hexDamage(target, { grade, hex: hexTotal }, issues, `${label}: `);
+      const hex = hexDamage(!!target.hexed, { grade, hex: hexTotal }, issues, `${label}: `);
       if (total !== undefined && inRoll(total, roll) && hex !== undefined) return [{ ...result, effect: { kind: "damage", portions: withHex([{ damageType: damage.damageType, amount: total }], hex), share: "full" } }];
       return [];
     });
@@ -377,7 +380,7 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
         totals.push(checkTotal(entered, roll, issues, `the ${part.damageType} damage`, several));
       });
     }
-    const hexes = targets.map(target => hexDamage(target, rolls, issues));
+    const hexes = targets.map(target => hexDamage(hexStays(target, !!resolution.lasting?.concentration), rolls, issues));
     // A chosen type still to come leaves nothing to judge a defense by.
     if (totals.length !== parts.length || totals.some(total => total === undefined) || hexes.some(hex => hex === undefined)
       || parts.some(part => !part.damageType)) return none;

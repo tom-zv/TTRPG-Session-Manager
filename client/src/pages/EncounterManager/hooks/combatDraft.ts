@@ -29,6 +29,8 @@ export interface ActionDraft {
   attackTotal?: string;
   bladeWard?: number;
   rolledAttack?: string;
+  /** The faces of a damage roll made here, when the table needs them. Typing a total drops them. */
+  rolledDamage?: string;
   canceled?: import("../components/dnd5e/Shared/UseAction/strikes.js").AttackModifier;
   agonizing?: boolean;
   /** The Hex die on a single attack, as typed. */

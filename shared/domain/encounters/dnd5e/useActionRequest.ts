@@ -49,7 +49,7 @@ export const isHex = ({ cast, snapshot: { name, sources } }: EffectApplication) 
  * source is enough. Hunter's Mark, and a Hex that names no caster, leave the hit to the manual tools.
  * The older paid Hunter's Mark only adds damage to weapon hits. */
 function spellHitRiders(state: EffectsState, caster: number) {
-  const hexed = new Set<number>();
+  const hexed = new Map<number, number[]>();
   const byHand = new Map<number, string>();
   for (const app of state.applications) {
     if (app.source !== caster && app.source !== "manual" || app.cast?.printing === "older") continue;
@@ -60,7 +60,7 @@ function spellHitRiders(state: EffectsState, caster: number) {
     if (!mark && !hex) continue;
     for (const { dormant, instanceId } of app.recipients) {
       if (dormant) continue;
-      if (!mark && app.source === caster) hexed.add(instanceId);
+      if (!mark && app.source === caster) hexed.set(instanceId, [...hexed.get(instanceId) ?? [], app.id]);
       else byHand.set(instanceId, mark ? "Hunter’s Mark" : "Hex from an unnamed caster");
     }
   }
@@ -136,6 +136,7 @@ export function actionBoardFacts(
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
   const { hexed, byHand } = spellHitRiders(state, actor.instanceId);
+  const held = heldConcentration(state, actor.instanceId);
   const impairments = gm ? new Set(state.applications.filter(isBlindnessDeafness)
     .flatMap(app => app.recipients.filter(row => !row.dormant).map(row => row.instanceId))) : undefined;
   return {
@@ -158,10 +159,10 @@ export function actionBoardFacts(
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
         ...(row.instanceId === restoreTarget && { restoration: restorationCause(board, row.instanceId, profileOf) }),
         ...(impairments?.has(row.instanceId) && { hasBlindnessDeafness: true }),
-        ...(hexed.has(row.instanceId) && { hexed: true }),
+        ...(hexed.has(row.instanceId) && { hexed: true, ...(hexed.get(row.instanceId)!.every(id => held?.applications.some(app => app.id === id)) && { hexHeld: true }) }),
         ...(gm && byHand.has(row.instanceId) && { hitRider: byHand.get(row.instanceId) }),
       };
     }),
-    held: heldConcentration(state, actor.instanceId),
+    held,
   };
 }

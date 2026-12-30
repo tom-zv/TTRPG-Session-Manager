@@ -313,8 +313,9 @@ function spellChanges(sheet: PcSheet, definition: SpellDefinition): UseRefusal |
   const changes = checks === "healing" ? healingFeatures(build, name)
     : [...new Set([checks].flat().flatMap(type => damageFeatures(build, type, definition)))];
   // An attack spell has no save for the features that only change one.
-  const attackRiders = key === "xphb/steel-wind-strike" ? /^(?:Enhanced Bond|Overchannel|Spell Overload)$/i
-    : definition.choice || key === "xphb/witch-bolt"
+  const attackRiders = key === "xphb/steel-wind-strike" ? /^(?:Overchannel|Spell Overload)$/i
+    : key === "xphb/witch-bolt" ? /^(?:Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Spell Overload|Spellfire Adept|Furious Storm)$/i
+    : definition.choice
     ? /^(?:Enhanced Bond|Empowered Evocation|Overchannel|Elemental Affinity|Elemental Adept|Spell Overload|Spellfire Adept|Furious Storm)$/i
     : undefined;
   const fiery = definition.choice && [checks].flat().includes("fire");

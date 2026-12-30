@@ -328,6 +328,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   creatureType?: string;
   /** The actor's own Hex adds damage to each hit. Both seats know it. */
   hexed?: boolean;
+  /** That Hex is what the actor concentrates on, so a cast that takes the concentration ends it before the hit. */
+  hexHeld?: boolean;
   /** GM only. A spell hit on this recipient may need extra damage. */
   hitRider?: string;
   /** Only a verified self-cast can adjust the attack. */

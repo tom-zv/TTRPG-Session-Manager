@@ -5,7 +5,7 @@ import { resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResol
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { selfOnly, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { hexDice } from "shared/domain/encounters/dnd5e/useAction/rolls.js";
-import { reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
+import { hexStays, reviewUse, wardRuling } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import { type UseActionRequest, actionBoardFacts, deadForHealing, directBenefitTarget } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import type { UseIntent, UseRoll, UseRolls } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
@@ -58,7 +58,9 @@ export function ReviewUse(props: ChoiceProps) {
   const factsOnBoard = roster && run ? actionBoardFacts(roster, run, isGm, actor, targets.members,
     id => targets.members.find(member => member.templateId === id), kind === "restore" ? target?.instanceId : undefined) : undefined;
   const wards = new Map(factsOnBoard?.participants.map(row => [row.instanceId, row.bladeWard]));
-  const hexed = new Set(factsOnBoard?.participants.flatMap(row => row.hexed ? [row.instanceId] : []));
+  const cast = definition && spellDefinition(definition.key)?.resolution;
+  const concentrates = cast?.kind === "attack" && !!cast.lasting?.concentration;
+  const hexed = new Set(factsOnBoard?.participants.flatMap(row => hexStays(row, concentrates) ? [row.instanceId] : []));
   const ward = attacking && target ? wards.get(target.instanceId) : undefined;
   const bladeWard = typeof ward === "number" ? ward : undefined;
   const ruling = wardRuling(ward);
@@ -89,8 +91,7 @@ export function ReviewUse(props: ChoiceProps) {
     return <div className={s.line}><p role="alert">Ask the GM to resolve temporary HP.</p>
       <button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
   }
-  const rule = definition && spellDefinition(definition.key)?.resolution;
-  const dividing = rule?.kind === "heal" && rule.by === "pool";
+  const dividing = cast?.kind === "heal" && cast.by === "pool";
   const chooseTempHp = kind === "tempHp" && actor.tempHp > 0;
   const choice = chooseTempHp ? use.tempHpChoice : undefined;
   const inputs = [changed ? "" : draft.input, ...use.otherTotals ?? []];
@@ -135,7 +136,7 @@ export function ReviewUse(props: ChoiceProps) {
   // A returned request still goes back to the GM even if its new targets are all allies.
   const benefit = buff || kind === "restore" || kind === "stabilize" || kind === "heal" && entry.source.kind === "pcSpell";
   const sending = !isGm && (!!proposal || attacking || repeated || benefit && (unfriendly || preview?.route === "gm"));
-  const temporary = rule?.kind === "heal" && rule.by === "pool" && !!rule.temporary;
+  const temporary = cast?.kind === "heal" && cast.by === "pool" && !!cast.temporary;
   const issue = kind === "heal" && roster && picked.some(member => board.hpDisplay(member) === "exact" && deadForHealing(roster, member))
     ? "Choose a living creature."
     : kind === "heal" && !temporary && !sending && picked.some(member => spellRiders(roster?.effects, member.instanceId, "chillTouch").length)
@@ -234,12 +235,19 @@ export function ReviewUse(props: ChoiceProps) {
       detail: [member.hidden && "GM only", conditionImmunity(member, conditions)].filter(Boolean).join(" · ") || undefined }),
   });
   function field(label: string, roll: UseRoll, index: number): NonNullable<ReviewProps["amount"]> {
-    const enter = (value: string) => {
+    const enter = (value: string, rolledDamage?: string) => {
       const all = Array.from({ length: Math.max(1, parts.length) }, (_, i) => i === index ? value : inputs[i] ?? "");
-      change({ otherTotals: all.slice(1), tempHpChoice: undefined }, all[0]);
+      change({ otherTotals: all.slice(1), tempHpChoice: undefined, rolledDamage }, all[0]);
     };
-    return { label, dice: roll.text, value: inputs[index] ?? "", change: enter,
-      roll: () => enter(String(roll.min === roll.max ? roll.min : roll.burst ? rollBurst(roll.burst) : rollDice(roll.text).total)) };
+    // Equal faces decide whether the orb leaps.
+    const faces = definition?.key === "xphb/chromatic-orb";
+    return { label, dice: [roll.text, inputs[index] && use.rolledDamage].filter(Boolean).join(" · "), value: inputs[index] ?? "", change: value => enter(value),
+      roll: () => {
+        if (roll.min === roll.max) return enter(String(roll.min));
+        if (roll.burst) return enter(String(rollBurst(roll.burst)));
+        const { total, rolls } = rollDice(roll.text);
+        enter(String(total), faces ? `d8s: ${rolls.join(", ")}` : undefined);
+      } };
   }
   const fields = resolution?.kind === "heal" ? resolution.by === "roll" ? [field("Healing", resolution.roll, 0)] : [] :
     // A fixed grant has nothing to enter.

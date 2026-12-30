@@ -4,6 +4,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import { actionBoardFacts, type UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { reviewUse } from "shared/domain/encounters/dnd5e/useAction/review.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -67,6 +68,27 @@ function carryAttacks(previous: UseIntent, review: ProposalReview, intent: UseIn
   };
 }
 
+/** One strike for each target belongs to its creature, wherever it stands in the list. A target only the GM added or
+ * removed stays so while the player leaves it alone. */
+function carryStrikes(previous: UseIntent, review: ProposalReview, intent: UseIntent): ProposalReview {
+  const before = previous.rolls, kept = review.rolls, sent = intent.rolls;
+  if (before.kind !== "attacks" || kept.kind !== "attacks" || sent.kind !== "attacks") return { targets: intent.targets, rolls: sent };
+  const has = (rows: ProposalReview["targets"], target: ProposalReview["targets"][number]) => rows.some(row => sameJson(row, target));
+  const strikeOf = ({ attacks }: typeof sent, id: number) => attacks.find(row => row.instanceId === id);
+  const unchanged = (target: ProposalReview["targets"][number]) => has(previous.targets, target) &&
+    sameJson(strikeOf(before, target.instanceId), strikeOf(sent, target.instanceId));
+  const merged = [
+    ...review.targets.filter(target => has(intent.targets, target) ? has(previous.targets, target) : !has(previous.targets, target)),
+    ...intent.targets.filter(target => !has(previous.targets, target) || !has(review.targets, target) && !unchanged(target)),
+  ];
+  // Taking off everyone but a target the GM had removed leaves the player's own choice.
+  const targets = merged.length ? merged : intent.targets;
+  return { targets, rolls: { kind: "attacks", attacks: targets.map(target => {
+    const own = strikeOf(sent, target.instanceId);
+    return (!own || unchanged(target) ? strikeOf(kept, target.instanceId) : own) ?? own ?? { instanceId: target.instanceId };
+  }) } };
+}
+
 /** A divided heal keeps the GM's answer, even a cleared one, for each target whose own amount the player left as it was. */
 function carryAmounts(previous: UseIntent, review: ProposalReview, intent: UseIntent, targets: ProposalReview["targets"]): ProposalReview {
   const amountsOf = (rolls: UseIntent["rolls"]) => new Map(rolls.kind === "heal" ? rolls.amounts?.map(row => [row.instanceId, row.amount]) : []);
@@ -83,7 +105,10 @@ function carryAmounts(previous: UseIntent, review: ProposalReview, intent: UseIn
 function carryReview(previous: StoredProposal, intent: UseIntent, dc?: number): ProposalReview | undefined {
   const old = previous.review;
   if (!old) return;
-  if (intent.rolls.kind === "attacks") return carryAttacks(previous.intent, old, intent);
+  if (intent.rolls.kind === "attacks") {
+    const rule = spellDefinition(intent.definition.key)?.resolution;
+    return (rule?.kind === "attacks" && rule.each ? carryStrikes : carryAttacks)(previous.intent, old, intent);
+  }
   const targets = sameJson(previous.intent.targets, intent.targets) ? old.targets : intent.targets;
   if (intent.rolls.kind === "restore" && !sameJson(targets, intent.targets)) {
     // A private replacement needs its own recipient ID. Never copy the player's cause onto it.
