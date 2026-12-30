@@ -9,7 +9,7 @@ import { useWords } from "./source.js";
 
 /** Mentions and table rows only name spells. The reviewed spell keeps its name. */
 const plain = (text: string) => useWords(text.replace(/^\|.*$/gm, " ")
-  .replace(/\{@spell ([^|{}]*)[^{}]*\}/gi, (_, name: string) => /^(?:cure wounds|healing word)$/i.test(name.trim()) ? name.trim() : "§")
+  .replace(/\{@spell ([^|{}]*)[^{}]*\}/gi, (_, name: string) => /^(?:mass )?(?:cure wounds|healing word)$/i.test(name.trim()) ? name.trim() : "§")
   .replace(/\bspell slots?\b|\bspell attacks?\b|\bMark of Healing\b/gi, " "));
 const sentences = (text: string) => plain(text).split(/(?<=[.!?])\s+/);
 
@@ -17,14 +17,14 @@ const HEALS = /\b(?:restor(?:e|es|ed|ing)|regains?|heals?|healing)\b/i;
 const HEALED = /\bhit points\b|\bheals? (?:a|an|you|the|each|one)\b|\bhealing\b/i;
 
 /** The name alone says nothing about healing, so a feature that only grants the spell is not read as changing it. */
-const HEALING_WORD = /(?<!\bMass )\bHealing Word\b/gi;
+const HEALING_SPELL = /\b(?:Mass )?(?:Healing Word|Cure Wounds)\b/gi;
 
 function changesHealingSpell(sentence: string, name: string) {
-  const rest = sentence.replace(HEALING_WORD, "§");
+  const rest = sentence.replace(HEALING_SPELL, "§");
   return HEALS.test(rest) && HEALED.test(rest) && /\byour?\b/i.test(rest) && /\bspells?\b/i.test(rest)
     || /\bhealing roll\b|\broll\b[^.]*\brestore hit points\b/i.test(rest)
     || /\bcast\b[^.]*\bAbjuration\b/i.test(rest)
-    || (name === "Healing Word" ? /(?<!\bMass )\bHealing Word\b/i : /(?<!\bMass )\bCure Wounds\b/i).test(sentence)
+    || sentence.match(HEALING_SPELL)?.some(spell => spell.toLowerCase() === name.toLowerCase()) === true
       && /\b(?:rolls?|dice|die|additional|extra)\b/i.test(sentence);
 }
 
@@ -69,30 +69,35 @@ const raisesAnyHit = (sentence: string) => /\byou\b[^.]*\bhits?\b/i.test(sentenc
   && /\b(?:add|bonus|additional|extra)\b/i.test(sentence.replace(/\bproficiency bonus\b/gi, " "))
   && !/\b(?:weapons?|unarmed|melee|strength|superiority|wild shape)\b/i.test(sentence);
 
-const SAVE_TYPES = { fire: /\bfire\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i };
+const DAMAGE_TYPES = {
+  acid: /\bacid\b/i, radiant: /\bradiant\b/i, poison: /\bpoison\b/i,
+  fire: /\bfire\b/i, lightning: /\blightning\b/i, thunder: /\bthunder\b/i, necrotic: /\bnecrotic\b/i,
+};
 
 /** Include separate riders even if the feature never names the spell or changes its damage roll. */
-function damageRiders(build: PcBuild, type: keyof typeof SAVE_TYPES | "poison", changes: string[]) {
+function damageRiders(build: PcBuild, type: keyof typeof DAMAGE_TYPES, changes: string[]) {
   for (const { name, source } of build.features) {
     const storm = (type === "lightning" || type === "thunder") && /\b(?:Destructive Wrath|Heart of the Storm)\b/i.test(name);
     const push = type === "lightning" && /\bThunderbolt Strike\b/i.test(name);
     const fire = type === "fire" && /\bHeart of Fire\b/i.test(name);
     const ignoresResistance = type === "necrotic" && /\bInescapable Destruction\b/i.test(name);
-    const savant = (type === "fire" || type === "poison" || type === "necrotic" && source.book !== "EFA") && /\bAlchemical Savant\b/i.test(name);
+    const savant = (type === "acid" || type === "fire" || type === "poison" || type === "necrotic" && source.book !== "EFA") && /\bAlchemical Savant\b/i.test(name);
     if ((storm || push || fire || ignoresResistance || savant || /\bGrim Harvest\b/i.test(name)) && !changes.includes(name)) changes.push(name);
   }
   return changes;
 }
 
-export function saveDamageFeatures(build: PcBuild, type: keyof typeof SAVE_TYPES) {
-  const school = type === "necrotic" ? /\bnecromancy\b/i : /\bevocation\b/i;
-  return damageRiders(build, type, named(build, sentence =>
-    (sparesOnSave(sentence) || changesDamageSpell(sentence, SAVE_TYPES[type], school)) && !keepsRange(sentence)));
+/** Use the matching school and distinguish an attack rider from a change to a save. */
+export function damageFeatures(build: PcBuild, type: keyof typeof DAMAGE_TYPES, attack: boolean, cantrip: boolean) {
+  const school = type === "necrotic" || type === "poison" ? /\bnecromancy\b/i : /\bevocation\b/i;
+  const changes = named(build, sentence => {
+    const rider = attack ? raisesAnyHit(sentence) : sparesOnSave(sentence);
+    const changesCantrip = cantrip && /\bcantrips?\b/i.test(sentence) && /\bdamage\b/i.test(sentence)
+      && (CHANGES.test(sentence) || /\bhalf\b/i.test(sentence));
+    return (rider || changesCantrip || changesDamageSpell(sentence, DAMAGE_TYPES[type], school)) && !keepsRange(sentence);
+  });
+  return damageRiders(build, type, changes);
 }
-
-/** Features that change or add to the damage of a Necromancy spell attack that deals poison damage. */
-export const poisonAttackFeatures = (build: PcBuild) => damageRiders(build, "poison", named(build, sentence =>
-  (raisesAnyHit(sentence) || changesDamageSpell(sentence, /\bpoison\b/i, /\bnecromancy\b/i)) && !keepsRange(sentence)));
 
 /** Evasion, Avoidance and the like, in a stat block's words or a sheet's. */
 const changesHalf = (sentence: string) => /\bsav(?:e|es|ing throws?)\b/i.test(sentence)

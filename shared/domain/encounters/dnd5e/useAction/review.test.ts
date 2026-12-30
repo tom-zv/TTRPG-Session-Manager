@@ -640,3 +640,60 @@ describe("a use read from a request", () => {
     expect(result.ok ? [] : result.issues.map(issue => issue.path)).toContain(path);
   });
 });
+
+describe("casting without a slot", () => {
+  const target = participant(2);
+  const atWill = { kind: "none" } as const;
+  const cantrip = (level: number, extra?: Parameters<typeof mira>[0]) => mira({ ...extra, build: build => {
+    build.classes[0].level = level - 4; // Wizard 1 and Fighter 3 also count.
+    build.spellSources[0].spells.push(sheetSpell("fireBolt", "fireBolt"), sheetSpell("sacredFlame", "sacredFlame"));
+    extra?.build?.(build);
+  } });
+
+  test.each([[5, 2], [10, 2], [11, 3], [17, 4]])("level %i scales by character level, doubles the dice on a critical and still requires GM review", (level, dice) => {
+    const sheet = cantrip(level);
+    const intent = sheetIntent(sheet, spell("fireBolt"), atWill, {
+      kind: "attack", grade: "critical", damage: { by: "rolled", totals: [dice * 20] },
+    }, [target]);
+    const result = reviewSheet(sheet, intent, board("player", [target]), record("fireBolt"));
+    expect(result).toMatchObject({ ok: true, preview: { route: "gm", status: "ready", use: {
+      castLevel: 0, sheet: { kind: "command", command: { kind: "cast", payment: { kind: "atWill" } } },
+      resolution: { damage: [{ roll: { text: `${dice}d10` }, critical: { text: `${2 * dice}d10` } }] },
+    } } });
+  });
+
+  test("a cantrip uses no slot and refuses a marked one or a source that can no longer cast", () => {
+    const sheet = cantrip(5);
+    const intent = sheetIntent(sheet, spell("sacredFlame"), atWill, {
+      kind: "save", damage: 10, marks: [{ instanceId: 2, mark: "pass" }],
+    }, [target]);
+    const check = (current: PcSheet, payment: UsePayment) =>
+      reviewSheet(current, { ...intent, payment }, board("gm", [target]), record("sacredFlame"));
+    expect(check(sheet, atWill)).toMatchObject({ ok: true, preview: { status: "ready",
+      use: { resolution: { damage: { roll: { text: "2d8" } } } }, outcomes: [{ effect: { kind: "none" } }] } });
+    expect(check(sheet, slot(1, true))).toMatchObject({ ok: false, refusal: { code: "resource" } });
+    expect(check(cantrip(5, { commands: [] }), atWill)).toMatchObject({ ok: false, refusal: { code: "resource" } });
+  });
+
+  test("a feature that still damages a creature on a successful cantrip save leaves it to the table", () => {
+    const sheet = cantrip(6, { build: build => { build.features.push(feature("potent", "Potent Cantrip",
+      "When a creature succeeds on its save against your cantrip, it takes half damage.")); } });
+    expect(pcUseEntries(sheet).find(entry => entry.name === "Sacred Flame")?.coverage).toMatchObject({
+      status: "manual", reason: { code: "modified" },
+    });
+  });
+});
+
+test("a higher Mass Healing Word shares one total across six allies, with one more die per level", () => {
+  const sheet = mira({ build: build => {
+    build.classes[0].level = 7;
+    build.spellSources[0].spells.push(sheetSpell("massWord", "massWord"));
+  } });
+  const friends = Array.from({ length: 7 }, (_, i) => participant(i + 2, { affiliation: "party" }));
+  const cast = (count: number) => previewOf(reviewSheet(sheet, sheetIntent(sheet, spell("massWord"), slot(4),
+    { kind: "heal", total: 15 }, friends.slice(0, count)), board("player", friends), record("massWord")));
+  const six = cast(6);
+  expect(six).toMatchObject({ route: "direct", status: "ready", use: { resolution: { roll: { text: "3d4+3" } } } });
+  expect(six.outcomes.map(o => o.effect)).toEqual(Array(6).fill({ kind: "heal", amount: 15 }));
+  expect(codes(cast(7))).toContain("tooManyTargets");
+});

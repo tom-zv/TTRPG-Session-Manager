@@ -81,7 +81,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   const { use, issues } = result.preview;
   const problem = issues.find(issue => issue.code !== "unanswered" || issue.instanceId === undefined);
   if (problem) throw new HttpError(409, problem.message);
-  if (!use.applies || use.resolution.kind === "heal" || !use.castLevel) throw unavailable();
+  if (!use.applies || use.resolution.kind === "heal" || use.castLevel === undefined) throw unavailable();
   const dc = use.resolution.kind === "save" ? use.resolution.dc : undefined;
   const review = previous && carryReview(previous, intent, dc);
   return { useId, controllerRevision, intent, requesterId: viewer.userId, revision: command.revision + 1,

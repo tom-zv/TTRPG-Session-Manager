@@ -23,10 +23,11 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
-  | "xphb/bane" | "xphb/barkskin" | "xphb/bless" | "xphb/burning-hands" | "xphb/color-spray"
-  | "xphb/cure-wounds" | "xphb/darkvision" | "xphb/fireball" | "xphb/healing-word" | "xphb/hold-monster"
+  | "xphb/acid-splash" | "xphb/bane" | "xphb/barkskin" | "xphb/bless" | "xphb/burning-hands" | "xphb/color-spray"
+  | "xphb/cure-wounds" | "xphb/darkvision" | "xphb/fire-bolt" | "xphb/fireball" | "xphb/healing-word" | "xphb/hold-monster"
   | "xphb/hold-person" | "xphb/inflict-wounds" | "xphb/jump" | "xphb/lightning-bolt" | "xphb/longstrider"
-  | "xphb/ray-of-sickness" | "xphb/second-wind" | "xphb/thunderwave"
+  | "xphb/mass-cure-wounds" | "xphb/mass-healing-word" | "xphb/poison-spray"
+  | "xphb/ray-of-sickness" | "xphb/sacred-flame" | "xphb/second-wind" | "xphb/thunderwave"
   | "xmm/printed-attack" | "xmm/carrion-crawler/paralyzing-tentacles";
 
 export interface UseDefinitionRef {

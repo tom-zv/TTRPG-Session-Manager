@@ -11,6 +11,21 @@ import type { UseActor, UseBoard, UseIntent, UseParticipant, UsePayment, UseRoll
 
 // The revised wording as the import writes it (SRD 5.2), rule links included where it writes them.
 const spells = {
+  fireBolt: {
+    id: 503, name: "Fire Bolt", level: 0, range: "120 feet", duration: "Instantaneous", concentration: false,
+    description: "You hurl a mote of fire at a creature or an object within range. Make a ranged spell attack against the target. On a hit, the target takes 1d10 Fire damage. A flammable object hit by this spell starts burning if it isn't being worn or carried.",
+    higherLevels: "The damage increases by 1d10 when you reach levels 5 (2d10), 11 (3d10), and 17 (4d10).",
+  },
+  sacredFlame: {
+    id: 508, name: "Sacred Flame", level: 0, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Flame-like radiance descends on a creature that you can see within range. The target must succeed on a Dexterity saving throw or take 1d8 Radiant damage. The target gains no benefit from Half Cover or Three-Quarters Cover for this save.",
+    higherLevels: "The damage increases by 1d8 when you reach levels 5 (2d8), 11 (3d8), and 17 (4d8).",
+  },
+  massWord: {
+    id: 506, name: "Mass Healing Word", level: 3, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "Up to six creatures of your choice that you can see within range regain Hit Points equal to 2d4 plus your spellcasting ability modifier.",
+    higherLevels: "The healing increases by 1d4 for each spell slot level above 3.",
+  },
   bless: {
     id: 105, name: "Bless", level: 1, range: "30 feet", duration: "Concentration, up to 1 minute", concentration: true,
     description: "You bless up to three creatures within range. Whenever a target makes an attack roll or a saving throw before the spell ends, the target adds 1d4 to the attack roll or save.",
@@ -55,7 +70,7 @@ const spells = {
 export type SpellKey = keyof typeof spells;
 
 export const spellRecord = (key: SpellKey, changes: Partial<UseSpellRecord> = {}): UseSpellRecord =>
-  ({ ...spells[key], source: "XPHB", origin: "imported", castingTime: key === "word" ? "1 bonus action" : "1 action", ...changes });
+  ({ ...spells[key], source: "XPHB", origin: "imported", castingTime: key === "word" || key === "massWord" ? "1 bonus action" : "1 action", ...changes });
 
 /** The sheet's copy of one spell, as adding it from the Compendium stores it. */
 export function sheetSpell(key: SpellKey, id: string, changes: Partial<PcSpell> = {}): PcSpell {

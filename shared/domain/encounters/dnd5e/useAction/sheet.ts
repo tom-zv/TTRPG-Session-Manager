@@ -3,7 +3,7 @@ import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { saveDamageFeatures, healingFeatures, poisonAttackFeatures, secondWindFeatures } from "./modifiers.js";
+import { damageFeatures, healingFeatures, secondWindFeatures } from "./modifiers.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, type UseEvidence } from "./source.js";
 import type { BoundUse, UseBinding, UseCoverage, UsePayment, UsePaymentOption, UseRefusal, UseResolution, UseSheetCommand, UseSource } from "./types.js";
@@ -69,8 +69,7 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
 const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, pool: PcPoolView): UseSheetCommand =>
   ({ kind: "cast", sourceId, spellId: id, payment: { kind: "slot", poolId: pool.id }, expected: expected(sheet) });
 
-function spellResolution({ resolution, level }: SpellDefinition, spell: PcSpellView, castLevel: number): UseResolution | UseRefusal {
-  const above = castLevel - level;
+function spellResolution({ resolution }: SpellDefinition, spell: PcSpellView, above: number): UseResolution | UseRefusal {
   const roll = ({ count, sides, perLevel }: { count: number; sides: number; perLevel: number }, flat = 0) => useRoll(count + perLevel * above, sides, flat);
   const missing = refuse("missing", "The sheet has no spellcasting ability for this spell.");
   switch (resolution.kind) {
@@ -97,7 +96,7 @@ function spellResolution({ resolution, level }: SpellDefinition, spell: PcSpellV
   }
 }
 
-function spellChanges(sheet: PcSheet, { checks, name, resolution }: SpellDefinition): UseRefusal | null {
+function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: SpellDefinition): UseRefusal | null {
   // Agreement on the board covers only what the board holds, so a class's own tracking would end unasked.
   const held = resolution.kind !== "heal" && resolution.lasting?.concentration ? sheetConcentration(sheet) : undefined;
   if (held) {
@@ -105,11 +104,20 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution }: SpellDefinit
   }
   if (!checks) return null;
   const changes = checks === "healing" ? healingFeatures(sheet.build, name)
-    : checks === "poison" ? poisonAttackFeatures(sheet.build)
-    : saveDamageFeatures(sheet.build, checks);
+    : damageFeatures(sheet.build, checks, resolution.kind === "attack", level === 0);
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
     + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);
+}
+
+/** A reviewed cantrip still needs the sheet's permission and casting time, even with no counter. */
+function cantripCommand(sheet: PcSheet, spell: PcSpellView): UseSheetCommand | UseRefusal {
+  const command: UseSheetCommand = {
+    kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "atWill" }, expected: expected(sheet),
+  };
+  const result = previewPcSheetCommand(sheet, command);
+  if (!result.ok || result.cast?.castLevel !== 0) return sheetIssue(result) ?? refuse("resource", "This grant needs another casting method.");
+  return command;
 }
 
 function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evidence: UseEvidence): UseBinding {
@@ -118,14 +126,25 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
   const { spell, definition, fingerprint } = found.value;
   const changes = spellChanges(sheet, definition);
   if (changes) return { ok: false, refusal: changes };
-  const pool = payment.kind === "slot" ? sheet.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
-  if (payment.kind !== "slot" || !pool) return refused("resource", "Choose the spell slot this cast uses.");
-  const command = castCommand(sheet, spell, pool);
-  const result = askSheet(sheet, command, pool, payment.marked);
-  const issue = sheetIssue(result);
-  if (issue || !result.ok || !result.cast) return { ok: false, refusal: issue ?? refuse("resource", "The sheet refuses this cast.") };
-  const { castLevel } = result.cast;
-  const resolution = spellResolution(definition, spell, castLevel);
+  let castLevel: number;
+  let change: BoundUse["sheet"];
+  if (definition.level === 0) {
+    if (payment.kind !== "none") return refused("resource", "This cantrip does not use a slot.");
+    const command = cantripCommand(sheet, spell);
+    if ("code" in command) return { ok: false, refusal: command };
+    castLevel = 0;
+    change = { kind: "command", command };
+  } else {
+    const pool = payment.kind === "slot" ? sheet.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
+    if (payment.kind !== "slot" || !pool) return refused("resource", "Choose the spell slot this cast uses.");
+    const command = castCommand(sheet, spell, pool);
+    const result = askSheet(sheet, command, pool, payment.marked);
+    if (!result.ok || !result.cast) return { ok: false, refusal: sheetIssue(result) ?? refuse("resource", "The sheet refuses this cast.") };
+    castLevel = result.cast.castLevel;
+    change = payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command };
+  }
+  const above = definition.level === 0 ? sheet.calculated.cantripMultiplier - 1 : castLevel - definition.level;
+  const resolution = spellResolution(definition, spell, above);
   if ("code" in resolution) return { ok: false, refusal: resolution };
   const { who, max, facts } = definition.targeting;
   return { ok: true, use: {
@@ -133,7 +152,7 @@ function bindSpell(sheet: PcSheet, source: SpellSource, payment: UsePayment, evi
     fingerprint, name: spell.name, coverage: coverage(definition.byHand ?? []), applies: definition.applies, checkedBy: evidence.from,
     actorTemplateId: sheet.entity.templateId, timing: definition.timing, castLevel,
     targeting: { who, max: max && max.base + max.perLevel * (castLevel - definition.level), facts },
-    resolution, payment, sheet: payment.marked ? { kind: "alreadyMarked", poolId: pool.id } : { kind: "command", command },
+    resolution, payment, sheet: change,
   } };
 }
 
@@ -229,8 +248,11 @@ export function pcUseOffer(sheet: PcSheet, source: SpellSource | FeatureSource, 
     const { spell, definition, fingerprint } = found.value;
     const changes = spellChanges(sheet, definition);
     if (changes) return changes;
-    const payments = slotOptions(sheet, spell);
-    if (!payments.length) return refuse("resource", "No spell slot fits this spell right now.");
+    const payments = definition.level === 0 ? [] : slotOptions(sheet, spell);
+    if (definition.level === 0) {
+      const command = cantripCommand(sheet, spell);
+      if ("code" in command) return command;
+    } else if (!payments.length) return refuse("resource", "No spell slot fits this spell right now.");
     return {
       definition: { key: definition.key, revision: definition.revision }, fingerprint, timing: definition.timing,
       coverage: coverage(definition.byHand ?? []), applies: definition.applies, payments,

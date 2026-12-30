@@ -50,10 +50,8 @@ export async function evidenceFor(db: PoolConnection, viewer: PcSheetViewer, she
   return { from: "record", option };
 }
 
-/** Resolve damage only where the pass or fail and the listed defenses decide it alone. The GM reads this. */
-async function saveRecipients(
-  db: PoolConnection, ability: PcAbility, outcomes: readonly UseOutcome[], defenses: NonNullable<UseActionRequest["saveDefenses"]>,
-) {
+/** Evasion and similar exceptions apply to a save for half, never to a save for no damage. */
+async function checkHalfDamage(db: PoolConnection, ability: PcAbility, outcomes: readonly UseOutcome[]) {
   const templates = [...new Set(outcomes.map(outcome => outcome.templateId))];
   const builds = await readPcBuilds(db, templates);
   for (const id of templates) {
@@ -64,7 +62,12 @@ async function saveRecipients(
       throw new Error(`${row.name} has ${traits.join(", ")}, which changes the damage after a save. Cast from the sheet and use Damage.`);
     }
   }
-  return outcomes.map(({ instanceId, templateId, effect }, index) => {
+}
+
+/** A successful save for zero has no hit. Keep the original target index for every defense check. */
+function saveRecipients(outcomes: readonly UseOutcome[], defenses: NonNullable<UseActionRequest["saveDefenses"]>) {
+  return outcomes.flatMap(({ instanceId, templateId, effect }, index) => {
+    if (effect.kind === "none") return [];
     const facts = defenses[index];
     if (effect.kind !== "damage" || facts?.targetId !== instanceId) throw new Error("Review the saves and target defenses.");
     const { portions, share } = effect;
@@ -198,13 +201,16 @@ export async function prepareActionUse(
   let prepared: Prepared = { record, lasting };
   if (resolution.kind === "save" && resolution.damage) {
     if (!viewer.isGm || !saveDefenses) throw new Error("The GM resolves this action.");
-    const hits = await saveRecipients(db, resolution.ability, outcomes, saveDefenses);
-    if (effect?.kind !== "damage") throw new Error("Missing damage outcome.");
-    // One total for everyone. Each share is taken from it before that target's defenses.
-    prepared.hit = {
-      encounterId: state.id, runId, source: actor, actionSource: source, mode: "rolled",
-      expression: String(effect.portions.reduce((sum, part) => sum + part.amount, 0)), portions: effect.portions, recipients: hits,
-    };
+    if (resolution.damage.onPass === "half") await checkHalfDamage(db, resolution.ability, outcomes);
+    const hits = saveRecipients(outcomes, saveDefenses);
+    const damage = outcomes.find(row => row.effect.kind === "damage")?.effect;
+    // The first target might have saved. All actual hits use the same total.
+    if (damage?.kind === "damage") {
+      prepared.hit = {
+        encounterId: state.id, runId, source: actor, actionSource: source, mode: "rolled",
+        expression: String(damage.portions.reduce((sum, part) => sum + part.amount, 0)), portions: damage.portions, recipients: hits,
+      };
+    }
   } else if (resolution.kind === "attack") {
     const { attack, hit } = attackOutcome(state, request, outcomes[0]);
     record.attack = attack;
@@ -221,7 +227,10 @@ export async function prepareActionUse(
   const spell = intent.source.kind === "pcSpell";
   const { row, input } = result;
   const { pools, costs, monk } = reactionPayment(result);
-  if (!costs.length || result.inventory) throw new Error("Use the manual tools for this sheet change.");
+  // A cantrip can still change the caster's turn or class state. Keep such a change in the same Undo.
+  const cantrip = spell && castLevel === 0;
+  if ((cantrip ? pools.length > 0 : !costs.length) || result.inventory) throw new Error("Use the manual tools for this sheet change.");
+  if (cantrip && !result.changed) return prepared;
   const cast = row.play && reactionCast(input.play, row.play, input.revisions.build);
   const sheetUse = { entityId: actor.templateId, use: { name: label, spell, costs }, pools,
     ...(monk && { monk }), ...(cast && { cast }) };

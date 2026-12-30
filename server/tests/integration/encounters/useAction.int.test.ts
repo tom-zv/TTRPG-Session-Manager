@@ -745,7 +745,7 @@ async function pinnedCast(name: string, level: number, monster: object = {}) {
     const request = t.draft({
       version: 1, definition: { key: definition.key, revision: definition.revision }, fingerprint: definition.text,
       source: { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
-      payment: { kind: "slot", poolId: `slot:${slot}` as PcPoolId, marked: false }, rolls,
+      payment: slot === 0 ? { kind: "none" } : { kind: "slot", poolId: `slot:${slot}` as PcPoolId, marked: false }, rolls,
     } as UseActionRequest["intent"]);
     request.intent.targets = targets.map(t.copy);
     return rolls.kind === "save" ? { ...request, saveDc: spell.dc } : request;
@@ -881,4 +881,51 @@ test.skipIf(!pinned)("Healing Word already marked at zero heals directly and Und
   expect([await t.hp(ORIN), await t.left(1)]).toEqual([before + 5, 0]);
   await t.reverse(t.player.operations.at(-1)!.operationId);
   expect([await t.hp(ORIN), await t.left(1)]).toEqual([before, 0]);
+});
+
+test.skipIf(!pinned)("a slotless Acid Splash proposal records the first save and damages only the other target, even with Evasion", async () => {
+  const t = await pinnedCast("Acid Splash", 5, { trait: [{ name: "Evasion", entries: ["Only for a save that halves damage."] }] });
+  const targets = [ORIN, CAPTAIN];
+  const use = await t.cast(0, targets, { kind: "save", damage: 7, marks: [] });
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  const hp = async () => Promise.all(targets.map(t.hp));
+  const before = await hp();
+  const slots = await t.left(1);
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  expect(await hp()).toEqual(before);
+  const approved = { ...use, proposalRevision: 1, saveDefenses: targets.map(targetId => ({ targetId, status: "known" as const, defenses: [] })) };
+  intent.rolls = { kind: "save", damage: 7, marks: [{ instanceId: ORIN, mark: "pass" }, { instanceId: CAPTAIN, mark: "fail" }] };
+  expect(await t.apply(approved, t.table)).toEqual({ success: true });
+  const operationId = t.table.operations.at(-1)!.operationId;
+  expect(await hp()).toEqual([before[0], before[1] - 7]);
+  expect(await t.left(1)).toBe(slots);
+  await t.reverse(operationId, true);
+  expect(await hp()).toEqual(before);
+  expect(await t.left(1)).toBe(slots);
+});
+
+test.skipIf(!pinned)("a successful save against Sacred Flame is recorded without a hit or slot", async () => {
+  const t = await pinnedCast("Sacred Flame", 5);
+  const use = await t.cast(0, [CAPTAIN], { kind: "save", damage: 11, marks: [{ instanceId: CAPTAIN, mark: "pass" }] });
+  const before = await t.hp(CAPTAIN);
+  const request = { ...use, saveDefenses: [{ targetId: CAPTAIN, status: "known" as const, defenses: [] }] };
+  expect(await t.apply(request, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(before);
+  expect(await t.left(1)).toBe(4);
+  expect(await t.receipt(use, t.gm)).toMatchObject({ saved: true, isEffective: true });
+});
+
+test.skipIf(!pinned)("a cantrip attack refuses a forged slot and accepts a critical when every slot is gone", async () => {
+  const t = await pinnedCast("Fire Bolt", 1);
+  await t.spend(2);
+  const before = await t.hp(CAPTAIN);
+  const use = await t.cast(0, [CAPTAIN], { kind: "attack", grade: "critical", damage: { by: "rolled", totals: [14] } });
+  use.defenses = { targetId: CAPTAIN, status: "known", defenses: [] };
+  expect(await t.apply({ ...use, intent: { ...use.intent, payment: { kind: "slot", poolId: "slot:1", marked: true } } }, t.table))
+    .toMatchObject({ success: false });
+  expect(await t.apply(use, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(before - 14);
+  await t.reverse(t.table.operations.at(-1)!.operationId, true);
+  expect([await t.hp(CAPTAIN), await t.left(1)]).toEqual([before, 0]);
 });

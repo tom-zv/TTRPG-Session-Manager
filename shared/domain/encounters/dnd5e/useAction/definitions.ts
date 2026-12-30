@@ -6,17 +6,17 @@ import type { BoundUse, UseDefinitionKey, UseDefinitionRef, UseLasting, UseTable
  * another printing, an erratum or a house rule never takes these rules. Raise `revision` whenever a rule here changes.
  */
 
-/** Dice for a cast at `from`, with more for each level above it. */
-interface SlotDice {
+/** Base dice and extra dice per slot level or cantrip tier. */
+interface SpellDice {
   sides: number;
   count: number;
   perLevel: number;
 }
 
 type SpellResolution =
-  | { kind: "heal"; dice: SlotDice; plus: "castingModifier" }
-  | { kind: "attack"; damageType: string; dice: SlotDice; lasting?: UseLasting }
-  | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SlotDice; onPass: "half" | "zero" }; lasting?: UseLasting }
+  | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
+  | { kind: "attack"; damageType: string; dice: SpellDice; lasting?: UseLasting }
+  | { kind: "save"; ability: PcAbility; damage?: { damageType: string; dice: SpellDice; onPass: "half" | "zero" }; lasting?: UseLasting }
   | { kind: "buff"; lasting: UseLasting };
 
 interface Reviewed {
@@ -36,7 +36,7 @@ export interface SpellDefinition extends Reviewed {
   targeting: { who: Exclude<UseTargeting["who"], "self">; max: { base: number; perLevel: number } | null; facts: UseTableFact[] };
   resolution: SpellResolution;
   /** Other features change its amount or its save, so each is looked for before it is offered. */
-  checks?: "healing" | "fire" | "lightning" | "thunder" | "necrotic" | "poison";
+  checks?: "healing" | "acid" | "radiant" | "fire" | "lightning" | "thunder" | "necrotic" | "poison";
 }
 
 /** One shared roll, an extra die per slot level, and the same type for damage and caster feature checks. */
@@ -51,6 +51,14 @@ function saveForHalf(ability: PcAbility, damageType: "fire" | "lightning" | "thu
 const IGNITION = "Flammable objects that nobody wears or carries start burning.";
 
 export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
+  {
+    // PHB 2024 p. 239
+    key: "xphb/acid-splash", revision: 1, name: "Acid Splash", book: "XPHB", level: 0, text: "0bk6pobeuwg", timing: "action", applies: true,
+    byHand: ["Include every creature in the 5-foot-radius sphere around a point within 60 feet."],
+    targeting: { who: "creature", max: null, facts: ["range", "area"] },
+    resolution: { kind: "save", ability: "dex", damage: { damageType: "acid", dice: { sides: 6, count: 1, perLevel: 1 }, onPass: "zero" } },
+    checks: "acid",
+  },
   {
     // PHB 2024 p. 245
     key: "xphb/bane", revision: 1, name: "Bane", book: "XPHB", level: 1, text: "1n0tb1ccf37", timing: "action", applies: true,
@@ -98,6 +106,13 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     byHand: ["Choose a willing creature. It gains Darkvision out to 150 feet for 8 hours."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/darkvision", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 274
+    key: "xphb/fire-bolt", revision: 1, name: "Fire Bolt", book: "XPHB", level: 0, text: "0fa9glxofmm", timing: "action", applies: true,
+    byHand: ["Ranged attack within 120 feet. Resolve attacks against objects and any ignition at the table."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "attack", damageType: "fire", dice: { sides: 10, count: 1, perLevel: 1 } }, checks: "fire",
   },
   {
     // PHB 2024 p. 274
@@ -153,6 +168,27 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/longstrider", conditions: [], concentration: false } },
   },
   {
+    // PHB 2024 p. 296
+    key: "xphb/mass-cure-wounds", revision: 1, name: "Mass Cure Wounds", book: "XPHB", level: 5, text: "0m1ealthvnv", timing: "action", applies: true,
+    byHand: ["Choose a point you can see within 60 feet, then up to six creatures in a 30-foot-radius sphere around it."],
+    targeting: { who: "creature", max: { base: 6, perLevel: 0 }, facts: ["range", "area"] },
+    resolution: { kind: "heal", dice: { sides: 8, count: 5, perLevel: 1 }, plus: "castingModifier" }, checks: "healing",
+  },
+  {
+    // PHB 2024 p. 296
+    key: "xphb/mass-healing-word", revision: 1, name: "Mass Healing Word", book: "XPHB", level: 3, text: "0adulrl05nu", timing: "bonus action", applies: true,
+    byHand: ["Choose up to six creatures you can see within 60 feet."],
+    targeting: { who: "creature", max: { base: 6, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "heal", dice: { sides: 4, count: 2, perLevel: 1 }, plus: "castingModifier" }, checks: "healing",
+  },
+  {
+    // PHB 2024 p. 306
+    key: "xphb/poison-spray", revision: 1, name: "Poison Spray", book: "XPHB", level: 0, text: "0se18j3oost", timing: "action", applies: true,
+    byHand: ["Ranged attack against one creature within 30 feet."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "attack", damageType: "poison", dice: { sides: 12, count: 1, perLevel: 1 } }, checks: "poison",
+  },
+  {
     // PHB 2024 p. 311. The revised spell has no save after the hit.
     key: "xphb/ray-of-sickness", revision: 1, name: "Ray of Sickness", book: "XPHB", level: 1, text: "18fm4f8hxmz", timing: "action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
@@ -160,6 +196,14 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
       kind: "attack", damageType: "poison", dice: { sides: 8, count: 2, perLevel: 1 },
       lasting: { preset: "core/spells/ray-of-sickness", conditions: ["poisoned"], concentration: false },
     }, checks: "poison",
+  },
+  {
+    // PHB 2024 p. 313
+    key: "xphb/sacred-flame", revision: 1, name: "Sacred Flame", book: "XPHB", level: 0, text: "1n59z0j9iki", timing: "action", applies: true,
+    byHand: ["Choose a creature you can see within 60 feet. Ignore Half Cover and Three-Quarters Cover for this save."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
+    resolution: { kind: "save", ability: "dex", damage: { damageType: "radiant", dice: { sides: 8, count: 1, perLevel: 1 }, onPass: "zero" } },
+    checks: "radiant",
   },
   {
     // PHB 2024 p. 334
