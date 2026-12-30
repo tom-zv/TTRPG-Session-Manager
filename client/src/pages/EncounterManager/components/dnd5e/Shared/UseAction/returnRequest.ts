@@ -4,7 +4,9 @@ import type { ActionDraft } from "../../../../hooks/combatDraft.js";
 import { attackNote, strikeRolls } from "./strikes.js";
 import { parseAmount } from "../amount.js";
 
-function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
+function reviewRolls(rolls: ProposalReview["rolls"], targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview["rolls"] {
+  const { kind } = rolls;
+  if (kind === "tempHp") return rolls; // Direct casts have no GM answers.
   if (kind === "attacks") return { kind, attacks: strikeRolls(use.strikes ?? [], targets) };
   if (kind === "restore") return { kind, ...(use.cure && { cause: use.cure }) };
   if (kind === "buff" || kind === "stabilize") return { kind };
@@ -30,7 +32,7 @@ function reviewRolls(kind: ProposalReview["rolls"]["kind"], targets: readonly Us
 export function privateReview({ intent }: ActionProposal, targets: readonly UseMember[], use: ActionDraft, input: string): ProposalReview {
   return {
     targets: targets.map(({ instanceId, templateId }) => ({ instanceId, templateId })),
-    rolls: reviewRolls(intent.rolls.kind, targets, use, input),
+    rolls: reviewRolls(intent.rolls, targets, use, input),
   };
 }
 

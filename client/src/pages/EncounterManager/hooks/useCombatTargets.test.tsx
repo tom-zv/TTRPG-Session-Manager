@@ -134,6 +134,20 @@ test.each(["before opening", "while editing"])("a hit cannot follow a missing ta
   expect(target().draft?.use?.otherTotals).toBeUndefined();
 });
 
+test("reviewing a cast after temporary HP changed back keeps the roll but requires a fresh choice", () => {
+  const { result, rerender } = renderHook(({ version, tempHp }) => useCombatTargets({
+    scope: "board", phase: "running", seen: { version, play: version }, heading: { current: null },
+    members: [entity({ instanceId: 1, templateId: 1, tempHp })] as never, actionSource: { kind: "unknown" },
+  }), { initialProps: { version: 5, tempHp: 10 } });
+  act(() => { result.current.beginUse({ ids: [1], use: { tempHpChoice: "replace", prior: true }, input: "8" }); });
+  rerender({ version: 6, tempHp: 2 });
+  rerender({ version: 7, tempHp: 10 });
+  expect(result.current.outdated).toBe(true);
+  act(() => result.current.review());
+  expect(result.current.draft).toMatchObject({ input: "8", use: { prior: true } });
+  expect(result.current.draft?.use?.tempHpChoice).toBeUndefined();
+});
+
 test("a player loses an ungraded note and cancellation when its target leaves", () => {
   const { target, rerender } = trio(false);
   act(() => { target().beginUse({ ids: [1], use: { attackTotal: "17", canceled: "advantage" } }); });

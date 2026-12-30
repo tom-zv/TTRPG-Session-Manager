@@ -635,7 +635,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       // A hit that may have applied waits for the next read, then for the GM to look at Activity.
       if (draft.unconfirmed && (paused || !(syncs > (draft.since ?? Infinity)))) return;
       setDraft(singleTarget({ ...draft,
-        ...(draft.use?.submitted && { use: { ...draft.use, retryId: draft.use.submitted.useId, submitted: undefined } }),
+        // Keep the physical roll, but ask again even if the balance changed back.
+        ...(draft.use && { use: { ...draft.use, tempHpChoice: undefined,
+          ...(draft.use.submitted && { retryId: draft.use.submitted.useId, submitted: undefined }) } }),
         failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
         // A hit that ended its own effect leaves nobody it is owed by, but what it recorded still stands.
         ids: ids.filter(id => mayHit(draft, id) && !(draft.link && gm?.linked(draft.link)?.settled.some(row => row.instanceId === id))),

@@ -81,11 +81,18 @@ export function ReviewUse(props: ChoiceProps) {
     return <div className={s.line}><p role="alert">{!run ? "Waiting for the current fight." :
       "The turn or selected use changed. Choose the action again."}</p><button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
   }
+  if (kind === "tempHp" && board.hpDisplay(actor) !== "exact") {
+    return <div className={s.line}><p role="alert">Ask the GM to resolve temporary HP.</p>
+      <button onClick={back}>Back</button> <button onClick={leave}>Close</button></div>;
+  }
+  const chooseTempHp = kind === "tempHp" && actor.tempHp > 0;
+  const choice = chooseTempHp ? use.tempHpChoice : undefined;
   const inputs = [changed ? "" : draft.input, ...use.otherTotals ?? []];
   const totals = inputs.map(text => parseAmount(text, true));
   const rolls: UseRolls = repeated ? { kind: "attacks", attacks: strikeRolls(saved, picked) } : attacking
     ? { kind: "attack", ...attackNote(use), ...(use.attack && { grade: use.attack }), ...(needsDamage && { damage: { by: "rolled", totals },
       ...(use.agonizing !== undefined && { agonizing: use.agonizing }) }) }
+    : kind === "tempHp" ? { kind, expected: actor.tempHp, ...(totals[0] !== null && { total: totals[0] }), ...(choice && { choice }) }
     : kind === "restore" ? { kind, ...(use.cure && { cause: use.cure }) }
     : kind === "stabilize" || kind === "buff" ? { kind } : { kind: "heal", ...(totals[0] !== null && { total: totals[0] }) };
   const unavailable = pool && !pool.available && !use.prior;
@@ -179,6 +186,9 @@ export function ReviewUse(props: ChoiceProps) {
     const gain = Math.min(heal.amount, Math.max(0, member.maxHp - member.currentHp));
     return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${gain < heal.amount ? " (at maximum)" : ""}`;
   };
+  if (kind === "tempHp") {
+    outcome = effect?.kind === "tempHp" ? `Temporary HP: ${actor.tempHp} → ${effect.amount}` : `Current temporary HP: ${actor.tempHp}`;
+  }
   if (effect?.kind === "stabilize" && preview?.status === "ready") {
     outcome = preview.route === "gm" ? "GM checks eligibility" : "Stable at 0 HP · Death saves reset";
   }
@@ -205,14 +215,16 @@ export function ReviewUse(props: ChoiceProps) {
   function field(label: string, roll: UseRoll, index: number): NonNullable<ReviewProps["amount"]> {
     const enter = (value: string) => {
       const all = Array.from({ length: Math.max(1, parts.length) }, (_, i) => i === index ? value : inputs[i] ?? "");
-      change({ otherTotals: all.slice(1) }, all[0]);
+      change({ otherTotals: all.slice(1), tempHpChoice: undefined }, all[0]);
     };
     return { label, dice: roll.text, value: inputs[index] ?? "", change: enter,
       roll: () => enter(String(roll.min === roll.max ? roll.min : rollDice(roll.text).total)) };
   }
   const fields = resolution?.kind === "heal" ? [field("Healing", resolution.roll, 0)] :
+    resolution?.kind === "tempHp" ? [field("Temporary HP", resolution.roll, 0)] :
     needsDamage ? parts.map((part, i) => field(part.damageType + " damage", use.attack === "critical" ? part.critical : part.roll, i)) : [];
   const mark = (answer: Mark) => {
+    if (answer === "Keep" || answer === "Replace") return change({ tempHpChoice: answer === "Keep" ? "keep" : "replace" });
     const attack = answer === "Hit" ? "hit" : answer === "Critical" ? "critical" : "miss";
     if (attack !== use.attack) change({ attack, bladeWard, attackTotal: use.attackTotal, rolledAttack: use.rolledAttack, otherTotals: parts.slice(1).map(() => "") }, "");
   };
@@ -239,6 +251,8 @@ export function ReviewUse(props: ChoiceProps) {
   const notes = [changed && "Blade Ward changed. Enter the attack again.",
     bladeWard !== undefined && "Blade Ward: enter the final total after subtracting 1d4. Roll includes it.",
     shocked && "Shocking Grasp prevents this actor from making Opportunity Attacks.",
+    chooseTempHp && (use.prior ? "Keep or replace your temporary HP. The slot is already marked." :
+      "Temporary HP don’t stack. Keeping your current temporary HP still spends the slot."),
     coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
     !weapon && kind !== "stabilize" && (kind !== "heal" || massHeal) && facing].filter(Boolean).join(" ");
   // Keep the phone drawer steady when the concentration warning clears. Otherwise
@@ -262,7 +276,7 @@ export function ReviewUse(props: ChoiceProps) {
     targets={picked.map(member => ({
       ...recipient(member),
       outcome: kind === "heal" ? healing(member) : affected.has(member.instanceId) ? affectedLabel(definition.key, entry.name) : outcome,
-      mark: attacking && use.attack ? marks[use.attack] : undefined,
+      mark: attacking && use.attack ? marks[use.attack] : choice === "keep" ? "Keep" : choice === "replace" ? "Replace" : undefined,
     }))}
     roster={targets.members.map(recipient)} onClear={() => targets.replace([])} onPick={id => targets.toggle(id)}
     onEditTargets={self ? undefined : () => change({ picking: true })}
@@ -279,7 +293,8 @@ export function ReviewUse(props: ChoiceProps) {
         const roll = attackRoll(resolution.bonus, dice.rolling, bladeWard);
         changeAttack(roll.attackTotal, roll.rolledAttack);
       } : undefined } : undefined}
-    marks={attacking && target && !ruling ? ["Hit", "Miss", "Critical"] : undefined} onMark={attacking ? (_, answer) => mark(answer) : undefined}
+    marks={attacking && target && !ruling ? ["Hit", "Miss", "Critical"] : chooseTempHp ? ["Keep", "Replace"] : undefined}
+    onMark={(_, answer) => mark(answer)}
     agonizing={needsDamage && resolution?.kind === "attack" && resolution.agonizing !== undefined
       ? { modifier: resolution.agonizing, selected: use.agonizing, change: agonizing => change({ agonizing }, "") } : undefined}
     amount={fields[0]} extraAmounts={fields.slice(1)}
@@ -287,7 +302,7 @@ export function ReviewUse(props: ChoiceProps) {
       locked && use.prior && "Already marked"].filter(Boolean).join(" · ")}
     levels={slot && !locked ? payments.map((option, index) => ({ value: index, label: `${option.label} · ${option.current} left` })) : undefined}
     level={pool && payments.indexOf(pool)}
-    onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, otherTotals: undefined }, "")}
+    onLevel={index => change({ poolId: payments[index].payment.poolId, prior: false, tempHpChoice: undefined, otherTotals: undefined }, "")}
     priorUse={pool && !locked ? { label: slot ? "I already used this slot" : "Already marked on my sheet", checked: !!use.prior,
       change: prior => change({ prior }) } : undefined}
     consent={cure ?? consent.consent}

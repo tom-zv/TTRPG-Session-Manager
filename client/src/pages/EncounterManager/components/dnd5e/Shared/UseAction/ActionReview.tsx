@@ -10,7 +10,7 @@ import { signedTotal, type attackDice, type AttackModifier } from "./strikes.js"
 import s from "./ActionReview.module.css";
 
 type Id = DnD5eEntityState["instanceId"];
-export type Mark = "Pass" | "Fail" | "Hit" | "Miss" | "Critical";
+export type Mark = "Pass" | "Fail" | "Hit" | "Miss" | "Critical" | "Keep" | "Replace";
 export type Recipient = Pick<DnD5eEntityDetails, "name"> & {
   instanceId: Id;
   affiliation?: Affiliation;

@@ -22,6 +22,7 @@ export interface ActionDraft {
   otherTotals?: string[];
   retryId?: string;
   prior?: boolean;
+  tempHpChoice?: Extract<UseIntent["rolls"], { kind: "tempHp" }>["choice"];
   attack?: "hit" | "critical" | "miss";
   attackTotal?: string;
   bladeWard?: number;
