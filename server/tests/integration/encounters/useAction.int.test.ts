@@ -774,29 +774,81 @@ async function pinnedCast(name: string, level: number, monster: object = {}) {
 const marks = (...entries: [number, "pass" | "fail"][]): UseActionRequest["intent"]["rolls"] =>
   ({ kind: "save", marks: entries.map(([instanceId, mark]) => ({ instanceId, mark })) });
 
-async function stabilizer() {
-  const world = await pinnedWorld({ classFile: pinnedClasses(["cleric", "XPHB"]), throughLevel: 1 });
-  const cleric = await world.option("class", "Cleric");
+async function classCantrip(className: "Cleric" | "Wizard", name: string, rolls: UseActionRequest["intent"]["rolls"]) {
+  const world = await pinnedWorld({ classFile: pinnedClasses([className.toLowerCase(), "XPHB"]), throughLevel: 1 });
+  const owner = await world.option("class", className);
   const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
   const lookup: unknown = JSON.parse(readFileSync(join(pinnedData, "generated/gendata-spell-source-lookup.json"), "utf8"));
-  const name = "Spare the Dying";
   const { results: [{ spellId }] } = await import5eToolsSpells(spell.filter(row => row.name === name), {
     classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup),
   });
   const t = await table(sheet => {
-    const plan = levelTo(sheet, cleric, 1);
+    const plan = levelTo(sheet, owner, 1);
     const { id } = plan.build.classes[0];
-    plan.build.classes[0].origin = pcBuildOrigin(cleric);
+    plan.build.classes[0].origin = pcBuildOrigin(owner);
+    if (className === "Wizard") plan.build.classes[0].hitDie = 6;
     return { ...plan, build: { ...plan.build, levels: [{ level: 1, classId: id, spells: [spellId] }],
-      spellSources: [{ id: "list", origin: pcCatalogOrigin(cleric), classId: id,
-        spells: [{ id: "spare", name, spellId, level: 0, availability: "learned" }] }] } };
+      spellSources: [{ id: "list", origin: pcCatalogOrigin(owner), classId: id,
+        spells: [{ id: "pinned", name, spellId, level: 0, availability: "learned" }] }] } };
   });
   const sheet = await t.sheet();
   const [grant] = sheet.calculated.spells;
-  const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id }, { kind: "none" }, { kind: "stabilize" });
+  const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id }, { kind: "none" }, rolls);
   const cast = (target = ORIN) => t.draft(intent, target);
   return { ...t, cast };
 }
+
+function stabilizer() {
+  return classCantrip("Cleric", "Spare the Dying", { kind: "stabilize" });
+}
+
+test.skipIf(!pinned)("Blade Ward replaces the player's concentration only on self and Undo restores the previous recipients", async () => {
+  const t = await classCantrip("Wizard", "Blade Ward", { kind: "buff" });
+  await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
+    preset: { name: "Ward", concentration: true } } });
+  const before = (await t.stored()).effects!;
+  const slots = await t.slots();
+  const use = t.cast(LIN);
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  use.intent.replaces = heldConcentration(before, LIN);
+  expect(await t.apply({ ...use, intent: { ...use.intent, targets: [t.copy(ORIN)] } })).toMatchObject({ success: false });
+  expect((await t.stored()).effects).toEqual(before);
+
+  expect(await t.apply(use)).toEqual({ success: true });
+  expect((await t.stored()).effects?.applications).toMatchObject([{ source: LIN, cast: { name: "bladeWard" }, recipients: [{ instanceId: LIN }],
+    snapshot: { name: "Blade Ward", concentration: true, duration: { kind: "rounds", count: 10 } } }]);
+  expect(await t.slots()).toBe(slots);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect((await t.stored()).effects?.applications).toEqual(before.applications);
+});
+
+test.skipIf(!pinned)("a pending Blade Ward concentration check blocks a printed attack until the GM rules", async () => {
+  const t = await classCantrip("Wizard", "Blade Ward", { kind: "buff" });
+  expect(await t.apply(t.cast(LIN))).toEqual({ success: true });
+  for (let i = 0; i < 3; ++i) await t.advance();
+  await t.send(damage(LIN, 1));
+  const before = await t.stored();
+  const [check] = before.effects!.pending;
+  expect(check).toMatchObject({ reason: "concentration", instanceId: LIN });
+  const block = creature([[sword.name, sword.description]], { name: "Captain", templateId: t.captain });
+  const rolls = { kind: "attack", grade: "miss", bladeWard: before.effects!.applications[0].id } as const;
+  const miss = t.draft(creatureIntent(block, rolls, []), LIN, CAPTAIN);
+  miss.intent.turn = turnToken(rosterState(before), miss.intent.turn.runId)!;
+  expect(await t.apply(miss, t.table)).toMatchObject({ success: false });
+  expect(await t.stored()).toEqual(before);
+  await t.send({ type: "effect", values: { type: "resolve", pendingId: check.id, revision: check.revision, outcome: "success" } });
+  expect(await t.apply(miss, t.table)).toEqual({ success: true });
+  expect((await t.stored()).effects?.applications).toMatchObject([{ id: rolls.bladeWard }]);
+
+  await t.send({ type: "effect", values: { type: "endConcentration", instanceId: LIN } });
+  const dismissal = t.table.operations.at(-1)!.operationId;
+  expect((await t.entry(dismissal, t.gm)).correction).toMatchObject({ ok: true });
+  const next = { ...miss, useId: crypto.randomUUID(), intent: { ...miss.intent } };
+  expect(await t.apply(next, t.table)).toMatchObject({ success: false });
+  next.intent.rolls = { kind: "attack", grade: "miss" };
+  expect(await t.apply(next, t.table)).toEqual({ success: true });
+  expect((await t.entry(dismissal, t.gm)).correction).toMatchObject({ ok: false, reason: "dependency" });
+});
 
 test.skipIf(!pinned)("Spare the Dying clears saves on the bound ally without healing, using slots or inventing statistics", async () => {
   const t = await stabilizer();
