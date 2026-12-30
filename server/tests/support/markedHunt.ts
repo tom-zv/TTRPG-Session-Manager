@@ -51,7 +51,7 @@ export async function hunt({ klass = "Ranger", second = false, level = 17, winte
   const app = await pinnedWorld({ classFile: pinnedClasses(["ranger", "XPHB", ...winter ? ["Winter Walker|FRHoF"] : master ? ["Beast Master|XPHB"] : []], ...klass === "Ranger" ? []
     : [["hunter", "WoW"], ["demonhunter", "WoW", "Demon Hunter|WoW"]] as [string, string][]) });
   const rows = ["xphb", "phb"].flatMap(book => parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, `spells/spells-${book}.json`), "utf8"))));
-  const revised = master ? ["Bless", "Cure Wounds", "Healing Word", "Shield"] : ["Bless"];
+  const revised = master ? ["Bless", "Cure Wounds", "Healing Word", "Shield", "Fire Bolt"] : ["Bless"];
   const { results } = await import5eToolsSpells(rows.filter(row => row.name === mark ||
     (row.source === "XPHB" && typeof row.name === "string" && revised.includes(row.name))));
   const printing = (name: string, source: string) => results.find(row => row.name === name && row.source === source)!.spellId!;

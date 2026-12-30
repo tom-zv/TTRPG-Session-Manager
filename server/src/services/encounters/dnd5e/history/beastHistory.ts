@@ -65,7 +65,7 @@ function value({ beast, vanished }: Body, part: Part) {
   return turnParts[part].map(key => beast.turn?.[key]);
 }
 
-/** Use the same boundaries for dependencies between board operations and later private edits. */
+/** Action and bonus costs are independent of which cast the player can still share. */
 export function beastParts({ before, after }: BeastChange) {
   return parts.filter(part => !sameJson(value(before, part), value(after, part)));
 }
@@ -89,9 +89,29 @@ function restore(state: Body, part: Part, to: Body) {
   }
 }
 
+/** A replacement remembers the previous candidate. If its owner was independently
+ * undone while hidden, walking back the replacement must skip that cast too. */
+function priorCandidate(change: BeastChange, action: ActionRecord, history: ReadonlyMap<string, ActionRecord>) {
+  let prior = change.before;
+  if (!prior.beast.turn?.spell || !change.cast) return prior;
+  for (const owner of [...history.values()].reverse()) {
+    // Redo restores every member of the same group in order.
+    if (owner.isEffective || !owner.lastReversalId || owner.lastReversalId === action.lastReversalId || owner.version >= action.version) continue;
+    const reversal = history.get(owner.lastReversalId);
+    if (!reversal || reversal.version < action.version) continue;
+    for (const row of owner.beasts ?? []) {
+      if (!row.cast || row.entityId !== change.entityId || row.after.beast.stamp !== prior.beast.stamp) continue;
+      const at = row.after.beast.turn?.spell?.at;
+      if (at !== undefined && at === prior.beast.turn?.spell?.at && at !== row.before.beast.turn?.spell?.at) prior = row.before;
+    }
+  }
+  return prior;
+}
+
 /** Compare every step before applying any. A mismatch keeps just that field and its
  * paired payment across the range, including any other fields bought by that payment. */
-export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>> | undefined, ordered: readonly ActionRecord[], replay: FieldReplay) {
+export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>> | undefined, ordered: readonly ActionRecord[],
+  replay: FieldReplay, history: ReadonlyMap<string, ActionRecord>) {
   const results = new Map<number, Body>();
   const edits: (() => void)[] = [];
   for (const action of ordered) {
@@ -109,8 +129,12 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
       for (const part of beastParts(change)) {
         const step = field(part);
         step.check(valid);
-        step.walk(value(current, part), value(before, part), value(after, part));
-        if (payment) step.pair(payment);
+        const prior = part === "spell" ? priorCandidate(change, action, history) : before;
+        step.walk(value(current, part), value(prior, part), value(after, part));
+        // The last-cast offer follows its payment. A newer offer does not own the old
+        // payment. Confirming Share Spells itself still requires that exact offer.
+        if (payment && part === "spell" && change.cast) step.dependsOn(payment);
+        else if (payment) step.pair(payment);
         // A turn refresh can also clear a paid order. Restore the cost with it.
         if (part === "order") {
           const cost = before.beast.turn?.cost ?? after.beast.turn?.cost;
@@ -119,7 +143,7 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
         edits.push(() => {
           if (step.kept) return;
           const state = results.get(entityId) ?? { ...current, beast: { ...current.beast } };
-          restore(state, part, replay.redo ? after : before);
+          restore(state, part, replay.redo ? after : prior);
           results.set(entityId, state);
         });
       }

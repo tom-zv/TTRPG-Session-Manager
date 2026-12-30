@@ -282,7 +282,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (typeof armor === "string") return refuse(armor);
   const forms = planDruidChanges(context.druids, ordered, replay);
   if (typeof forms === "string") return refuse(forms);
-  const companions = planBeastChanges(context.beasts, ordered, replay);
+  const companions = planBeastChanges(context.beasts, ordered, replay, index);
   const martial = planMonkChanges(context, ordered, replay);
   if (typeof martial === "string") return refuse(martial);
   const holy = planPaladinChanges(context.paladins, ordered, replay);

@@ -627,13 +627,22 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   }
   for (const change of context.beasts ?? []) {
     const { instanceId, entityId, pools, cast, before, after } = change;
-    for (const part of beastParts(change)) write.add(`beast:${entityId}:${part}`);
+    const parts = beastParts(change);
+    for (const part of parts) {
+      // A share or refresh uses one specific cast. A replacement is independent.
+      const key = part === "spell" ? `spell:${after.beast.turn?.spell?.at ?? before.beast.turn?.spell?.at}` : part;
+      write.add(`beast:${entityId}:${key}`);
+    }
     if (!pools && !cast) continue;
     read.add(`beast:${entityId}:vanished`);
     read.add(`beast:${entityId}:health`);
     observe(find(instanceId));
     read.add("turn");
-    for (const key of ["vitals", "conditions", "exhaustion"]) read.add(`${key}:${instanceId}`);
+    // Giving an order, attacking or casting checks incapacity, not the amount of HP.
+    // A free Dodge and the beast's independent benefits do not require an able Ranger.
+    if (parts.includes("action") || parts.includes("bonus") || (parts.includes("order") && after.beast.turn?.order !== "dodge")) {
+      for (const key of ["zeroHp", "conditions", "exhaustion"]) read.add(`${key}:${instanceId}`);
+    }
     if (after.beast.turn?.markedHit && !before.beast.turn?.markedHit) {
       read.add(`concentration:${instanceId}`);
       for (const app of previous.effects?.applications ?? []) {
@@ -695,7 +704,9 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const placement = opens || (isPlacement(event) && event.type !== "startCombat") ? before : undefined;
     // A mark and a turn start both write the flag, so a later correction or refresh depends on the earlier one.
     for (const row of state.entityStates) {
-      if (before.entityStates.find(old => old.instanceId === row.instanceId)?.reactionUsed !== row.reactionUsed) {
+      const old = before.entityStates.find(member => member.instanceId === row.instanceId);
+      if (old && (old.currentHp <= 0) !== (row.currentHp <= 0)) write.add(`zeroHp:${row.instanceId}`);
+      if (old?.reactionUsed !== row.reactionUsed) {
         write.add(`reaction:${row.instanceId}`);
       }
     }
