@@ -6,6 +6,7 @@ import { AmountField } from "src/pages/EncounterManager/components/dnd5e/Shared/
 import { parseAmount } from "src/pages/EncounterManager/components/dnd5e/Shared/amount.js";
 import type { DnD5eEntityState, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { Affiliation } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { attackDice, AttackModifier } from "./strikes.js";
 import s from "./ActionReview.module.css";
 
 type Id = DnD5eEntityState["instanceId"];
@@ -41,7 +42,7 @@ export interface ReviewProps {
   priorUse?: { label: string; checked: boolean; change: (checked: boolean) => void };
   /** What ends with this cast, confirmed by the player. */
   consent?: { label: string; checked: boolean; disabled?: boolean; change: (checked: boolean) => void };
-  mockery?: { canceled: boolean; change: (canceled: boolean) => void };
+  modifiers?: ReactNode;
   agonizing?: { modifier: number; selected?: boolean; change: (selected: boolean) => void };
   extraAmounts?: ReviewProps["amount"][];
   amount?: { dice: string; label: string; value: string; hint?: string; change: (value: string) => void; roll: () => void };
@@ -98,6 +99,23 @@ function Target({ target: t, review: p }: { target: Recipient; review: ReviewPro
   </div>;
 }
 
+export function AttackModifiers({ dice, change }: {
+  dice: ReturnType<typeof attackDice>;
+  change: (canceled?: AttackModifier) => void;
+}) {
+  const { guided, mocked, modifier, rolling } = dice;
+  if (!guided && !mocked) return null;
+  return <div className={s.alert}>
+    {guided && mocked ? "Guiding Bolt and Vicious Mockery cancel. Both end even on a miss."
+      : guided ? "Guiding Bolt gives Advantage on this attack and ends even on a miss."
+      : "Vicious Mockery gives Disadvantage on this attack and ends even on a miss."}
+    {modifier && <label className={s.tick}>
+      <input type="checkbox" checked={!rolling} onChange={e => change(e.target.checked ? modifier : undefined)} />
+      {guided ? "Disadvantage" : "Advantage"} cancels it for the roll
+    </label>}
+  </div>;
+}
+
 export function ActionReview(p: ReviewProps) {
   const picking = p.mode === "pick";
   const sending = p.handoff;
@@ -143,13 +161,7 @@ export function ActionReview(p: ReviewProps) {
             {p.consent.label}
           </label></div>}
           {p.timing && <p className={s.alert}>{p.timing}</p>}
-          {p.mockery && <div className={s.alert}>
-            Vicious Mockery gives Disadvantage on the first attack, even if it misses.
-            <label className={s.tick}>
-              <input type="checkbox" checked={p.mockery.canceled} onChange={e => p.mockery?.change(e.target.checked)} />
-              Advantage cancels it for the roll
-            </label>
-          </div>}
+          {p.modifiers}
           {p.attack && <div className={s.amount}>
             <div className={s.identity}><strong>Attack total</strong><span>{p.attack.dice} · Optional</span></div>
             <AmountField inline brief inputMode="numeric" aria-label="Attack total" placeholder="Total"

@@ -56,6 +56,11 @@ const FOCUS = "Cast on the sheet with your Artificer focus first, then use the a
 function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet) {
   const notes = [...definition.byHand ?? []];
   if (needsFocus) notes.push(FOCUS);
+  if (definition.key === "xphb/guiding-bolt") {
+    if (sheet.build.features.some(feature => feature.source.name === "Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
+    if (spell.druidGrant === "circle") notes.push("Hold the Star Map for this grant.");
+    if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
+  }
   if (definition.level === 0) {
     if (tomeGrant(sheet, spell)) notes.push("The caster must be carrying the Book of Shadows.");
     const features = new Set(sheet.build.features.map(feature => feature.source.name));
@@ -65,7 +70,7 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (resolution.kind === "attack" || resolution.kind === "attacks") {
       if (features.has("Repelling Blast")) notes.push("Resolve any Repelling Blast push at the table.");
     }
-    if (features.has("Eldritch Spear") || features.has("Spell Sniper")) notes.push("Check any range extension on the sheet.");
+    if (!definition.targeting.facts.includes("touch") && (features.has("Eldritch Spear") || features.has("Spell Sniper"))) notes.push("Check any range extension on the sheet.");
   }
   return coverage(notes);
 }
@@ -144,7 +149,7 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
   }
 }
 
-function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: SpellDefinition): UseRefusal | null {
+function spellChanges(sheet: PcSheet, { key, checks, name, resolution, level }: SpellDefinition): UseRefusal | null {
   // Agreement on the board covers only what the board holds, so a class's own tracking would end unasked.
   const held = resolution.kind !== "heal" && resolution.lasting?.concentration ? sheetConcentration(sheet) : undefined;
   if (held) {
@@ -155,6 +160,11 @@ function spellChanges(sheet: PcSheet, { checks, name, resolution, level }: Spell
   const build = { ...sheet.build, features: sheet.build.features.filter(feature => !printedAgonizingBlast(feature)) };
   const changes = checks === "healing" ? healingFeatures(build, name)
     : damageFeatures(build, checks, resolution.kind === "attack" || resolution.kind === "attacks", level === 0, resolution.kind === "attack" && resolution.melee);
+  if (key === "xphb/guiding-bolt") {
+    for (const feature of build.features) {
+      if (/^(?:Guided Precision|Radiant Soul)$/i.test(feature.source.name) && !changes.includes(feature.name)) changes.push(feature.name);
+    }
+  }
   if (!changes.length) return null;
   return refuse("modified", `${changes.join(", ")} can change or add to this ${checks === "healing" ? "healing" : "damage"}. `
     + `Cast ${name} from the sheet and use ${checks === "healing" ? "Heal" : "Damage"}.`);

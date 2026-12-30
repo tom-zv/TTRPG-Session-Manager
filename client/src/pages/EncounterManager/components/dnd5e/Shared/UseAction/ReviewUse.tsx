@@ -9,13 +9,13 @@ import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDama
 import { rollDice } from "../dice.js";
 import { parseAmount } from "../amount.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
-import { ActionReview, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
+import { ActionReview, AttackModifiers, type Mark, type Recipient, type ReviewProps } from "./ActionReview.js";
 import { actionKind, affectedLabel, lastingNote, needsSlot, tableFacts } from "./actionKinds.js";
 import { concentrationConsent } from "./concentrationConsent.js";
 import { conditionImmunity, conditionPreview } from "./conditionImmunity.js";
 import type { ChoiceProps } from "./UseActionEditor.js";
 import { StrikeRows } from "./StrikeRows.js";
-import { attackFormula, attackRoll, signedTotal, strikeRolls } from "./strikes.js";
+import { attackDice, attackFormula, attackRoll, signedTotal, strikeRolls } from "./strikes.js";
 import { useHandoff } from "./useHandoff.js";
 import s from "./ActionReview.module.css";
 
@@ -188,8 +188,12 @@ export function ReviewUse(props: ChoiceProps) {
     const attack = answer === "Hit" ? "hit" : answer === "Critical" ? "critical" : "miss";
     if (attack !== use.attack) change({ attack, otherTotals: parts.slice(1).map(() => "") }, "");
   };
-  const mocked = (attacking || repeated) && factsOnBoard.actor.mocked;
-  const disadvantage = !!mocked && !use.canceledDisadvantage;
+  const mocked = !!factsOnBoard.actor.mocked;
+  const guided = new Set((attacking || repeated ? picked : [])
+    .filter(member => spellRiders(roster?.effects, member.instanceId, "guidingBolt").length)
+    .map(member => member.instanceId));
+  const dice = attackDice(!!target && guided.has(target.instanceId), mocked, use.canceled);
+  const shocked = (attacking || repeated) && spellRiders(roster?.effects, actor.instanceId, "shockingGrasp").length > 0;
   const changeAttack = (attackTotal: string) => change({ attackTotal, attack: undefined, otherTotals: undefined }, "");
   const apply = () => {
     if (!targets.actions || preview?.status !== "ready" || unavailable) return;
@@ -204,7 +208,8 @@ export function ReviewUse(props: ChoiceProps) {
   const max = preview?.use.targeting.max;
   const massHeal = kind === "heal" && max != null && max > 1;
   const facing = preview && tableFacts(preview.use.targeting.facts);
-  const notes = [coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
+  const notes = [shocked && "Shocking Grasp prevents this actor from making Opportunity Attacks.",
+    coverage?.status === "assisted" && coverage.byHand.join(" "), lastingNote(definition.key),
     !weapon && (kind !== "heal" || massHeal) && facing].filter(Boolean).join(" ");
   // Keep the phone drawer steady when the concentration warning clears. Otherwise
   // the previous-slot checkbox can slide under a second tap on the confirmation.
@@ -231,14 +236,13 @@ export function ReviewUse(props: ChoiceProps) {
     onEditTargets={self ? undefined : () => change({ picking: true })}
     strikes={resolution?.kind === "attacks" && <>
       {saved.length > strikes.length && <p className={s.alert}>Only the first {strikes.length} attacks count at this level.</p>}
-      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} disadvantage={disadvantage}
+      <StrikeRows resolution={resolution} rows={strikes} targets={picked.map(recipient)} outcomes={outcomes} mocked={mocked} guided={guided}
         change={rows => change({ strikes: [...rows, ...saved.slice(rows.length)] })} />
     </>}
-    mockery={mocked ? { canceled: !!use.canceledDisadvantage,
-      change: canceledDisadvantage => change({ canceledDisadvantage }) } : undefined}
-    attack={resolution?.kind === "attack" ? { dice: attackFormula(resolution.bonus, disadvantage),
+    modifiers={attacking && <AttackModifiers dice={dice} change={canceled => change({ canceled })} />}
+    attack={resolution?.kind === "attack" ? { dice: attackFormula(resolution.bonus, dice.rolling),
       value: use.attackTotal ?? "", change: changeAttack,
-      roll: () => changeAttack(String(attackRoll(resolution.bonus, disadvantage))) } : undefined}
+      roll: target ? () => changeAttack(String(attackRoll(resolution.bonus, dice.rolling))) : undefined } : undefined}
     marks={attacking && target ? ["Hit", "Miss", "Critical"] : undefined} onMark={attacking ? (_, answer) => mark(answer) : undefined}
     agonizing={needsDamage && resolution?.kind === "attack" && resolution.agonizing !== undefined
       ? { modifier: resolution.agonizing, selected: use.agonizing, change: agonizing => change({ agonizing }, "") } : undefined}

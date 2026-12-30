@@ -1304,3 +1304,49 @@ test.skipIf(!pinned)("Thorn Whip checks critical dice by character level and nev
   expect(await t.hp(CAPTAIN)).toBe(6);
   expect(await t.apps()).toEqual([]);
 });
+
+test.skipIf(!pinned)("Shocking Grasp prevents Opportunity Attacks even at zero damage, leaving other reactions ready until the target's turn", async () => {
+  const t = await pinnedCast("Shocking Grasp", 5, { immune: ["lightning"] });
+  const attack = await t.cast(0, [CAPTAIN], { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [16] } });
+  attack.defenses = { ...noDefense(CAPTAIN), defenses: [{ kind: "immunity", damageType: "lightning" }] };
+  expect(await t.apply(attack)).toMatchObject({ success: false });
+  expect(await t.apply(attack, t.table)).toEqual({ success: true });
+  expect(await t.hp(CAPTAIN)).toBe(30);
+  expect((await t.stored()).entityStates[CAPTAIN].reactionUsed).toBeFalsy();
+  await t.send({ type: "setReactionUsed", values: { targetId: CAPTAIN, used: true } });
+  expect((await t.stored()).entityStates[CAPTAIN].reactionUsed).toBe(true);
+  await t.advance();
+  await t.advance();
+  expect(await t.apps()).toMatchObject([{ cast: { name: "shockingGrasp" }, recipients: [{ instanceId: CAPTAIN }] }]);
+  await t.advance();
+  expect(await t.apps()).toEqual([]);
+});
+
+test.skipIf(!pinned)("a new Guiding Bolt replaces the spent mark and a miss with the last slot already marked leaves none", async () => {
+  const t = await pinnedCast("Guiding Bolt", 5);
+  const bolt = async () => {
+    const request = await t.cast(2, [CAPTAIN], { kind: "attack", grade: "critical", damage: { by: "rolled", totals: [10] } });
+    request.defenses = noDefense(CAPTAIN);
+    expect(await t.apply(request, t.table)).toEqual({ success: true });
+    const active = await t.apps();
+    expect(active).toMatchObject([{ cast: { name: "guidingBolt" }, recipients: [{ instanceId: CAPTAIN }] }]);
+    return active[0].id;
+  };
+  const first = await bolt();
+  const second = await bolt();
+  expect(second).not.toBe(first);
+  expect(await t.left(2)).toBe(1);
+  await t.spend(4);
+  const miss = await t.cast(1, [CAPTAIN], { kind: "attack", grade: "miss" });
+  expect(await t.apply(miss, t.table)).toMatchObject({ success: false });
+  expect((await t.apps())[0].id).toBe(second);
+  miss.intent.payment = { kind: "slot", poolId: "slot:1", marked: true };
+  expect(await t.apply(miss, t.table)).toEqual({ success: true });
+  const id = t.table.operations.at(-1)!.operationId;
+  expect([await t.apps(), await t.left(1), await t.hp(CAPTAIN)]).toEqual([[], 0, 10]);
+  await t.reverse(id, true);
+  expect((await t.apps())[0].id).toBe(second);
+  expect(await t.left(1)).toBe(0);
+  await t.reverse(id, true);
+  expect([await t.apps(), await t.left(1)]).toEqual([[], 0]);
+});

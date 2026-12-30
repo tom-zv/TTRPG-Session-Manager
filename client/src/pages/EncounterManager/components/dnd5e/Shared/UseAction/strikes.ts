@@ -2,7 +2,7 @@ import type { UseMember, UseStrike } from "shared/domain/encounters/dnd5e/useAct
 import { rollDie, type Die } from "../dice.js";
 import { parseAmount } from "../amount.js";
 
-export type StrikeDraft = Pick<UseStrike, "instanceId" | "grade" | "agonizing"> & { attackTotal?: string; damage?: string };
+export type StrikeDraft = Pick<UseStrike, "instanceId" | "grade" | "agonizing"> & { attackTotal?: string; damage?: string; canceled?: AttackModifier };
 
 export function openStrike({ instanceId, grade, attackTotal, damage, agonizing }: UseStrike): StrikeDraft {
   return { instanceId, grade, agonizing, attackTotal: String(attackTotal ?? ""), damage: String(damage ?? "") };
@@ -12,14 +12,24 @@ export function signedTotal(text: string) {
   return /^[+-]?\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
 }
 
-/** Only the first attack can spend Vicious Mockery, including a miss. */
-export function attackRoll(bonus: number, disadvantage: boolean, die: Die = rollDie) {
-  const first = die(20);
-  return (disadvantage ? Math.min(first, die(20)) : first) + bonus;
+export type AttackModifier = "advantage" | "disadvantage";
+
+/** A single roll spends both effects even when their dice cancel. Other sources are table facts. */
+export function attackDice(guided: boolean, mocked: boolean, canceled?: AttackModifier) {
+  const modifier = guided === mocked ? undefined : guided ? "advantage" : "disadvantage";
+  return { guided, mocked, modifier, rolling: modifier === canceled ? undefined : modifier };
 }
 
-export function attackFormula(bonus: number, disadvantage: boolean) {
-  return (disadvantage ? "Lower of 2d20" : "1d20") + (bonus >= 0 ? "+" : "") + bonus;
+export function attackRoll(bonus: number, modifier?: AttackModifier, die: Die = rollDie) {
+  const first = die(20);
+  if (!modifier) return first + bonus;
+  const keep = modifier === "advantage" ? Math.max : Math.min;
+  return keep(first, die(20)) + bonus;
+}
+
+export function attackFormula(bonus: number, modifier?: AttackModifier) {
+  const dice = modifier === "advantage" ? "Higher of 2d20" : modifier === "disadvantage" ? "Lower of 2d20" : "1d20";
+  return dice + (bonus >= 0 ? "+" : "") + bonus;
 }
 
 export function strikeRolls(rows: StrikeDraft[], targets: readonly UseMember[]): UseStrike[] {

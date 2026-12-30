@@ -5,20 +5,21 @@ import { Button } from "src/components/Button/Button.js";
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
 import { rollDice } from "../dice.js";
-import type { Recipient } from "./ActionReview.js";
-import { attackFormula, attackRoll, signedTotal, type StrikeDraft } from "./strikes.js";
+import { AttackModifiers, type Recipient } from "./ActionReview.js";
+import { attackDice, attackFormula, attackRoll, signedTotal, type StrikeDraft } from "./strikes.js";
 import s from "./ActionReview.module.css";
 
 const marks = { hit: "Hit", miss: "Miss", critical: "Critical" } as const;
 
 type Attacks = Extract<UseResolution, { kind: "attacks" }>;
 
-export function StrikeRows({ resolution, rows, targets, outcomes, disadvantage, change }: {
+export function StrikeRows({ resolution, rows, targets, outcomes, mocked, guided, change }: {
   resolution: Attacks;
   rows: StrikeDraft[];
   targets: Recipient[];
   outcomes: Map<number, string>;
-  disadvantage: boolean;
+  mocked: boolean;
+  guided: ReadonlySet<number>;
   change: (rows: StrikeDraft[]) => void;
 }) {
   const { unit, bonus, damage } = resolution;
@@ -27,22 +28,25 @@ export function StrikeRows({ resolution, rows, targets, outcomes, disadvantage, 
     const selected = targets.find(t => t.instanceId === row.instanceId);
     const edit = (patch: Partial<StrikeDraft>) => change(rows.map((r, i) => i === index ? { ...r, ...patch } : r));
     const { roll: dice, applied } = strikeDice(resolution, row);
-    const lower = index === 0 && disadvantage;
+    // Order is the cast order, even if the table enters a later ray first.
+    const first = !!selected && guided.has(selected.instanceId) && rows.findIndex(r => r.instanceId === selected.instanceId) === index;
+    const attack = attackDice(first, index === 0 && mocked, row.canceled);
     const hit = row.grade === "hit" || row.grade === "critical";
     return <div key={index} role="group" aria-label={label} className={s.strike}>
       <label className={s.heading}><strong>{label}</strong>
         <select aria-label={label + " target"} value={selected?.instanceId ?? ""}
-          onChange={event => edit({ instanceId: Number(event.target.value) })}>
+          onChange={event => edit({ instanceId: Number(event.target.value), canceled: undefined })}>
           <option value="" disabled>Choose target</option>
           {targets.map(t => <option value={t.instanceId} key={t.instanceId}>{t.name}{t.detail && " · " + t.detail}</option>)}
         </select>
       </label>
+      <AttackModifiers dice={attack} change={canceled => edit({ canceled })} />
       <div className={s.amount}>
-        <div className={s.identity}><strong>Attack total</strong><span>{attackFormula(bonus, lower)} · Optional note</span></div>
+        <div className={s.identity}><strong>Attack total</strong><span>{attackFormula(bonus, attack.rolling)} · Optional note</span></div>
         <AmountField inline brief aria-label={label + " attack total"} placeholder="Total" title="Optional signed whole number"
           value={row.attackTotal ?? ""} amount={signedTotal(row.attackTotal ?? "")} onChange={e => edit({ attackTotal: e.target.value })} />
         <Button variant="ghost" icon={<GiDiceSixFacesFive />} aria-label={"Roll " + label + " attack"}
-          onClick={() => edit({ attackTotal: String(attackRoll(bonus, lower)), grade: undefined, damage: undefined })}>Roll</Button>
+          disabled={!selected} onClick={() => edit({ attackTotal: String(attackRoll(bonus, attack.rolling)), grade: undefined, damage: undefined })}>Roll</Button>
       </div>
       <div className={s.marks}>
         {(["hit", "miss", "critical"] as const).map(grade => <button type="button" key={grade}

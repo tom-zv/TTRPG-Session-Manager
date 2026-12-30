@@ -215,7 +215,10 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
   }
 
   test("a Wizard casts Shocking Grasp at will from the level-one choice", async () => {
-    const { cantrip } = await ordinary("Wizard", "Shocking Grasp");
+    const { app, cantrip } = await ordinary("Wizard", "Shocking Grasp");
+    expect(await use(app, await app.read(), "Shocking Grasp")).toMatchObject({
+      kind: "attack", melee: true, damage: [{ roll: { text: "1d8" }, critical: { text: "2d8" } }],
+    });
     expect(cantrip.magic).toMatchObject({ attack: true, damage: ["lightning"] });
   });
 
@@ -227,6 +230,13 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     await app.command({ ...cast, expected: before.revisions }).expect(409);
     await app.command({ kind: "setPrepared", ...target, prepared: true, expected: before.revisions }).expect(200);
     const prepared = await app.read();
+    const { source, evidence, offer } = await binding(app, prepared, "Guiding Bolt");
+    expect(offer).toMatchObject({ applies: true });
+    const payment = { kind: "slot", poolId: "slot:1", marked: false } as const;
+    expect(bindPcUse(before, source, { ...payment, marked: true }, evidence)).toMatchObject({ ok: false });
+    expect(bindPcUse(prepared, source, payment, evidence)).toMatchObject({
+      ok: true, use: { resolution: { kind: "attack", damage: [{ roll: { text: "4d6" }, critical: { text: "8d6" } }] } },
+    });
     await app.command({ ...cast, expected: prepared.revisions }).expect(200);
     const left = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.id === "slot:1")!.current;
     expect(left(await app.read())).toBe(left(before) - 1);
@@ -252,6 +262,12 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
   test("Star Map lets the same Guiding Bolt spend either its free use or a higher slot independently", async () => {
     const { app, sheet, spell } = await subclass("Druid", "Stars|XPHB", "Circle of the Stars", "Guiding Bolt", "Guidance");
     expect(spell).toMatchObject({ druidGrant: "circle", binding: { kind: "limited" }, rights: { withSlot: true } });
+    const { source, evidence, offer } = await binding(app, sheet, "Guiding Bolt");
+    expect(offer).toMatchObject({ applies: true, coverage: { byHand: expect.arrayContaining([expect.stringMatching(/Star Map/)]) } });
+    const payment = { kind: "slot", poolId: "slot:2", marked: false } as const;
+    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({
+      ok: true, use: { sheet: { command: { payment: { kind: "slot", poolId: "slot:2" } } }, resolution: { damage: [{ roll: { text: "5d6" } }] } },
+    });
     const poolId = spell.rights!.poolId!;
     const balances = (current: PcSheet) => [poolId, "slot:2"].map(id => current.calculated.pools.find(pool => pool.id === id)!.current);
     const cast = { kind: "cast", sourceId: spell.sourceId, spellId: spell.id };
@@ -260,7 +276,10 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     const paid = await app.read();
     expect(balances(paid)).toEqual([free - 1, slots]);
     await app.command({ ...cast, expected: paid.revisions, payment: { kind: "slot", poolId: "slot:2" } }).expect(200);
-    expect(balances(await app.read())).toEqual([free - 1, slots - 1]);
+    const spent = await app.read();
+    expect(balances(spent)).toEqual([free - 1, slots - 1]);
+    await app.command({ kind: "druid", expected: spent.revisions, action: { kind: "starMap", form: 5, held: false } }).expect(200);
+    expect(bindPcUse(await app.read(), source, { ...payment, marked: true }, evidence)).toMatchObject({ ok: false });
   });
 
   test("Grave Domain grants the XPHB Spare the Dying on the Cleric source with ordinary action timing in the spell record", async () => {

@@ -23,6 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
+  | "xphb/guiding-bolt" | "xphb/shocking-grasp"
   | "xphb/chill-touch" | "xphb/ray-of-frost" | "xphb/starry-wisp" | "xphb/thorn-whip"
   | "xphb/thunderclap" | "xphb/toll-the-dead" | "xphb/vicious-mockery" | "xphb/word-of-radiance"
   | "xphb/eldritch-blast" | "xphb/scorching-ray"

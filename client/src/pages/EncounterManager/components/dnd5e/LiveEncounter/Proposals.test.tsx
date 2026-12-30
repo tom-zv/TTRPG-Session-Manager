@@ -828,3 +828,53 @@ test("Vicious Mockery changes only the first beam and can be canceled without ch
   expect(first.queryByText(/Lower of 2d20/)).toBeNull();
   expect(first.getByRole("button", { name: "Miss" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("the first attack against each guided target gets Advantage, even after an earlier ray misses another target", async () => {
+  proposals = [rays()];
+  const encounter = joined(false);
+  const board = rosterState(encounter);
+  for (const instanceId of [GOBLIN, ORC]) {
+    encounter.effects = changeEffects(encounter.effects ?? normalizeEffects(board), board, {
+      type: "apply", source: PC, targets: [{ instanceId }], preset: { name: "A glimmer" },
+      cast: { name: "guidingBolt", printing: "revised" },
+    })!;
+  }
+  const { user, form } = await reviewRays();
+  const ray = (n: number) => within(form.getByRole("group", { name: "Ray " + n }));
+  expect(ray(1).getByText(/Higher of 2d20/)).toBeVisible();
+  expect(ray(2).queryByText(/Higher of 2d20/)).toBeNull();
+  await choose(user, form, /Orc/);
+  await user.selectOptions(form.getByLabelText("Ray 1 target"), String(ORC));
+  expect(ray(1).getByText(/Higher of 2d20/)).toBeVisible();
+  expect(ray(2).getByText(/Higher of 2d20/)).toBeVisible();
+  expect(ray(3).queryByText(/Higher of 2d20/)).toBeNull();
+  await user.click(ray(2).getByRole("checkbox", { name: /Disadvantage cancels/ }));
+  expect(ray(2).getByText(/^1d20/)).toBeVisible();
+  expect(ray(2).getByRole("button", { name: "Miss" })).toHaveAttribute("aria-pressed", "true");
+  expect(ray(1).getByText(/Higher of 2d20/)).toBeVisible();
+});
+
+test("a phone cancels Mockery against a guided recipient without exposing the hidden recipient or rolling on open", async () => {
+  withSpell("fireBolt");
+  const encounter = joined(false);
+  const board = rosterState(encounter);
+  encounter.effects = changeEffects(normalizeEffects(board), board, {
+    type: "apply", source: GOBLIN, targets: [{ instanceId: PC }], preset: { name: "A cruel joke" },
+    cast: { name: "viciousMockery", printing: "revised" },
+  })!;
+  encounter.effects = changeEffects(encounter.effects, board, {
+    type: "apply", source: PC, targets: [{ instanceId: GOBLIN }, { instanceId: ORC }], preset: { name: "A glimmer" },
+    cast: { name: "guidingBolt", printing: "revised" },
+  })!;
+  const user = open("phone");
+  const form = await openFromSheet(user, /Fire Bolt.*Cleric/, "Fire Bolt action");
+  await choose(user, form, /Goblin/);
+  expect(form.getByText(/Guiding Bolt and Vicious Mockery cancel/)).toBeVisible();
+  expect(form.getByText(/^1d20/)).toBeVisible();
+  expect(form.getByLabelText("Attack total")).toHaveValue("");
+  expect(form.queryByText(/Orc/)).toBeNull();
+  await user.click(form.getByRole("button", { name: "Miss" }));
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ kind: "send", intent: { targets: [{ instanceId: GOBLIN }], rolls: { kind: "attack", grade: "miss" } } });
+});

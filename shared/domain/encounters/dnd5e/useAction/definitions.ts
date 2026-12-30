@@ -163,6 +163,16 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/fly", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 282
+    key: "xphb/guiding-bolt", revision: 1, name: "Guiding Bolt", book: "XPHB", level: 1, text: "16pcdjtgcgk", timing: "action", applies: true,
+    byHand: ["Within 120 feet. On a hit, the next attack against this creature has Advantage until the end of your next turn. End the effect after an attack outside Use."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: {
+      kind: "attack", damageType: "radiant", dice: { sides: 6, count: 4, perLevel: 1 },
+      lasting: { preset: "core/spells/guiding-bolt", conditions: [], concentration: false },
+    }, checks: "radiant",
+  },
+  {
     // PHB 2024 p. 284
     key: "xphb/healing-word", revision: 1, name: "Healing Word", book: "XPHB", level: 1, text: "04dd0ggxnnw", timing: "bonus action", applies: true,
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range", "sight"] },
@@ -269,6 +279,16 @@ export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
     byHand: ["Choose one creature within 60 feet. Add 2 to its AC. Concentration, up to 10 minutes. Use the sheet for the Channel Divinity version."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/shield-of-faith", conditions: [], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 316
+    key: "xphb/shocking-grasp", revision: 1, name: "Shocking Grasp", book: "XPHB", level: 0, text: "1xj96rg8aox", timing: "action", applies: true,
+    byHand: ["On a hit, the target can’t make Opportunity Attacks until its next turn starts. Other Reactions remain available."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: {
+      kind: "attack", melee: true, damageType: "lightning", dice: { sides: 8, count: 1, perLevel: 1 },
+      lasting: { preset: "core/spells/shocking-grasp", conditions: [], concentration: false },
+    }, checks: "lightning",
   },
   {
     // PHB 2024 p. 319
