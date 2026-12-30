@@ -85,9 +85,9 @@ export async function rangerPrintings(connection: PoolConnection, build: PcBuild
   return readRangerPrintings(connection);
 }
 
-export async function rangerGrants(connection: PoolConnection, build: PcBuild) {
+export async function rangerGrants(connection: PoolConnection, build: PcBuild, drake: PcSheet["play"]["drake"]) {
   const printed = await rangerPrintings(connection, build);
-  return printed && pcRangerGrants(build, printed);
+  return printed && pcRangerGrants(build, printed, drake);
 }
 
 export async function linkScope(
@@ -427,7 +427,7 @@ export async function project(
   const sheet = projectPcSheet({
     entity: dnd5eEntityDbToDomain(entity),
     build: row.build && redactBuild(row.build, scope, marks),
-    ranger: row.build && printed ? pcRangerGrants(row.build, printed) : undefined,
+    ranger: row.build && printed ? pcRangerGrants(row.build, printed, row.play?.drake) : undefined,
     play: paladinView(playForSheet(row, context)),
     currentHp,
     inventory: await withWizardPages(connection, context.campaignId, items),

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
-import type { PcClassId, PcManualPoolId, PcPoolId, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcManualPoolId, PcPoolId, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { drakeCompanion, drakeStats } from "./pcDrakewarden.js";
 import { primalCompanion, settleRangerPlay } from "./pcRangerBeast.js";
 import { companion, drakewarden, favored, petHunter, printed, rebuilt } from "./pcRanger.testSupport.js";
@@ -173,6 +173,31 @@ test.each([true, false])("a paid, wounded drake survives a second companion awar
   const retaken = save(gone, both.build);
   expect(drakeCompanion(retaken)).toBeUndefined();
   expect(retaken.play.spent).toEqual(wounded.play.spent);
+});
+
+test.each([true, false])("two Drakewardens keep only the living drake's owner (Ranger first %s)", rangerFirst => {
+  const summoned = run(drakewarden(11), summon);
+  const stamp = summoned.play.drake!.stamp;
+  const paid = run(run(summoned, breath), { type: "damage", stamp, amount: 13 });
+  const build = pair(rangerFirst);
+  const hunter = build.classes.find(entry => entry.id === "hunter")!;
+  hunter.subclass = paid.build.classes[0].subclass;
+  const award = build.features.find(row => row.id === paid.play.drake!.featureId)!;
+  const counter = build.pools.find(row => row.id === award.poolIds![0])!;
+  const id = "second-summon" as PcManualPoolId;
+  build.pools.push({ ...counter, id, scaling: { kind: "fixed", amount: 1, classId: hunter.id } });
+  build.features = build.features.filter(row => row.id !== companion);
+  build.features.push({ ...award, id: "second-drake" as PcFeatureId, classId: hunter.id, poolIds: [id],
+    source: { ...award.source, applied: ["award.subclass:" + hunter.id] } });
+  const both = save(paid, build);
+  expect(both.play.drake).toEqual(paid.play.drake);
+  expect(both.ranger?.drake).toEqual(paid.ranger?.drake);
+  expect(both.play.spent).toEqual(paid.play.spent);
+  expect(act(both, { ...summon, stamp }).ok).toBe(false);
+  const lost = save(both, { ...build, features: build.features.filter(row => row.id !== award.id) });
+  expect(lost.play.drake).toBeUndefined();
+  expect(act(lost, { type: "heal", stamp, amount: 1 }).ok).toBe(false);
+  expect(act(lost, summon).ok).toBe(false);
 });
 
 test("an existing Hunter pet keeps the only action when the Ranger gains Drakewarden", () => {

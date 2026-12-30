@@ -46,7 +46,7 @@ export function hasFavoredEnemyOffer(build: PcBuild, entry: PcClass, offer: PcGr
 }
 
 /** Resolve before redaction. Earlier saves have the class grant and local IDs, even without a printing mark. */
-export function pcRangerGrants(build: PcBuild, printed: RangerPrintings): PcSheet["ranger"] {
+export function pcRangerGrants(build: PcBuild, printed: RangerPrintings, body?: PcSheet["play"]["drake"]): PcSheet["ranger"] {
   // Even an orphaned printed column must not pay for an unrelated manual copy.
   const reserved = build.pools.filter(pool => pool.resourceKey === "favored-enemy"
     && pool.source.catalogId && printed.classes.has(pool.source.catalogId)).map(pool => pool.id);
@@ -82,7 +82,7 @@ export function pcRangerGrants(build: PcBuild, printed: RangerPrintings): PcShee
   }
   const beasts = primalBeastGrants(build, printed);
   const beastSpellPools = linkedBeastPools(build, printed.petSpecialization);
-  const drake = drakeGrant(build, printed);
+  const drake = drakeGrant(build, printed, body);
   if (drake) grants.drake = drake;
   if (drake || beasts.length || beastSpellPools.length) return { ...grants, ...(beasts.length && { beasts }), ...(beastSpellPools.length && { beastSpellPools }) };
   return grants.shortRest || grants.reserved.length || grants.marks.length ? grants : undefined;

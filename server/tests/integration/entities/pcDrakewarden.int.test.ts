@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type { PcAcquireRequest, PcFeatureId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcClassId, PcFeatureId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
@@ -198,6 +198,32 @@ describe.skipIf(!existsSync(pinnedData))("Drakewarden on the player's sheet", ()
     expect(left(retaken)).toEqual([0, 0, undefined]);
     await app.refuse(summon);
     await app.refuse(breath);
+  }, 60000);
+
+  test("a second Drakewarden on an older pair keeps the original drake and its payments", async () => {
+    const app = await world();
+    await app.advance(11);
+    const { stamp } = (await app.act(summon)).play.drake!;
+    await app.act(breath);
+    const paid = await app.act({ type: "damage", stamp, amount: 13 });
+    // Only an older sheet can already have both classes. The player takes Hunter 3 through a normal save.
+    const hunter = app.options.find(row => row.kind === "class" && row.name === "Hunter")!;
+    const classId = "hunter" as PcClassId;
+    const old = structuredClone(paid.build);
+    old.classes.push({ id: classId, origin: pcBuildOrigin(hunter), hitDie: 10, level: 2 });
+    for (const level of [12, 13]) old.levels!.push({ classId, level, spells: [] });
+    await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, old, paid.revisions.build + 1));
+    const { build, revisions } = await app.read();
+    build.classes[1].level = 3;
+    build.classes[1].subclass = pcBuildOrigin(app.options.find(row => row.id === build.classes[0].subclass!.catalogId)!);
+    build.levels!.push({ level: 14, classId, spells: [] });
+    await app.save({ build, expectedRevision: revisions.build }, app.owner.token).expect(200);
+    const both = await app.read();
+    expect(both.play.drake).toEqual(paid.play.drake);
+    expect(both.ranger?.drake).toEqual(paid.ranger?.drake);
+    expect(left(both)).toEqual([0, 0, undefined]);
+    await app.refuse(breath);
+    expect((await app.act({ type: "heal", stamp, amount: 1 })).play.drake?.hp).toBe(48);
   }, 60000);
 
   test("a hidden award on an earlier save still works, a hand-linked substitute never does", async () => {

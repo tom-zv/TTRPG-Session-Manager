@@ -55,7 +55,7 @@ export function petHunter(level = 6, survival = false): PcSheet {
 }
 /** The sheet after its build changed, with the grants the server would read from it. */
 export const rebuilt = (sheet: PcSheet, build: PcBuild, play = sheet.play) => projectPcSheet({ ...sheet, build, play, inventory: sheet.inventory.items,
-  currentHp: sheet.vitals.currentHp, ranger: pcRangerGrants(build, printed) });
+  currentHp: sheet.vitals.currentHp, ranger: pcRangerGrants(build, printed, play.drake) });
 
 export function rangerFixture(level = 10, wis = 16) {
   const entity: DnD5eEntityDetails = {

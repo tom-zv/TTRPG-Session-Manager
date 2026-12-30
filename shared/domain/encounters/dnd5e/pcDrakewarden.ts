@@ -7,13 +7,16 @@ import { rangerDied, revivalSlots } from "./pcRangerBeast.js";
 
 /** The revised parent's FTD subclass grants the original printing's features. Follow their award chain and
  * the exact linked counters, including on older sheets whose catalog links are now private. */
-export function drakeGrant(build: PcBuild, printed: BeastPrintings): DrakeGrant | undefined {
+export function drakeGrant(build: PcBuild, printed: BeastPrintings, body?: PcPlayState["drake"]): DrakeGrant | undefined {
   const owners = build.classes.filter(entry => isDrakewarden(entry, printed));
-  if (owners.length !== 1) return;
-  const [{ id: classId, level }] = owners;
+  // An older Ranger/Hunter pair can take the same subclass twice. Only a living drake can
+  // disambiguate its owner, and only while the exact award that summoned it is still held.
+  const owner = owners.length === 1 ? owners[0] : owners.find(entry => entry.id === body?.classId);
+  if (!owner) return;
+  const { id: classId, level } = owner;
   const held = (id: number | undefined, at: number) => id && level >= at ? beastFeature(build, classId, id, printed) : undefined;
   const companion = held(printed.drake, 3);
-  if (!companion) return;
+  if (!companion || (owners.length > 1 && companion.id !== body?.featureId)) return;
   const counter = (feature: PcFeature | undefined, key: string) => {
     if (!feature) return;
     // Make manual removes scaling but keeps the award link and the server-owned resource key.
@@ -62,8 +65,8 @@ export function drakeStats({ grant: { fang, perfected }, level }: Companion, pro
 /** A level loss clamps HP. Losing the award retires the body. Undo can also remove the counter itself:
  * remember its debit only until a Long Rest or until the new local counter takes it back. */
 export function settleDrake(play: PcPlayState, stored: PcBuild | null, build: PcBuild, printed: BeastPrintings) {
-  const before = stored && drakeGrant(stored, printed);
-  const grant = drakeGrant(build, printed);
+  const before = stored && drakeGrant(stored, printed, play.drake);
+  const grant = drakeGrant(build, printed, play.drake);
   if (!before && !grant && !play.drake) return play;
   let next = play;
   if (play.drake) {
