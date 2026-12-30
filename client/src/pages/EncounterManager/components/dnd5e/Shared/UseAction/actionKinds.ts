@@ -50,6 +50,13 @@ export function affectedLabel(key: UseDefinitionKey, name: string) {
     case "xphb/faerie-fire": return "Outlined · No Invisible benefits";
     case "xphb/slow": return "Slowed";
     case "xphb/confusion": return "Confused";
+    case "xphb/invisibility":
+    case "xphb/greater-invisibility": return "Invisible";
+    case "xphb/mind-blank": return "Immune to Psychic damage and Charmed";
+    case "xphb/freedom-of-movement": return "Moves freely";
+    case "xphb/death-ward": return "Warded once at 0 HP";
+    case "xphb/gaseous-form": return "Gaseous Form";
+    case "xphb/mage-armor": return "Base AC 13 + Dex";
     case "xphb/chill-touch": return "Can’t regain HP";
     case "xphb/vicious-mockery": return "Disadvantage on next attack";
     default: return `Affected by ${name}`;

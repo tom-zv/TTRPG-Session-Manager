@@ -192,7 +192,9 @@ export async function prepareActionUse(
   const rule = definition?.resolution;
   const checksConditions = !!intent.impairment || intent.definition.key === PARALYZING_TENTACLES.key || (rule && rule.kind !== "heal" && rule.lasting?.conditions.length);
   const checksType = definition?.targeting.who === "humanoid" || definition?.key === "xphb/blight";
-  if (viewer.isGm && (checksConditions || checksType)) {
+  // A player may apply a condition buff to their own side. The immunities stay on the server.
+  const buffsCondition = rule?.kind === "buff" && rule.lasting.conditions.length > 0;
+  if (viewer.isGm && (checksConditions || checksType) || buffsCondition) {
     for (const participant of board.participants) {
       const id = participant.templateId;
       if (!templates.has(id)) {
@@ -200,7 +202,7 @@ export async function prepareActionUse(
         if (!row) throw new Error("A target's stat block is no longer available.");
         templates.set(id, dnd5eEntityDbToDomain(row));
       }
-      participant.creatureType = templates.get(id)?.creatureType;
+      if (viewer.isGm) participant.creatureType = templates.get(id)?.creatureType;
     }
   }
   const immunities = templates.size && checksConditions

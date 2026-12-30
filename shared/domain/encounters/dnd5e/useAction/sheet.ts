@@ -91,6 +91,11 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
       : definition.resolution.kind === "save" && !definition.resolution.damage ? "Use the sheet and Effect for Innate Sorcery or Metamagic."
       : "Use the sheet and Damage for Innate Sorcery or Metamagic.");
   }
+  if (definition.school === "abjuration") {
+    const features = new Set(sheet.build.features.map(feature => feature.source.name.trim()));
+    if (features.has("Arcane Ward")) notes.push("Update Arcane Ward by hand.");
+    if (features.has("Abjuration Adept")) notes.push("Add Abjuration Adept's temporary HP by hand.");
+  }
   if (definition.checksCast) for (const { source } of sheet.build.features) {
     const name = source.name.trim();
     if (/^(?:Magical Ambush|Elder Champion)$/i.test(name)) notes.push(`Mark saves by hand when ${name} gives Disadvantage.`);

@@ -296,40 +296,55 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     return { sheet, spell, source, offer, evidence };
   }
 
+  // Who a cast at the chosen slot reaches, and what follows.
+  const self = { who: "self", max: 1 }, one = { who: "creature", max: 1 }, two = { who: "creature", max: 2 };
+  const ten = { who: "creature", max: 10 }, area = { who: "creature", max: null };
+  const lasts = { kind: "buff", lasting: { concentration: false } }, held = { kind: "buff", lasting: { concentration: true } };
+  const storm = { kind: "save", damage: { roll: { text: "7d10" } } };
+  // Said to a character with an Abjurer's ward features.
+  const none: string[] = [], ward = ["Update Arcane Ward by hand.", "Add Abjuration Adept's temporary HP by hand."];
+
   test.each([
-    ["See Invisibility", 2, "Bard", "cha", 8, "Expert Divination"],
-    ["See Invisibility", 2, "Wizard", "int", 6, "The Third Eye"],
-    ["See Invisibility", 2, "Sorcerer", "cha", 6, "Mark of Detection"],
-    ["Expeditious Retreat", 1, "Warlock", "cha", 8, "Boon of Spell Recall"],
-    ["Expeditious Retreat", 1, "Wizard", "int", 6, "Empowered Transmutation"],
-    ["Expeditious Retreat", 1, "Sorcerer", "cha", 6, "Wild Magic Surge"],
-    ["Glibness", 8, "Bard", "cha", 8, undefined],
-    ["Water Breathing", 3, "Wizard", "int", 6, "Gift of the Depths"],
-    ["Water Breathing", 3, "Ranger", "wis", 10, undefined],
-    ["Water Breathing", 3, "Druid", "wis", 8, undefined],
-    ["Water Breathing", 3, "Sorcerer", "cha", 6, undefined],
-    ["Water Walk", 3, "Cleric", "wis", 8, undefined],
-    ["Water Walk", 3, "Ranger", "wis", 10, undefined],
-    ["Water Walk", 3, "Druid", "wis", 8, undefined],
-    ["Water Walk", 3, "Sorcerer", "cha", 6, undefined],
-    ["Fire Storm", 7, "Cleric", "wis", 8, "Sculpt Spells"],
-    ["Fire Storm", 7, "Sorcerer", "cha", 6, "Careful Spell"],
-    ["Fire Storm", 7, "Druid", "wis", 8, "Elemental Adept"],
-  ] as const)("%s is available at rank %i from an ordinary %s level choice", async (title, rank, name, ability, hitDie, rider) => {
+    ["See Invisibility", 2, "Bard", "cha", 8, "Expert Divination", self, lasts, none],
+    ["See Invisibility", 2, "Wizard", "int", 6, "The Third Eye", self, lasts, none],
+    ["See Invisibility", 2, "Sorcerer", "cha", 6, "Mark of Detection", self, lasts, none],
+    ["Expeditious Retreat", 1, "Warlock", "cha", 8, "Boon of Spell Recall", self, held, none],
+    ["Expeditious Retreat", 1, "Wizard", "int", 6, "Empowered Transmutation", self, held, none],
+    ["Expeditious Retreat", 1, "Sorcerer", "cha", 6, "Wild Magic Surge", self, held, none],
+    ["Glibness", 8, "Bard", "cha", 8, undefined, self, lasts, none],
+    ["Water Breathing", 3, "Wizard", "int", 6, "Gift of the Depths", ten, lasts, none],
+    ["Water Breathing", 3, "Ranger", "wis", 10, undefined, ten, lasts, none],
+    ["Water Breathing", 3, "Druid", "wis", 8, undefined, ten, lasts, none],
+    ["Water Breathing", 3, "Sorcerer", "cha", 6, undefined, ten, lasts, none],
+    ["Water Walk", 3, "Cleric", "wis", 8, undefined, ten, lasts, none],
+    ["Water Walk", 3, "Ranger", "wis", 10, undefined, ten, lasts, none],
+    ["Water Walk", 3, "Druid", "wis", 8, undefined, ten, lasts, none],
+    ["Water Walk", 3, "Sorcerer", "cha", 6, undefined, ten, lasts, none],
+    ["Invisibility", 2, "Bard", "cha", 8, undefined, two, held, none],
+    ["Invisibility", 2, "Warlock", "cha", 8, "Spell Recall", two, held, none],
+    ["Greater Invisibility", 4, "Sorcerer", "cha", 6, "Wild Magic Surge", one, held, none],
+    ["Mind Blank", 8, "Wizard", "int", 6, undefined, one, lasts, ward],
+    ["Freedom of Movement", 4, "Ranger", "wis", 10, undefined, one, lasts, ward],
+    ["Death Ward", 4, "Paladin", "cha", 10, undefined, one, lasts, ward],
+    ["Gaseous Form", 3, "Warlock", "cha", 8, "Transmutation Adept", one, held, none],
+    ["Gaseous Form", 3, "Wizard", "int", 6, "Empowered Transmutation", one, held, none],
+    ["Mage Armor", 1, "Sorcerer", "cha", 6, undefined, one, lasts, ward],
+    ["Fire Storm", 7, "Cleric", "wis", 8, "Sculpt Spells", area, storm, none],
+    ["Fire Storm", 7, "Sorcerer", "cha", 6, "Careful Spell", area, storm, none],
+    ["Fire Storm", 7, "Druid", "wis", 8, "Elemental Adept", area, storm, none],
+  ] as const)("%s is available at rank %i from an ordinary %s level choice", async (title, rank, name, ability, hitDie, rider, targeting, resolution, wardNotes) => {
     const { sheet, source, evidence, offer } = await classSpellChoice(title, name, ability, hitDie, rank);
     const slot = name === "Warlock" ? `pact:${ID}` : `slot:${Math.max(3, rank)}`;
     const poolId = sheet.calculated.pools.find(pool => pool.id === slot)!.id;
     const payment = { kind: "slot", poolId, marked: false } as const;
     expect(offer).toMatchObject({ applies: true, timing: title === "Expeditious Retreat" ? "bonus action" : "action" });
-    const water = title.startsWith("Water");
-    const self = !water && title !== "Fire Storm";
-    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({
-      ok: true, use: {
-        targeting: { who: self ? "self" : "creature", max: self ? 1 : water ? 10 : null },
-        resolution: title === "Fire Storm" ? { kind: "save", damage: { roll: { text: "7d10" } } }
-          : { kind: "buff", lasting: { concentration: title === "Expeditious Retreat" } },
-      },
-    });
+    expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({ ok: true, use: { targeting, resolution } });
+    const abjurer = { ...sheet, build: { ...sheet.build, features: [...sheet.build.features,
+      feature("arcane-ward", "Arcane Ward", ""), feature("adept", "Abjuration Adept", "")] } };
+    const warded = pcUseOffer(abjurer, source, { from: "sheet" });
+    if ("code" in warded) throw new Error(warded.message);
+    const byHand = warded.coverage.status === "assisted" ? warded.coverage.byHand : [];
+    expect(byHand.filter(note => /Arcane Ward|Abjuration Adept/.test(note))).toEqual(wardNotes);
     const build = rider ? { ...sheet.build, features: [...sheet.build.features, feature("rider", rider, "")] } : sheet.build;
     const marked = bindPcUse({ ...sheet, build }, source, { ...payment, marked: true }, evidence);
     expect(marked).toMatchObject(rider ? { ok: false, refusal: { code: "modified" } }

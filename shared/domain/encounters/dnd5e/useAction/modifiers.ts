@@ -62,7 +62,8 @@ export function slotCastChanges(build: PcBuild, { key, level, resolution, ordina
     if (key === "xphb/mind-spike" && /^Expert Divination$/i.test(name)) return true;
     if (key === "xphb/see-invisibility") return /^(?:Expert Divination|The Third Eye|Mark of Detection)$/i.test(name);
     if (key === "xphb/water-breathing" && /^Gift of the Depths$/i.test(name)) return true;
-    return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk" || key === "xphb/slow")
+    return (key === "xphb/expeditious-retreat" || key === "xphb/water-breathing" || key === "xphb/water-walk" || key === "xphb/slow"
+      || key === "xphb/gaseous-form")
       && /^(?:Empowered Transmutation|Transmutation Adept)$/i.test(name);
   });
 }

@@ -8,14 +8,14 @@ import { pinned, pinnedIntent, preparedCaster } from "./useActionFixtures.js";
 
 // Timed benefits from real level choices: self only or willing creatures, concentration and Undo.
 
-async function caster(name: string, rank: number, klass: "Wizard" | "Cleric" | "Bard" = "Wizard") {
-  const { t, grant } = await preparedCaster(klass, name, rank, 2 * rank - 1);
-  const cast = (targets: number[]): UseActionRequest => {
-    const request = t.draft(pinnedIntent(grant, rank, { kind: "buff" }));
+async function caster(name: string, rank: number, klass: "Wizard" | "Cleric" | "Bard" = "Wizard", highest = rank) {
+  const { t, grant } = await preparedCaster(klass, name, rank, 2 * highest - 1);
+  const cast = (targets: number[], slot = rank): UseActionRequest => {
+    const request = t.draft(pinnedIntent(grant, slot, { kind: "buff" }));
     request.intent.targets = targets.map(t.copy);
     return request;
   };
-  const left = async () => (await t.sheet()).calculated.pools.find(pool => pool.id === `slot:${rank}`)!.current;
+  const left = async (slot = rank) => (await t.sheet()).calculated.pools.find(pool => pool.id === `slot:${slot}`)!.current;
   const apps = async () => (await t.stored()).effects?.applications ?? [];
   /** A concentration the caster already holds on the board. */
   const ward = async () => {
@@ -107,4 +107,29 @@ test.skipIf(!pinned)("Water Walk needs one approval and one payment for an ally 
   expect([await t.apps(), await t.left()]).toEqual([[], before]);
   await t.reverse(operation, true);
   expect([await t.apps(), await t.left()]).toEqual([applied, before - 1]);
+});
+
+test.skipIf(!pinned)("Invisibility from a level 3 slot hides two allies and replaces concentration only with consent", async () => {
+  const t = await caster("Invisibility", 2, "Wizard", 3);
+  const ward = await t.ward();
+  const before = [await t.left(2), await t.left(3)];
+  const small = t.cast([LIN, ORIN]);
+  small.intent.replaces = ward.held;
+  expect(await t.apply(small)).toMatchObject({ success: false });
+  const use = t.cast([LIN, ORIN], 3);
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  expect([await t.apps(), await t.left(2), await t.left(3)]).toEqual([ward.apps, ...before]);
+
+  use.intent.replaces = ward.held;
+  expect(await t.apply(use)).toEqual({ success: true });
+  const applied = await t.apps();
+  expect(applied).toMatchObject([{ source: LIN, recipients: [{ instanceId: LIN }, { instanceId: ORIN }], snapshot: {
+    name: "Invisibility", concentration: true, conditions: [{ name: "invisible" }],
+  } }]);
+  expect([await t.left(2), await t.left(3)]).toEqual([before[0], before[1] - 1]);
+  const operation = t.player.operations.at(-1)!.operationId;
+  await t.reverse(operation);
+  expect([await t.apps(), await t.left(3)]).toEqual([ward.apps, before[1]]);
+  await t.reverse(operation);
+  expect([await t.apps(), await t.left(3)]).toEqual([applied, before[1] - 1]);
 });

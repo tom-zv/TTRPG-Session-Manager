@@ -25,6 +25,8 @@ export type UseSource =
 export type UseDefinitionKey =
   | "xphb/expeditious-retreat" | "xphb/glibness" | "xphb/see-invisibility" | "xphb/water-breathing" | "xphb/water-walk"
   | "xphb/fire-storm"
+  | "xphb/death-ward" | "xphb/freedom-of-movement" | "xphb/gaseous-form" | "xphb/greater-invisibility" | "xphb/invisibility"
+  | "xphb/mage-armor" | "xphb/mind-blank"
   | "xphb/sunburst" | "xphb/synaptic-static" | "xphb/mind-spike" | "xphb/faerie-fire" | "xphb/slow" | "xphb/confusion" | "xphb/fear"
   | "xphb/flame-strike" | "xphb/ice-storm" | "xphb/meteor-swarm" | "xphb/destructive-wave"
   | "xphb/false-life" | "xphb/blade-ward" | "xphb/blindness-deafness" | "xphb/blight" | "xphb/circle-of-death" | "xphb/cone-of-cold"

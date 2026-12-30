@@ -31,6 +31,15 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/darkvision", conditions: [], concentration: false } },
   },
   {
+    // PHB 2024 p. 261
+    key: "xphb/death-ward", revision: 1, name: "Death Ward", book: "XPHB", level: 4, text: "0njsz9hr75k", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Cleric", "Paladin"], components: "17g64q4awoz" },
+    school: "abjuration",
+    byHand: ["Check V, S and touch. For 8 hours, the first drop to 0 HP leaves 1 HP, or one instant death without damage is stopped, and then the spell ends."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/death-ward", conditions: [], concentration: false } },
+  },
+  {
     // PHB 2024 p. 270
     key: "xphb/expeditious-retreat", revision: 1, name: "Expeditious Retreat", book: "XPHB", level: 1, text: "08wdynntl31", timing: "bonus action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Warlock", "Wizard"], components: "17g64q4awoz" },
@@ -46,12 +55,45 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     resolution: { kind: "buff", lasting: { preset: "core/spells/fly", conditions: [], concentration: true } },
   },
   {
+    // PHB 2024 p. 277
+    key: "xphb/freedom-of-movement", revision: 1, name: "Freedom of Movement", book: "XPHB", level: 4, text: "0uafhg8vwoo", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Cleric", "Druid", "Ranger"], components: "22o1pvjruhe" },
+    school: "abjuration",
+    byHand: ["Check V, S, M (a leather strap or a focus) and that each creature is willing. For 1 hour, Difficult Terrain and magic don’t slow or hold them; the spell text lists the rest."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/freedom-of-movement", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 277
+    key: "xphb/gaseous-form", revision: 1, name: "Gaseous Form", book: "XPHB", level: 3, text: "1bzr178bi5h", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Warlock", "Wizard"], components: "0gch0zic3yl" },
+    byHand: ["Check V, S, M (gauze or a focus) and that each creature is willing. Concentration, up to 1 hour; it ends for a creature at 0 HP or when it takes a Magic action to end it."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/gaseous-form", conditions: [], concentration: true } },
+  },
+  {
     // PHB 2024 p. 279
     key: "xphb/glibness", revision: 1, name: "Glibness", book: "XPHB", level: 8, text: "0cer8wdswp7", timing: "action", applies: true,
     ordinaryClass: { classes: ["Bard"], components: "1i84upx9yz5" },
     byHand: ["Check V. For 1 hour, on a Charisma check you may replace the number you roll with 15. Magic that tests truth reads you as truthful. Cast a Mystic Arcanum from the sheet."],
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/glibness", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 281
+    key: "xphb/greater-invisibility", revision: 1, name: "Greater Invisibility", book: "XPHB", level: 4, text: "0t2qebvcyxk", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Wizard"], components: "17g64q4awoz" },
+    byHand: ["Check V, S and touch. Concentration, up to 1 minute; attacking or casting does not end it."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/greater-invisibility", conditions: ["invisible"], concentration: true } },
+  },
+  {
+    // PHB 2024 p. 289
+    key: "xphb/invisibility", revision: 1, name: "Invisibility", book: "XPHB", level: 2, text: "047vazsgcg3", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Sorcerer", "Warlock", "Wizard"], components: "00x89tc68gk" },
+    byHand: ["Check V, S, M (an eyelash in gum arabic or a focus) and touch. Concentration, up to 1 hour; it ends for a creature after it attacks, deals damage or casts a spell."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/invisibility", conditions: ["invisible"], concentration: true } },
   },
   {
     // PHB 2024 p. 290
@@ -66,6 +108,24 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     byHand: ["Add 10 feet to each target’s Speed for 1 hour."],
     targeting: { who: "creature", max: { base: 1, perLevel: 1 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/longstrider", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 293
+    key: "xphb/mage-armor", revision: 1, name: "Mage Armor", book: "XPHB", level: 1, text: "0d5cd5meowv", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0kc2xx33za3" },
+    school: "abjuration",
+    byHand: ["Check V, S, M and that the creature is willing and wears no armor. For 8 hours, its base AC is 13 plus Dexterity; it ends if it dons armor."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/mage-armor", conditions: [], concentration: false } },
+  },
+  {
+    // PHB 2024 p. 298
+    key: "xphb/mind-blank", revision: 1, name: "Mind Blank", book: "XPHB", level: 8, text: "0hdqa22a2ge", timing: "action", applies: true,
+    ordinaryClass: { classes: ["Bard", "Wizard"], components: "17g64q4awoz" },
+    school: "abjuration",
+    byHand: ["Check V, S, touch and willingness. For 24 hours, it is immune to Psychic damage and Charmed, and magic can’t sense its emotions, alignment, thoughts or location."],
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
+    resolution: { kind: "buff", lasting: { preset: "core/spells/mind-blank", conditions: [], concentration: false } },
   },
   {
     // PHB 2024 p. 314

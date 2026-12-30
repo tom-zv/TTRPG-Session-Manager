@@ -60,8 +60,8 @@ export interface SpellDefinition extends Reviewed {
   ordinaryClass?: { classes: string[]; components: string };
   /** Other features change its amount or its save, so each is looked for before it is offered. */
   checks?: "healing" | DamageCheck | DamageCheck[];
-  /** Where the damage type suggests another school. */
-  school?: "conjuration" | "divination" | "evocation";
+  /** Where the damage type suggests another school, or an Abjuration cast can feed a ward. */
+  school?: "abjuration" | "conjuration" | "divination" | "evocation";
   /** Also look for a surge, a recovered slot, a school feature and a target whose own defense changes the whole result. */
   checksCast?: true;
 }
