@@ -22,7 +22,7 @@ import {
   shownRecipients, sourceName, turnText, type Cause, type CauseGroup, type DamageTurn,
 } from "./causes.js";
 import { DueTag, EffectDamage } from "./EffectDamage.js";
-import { titleCase } from "./effectText.js";
+import { spanText, titleCase } from "./effectText.js";
 import { saveTexts, type SaveText } from "../../LiveEncounter/Console/saveRows.js";
 import { TrackingForm } from "./TrackingForm.js";
 import { shownEffectName, warnings, type Board } from "./useEffectPicker.js";
@@ -487,7 +487,7 @@ export function StatusDetails({ board: current, member, first, app: opened, star
           const { id, condition, clock } = cause.fact;
           return <section key={`legacy-${id}`} className={styles.entry} aria-label={`${condition.name} without a source`}>
             <div className={styles.what}><div className={styles.title}><b>{condition.name}</b></div><div className={styles.info}>{condition.carry ? "Lasting sheet condition" : clock
-              ? `Legacy · ${clock.remaining} remaining · ${clock.boundary} of turn` : condition.duration === null ? "Legacy · manual" : "Legacy · unknown timing"}</div></div>
+              ? `Legacy · ${spanText(clock.remaining)} left · ${clock.boundary} of turn` : condition.duration === null ? "Legacy · manual" : "Legacy · unknown timing"}</div></div>
             {targetable && !condition.carry && <div className={styles.buttons}><Act className={styles.red}
               onClick={() => send({ type: "removeLegacy", id }, { text: `${condition.name} removed from ${who}.`, ended: [condition.name.toLowerCase()] })}>Remove legacy condition</Act></div>}
           </section>;

@@ -8,7 +8,7 @@ import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
 import { describe, effectKey, references } from "./causes.js";
-import { titleCase } from "./effectText.js";
+import { spanText, titleCase } from "./effectText.js";
 import { memberLabel, shownEffectName, EffectBoard, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 import slotStyles from "./StatusBadges.module.css";
@@ -52,7 +52,7 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
     const shown = app && board ? shownEffectName(board.viewer, board.members, app, snapshot.name) : snapshot.name;
     const source = app && board && (typeof app.source === "number" ? describe(board, app.source)
       : app.source === "environment" ? "Environment" : "Manual");
-    const detail = [snapshot.variant?.name, remaining !== null && `${remaining} remaining`,
+    const detail = [snapshot.variant?.name, remaining !== null && `${spanText(remaining)} left`,
       ...snapshot.reminders?.map(r => r.text) ?? [], snapshot.reference].filter(Boolean).join(" · ");
     const code = snapshot.name.toLowerCase();
     const active = projection?.badges.get(code)?.some(c => c !== "fall" && "recipientId" in c && c.recipientId === recipientId);
