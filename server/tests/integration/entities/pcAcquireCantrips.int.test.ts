@@ -264,6 +264,44 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     }
   });
 
+  test.each([
+    ["Wizard", "int", 6], ["Cleric", "wis", 8], ["Bard", "cha", 8], ["Sorcerer", "cha", 6],
+  ] as const)("a %s can upcast Blindness/Deafness from a class level choice", async (name, ability, hitDie) => {
+    const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel: 5 });
+    const klass = await app.option("class", name);
+    const title = "Blindness/Deafness";
+    const spellId = (await spells(title))(title);
+    const { build, acquire } = app.levelTo(await app.read(), klass, 5);
+    build.classes[0].origin = pcBuildOrigin(klass);
+    build.classes[0].hitDie = hitDie;
+    const sourceId = "class-list" as PcSpellSourceId;
+    const id = "blindness" as PcSpellId;
+    build.spellSources.push({ id: sourceId, classId: ID, origin: pcCatalogOrigin(klass), spells: [
+      { id, spellId, name: title, level: 2, availability: "preparable", ...(name === "Wizard" ? { inSpellbook: true } : {}) },
+    ] });
+    let sheet = await app.saved(acquire, { build: { ...build, levels: build.levels.map(entry => ({
+      ...entry, spells: entry.level === 3 ? [spellId] : [],
+    })) } });
+    expect(pcSpellMarks(sheet.build.classes[0].origin).filter(mark => mark.id === id)).toMatchObject([
+      { line: "level", classLevel: true, level: 3 },
+    ]);
+    if (!sheet.calculated.spells.find(row => row.id === id)!.prepared) {
+      await app.command({ kind: "setPrepared", sourceId, spellId: id, prepared: true, expected: sheet.revisions }).expect(200);
+      sheet = await app.read();
+    }
+    const spell = sheet.calculated.spells.find(row => row.id === id)!;
+    expect(spell).toMatchObject({ sourceId, spellId, source: "XPHB", ability, prepared: true, dc: expect.any(Number) });
+    const { source, offer, evidence } = await binding(app, sheet, title, sourceId);
+    expect(evidence).toMatchObject({ slotClass: { id: klass.id, name, source: "XPHB", origin: "imported" } });
+    expect(offer).toMatchObject({ applies: true });
+    for (const castLevel of [2, 3]) {
+      const payment = { kind: "slot", poolId: `slot:${castLevel}`, marked: false } as const;
+      expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({
+        ok: true, use: { castLevel, targeting: { max: castLevel - 1 }, resolution: { kind: "save", ability: "con", dc: spell.dc } },
+      });
+    }
+  });
+
   test("a Wizard prepares imported damage spells and spends higher slots from the class list", async () => {
     const app = await pinnedWorld({ classFile: pinnedClasses(["wizard", "XPHB"]), throughLevel: 13 });
     const wizard = await app.option("class", "Wizard");
