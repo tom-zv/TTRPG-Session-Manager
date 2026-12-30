@@ -464,9 +464,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, approval);
             this.actionUse = prepared.record;
             this.paidReaction = prepared.sheetUse;
-            if ("heal" in prepared) {
-                this.authorizeEvent(prepared.heal, user);
-                this.sheetEvents = [prepared.heal];
+            if ("heals" in prepared) {
+                for (const heal of prepared.heals) this.authorizeEvent(heal, user);
+                this.sheetEvents = prepared.heals;
             } else if (prepared.hit) {
                 this.reviewer = user;
                 this.reviewedDamage = await this.prepareDamage(this.transaction, this.state,

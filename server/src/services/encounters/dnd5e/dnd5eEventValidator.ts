@@ -344,8 +344,8 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
           targets.every(({ instanceId }, index) => knownDefenseFacts(saveDefenses[index], instanceId));
       }
       if (saveDefenses !== undefined || saveDc !== undefined) return false;
-      if (rolls.kind === "buff") return defenses === undefined;
-      const hit = rolls.kind === "attack" && rolls.grade !== "miss";
+      if (rolls.kind === "buff" || rolls.kind === "heal") return defenses === undefined;
+      const hit = rolls.grade !== "miss";
       return targets.length === 1 && (hit ? knownDefenseFacts(defenses, targets[0].instanceId) : defenses === undefined);
     }
     case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);

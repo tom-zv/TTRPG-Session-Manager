@@ -33,7 +33,7 @@ import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 type Prepared = { record: NonNullable<NewAction["actionUse"]>; sheetUse?: SheetUse; lasting?: ActionEffect } & (
-  | { heal: Extract<DnD5eEncounterEvent, { type: "heal" }> }
+  | { heals: Extract<DnD5eEncounterEvent, { type: "heal" }>[] }
   | { hit?: DamageRequest }
 );
 
@@ -129,7 +129,6 @@ export async function prepareActionUse(
         (!viewer.isGm && !directBenefitTarget(row, profiles.get(row.templateId))))) {
     throw new Error("Review the actor and target on the current board.");
   }
-  const [target] = targets;
   const roster = rosterState(state);
   const board = actionBoardFacts(roster, runId, viewer.isGm, member, recipients, id => profiles.get(id));
   const templates = new Map<number, DnD5eEntityDetails>();
@@ -193,7 +192,6 @@ export async function prepareActionUse(
   }, { row: before });
   if (!resolved) throw new Error("Missing action outcome.");
   const { outcomes, use: { name: label, sheet, castLevel, resolution } } = resolved;
-  const effect = outcomes[0]?.effect;
   const record: NonNullable<NewAction["actionUse"]> = {
     request, label: castLevel ? `${label} · level ${castLevel} slot` : label, ...(requestedBy !== undefined && { requestedBy }),
   };
@@ -216,8 +214,12 @@ export async function prepareActionUse(
     record.attack = attack;
     prepared.hit = hit;
   } else if (resolution.kind === "heal") {
-    if (effect?.kind !== "heal") throw new Error("Missing healing outcome.");
-    prepared = { record, heal: { type: "heal", values: { source, amount: effect.amount, targetId: target.instanceId } } };
+    if (outcomes.length !== targets.length) throw new Error("Missing healing outcome.");
+    const heals = outcomes.map(({ instanceId, effect }) => {
+      if (effect.kind !== "heal") throw new Error("Missing healing outcome.");
+      return { type: "heal", values: { source, amount: effect.amount, targetId: instanceId } } as const;
+    });
+    prepared = { record, heals };
   }
   if (sheet.kind === "alreadyMarked") {
     record.alreadyMarked = true;

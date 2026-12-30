@@ -869,6 +869,65 @@ test.skipIf(!pinned).each([["Inflict Wounds", 20], ["Thunderwave", 16]] as const
     expect([await t.hp(CAPTAIN), await t.left(1)]).toEqual([30 - max / 2, 3]);
   });
 
+test.skipIf(!pinned)("Mass Healing Word caps six allies separately and reloads, undoes and redoes them with one slot", async () => {
+  const t = await pinnedCast("Mass Healing Word", 5);
+  await t.send({ type: "roster", values: { expectedVersion: (await t.stored()).version,
+    command: { type: "add", templateId: t.captain, quantity: 4, affiliation: "ally" } } });
+  const allies = (await t.stored()).entityStates.filter(row => row.templateId === t.captain && row.affiliation === "ally");
+  const ids = [ORIN, LIN, ...allies.map(row => row.instanceId)];
+  await t.send([damage(ORIN, 12), damage(LIN, 2), ...allies.map((row, i) => damage(row.instanceId, 7 + i))]);
+  const standing = async () => {
+    const { entityStates } = await t.stored();
+    return { hp: ids.map(id => entityStates.find(row => row.instanceId === id)!.currentHp), slots: await t.left(3) };
+  };
+  const before = await standing();
+  expect(before).toEqual({ hp: [8, 18, 23, 22, 21, 20], slots: 2 });
+  const use = await t.cast(3, [ORIN, LIN], { kind: "heal", total: 6 });
+  use.intent.targets.push(...allies.map(({ instanceId, templateId }) => ({ instanceId, templateId })));
+  const version = (await t.stored()).version;
+  const { targets } = use.intent;
+  for (const invalid of [[...targets, t.copy(COPY)], [targets[0], targets[0]]]) {
+    expect(await t.apply({ ...use, intent: { ...use.intent, targets: invalid } })).toMatchObject({ success: false });
+  }
+  expect(await t.apply(use)).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  encounterEngineManager.discardEngine(t.encounterId);
+  expect(await t.apply(use, t.player, version)).toEqual({ success: true, recovered: true });
+  const after = { hp: [14, 20, 29, 28, 27, 26], slots: 1 };
+  expect(await standing()).toEqual(after);
+  expect((await t.stored()).version).toBe(version + 1);
+  const entries = (await t.entries(t.gm)).filter(row => row.version > version);
+  expect(entries).toMatchObject([{ operationId }]);
+  expect(entries[0].results.map(({ instanceId, event }) => [instanceId, event?.sourceInstanceId, event?.rawAmount]))
+    .toEqual(ids.map(id => [id, LIN, 6]));
+  expect((await t.entry(operationId)).results).toEqual([]);
+  await t.reverse(operationId);
+  expect(await standing()).toEqual(before);
+  await t.reverse(operationId);
+  expect(await standing()).toEqual(after);
+});
+
+test.skipIf(!pinned)("Mass Cure Wounds rejects an enemy after an ally and respects a prior mark for the whole cast", async () => {
+  const t = await pinnedCast("Mass Cure Wounds", 9);
+  await t.send([damage(ORIN, 16), damage(LIN, 8), damage(CAPTAIN, 10)]);
+  const before = await t.stored();
+  const invalid = await t.cast(5, [ORIN, CAPTAIN], { kind: "heal", total: 12 });
+  expect(await t.apply(invalid)).toMatchObject({ success: false });
+  expect(await t.stored()).toEqual(before);
+  expect(await t.left(5)).toBe(1);
+  expect(await t.receipt(invalid)).toEqual({ saved: false });
+
+  const spend = { kind: "spendPool", poolId: "slot:5", amount: 1 } as const;
+  await t.command(spend);
+  const use = await t.cast(5, [ORIN, LIN], { kind: "heal", total: 12 });
+  if (use.intent.payment.kind !== "slot") throw new Error("Expected a slot");
+  use.intent.payment.marked = true;
+  expect(await t.apply(use)).toEqual({ success: true });
+  expect([await t.hp(ORIN), await t.hp(LIN), await t.left(5)]).toEqual([16, 20, 0]);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.hp(ORIN), await t.hp(LIN), await t.left(5)]).toEqual([4, 12, 0]);
+});
+
 test.skipIf(!pinned)("Healing Word already marked at zero heals directly and Undo leaves the counter alone", async () => {
   const t = await pinnedCast("Healing Word", 5);
   await t.send(damage(ORIN, 6));
