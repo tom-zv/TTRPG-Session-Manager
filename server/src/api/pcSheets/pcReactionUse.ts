@@ -1,8 +1,10 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { ReactionCost, ReactionPayment, ReactionRequest, ReactionUse } from "shared/DTO/pcSheets/reactions.js";
+import type { Drake } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
+import { isResistance } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { monkActions } from "shared/domain/encounters/dnd5e/pcMonk/actions.js";
@@ -40,6 +42,8 @@ export interface PaidReaction {
   artificer?: ArtificerReaction;
   monk?: MonkReactionChange;
   cast?: ReactionCast;
+  /** Reflexive Resistance: the drake it was used beside. Redo needs the same one alive. */
+  drake?: Pick<Drake, "classId" | "featureId" | "stamp">;
   /** Fixed cost of Blood Runic Mastery. Derived from the locked reaction, never a client amount. */
   bloodLoss?: number;
 }
@@ -138,11 +142,14 @@ export async function payForReaction(
     ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
   const knight = paladinOf(input.build);
   const bloodLoss = entry?.kind === "feature" && knight?.traits.runicMastery?.id === entry.feature.id ? knight.entry.level : undefined;
+  const { drake } = input.play;
+  const beside = drake && entry?.kind === "feature" && isResistance(input, entry.feature)
+    ? { classId: drake.classId, featureId: drake.featureId, stamp: drake.stamp } : undefined;
   const result = cast?.recall?.after;
   const spellRecall = result && { roll: result.roll, slotLevel: result.slotLevel, retained: result.retained };
   return {
     use: { name: entry!.label, spell, costs, ...(override && { override }), ...(spellRecall && { spellRecall }) },
-    pools, changed, after: row, ...(bloodLoss && { bloodLoss }), ...(cast && { cast }), ...artificer && { artificer },
+    pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(cast && { cast }), ...artificer && { artificer },
     ...(monk && { monk }),
   };
 }

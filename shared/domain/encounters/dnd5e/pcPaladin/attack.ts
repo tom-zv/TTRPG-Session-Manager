@@ -92,12 +92,12 @@ export function takeAttack({ sheet, state }: Pick<Context, "sheet" | "state">, a
   if (state.turn && attacksSpent({ sheet, state }, attacks.count) >= limit) return refuse("No attacks remain in this Attack action.");
   const first = !attacks.count && state.turn && state.turn.action !== PALADIN_TRAITS.sacredWeapon.name
     && state.turn.action !== PALADIN_TRAITS.vow.name;
-  const { commanded } = companionOf({ sheet, state });
   if (!attacks.count) attacks.revision = sheet.revisions.play + 1;
   attacks.count++;
   if (state.turn) lines.push(`Attack ${attacksSpent({ sheet, state }, attacks.count)} of ${limit}`);
-  // The command took the action. This is the one attack that Extra Attack leaves beside it.
-  return first && !commanded ? "action" : "other";
+  // Beside a 2014 command this is the one attack that Extra Attack leaves. Both name the same action, so it stays spent here
+  // when the command alone is taken back.
+  return first ? "action" : "other";
 }
 
 /** The Light property grants one extra attack. Nick changes its timing, never its number. */

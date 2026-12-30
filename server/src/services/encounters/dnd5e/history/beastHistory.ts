@@ -59,8 +59,10 @@ export interface BeastChange {
 
 export function beastChange(entityId: number, instanceId: number, row: PcSheetRow, next: PcPlayState, pools?: PoolFact[], cast = false): BeastChange | undefined {
   const kind = kindOf(next) ?? (row.play ? kindOf(row.play) : undefined);
-  const after = body(next, kind) ?? body(row.play, kind);
-  const before = body(row.play, kind, after?.beast);
+  const held = body(row.play, kind);
+  // A Drakewarden with no drake is known only by the turn, so each side can name the owner of the other's empty one.
+  const after = body(next, kind, held?.beast) ?? held;
+  const before = held ?? body(row.play, kind, after?.beast);
   if (!before || !after || sameJson(before, after)) return;
   return { entityId, instanceId, buildRevision: row.buildRevision, before, after, ...(pools && { pools }), ...(cast && { cast: true }) };
 }
@@ -90,7 +92,9 @@ export function putBeast(play: PcPlayState, state: Body): PcPlayState {
 
 export async function beastStands(db: SqlExecutor, actions: readonly ActionRecord[], lock = false) {
   const stands = new Map<number, { buildRevision: number; body?: Body; owner?: Pick<PcSheetRow, "build" | "play"> }>();
-  const changes = new Map(actions.flatMap(row => row.beasts?.map(change => [change.entityId, change.after] as const) ?? []));
+  const changes = new Map<number, { kind?: Body["kind"]; beast: Pick<Held, "classId" | "featureId"> }>(actions.flatMap(({ sheetUse }) =>
+    sheetUse?.drake ? [[sheetUse.entityId, { kind: "drake", beast: sheetUse.drake }]] : []));
+  for (const { entityId, after } of actions.flatMap(row => row.beasts ?? [])) changes.set(entityId, after);
   for (const [id, { kind = "primal", beast }] of changes) {
     const row = await readPcSheetRow(db, id, lock);
     stands.set(id, { buildRevision: row.buildRevision, body: body(row.play, kind, beast), owner: row });
@@ -203,6 +207,13 @@ export function planBeastChanges(stands: Awaited<ReturnType<typeof beastStands>>
   const results = new Map<number, Body>();
   const edits: (() => void)[] = [];
   for (const action of ordered) {
+    const { sheetUse } = action;
+    if (replay.redo && sheetUse?.drake) {
+      const { classId, featureId, stamp } = sheetUse.drake;
+      const drake = stands?.get(sheetUse.entityId)?.owner?.play?.drake;
+      replay.payment(sheetUse.entityId, action.operationId)
+        .check(!!drake?.hp && drake.stamp === stamp && drake.classId === classId && drake.featureId === featureId);
+    }
     const changes = action.beasts ?? [];
     for (const change of replay.redo ? changes : [...changes].reverse()) {
       const { entityId, before, after } = change;

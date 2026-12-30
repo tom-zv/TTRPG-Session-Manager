@@ -671,6 +671,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // Even a missed attack or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);
   }
+  // This reaction needs the drake beside its Ranger, whatever its wounds.
+  if (sheetUse?.drake) read.add(`beast:${sheetUse.entityId}:vanished`);
   for (const change of context.beasts ?? []) {
     const { instanceId, entityId, pools, cast, before, after } = change;
     const parts = beastParts(change);
@@ -691,8 +693,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     observe(find(instanceId));
     read.add("turn");
     // Giving an order, attacking or casting checks incapacity, not the amount of HP.
-    // A free Dodge and the beast's independent benefits do not require an able Ranger.
-    if (parts.includes("action") || parts.includes("bonus") || (parts.includes("order") && after.beast.turn?.order !== "dodge")) {
+    // A free Dodge and the beast's independent benefits do not require an able Ranger. A drake that acts with no order
+    // on any other choice needs its Ranger to be Incapacitated.
+    const alone = parts.includes("due") && turn?.due?.acted && !turn.due.order ? turn.due.acted : undefined;
+    if (parts.includes("action") || parts.includes("bonus") || (parts.includes("order") && turn?.order !== "dodge") || alone && alone !== "dodge") {
       for (const key of ["zeroHp", "conditions", "exhaustion"]) read.add(`${key}:${instanceId}`);
     }
     if (after.beast.turn?.markedHit && !before.beast.turn?.markedHit) {

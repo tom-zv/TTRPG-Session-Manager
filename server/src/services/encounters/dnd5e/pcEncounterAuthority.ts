@@ -444,11 +444,19 @@ export class PcEncounterAuthority {
         if (play.primalBeast) next = putBeast(play, { beast: play.primalBeast, vanished: true });
         else if (play.drake) next = vanishDrake(play, play.drake);
       }
-      if (turn && (companion.kind === "drake" || !!companionTurn(next))) {
+      if (turn) {
         const started = turn.memberIds.includes(instanceId);
-        next = withCompanionTurn(next, companion, companion.kind === "drake"
-          ? passDrakeTurn(next.drakeTurn, !!next.drake, { ended: !!ended?.includes(instanceId), started })
-          : started ? undefined : withoutOffer(companionTurn(next)));
+        const clock = (held: CompanionTurn | undefined) => {
+          const left = started ? {} : withoutOffer(held);
+          return Object.keys(left).length ? left : undefined;
+        };
+        // A body that its Ranger's death hides keeps its clock, for a correction of that death.
+        const { beastOnReset: hidden } = next;
+        if (hidden?.turn) next = putBeast(next, { beast: { ...hidden, turn: clock(hidden.turn) }, vanished: true });
+        else if (companion.kind === "drake") {
+          next = withCompanionTurn(next, companion,
+            passDrakeTurn(next.drakeTurn, !!(next.drake ?? next.drakeOnReset), { ended: !!ended?.includes(instanceId), started }));
+        } else if (companionTurn(next)) next = withCompanionTurn(next, companion, clock(companionTurn(next)));
       }
       this.changeBeast(pc, instanceId, next);
     }
@@ -678,7 +686,10 @@ export class PcEncounterAuthority {
       const { build, play } = pc.row;
       if (!build || !mayKeepCompanionTurn(build, play)) continue;
       printed ??= await readRangerPrintings(db);
-      pc.companion = liveCompanion({ build, play: play ?? initialPcPlayState(), ranger: pcRangerGrants(build, printed, play?.drake) });
+      const held = play ?? initialPcPlayState();
+      // A body that its Ranger's death hides still says whose turn is counted.
+      const drake = held.drake ?? held.drakeOnReset;
+      pc.companion = liveCompanion({ build, play: { ...held, drake, primalBeast: held.primalBeast ?? held.beastOnReset }, ranger: pcRangerGrants(build, printed, drake) });
     }
     if (!mayStart) return authority;
     for (const pc of authority.pcs.values()) {
