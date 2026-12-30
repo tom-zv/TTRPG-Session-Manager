@@ -1,0 +1,85 @@
+import { expect, test } from "vitest";
+import { bindPcUse } from "shared/domain/encounters/dnd5e/useAction/sheet.js";
+import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import { LIN, ORIN } from "../../fixtures/reactionTable.js";
+import { pinned, pinnedIntent, preparedWizard } from "./useActionFixtures.js";
+
+// Timed benefits from a real Wizard preparation: self only or willing creatures, concentration and Undo.
+
+async function caster(name: string, rank: number) {
+  const { t, grant } = await preparedWizard(name, rank, 2 * rank - 1);
+  const cast = (targets: number[]): UseActionRequest => {
+    const request = t.draft(pinnedIntent(grant, rank, { kind: "buff" }));
+    request.intent.targets = targets.map(t.copy);
+    return request;
+  };
+  const left = async () => (await t.sheet()).calculated.pools.find(pool => pool.id === `slot:${rank}`)!.current;
+  const apps = async () => (await t.stored()).effects?.applications ?? [];
+  /** A concentration the caster already holds on the board. */
+  const ward = async () => {
+    await t.send({ type: "effect", values: { type: "apply", source: LIN, targets: [{ instanceId: ORIN }],
+      preset: { name: "Ward", concentration: true } } });
+    return { held: heldConcentration((await t.stored()).effects!, LIN), apps: await apps() };
+  };
+  return { ...t, grant, cast, left, apps, ward };
+}
+
+test.skipIf(!pinned)("See Invisibility lasts an hour on the Wizard alone, beside a held concentration", async () => {
+  const t = await caster("See Invisibility", 2);
+  const ward = await t.ward();
+  const before = await t.left();
+  expect(await t.apply(t.cast([ORIN]))).toMatchObject({ success: false });
+  expect([await t.apps(), await t.left()]).toEqual([ward.apps, before]);
+
+  expect(await t.apply(t.cast([LIN]))).toEqual({ success: true });
+  const apps = await t.apps();
+  expect(apps).toEqual([...ward.apps, expect.objectContaining({ source: LIN,
+    recipients: [expect.objectContaining({ instanceId: LIN })] })]);
+  expect(apps.at(-1)!.snapshot).toMatchObject({
+    name: "See Invisibility", duration: { kind: "rounds", count: 600, anchor: "source", boundary: "start" },
+  });
+  expect(apps.at(-1)!.snapshot.concentration).toBeFalsy();
+  expect(await t.left()).toBe(before - 1);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.apps(), await t.left()]).toEqual([ward.apps, before]);
+});
+
+test.skipIf(!pinned)("Expeditious Retreat replaces concentration only with consent and Undo restores it", async () => {
+  const t = await caster("Expeditious Retreat", 1);
+  const ward = await t.ward();
+  const before = await t.left();
+  const use = t.cast([LIN]);
+  expect(await t.apply(use)).toMatchObject({ success: false });
+  use.intent.replaces = ward.held;
+  expect(await t.apply({ ...use, intent: { ...use.intent, targets: [t.copy(ORIN)] } })).toMatchObject({ success: false });
+  expect([await t.apps(), await t.left()]).toEqual([ward.apps, before]);
+
+  expect(await t.apply(use)).toEqual({ success: true });
+  expect(await t.apps()).toMatchObject([{ source: LIN, recipients: [{ instanceId: LIN }], snapshot: {
+    name: "Expeditious Retreat", concentration: true, duration: { kind: "rounds", count: 100, anchor: "source", boundary: "start" },
+  } }]);
+  expect(await t.left()).toBe(before - 1);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.apps(), await t.left()]).toEqual([ward.apps, before]);
+});
+
+test.skipIf(!pinned)("Water Breathing takes up to ten creatures, the caster included, for a day", async () => {
+  const t = await caster("Water Breathing", 3);
+  const ward = await t.ward();
+  const before = await t.left();
+  expect(bindPcUse(await t.sheet(), { kind: "pcSpell", sourceId: t.grant.sourceId, spellId: t.grant.id },
+    { kind: "slot", poolId: "slot:3", marked: false }, { from: "sheet" })).toMatchObject({ ok: true, use: { targeting: { max: 10 } } });
+
+  expect(await t.apply(t.cast([LIN, ORIN]))).toEqual({ success: true });
+  const apps = await t.apps();
+  expect(apps).toEqual([...ward.apps, expect.objectContaining({ source: LIN,
+    recipients: [LIN, ORIN].map(instanceId => expect.objectContaining({ instanceId })) })]);
+  expect(apps.at(-1)!.snapshot).toMatchObject({
+    name: "Water Breathing", duration: { kind: "rounds", count: 14400, anchor: "source", boundary: "start" },
+  });
+  expect(apps.at(-1)!.snapshot.concentration).toBeFalsy();
+  expect(await t.left()).toBe(before - 1);
+  await t.reverse(t.player.operations.at(-1)!.operationId);
+  expect([await t.apps(), await t.left()]).toEqual([ward.apps, before]);
+});
