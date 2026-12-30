@@ -114,7 +114,7 @@ export const BUFF_SPELLS: readonly SpellDefinition[] = [
     key: "xphb/mage-armor", revision: 1, name: "Mage Armor", book: "XPHB", level: 1, text: "0d5cd5meowv", timing: "action", applies: true,
     ordinaryClass: { classes: ["Sorcerer", "Wizard"], components: "0kc2xx33za3" },
     school: "abjuration",
-    byHand: ["Check V, S, M and that the creature is willing and wears no armor. For 8 hours, its base AC is 13 plus Dexterity; it ends if it dons armor."],
+    byHand: ["Check V, S, M (cured leather or a focus) and that the creature is willing and wears no armor. For 8 hours, its base AC is 13 plus Dexterity; it ends if it dons armor."],
     targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["touch"] },
     resolution: { kind: "buff", lasting: { preset: "core/spells/mage-armor", conditions: [], concentration: false } },
   },
