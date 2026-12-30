@@ -9,7 +9,7 @@ import { pcSpellMark } from "./pcSpellGrants.js";
 export const favored = "favored" as PcManualPoolId;
 export const tireless = "tireless" as PcManualPoolId;
 export const printed = { classes: new Set([1, 2, 3]), mark: 11, tireless: 20, ranger: 1, beastMaster: 30, companion: 31, hunter: 2, beastMastery: 32, petSpecialization: 33, heading: 34,
-  olderBeastMaster: 35, olderHeading: 36, bond: 37, olderCompanion: 38 };
+  olderBeastMaster: 35, olderHeading: 36, bond: 37, olderCompanion: 38, drakewarden: 39, drakeHeading: 40, drake: 41, fang: 42, breath: 43, perfected: 44 };
 
 export const companion = "companion" as PcFeatureId;
 /** The revised Beast Master's level 3 feature with its saved answer, as the import and the Build dialog leave it. */
@@ -89,4 +89,27 @@ export function rangerFixture(level = 10, wis = 16) {
     campaignId: 3, authority: { kind: "persistent" },
     capabilities: { editBuild: true, commands: ["cast", "rest", "tireless", "spendPool", "primalBeast", "setHp", "setExhaustion", "setConditions"], liveActions: false },
   } });
+}
+
+/** The FTD subclass on a revised Ranger with the awarded feature counters. */
+export function drakewarden(level = 15) {
+  const sheet = rangerFixture(level);
+  const build = structuredClone(sheet.build);
+  const [entry] = build.classes;
+  entry.subclass = { catalogId: printed.drakewarden, name: "Drakewarden", choices: [] };
+  for (const [at, catalogId, name, resourceKey] of [
+    [3, printed.drake, "Drake Companion", "drake-companion"], [7, printed.fang, "Bond of Fang and Scale"],
+    [11, printed.breath, "Drake's Breath", "drake-s-breath"], [15, printed.perfected, "Perfected Bond", "reflexive-resistance"],
+  ] as const) {
+    if (level < at) continue;
+    const classId = entry.id;
+    const source = { name, catalogId };
+    const id = resourceKey as PcManualPoolId;
+    build.features.push({ id: name as PcFeatureId, name, classId, level: at, category: "subclass", choices: [], paragraphs: [],
+      source: { ...source, applied: [PC_AWARD_MARK + "subclass:" + classId] }, poolIds: resourceKey ? [id] : [] });
+    if (resourceKey) build.pools.push({ id, label: at === 15 ? "Reflexive Resistance" : name, source, resourceKey, capacity: 0,
+      scaling: at === 15 ? { kind: "formula", by: "proficiency", factor: 1, classId } : { kind: "fixed", amount: 1, classId },
+      recovery: [{ on: "long", kind: "all" }] });
+  }
+  return rebuilt(sheet, build);
 }
