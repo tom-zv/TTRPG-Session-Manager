@@ -32,3 +32,10 @@
     min-height: 44px;
   }
 }
+
+@media (min-width: 821px) and (max-height: 500px) {
+  .requests {
+    max-height: 56px;
+    overflow: auto;
+  }
+}

@@ -562,3 +562,16 @@
   line-height: 1.32;
   overflow-wrap: anywhere;
 }
+
+@media (min-width: 821px) and (max-height: 500px) {
+  .turnDock[data-player] + .reminders {
+    max-height: 5rem;
+  }
+
+  .turnDock[data-player] .turnLabel,
+  .turnDock[data-player] .turnLabel:has(> svg) {
+    padding: 5px 10px;
+    min-height: var(--control-h-lg);
+    gap: 4px;
+  }
+}

@@ -727,3 +727,17 @@ nav:has(> button:only-of-type):not(:has(> a)) + :global(.page-container) .liveEn
   font-size: var(--fs-sm);
   line-height: 1.5;
 }
+
+.playerTurn {
+  display: contents;
+}
+
+/* On a turned phone the optional reminders share the turn row, leaving both panes room to scroll. */
+@media (min-width: 821px) and (max-height: 500px) {
+  .playerTurn {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 3fr) minmax(0, 2fr);
+    flex: none;
+  }
+}

@@ -583,7 +583,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
           </>
         ) : encounterEnded || (isHistory && phase !== undefined && phase !== "ended") ? null : (
           <>
-          {isPlayerBoard && turnDock}
+          {isPlayerBoard && turnDock && <div className={styles.playerTurn}>{turnDock}</div>}
           <div ref={setBoardAreaElement} className={styles.boardArea}>
             {hasDataError ? (
               <div className={layoutStyles.encounterLoading}>
