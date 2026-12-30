@@ -1,10 +1,11 @@
 import type { PcFeature, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import { castingTools } from "../artificer/casting.js";
+import { pcSpellMarks } from "../pcSpellGrants.js";
 import { sheetConcentration } from "../pcConcentration.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { setPoolSpent } from "../pcPoolCounts.js";
 import { SECOND_WIND, SPELL_DEFINITIONS, type SpellDefinition } from "./definitions.js";
-import { damageFeatures, healingFeatures, secondWindFeatures } from "./modifiers.js";
+import { damageFeatures, healingFeatures, secondWindFeatures, stabilizationChanges } from "./modifiers.js";
 import { blastBonus, printedAgonizingBlast, tomeGrant } from "./invocations.js";
 import { useRoll } from "./rolls.js";
 import { featureCopyText, optionRecordText, refuse, refused, spellCopyText, spellRecordText, useFingerprint, type UseEvidence } from "./source.js";
@@ -52,6 +53,20 @@ const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: shee
 
 interface FoundSpell { spell: PcSpellView; definition: SpellDefinition; fingerprint: string; bonus: number; needsFocus: boolean }
 
+const spareRange = (tiersAboveFirst: number) => 15 * 2 ** tiersAboveFirst;
+
+// The same spell record can also come from a subclass, a feature or an older list.
+// Only a normal level choice proves the timing and range we offer here.
+function ordinaryStabilization(sheet: PcSheet, spell: PcSpellView) {
+  const source = sheet.build.spellSources.find(row => row.id === spell.sourceId);
+  const owner = sheet.build.classes.find(row => row.id === source?.classId);
+  if (!source || source.featureId || !owner || owner.origin.book !== "XPHB" ||
+      !["Cleric", "Druid"].includes(owner.origin.name) || owner.origin.catalogId === undefined ||
+      source.origin.catalogId !== owner.origin.catalogId || spell.binding || spell.freeUsePoolId || spell.toolHours) return false;
+  const marks = pcSpellMarks(owner.origin).filter(row => row.id === spell.id);
+  return marks.length === 1 && marks[0].line === "level" && marks[0].classLevel && !stabilizationChanges(sheet.build);
+}
+
 const FOCUS = "Cast on the sheet with your Artificer focus first, then use the already marked slot.";
 function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcSheet) {
   const notes = [...definition.byHand ?? []];
@@ -62,14 +77,14 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (sheet.build.features.some(feature => feature.source.name === "Psionic Sorcery")) notes.push("Use the sheet and manual tools for a cast with Sorcery Points.");
   }
   if (definition.resolution.kind === "stabilize") {
-    notes.push(`Within ${15 * 2 ** (sheet.calculated.cantripMultiplier - 1)} feet, without Total Cover. A living target at 0 HP stays Unconscious. Track recovery after 1d4 hours at the table.`);
+    notes.push(`Within ${spareRange(sheet.calculated.cantripMultiplier - 1)} feet, without Total Cover. The target stays Unconscious at 0 HP. Track recovery after 1d4 hours at the table.`);
   }
   if (definition.key === "xphb/guiding-bolt") {
     if (sheet.build.features.some(feature => feature.source.name === "Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
     if (spell.druidGrant === "circle") notes.push("Hold the Star Map for this grant.");
     if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
   }
-  if (definition.level === 0) {
+  if (definition.level === 0 && definition.resolution.kind !== "stabilize") {
     if (tomeGrant(sheet, spell)) notes.push("The caster must be carrying the Book of Shadows.");
     const features = new Set(sheet.build.features.map(feature => feature.source.name));
     const { resolution } = definition;
@@ -106,6 +121,12 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
     const record = "spell" in evidence ? evidence.spell : null;
     if (!record || record.id !== spell.spellId) return refused("unverified", UNREAD);
     if (record.origin !== "imported" || spellRecordText(record) !== definition.text) return refused("edited", EDITED);
+  }
+  if (definition.resolution.kind === "stabilize") {
+    if (!ordinaryStabilization(sheet, spell)) {
+      return refused("modified", "Use the sheet and resolve this grant manually. Only an ordinary Cleric or Druid cantrip choice is supported.");
+    }
+    return { ok: true, value: { spell, definition, fingerprint: definition.text, bonus: 0, needsFocus: false } };
   }
   const bonus = definition.level === 0 ? blastBonus(sheet, spell, evidence) : 0;
   if (typeof bonus !== "number") return { ok: false, refusal: bonus };
@@ -157,7 +178,7 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
         } }),
       };
     }
-    case "stabilize": return { kind: "stabilize", range: 15 * 2 ** above };
+    case "stabilize": return { kind: "stabilize", range: spareRange(above) };
     case "buff": return { kind: "buff", lasting: resolution.lasting };
   }
 }

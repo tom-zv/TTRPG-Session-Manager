@@ -45,7 +45,7 @@ export type HistoryRefusal = {
 export type OutcomeKind =
   /** Numbers. */
   | "hp" | "maxHp" | "tempHp" | "exhaustion" | "initiative"
-  /** `up`, `down`, `dead` or `grave`. */
+  /** `up`, `down`, `stable`, `dead` or `grave`. */
   | "life"
   /** `<successes>/<failures>`. */
   | "deathSaves"

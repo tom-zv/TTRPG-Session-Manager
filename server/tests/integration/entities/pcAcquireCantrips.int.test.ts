@@ -264,10 +264,10 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
     }
   });
 
-  async function ordinary(name: "Wizard" | "Cleric", cantrip: string) {
+  async function ordinary(name: "Wizard" | "Cleric" | "Druid", cantrip: string) {
     const app = await pinnedWorld({ classFile: pinnedClasses([name.toLowerCase(), "XPHB"]), throughLevel: 1 });
     const klass = await app.option("class", name);
-    const id = await spells(...(name === "Wizard" ? [cantrip] : [cantrip, "Guiding Bolt"]));
+    const id = await spells(...(name === "Cleric" ? [cantrip, "Guiding Bolt"] : [cantrip]));
     const { build, acquire } = app.levelTo(await app.read(), klass, 1);
     build.classes[0].origin = pcBuildOrigin(klass);
     build.classes[0].hitDie = name === "Wizard" ? 6 : 8;
@@ -293,6 +293,29 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
       kind: "attack", melee: true, damage: [{ roll: { text: "1d8" }, critical: { text: "2d8" } }],
     });
     expect(cantrip.magic).toMatchObject({ attack: true, damage: ["lightning"] });
+  });
+
+  test.each(["Druid", "Cleric"] as const)("a %s can stabilize at will only from an unmodified class choice", async name => {
+    const { app, cantrip } = await ordinary(name, "Spare the Dying");
+    const sheet = await app.read();
+    const { source, evidence } = await binding(app, sheet, cantrip.name);
+    const payment = { kind: "none" } as const;
+    for (const [tier, range] of [[1, 15], [2, 30], [3, 60], [4, 120]]) {
+      sheet.calculated.cantripMultiplier = tier;
+      expect(await use(app, sheet, cantrip.name)).toEqual({ kind: "stabilize", range });
+    }
+    const manual = () => {
+      expect(pcUseOffer(sheet, source, { from: "sheet" })).toHaveProperty("code");
+      expect(bindPcUse(sheet, source, payment, evidence)).toMatchObject({ ok: false });
+    };
+    sheet.calculated.spells.push({ ...cantrip, source: "PHB", id: "legacy" as PcSpellId });
+    manual();
+    sheet.calculated.spells.pop();
+    sheet.build.classes[0].subclass = { name: "Grave Domain", book: "XGE" };
+    manual();
+    delete sheet.build.classes[0].subclass;
+    sheet.build.classes[0].origin.book = "PHB";
+    manual();
   });
 
   test("a Cleric casts Spare the Dying at will but must prepare Guiding Bolt and pay a slot", async () => {
@@ -360,6 +383,9 @@ describe.skipIf(!existsSync(pinnedData))("Imported spell payments", () => {
       "Detect Evil and Good", "False Life", "Gentle Repose", "Ray of Enfeeblement");
     expect(sheet.build.classes[0].subclass).toMatchObject({ name: "Grave Domain", book: "RHW" });
     expect(spell.details?.castingTime).toBe("1 action");
+    const { source, evidence, offer } = await binding(app, sheet, spell.name);
+    expect(offer).toMatchObject({ code: "modified" });
+    expect(bindPcUse(sheet, source, { kind: "none" }, evidence)).toMatchObject({ ok: false, refusal: { code: "modified" } });
     await app.command({ kind: "cast", sourceId: spell.sourceId, spellId: spell.id, expected: sheet.revisions, payment: { kind: "atWill" } }).expect(200);
   });
 });

@@ -7,8 +7,8 @@ import type { DamagePortion, DamageInput } from "../combat/damageResolution.js";
 
 /**
  * Using a spell, feature or creature action in an encounter: what is offered, what a person fills in, and what follows.
- * Client and server call the same functions. Nothing here reads HP, defenses or the board's effects, so no answer can
- * give one away. The server applies those to the outcome afterwards.
+ * Client and server call the same functions. Use only the facts this seat can see. If only the GM can verify a
+ * target, defer the judgment to that review. The server checks the final result against locked facts.
  */
 
 export type UseMember = Pick<DnD5eEntityState, "instanceId" | "templateId">;

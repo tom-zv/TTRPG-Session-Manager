@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
+import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
@@ -765,6 +768,108 @@ async function pinnedCast(name: string, level: number, monster: object = {}) {
 
 const marks = (...entries: [number, "pass" | "fail"][]): UseActionRequest["intent"]["rolls"] =>
   ({ kind: "save", marks: entries.map(([instanceId, mark]) => ({ instanceId, mark })) });
+
+async function stabilizer() {
+  const world = await pinnedWorld({ classFile: pinnedClasses(["cleric", "XPHB"]), throughLevel: 1 });
+  const cleric = await world.option("class", "Cleric");
+  const { spell } = JSON.parse(readFileSync(spells, "utf8")) as { spell: { name: string }[] };
+  const lookup: unknown = JSON.parse(readFileSync(join(pinnedData, "generated/gendata-spell-source-lookup.json"), "utf8"));
+  const name = "Spare the Dying";
+  const { results: [{ spellId }] } = await import5eToolsSpells(spell.filter(row => row.name === name), {
+    classLookup: buildSpellClassLookup(lookup), listLookup: buildSpellListLookup(lookup),
+  });
+  const t = await table(sheet => {
+    const plan = levelTo(sheet, cleric, 1);
+    const { id } = plan.build.classes[0];
+    plan.build.classes[0].origin = pcBuildOrigin(cleric);
+    return { ...plan, build: { ...plan.build, levels: [{ level: 1, classId: id, spells: [spellId] }],
+      spellSources: [{ id: "list", origin: pcCatalogOrigin(cleric), classId: id,
+        spells: [{ id: "spare", name, spellId, level: 0, availability: "learned" }] }] } };
+  });
+  const sheet = await t.sheet();
+  const [grant] = sheet.calculated.spells;
+  const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: grant.sourceId, spellId: grant.id }, { kind: "none" }, { kind: "stabilize" });
+  const cast = (target = ORIN) => t.draft(intent, target);
+  return { ...t, cast };
+}
+
+test.skipIf(!pinned)("Spare the Dying clears saves on the bound ally without healing, using slots or inventing statistics", async () => {
+  const t = await stabilizer();
+  const slots = await t.slots();
+  const read = async () => (await t.sheet(t.sam, t.orin)).context.authority;
+  const events = async () => ((await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/stats`), t.gm.token)
+    .expect(200)).body as EncounterCombatStats).events.map(row => row.deathSaveOutcome ?? row.eventType);
+  await t.send(damage(ORIN, await t.hp(ORIN)));
+  await t.send({ type: "setDeathSaves", values: { targetId: ORIN, successes: 1, failures: 2 } });
+  const before = (await t.stored()).entityStates[ORIN];
+  const use = t.cast();
+  expect(await t.apply(use)).toEqual({ success: true });
+  const { operationId } = t.player.operations.at(-1)!;
+  const stable = { stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 };
+  expect((await t.stored()).entityStates[ORIN]).toEqual({ ...before, ...stable });
+  expect(await read()).toMatchObject({ kind: "live", vitals: { currentHp: 0 }, combat: stable });
+  expect(await events()).toEqual(["damage", "success", "failure", "failure"]);
+  encounterEngineManager.discardEngine(t.encounterId);
+  expect(await t.apply(use)).toEqual({ success: true, recovered: true });
+  await t.reverse(operationId);
+  expect((await t.stored()).entityStates[ORIN]).toEqual(before);
+  expect(await read()).toMatchObject({ combat: { deathSaveSuccesses: 1, deathSaveFailures: 2 } });
+  await t.reverse(operationId);
+  expect(await read()).toMatchObject({ combat: stable });
+  expect(await t.apply(t.cast())).toEqual({ success: true });
+  const repeat = t.player.operations.at(-1)!.operationId;
+  expect((await t.entry(operationId)).correction?.ok).toBe(false);
+  await t.reverse(repeat);
+  expect(await read()).toMatchObject({ combat: stable });
+  await t.send(damage(ORIN, 1));
+  expect((await t.stored()).entityStates[ORIN].stable).toBeUndefined();
+  expect((await t.entry(operationId)).correction?.ok).toBe(false);
+  expect(await events()).toEqual(["damage", "success", "failure", "failure", "damage"]);
+  expect(await t.slots()).toBe(slots);
+});
+
+test.skipIf(!pinned)("Only the GM can retarget Spare the Dying privately, and the recipient must still qualify on Apply", async () => {
+  const t = await stabilizer();
+  const use = t.cast(CAPTAIN);
+  await t.send(damage(CAPTAIN, await t.hp(CAPTAIN)));
+  expect(await t.apply(use, t.table)).toMatchObject({ success: false });
+  const { useId, controllerRevision, intent } = use;
+  const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
+  await asToken(t.http.post(url), t.mira.token).send({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  await t.send({ type: "setHidden", values: { targetId: ORIN, hidden: true } });
+  const approved = { ...use, intent: { ...intent, targets: [t.copy(ORIN)] }, proposalRevision: 1 };
+  expect(await t.apply(approved, t.table)).toMatchObject({ success: false });
+  await t.send(damage(ORIN, await t.hp(ORIN)));
+  await t.send({ type: "setDeathSaves", values: { targetId: ORIN, successes: 0, failures: 3 } });
+  expect(await t.apply(approved, t.table)).toMatchObject({ success: false });
+  await t.send({ type: "setDeathSaves", values: { targetId: ORIN, successes: 0, failures: 2 } });
+  expect(await t.apply(t.cast())).toMatchObject({ success: false });
+  expect(await t.apply(approved, t.table)).toEqual({ success: true });
+  const { operationId } = t.table.operations.at(-1)!;
+  expect((await t.stored()).entityStates[ORIN]).toMatchObject({ stable: true, hidden: true });
+  expect(await t.receipt(use)).toMatchObject({ saved: true, operationId });
+  expect((await t.entries(t.mira, { mine: 0 })).some(entry => entry.operationId === operationId)).toBe(false);
+  await t.reverse(operationId, true);
+  expect((await t.stored()).entityStates[ORIN]).toMatchObject({ deathSaveFailures: 2 });
+});
+
+test("The third recorded success stabilizes in the same reversible operation and counts as just one more save", async () => {
+  const t = await table();
+  await t.send(damage(LIN, await t.hp(LIN)));
+  await t.send({ type: "setDeathSaves", values: { targetId: LIN, successes: 2, failures: 1 } });
+  const before = (await t.stored()).entityStates[LIN];
+  await t.player.waitForVersion((await t.stored()).version);
+  await t.player.send({ type: "setDeathSaves", values: { targetId: LIN, successes: 3, failures: 1 } });
+  const { operationId } = t.player.operations.at(-1)!;
+  const after = (await t.stored()).entityStates[LIN];
+  expect(after).toEqual({ ...before, stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
+  const stats = (await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/stats`), t.gm.token).expect(200)).body as EncounterCombatStats;
+  expect(stats.events.filter(row => row.deathSaveOutcome === "success")).toHaveLength(3);
+  await t.reverse(operationId);
+  expect((await t.stored()).entityStates[LIN]).toEqual(before);
+  await t.reverse(operationId);
+  expect((await t.stored()).entityStates[LIN]).toEqual(after);
+});
 
 test.skipIf(!pinned)("Bane holds only those who failed, adds no condition, and Undo and Redo move it with its slot", async () => {
   const t = await pinnedCast("Bane", 5);

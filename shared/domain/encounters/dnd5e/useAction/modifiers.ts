@@ -43,6 +43,13 @@ const named = (build: PcBuild, test: (sentence: string) => boolean, except?: PcF
 /** Features that change what a healing spell restores or does beside it. */
 export const healingFeatures = (build: PcBuild, name: string) => named(build, sentence => changesHealingSpell(sentence, name) && !keepsRange(sentence));
 
+/** Grave can change casting time or range. Jolt to Life and Defy Death can add healing or damage. */
+export function stabilizationChanges(build: PcBuild) {
+  return build.classes.some(row => /^(?:Grave(?: Domain)?|Reanimator)$/i.test(row.subclass?.name.trim() ?? "")) ||
+    build.features.some(feature => /^(?:Circle of Mortality|Jolt to Life|Defy Death)$/i.test(feature.source.name.trim()) ||
+      texts(feature).some(text => /\bspare the dying\b/i.test(useWords(text))));
+}
+
 /** Features that add something for others or a move when Second Wind heals. Its own healing stays the same. */
 export const secondWindFeatures = (build: PcBuild, wind: PcFeature) =>
   named(build, sentence => /\bwhen(?:ever)? you (?:use|activate) your Second Wind\b/i.test(sentence), wind);

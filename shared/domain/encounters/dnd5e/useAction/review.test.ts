@@ -548,6 +548,29 @@ describe("replacing concentration", () => {
 });
 
 describe("what the board gives each seat", () => {
+  test("stabilization eligibility follows visible HP, death and the NPC’s death save setting", () => {
+    const roster = normalizeRoster(state(2));
+    const [actor, target] = roster.entityStates;
+    const facts = (gm: boolean, deathSaves = true) => actionBoardFacts(roster, "run", gm, actor, [target],
+      () => ({ name: "Scout", role: "npc", settings: { combat: { deathSaves } } })).participants[0];
+    expect(facts(false)).not.toHaveProperty("canStabilize");
+    expect(facts(true).canStabilize).toBe(false);
+    target.currentHp = 0;
+    target.stable = true;
+    expect(facts(false)).not.toHaveProperty("canStabilize");
+    expect(facts(true).canStabilize).toBe(true);
+    expect(facts(true, false).canStabilize).toBe(false);
+    roster.settings.visibility.monsterHp = "exact";
+    expect(facts(false).canStabilize).toBe(true);
+    target.displayName = "Stranger";
+    expect(facts(false)).not.toHaveProperty("canStabilize");
+    target.exhaustion = 6;
+    expect(facts(true).canStabilize).toBe(false);
+    target.exhaustion = 0;
+    target.conditions = [{ name: "Dead", duration: null, startedOnRound: null }];
+    expect(facts(true).canStabilize).toBe(false);
+  });
+
   test("the actor's own hold, and a creature's type for the GM alone", () => {
     const roster = normalizeRoster(state(3));
     const applied = changeEffects(normalizeEffects(roster), roster, { type: "apply", source: 0, targets: [{ instanceId: 2 }], preset: { name: "Hold", concentration: true } })!;

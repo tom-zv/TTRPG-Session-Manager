@@ -9,6 +9,7 @@ import fc from 'fast-check';
 import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
 import { DnD5eEventProcessor } from './EventProcessor.js';
 import type { DnD5eEncounterEvent, EntityEvent } from './types.js';
+import { isStable } from "../entity.js";
 import { openingPartyPcs } from './modules/global.js';
 import { state, entity, damage, bury, add } from '../testSupport.js';
 
@@ -65,6 +66,44 @@ test("Damage preserves death-save counters when it reaches zero or hits an entit
     const s = state(1); Object.assign(s.entityStates[0], { currentHp, deathSaveSuccesses: 2, deathSaveFailures: 1 });
     apply(s, damage(0, 5));
     expect(s.entityStates[0]).toMatchObject({ currentHp: 0, deathSaveSuccesses: 2, deathSaveFailures: 1, inGrave: false });
+  }
+});
+
+test("Stability clears both counters without waking the target, and damage ends it even through temporary HP.", () => {
+  for (const legacy of [false, true]) {
+    const s = normalize(state(1, { entityStates: [entity({ currentHp: 0, deathSaveSuccesses: legacy ? 3 : 2, deathSaveFailures: 2 })] }));
+    if (!legacy) {
+      apply(s, { type: "stabilize", values: { targetId: 0 } });
+      expect(s.entityStates[0]).toMatchObject({ stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
+    }
+    apply(s, { type: "setTempHp", values: { targetId: 0, tempHp: 4 } });
+    apply(s, damage(0, 0));
+    expect(isStable(s.entityStates[0])).toBe(true);
+    apply(s, damage(0, 2));
+    expect(isStable(s.entityStates[0])).toBe(false);
+    expect(s.entityStates[0]).toMatchObject({ currentHp: 0, tempHp: 2, deathSaveSuccesses: 0, deathSaveFailures: 0 });
+  }
+});
+
+test("Corrections, recovery and reseeding cannot leave a stale Stable flag for the next fall.", () => {
+  for (const event of [
+    { type: "setDeathSaves", values: { targetId: 0, successes: 0, failures: 1 } },
+    { type: "heal", values: { targetId: 0, amount: 1 } },
+    { type: "setCurrentHp", values: { targetId: 0, hp: 5 } },
+    { type: "restoreFromGrave", values: { targetId: 0, hp: 1 } },
+    { type: "seedPcVitals", values: { targetId: 0, carryRevision: 3 } },
+    { type: "resetEncounter", values: {} },
+  ] satisfies DnD5eEncounterEvent[]) {
+    const s = normalize(state(1, { entityStates: [entity({ currentHp: 0, stable: true })] }));
+    if (event.type === "restoreFromGrave") {
+      apply(s, bury(0));
+      apply(s, { type: "restoreFromGrave", values: { targetId: 0, hp: 0 } });
+      expect(s.entityStates[0].stable).toBe(true);
+      apply(s, bury(0));
+    }
+    apply(s, event);
+    apply(s, { type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
+    expect(isStable(s.entityStates[0]), event.type).toBe(false);
   }
 });
 
@@ -328,6 +367,7 @@ test("An event targeting a missing entity throws before changing the encounter."
     setConditions: { type: 'setConditions', values: { targetId: 99, conditions: [] } },
     seedPcVitals: { type: 'seedPcVitals', values: { targetId: 99, carryRevision: 0 } },
     setHidden: { type: 'setHidden', values: { targetId: 99, hidden: true } },
+    stabilize: { type: 'stabilize', values: { targetId: 99 } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
     setReactionUsed: { type: 'setReactionUsed', values: { targetId: 99, used: true } },
     namedReaction: { type: 'namedReaction', values: { targetId: 99 } },

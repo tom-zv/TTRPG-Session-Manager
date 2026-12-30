@@ -1,7 +1,7 @@
 import { publicIdentityOf, type IdentityProfile } from "./publicIdentity.js";
 import { usesDeathSaves, type EntitySettings } from "./settings.js";
 import { hpDisplayFor } from "./view.js";
-import type { DnD5eEntityState } from "./entity.js";
+import type { DnD5eEntity, DnD5eEntityState } from "./entity.js";
 import type { UseIntent, UseBoard } from "./useAction/types.js";
 import { currentSlot, turnToken } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
@@ -59,7 +59,8 @@ function spellHitRiders(state: EffectsState, caster: number) {
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
-  members: readonly (DnD5eEntityState & { identity?: { disguised: boolean } })[], profileOf: (id: number) => IdentityProfile & { settings?: EntitySettings; creatureType?: string | null } | undefined,
+  members: readonly (DnD5eEntityState & Pick<DnD5eEntity, "identity">)[],
+  profileOf: (id: number) => IdentityProfile & { settings?: EntitySettings; creatureType?: string | null } | undefined,
 ): UseBoard {
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
