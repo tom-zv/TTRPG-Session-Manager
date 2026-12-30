@@ -11,7 +11,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.head, .amount, .cost, .heading, .targetLine, .actions, .choice, .wait, .name, .cost label, .marks {
+.head, .amount, .cost, .heading, .targetLine, .actions, .choice, .wait, .name, .cost label, .tick, .marks {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -57,14 +57,17 @@
 .head h2, .heading h3, .surface p { margin: 0; }
 .head h2 { font: 600 var(--fs-xl)/1.12 var(--enc-serif); color: var(--enc-gold); }
 .scroll { overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
-/* The phone drawer scrolls the whole form, including Send. Let swipes reach its scroll boundary. */
+/* In the phone drawer and a short side pane the outer scroller owns the whole form. */
 :global(.dialog-content) > .editor .scroll { overscroll-behavior: auto; }
+@media (max-height: 500px) {
+  .scroll { overscroll-behavior: auto; }
+}
 .line, .choice, .recipient, .amount, .cost, .alert, .wait { padding: 10px 16px; border-bottom: 1px solid var(--enc-line); }
 .cost, .heading, .targetLine { flex-wrap: wrap; justify-content: space-between; }
 .cost { padding-block: 6px; }
 .cost strong { color: var(--pewter-text); }
 .tick { cursor: pointer; min-height: 36px; }
-.tick input { width: 16px; height: 16px; accent-color: var(--enc-primary); }
+.tick input { flex: none; width: 16px; height: 16px; accent-color: var(--enc-primary); }
 .strike select, .cost select, .amount input, .note textarea {
   border: 1px solid var(--pewter-edge);
   background: var(--enc-band);
@@ -88,7 +91,7 @@
 .name small { font-size: var(--fs-xs); color: var(--enc-blue); font-weight: 600; }
 .strike select { min-width: 0; flex: 1; }
 .strike .amount { border: none; }
-.strike .tick { display: flex; align-items: center; gap: 8px; padding-inline: 12px; }
+.strike .tick { padding-inline: 12px; }
 .strike .marks, .strike .result { padding: 4px 12px 8px; }
 .strike .marks button { flex: 1; }
 .recipient { padding-block: 8px; }
@@ -149,6 +152,8 @@
 .actions { justify-content: space-between; }
 .actions :global(.btn:last-child) { flex: 1; min-height: 40px; }
 @container (width < 390px) {
+  .head { gap: 6px; }
+  .head h2 { font-size: var(--fs-lg); }
   .head, .foot, .heading, .cost, .line, .recipient, .alert, .wait, .amount, .choice { padding-inline: 12px; }
   .head, .foot { padding-block: 9px; }
   .cost { gap: 2px 8px; }
