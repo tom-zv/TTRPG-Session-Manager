@@ -18,7 +18,7 @@ export const RECOVERY_SPELLS: readonly SpellDefinition[] = [
     targeting: { who: "self", max: { base: 1, perLevel: 0 }, facts: [] },
     resolution: { kind: "tempHp", dice: { count: 0, sides: 0, perLevel: 0 }, flat: 5, flatPerLevel: 5,
       lasting: { preset: "core/spells/armor-of-agathys", conditions: [], concentration: false } },
-    slotReminder: above => `A creature that hits with a melee attack roll takes ${5 * (above + 1)} Cold damage, rolled by nobody and dealt at the table. Ends when no Temporary HP remain.`,
+    slotReminder: above => `A creature that hits with a melee attack roll takes ${5 * (above + 1)} Cold damage. Deal it with Damage. Ends when no Temporary HP remain.`,
   },
   {
     // PHB 2024 p. 284
