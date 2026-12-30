@@ -322,17 +322,21 @@ test.skipIf(!pinned)("Mass Heal gives each creature its own share for one slot, 
   expect(await standing()).toEqual(after);
 });
 
-test.skipIf(!pinned)("a returned Mass Heal keeps the GM's share for each creature the player left unchanged", async () => {
+test.skipIf(!pinned)("a returned Mass Heal keeps the GM's share, or its absence, for each creature the player left unchanged", async () => {
   const t = await highCleric("Mass Heal");
   const use = t.cast([ORIN, COPY], { kind: "heal", amounts: [{ instanceId: ORIN, amount: 10 }, { instanceId: COPY, amount: 20 }] });
   const { useId, controllerRevision, intent } = use;
   const url = `/api/dnd5e/encounters/${t.encounterId}/history/${intent.turn.runId}/proposals`;
   const send = { kind: "send", useId, controllerRevision, intent };
   await asToken(t.http.post(url), t.mira.token).send({ ...send, revision: 0 }).expect(200);
-  const review = { targets: [t.copy(ORIN), t.copy(LIN)], rolls: { kind: "heal", amounts: [{ instanceId: ORIN, amount: 4 }, { instanceId: LIN, amount: 6 }] } };
-  await asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the targets.", review }).expect(200);
+  // The GM changes one share, leaves the copy's open and adds LIN.
+  const share = (instanceId: number, amount: number) => ({ instanceId, amount });
+  const review = { targets: [ORIN, COPY, LIN].map(t.copy), rolls: { kind: "heal", amounts: [share(ORIN, 4), share(LIN, 6)] } };
+  const back = (amounts: object[]) => asToken(t.http.post(url), t.gm.token).send({ kind: "return", useId, revision: 1, note: "Check the targets.",
+    review: { ...review, rolls: { kind: "heal", amounts } } });
+  await back([share(ORIN, 4), share(ORIN, 5)]).expect(400);
+  await back(review.rolls.amounts).expect(200);
   await asToken(t.http.post(url), t.mira.token).send({ ...send, revision: 2 }).expect(200);
   const { body } = await asToken(t.http.get(url), t.gm.token).expect(200);
-  // LIN has no amount from the player, so the GM's stands.
   expect(body).toMatchObject({ proposals: [{ review }] });
 });
