@@ -13,7 +13,7 @@ type MemberFields = Omit<DnD5eEntityState, "instanceId" | "templateId">;
 const boardKeys = new Set<keyof BoardFields>(["settings", "currentRound", "currentTurn", "initiativeOrder", "secondaryPcIds"]);
 const memberKeys = new Set<keyof MemberFields>([
   "pcCarryRevision", "hpTypedOver", "exhaustion", "inGrave", "burial", "hidden", "displayName", "displayNameSource", "publicIdentity", "group", "initiative",
-  "maxHp", "currentHp", "tempHp", "isConcentrating", "deathSaveSuccesses", "deathSaveFailures",
+  "maxHp", "currentHp", "tempHp", "isConcentrating", "deathSaveSuccesses", "deathSaveFailures", "stable",
   "reactionUsed", "conditions", "initiativeEntered", "privateLabel", "affiliation", "affiliationSource", "inReserve",
 ]);
 

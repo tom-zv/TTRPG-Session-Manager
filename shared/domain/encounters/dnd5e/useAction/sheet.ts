@@ -61,6 +61,9 @@ function spellCoverage({ definition, needsFocus, spell }: FoundSpell, sheet: PcS
     if (spell.rights?.poolId || spell.freeUsePoolId) notes.push("Use the sheet and manual tools for a free cast.");
     if (sheet.build.features.some(feature => feature.source.name === "Psionic Sorcery")) notes.push("Use the sheet and manual tools for a cast with Sorcery Points.");
   }
+  if (definition.resolution.kind === "stabilize") {
+    notes.push(`Within ${15 * 2 ** (sheet.calculated.cantripMultiplier - 1)} feet, without Total Cover. A living target at 0 HP stays Unconscious. Track recovery after 1d4 hours at the table.`);
+  }
   if (definition.key === "xphb/guiding-bolt") {
     if (sheet.build.features.some(feature => feature.source.name === "Spell Sniper")) notes.push("Check Spell Sniper for range, cover and close combat.");
     if (spell.druidGrant === "circle") notes.push("Hold the Star Map for this grant.");
@@ -89,7 +92,7 @@ function findSpell(sheet: PcSheet, source: SpellSource, evidence: UseEvidence): 
   if (!definition) {
     return refused("unsupported", named.length ? "This printing has not been reviewed. Cast it from the sheet." : "This spell has not been reviewed. Cast it from the sheet.");
   }
-  if ((definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") &&
+  if ((definition.resolution.kind === "stabilize" || definition.key === "xphb/arms-of-hadar" || definition.key === "xphb/shatter") &&
       sheet.calculated.spells.some(other => other !== spell && sameName(other.name, spell.name))) {
     return refused("ambiguous", "More than one grant names this spell. Cast it from its source on the sheet and resolve it manually.");
   }
@@ -154,6 +157,7 @@ function spellResolution({ resolution, targeting }: SpellDefinition, spell: PcSp
         } }),
       };
     }
+    case "stabilize": return { kind: "stabilize", range: 15 * 2 ** above };
     case "buff": return { kind: "buff", lasting: resolution.lasting };
   }
 }

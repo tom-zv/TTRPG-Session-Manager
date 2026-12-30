@@ -23,6 +23,7 @@ export type UseSource =
   | { kind: "creatureAction"; section: string; name: string };
 
 export type UseDefinitionKey =
+  | "xphb/spare-the-dying"
   | "xphb/arms-of-hadar" | "xphb/shatter"
   | "xphb/guiding-bolt" | "xphb/shocking-grasp"
   | "xphb/chill-touch" | "xphb/ray-of-frost" | "xphb/starry-wisp" | "xphb/thorn-whip"
@@ -92,6 +93,7 @@ export interface UseStrike {
 
 /** Entered results. A missing one is unanswered, never a miss, a pass or a zero. */
 export type UseRolls =
+  | { kind: "stabilize" }
   | { kind: "heal"; total?: number }
   | { kind: "attacks"; attacks: UseStrike[] }
   | {
@@ -152,6 +154,7 @@ export interface UseLasting {
 }
 
 export type UseResolution =
+  | { kind: "stabilize"; range: number; lasting?: never }
   | { kind: "heal"; roll: UseRoll }
   | {
     kind: "attacks"; count: number; unit: "Ray" | "Beam"; bonus: number; damage: UseDamagePart; lasting?: never;
@@ -244,6 +247,8 @@ export interface UseParticipant extends UseMember, Pick<DnD5eEntityState, "inGra
   hitRider?: string;
   /** GM only. Compare current and maximum HP, ignoring temporary HP. */
   wounded?: boolean;
+  /** Absent when only the GM can judge the target. */
+  canStabilize?: boolean;
 }
 
 export interface UseActor extends UseParticipant, Pick<DnD5eEntityState, "currentHp"> {
@@ -290,6 +295,7 @@ export type UseOutcome = UseMember & {
   result?: UseAttackGrade | UseSaveMark;
   effect:
     | { kind: "none" }
+    | { kind: "stabilize" }
     | { kind: "heal"; amount: number }
     /** Whole portions with the share to take of each, as the damage review reads them. */
     | { kind: "damage"; portions: DamagePortion[]; share: RolledShare };

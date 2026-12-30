@@ -146,6 +146,14 @@ function settle(use: BoundUse, rolls: UseRolls, targets: readonly UseParticipant
       (!("agonizing" in resolution) || !resolution.agonizing || rolls.kind === "attack" && (!rolls.grade || rolls.grade === "miss"))) {
     issues.block("answer", "Agonizing Blast does not apply to this roll.");
   }
+  if (resolution.kind === "stabilize" && rolls.kind === "stabilize") {
+    for (const target of targets) {
+      if (target.canStabilize === false || seat === "gm" && target.canStabilize === undefined) {
+        issues.block("targetKind", "Choose a living creature at 0 HP that uses death saves.", { instanceId: target.instanceId });
+      }
+    }
+    return { rolls, outcomes: targets.map(target => ({ ...member(target), effect: { kind: "stabilize" }, affected: false })) };
+  }
   if (resolution.kind === "heal" && rolls.kind === "heal") {
     const total = checkTotal(rolls.total, resolution.roll, issues, "the healing");
     return { rolls, outcomes: total === undefined ? [] : targets.map(target => ({ ...member(target), effect: { kind: "heal", amount: total }, affected: false })) };
@@ -276,6 +284,7 @@ function routeOf(use: BoundUse, board: UseBoard, chosen: readonly UseMember[], t
   if (board.seat === "gm") return "direct";
   const friendly = targets.length === chosen.length && targets.every(target => sameMember(target, board.actor)
     || target.affiliation === "party" || target.affiliation === "ally");
+  if (use.resolution.kind === "stabilize") return friendly && targets.every(row => row.canStabilize !== undefined) ? "direct" : "gm";
   return (use.resolution.kind === "heal" || use.resolution.kind === "buff") && friendly ? "direct" : "gm";
 }
 

@@ -85,7 +85,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
     return typeof value === "boolean" ? value : undefined;
   };
   const readRolls = (raw: unknown): UseRolls => {
-    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "attacks", "save", "buff"]);
+    const kind = oneOf(isPlainObject(raw) ? raw.kind : undefined, "rolls.kind", ["heal", "attack", "attacks", "save", "buff", "stabilize"]);
     switch (kind) {
       case "heal": {
         const { total } = object(raw, "rolls", ["kind", "total"]);
@@ -128,6 +128,7 @@ export function parseUseIntent(value: unknown): WriteValidation<UseIntent> {
             return { instanceId: whole(instanceId, `${path}.instanceId`), mark: oneOf(mark, `${path}.mark`, ["pass", "fail"]) };
           }) };
       }
+      case "stabilize":
       case "buff":
         object(raw, "rolls", ["kind"]);
         return { kind };

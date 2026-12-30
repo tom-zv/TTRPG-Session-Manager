@@ -1,4 +1,4 @@
-import type { DnD5eEntity } from "../entity.js";
+import { isStable, type DnD5eEntity } from "../entity.js";
 import { usesDeathSaves } from "../settings.js";
 import { reconcileEffects } from "./applications.js";
 import type { ApplicationSource, EffectsState } from "./effectsState.js";
@@ -64,7 +64,7 @@ export function moveConsequences(board: RosterState, member: DnD5eEntity, templa
     ...(passes && { turn: { ended: acting, next, ...(after.currentRound !== board.currentRound && { round: after.currentRound }) } }),
     ...(effects.manualConcentration.includes(instanceId) && !left.manualConcentration.includes(instanceId) && { concentration: true as const }),
     ...(currentHp > 0 ? { hp: currentHp }
-      : usesDeathSaves(member) && successes < 3 && failures < 3 && { deathSaves: { successes, failures } }),
+      : usesDeathSaves(member) && !isStable(member) && failures < 3 && { deathSaves: { successes, failures } }),
   };
   return result.turn || ended.length || result.concentration || checks || result.deathSaves || result.hp ? result : null;
 }

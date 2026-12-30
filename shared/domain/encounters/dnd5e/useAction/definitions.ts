@@ -14,6 +14,7 @@ interface SpellDice {
 }
 
 type SpellResolution =
+  | { kind: "stabilize"; lasting?: never }
   | { kind: "heal"; dice: SpellDice; plus: "castingModifier" }
   | { kind: "attacks"; unit: "Ray" | "Beam"; damageType: string; dice: { count: number; sides: number }; lasting?: never }
   | { kind: "attack"; melee?: boolean; damageType: string; dice: SpellDice; lasting?: UseLasting }
@@ -52,6 +53,12 @@ function saveForHalf(ability: PcAbility, damageType: "fire" | "lightning" | "thu
 const IGNITION = "Flammable objects that nobody wears or carries start burning.";
 
 export const SPELL_DEFINITIONS: readonly SpellDefinition[] = [
+  {
+    // PHB 2024 pp. 29, 318
+    key: "xphb/spare-the-dying", revision: 1, name: "Spare the Dying", book: "XPHB", level: 0, text: "293yluolchi", timing: "action", applies: true,
+    targeting: { who: "creature", max: { base: 1, perLevel: 0 }, facts: ["range"] },
+    resolution: { kind: "stabilize" },
+  },
   {
     // PHB 2024 p. 239
     key: "xphb/acid-splash", revision: 1, name: "Acid Splash", book: "XPHB", level: 0, text: "0bk6pobeuwg", timing: "action", applies: true,

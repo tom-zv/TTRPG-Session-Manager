@@ -1,4 +1,6 @@
 import { publicIdentityOf, type IdentityProfile } from "./publicIdentity.js";
+import { usesDeathSaves, type EntitySettings } from "./settings.js";
+import { hpDisplayFor } from "./view.js";
 import type { DnD5eEntityState } from "./entity.js";
 import type { UseIntent, UseBoard } from "./useAction/types.js";
 import { currentSlot, turnToken } from "./combat/turnSlots.js";
@@ -57,7 +59,7 @@ function spellHitRiders(state: EffectsState, caster: number) {
 /** Build the same seat-specific review on both sides. Only a legacy PC needs a default side. */
 export function actionBoardFacts(
   board: RosterState, runId: string, gm: boolean, actor: DnD5eEntityState,
-  members: readonly DnD5eEntityState[], profileOf: (id: number) => IdentityProfile & { creatureType?: string | null } | undefined,
+  members: readonly (DnD5eEntityState & { identity?: { disguised: boolean } })[], profileOf: (id: number) => IdentityProfile & { settings?: EntitySettings; creatureType?: string | null } | undefined,
 ): UseBoard {
   const state = normalizeEffects(board);
   const effects = projectEffects(state, actor.instanceId);
@@ -70,9 +72,12 @@ export function actionBoardFacts(
       conditions: [...actor.conditions ?? [], ...[...effects.badges.keys()].map(name => ({ name }))] },
     participants: members.filter(row => gm || !row.hidden).map(row => {
       const profile = profileOf(row.templateId);
+      const exact = profile && hpDisplayFor({ isGm: gm, userId: undefined }, profile, board.settings) === "exact";
+      const visible = exact && (gm || !(row.identity ?? publicIdentityOf(row, profile)).disguised);
       return {
         instanceId: row.instanceId, templateId: row.templateId, inGrave: row.inGrave, inReserve: row.inReserve,
         affiliation: directBenefitTarget(row, profile) ? "ally" : row.affiliation,
+        ...(visible && { canStabilize: row.currentHp === 0 && usesDeathSaves(profile) && !deadForHealing(board, row) }),
         ...(gm && { wounded: row.currentHp < row.maxHp }),
         ...(gm && profile?.creatureType && { creatureType: profile.creatureType }),
         ...(riders?.has(row.instanceId) && { hitRider: riders.get(row.instanceId) }),

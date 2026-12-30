@@ -1,11 +1,12 @@
 import { PartialEntityHandlerMap } from "../types.js";
-import { applyDamage, DnD5eEntityState } from "../../entity.js";
+import { applyDamage, DnD5eEntityState, isStable } from "../../entity.js";
 
 /**
  * Assign current HP. Recovering from 0 HP clears the death-save counters.
  */
 function assignCurrentHp(entity: DnD5eEntityState, hp: number): void {
   if (entity.currentHp === 0 && hp > 0) {
+    delete entity.stable;
     entity.deathSaveSuccesses = 0;
     entity.deathSaveFailures = 0;
   }
@@ -15,6 +16,13 @@ function assignCurrentHp(entity: DnD5eEntityState, hp: number): void {
 // TODO add stat logging
 export const hpHandlers = {
   damage(_s, entity, event){
+    // A positive hit counts even when temporary HP absorbs all of it. The table
+    // still records any failures, critical hit or instant death separately.
+    if (event.values.amount > 0 && isStable(entity)) {
+      delete entity.stable;
+      entity.deathSaveSuccesses = 0;
+      entity.deathSaveFailures = 0;
+    }
     Object.assign(entity, applyDamage(entity, event.values.amount, event.values.stayAtOne));
   },
 

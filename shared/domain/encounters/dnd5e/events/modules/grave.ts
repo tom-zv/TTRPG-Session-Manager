@@ -18,11 +18,18 @@ export const graveHandlers = {
     // The server refuses more than the maximum. Only older records still raise it here.
     restored.maxHp = Math.max(restored.maxHp, restored.currentHp);
     if (restored.currentHp > 0) {
+      delete restored.stable;
       restored.deathSaveSuccesses = 0;
       restored.deathSaveFailures = 0;
     }
   },
+  stabilize(_state, entity) {
+    entity.stable = true;
+    entity.deathSaveSuccesses = 0;
+    entity.deathSaveFailures = 0;
+  },
   setDeathSaves(_state, entity, event) {
+    delete entity.stable;
     entity.deathSaveSuccesses = event.values.successes;
     entity.deathSaveFailures = event.values.failures;
   },

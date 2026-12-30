@@ -132,6 +132,7 @@ export const globalHandler = {
           conditions: [],
         };
         delete reset.burial;
+        delete reset.stable;
         delete reset.pcCarryRevision;
         delete reset.hpTypedOver;
         delete reset.exhaustion;

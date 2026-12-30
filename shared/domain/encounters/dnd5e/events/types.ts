@@ -61,6 +61,8 @@ export type DnD5eEncounterEvent =
       /** Request only. The board the GM reviewed, when the choice depended on whose turn it was. */
       expectedVersion?: number } & ArrivalPlace>
   | GlobalEventBase<'updateEncounterSettings', { patch: EncounterSettingsPatch }>
+  /** Replay only. A resolved cast or the third actual success stops further saves. */
+  | TargetedEventBase<'stabilize'>
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
   /** The one-tap personal reaction mark. Only a true turn start (`nextTurn`) refreshes it. */
   | TargetedEventBase<'setReactionUsed', { used: boolean }>

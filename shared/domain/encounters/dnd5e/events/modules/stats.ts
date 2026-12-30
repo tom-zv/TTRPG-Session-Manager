@@ -40,6 +40,7 @@ export const statHandlers = {
     entity.pcCarryRevision = carryRevision;
     if (hpTypedOver) entity.hpTypedOver = { ...hpTypedOver };
     else delete entity.hpTypedOver;
+    delete entity.stable;
     entity.deathSaveSuccesses = 0;
     entity.deathSaveFailures = 0;
     if (vitals) {

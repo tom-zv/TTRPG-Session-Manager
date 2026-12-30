@@ -251,8 +251,14 @@ export interface DnD5eEntityState {
   isConcentrating: boolean;
   deathSaveSuccesses: number;
   deathSaveFailures: number;
+  /** Stabilized at zero HP. Older boards kept the three successful saves instead. */
+  stable?: true;
   reactionUsed: boolean;
   conditions: DnD5eCombatCondition[] | null;
+}
+
+export function isStable(member: Pick<DnD5eEntityState, "currentHp" | "stable" | "deathSaveSuccesses" | "deathSaveFailures">) {
+  return member.currentHp === 0 && member.deathSaveFailures < 3 && (member.stable === true || member.deathSaveSuccesses >= 3);
 }
 
 /** What put a member in the grave, written by the server alone. */
