@@ -10,7 +10,7 @@ export const registry: Record<Family, BuildPack> = { spells, features, items, mo
 // promoting its revision here, including any consumers of shared spell rules.
 export const reviewed = {
   spells: {
-    revision: "fa3698816b0d4f8300b040213d570379b9ff235dd529763c9c4aad697d9703c1",
+    revision: "af123a1266af672459c6afb0b44bfeeb24ba39058846cd206838c16bfbc4c06c",
     candidates: 667, effects: 319, mapped: 674, excluded: 173,
   },
   features: {
