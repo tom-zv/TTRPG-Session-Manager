@@ -10,6 +10,7 @@ import { PC_AWARD_MARK, PC_COPY_MARK } from "./pcAcquire/marks.js";
 export interface BeastPrintings {
   ranger?: number; hunter?: number; beastMaster?: number; beastMastery?: number; petSpecialization?: number;
   companion?: number;
+  drakewarden?: number; drakeHeading?: number; drake?: number; fang?: number; breath?: number; perfected?: number;
   /** The level 3 feature of the revised subclass, which gives Primal Companion on both routes. */
   heading?: number;
   /** The 2014 subclass on loan to a revised parent, its level 3 feature, and the two companions that one chooses between. */
@@ -38,6 +39,10 @@ export function beastBranch({ level, origin, subclass }: PcClass, printed: Beast
 export const winterBranch = ({ level, origin, subclass }: PcClass, printed: BeastPrintings) => level >= 3 && printed.winterWalker !== undefined
   && subclass?.catalogId === printed.winterWalker && origin.catalogId !== undefined && !!printed.classes?.has(origin.catalogId);
 
+export const isDrakewarden = ({ level, origin, subclass }: PcClass, printed: BeastPrintings) =>
+  level >= 3 && !!printed.drakewarden && subclass?.catalogId === printed.drakewarden
+  && !!origin.catalogId && (origin.catalogId === printed.ranger || origin.catalogId === printed.hunter);
+
 const givers = ({ source, from }: PcFeature): string[] => [
   ...(source.applied ?? []).flatMap(mark => mark.startsWith(PC_AWARD_MARK) ? [mark.slice(PC_AWARD_MARK.length)] : []),
   ...(from?.choice.startsWith(OLDER_CHOICE) ? [from.ref] : []),
@@ -60,7 +65,7 @@ function awarded(build: PcBuild, feature: PcFeature, printed: BeastPrintings, se
     if (!giver) return true;
     if (giver.classId !== classId || seen.includes(giver.id)) return false;
     const linked = giver.source.catalogId;
-    return (unmarked(giver) && linked !== undefined && [printed.heading, printed.olderHeading, printed.winterHeading].includes(linked))
+    return (unmarked(giver) && linked !== undefined && [printed.heading, printed.olderHeading, printed.winterHeading, printed.drakeHeading].includes(linked))
       || awarded(build, giver, printed, [...seen, feature.id]);
   });
 }
@@ -93,9 +98,15 @@ export function olderCompanion(build: PcBuild, classId: PcClassId, printed: Beas
 export function settleBeastAwards(stored: PcBuild | null | undefined, build: PcBuild, printed: BeastPrintings): PcBuild {
   const levels = new Map([[printed.heading, 3], [printed.companion, 3], [printed.petSpecialization, 6],
     [printed.olderHeading, 3], [printed.bond, 3], [printed.olderCompanion, 3],
+    [printed.drakeHeading, 3], [printed.drake, 3], [printed.fang, 7], [printed.breath, 11], [printed.perfected, 15],
     [printed.winterHeading, 3], [printed.rime, 3], [printed.haunt, 15]].flatMap(([id, level]) => id ? [[id, level!] as const] : []));
   const winter = new Set([printed.winterHeading, printed.rime, printed.haunt]);
-  const holds = (entry: PcClass, catalogId: number) => winter.has(catalogId) ? winterBranch(entry, printed) : !!beastBranch(entry, printed);
+  const drake = new Set([printed.drakeHeading, printed.drake, printed.fang, printed.breath, printed.perfected]);
+  const holds = (entry: PcClass, catalogId: number) => {
+    if (winter.has(catalogId)) return winterBranch(entry, printed);
+    if (drake.has(catalogId)) return isDrakewarden(entry, printed);
+    return !!beastBranch(entry, printed);
+  };
   const added = (row: PcFeature) => !stored?.features.some(held => held.id === row.id && held.source.catalogId === row.source.catalogId);
   /** The copy that works: awarded, or unmarked where the same class had already reached it in the earlier save. */
   const working = (row: PcFeature, catalogId: number) => {

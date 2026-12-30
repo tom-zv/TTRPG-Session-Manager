@@ -9,6 +9,7 @@ import { linkedBeastPools, withOneBeastSpell } from "./pcBeastSpell.js";
 import { bondedMax, planBondedBeast, restBondedBeast, type BondOptions } from "./pcBondedBeast.js";
 import { pcSpellItemBonuses } from "./pcCastingItems.js";
 import { pcIncapacitated } from "./pcConditions.js";
+import { drakeCompanion, planDrake, restDrake, settleDrake } from "./pcDrakewarden.js";
 import { pcHeldMasteries } from "./pcMastery.js";
 import { PET_FAMILIES, sameFamily, SPECIALIZATIONS, type BeastSpecialization } from "./pcPetFamilies.js";
 import { hasPcConditionExpired, pcGrantedEffects } from "./pcSheet.js";
@@ -153,7 +154,8 @@ export function settleRangerPlay(
   const grants = printed ? primalBeastGrants(build, printed) : [];
   // A use counted by a counter that goes with this save stays used.
   const spent = withOneBeastSpell(withOneBeastSpell(play, pools(stored)), pools(build));
-  return settlePrimalBeast(followBeastMastery(spent, stored, moved, build), grants, build);
+  const kept = settlePrimalBeast(followBeastMastery(spent, stored, moved, build), grants, build);
+  return printed ? settleDrake(kept, stored, build, printed, !!grants.length) : kept;
 }
 
 export function withoutPrimalBeast(play: PcPlayState): PcPlayState {
@@ -238,7 +240,10 @@ function body(sheet: PcSheet, grant: PrimalBeastGrant, level: number, damage: Be
   return { ...next, hp: beastMax(grant, next, level) };
 }
 
-export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spendSlot: (poolId: PcPoolId) => BeastPlan, options: BondOptions = {}): BeastPlan {
+export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend: (poolId: PcPoolId) => BeastPlan, options: BondOptions = {}): BeastPlan {
+  const drake = drakeCompanion(sheet);
+  if (drake) return planDrake(sheet, drake, action, spend);
+  if (action.type === "summonDrake" || action.type === "breath") return refuseBeast("Only a Drakewarden can do that.");
   const bonded = bondedCompanion(sheet);
   if (bonded) return planBondedBeast(sheet, bonded, action, options);
   const companion = primalCompanion(sheet);
@@ -271,7 +276,7 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
       if (hp || beast.returning) return refuseBeast(hp ? "The beast has not fallen." : "The slot is already spent. The beast returns after 1 minute.");
       if (pcIncapacitated(sheet.vitals)) return refuseBeast(`You can’t take ${grant.printing ? "an" : "a Magic"} action right now.`);
       if (!revivalSlots(sheet.calculated.pools).some(pool => pool.id === action.poolId)) return refuseBeast("Choose a spell slot.", "resource");
-      const paid = spendSlot(action.poolId);
+      const paid = spend(action.poolId);
       return "ok" in paid ? paid : store({ ...beast, returning: true }, paid.change.play);
     }
     case "return": {
@@ -306,15 +311,17 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
 
 /** The beast's share of a rest that was finished. A fallen or returning beast gains nothing from it. */
 export function restPrimalBeast(sheet: PcSheet, rested: PcPlayState, rest: Completed): BeastFailure | undefined {
-  const bonded = bondedCompanion(sheet);
-  if (bonded) {
-    if (rest.kind === "long") delete rested.beastSpellSpent;
-    return restBondedBeast(bonded, rested, rest);
+  if (rest.kind === "long") {
+    delete rested.retiredDrakeUses;
+    delete rested.beastSpellSpent;
   }
+  const drake = drakeCompanion(sheet);
+  if (drake) return restDrake(drake, rested, rest);
+  const bonded = bondedCompanion(sheet);
+  if (bonded) return restBondedBeast(bonded, rested, rest);
   const companion = primalCompanion(sheet);
   const beast = companion?.beast;
   if (rest.beast && beast?.stamp !== rest.beast.stamp) return refuseBeast(BEAST_GONE, "stale");
-  if (rest.kind === "long") delete rested.beastSpellSpent;
   if (!companion) return;
   const { grant, level } = companion;
   if (grant.warcraft) {

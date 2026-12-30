@@ -80,7 +80,29 @@ export interface BondedBeast {
 /** `tamed`: the GM agrees that the Hunter can tame a family that needs a separate ability. */
 export interface BeastFamilyChoice { family?: PetFamily; tamed?: true }
 
+export const DRAKE_ESSENCES = ["acid", "cold", "fire", "lightning", "poison"] as const;
+export type DrakeEssence = typeof DRAKE_ESSENCES[number];
+
+/** The FTD awards and their own counters, resolved before catalog links are hidden. */
+export interface DrakeGrant {
+  classId: PcClassId;
+  featureId: PcFeatureId;
+  summon?: PcPoolId;
+  fang: boolean;
+  breath?: PcPoolId;
+  perfected: boolean;
+  resistance?: PcPoolId;
+}
+
+export interface Drake extends Pick<PrimalBeast, "classId" | "featureId" | "hp" | "tempHp" | "hitDiceSpent" | "stamp"> {
+  essence: DrakeEssence;
+}
+
 export type PrimalBeastAction =
+  /** Only a replacement names a body. Only a repeat names a slot. */
+  | { type: "summonDrake"; essence: DrakeEssence; stamp?: number; poolId?: PcPoolId }
+  /** The cone can start at the Ranger even with no drake. */
+  | { type: "breath"; damage: DrakeEssence; poolId?: PcPoolId }
   | ({ type: "summon"; damage?: BeastDamage; mastery?: BeastMasteryAnswer } & BeastFamilyChoice)
   | { type: "damage" | "heal" | "tempHp"; stamp: number; amount: number }
   /** A 2014 companion. After the first one, `stamp` names the dead beast, and the table confirms the 8 hours with the new one. */

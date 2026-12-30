@@ -3,6 +3,7 @@ import { PC_AWARD_MARK } from "./pcAcquire/marks.js";
 import { same } from "./pcAcquire/origins.js";
 import type { BeastPrintings } from "./pcBeastAwards.js";
 import { linkedBeastPools } from "./pcBeastSpell.js";
+import { drakeGrant } from "./pcDrakewarden.js";
 import { primalBeastGrants } from "./pcRangerBeast.js";
 import { PC_SPELL_MARK, pcSpellMarks, type PcGrantSpell } from "./pcSpellGrants.js";
 
@@ -81,7 +82,9 @@ export function pcRangerGrants(build: PcBuild, printed: RangerPrintings): PcShee
   }
   const beasts = primalBeastGrants(build, printed);
   const beastSpellPools = linkedBeastPools(build, printed.petSpecialization);
-  if (beasts.length || beastSpellPools.length) return { ...grants, ...(beasts.length && { beasts }), ...(beastSpellPools.length && { beastSpellPools }) };
+  const drake = !beasts.length && drakeGrant(build, printed);
+  if (drake) grants.drake = drake;
+  if (drake || beasts.length || beastSpellPools.length) return { ...grants, ...(beasts.length && { beasts }), ...(beastSpellPools.length && { beastSpellPools }) };
   return grants.shortRest || grants.reserved.length || grants.marks.length ? grants : undefined;
 }
 

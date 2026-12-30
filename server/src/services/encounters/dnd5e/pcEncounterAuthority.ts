@@ -261,7 +261,10 @@ function carry(pc: LockedPc, instance: DnD5eEntityState, now: number): void {
     ...carried.play, tempHp: instance.tempHp ?? 0, exhaustion: instance.exhaustion ?? play.exhaustion,
     conditions: lastingConditions(instance, now),
   };
-  if (rangerDied(instance)) delete next.primalBeast;
+  if (rangerDied(instance)) {
+    delete next.primalBeast;
+    delete next.drake;
+  }
   const maxChanged = pc.maxHp !== carried.maxHp;
   const hpChanged = maxChanged || (pc.currentHp ?? pc.maxHp) !== carried.currentHp;
   const playChanged = !sameJson(play, next);
