@@ -71,6 +71,11 @@ const spells = {
     description: "Choose a Humanoid that you can see within range. The target must succeed on a Wisdom saving throw or have the {@condition Paralyzed|XPHB} condition for the duration. At the end of each of its turns, the target repeats the save, ending the spell on itself on a success.",
     higherLevels: "You can target one additional Humanoid for each spell slot level above 2.",
   },
+  flameStrike: {
+    id: 111, name: "Flame Strike", level: 5, range: "60 feet", duration: "Instantaneous", concentration: false,
+    description: "A vertical column of brilliant fire roars down from above. Each creature in a 10-foot-radius, 40-foot-high Cylinder centered on a point within range makes a Dexterity saving throw, taking 5d6 Fire damage and 5d6 Radiant damage on a failed save or half as much damage on a successful one.",
+    higherLevels: "The Fire damage and the Radiant damage increase by 1d6 for each spell slot level above 5.",
+  },
   ray: {
     id: 104, name: "Ray of Sickness", level: 1, range: "60 feet", duration: "Instantaneous", concentration: false,
     description: "You shoot a greenish ray at a creature within range. Make a ranged spell attack against the target. On a hit, the target takes 2d8 Poison damage and has the Poisoned condition until the end of your next turn.",
