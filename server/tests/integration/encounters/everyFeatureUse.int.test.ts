@@ -37,7 +37,7 @@ const optionRecords = cached ? (JSON.parse(readFileSync(join(pinnedData, "option
 const TAKERS: { [family: string]: { [book: string]: string } } = {
   "MV:B": { phb: "fighter|phb|battle master|phb", tce: "fighter|phb|battle master|phb", xphb: "fighter|xphb|battle master|xphb", wow: "fighter|xphb|battle master|xphb" },
   RN: { tce: "fighter|phb|rune knight|tce" }, AS: { xge: "fighter|phb|arcane archer|xge", au: "fighter|xphb|arcane archer|au" }, ED: { phb: "monk|phb|four elements|phb" },
-  EI: { xphb: "warlock|xphb" },
+  EI: { xphb: "warlock|xphb", wow: "warlock|xphb", phb: "warlock|phb", xge: "warlock|phb", tce: "warlock|phb" },
 };
 
 /** The records of the feats and species that hold uses, as printed. */
@@ -63,7 +63,9 @@ function wanted(key: string): Wanted {
     const taker = record?.featureType.map(family => TAKERS[family]?.[rest[1]]).find(found => found);
     if (cached && !taker) throw new Error(`${key}: this test knows nobody who takes it.`);
     const [klass, book, ...subclass] = (taker ?? "||").split("|");
-    return { key, klass, book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? 3 };
+    // An invocation without a level comes with the first pick: at level 2 before 2024.
+    const first = record?.featureType.includes("EI") && book === "phb" ? 2 : 3;
+    return { key, klass, book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? first };
   }
   if (kind === "feat" || kind === "species" || kind === "lineage") return { key, klass: "fighter", book: "xphb", level: 5, origin: kind === "feat" ? "feats" : key };
   if (kind !== "classFeature" && kind !== "subclassFeature") throw new Error(`${key}: this test makes no character that holds a ${kind}.`);
