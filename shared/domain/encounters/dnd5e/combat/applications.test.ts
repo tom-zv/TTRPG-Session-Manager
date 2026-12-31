@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { EffectOverrides, EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
 import { state } from "../testSupport.js";
 import {
-  changeEffects, endsWhole, expireEffects, heldConcentration, projectEffects, reconcileEffects, sameConcentration,
+  changeEffects, endsWhole, keptOff, expireEffects, heldConcentration, projectEffects, reconcileEffects, sameConcentration,
 } from "./applications.js";
 import { normalizeEffects } from "./legacyConditions.js";
 import type { ActiveUse } from "./effectsState.js";
@@ -359,6 +359,9 @@ test("ending conditions ends the effect only where nothing else is left of it", 
   expect(on({ conditions })).toBe(true);
   expect(on({ conditions: [...conditions, { name: "blinded" }] })).toBe(false);
   expect(on({ conditions, reminders: [{ context: "active", text: "Takes damage each turn." }] })).toBe(false);
+  expect(on({ conditions, extraAction: true })).toBe(false);
+  expect(keptOff(conditions, [{ name: "poisoned" }]).immune).toBe(true);
+  expect(keptOff(conditions, [{ name: "poisoned" }], { extraAction: true }).immune).toBe(false);
 });
 
 test("an extra ends with the effect it goes with, on each creature that had both", () => {

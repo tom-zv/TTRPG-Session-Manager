@@ -1,3 +1,4 @@
+import { grants } from "shared/domain/dnd5e/effects/spec.js";
 import type { Consequences, HistoryOutcome, OutcomeKind } from "shared/DTO/encounterHistory.js";
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -360,7 +361,7 @@ function compareEffects(before: RestoredState, after: RestoredState, targets: re
       for (const [app, row] of [[was, x], [is, y]] as const) {
         if (!app || !row) continue;
         const rules = recipientEffect(app, row);
-        holds ||= rules.concentration || rules.saves.length > 0 || !!rules.reminders?.length || !!rules.changes?.length ||
+        holds ||= rules.concentration || rules.saves.length > 0 || !!rules.reminders?.length || grants(rules) ||
           !!app.snapshot.damageTiming || app.boundTo !== undefined;
       }
     }

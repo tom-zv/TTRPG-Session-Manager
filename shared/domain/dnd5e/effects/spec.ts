@@ -2,7 +2,7 @@ import type {
   EffectContext, EffectOverrides, EffectPreset, EffectRules, EffectSnapshot, EffectValue,
 } from "../../../DTO/effects/types.js";
 import type { WriteValidation } from "../../writeValidation.js";
-import { validStatChanges } from "../statChange.js";
+import { statChangeTexts, validStatChanges } from "../statChange.js";
 import { conditionImplications, isStandardCondition } from "./conditionRules.js";
 
 type Fields = Record<string, unknown>;
@@ -53,7 +53,29 @@ function duration(value: unknown) {
     && (value.kind === "rounds" || (value.kind === "minutes" && positive(value.count * 10)));
 }
 
-const ruleKeys = ["duration", "concentration", "saves", "conditions", "changes", "extraAction", "endsWhen", "reminders", "reference"];
+/** Every rule of an effect. The compiler asks for a new one here, and whatever copies, shows or keeps rules reads this list.
+ * A `grant` gives its bearer something by itself, with no condition behind it. */
+const RULES: Record<keyof EffectRules, "grant" | "rule"> = {
+  duration: "rule", concentration: "rule", saves: "rule", conditions: "rule", changes: "grant", extraAction: "grant",
+  endsWhen: "rule", reminders: "rule", reference: "rule",
+};
+export const EFFECT_RULES = Object.keys(RULES) as (keyof EffectRules)[];
+export const EFFECT_GRANTS = EFFECT_RULES.filter(key => RULES[key] === "grant");
+
+/** The rules alone, without what else a preset or a snapshot carries. */
+export const rulesOf = <DC>(from: EffectRules<DC>): EffectRules<DC> =>
+  Object.fromEntries(EFFECT_RULES.flatMap(key => from[key] === undefined ? [] : [[key, from[key]]]));
+
+/** Whether an effect gives something that stays when its conditions are gone. */
+export const grants = (rules: EffectRules<unknown>) => EFFECT_GRANTS.some(key => {
+  const value = rules[key];
+  return Array.isArray(value) ? value.length > 0 : !!value;
+});
+
+/** A phrase for each thing it gives. */
+export const grantTexts = ({ changes, extraAction }: Pick<EffectRules, "changes" | "extraAction"> = {}) =>
+  [...statChangeTexts(changes), ...(extraAction ? ["One more action a turn"] : [])];
+
 /** Without null, which only an edit may use to switch it off. */
 function damageTiming(value: unknown) {
   return record(value) && only(value, ["anchor", "boundary"]) && (value.anchor === "source" || value.anchor === "target")
@@ -88,7 +110,7 @@ function validGraph({ conditions = [] }: EffectRules) {
 
 export function validateEffectPreset(input: unknown): WriteValidation<EffectPreset> {
   const labels = ["category", "glyph", "tint", "description"];
-  if (!record(input) || !only(input, ["name", ...labels, "sources", "variants", "damageTiming", ...ruleKeys])) {
+  if (!record(input) || !only(input, ["name", ...labels, "sources", "variants", "damageTiming", ...EFFECT_RULES])) {
     return invalid("", "Expected an effect preset.");
   }
   if (!text(input.name)) return invalid("name", "Enter a name.");
@@ -106,7 +128,7 @@ export function validateEffectPreset(input: unknown): WriteValidation<EffectPres
     if (!record(variant) || !only(variant, ["key", "name", "rules"]) || !text(variant.name)
       || typeof variant.key !== "string" || !text(variant.key) || keys.has(variant.key)) return false;
     keys.add(variant.key);
-    return record(variant.rules) && only(variant.rules, ruleKeys) && !invalidRule(variant.rules);
+    return record(variant.rules) && only(variant.rules, EFFECT_RULES) && !invalidRule(variant.rules);
   })) return invalid("variants", "Expected named variants with distinct keys and valid rules.");
 
   const preset = input as unknown as EffectPreset;
@@ -136,7 +158,7 @@ export function resolveEffectSnapshot(
   const { variants, ...preset } = result.value;
   const variant = variants?.find(v => v.key === variantKey);
   if (variantKey !== undefined && !variant) return invalid("variantKey", "Unknown variant.");
-  if (!record(overrides) || !only(overrides, [...ruleKeys, "suppress", "damageTiming"])) {
+  if (!record(overrides) || !only(overrides, [...EFFECT_RULES, "suppress", "damageTiming"])) {
     return invalid("overrides", "Expected effect rule overrides.");
   }
   const issue = overrides.damageTiming != null && !damageTiming(overrides.damageTiming) ? "damageTiming" : invalidRule(overrides, true);

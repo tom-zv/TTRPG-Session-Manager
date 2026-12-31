@@ -73,6 +73,14 @@ test("a GM reads, shares, edits and deletes a player's homebrew, and another pla
   });
 });
 
+test("a saved effect takes a change of what it gives", async () => {
+  const { send, player } = await createCompendium();
+  const { id } = (await send("post", "/effects", ward, player.token).expect(201)).body as LibraryEffect;
+  const given = { extraAction: true, changes: [{ kind: "defense", mode: "resist", value: "fire" }] };
+  await send("put", `/effects/${id}`, { revision: 1, patch: given }, player.token).expect(200);
+  expect((await send("get", `/effects/${id}`, undefined, player.token).expect(200)).body).toMatchObject({ revision: 2, preset: { ...ward, ...given } });
+});
+
 test("giving an effect to a character shows it to whoever runs that character, also when it is hidden", async () => {
   const { send, gm, player, createEntity } = await createCompendium();
   const friend = await createPlayer();

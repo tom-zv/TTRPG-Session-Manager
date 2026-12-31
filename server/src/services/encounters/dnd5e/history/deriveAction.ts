@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { defenseText } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -22,7 +23,7 @@ import type { PreparedDamage } from "../damageRequest.js";
 import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
-import { anchorKeys, boundaryKeys, deadKey, printedReactionKeys, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, deadKey, defendsKey, printedReactionKeys, restingOn, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -432,6 +433,9 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         for (const r of app.recipients) {
           if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
           const kept = old?.recipients.find(candidate => candidate.id === r.id);
+          const defends = (item: EffectApplication, row: typeof r) => row.dormant ? [] : [row.instanceId, ...recipientEffect(item, row).changes ?? []];
+          const given = defends(app, r);
+          if (given.length > 1 && !isDeepStrictEqual(kept && defends(old!, kept), given)) write.add(defendsKey(r.id));
           if (startsTiming(kept && recipientTiming(old!, kept), recipientTiming(app, r))) read.add("turn");
           // Remember even a removed clock, so correction cannot skip the
           // boundary it would have spent. Other actors' turns stay independent.
@@ -641,6 +645,15 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     for (const key of actionUse.observed.write) write.add(key);
     // Even a miss or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);
+  }
+  // A reviewed hit rests on each effect that had a say in it, also when nothing was left of it. An amount given by the GM or agreed at the table asked none.
+  for (const { command } of [...damage ? [{ command: damage.history }] : [], ...actionUse?.steps.flatMap(step => step.damage) ?? []]) {
+    if (command.mode !== "rolled") continue;
+    const types = command.portions.map(part => defenseText(part.damageType));
+    for (const entry of command.recipients) {
+      if ("settledAmount" in entry || "finalAmount" in entry || entry.facts.status !== "known") continue;
+      for (const key of restingOn(previous.effects, entry.recipient.instanceId, row => row.mode !== "conditionImmune" && types.includes(row.value))) read.add(key);
+    }
   }
   // This reaction needs the drake beside its Ranger, whatever its wounds.
   if (sheetUse?.drake) read.add(`beast:${sheetUse.entityId}:vanished`);

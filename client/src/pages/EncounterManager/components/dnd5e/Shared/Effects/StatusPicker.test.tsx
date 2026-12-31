@@ -514,6 +514,21 @@ test.each([
   expect(await screen.findByRole("alert")).toHaveTextContent(told);
 });
 
+test("a saved copy keeps everything that the effect gives", async () => {
+  const { user } = await board();
+  const given = { extraAction: true, changes: [{ kind: "defense", mode: "resist", value: "fire" }], endsWhen: ["sourceDead"] };
+  let body: unknown;
+  server.use(
+    http.get("/api/dnd5e/effects", () => json([{ ...bless, preset: { name: "Quickened", ...given } }])),
+    http.post("/api/dnd5e/effects", async ({ request }) => { body = await request.json(); return json(bless); }),
+  );
+  await openEffects(user);
+  await user.click(await screen.findByRole("button", { name: /Quickened/ }));
+  fireEvent.change(await screen.findByLabelText("Save as"), { target: { value: "Mine" } });
+  await user.click(button("Save copy"));
+  await vi.waitFor(() => expect(body).toMatchObject({ name: "Mine", ...given }));
+});
+
 /** Broadcast the effects another operator left behind as one operation. */
 function changeBoard(version: number, before: EffectsState | undefined, after: EffectsState) {
   const ids = [...new Set([...before?.applications ?? [], ...after.applications].map(app => app.id))];

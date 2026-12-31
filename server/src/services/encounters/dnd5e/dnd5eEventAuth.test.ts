@@ -82,9 +82,11 @@ test("A player cannot name a hidden source or anchor, nor end a hidden caster's 
 
   // What an effect changes about a creature comes from a saved preset or a use, never from a player's own words.
   const changes: StatChange[] = [{ kind: "defense", mode: "immune", value: "fire" }];
-  expect(attempt({ type: "apply", source: 1, preset: { ...preset, changes }, targets })).toBe(false);
-  expect(attempt({ type: "apply", source: 1, preset, overrides: { changes }, targets })).toBe(false);
-  expect(attempt({ type: "apply", source: 1, preset, targets: [{ instanceId: 0, overrides: { changes } }] })).toBe(false);
+  for (const given of [{ changes }, { extraAction: true }]) {
+    expect(attempt({ type: "apply", source: 1, preset: { ...preset, ...given }, targets })).toBe(false);
+    expect(attempt({ type: "apply", source: 1, preset, overrides: given, targets })).toBe(false);
+    expect(attempt({ type: "apply", source: 1, preset, targets: [{ instanceId: 0, overrides: given }] })).toBe(false);
+  }
 
   const curse = changeEffects(none, board, {
     type: "apply", source: 2, preset: { ...preset, ...anchored(2), concentration: true }, targets,

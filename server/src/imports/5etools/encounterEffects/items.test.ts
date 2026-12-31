@@ -53,7 +53,12 @@ test("item casting overrides the user's DC and restricts which spell choices can
   });
   expect(apply("Wand of Fear — Command", "grovel").duration).toMatchObject({ anchor: "target", boundary: "end" });
   expect(() => apply("Wand of Fear — Command", "approach")).toThrow(/variantKey/);
-  expect(() => apply("Instrument of the Bards, Doss Lute — Protection from Energy", "cold")).toThrow(/variantKey/);
+  // One that gives a single mode has it without a choice.
+  for (const [name, value] of [["Doss Lute", "fire"], ["Canaith Mandolin", "lightning"]]) {
+    const preset = `Instrument of the Bards, ${name} — Protection from Energy`;
+    expect(apply(preset)).toMatchObject({ concentration: true, changes: [{ kind: "defense", mode: "resist", value }] });
+    expect(() => apply(preset, "cold")).toThrow(/variantKey/);
+  }
 });
 
 test("successful saves against haunting replace fear and repeat saves with a day of immunity", () => {

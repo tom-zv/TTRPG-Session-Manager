@@ -31,6 +31,23 @@ test("a request on the caster and with two added hits opens with each at its own
   expect(settled).toMatchObject({ active: -1, rows: [{ target: 9 }], added: [{ targets: [2] }, { targets: [2] }] });
 });
 
+test("a ruling stands when only the names behind a defense change", () => {
+  const rules: UseRules = { steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["slashing"], amount: { flat: { base: 9 } } }] }] };
+  const ruled = (rows: RowDraft[], kind: string, sources: string[]) => {
+    const preview = { recipients: [{ recipient: target(2), facts: { targetId: 2, status: "known", defenses: [{ damageType: "slashing", kind, sources }] } }] } as never;
+    const use = { ...newDraft(), rows };
+    const from = answersOf(use, { rules, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0], effect: null, memberOf: target, endsFor: () => [], outcomeOf: () => undefined });
+    const resolved = resolveUse(rules, { runId: "", actor: target(9), source: { kind: "feature", featureId: "f" as never, use: "a", option: { id: 1, revision: 1 } }, payment: { kind: "none" }, ...from.answers });
+    if (!resolved.ok) throw new Error(resolved.message);
+    return withRulings(use, from, resolved.steps, 1, preview);
+  };
+  const row: RowDraft = { step: 0, target: 2 };
+  const { basis } = ruled([row], "resistance", ["Rage", "Stoneskin"]);
+  const held = [{ ...row, ruling: { text: "3", on: basis.rows[0] } }];
+  expect(ruled(held, "resistance", ["Rage"]).rowRuling(0)).toBe("3");
+  expect(ruled(held, "immunity", ["Rage"]).rowRuling(0)).toBe("");
+});
+
 test("one ruling covers all darts on a target, and none when their number changes", () => {
   const rules: UseRules = { steps: [{ targets: { who: "creatures", count: { base: 3 }, repeat: true }, test: null,
     results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: { flat: { base: 4 } } }] }] };

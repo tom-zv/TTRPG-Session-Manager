@@ -1,6 +1,6 @@
-import type { EffectContext, EffectEnding, EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
+import type { EffectContext, EffectEnding, EffectOverrides, EffectPreset, EffectRules, EffectSnapshot } from "shared/DTO/effects/types.js";
 import { conditionEndings, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { grants, resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState, SpellRider } from "./effectsState.js";
 import { outlastsHolder, settleFollowUp } from "./followUps.js";
@@ -99,16 +99,16 @@ export function activeConditions(snapshot: Pick<EffectSnapshot, "conditions" | "
   return active;
 }
 
-/** What an immunity keeps off a creature, and whether nothing is left, neither a condition nor what the effect changes. One that depends on a circumstance is the table's to judge. */
-export function keptOff(conditions: EffectSnapshot["conditions"], immunities: readonly { name: string; note?: string }[], changes: EffectSnapshot["changes"] = []) {
+/** What an immunity keeps off a creature, and whether nothing is left, neither a condition nor what the effect gives. One that depends on a circumstance is the table's to judge. */
+export function keptOff(conditions: EffectSnapshot["conditions"], immunities: readonly { name: string; note?: string }[], rules: EffectRules = {}) {
   const suppress = conditions.map(row => row.name).filter(name => immunities.some(rule => !rule.note?.trim() && rule.name.toLowerCase() === name));
-  return { suppress, immune: suppress.length > 0 && !changes.length && !activeConditions({ conditions, suppress, implications: [] }, false).size };
+  return { suppress, immune: suppress.length > 0 && !grants(rules) && !activeConditions({ conditions, suppress, implications: [] }, false).size };
 }
 
 /** Whether ending these conditions on a creature ends the whole effect there. What it says, asks for or does later stays without them. */
 export function endsWhole(app: EffectApplication, recipient: EffectRecipient, conditions: readonly StandardCondition[]) {
-  const { reminders, damageTiming, description, changes, ...effect } = recipientEffect(app, recipient);
-  return !reminders?.length && !changes?.length && !damageTiming && !description && !app.active && !activeConditions({ ...effect, suppress: [...effect.suppress, ...conditions] }).size;
+  const { reminders, damageTiming, description, ...effect } = recipientEffect(app, recipient);
+  return !reminders?.length && !grants(effect) && !damageTiming && !description && !app.active && !activeConditions({ ...effect, suppress: [...effect.suppress, ...conditions] }).size;
 }
 
 type Cause = { applicationId: number; recipientId: number } | { legacyId: number } | "fall";

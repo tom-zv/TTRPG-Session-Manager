@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { DamageTiming, EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
-import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { resolveEffectSnapshot, rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
   activeConditions, linked, recipientEffect, sameConcentration, type HeldConcentration,
@@ -15,8 +15,8 @@ import styles from "./StatusDetails.module.css";
 import { useBoardHeld } from "../BoardHold.js";
 
 function frozenRules(snapshot: EffectSnapshot): EffectPreset {
-  const { name, conditions, changes, concentration, duration, reminders, reference, saves, damageTiming } = snapshot;
-  return { name, conditions, changes, concentration, duration, reminders, reference, ...(damageTiming && { damageTiming }),
+  const { name, saves, damageTiming } = snapshot;
+  return { name, ...rulesOf<unknown>(snapshot), ...(damageTiming && { damageTiming }),
     saves: saves.map(({ dc, ...save }) => ({
       ...save, dc: dc === null ? { kind: "manual" } : { kind: "fixed", value: dc },
     })) };

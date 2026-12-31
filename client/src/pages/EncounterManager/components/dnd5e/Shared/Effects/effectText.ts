@@ -1,7 +1,7 @@
+import { grantTexts } from "shared/domain/dnd5e/effects/spec.js";
 import type { EffectSuggestion } from "shared/DTO/effects/library.js";
 import type { DamageSettlement } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DamageTiming, EffectDuration, EffectPreset, EffectSave, EffectTiming } from "shared/DTO/effects/types.js";
-import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 
 export const titleCase = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
@@ -67,13 +67,12 @@ export const outcomeText = ({ outcome }: DamageSettlement) => outcome.kind === "
 export function effectDetail(preset: EffectPreset, suggestion?: EffectSuggestion) {
   const { choice, snapshot } = suggestion ?? {};
   const rules = snapshot ?? { ...preset, ...preset.variants?.find(({ key }) => key === choice?.variantKey)?.rules, ...choice?.overrides };
-  const { conditions = [], changes, concentration, duration, extraAction, saves: [save] = [] } = rules;
+  const { conditions = [], concentration, duration, saves: [save] = [] } = rules;
   const dc = typeof save?.dc === "number" ? save.dc : save?.dc?.kind === "fixed" ? save.dc.value : "save";
   return [
     ...conditions.map(({ name }) => titleCase(name)),
-    ...statChangeTexts(changes),
+    ...grantTexts(rules),
     save && `${save.ability.toUpperCase()} ${dc} at ${save.anchor === "source" ? "source’s " : ""}turn ${save.boundary}`,
-    extraAction && "One more action",
     concentration && "Concentration",
     duration && duration.kind !== "manual" && (duration.kind !== "nextTurn" ? counted(duration.count, duration.kind)
       : `${edge(duration)} of ${duration.anchor === "source" ? "source’s" : duration.anchor === "target" ? "target’s" : "a"} next turn`),

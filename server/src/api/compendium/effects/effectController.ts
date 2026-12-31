@@ -1,3 +1,4 @@
+import { EFFECT_RULES } from "shared/domain/dnd5e/effects/spec.js";
 import type { NextFunction, Request, Response } from "express";
 import { isProtectedEffectField, type EffectChoice, type EffectPatch, type EffectSourceKind } from "shared/DTO/effects/library.js";
 import { isCompendiumId, validateCampaignsInput, validateVisibilityInput } from "shared/domain/compendiumScope.js";
@@ -36,8 +37,7 @@ function command(req: Request, ...keys: string[]) {
 function readPatch(input: unknown): EffectPatch {
   // Check even null removals before the service validates the merged record.
   const patch = fields(input, [
-    "name", "category", "glyph", "tint", "description", "sources", "variants",
-    "duration", "concentration", "saves", "conditions", "changes", "reminders", "reference", "endsWhen",
+    "name", "category", "glyph", "tint", "description", "sources", "variants", ...EFFECT_RULES,
   ] satisfies (keyof EffectPatch)[]);
   for (const [key, value] of Object.entries(patch)) {
     if (typeof value === "string") patch[key] = value.trim();

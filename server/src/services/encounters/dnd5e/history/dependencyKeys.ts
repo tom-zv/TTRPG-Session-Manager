@@ -1,7 +1,9 @@
 import { countsEveryTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { StatChange } from "shared/domain/dnd5e/statChange.js";
 import type { EffectDuration, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ActionRecord } from "./actionRecord.js";
 
@@ -40,6 +42,15 @@ export const printedReactionKeys = (id: number) => [`linkEdit:armsOfHadar:${id}`
 
 /** Whether a creature is dead. Written only by what changes that, so nothing else about its state stands in a heal's way. */
 export const deadKey = (target: number) => `dead:${target}`;
+
+/** What an effect gives one creature against damage and conditions. Written when it starts to, read by whatever it lessened or kept
+ * off. Its end writes nothing here, so an older hit stays free after that. */
+export const defendsKey = (recipientId: number) => `linkEdit:defends:${recipientId}`;
+
+/** The keys of the running effects that answered one of these rows for a creature. */
+export const restingOn = (effects: Pick<EffectsState, "applications"> | undefined, instanceId: number, answers: (row: StatChange) => boolean) =>
+  (effects?.applications ?? []).flatMap(app => app.recipients.filter(row => row.instanceId === instanceId && !row.dormant &&
+    recipientEffect(app, row).changes?.some(answers)).map(row => defendsKey(row.id)));
 
 /** Whether a Death Ward is on a creature. */
 export const deathWardKey = (target: number) => `linkEdit:deathWard:${target}`;

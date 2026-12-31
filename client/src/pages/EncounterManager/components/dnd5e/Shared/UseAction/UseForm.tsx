@@ -1,3 +1,4 @@
+import { rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { Fragment, useContext, type KeyboardEvent } from "react";
 import { FiCheck, FiSend } from "react-icons/fi";
 import { lastingText, momentName } from "shared/domain/dnd5e/useRulesText.js";
@@ -76,9 +77,8 @@ function Takes({ form: { takes, refusal, edit } }: { form: Form }) {
 /** What stays on them and for how long, and the concentration that it takes. */
 function Leaves({ form }: { form: Form }) {
   const { left, choice, scale, ends, use } = form;
-  const { conditions, saves, duration } = left ?? {};
   const unchosen = choice?.asked && use.variant === undefined;
-  const text = left && duration && lastingText({ duration, ...(conditions && { conditions }), ...(saves && { saves }) }, form.owner?.kind);
+  const text = left?.duration && lastingText({ ...rulesOf(left), duration: left.duration }, form.owner?.kind);
   return <>
     {left && <div className={s.leaves}>
       <span><strong>{unchosen ? "Effect" : left.name}</strong> · {text}</span>

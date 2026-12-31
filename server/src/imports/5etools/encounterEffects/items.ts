@@ -116,12 +116,16 @@ export const buildPack: BuildPack = (_candidates, castSpell) => {
       }
       const effectKey = key + "-" + spellKey;
       const allowed = item.spellModes?.[label];
-      const variants = (effect.variants ?? []).filter(({ name }) => !allowed || allowed.includes(name))
+      const { variants: all = [], ...whole } = effect;
+      const modes = all.filter(({ name }) => !allowed || allowed.includes(name));
+      // An item that gives one mode alone asks for no choice.
+      const fixed = allowed?.length === 1 ? modes.shift() : undefined;
+      const variants = modes
         .map(variant => ({ ...variant, rules: cast(variant.rules, item, label) }));
       const description = [item.guidance, item.notes?.[label],
         item.dc && !item.noDc?.includes(label) && "Save DC " + item.dc,
         item.attackBonus && "Spell attack +" + item.attackBonus].filter(Boolean).join(" ");
-      presets.set(effectKey, { ...cast(effect, item, label), name: item.name + " — " + effect.name, category: "Item",
+      presets.set(effectKey, { ...cast({ ...whole, ...fixed?.rules }, item, label), name: item.name + " — " + effect.name, category: "Item",
         ...(description && { description }), ...(variants.length && { variants }) });
       outcomes.set(label, [{ key: spellKey, effectKey }, ...variants.map(({ key: variantKey }) =>
         ({ key: spellKey + "-" + variantKey, effectKey, variantKey }))]);

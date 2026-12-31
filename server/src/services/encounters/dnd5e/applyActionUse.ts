@@ -17,7 +17,7 @@ import { ConflictError } from "src/api/HttpErrors.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
 import { isDead } from "./death.js";
 import type { NewAction } from "./history/actionRecord.js";
-import { isDeathWard } from "./history/dependencyKeys.js";
+import { isDeathWard, restingOn } from "./history/dependencyKeys.js";
 import type { readConditionImmunities } from "./damageDefenses.js";
 
 /** The executor's own steps. Each runs with all its consequences before the next one starts. */
@@ -88,6 +88,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   const find = (id: number) => board.state.entityStates.find(row => row.instanceId === id)!;
   const run = (events: DnD5eEncounterEvent[]) => { applied.push(...events); };
   const effectsNow = () => normalizeEffects(rosterState(board.state));
+  /** As the immunities and defenses were read. */
+  const opening = board.state.effects;
   /** The application that this use concentrates on. */
   let started: number | undefined;
   const active = intent.source.kind === "laterStep" ? undefined : activeUse(use);
@@ -162,7 +164,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, effects }) => {
       // The table's word goes over an immunity.
       const { suppress, immune } = keptOff(conditions, effects.some(row => row.forced) ? []
-        : (plan.immunities.get(instanceId) ?? []).map(({ value: name, note }) => ({ name, note })), preset.changes);
+        : (plan.immunities.get(instanceId) ?? []).map(({ value: name, note }) => ({ name, note })), preset);
+      record.observed.read.push(...restingOn(opening, instanceId, row => row.mode === "conditionImmune" && suppress.some(name => name === row.value)));
       return immune || died.has(instanceId) || find(instanceId).inGrave ? [] : [{ instanceId, ...(suppress.length && { overrides: { suppress } }) }];
     });
     if (!targets.length) return;

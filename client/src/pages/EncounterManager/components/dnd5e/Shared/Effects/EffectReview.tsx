@@ -6,10 +6,9 @@ import { sameConcentration } from "shared/domain/encounters/dnd5e/combat/applica
 import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { STANDARD_CONDITIONS, isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { grantTexts, resolveEffectSnapshot, rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
-import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { hasUnknownSource } from "shared/domain/encounters/dnd5e/view.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -230,7 +229,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       </div>;
     })}
     {imposed.map(code => <p key={code} className={styles.muted}>{titleCase(code)} · {CONDITION_REMINDERS[code]}</p>)}
-    {statChangeTexts(snapshot?.changes).map(text => <p key={text} className={styles.muted}>{text}</p>)}
+    {grantTexts(snapshot).map(text => <p key={text} className={styles.muted}>{text}</p>)}
     {snapshot?.reminders?.map((r, i) => <p key={i} className={styles.muted}>{r.context} · {r.text}</p>)}
     {looks.length > 0 && <div role="alert" className={styles.warning}>
       <strong>Check targets</strong>
@@ -267,8 +266,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
         <button type="button" disabled={!saveName.trim() || !snapshot || write.isPending || invalidDefaults || !!snapshot.suppress.length}
           onClick={once(() => {
             const { glyph, tint, category } = preset;
-            const input: EffectPreset = { name: saveName.trim(), glyph, tint, category, duration,
-              concentration: snapshot!.concentration, conditions: snapshot!.conditions, changes: snapshot!.changes, reminders: snapshot!.reminders,
+            const input: EffectPreset = { name: saveName.trim(), glyph, tint, category, ...rulesOf<unknown>(snapshot!), duration,
               saves: overrides.saves ?? base.saves, reference: overrides.reference ?? undefined };
             write.mutate({ action: "create", input });
           })}>Save copy</button>

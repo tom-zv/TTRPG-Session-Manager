@@ -184,5 +184,13 @@ describe.skipIf(spells.length === 0)("every imported spell can be cast from what
     expect(failed).toEqual({});
   }, 60_000);
 
+  test.each([["Haste", "One more action a turn"], ["Stoneskin", "Resistance to Bludgeoning, Piercing, and Slashing damage"]])("the form says what %s gives", (name, given) => {
+    const spell = spells.find(row => row.name === name)!;
+    const { container } = render(<Form gm spell={spell} pick={pickOf(spell)} effects={effects} sheet={sheetWith(spell)} apply={() => undefined} />);
+    fireEvent.click(container.querySelector("button")!);
+    expect(container).toHaveTextContent(given);
+    cleanup();
+  });
+
   test("no spell is missing", () => { expect(spells).toHaveLength(649); });
 });

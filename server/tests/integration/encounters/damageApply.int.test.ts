@@ -784,6 +784,30 @@ test("1579 · Undo and edit reads back exactly what was entered for 9 and 5 at H
   await t.refused(t.gm, sent, /./);
 });
 
+test("an effect that lessened a hit, or took all of it, is not undone from under it, and one that had no say is", async () => {
+  const t = await table();
+  const give = async (name: string, mode: "resist" | "immune", value: string) => {
+    await t.gm.send({ type: "effect", values: { type: "apply", source: MIRA, targets: [{ instanceId: MIRA }], preset: { name, changes: [{ kind: "defense", mode, value }] } } });
+    return t.gm.state.version;
+  };
+  const rage = await give("Rage", "resist", "slashing"), ward = await give("Ward", "immune", "cold"), idle = await give("Idle", "resist", "fire");
+  const hits: number[] = [];
+  for (const [amount, damageType] of [[9, "slashing"], [5, "cold"]] as const) {
+    const sent = await t.review(t.host, SCOUT, roll(String(amount), { amount, damageType }), { [MIRA]: {} });
+    expect(await t.submit(t.gm, t.request(sent))).toEqual({ success: true });
+    await t.settled();
+    hits.push((await snapshots.getSnapshot(t.id))!.version);
+  }
+  expect((await t.hp())[0]).toBe(36);
+  const offer = async (version: number) => (await t.activity(t.host)).entries.find(row => row.version === version)!.correction;
+  for (const [effect, hit] of [[rage, hits[0]], [ward, hits[1]]]) {
+    expect(await offer(effect)).toMatchObject({ ok: false, reason: "dependency" });
+    await t.correct(t.gm, t.host, hit);
+    expect(await offer(effect)).toMatchObject({ ok: true });
+  }
+  expect(await offer(idle)).toMatchObject({ ok: true });
+});
+
 test("a resistance from effects halves once, is refused when it ended after the preview, and leaves its damage correctable after that", async () => {
   const t = await table();
   const changes = [{ kind: "defense", mode: "resist", value: "slashing" }] as const;

@@ -767,6 +767,7 @@ test("what a running effect defends against counts in a use, for the whole of th
   const t = await useTable();
   const changes = [{ kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "frightened" }] as const;
   await t.send({ type: "effect", values: { type: "apply", source: ORIN, targets: [{ instanceId: ORIN }], preset: { name: "Rage", changes: [...changes], endsWhen: ["sourceIncapacitated"] } } });
+  const [{ operationId: rage }] = await t.entries(t.gm);
   const ray = (amount: number) => t.row(ORIN, "landed", { results: [{ result: 0, amount }] });
   // The first ray fells Orin and so ends the rage. The next one was still reviewed with it.
   const rays = t.cast("rays", { rows: [ray(40), ray(5)] });
@@ -779,4 +780,6 @@ test("what a running effect defends against counts in a use, for the whole of th
 
   await t.accept(t.use("turn", { rows: [t.row(ORIN, "landed"), t.row(CAPTAIN, "landed")], effect: { kind: "own" } }, { saveDc: 11 }), t.table);
   expect((await t.effects()).at(-1)).toEqual({ name: "Turn", on: [CAPTAIN] });
+  // What it kept off rests on it as well.
+  expect(await t.undo(rage, true)).toMatchObject({ ok: false, reason: "dependency" });
 });

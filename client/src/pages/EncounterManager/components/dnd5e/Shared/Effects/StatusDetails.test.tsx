@@ -6,7 +6,7 @@ import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -133,6 +133,24 @@ test("a pinned inspector leaves removal on the picked tile, for just one source 
   } }] });
   await user.keyboard("{Escape}");
   expect(button("Pinned · Lookout 4")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a player reads what an effect defends against on their own creature alone, on the badge and under More", async () => {
+  const seen = async (gm: boolean, creature: RegExp) => {
+    const snapshot = fight();
+    apply(snapshot, { type: "apply", source: 4, preset: { name: "Ward", changes: [{ kind: "defense", mode: "vulnerable", value: "fire" }] }, targets: [{ instanceId: 0 }, { instanceId: 7 }] });
+    const { user } = await board(snapshot, gm);
+    const badge = screen.getAllByRole("button", { name: creature }).at(-1)!;
+    const title = badge.getAttribute("title") ?? "";
+    await user.click(badge);
+    await user.click(screen.getAllByRole("button", { name: /^More for Ward/ })[0]);
+    const found = [/Vulnerability to Fire/.test(title), !!screen.queryByText("Vulnerability to Fire damage")];
+    cleanup();
+    resetFakeSockets();
+    return found;
+  };
+  expect(await seen(false, /^Inspect Seren ·/)).toEqual([false, false]);
+  expect(await seen(false, /^Inspect Scout 2 ·/)).toEqual([true, true]);
 });
 
 test("a participant can suppress one condition without caster control or access to a private peer", async () => {

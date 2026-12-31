@@ -13,8 +13,8 @@ export const reviewed = {
     candidates: 1443, effects: 197, mapped: 427, excluded: 1086,
   },
   items: {
-    revision: "7b94741bd23146e2d54a6a2cc6384786d7203047e9d88c69a9a17a548e310416",
-    candidates: 3169, effects: 521, mapped: 2752, excluded: 1955,
+    revision: "09b26473ba657ec727861c282c42d34937e557ab6ab9573ad1b2090e7d2dcc86",
+    candidates: 3169, effects: 521, mapped: 2750, excluded: 1955,
   },
   monsters: {
     revision: "f91e2c751c7488f9a6d282e8025ecd7d6aec911f1ed602586ca24859b654dffb",

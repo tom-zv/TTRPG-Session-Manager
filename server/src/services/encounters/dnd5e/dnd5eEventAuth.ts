@@ -1,3 +1,4 @@
+import { EFFECT_GRANTS } from "shared/domain/dnd5e/effects/spec.js";
 import type { EffectDuration, EffectRules, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ApplicationReplay, GraphReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { linked, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -166,12 +167,13 @@ const settlesFollowUp = (context: DnD5eAuthContext, { followUpId, instanceIds }:
     row.instanceIds.filter(id => !instanceIds || instanceIds.includes(id)).every(context.controls);
 };
 
-/** When an effect asks for damage is between the GM and the server. A player's own preset may bring a timing along,
- * but a player never names one, and never settles one. The same goes for what an effect changes about a creature. */
+/** When an effect asks for damage is between the GM and the server. A player never settles one, and in an effect of their own
+ * making or an override never names one, nor anything that an effect gives by itself. What is saved in a library, theirs too, may bring both. */
+const GM_RULES = ["damageTiming", ...EFFECT_GRANTS];
 const namesGmRules = ({ values }: Extract<DnD5eEncounterEvent, { type: "effect" }>) => values.type === "noDamage" ||
   [...("preset" in values && typeof values.preset === "object" ? [values.preset] : []), ...("overrides" in values ? [values.overrides] : []),
     ...("targets" in values ? values.targets.map(target => target.overrides) : [])]
-    .some(rules => !!rules && ("damageTiming" in rules || "changes" in rules));
+    .some(rules => !!rules && GM_RULES.some(key => key in rules));
 
 /** The recipients acted on decide, not a hidden source the replay refers to.
  * Also used by history against the would-be original board with current assignments. */

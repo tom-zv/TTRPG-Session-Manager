@@ -138,7 +138,7 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
       const preset = effect.kind === "own" ? effectOf(use, effect.variant, effect.extra) : undefined;
       const conditions = effect.kind === "conditions" ? effect.conditions.map(name => ({ name })) : preset?.conditions ?? [];
       const { suppress, immune } = keptOff(conditions, isGm && !forced
-        ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : [], preset?.changes);
+        ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : [], preset);
       const left = conditions.map(row => row.name).filter(name => immune || !suppress.includes(name));
       parts.push(`${immune ? "Immune to " : ""}${left.length ? list.format(left.map(titleCase)) : preset?.name ?? use.name}`);
     }

@@ -1,3 +1,4 @@
+import { damageDefenseKey } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseAnswers } from "shared/DTO/actionProposals.js";
@@ -19,7 +20,7 @@ export function withRulings({ added: groups }: ActionDraft, { answers, rowDrafts
   let problem: string | undefined;
   const basisOf = (target: number, damage: unknown) => {
     const facts = preview?.recipients.find(row => row.recipient.instanceId === target)?.facts;
-    return facts?.status === "known" ? JSON.stringify([damage, facts.defenses]) : undefined;
+    return facts?.status === "known" ? JSON.stringify([damage, facts.defenses.map(damageDefenseKey).sort()]) : undefined;
   };
   const final = (ruling: Ruling | undefined, on: string | undefined): { finalDamage?: number } => {
     if (!stands(ruling, on) || !ruling.text.trim()) return {};
