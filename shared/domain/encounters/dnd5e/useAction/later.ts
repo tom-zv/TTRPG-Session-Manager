@@ -2,7 +2,7 @@ import type { LaterMoment, UseStep } from "../../../dnd5e/useRules.js";
 import type { EffectApplication, EffectsState } from "../combat/effectsState.js";
 
 const sameOwner = (a: EffectApplication["preset"], b: NonNullable<EffectApplication["preset"]>) =>
-  a?.kind === b.kind && a.id === b.id && (a.kind !== "feature" || b.kind !== "feature" || a.key === b.key);
+  a?.kind === b.kind && a.id === b.id && (!("key" in a) || !("key" in b) || a.key === b.key);
 
 const TURN: readonly LaterMoment[] = ["targetTurnStart", "targetTurnEnd"];
 

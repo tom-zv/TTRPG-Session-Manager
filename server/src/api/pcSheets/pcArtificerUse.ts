@@ -5,7 +5,7 @@ import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/
 import type { PcSheetRow } from "./pcSheetModel.js";
 import { reactionPayment } from "./pcReactionUse.js";
 import { artificerReaction } from "./artificerReaction.js";
-import { spentArtificerCharge } from "./artificerCharges.js";
+import { spentCharge } from "./itemPayments.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import { commandOnLockedSheet } from "./pcSheetService.js";
 
@@ -26,7 +26,7 @@ export async function payForArtificer(
   if (!row.play) throw new Error("The reaction is unavailable.");
   const { costs, pools } = reactionPayment({ locked, input, row });
   const charge = inventory && "rowId" in command.action
-    ? spentArtificerCharge(command.action.rowId, locked.inventory.items, inventory.items) : undefined;
+    ? spentCharge(command.action.rowId, locked.inventory.items, inventory.items) : undefined;
   if (charge) costs.push({ kind: "pool", label: "Charge", amount: 1 });
   const artificer = artificerReaction(input.play, row.play, input.revisions.build, charge);
   const use = { name, spell: false, costs };

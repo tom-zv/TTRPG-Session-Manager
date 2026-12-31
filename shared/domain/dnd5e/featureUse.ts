@@ -45,8 +45,8 @@ const plus: Check = (value, path) => {
 
 const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)), plus: optional(plus), atLeast: optional(oneOf(1)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
 
-const key: Check = (value, path) => when(typeof value === "string" && value.length <= FEATURE_USE_LIMITS.key && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), path, "Expected a key of lower-case words joined by hyphens.");
-const text = (max: number): Check => (value, path) => when(typeof value === "string" && value !== "" && value.length <= max && value === value.trim(), path, `Expected a trimmed text of 1 to ${max} characters.`);
+export const useKey: Check = (value, path) => when(typeof value === "string" && value.length <= FEATURE_USE_LIMITS.key && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), path, "Expected a key of lower-case words joined by hyphens.");
+export const useText = (max: number): Check => (value, path) => when(typeof value === "string" && value !== "" && value.length <= max && value === value.trim(), path, `Expected a trimmed text of 1 to ${max} characters.`);
 
 /** The card's dice stand in place of others, and only a number of the holder is added to them. Only such a number can be too low. */
 const amountsFit: Check = (value, path) => (value as unknown as FeatureUse).steps.flatMap(({ results }, step) => results.flatMap((result, place) => {
@@ -57,7 +57,7 @@ const amountsFit: Check = (value, path) => (value as unknown as FeatureUse).step
 }));
 
 const price = whole(1, FEATURE_USE_LIMITS.amount);
-const cost = object({ pool: text(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price) })) },
+const cost = object({ pool: useText(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price) })) },
   (value, path) => when((value.amount === undefined) !== (value.per === undefined), path, "Expected one price: an amount, or so much for each thing.")
     .concat(when(value.per === undefined || Object.keys(value.per as object).length > 0, at(path, "per"), "Say what it costs for each.")));
 
@@ -84,8 +84,8 @@ const extraAlone: Check = (value, path) => {
 };
 
 const use = object({
-  key, name: text(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
-  cost: optional(cost), limit: optional(oneOf("turn")), replaces: optional(key), with: optional(key),
+  key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
+  cost: optional(cost), limit: optional(oneOf("turn")), replaces: optional(useKey), with: optional(useKey),
   endsConcentration: optional(oneOf(true)), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
   ...value.with === undefined ? [] : extraAlone(value, path),

@@ -1,4 +1,5 @@
 import type { SpellRef } from "./spell.js";
+import { validateItemUses, type ItemUse } from "./itemUse.js";
 import { DEFENSE_MODES, type DefenseChange } from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
@@ -120,11 +121,12 @@ type ItemEffectRule =
   | { kind: "speed"; mode: string; value: number }
   /**
    * `level`: the item casts the spell at this level instead of its own. `saveDc` and `attackBonus`: the
-   * item's own numbers for the spell, instead of the character's.
+   * item's own numbers for the spell, instead of the character's. `noConcentration`: the item keeps the spell going by itself.
+   * `note`: what this item changes about the spell, for the table.
    */
   | {
     kind: "spell"; spellId?: number; name: string; source?: string; level?: number;
-    saveDc?: number; attackBonus?: number; cost: ItemSpellCost;
+    saveDc?: number; attackBonus?: number; noConcentration?: true; note?: string; cost: ItemSpellCost;
   };
 
 export const ITEM_WIELDER_ALIGNMENTS = ["good", "evil"] as const;
@@ -185,6 +187,11 @@ export interface ItemDetails {
   spells?: SpellRef[];        // spells the item lets its wielder cast, matched by name + source
   /** What the item does on a character sheet. A PUT without it keeps the stored effects; [] removes them. */
   effects?: ItemEffect[];
+  /**
+   * What it lets whoever carries it do in a fight. A specific without its own has those of its family. A PUT without it
+   * keeps the stored uses; [] removes them.
+   */
+  uses?: ItemUse[];
 }
 
 /** JSON persisted in dnd5e.items.details. Project normalized fields for API responses. */
@@ -452,6 +459,7 @@ export const ITEM_LIMITS = {
   saveDc: 40,
   speed: 1000,
   spellUses: 99,
+  spellNote: 300,
   armorClass: 99,
   strength: 30,
   charges: 9999,
@@ -688,9 +696,11 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
         const level = whole(entry, "level", "Cast level", 1, 9, prefix);
         const saveDc = whole(entry, "saveDc", "Save DC", 1, ITEM_LIMITS.saveDc, prefix);
         const attackBonus = whole(entry, "attackBonus", "Spell attack bonus", -bonusLimit, bonusLimit, prefix);
+        const noConcentration = flag(entry, "noConcentration", "No Concentration", false, prefix) || undefined;
+        const spellNote = text(entry, "note", "Note", ITEM_LIMITS.spellNote, false, prefix);
         const cost = readCost(entry.cost, `${prefix}cost.`);
         return spellName && cost
-          ? dropUndefined({ kind, spellId, name: spellName, source: spellSource, level, saveDc, attackBonus, cost }) : undefined;
+          ? dropUndefined({ kind, spellId, name: spellName, source: spellSource, level, saveDc, attackBonus, noConcentration, note: spellNote, cost }) : undefined;
       }
     }
   };
@@ -787,6 +797,11 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
           return effect ? [effect] : [];
         });
       }
+    }
+    if (raw.uses !== undefined) {
+      const uses = validateItemUses(raw.uses, "details.uses");
+      if (uses.ok) details.uses = uses.value;
+      else issues.push(...uses.issues);
     }
   }
 

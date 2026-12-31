@@ -2,10 +2,11 @@ import { wizardBookFromKey } from "shared/domain/encounters/dnd5e/pcWizard/volum
 import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { type SqlExecutor, dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
-import { type ArtificerCharge, reverseArtificerCharges } from "src/api/pcSheets/artificerCharges.js";
+import { type ItemPayment, reverseItemPayments } from "src/api/pcSheets/itemPayments.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import { monkGear } from "shared/domain/encounters/dnd5e/pcMonk/gear.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
+import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import { isDevoutAmulet } from "shared/domain/encounters/dnd5e/pcPaladin/devout.js";
 import { pcCastingItem } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import { guardianRank } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
@@ -81,14 +82,15 @@ type CatalogLink = {
 };
 
 /** The catalog columns behind DnD5eInventoryItemRules. JSON_OBJECT gives null for a missing detail. */
-const RULES_SQL = `i.requires_attunement, i.import_key, i.locally_edited, JSON_OBJECT(
+const RULES_SQL = `i.requires_attunement, i.revision, f.id AS family_id, f.revision AS family_revision, b.name AS base_name, i.import_key, i.locally_edited, JSON_OBJECT(
               'effects', JSON_EXTRACT(i.details, '$.effects'), 'damage', JSON_EXTRACT(i.details, '$.damage'),
               'strength', JSON_EXTRACT(i.details, '$.strength'), 'weaponCategory', JSON_EXTRACT(i.details, '$.weaponCategory'), 'range', JSON_EXTRACT(i.details, '$.range'),
-              'properties', JSON_EXTRACT(i.details, '$.properties'), 'mastery', JSON_EXTRACT(i.details, '$.mastery')) AS rules`;
+              'properties', JSON_EXTRACT(i.details, '$.properties'), 'mastery', JSON_EXTRACT(i.details, '$.mastery'),
+              'uses', JSON_EXTRACT(i.details, '$.uses'), 'familyUses', JSON_EXTRACT(f.details, '$.uses')) AS rules`;
 
 type StoredRules = {
   effects: ItemEffect[] | null; strength: number | null; damage: ItemDamage | null; weaponCategory: string | null; range: string | null;
-  properties: string[] | null; mastery: string[] | null;
+  properties: string[] | null; mastery: string[] | null; uses: ItemUse[] | null; familyUses: ItemUse[] | null;
 };
 
 function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
@@ -96,18 +98,24 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
   const devout = !row.locally_edited && isDevoutAmulet(row.import_key);
   const castingItem = row.locally_edited ? undefined : pcCastingItem(row.import_key);
   const feralGuardian = row.locally_edited ? undefined : guardianRank(row.import_key);
-  const { effects, strength, damage, weaponCategory, range, properties, mastery } =
+  const { effects, strength, damage, weaponCategory, range, properties, mastery, uses: own, familyUses } =
     (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
   const key = row.locally_edited ? "" : String(row.import_key);
   const wizardBook = wizardBookFromKey(key);
   const directMagic = /^named:driftglobe\|x?dmg$/.test(key) ? "driftglobe"
     : /^(?:specific:plate armor of etherealness \(\*\)\|xdmg>(?:half )?plate armor\|xphb|named:plate armor of etherealness\|dmg)$/.test(key) ? "etherealArmor" : undefined;
   const armorTraining = /^(?:specific:elven chain\|xdmg>chain (?:mail|shirt)\|xphb|named:elven chain\|dmg)$/.test(key);
+  // An item without uses of its own has those of its family. A weapon's mastery is a use too, of the weapon itself.
+  const uses = own ?? familyUses ?? [];
+  const record = !own && uses.length ? { id: row.family_id as number, revision: row.family_revision as number } : { id: row.id as number, revision: row.revision as number };
+  const used = { ...(uses.length ? { uses } : {}), ...(uses.length || (damage && mastery?.length) ? { record } : {}) };
   // What a plain item is says whether an infusion can go on it.
   if (!effects?.length && !damage && !gear && !armorTraining && !wizardBook && !castingItem && !devout && !feralGuardian && !directMagic) {
-    return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
+    return row.category || uses.length
+      ? { ...(row.category ? { category: row.category as ItemCategory } : {}), name: row.name as string, ...(row.requires_attunement && uses.length ? { requiresAttunement: true } : {}), ...used } : undefined;
   }
   return {
+    ...used,
     ...(castingItem && { castingItem }),
     ...(feralGuardian && { feralGuardian }),
     ...(gear ? { monkGear: gear, name: row.name as string } : {}),
@@ -122,7 +130,7 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
     ...(damage ? {
       weapon: {
         ...(row.import_key && !row.locally_edited ? { printed: true } : {}),
-        name: row.name as string, ...(row.rarity !== "none" ? { rarity: row.rarity as ItemRarity } : {}),
+        name: row.name as string, ...(row.base_name && row.base_name !== row.name ? { kind: row.base_name as string } : {}), ...(row.rarity !== "none" ? { rarity: row.rarity as ItemRarity } : {}),
         damage, ...(weaponCategory ? { weaponCategory } : {}), ...(range ? { range } : {}),
         ...(properties?.length ? { properties } : {}), ...(mastery?.length ? { mastery } : {}),
       },
@@ -164,6 +172,7 @@ async function fetchCatalogLinks(
      CROSS JOIN (SELECT CAST(? AS SIGNED) AS id) cs
      JOIN JSON_TABLE(?, '$[*]' COLUMNS (id INT PATH '$')) linked ON linked.id = i.id
      LEFT JOIN dnd5e.items f ON f.id = i.family_id
+     LEFT JOIN dnd5e.items b ON b.id = i.base_item_id
      LEFT JOIN dnd5e.item_campaigns iv ON iv.item_id = i.id AND iv.campaign_id = cs.id
      LEFT JOIN dnd5e.item_campaigns fv ON fv.item_id = f.id AND fv.campaign_id = cs.id${lock ? " FOR SHARE OF i, f" : ""}`,
     [campaignId, JSON.stringify(unique)]
@@ -701,12 +710,12 @@ export async function pruneArtificerItems(connection: PoolConnection, locked: Lo
   return { ...locked, items, revision };
 }
 
-/** An encounter correction already owns this character's locks. Restore charges only, preserving every other row. */
-export async function restoreArtificerCharges(
-  connection: PoolConnection, entityId: number, viewer: InventoryViewer, charges: readonly ArtificerCharge[], redo: boolean,
+/** An encounter correction already owns this character's locks. Restore what its items paid only, preserving every other row. */
+export async function restoreItemPayments(
+  connection: PoolConnection, entityId: number, viewer: InventoryViewer, payments: readonly ItemPayment[], redo: boolean,
 ) {
   const locked = await lockInventoryForWrite(connection, entityId, viewer);
-  const items = locked && reverseArtificerCharges(locked.items, charges, redo);
-  if (!items) throw new Error("The charged copy changed during correction.");
+  const items = locked && reverseItemPayments(locked.items, payments, redo);
+  if (!items) throw new Error("What paid changed during correction.");
   await writeInventory(connection, entityId, items);
 }

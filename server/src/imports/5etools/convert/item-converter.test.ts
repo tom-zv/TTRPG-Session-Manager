@@ -501,7 +501,7 @@ describe("item spells cost and roll what the book prints", () => {
   const cast = (key: string) => {
     const { name, details } = find(plan, key);
     const { spells } = projectItemEffects([{ name, rowId: "row", quantity: 1, copy: { attuned: true }, rules: { effects: details.effects, requiresAttunement: true } }]);
-    return itemSpellSources(spells, { attack: 7, dc: 15 }).flatMap(source => source.spells);
+    return itemSpellSources(spells, { attack: 7, dc: 15, modifier: 4 }).flatMap(source => source.spells);
   };
   const dawn = (uses: number) => ({ kind: "perRest", uses, rest: "dawn" });
   const charge = (amount: number) => ({ kind: "charges", amount });

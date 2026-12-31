@@ -2,7 +2,7 @@ import { tirelessHp } from "./pcRanger.js";
 import { payHaunt, planWinterCast } from "./pcWinterWalker.js";
 import { planStartingGear, type StartingCatalog } from "./startingGear/award.js";
 import type { CauldronPotion } from "shared/DTO/pcSheets/bubblingCauldron.js";
-import { canConsumeVial, planCauldron, withCauldron } from "./bubblingCauldron.js";
+import { canConsume, planCauldron, withCauldron } from "./bubblingCauldron.js";
 import type { ArtificerOptions } from "shared/DTO/pcSheets/artificer.js";
 import { withCastingTools } from "./artificer/casting.js";
 import { withHomunculus } from "./artificer/companions.js";
@@ -703,7 +703,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
   const row = items.find(entry => entry.rowId === command.rowId);
   if (!row) return conflict("stock", "The carried row is unavailable.", "inventory");
   if (command.kind === "consumeItem") {
-    if (row.copy !== undefined && !canConsumeVial(row)) {
+    if (!canConsume(row)) {
       return conflict("eligibility", "End attunement or clear copy tracking before consuming this item.", "inventory");
     }
     const amount = command.amount;
@@ -717,7 +717,8 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
   const rules = options.itemRules?.get(row.rowId);
   const current = row.copy ?? {};
   const state: PcItemCopyState = { ...current };
-  const customChargeCap = row.itemId === undefined ? row.chargeCapacity : undefined;
+  // The rules of a linked item reach a preview only as what its row shows.
+  const shownCap = row.chargeCapacity;
   switch (command.kind) {
     case "attune": {
       if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
@@ -738,7 +739,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
       if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
       return endCopyAttunement(sheet, row.rowId);
     case "setCharges": {
-      const defaultCapacity = rules?.chargeCapacity ?? customChargeCap;
+      const defaultCapacity = rules?.chargeCapacity ?? shownCap;
       const max = current.charges?.max ?? defaultCapacity;
       if (!isPcInteger(max, 1, PC_LIMITS.charges)) {
         return conflict("resource", "The copy has no charge capacity.", "inventory");
@@ -755,7 +756,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
     }
     case "spendCharge": {
       if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
-      const max = current.charges?.max ?? rules?.chargeCapacity ?? customChargeCap;
+      const max = current.charges?.max ?? rules?.chargeCapacity ?? shownCap;
       const available = current.charges?.current ?? max;
       if (!isPcInteger(max, 1, PC_LIMITS.charges) || available === undefined || command.amount > available) {
         return conflict("resource", "The copy has too few charges remaining.", "inventory");
@@ -955,10 +956,10 @@ export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, opt
 }
 
 /** Client only. A redacted build can lack the marks that authorized a projected grant. */
-export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules): PcCommandResult {
+export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules, splitRowId?: PcInventoryRowId): PcCommandResult {
   // The board picker may start or end a form.
   const live = requiresWizardBoard(sheet, command) ? { wizardLive: true as const } : {};
-  return checkedCommand(sheet, command, { ...live, castRules: rules }, command.kind === "cast" || command.kind === "paladin" ? sheet.calculated.spells : undefined);
+  return checkedCommand(sheet, command, { ...live, castRules: rules, splitRowId }, command.kind === "cast" || command.kind === "paladin" ? sheet.calculated.spells : undefined);
 }
 
 /** Play and inventory predictions retain grant decisions, never projected prices or balances. */

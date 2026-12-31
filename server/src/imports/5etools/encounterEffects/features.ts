@@ -42,6 +42,6 @@ export const buildPack: BuildPack = () => {
     return { key: effectKey, preset };
   });
 
-  return { family: "features", inputDigest: "16bcb0b4c42573c4512c95069a0ff11be2ca46d2852a395fe1ffc14d0940c301",
+  return { family: "features", inputDigest: "aa7a6d48410a58563b506f07d9b540902dd6c53cc2024ce5b0eb409e21d391fa",
     reviews: Array.from(reviews, ([candidateId, outcomes]) => ({ candidateId, outcomes })), effects };
 };

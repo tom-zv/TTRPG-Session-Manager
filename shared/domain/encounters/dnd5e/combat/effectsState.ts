@@ -11,7 +11,7 @@ export type ApplicationSource = number | "manual" | "environment";
 export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar"
   | "hex" | "deathWard";
 
-/** What a use belongs to: a spell of the Compendium, or a feature by its catalog option and the key of the use. */
+/** What a use belongs to: a spell of the Compendium, or a feature or an item by its catalog record and the key of the use. */
 export type UseOwner = {
   id: number;
   revision: number;
@@ -19,13 +19,13 @@ export type UseOwner = {
   name: string;
   /** Whether this use's effect is held by concentration. A feature's never is. */
   concentration: boolean;
-} & (Pick<Spell, "source" | "origin" | "school"> & { kind: "spell" } | { kind: "feature"; key: string });
+} & (Pick<Spell, "source" | "origin" | "school"> & { kind: "spell" } | { kind: "feature" | "item"; key: string });
 
 /** A use as it was made, for its later steps. An edit of its owner or the sheet never reaches it. */
 export interface ActiveUse {
   owner: UseOwner;
   rules: UseRules;
-  /** The spell's own level. Zero for a cantrip and a feature. */
+  /** The spell's own level. Zero for a cantrip and anything that is no spell. */
   level: number;
   castLevel: number;
   characterLevel: number;

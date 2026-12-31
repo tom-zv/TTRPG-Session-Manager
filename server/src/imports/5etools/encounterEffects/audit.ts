@@ -35,7 +35,7 @@ export async function loadPacks(args: string[], inventory: Inventory) {
   }
   const family = families.find(name => name === args[1]);
   if (args[0] !== "--family" || !family || !(args.length === 2 || (args.length === 4 && args[2] === "--module" && args[3]))) {
-    throw new Error("Expected --strict or --family features|items|monsters [--module <path>]");
+    throw new Error("Expected --strict or --family features|monsters [--module <path>]");
   }
   // Each family can ship before its siblings exist. Never import the aggregate here.
   const path = args[3] ? resolve(args[3]) : `./${family}.js`;

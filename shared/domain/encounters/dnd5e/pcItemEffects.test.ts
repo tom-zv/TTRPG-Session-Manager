@@ -263,7 +263,7 @@ describe("spells", () => {
       worn("Rod", [{ kind: "spellAttack", bonus: 1 }, { kind: "spellDc", bonus: 2 }]),
     ]);
     expect(itemSpells).toEqual([{
-      rowId: "Wand", item: "Wand", attack: 3 + 3 + 1, dc: 8 + 3 + 3 + 2,
+      rowId: "Wand", item: "Wand", attack: 3 + 3 + 1, dc: 8 + 3 + 3 + 2, modifier: 3,
       spells: [{ name: "Fireball", spellId: 12, level: 5, cost: { kind: "charges", amount: 3 } }],
     }]);
     expect(pools.some(pool => pool.kind === "item")).toBe(false);

@@ -742,10 +742,16 @@ export async function commandOnLockedSheet(
     ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
   const { build } = locked.row;
   const printed = build && await rangerPrintings(connection, build);
+  const rulesByItem = await readPcItemRules(connection, items.flatMap(row => row.itemId === undefined ? [] : [row.itemId]));
+  // The charges a linked item has are its record's: a copy that was never used counts from there, as on the sheet a viewer reads.
+  const carried = (await attachItemRules(connection, items, inventoryViewer(viewer))).map(row => {
+    const chargeCapacity = row.itemId === undefined ? undefined : rulesByItem.get(row.itemId)?.chargeCapacity;
+    return chargeCapacity === undefined ? row : { ...row, chargeCapacity };
+  });
   const input = projectPcSheet({
     ranger: build && printed ? pcRangerGrants(build, printed, locked.row.play?.drake) : undefined,
     entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
-    inventory: await withWizardPages(connection, locked.context.campaignId, await attachItemRules(connection, items, inventoryViewer(viewer))),
+    inventory: await withWizardPages(connection, locked.context.campaignId, carried),
     revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
     context: locked.context, asOf,
   });
@@ -769,7 +775,6 @@ export async function commandOnLockedSheet(
     }
   }
 
-  const rulesByItem = await readPcItemRules(connection, items.flatMap(row => row.itemId === undefined ? [] : [row.itemId]));
   const itemRules = new Map(items.flatMap(row => {
     const rules = row.itemId === undefined ? undefined : rulesByItem.get(row.itemId);
     return rules ? [[row.rowId, rules] as const] : [];

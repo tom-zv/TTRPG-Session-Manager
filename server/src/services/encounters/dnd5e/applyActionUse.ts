@@ -9,7 +9,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { activeUse, effectSource, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse, effectSource, OWNER_CATEGORY, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { isDerived, type LeftEffect, type ResolvedRow, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { originOf, ownApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
@@ -157,7 +157,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const extra = effect.kind === "own" ? effect.extra : undefined, own = effectSource(use, extra);
     const applied: Application | undefined = effect.kind === "own" ? own.owner && ownApplication({ owner: own.owner, effect: own.effect }, effect.variant)
       : { ...(use.owner && { origin: originOf(use.owner) }),
-        preset: { name: use.name, category: use.owner?.kind === "feature" ? "Feature" : "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
+        preset: { name: use.name, category: OWNER_CATEGORY[use.owner?.kind ?? "spell"], conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
     if (!applied) throw new ConflictError("This leaves no such effect.");
     const { preset } = applied;
     const { conditions = [] } = preset;

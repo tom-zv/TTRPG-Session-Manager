@@ -2,18 +2,19 @@ import { createContext, useContext } from "react";
 import type { FeatureEffect } from "shared/domain/dnd5e/featureUse.js";
 import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseRules } from "shared/domain/dnd5e/useRules.js";
+import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import type { WriteValidation } from "shared/domain/writeValidation.js";
 import { useActiveSheetEdit, type SheetEditControls } from "../sheetEditor/SheetEditContext.js";
 
-/** The effect of a spell or a feature. Each owner's validator refuses what belongs to the other. */
+/** The effect of a spell, a feature or an item. Each owner's validator refuses what belongs to the other. */
 export type EditedEffect = SpellEffect & FeatureEffect;
 export interface EditedRules extends UseRules {
   effect?: EditedEffect;
 }
 
-/** What the rule editors change: the cast of a spell, or one use of a feature. The sheet that holds it provides this. */
+/** What the rule editors change: the cast of a spell, or one use of a feature or an item. The sheet that holds it provides this. */
 export interface RulesEdit {
-  owner: "spell" | "feature";
+  owner: RulesOwner;
   /** Where the rules are in the draft: "cast". Their lines have ids below it. */
   id: string;
   /** Tells the editors of several uses apart: "Second Wind". */

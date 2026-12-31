@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Item, ItemInput, ItemListResult } from "shared/domain/dnd5e/item.js";
+import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
@@ -181,5 +182,41 @@ describe("Item effects in the item editor", () => {
     await user.click(toolbar().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].details.effects).toEqual([{ ...fireball, cost: { kind: "charges", amount: 2 } }]);
+  });
+});
+
+describe("Uses in the item editor", () => {
+  test("a use is named, priced by charges and given its DC, then saved with its steps in the item's details.uses", async () => {
+    const user = userEvent.setup();
+    const flash: ItemUse = { key: "flash", name: "Flash", dc: 15, cost: { charges: 1 },
+      steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect" }] }],
+      effect: { duration: { kind: "manual" }, conditions: [{ name: "blinded" }] } };
+    const lamp: Item = { ...runeBlade, name: "Sun Lamp", details: { charges: 6, uses: [flash] } };
+    const writes = serveItem(lamp);
+    renderItem(lamp);
+    const fields = await startEditing("Sun Lamp");
+    const own = () => within(fields.getByRole("group", { name: "Flash" }));
+
+    // A click would go to the handle between the panes, which takes the whole page without a layout.
+    const enter = async (field: HTMLElement, text: string) => {
+      await user.clear(field);
+      await user.type(field, `${text}{Enter}`, { skipClick: true });
+    };
+
+    await enter(own().getByRole("textbox", { name: "Flash save DC" }), "Dex");
+    await user.selectOptions(own().getByRole("combobox", { name: "Flash takes" }), "bonus action");
+    await enter(own().getByRole("textbox", { name: "Flash charges" }), "2");
+
+    await enter(fields.getByRole("textbox", { name: "Add a use" }), "Glow");
+    await user.selectOptions(within(fields.getByRole("group", { name: "Glow" })).getByRole("combobox", { name: "Glow costs" }), "one");
+
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].details.uses).toEqual([
+      { ...flash, dc: "dex", timing: "bonus action", cost: { charges: 2 } },
+      { key: expect.any(String), name: "Glow", steps: [], cost: { one: true } },
+    ]);
+    const page = await within(await screen.findByLabelText("Item details")).findByRole("article", { name: "Sun Lamp" });
+    expect(page).toHaveTextContent(/2 charges.*DC 8 \+ Dex \+ proficiency/);
   });
 });

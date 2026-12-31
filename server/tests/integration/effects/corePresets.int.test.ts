@@ -4,31 +4,26 @@ import { expect, test } from "vitest";
 import { sourceProjection, type LibraryEffect } from "shared/DTO/effects/library.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
-import { import5eToolsItems } from "src/imports/5etools/5eToolsItemImportService.js";
 import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
-import { buildItemImportPlan } from "src/imports/5etools/convert/item-converter.js";
 import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { compilePacks } from "src/imports/5etools/encounterEffects/compile.js";
 import { enumerateInventory } from "src/imports/5etools/encounterEffects/inventory.js";
 import { registry, reviewed, unavailableGroups } from "src/imports/5etools/encounterEffects/registry.js";
 import { installPacks } from "src/imports/5etools/encounterEffects/seed.js";
 import { castSpell } from "../../fixtures/bookSpells.js";
-import { itemSources } from "../../fixtures/5eToolsItems.js";
 import { createCompendium } from "../../support/compendium.js";
 
 const spell = { name: "Entangle", source: "XPHB", level: 1, school: "C", entries: ["Vines."],
   time: [{ number: 1, unit: "action" }], range: { type: "point", distance: { type: "feet", amount: 90 } },
   components: { v: true, s: true }, duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }] };
 const feat = { name: "Protection", source: "XPHB", entries: ["Use a shield."] };
-const item = { name: "Orb of Dragonkind", source: "XDMG", rarity: "artifact", wondrous: true,
-  entries: ["Call Dragons", "Spells"].map(name => ({ type: "entries", name, entries: ["Use the orb."] })) };
 const monster = { name: "Dryad", source: "XMM", hp: { average: 22, formula: "5d8" },
   action: [{ name: "Multiattack", entries: ["Cast a spell."] }],
   spellcasting: [{ name: "Spellcasting", headerEntries: ["Use Charisma."] }] };
 
 // Run the same journey without a mirror in ordinary integration suites.
-async function installFixture(data: Record<string, unknown[]> = { spell: [spell], feat: [feat], item: [item], monster: [monster] },
+async function installFixture(data: Record<string, unknown[]> = { spell: [spell], feat: [feat], monster: [monster] },
   withoutEndings = false) {
   const scan = enumerateInventory([{ path: "fixture", data }]);
   const ids = new Set(scan.candidates.map(row => row.id));
@@ -68,8 +63,6 @@ for (const install of installs) {
   test(`${install.name} retains source identities and local edits across a rename and second install`, { timeout: 60000 }, async () => {
     const { send, campaign } = await createCompendium();
     await import5eToolsSpells([spell]);
-    await import5eToolsItems(buildItemImportPlan(itemSources({ items: [item], groups: [], bases: [], variants: [] })),
-      { revision: "fixture" });
     const plan = buildPcCatalogImportPlan({
       classFiles: [], races: { race: [] }, backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
       feats: { feat: [feat] },
@@ -86,8 +79,8 @@ for (const install of installs) {
     const protection = "features/protection";
     const opened = await read(protection);
     expect(opened.preset.sources).toEqual([{ candidateId: "2024|xphb|feat|protection" }]);
-    // A spell holds its own effect, so nothing installs a copy.
-    expect([...ids.keys()].filter(key => key.startsWith("core/spells/"))).toEqual([]);
+    // A spell and an item hold what they do themselves, so nothing installs a copy.
+    expect([...ids.keys()].filter(key => /^core\/(spells|items)\//.test(key))).toEqual([]);
     const edit = { revision: opened.revision, sourceProjection: sourceProjection(opened.preset),
       patch: { description: "Keep the shield up." } };
     await send("put", path(protection), edit).expect(200);
@@ -98,9 +91,6 @@ for (const install of installs) {
     const saved = await read(protection);
     expect(saved).toMatchObject({ id: opened.id, revision: opened.revision + 1, gm: { locallyEdited: true },
       preset: { ...edit.patch, sources: opened.preset.sources } });
-    const orb = await read("items/orb-of-dragonkind");
-    expect(orb.preset.sources).toContainEqual({ candidateId: "2024|xdmg|item|orb%20of%20dragonkind/entries/call%20dragons" });
-    expect(resolveMode(orb, "suggestion")).toMatchObject({ concentration: true, duration: { count: 4800 } });
     for (const [action, section] of [["multiattack", "action"], ["spellcasting", "spellcasting"]]) {
       const charm = await read(`monsters/dryad-${action}-cast-charm-monster`);
       expect(charm.preset.sources).toEqual([{ candidateId: `2024|xmm|monster|dryad/${section}/${action}` }]);

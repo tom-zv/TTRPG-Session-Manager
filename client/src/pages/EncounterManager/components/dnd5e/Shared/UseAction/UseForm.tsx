@@ -18,8 +18,8 @@ import s from "./UseAction.module.css";
 /** How it is paid and at what level. One choice is told and not asked. */
 function Payment({ form }: { form: Form }) {
   const { payment, options, use, scale, reviewing, pick } = form;
-  if (pick.kind === "laterStep") return <><strong>{momentName(pick.moment, form.owner?.kind)}</strong><span className={s.hint}>No {form.owner?.kind === "feature" ? "use" : "slot"} is spent.</span></>;
-  if (payment.kind === "none" && pick.kind !== "spell") return null;
+  if (pick.kind === "laterStep") return <><strong>{momentName(pick.moment, form.owner?.kind)}</strong><span className={s.hint}>No {form.owner && form.owner.kind !== "spell" ? "use" : "slot"} is spent.</span></>;
+  if (payment.kind === "none" && pick.kind !== "spell" || payment.kind === "item" && !form.itemPrice) return null;
   const sheet = pick.kind === "spell" || payment.kind === "pool";
   const index = payment.kind === "cast" ? options.findIndex(option => sameJson(option.casting, payment.casting)) : -1;
   const option = options.at(index < 0 ? options.length : index);
@@ -29,9 +29,9 @@ function Payment({ form }: { form: Form }) {
     [casting.kind === "slot" ? `Level ${castLevel} slot` : name, current !== undefined && `${current} left`].filter(Boolean).join(" · ");
   const { command } = scale;
   const several = command?.kind === "spendPool" && command.amount > 1 ? `${command.amount} of ` : "";
-  const told = option ? label(option) : pool ? `${several}${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : sheet ? "No way to pay on the sheet" : "No way to pay on the stat block";
+  const told = option ? label(option) : payment.kind === "item" ? form.itemPrice?.text : pool ? `${several}${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : sheet ? "No way to pay on the sheet" : "No way to pay on the stat block";
   // Something has to be spent before it can have been spent for this.
-  const spent = option?.capacity !== undefined ? option.current! < option.capacity : !!pool && pool.current < pool.capacity;
+  const spent = option?.capacity !== undefined ? option.current! < option.capacity : payment.kind === "item" ? !!form.itemPrice?.spent : !!pool && pool.current < pool.capacity;
   const { pay, paymentIssue } = form;
   const choosing = !reviewing && options.length > 1;
   return <>

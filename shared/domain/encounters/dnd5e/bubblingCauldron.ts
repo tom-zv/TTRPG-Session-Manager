@@ -48,6 +48,12 @@ export function canConsumeVial(row: PcInventoryRow) {
   return !!copy?.cauldron && !copy.attuned && !copy.charges && !copy.customAttunement && !copy.artificer;
 }
 
+/** One is taken from a row without a state of its own. A vial from the cauldron and an elixir keep only where they came from. */
+export function canConsume(row: PcInventoryRow) {
+  const { artificer, ...state } = row.copy ?? {};
+  return row.copy === undefined || canConsumeVial(row) || artificer?.kind === "elixir" && !Object.keys(state).length;
+}
+
 /** The active pot and the vials already handed out have different lifetimes. Never mutate another PC. */
 export function planCauldron(sheet: PcSheet, action: PcCauldronAction, options: PcCommandOptions): Plan {
   if (!sheet.play.cauldron) return unavailable("Cast Tasha’s Bubbling Cauldron first.");

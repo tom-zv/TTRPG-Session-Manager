@@ -19,8 +19,8 @@ export interface EffectRef {
   revision: number;
 }
 
-/** What an effect on the board came from: that, or a use of a catalog option. A use alone puts that one there. */
-export type AppliedFrom = EffectRef | { kind: "feature"; id: number; revision: number; key: string };
+/** What an effect on the board came from: that, or a use of a catalog option or item. A use alone puts that one there. */
+export type AppliedFrom = EffectRef | { kind: "feature" | "item"; id: number; revision: number; key: string };
 
 /** The kinds number their records apart. */
 export const effectKey = ({ kind, id }: Pick<AppliedFrom, "kind" | "id">) => `${kind}:${id}`;

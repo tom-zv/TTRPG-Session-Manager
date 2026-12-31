@@ -279,7 +279,7 @@ async function repairCandidates(
         ...(record.tag === "spell" ? renameItemSpells(details, recordId, record) : {}),
       };
       if (sameJson(next, details)) continue;
-      await connection.execute("UPDATE dnd5e.items SET details = ? WHERE id = ?", [JSON.stringify(next), id]);
+      await connection.execute("UPDATE dnd5e.items SET details = ?, revision = revision + 1 WHERE id = ?", [JSON.stringify(next), id]);
       touched.items.add(id);
     }
   }

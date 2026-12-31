@@ -19,7 +19,8 @@ import { DEFENSE_MODES } from "shared/domain/dnd5e/statChange.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
-import { lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, wornSpeeds } from "./item-effect-exceptions.js";
+import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, wornSpeeds } from "./item-effect-exceptions.js";
+import { itemUsesOf } from "./itemUses/index.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
 import { printedFacts, propertyDetail, type ItemBundle } from "./item-facts.js";
@@ -97,8 +98,10 @@ export interface ItemImportPlan {
 const ITEM_TEXT_OPTIONS = { keepTags: ["spell"] } as const;
 const DEFAULT_REF_SOURCE = "DMG";
 // Uses the prose states and upstream has no field for.
-const PROSE_USES: ReadonlyMap<string, { charges: number; recharge: string }> = new Map([
+const PROSE_USES: ReadonlyMap<string, { charges: number; recharge?: string }> = new Map([
+  ["named:cube of summoning|xdmg", { charges: 1, recharge: "dawn" }],
   ["named:eagle whistle|tftyp", { charges: 3, recharge: "dawn" }],
+  ["named:ring of three wishes|xdmg", { charges: 3 }],
 ]);
 
 const TYPE_CATEGORIES: Record<string, ItemCategory> = {
@@ -554,7 +557,7 @@ function normalize(state: PlanState, input: NormalizeInput): ItemImportRecord {
 
   const attunement = normalizeAttunement(record.reqAttune, unsupported);
   const details = moveReferences(
-    buildDetails(state, record, warnings, unsupported, input.familyKey ?? itemImportKey(input.identity)), state.replacements);
+    buildDetails(state, record, warnings, unsupported, input.familyKey ?? itemImportKey(input.identity), itemImportKey(input.identity)), state.replacements);
 
   const candidate = {
     name: asString(record.name),
@@ -665,6 +668,7 @@ function buildDetails(
   warnings: string[],
   unsupported: (message: string) => void,
   effectKey: string,
+  ownKey: string,
 ): ItemDetails {
   const entries = [...expandItemEntries(state, record, asArray(record.entries)), ...asArray(record.additionalEntries)];
   const description = renderSpellEntries(entries, warnings, state.replacements);
@@ -715,6 +719,7 @@ function buildDetails(
     ...(text(record.rechargeAmount) ? { rechargeAmount: text(record.rechargeAmount) } : {}),
     ...listField("spells", attachedSpells(record.attachedSpells)),
     ...(effects.length > 0 ? { effects } : {}),
+    ...listField("uses", itemUsesOf(ownKey) ?? []),
   };
 }
 
@@ -904,13 +909,16 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
     eachAmount(daily, uses => ({ kind: "perRest", uses, rest: "dawn" }));
     eachAmount(rest, uses => ({ kind: "perRest", uses, rest: "short" }));
   }
+  effects.push(...addedSpells.get(key) ?? []);
   const passiveReview = reviewedPassives.get(key);
+  const notes = spellNotes.get(key);
+  const noteOn = (effect: ItemEffect | undefined) => effect?.kind === "spell" && notes?.[effect.name.toLowerCase()] ? { ...effect, note: notes[effect.name.toLowerCase()] } : effect;
   const spellReview = reviewedSpells.get(key);
   const wielder = limitedWielders.get(key);
   return effects.flatMap((effect): ItemEffect[] => {
-    const reviewed = effect.kind === "spell"
+    const reviewed = noteOn(effect.kind === "spell"
       ? spellReview ? reviewSpell(spellReview, effect) : effect
-      : passiveReview ? passiveReview(effect) : effect;
+      : passiveReview ? passiveReview(effect) : effect);
     return reviewed ? [wielder ? { ...reviewed, wielder } : reviewed] : [];
   });
 }

@@ -44,10 +44,10 @@ const typesName = (type: string) => /^(?:undead|fey)$/i.test(type) ? typeName(ty
 export function castingFeatures({ features }: Pick<PcBuild, "features">, { name, rules, owner }: Pick<BoundUse, "name" | "rules" | "owner">): string[] {
   const results = rules.steps.flatMap(step => step.results);
   const deals = results.some(({ kind }) => kind === "damage"), heals = results.some(({ kind }) => kind === "heal" || kind === "tempHp");
-  const cast = owner?.kind !== "feature";
+  const cast = !owner || owner.kind === "spell";
   const subject = [deals && "damage", heals && "hit points", rules.steps.some(({ test }) => test?.kind === "save") && "saving throw", owner?.kind === "spell" && owner.school]
     .filter(word => typeof word === "string").join("|");
-  return features.filter(feature => (cast || feature.source.catalogId !== owner.id) && (feature.paragraphs ?? []).flatMap(text => importedAsWords(text).toLowerCase().split(/(?<=[.!?])\s/)).some(sentence =>
+  return features.filter(feature => (owner?.kind !== "feature" || feature.source.catalogId !== owner.id) && (feature.paragraphs ?? []).flatMap(text => importedAsWords(text).toLowerCase().split(/(?<=[.!?])\s/)).some(sentence =>
     sentence.includes(name.toLowerCase()) || (cast && !!subject && /\b(?:spells?|cantrips?)\b/.test(sentence) && new RegExp(subject).test(sentence)))).map(row => row.name);
 }
 

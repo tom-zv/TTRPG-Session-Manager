@@ -35,7 +35,8 @@ export const LATER_NAMES: Record<LaterMoment, string> = {
 };
 
 /** Whoever makes the use, by what owns it. */
-type Owner = "spell" | "feature";
+export type RulesOwner = "spell" | "feature" | "item";
+type Owner = RulesOwner;
 const byOwner = (text: string, owner: Owner = "spell") => owner === "spell" ? text : text.replace("caster", "user").replace("On the cast", "On the use");
 export const momentName = (moment: Moment, owner?: Owner) => byOwner(MOMENT_NAMES[moment], owner);
 export const laterName = (moment: LaterMoment, owner?: Owner) => byOwner(LATER_NAMES[moment], owner);

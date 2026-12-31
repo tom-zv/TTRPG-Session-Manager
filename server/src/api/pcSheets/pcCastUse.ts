@@ -8,7 +8,7 @@ import { markCopy, markEffect } from "shared/domain/encounters/dnd5e/pcRangerMar
 import { FOE_SLAYER_LEVEL, hasFoeSlayer } from "shared/domain/encounters/dnd5e/pcRangerFocus.js";
 import { slotMark, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { spentArtificerCharge } from "./artificerCharges.js";
+import { itemPayment } from "./itemPayments.js";
 import { publicRecall, reactionCast } from "./pcReactionCast.js";
 import { reactionPayment, type PaidReaction } from "./pcReactionUse.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
@@ -36,7 +36,7 @@ export async function payForCast(
   const { authority } = input.context;
   // Only an item that pays with its own charges changes anything carried.
   const charge = inventory && command.kind === "castItem" && command.payment.kind === "charges"
-    ? spentArtificerCharge(command.rowId, locked.inventory.items, inventory.items, command.payment.amount) : undefined;
+    ? itemPayment(command, locked.inventory.items, inventory.items) : undefined;
   if (authority.kind !== "live" || authority.instanceId !== targetId
     || (inventory && !charge) || wizardBoard || currentHp !== locked.currentHp
     || (member.tempHp ?? 0) !== authority.vitals.tempHp) throw new Error("The character changed. Review the cast and try again.");

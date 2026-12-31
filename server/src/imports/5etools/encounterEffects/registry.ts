@@ -1,29 +1,24 @@
 import { buildPack as features } from "./features.js";
-import { buildPack as items } from "./items.js";
 import { buildPack as monsters } from "./monsters.js";
 import type { BuildPack, Family } from "./packTypes.js";
 
-export const registry: Record<Family, BuildPack> = { features, items, monsters };
+export const registry: Record<Family, BuildPack> = { features, monsters };
 
 // Independent of the builders. Review a changed family with --family before
-// promoting its revision here. The items and monsters also carry what the spells they cast leave.
+// promoting its revision here. The monsters also carry what the spells they cast leave.
 export const reviewed = {
   features: {
-    revision: "5350c5cda42781c9cdc746a071619362428a54fcabd968e58d0c7d945efe8d16",
+    revision: "da7c04f74fdfb589c209a1bf2ba2d8f48318303d9cb87d0bd36a7f819c0812b8",
     candidates: 1443, effects: 89, mapped: 237, excluded: 1268,
   },
-  items: {
-    revision: "09b26473ba657ec727861c282c42d34937e557ab6ab9573ad1b2090e7d2dcc86",
-    candidates: 3169, effects: 521, mapped: 2750, excluded: 1955,
-  },
   monsters: {
-    revision: "f91e2c751c7488f9a6d282e8025ecd7d6aec911f1ed602586ca24859b654dffb",
+    revision: "2a86d51296a5fb753804d4bde3073fb7f2b44c69bf3c3d339da6b5697903d31b",
     candidates: 2991, effects: 1231, mapped: 1718, excluded: 2344,
   },
 };
 
 export const coreRef = "01b77a4f43acd1de2822250d1046f1a4d83334ec";
-export const coreIdDigest = "c91b2f6284081e9ed38e3c3158105dd31e270b88c6a7e888c99b7e4e9646e224";
+export const coreIdDigest = "ca6eb288d8d32305bac44b9afb4e7e77e39a715680539020afc44656da29c083";
 
 // Absent from the manifest. If one becomes available it needs its own review.
 export const unavailableGroups = [

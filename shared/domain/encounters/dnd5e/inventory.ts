@@ -7,6 +7,7 @@ import {
   type ItemEffect,
   type ItemRarity,
 } from "../../dnd5e/item.js";
+import type { ItemUse } from "../../dnd5e/itemUse.js";
 import type { WizardBook } from "./pcWizard/volumeCatalog.js";
 import type { ArtificerCopy } from "shared/DTO/pcSheets/artificer.js";
 import { isArtificerCopy } from "./artificer/rules.js";
@@ -117,10 +118,15 @@ export type DnD5eInventoryItemRules = {
   /** The user activates these spell effects without casting them (XDMG pp254, 286). */
   directMagic?: "driftglobe" | "etherealArmor";
   effects?: ItemEffect[];
+  /** What it lets its bearer do, from the item itself or from its family. */
+  uses?: ItemUse[];
+  /** The catalog record that says so, as it was read. */
+  record?: { id: number; revision: number };
   /** The Strength score armor asks for, or it slows its wearer. */
   strength?: number;
   /** A weapon's own attack, with the catalog's name and rarity (absent for `none`), which rows without `item` carry only here. */
-  weapon?: { name?: string; printed?: true; rarity?: ItemRarity; damage: ItemDamage; weaponCategory?: string; range?: string; properties?: string[]; mastery?: string[] };
+  /** `kind`: the base weapon it is one of, where it has another name. */
+  weapon?: { name?: string; kind?: string; printed?: true; rarity?: ItemRarity; damage: ItemDamage; weaponCategory?: string; range?: string; properties?: string[]; mastery?: string[] };
 };
 
 /**

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS dnd5e.items (
     -- Heterogeneous item attributes, validated as shared StoredItemDetails: description (rich text),
     -- weapon/armor fields, properties, charges, attached spells.
     details JSON NOT NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 1,   -- advances on every content change, so a reviewed use notices an edit
     -- The record as the importer last produced it: the ItemInput write shape plus the preserved
     -- upstream JSON ({ input, upstream, relations }). Written on every import, even when the live
     -- row is skipped. NULL for homebrew.

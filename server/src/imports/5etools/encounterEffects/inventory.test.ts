@@ -17,16 +17,13 @@ test("only the revised printing is inventoried and a missing copy cannot fall ba
   expect(result.losses).toEqual([expect.stringContaining("Mist")]);
 });
 
-test("copy pointers match the book even when edition is explicit or the source is inherited", () => {
+test("copy pointers match the book even when edition is explicit", () => {
   const result = inventory({
     spell: [{ name: "Mist", source: "XPHB", edition: "classic", entries: ["Fog"] },
       { name: "Cloud", source: "XPHB", _copy: { name: "Mist", source: "XPHB" } }],
-    magicvariant: [{ name: "Glow", requires: [{ type: "M|XPHB" }], inherits: { source: "XDMG" } },
-      { name: "Radiance", source: "XDMG", _copy: { name: "Glow", source: "XDMG" } }],
   });
   expect(result.losses).toEqual([]);
   expect(result.candidates.find(row => row.name === "Cloud")?.record.entries).toEqual(["Fog"]);
-  expect(result.candidates.find(row => row.name === "Radiance")?.record.requires).toEqual([{ type: "M|XPHB" }]);
 });
 
 test("only unresolved legendary group references are reported across input files", () => {
@@ -70,20 +67,6 @@ test("template choices expand under their own class and level without merging na
   const result = inventory({ classFeature: [feature, { ...feature, level: 2 }, { ...feature, className: "Sage" }] });
   expect(result.losses).toEqual([]);
   expect(result.candidates.filter(row => row.name === "Air Focus")).toHaveLength(3);
-});
-
-test("a consumable retains spell links and a magic family generates its inherited specific", () => {
-  const result = inventory({
-    item: [{ name: "Potion", source: "XDMG", type: "P|XDMG", attachedSpells: ["fly|xphb"] }],
-    baseitem: [{ name: "Sword", source: "XPHB", type: "M|XPHB" }],
-    magicvariant: [{ name: "Glow", requires: [{ type: "M|XPHB" }],
-      inherits: { namePrefix: "Glowing ", source: "XDMG", entries: [{ name: "Flare" }] } }],
-  });
-  expect(result.candidates.find(row => row.name === "Potion")?.record.attachedSpells).toEqual(["fly|xphb"]);
-  const sword = result.candidates.find(row => row.name === "Glowing Sword");
-  expect(sword?.origin).toBe("specific");
-  expect(sword?.path).toContain("/specific/fixture.json#/baseitem/0");
-  expect(result.candidates.some(row => row.parentId === sword?.id && row.name === "Flare")).toBe(true);
 });
 
 test("an absent or unreadable pinned file fails the scan without fetching a replacement", async () => {

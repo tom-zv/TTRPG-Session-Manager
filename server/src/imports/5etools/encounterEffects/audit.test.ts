@@ -139,13 +139,11 @@ test("duplicate effect or source keys cannot overwrite reviewed data", () => {
   ]));
 });
 
-test("catalog keys retain feature owners, and generated item bases", () => {
+test("catalog keys retain feature owners, and a spell has none", () => {
   const { candidates } = enumerateInventory([{ path: "mixed", data: {
     spell: [{ name: "Glow", source: "XPHB" }],
     classFeature: [{ name: "Light", source: "XPHB", className: "Mage", classSource: "XPHB", level: 3,
       entries: [{ name: "Focus" }] }],
-    baseitem: [{ name: "Sword", source: "XPHB", type: "M|XPHB" }],
-    magicvariant: [{ name: "Glow", requires: [{ type: "M|XPHB" }], inherits: { namePrefix: "Glowing ", source: "XDMG" } }],
   } }]);
   const { roots, owners } = indexInventory(candidates);
   const key = (origin: string) => {
@@ -153,7 +151,6 @@ test("catalog keys retain feature owners, and generated item bases", () => {
     return sourceKey(roots.get(id)!, owners.get(id)!);
   };
   expect(key("entries")).toEqual({ kind: "option", importKey: "classFeature:light|mage|xphb|3|xphb" });
-  expect(key("specific")).toEqual({ kind: "item", importKey: "specific:glow|xdmg>sword|xphb" });
-  // A spell has its own effect, so nothing links one.
+  // A spell holds what it does itself, so nothing links one.
   expect(key("spell")).toBeUndefined();
 });

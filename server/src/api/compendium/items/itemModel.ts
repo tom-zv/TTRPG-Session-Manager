@@ -428,7 +428,7 @@ export async function insertHomebrewItem(
 
 export async function updateItem(db: PoolConnection, id: number, item: ItemWriteDB, locallyEdited: boolean): Promise<void> {
   await db.execute(
-    `UPDATE dnd5e.items SET ${WRITE_COLUMNS.map(column => `${column} = ?`).join(", ")}, locally_edited = ? WHERE id = ?`,
+    `UPDATE dnd5e.items SET ${WRITE_COLUMNS.map(column => `${column} = ?`).join(", ")}, locally_edited = ?, revision = revision + 1 WHERE id = ?`,
     [...writeValues(item), locallyEdited, id]
   );
 }

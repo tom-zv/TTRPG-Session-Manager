@@ -4,8 +4,8 @@ import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { CastSpell } from "./castSpells.js";
 import type { Candidate, scanInventory } from "./inventory.js";
 
-/** A spell has no family: it holds its own effect. */
-export const families = ["features", "items", "monsters"] as const;
+/** A spell has no family: it holds what it does itself. An item does too, and is not read here. */
+export const families = ["features", "monsters"] as const;
 export type Family = typeof families[number];
 export type Inventory = Awaited<ReturnType<typeof scanInventory>>;
 

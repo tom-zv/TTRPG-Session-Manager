@@ -1,3 +1,4 @@
+import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import { FiPlus } from "react-icons/fi";
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
 import { Button } from "src/components/Button/Button.js";
@@ -10,7 +11,7 @@ type Rules = EffectRules & Pick<EffectPreset, "variants">;
 
 /** An effect's rules, and those of its variants, one set at a time. `shownKey` is a variant's, or "" for the base. */
 export function VariantRules({ rules, change, shownKey, show, owner, issue }: {
-  rules: Rules; change: (patch: Rules) => void; shownKey: string; show: (key: string) => void; owner?: "spell" | "feature"; issue?: RuleIssue;
+  rules: Rules; change: (patch: Rules) => void; shownKey: string; show: (key: string) => void; owner?: RulesOwner; issue?: RuleIssue;
 }) {
   const { variants = [] } = rules;
   const shown = variants.findIndex(variant => variant.key === shownKey);

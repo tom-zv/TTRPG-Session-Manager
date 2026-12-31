@@ -20,6 +20,7 @@ import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEn
 import { readEntity, type EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
+import { itemPayment } from "src/api/pcSheets/itemPayments.js";
 import { publicRecall, reactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { reactionPayment } from "src/api/pcSheets/pcReactionUse.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
@@ -40,7 +41,7 @@ export async function readUseRecords(db: PoolConnection, viewer: PcSheetViewer, 
     const { rows } = await readPcCatalogLinks(db, [...new Set([source, ...source.with ?? []].map(({ option }) => option.id))], viewer);
     return { options: rows.map(({ id, revision, uses }) => ({ id, revision, uses: uses ?? undefined })) };
   }
-  const row = (source.kind === "spell" || source.kind === "creatureSpell") && source.spell && await fetchSpellById(db, source.spell.id, viewer);
+  const row = (source.kind === "spell" || source.kind === "creatureSpell" || source.kind === "itemSpell") && source.spell && await fetchSpellById(db, source.spell.id, viewer);
   return { spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null };
 }
 
@@ -200,16 +201,19 @@ export async function prepareActionUse(
   const { use, steps } = resolved;
   if (!use.command || !result.changed) return { plan };
 
-  const { row, input } = result;
+  const { row, input, locked, inventory } = result;
   const { pools, costs } = reactionPayment(result);
+  const charge = inventory && itemPayment(use.command, locked.inventory.items, inventory.items);
+  // The name of the item is that of the use.
+  if (charge) costs.push({ kind: "pool", label: "used" in charge ? "Item" : "Charge", amount: "used" in charge ? charge.used.quantity : (charge.before ?? { current: charge.after.max }).current - charge.after.current });
   const costly = intent.payment.kind === "pool" || (intent.payment.kind === "cast" && "poolId" in intent.payment.casting);
   const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
   const recall = cast?.recall?.after;
   // Spell Recall can give the slot straight back. Anything else that costs nothing is not understood here.
-  if ((costly && !costs.length && !recall?.retained) || result.inventory) throw refuse("Mark this on the sheet first. Then choose that it is already marked.");
+  if ((costly && !costs.length && !recall?.retained) || inventory && !charge || result.currentHp !== locked.currentHp) throw refuse("Mark this on the sheet first. Then choose that it is already marked.");
   const sheetUse: SheetUse = { entityId: member.templateId, instanceId: member.instanceId, pools,
-    use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell", costs, ...publicRecall(cast) },
-    ...(cast && { cast }) };
+    use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell" || intent.source.kind === "itemSpell", costs, ...publicRecall(cast) },
+    ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }) };
   // What happens on the board can also end the caster's form, on the sheet this has just paid from.
   const boardConsequences = steps.length > 0 || !!intent.replaces;
   authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences });

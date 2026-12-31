@@ -189,10 +189,10 @@ async function resolveItems(refs: ItemRef[], viewer: ItemViewer): Promise<Array<
 
 const identityConflict = (message: string) => new HttpError(409, message);
 
-/** See ItemDetails.effects: left out keeps the stored effects, an empty list removes them. */
-function withStoredEffects(details: ItemDetails, stored: ItemEffect[] | undefined): ItemDetails {
-  const { effects = stored, ...rest } = details;
-  return effects?.length ? { ...rest, effects } : rest;
+/** See ItemDetails.effects and uses: left out keeps the stored ones, an empty list removes them. */
+function withStoredRules(details: ItemDetails, stored?: Pick<ItemDetails, "effects" | "uses">): ItemDetails {
+  const { effects = stored?.effects, uses = stored?.uses, ...rest } = details;
+  return { ...rest, ...(effects?.length && { effects }), ...(uses?.length && { uses }) };
 }
 
 /**
@@ -264,7 +264,7 @@ async function createItem(
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
     await registerSource(connection, input.source);
-    const linked = await withSpellIds(connection, { ...input, details: withStoredEffects(input.details, undefined) }, placement.campaignIds);
+    const linked = await withSpellIds(connection, { ...input, details: withStoredRules(input.details) }, placement.campaignIds);
     const itemId = await insertHomebrewItem(connection, itemInputToDb(linked), placement, { kind, derivedFromId });
     await replaceItemAliases(connection, itemId, input.aliases);
     return requireItem(connection, itemId, viewer);
@@ -337,7 +337,7 @@ async function updateItem(id: number, input: ItemInput, viewer: ItemViewer): Pro
     }
 
     const next: ItemInput = {
-      ...input, details: withStoredEffects(input.details, current.details.effects), ...(baseItemId !== null ? { baseItemId } : {}),
+      ...input, details: withStoredRules(input.details, current.details), ...(baseItemId !== null ? { baseItemId } : {}),
     };
     if (baseItemId === null) delete next.baseItemId;
     const stored: ItemInput = { ...itemDbToInput(current) };

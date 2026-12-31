@@ -1,12 +1,12 @@
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
 import type { LaterMoment } from "../../../dnd5e/useRules.js";
-import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcInventoryRowId, PcItemCastPayment, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { RecipientDefenses } from "../combat/damageDefenses.js";
 import type { SpendChoice, SpendSeen } from "../combat/turnSpends.js";
 
 /**
- * One use of a spell, a feature or a creature's action, as the table resolved it. What the spell does comes from its
+ * One use of a spell, a feature, something carried or a creature's action, as the table resolved it. What the spell does comes from its
  * `UseRules` alone. The rows and totals below fill in those rules, and `added` holds whatever it does not say.
  */
 export interface UseIntent {
@@ -51,6 +51,10 @@ export type UseSource =
   | { kind: "feature"; featureId: PcFeatureId; use: string; option: { id: number; revision: number };
     /** The extras chosen with it, in the order they are applied. */
     with?: UseExtra[] }
+  /** `use`: the key among the uses of the carried row, from the catalog item or its family as that was read. Null for an elixir its Artificer made. */
+  | { kind: "item"; rowId: PcInventoryRowId; use: string; item: { id: number; revision: number } | null }
+  /** A spell that a carried item casts, at the price the item asks for it. `spell`: as for a spell of the sheet. */
+  | { kind: "itemSpell"; rowId: PcInventoryRowId; name: string; level?: number; payment: PcItemCastPayment; spell: { id: number; revision: number } | null }
   | { kind: "creatureAction"; section: string; name: string }
   /** A spell as the stat block lists it: in which block, in which of its lists (`listedSpells`), the Compendium spell as it was read, and the
    * level that the payment casts it at. */
@@ -70,7 +74,9 @@ export interface UseExtra {
 export type UsePayment =
   | { kind: "cast"; casting: PcCastingPayment; hitDice?: PcHitDiceSpend[]; marked?: true }
   | { kind: "pool"; poolId: PcPoolId; marked?: true }
-  /** A creature's action, a feature without a price, or a later step. */
+  /** What the item asks: its own charges, one of it, or its counter. The use or the spell says which. */
+  | { kind: "item"; marked?: true }
+  /** A creature's action, a use without a price, or a later step. */
   | { kind: "none" };
 
 /** `landed`: a hit, a failed save, or HP at or under the limit. */

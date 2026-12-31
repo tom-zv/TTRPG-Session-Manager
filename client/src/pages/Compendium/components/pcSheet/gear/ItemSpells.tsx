@@ -7,6 +7,8 @@ import { lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js
 import { castNeedsConcentration, itemSpellLevel } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { useCatalogCasting, useSpellCatalogPending } from "../play/SpellActionPreview.js";
 import { useReactionBlock } from "../play/ReactionUse.js";
+import { itemCastOf } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
+import { UseItemSpellInEncounter } from "../ui/UseInEncounter.js";
 import { Button } from "src/components/Button/Button.js";
 import { fixedSpellRolls, formatSpellCost } from "../../items/itemFormat.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -69,10 +71,11 @@ export function itemSpellGroups(sheet: PcSheet, rows: readonly PcInventoryRow[] 
       if (effect.kind !== "spell") return [];
       const needs = pcItemRequirement(row, effect);
       if (needs === "carried" || (needs === "equipped" ? row.equipped : row.copy?.attuned)) return [];
-      const { name, spellId, source: book, level, saveDc, attackBonus, cost } = effect;
+      const { name, spellId, source: book, level, saveDc, attackBonus, noConcentration, note, cost } = effect;
       return [{ needs, spell: {
         name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}),
-        ...(saveDc !== undefined ? { saveDc } : {}), ...(attackBonus !== undefined ? { attackBonus } : {}), cost,
+        ...(saveDc !== undefined ? { saveDc } : {}), ...(attackBonus !== undefined ? { attackBonus } : {}),
+        ...(noConcentration && { noConcentration }), ...(note && { note }), cost,
       } }];
     });
     const spells = [...(source?.spells.map(spell => ({ spell })) ?? []), ...waiting];
@@ -110,12 +113,13 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
   const castable = canRun(context, "castItem") && !(direct && cost.kind === "atWill");
   const level = itemSpellLevel(spell, catalog);
   const cast = castCommand(sheet, group.rowId, spell);
+  const inEncounter = needs ? undefined : itemCastOf(group, spell);
   const spends = cast && castTiming(sheet, cast, { catalog })?.spends;
   const used = spends && reactions?.use ? reactions.used(spends) : undefined;
   // In a fight the cast waits for its time, or it would leave no mark. One that nobody knows is cast without.
   const pending = useSpellCatalogPending() && !!reactions?.use && !direct && !spends;
   const reactionIssue = useReactionBlock(spends === "reaction");
-  const ends = !direct && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
+  const ends = !direct && !spell.noConcentration && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
     && concentrationWarning(sheet);
   const warning = [used, ends].filter(Boolean).join(" · ");
   const blocked = !direct && pcArmorCastingIssue(sheet.calculated);
@@ -155,6 +159,8 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
           {verb}
         </Button>
       )}
+      {inEncounter && <UseItemSpellInEncounter cast={inEncounter} />}
+      {spell.note && <span className={styles.itemSpellReason}>{spell.note}</span>}
       <CommandNote command={command} />
     </li>
   );

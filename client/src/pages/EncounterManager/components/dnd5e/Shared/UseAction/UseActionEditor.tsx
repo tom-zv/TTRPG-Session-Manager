@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import type { UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { listedSpell } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
+import { carriedSpell, carriedUses } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { useSpell } from "src/pages/Compendium/api/query/useSpellQueries.js";
+import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js";
 import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { useSheetWatch } from "src/pages/Compendium/components/pcSheet/host/useSheetWatch.js";
 import { Button } from "src/components/Button/Button.js";
@@ -14,7 +15,7 @@ import { useProposals, useSendProposal } from "../../../../api/dnd5e/encounters/
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
 import { Panel } from "./Panel.js";
-import { newDraft, recordOf, sourceOf, type UsePick } from "./useDraft.js";
+import { newDraft, recordOf, sourceOf, type ReadRecords, type UsePick } from "./useDraft.js";
 import { entriesOf, UsePicker } from "./UsePicker.js";
 import { UseForm } from "./UseForm.js";
 import s from "./UseAction.module.css";
@@ -75,6 +76,16 @@ function Failed({ retry, children, ...props }: EditorProps & { retry: () => void
   return <Notice {...props}><p role="alert" className={s.line}>{children}</p><div className={s.line}><Button onClick={retry}>Retry</Button></div></Notice>;
 }
 
+/** An item that names its spell and no more follows the Compendium's index, as its own page does. */
+function ItemSpellUse({ sheet, pick, ...props }: ActorProps & { sheet: PcSheet; pick: Extract<UsePick, { kind: "itemSpell" }>; back?: () => void }) {
+  const spell = carriedSpell(sheet, pick)?.spell;
+  const { resolve, isLoading, error, retry } = useSpellResolver({ enabled: !!spell && spell.spellId === undefined });
+  if (isLoading) return <Notice {...props}><p role="status" className={s.line}>Reading the spell…</p></Notice>;
+  if (error) return <Failed {...props} retry={() => void retry()}>Could not read the spell.</Failed>;
+  const found = spell && spell.spellId === undefined ? resolve(spell) : undefined;
+  return <SpellUse {...props} sheet={sheet} pick={pick} spellId={spell?.spellId ?? (found?.name.toLowerCase() === spell?.name.toLowerCase() ? found?.id : undefined)} />;
+}
+
 function SpellUse({ sheet, pick, spellId, back, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; spellId: number | undefined; back?: () => void }) {
   const { data, isError, isFetching, isFetchedAfterMount, refetch } = useSpell(spellId ?? null);
   // A cached spell can be older than the one the server checks the cast against.
@@ -85,14 +96,14 @@ function SpellUse({ sheet, pick, spellId, back, ...props }: ActorProps & { sheet
   return <ReadUse {...props} sheet={sheet} pick={pick} noun="spell" records={{ spell: data ?? null }} back={back} />;
 }
 
-/** The form on the spell or option as it is now, unless the draft was filled in on something else. */
-function ReadUse({ noun, records, pick, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; noun: string; records: UseRecords; back?: () => void }) {
+/** The form on the spell, option or item as it is now, unless the draft was filled in on something else. */
+function ReadUse({ noun, records, pick, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; noun: string; records: ReadRecords; back?: () => void }) {
   const { targets, board } = props, use = targets.draft!.use!;
   const now = recordOf(sourceOf(pick, records));
   // Amounts and marks belong to the steps they were given for. A request under review is refused by its own source.
   const changed = use.pins && !(board.viewer.isGm && use.proposal) && !sameJson(use.pins.record, now);
   const asked = use.proposal && recordOf(use.proposal.intent.source);
-  // The GM was asked about one spell or feature, and another in its place is another request.
+  // The GM was asked about one spell, feature or item, and another in its place is another request.
   if (changed && asked && asked.id !== now?.id) return <Notice {...props}><p role="alert" className={s.line}>The sheet has another {noun} here than the one that was sent. Withdraw this and use it anew.</p></Notice>;
   if (changed) return <Notice {...props}><p role="alert" className={s.line}>This {noun} changed since this was filled in.</p><div className={s.line}>
     <Button onClick={() => targets.editUse({ ...newDraft(), useId: use.useId, retried: use.retried, proposal: use.proposal, actor: use.actor, pick })}>Start again</Button></div></Notice>;
@@ -113,6 +124,11 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   if (pick?.kind === "spell" && sheet) return <SpellUse key={`${pick.sourceId}:${pick.entryId}`} {...props} sheet={sheet} pick={pick} back={back}
     spellId={sheet.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId)?.spellId} />;
   if (pick?.kind === "creatureSpell") return <SpellUse key={JSON.stringify(pick)} {...props} pick={pick} back={back} spellId={listedSpell(actor, pick)?.entry.spellId} />;
+  if (pick?.kind === "itemSpell" && sheet) return <ItemSpellUse key={JSON.stringify(pick)} {...props} sheet={sheet} pick={pick} back={back} />;
+  if (pick?.kind === "item" && sheet) {
+    const item = carriedUses(sheet).find(({ row, use: held }) => row.rowId === pick.rowId && held.key === pick.use)?.item;
+    return <ReadUse key={`${pick.rowId}:${pick.use}`} {...props} sheet={sheet} pick={pick} noun="item" records={{ item }} back={back} />;
+  }
   if (pick?.kind === "feature" && sheet) {
     // The sheet was read as this opened, and with it the options its features come from.
     const id = sheet.build.features.find(row => row.id === pick.featureId)?.source.catalogId;

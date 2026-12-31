@@ -1,18 +1,14 @@
 import { createHash } from "node:crypto";
 import type { EffectSourceKind } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectRules, EffectSource } from "shared/DTO/effects/types.js";
-import { itemImportKey, itemUid } from "shared/domain/dnd5e/item.js";
 import { validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { entityImportKey } from "../5eToolsEntityImportModel.js";
 import type { Candidate } from "./inventory.js";
 import type { EffectPack, Family, Inventory } from "./packTypes.js";
 
-const itemOrigins = new Set(["baseitem", "item", "itemGroup", "magicvariant", "itemProperty", "itemType", "itemEntry", "itemMastery"]);
-
 export function familyOf(root: Candidate): Family | undefined {
   if (root.origin === "monster") return "monsters";
-  if (root.origin === "spell") return undefined;
-  return itemOrigins.has(root.origin) ? "items" : "features";
+  return root.origin === "spell" ? undefined : "features";
 }
 
 // Inventory sorts parent IDs before their descendants. A missing parent is a broken
@@ -25,9 +21,9 @@ export function indexInventory(candidates: Candidate[]) {
     const parent = candidate.parentId ? owners.get(candidate.parentId) : candidate;
     if (!root || !parent) throw new Error(`Missing parent for ${candidate.id}`);
     roots.set(candidate.id, root);
-    // PC versions and generated items have their own catalog rows. A monster's
+    // PC versions have their own catalog rows. A monster's
     // alternate forms (and their actions) belong to the imported monster.
-    const separate = candidate.origin === "specific" || (candidate.origin === "version" && familyOf(root) === "features");
+    const separate = candidate.origin === "version" && familyOf(root) === "features";
     owners.set(candidate.id, separate ? candidate : parent);
   }
   return { roots, owners };
@@ -62,24 +58,9 @@ function optionKey(root: Candidate, owner: Candidate) {
 }
 
 export function sourceKey(root: Candidate, owner: Candidate): SourceKey | undefined {
-  const { name, source } = root;
-  switch (root.origin) {
-    case "monster": return { kind: "entity", importKey: entityImportKey(name, source) };
-    case "item": case "itemGroup": case "baseitem": case "magicvariant": {
-      const uid = itemUid(name, source);
-      if (owner.origin === "specific") {
-        const baseUid = owner.record.baseItem;
-        if (typeof baseUid !== "string") return undefined;
-        return { kind: "item", importKey: itemImportKey({ kind: "specific", familyUid: uid, baseUid }) };
-      }
-      const kind = { item: "named", itemGroup: "group", baseitem: "base", magicvariant: "family" } as const;
-      return { kind: "item", importKey: itemImportKey({ kind: kind[root.origin], uid }) };
-    }
-    default: {
-      const importKey = optionKey(root, owner);
-      return importKey ? { kind: "option", importKey } : undefined;
-    }
-  }
+  if (root.origin === "monster") return { kind: "entity", importKey: entityImportKey(root.name, root.source) };
+  const importKey = optionKey(root, owner);
+  return importKey ? { kind: "option", importKey } : undefined;
 }
 
 // One installed row may own many nested sources, but two independent owners

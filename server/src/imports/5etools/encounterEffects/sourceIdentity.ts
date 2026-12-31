@@ -1,16 +1,11 @@
 import { editionOf } from "../convert/pcChoicePools.js";
-import { asString, isRecord } from "../convert/primitives.js";
+import { asString } from "../convert/primitives.js";
 import type { UpstreamRecord } from "../convert/copy.js";
 
 export const coreSources = ["XPHB", "XDMG", "XMM"];
 
-export function recordName(origin: string, record: UpstreamRecord) {
-  return asString(origin === "itemType" || origin === "itemProperty" ? record.abbreviation : record.name)?.trim();
-}
-
-export function recordSource(record: UpstreamRecord) {
-  return asString(record.source ?? (isRecord(record.inherits) ? record.inherits.source : undefined));
-}
+export const recordName = (record: UpstreamRecord) => asString(record.name)?.trim();
+export const recordSource = (record: UpstreamRecord) => asString(record.source);
 
 // Copy pointers identify the authored record without its edition metadata.
 // Feature names recur across classes, subclasses and levels. Keep the authored
@@ -22,7 +17,7 @@ export function copyKey(origin: string, record: UpstreamRecord) {
   }
   if (origin === "subclassFeature") parts.push(record.subclassShortName, record.subclassSource);
   if (origin === "classFeature" || origin === "subclassFeature") parts.push(record.level);
-  parts.push(recordName(origin, record));
+  parts.push(recordName(record));
   return parts.map(part => encodeURIComponent(String(part ?? "").trim().toLowerCase())).join("|");
 }
 

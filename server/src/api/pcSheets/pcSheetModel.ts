@@ -215,7 +215,8 @@ export async function readPcItemRules(db: SqlExecutor, itemIds: number[]): Promi
     unique
   );
   return new Map(rows.map(row => {
-    const charges = readJsonColumn<unknown>(row.charges);
+    // Dice, as for a sword with 1d3 wishes, come as text: the table rolls them, so they are no capacity.
+    const charges: unknown = row.charges;
     const note = row.attunement_note as string | null;
     const recharge = itemRecharge({
       recharge: (row.recharge as string | null) ?? undefined, rechargeAmount: (row.recharge_amount as string | null) ?? undefined,

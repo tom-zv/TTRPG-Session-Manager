@@ -10,7 +10,7 @@ import encounterModel from "src/api/encounters/encounterModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { beastStands } from "./beastHistory.js";
 import { wizardStands } from "./wizardHistory.js";
-import { restoreArtificerCharges } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
+import { restoreItemPayments } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { inventoryViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
 import type { UserDB } from "src/api/users/types.js";
@@ -117,7 +117,7 @@ export async function prepareReversal(
     const charges = reactions.flatMap(use => use.charge ? [use.charge] : []);
     if (charges.length) {
       const viewer = inventoryViewer({ isGm, userId: user.id, campaignId });
-      await restoreArtificerCharges(transaction as PoolConnection, entityId, viewer, charges, redo);
+      await restoreItemPayments(transaction as PoolConnection, entityId, viewer, charges, redo);
     }
     const stands = plan.pools.get(entityId);
     const druid = plan.druids.get(entityId);

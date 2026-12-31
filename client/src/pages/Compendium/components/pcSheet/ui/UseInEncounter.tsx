@@ -1,6 +1,7 @@
-import type { PcFeature } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { carriedUses, type ItemCast } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import type { UsePick } from "src/pages/EncounterManager/components/dnd5e/Shared/UseAction/useDraft.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -31,4 +32,18 @@ export function UseFeatureInEncounter({ feature }: { feature: PcFeature }) {
   const uses = useInEncounter && !inGrave ? offeredUses(sheet).filter(held => held.feature.id === feature.id || held.inPlaceOf?.id === feature.id) : [];
   return uses.map(({ feature: { id }, use: { key, name } }) =>
     <Use key={`${id}:${key}`} name={name} pick={{ kind: "feature", featureId: id, use: key }}>{uses.length > 1 ? name : "Use in encounter"}</Use>);
+}
+
+/** The same for what a carried item lets its bearer do. */
+export function UseItemInEncounter({ row }: { row: PcInventoryRow }) {
+  const { sheet, inGrave, useInEncounter } = usePcSheetAdapter();
+  const uses = useInEncounter && !inGrave ? carriedUses(sheet).filter(held => held.row.rowId === row.rowId) : [];
+  return uses.map(({ use: { key, name } }) =>
+    <Use key={key} name={name} pick={{ kind: "item", rowId: row.rowId, use: key }}>{uses.length > 1 ? name : "Use in encounter"}</Use>);
+}
+
+/** The same for a spell that an item casts now. */
+export function UseItemSpellInEncounter({ cast }: { cast: ItemCast }) {
+  const { inGrave } = usePcSheetAdapter();
+  return inGrave ? null : <Use name={cast.name} pick={cast}>Use in encounter</Use>;
 }

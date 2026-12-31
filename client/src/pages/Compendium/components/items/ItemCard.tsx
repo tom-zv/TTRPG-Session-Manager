@@ -36,6 +36,9 @@ import {
   ItemSubtitleField,
 } from "./editor/ItemSheetFields.js";
 import { ItemEffectsField } from "./editor/EffectsEditor.js";
+import { ItemUsesField } from "./editor/UsesField.js";
+import { UseRulesLines } from "../useRules/UseRulesLines.js";
+import { termsOfItemUse } from "shared/domain/dnd5e/itemUse.js";
 import effectStyles from "./editor/Effects.module.css";
 import browserStyles from "../browser/Browser.module.css";
 import styles from "./Items.module.css";
@@ -241,6 +244,18 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {editing ? <ItemUsesField /> : details.uses && details.uses.length > 0 && (
+        <section className={styles.section} aria-label="Uses in a fight">
+          <h3>Uses in a fight</h3>
+          {details.uses.map(use => (
+            <div key={use.key}>
+              <p><strong>{use.name}</strong> <span className={effectStyles.when}>{[use.timing, ...termsOfItemUse(use)].filter(Boolean).join(" · ")}</span></p>
+              <UseRulesLines rules={use} owner="item" />
+            </div>
+          ))}
         </section>
       )}
 

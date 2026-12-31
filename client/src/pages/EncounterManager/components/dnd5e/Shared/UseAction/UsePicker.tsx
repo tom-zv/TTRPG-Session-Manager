@@ -4,6 +4,8 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { offeredUses, payerOf, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { listedSpell, listedSpells, listLabel, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
+import { termsOfItemUse } from "shared/domain/dnd5e/itemUse.js";
+import { carriedUses, itemCastOf } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { titleCase } from "../Effects/effectText.js";
 import type { UsePick } from "./useDraft.js";
 import s from "./UseAction.module.css";
@@ -32,6 +34,12 @@ export function entriesOf(actor: DnD5eEntity, sheet?: PcSheet): Entry[] {
       detail: [timing ? titleCase(timing) : costOf(sheet, held), feature.name !== name && feature.name].filter(Boolean).join(" · ") }; }),
     ...sheet.calculated.spells.filter(castable).toSorted((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map(({ sourceId, id, name, level }) => ({
       pick: { kind: "spell", sourceId, entryId: id } as const, name, detail: [level ? `Level ${level}` : "Cantrip", origin(sourceId)].filter(Boolean).join(" · ") })),
+    ...carriedUses(sheet).map(({ row, title, use }) => ({ pick: { kind: "item", rowId: row.rowId, use: use.key } as const, name: title,
+      detail: [use.timing ? titleCase(use.timing) : "Item", title === row.name ? use.name : title === use.name && row.name, ...termsOfItemUse(use)].filter(Boolean).join(" · ") })),
+    ...sheet.calculated.itemSpells.flatMap(source => source.spells.flatMap(spell => {
+      const pick = itemCastOf(source, spell);
+      return pick ? [{ pick, name: titleCase(spell.name), detail: [spell.level ? `Level ${spell.level}` : "Item", source.item].join(" · ") }] : [];
+    })),
   ];
 }
 

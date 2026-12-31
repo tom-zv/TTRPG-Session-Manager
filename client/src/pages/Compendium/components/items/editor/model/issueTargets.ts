@@ -43,10 +43,11 @@ const LIST_FIELDS: Record<string, string> = {
   "details.mastery": "mastery",
   "details.spells": "spells",
   "details.effects": "effects",
+  "details.uses": "uses",
 };
 
 /** Lists drawn the same in both presentations: an entry is its own target there too. */
-const CHIP_LISTS = new Set(["spells", "effects"]);
+const CHIP_LISTS = new Set(["spells", "effects", "uses"]);
 
 /** Each field's target in the targets presentation. Fields not listed are their own target. */
 const FIELD_REGIONS: Record<string, string> = {
@@ -89,7 +90,7 @@ const FIELD_PLACES: Record<string, string> = {
   weaponCategory: "Weapon category", damageDice: "Damage dice", damageType: "Damage type",
   versatileDice: "Versatile damage", range: "Range", armorClass: "Armor Class", strength: "Strength", stealth: "Stealth",
   bonusWeapon: "Attack and damage", bonusAc: "AC bonus", charges: "Charges", recharge: "Recharge",
-  rechargeAmount: "Recharge amount", aliases: "Also called", properties: "Properties", mastery: "Mastery", spells: "Spells", effects: "Effects",
+  rechargeAmount: "Recharge amount", aliases: "Also called", properties: "Properties", mastery: "Mastery", spells: "Spells", effects: "Effects", uses: "Uses in a fight",
 };
 
 /** Where a path is, in the sheet's words: "Weight", "Also called", "Spells: Fireball". */
@@ -105,6 +106,10 @@ const describePath = (path: string, draft: ItemDraft): string => {
   if (field === "effects") {
     const effect = index === undefined ? undefined : draft.effects?.[Number(index)];
     return effect ? `Effects: ${describeEffect(effect)}` : "Effects";
+  }
+  if (field === "uses") {
+    const use = index === undefined ? undefined : draft.uses?.[Number(index)];
+    return use ? `Uses in a fight: ${use.name}` : "Uses in a fight";
   }
   const place = FIELD_PLACES[field] ?? field;
   return index === undefined ? place : `${place}: entry ${Number(index) + 1}`;

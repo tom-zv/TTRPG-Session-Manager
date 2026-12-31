@@ -30,6 +30,7 @@ function projectItemDetails(stored: StoredItemDetails): ItemDetails {
   if (stored.mastery) details.mastery = [...stored.mastery];
   if (stored.spells) details.spells = stored.spells.map(({ name, source }) => (source ? { name, source } : { name }));
   if (stored.effects) details.effects = structuredClone(stored.effects);
+  if (stored.uses) details.uses = structuredClone(stored.uses);
   return details as ItemDetails;
 }
 

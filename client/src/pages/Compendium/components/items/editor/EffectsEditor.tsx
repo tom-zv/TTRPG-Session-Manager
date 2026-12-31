@@ -43,6 +43,8 @@ const COST_OPTIONS = [
   { value: "atWill", label: "at will" },
 ];
 
+const CONCENTRATION_OPTIONS = [{ value: "spell", label: "as the spell says" }, { value: "none", label: "not needed" }];
+
 const REST_OPTIONS = [
   { value: "long", label: "long rest" },
   { value: "short", label: "short or long rest" },
@@ -151,7 +153,7 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
             {id => form.spellName ? (
               <span id={id} className={effectStyles.spell}>
                 {form.spellSource ? `${form.spellName} (${form.spellSource})` : form.spellName}{" "}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ spellName: "", spellSource: "", spellId: undefined, fixedRolls: undefined })}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ spellName: "", spellSource: "", spellId: undefined, saveDc: "", spellAttack: "", noConcentration: false, note: "" })}>
                   Change
                 </button>
               </span>
@@ -167,6 +169,14 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
             )}
           </Field>
           {number("level", "Cast at level", "spell's own")}
+          {number("saveDc", "Save DC", "the character's")}
+          {number("spellAttack", "Attack bonus", "the character's")}
+          <Field label="Concentration">
+            {id => <Select id={id} value={form.noConcentration ? "none" : "spell"} options={CONCENTRATION_OPTIONS} onChange={value => set({ noConcentration: value === "none" })} />}
+          </Field>
+          <Field label="What this item changes">
+            {id => <input id={id} value={form.note} placeholder="optional" maxLength={ITEM_LIMITS.spellNote} aria-invalid={"note" in errors || undefined} onChange={event => set({ note: event.target.value })} />}
+          </Field>
           <Field label="Cost">
             {id => <Select id={id} value={form.cost} options={COST_OPTIONS} onChange={value => set({ cost: value as EffectForm["cost"] })} />}
           </Field>
@@ -218,7 +228,7 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
     if (!placed.ok) {
       setErrors(Object.fromEntries(placed.issues.map(issue => {
         const field = effectIssueField(issue.path);
-        return [ERROR_KEYS[field] ?? field, issue.message];
+        return [form.kind === "spell" && field === "attackBonus" ? "spellAttack" : ERROR_KEYS[field] ?? field, issue.message];
       })));
       return false;
     }

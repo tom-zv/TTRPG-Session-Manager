@@ -20,10 +20,15 @@ const member = object({ instanceId: id, templateId: whole(1, ID) });
 const pick = { applicationId: id, recipientId: id, revision: id };
 const typed = { damageType: nullable(damageType), amount };
 
-const option = object({ id: whole(1, ID), revision: whole(1, ID) });
+const record = object({ id: whole(1, ID), revision: whole(1, ID) });
 const source = variants("kind", {
-  spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
-  feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option, with: optional(list(object({ featureId: text(200), use: text(64), option, variant: optional(nullable(text(64))) }), 1, 20)) }),
+  spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(record) }),
+  feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option: record, with: optional(list(object({ featureId: text(200), use: text(64), option: record, variant: optional(nullable(text(64))) }), 1, 20)) }),
+  item: object({ kind: oneOf("item"), rowId: text(200), use: text(64), item: nullable(record) }),
+  itemSpell: object({ kind: oneOf("itemSpell"), rowId: text(200), name: text(255), level: optional(whole(1, 9)), spell: nullable(record),
+    payment: variants("kind", {
+      charges: object({ kind: oneOf("charges"), amount: whole(1) }), perRest: object({ kind: oneOf("perRest"), poolId: text(200) }), atWill: object({ kind: oneOf("atWill") }),
+    }) }),
   creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255) }),
   creatureSpell: object({ kind: oneOf("creatureSpell"), block: text(80), list: text(64), name: text(64), castLevel: whole(0, 9), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
   laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
@@ -37,6 +42,7 @@ const casting = variants("kind", {
 const payment = variants("kind", {
   cast: object({ kind: oneOf("cast"), casting, hitDice: optional(list(object({ poolId: text(200), count: whole(1, 20) }), 1)), marked: flag }),
   pool: object({ kind: oneOf("pool"), poolId: text(200), marked: flag }),
+  item: object({ kind: oneOf("item"), marked: flag }),
   none: free("none"),
 });
 

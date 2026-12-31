@@ -131,7 +131,7 @@ const ResultFields: React.FC<ResultProps> = ({ result, index, test, owner, level
   const outcomes = test === "none" ? undefined : OUTCOME_NAMES[test.split(".")[0] as UseTest["kind"]];
   const amount = (label: string, recovery = false) => (
     <GrowingField label={label} path={`${at}.amount`} base={result.amount} growth={result.growth} level={level} problems={problems}
-      placeholder={owner === "feature" ? recovery ? "printed, 1d10 + level, all" : "printed, 1d10 + level, 20" : recovery ? "2d8 + modifier, all, by hand" : "8d6, 1d10 + modifier, 20"} suggestions={wordsFor(owner, recovery)}
+      placeholder={owner === "feature" ? recovery ? "printed, 1d10 + level, all" : "printed, 1d10 + level, 20" : owner === "item" ? recovery ? "2d8, all, by hand" : "8d6, 20" : recovery ? "2d8 + modifier, all, by hand" : "8d6, 1d10 + modifier, 20"} suggestions={wordsFor(owner, recovery)}
       onChange={({ base, growth }) => change({ ...(base !== undefined && { amount: base }), ...(growth !== undefined && { growth }) })} />
   );
   return (

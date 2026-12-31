@@ -172,7 +172,7 @@ export async function insertImportedItem(db: Queryable, write: ItemImportWrite):
 export async function updateImportedItem(db: Queryable, id: number, write: ItemImportWrite): Promise<void> {
   await db.execute(
     `UPDATE dnd5e.items
-     SET ${WRITE_COLUMNS.map(column => `${column} = ?`).join(", ")}, imported_at = CURRENT_TIMESTAMP, locally_edited = 0
+     SET ${WRITE_COLUMNS.map(column => `${column} = ?`).join(", ")}, imported_at = CURRENT_TIMESTAMP, locally_edited = 0, revision = revision + 1
      WHERE id = ?`,
     [...writeValues(write), id]
   );

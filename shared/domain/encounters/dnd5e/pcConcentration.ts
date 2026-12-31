@@ -12,7 +12,7 @@ export function concentrationWarning({ context: { authority } }: PcSheet) {
 export function castTiming(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules): PcCastTiming | undefined {
   if (command.kind === "castItem") {
     const spell = !sheet.inventory.items.some(row => row.rowId === command.rowId && row.rules?.directMagic) && itemCastSpell(sheet, command);
-    return spell ? pcCastTiming(spell, { payment: { kind: "item" }, castLevel: itemSpellLevel(spell, rules?.catalog) ?? 0 }, rules) : undefined;
+    return spell ? pcCastTiming(spell, { payment: { kind: "item" }, castLevel: itemSpellLevel(spell, rules?.catalog) ?? 0 }, spell.noConcentration ? { ...rules, brief: true } : rules) : undefined;
   }
   if (command.kind !== "cast") return undefined;
   const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);

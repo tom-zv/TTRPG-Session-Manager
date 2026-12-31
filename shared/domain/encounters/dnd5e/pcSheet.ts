@@ -554,7 +554,7 @@ export function calculatePcSheet(
       })),
     ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
-    itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack + attackBonus, dc: 8 + itemCast + itemCasting.dc }),
+    itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack + attackBonus, dc: 8 + itemCast + itemCasting.dc, modifier: itemCast - proficiency }),
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit),
     defenses: paladinDefenses(itemDefenses(itemModifiers, entity), build, play, conditions),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,

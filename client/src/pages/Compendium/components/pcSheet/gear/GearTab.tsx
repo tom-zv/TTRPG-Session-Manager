@@ -6,9 +6,10 @@ import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
 import { pcPickedRows } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { parseChargeCap } from "./parseChargeCap.js";
 import type { PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { UseItemInEncounter } from "../ui/UseInEncounter.js";
 import { Button } from "src/components/Button/Button.js";
 import { pcUpdatedWeaponCopy } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import { canConsumeVial } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
+import { canConsume } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
 import { CauldronButton } from "../spells/BubblingCauldron.js";
 import { ArtificerButton } from "../artificer/Workshop.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
@@ -654,7 +655,7 @@ function InventoryRow({
       onSelect: () => edit("name"),
     });
   }
-  if ((!tracked || canConsumeVial(row)) && canRun(context, "consumeItem")) {
+  if (canConsume(row) && canRun(context, "consumeItem")) {
     menu.push({
       label: "Consume one",
       disabled: command.blocked,
@@ -821,6 +822,7 @@ function InventoryRow({
             )
           )}
           <RowRules row={row} />
+          <UseItemInEncounter row={row} />
           <RowItemSpells row={row} />
           {isCharged(row) && <Charges row={row} />}
           {(form?.kind === "attune" || form?.kind === "endAttunement") && (

@@ -11,8 +11,9 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type PaymentOption, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type PaymentOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
+import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
 import { castingFeatures, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
 import { appliesDirectly, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -28,7 +29,7 @@ import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js
 import { pinned } from "./pins.js";
 import { withRulings } from "./rulings.js";
 import { saveOutcome } from "./saves.js";
-import { addedSlot, answersOf, raisesAt, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, unique, withoutExtra, type ActionDraft, type RowDraft, type UsePick } from "./useDraft.js";
+import { addedSlot, answersOf, raisesAt, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, unique, withoutExtra, type ActionDraft, type RowDraft, type ReadRecords, type UsePick } from "./useDraft.js";
 
 /** Who acts and with what. The sheet or the stat block is read before the form opens. */
 export interface FormProps {
@@ -38,8 +39,8 @@ export interface FormProps {
   pick: UsePick;
   /** Absent for a creature, whose stat block says it all. */
   sheet?: PcSheet;
-  /** The spell or option behind it. Neither for a creature's action, a later step, which has its own, and a sheet's copy without a spell. */
-  records: UseRecords;
+  /** The spell, option or item behind it. Neither for a creature's action, a later step, which has its own, and a sheet's copy without a spell. */
+  records: ReadRecords;
 }
 
 const copyOf = ({ instanceId, templateId }: UseMember): UseMember => ({ instanceId, templateId });
@@ -70,6 +71,8 @@ function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: Hel
     const options = paymentOptions(sheet, entry);
     return { options, first: firstOf(options) };
   }
+  // An item's spell is always paid with the item, also when the item asks nothing for it.
+  if (sheet && (pick.kind === "itemSpell" || pick.kind === "item" && itemPrice(sheet, pick))) return { options: [], first: { kind: "item" } as const };
   const payer = sheet && held && payerOf(sheet, held);
   return { options: [], first: payer ? { kind: "pool", poolId: payer.id } : { kind: "none" } };
 }
@@ -320,7 +323,7 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, spent: [empty, takes ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
+    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
     extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
     /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
     chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {

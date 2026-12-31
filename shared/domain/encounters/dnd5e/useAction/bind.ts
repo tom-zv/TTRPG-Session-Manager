@@ -1,5 +1,5 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
-import type { PcCastingPayment, PcFeature, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import { needsClassLevel, printedNeeds, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
@@ -12,6 +12,7 @@ import { endsWithMore } from "../combat/followUps.js";
 import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
+import { castTiming } from "../pcConcentration.js";
 import { pcCastTiming } from "../pcCastingTime.js";
 import { pcMonk } from "../pcMonk/grants.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
@@ -19,6 +20,7 @@ import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
 import { bindCreatureSpell, type AskedNumber, type SpellCreature, type UseCounter } from "./creatureSpells.js";
+import { carriedSpell, carriedUses, castCommandOf } from "./itemUses.js";
 import { priceOf } from "./price.js";
 import { laterMoments, ownSteps, partOf, resolveUse, stepsOf, type ExtraPart, type ResolvedStep, type WholeRules } from "./resolve.js";
 import type { UseExtra, UseIntent, UsePayment, UseSource } from "./types.js";
@@ -60,13 +62,20 @@ type Source<K extends UseSource["kind"]> = Extract<UseSource, { kind: K }>;
 const refuse = (message: string) => ({ ok: false, message }) as const;
 const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
 
+const PARTED = "parted" as PcInventoryRowId;
+
 /**
- * Asks the sheet itself. For one marked before that is a rehearsal on a copy with every counter full, so whatever the cast costs can be paid again. Nothing is written.
+ * Asks the sheet itself. For one marked before that is a rehearsal on a copy with every counter and item full, so whatever the use costs can be paid again. Nothing is written, so a copy that parts from its stack needs no ID of its own.
  */
 function askSheet(sheet: PcSheet, command: PcSheetCommand, marked = false) {
-  if (!marked) return previewPcSheetCommand(sheet, command);
-  return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent: {} } }, command);
+  if (!marked) return previewPcSheetCommand(sheet, command, undefined, PARTED);
+  const items = sheet.inventory.items.map(row => row.copy?.charges ? { ...row, copy: { ...row.copy, charges: undefined } } : row);
+  return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent: {} }, inventory: { ...sheet.inventory, items } }, command, undefined, PARTED);
 }
+
+/** Why the sheet does not take a payment, in its own words. */
+const refusedBy = (result: ReturnType<typeof askSheet>, otherwise: string) =>
+  refuse((result.ok ? undefined : result.issue.kind === "conflict" ? result.issue.message : result.issue.issues[0]?.message) ?? otherwise);
 
 const poolOf = (sheet: PcSheet, payment: PcCastingPayment) =>
   "poolId" in payment ? sheet.calculated.pools.find(pool => pool.id === payment.poolId) : undefined;
@@ -111,8 +120,7 @@ function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
     const past = askSheet(sheet, command, true);
     return refuse(`${sheet.entity.name} has no ${casting.kind === "slot" && past.ok && past.cast ? `level ${past.cast.castLevel} slot` : `use of ${pool.label}`} left.`);
   }
-  const issue = result.ok ? undefined : result.issue.kind === "conflict" ? result.issue.message : result.issue.issues[0]?.message;
-  return refuse(issue ?? "The sheet refuses this cast.");
+  return refusedBy(result, "The sheet refuses this cast.");
 }
 
 function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseIntent, spell: Spell | null): Binding {
@@ -279,6 +287,53 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   } };
 }
 
+/** A use of something carried, paid with its charges or with one of it. */
+function bindItem(sheet: PcSheet, { rowId, use: key, item: read }: Source<"item">, { payment }: UseIntent): Binding {
+  const held = carriedUses(sheet).find(({ row, use }) => row.rowId === rowId && use.key === key);
+  if (!held) return refuse("Nothing carried offers this now.");
+  const { use, use: { name, steps, effect, note, cost, timing, limit, dc, attack }, item, title } = held, concentration = !!use.concentration;
+  if (item?.id !== read?.id || item?.revision !== read?.revision) return refuse("This item changed in the Compendium. Open it again.");
+  const needs = printedNeeds(use);
+  if (needs.dc && dc === undefined || needs.attack && attack === undefined) return refuse(`The item has no ${needs.dc && dc === undefined ? "save DC" : "attack bonus"} for ${name}. Enter it in the Compendium.`);
+  const marked = "marked" in payment && !!payment.marked;
+  let command: PcSheetCommand | null = null;
+  if (payment.kind !== (cost ? "item" : "none")) return refuse(cost ? `${name} is paid with the item.` : `${name} costs nothing.`);
+  if (cost) {
+    const pays: PcSheetCommand = cost.one ? { kind: "consumeItem", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory } }
+      : { kind: "spendCharge", rowId, amount: cost.charges, expected: { inventory: sheet.revisions.inventory } };
+    const result = askSheet(sheet, pays, marked);
+    if (!result.ok) return refusedBy(result, "The sheet refuses this use.");
+    if (!marked) command = pays;
+  }
+  return { ok: true, use: {
+    name: title, rules: { steps, ...(effect && { effect }), ...(note !== undefined && { note }) }, command, dc, attack,
+    owner: { kind: "item", id: 0, revision: 0, ...item, key, name: title, concentration }, concentration,
+    level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0,
+    spends: marked ? null : timingSpends(timing), ...(limit && !marked && { limit: title }),
+  } };
+}
+
+/** A spell that something carried casts: the spell's own rules, at the item's level and price and with its numbers. */
+function bindItemSpell(sheet: PcSheet, source: Source<"itemSpell">, { payment }: UseIntent, spell: Spell | null): Binding {
+  const held = carriedSpell(sheet, source);
+  if (!held) return refuse("The item no longer offers this spell at this cost.");
+  const { spell: copy, dc, attack, modifier, direct } = held;
+  const named = spell && (copy.spellId === undefined ? spell.name.toLowerCase() === copy.name.toLowerCase() : spell.id === copy.spellId);
+  if (source.spell && (!named || spell.id !== source.spell.id || spell.revision !== source.spell.revision)) return refuse("This spell changed in the Compendium. Open it again.");
+  if (payment.kind !== "item") return refuse(`${copy.name} is paid with the item.`);
+  const command = castCommandOf(sheet, source), result = askSheet(sheet, command, !!payment.marked);
+  if (!result.ok) return refusedBy(result, "The sheet refuses this cast.");
+  const printed = source.spell && spell ? spell : undefined, castLevel = copy.level ?? printed?.level ?? 0, known = printed && spellUse(printed, castLevel);
+  const concentration = !!known?.owner.concentration && !direct && !copy.noConcentration;
+  const note = [known?.rules.note, copy.note].filter(Boolean).join(" ");
+  return { ok: true, use: {
+    name: copy.name, rules: { steps: [], ...known?.rules, ...(note && { note }) }, ...(known && { owner: { ...known.owner, concentration } }),
+    command: payment.marked ? null : command,
+    level: printed?.level ?? castLevel, castLevel, characterLevel: sheet.calculated.level, modifier, dc, attack, concentration,
+    spends: payment.marked ? null : direct ? direct === "etherealArmor" ? "action" : null : castTiming(sheet, command, { printed })?.spends ?? null,
+  } };
+}
+
 /** Why a use whose price follows from what is entered cannot be made yet. */
 export const unpricedIssue = ({ cost, rules }: BoundUse, steps: readonly ResolvedStep[]) =>
   cost && !priceOf(cost, steps.filter(({ step }) => step < ownSteps(rules))).amount
@@ -349,6 +404,7 @@ export interface UseRecords {
 export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, options = [] }: UseRecords): Binding {
   const { source } = intent;
   return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, options)
+    : source.kind === "item" ? bindItem(sheet, source, intent) : source.kind === "itemSpell" ? bindItemSpell(sheet, source, intent, spell)
     : refuse("Choose an action on the sheet.");
 }
 
@@ -356,8 +412,11 @@ export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, optio
 export const effectSource = ({ owner, rules }: { owner?: UseOwner; rules: WholeRules }, extra?: number): { owner?: UseOwner; effect?: UseRules["effect"] } =>
   extra === undefined ? { owner, effect: rules.effect } : { owner: rules.extras?.[extra]?.owner, effect: rules.extras?.[extra]?.effect };
 
+/** What the effects of each owner are filed under. */
+export const OWNER_CATEGORY = { spell: "Spell", feature: "Feature", item: "Item" } as const satisfies Record<UseOwner["kind"], string>;
+
 /** What the use, or one of its extras, leaves for one variant, or nothing. */
 export function effectOf(use: Pick<BoundUse, "owner" | "rules">, variant?: string, extra?: number): EffectPreset | undefined {
   const { owner, effect } = effectSource(use, extra);
-  return owner && leftPreset({ ...owner, category: owner.kind === "spell" ? "Spell" : "Feature" }, effect, variant);
+  return owner && leftPreset({ ...owner, category: OWNER_CATEGORY[owner.kind] }, effect, variant);
 }

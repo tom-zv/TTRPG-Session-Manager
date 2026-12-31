@@ -10,6 +10,7 @@ import {
   type ItemRarity,
   type ItemWeaponCategory,
 } from "shared/domain/dnd5e/item.js";
+import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { itemValueInGold } from "../../itemFormat.js";
 
@@ -49,6 +50,8 @@ export interface ItemDraft {
   spells?: SpellRef[];
   /** What the item does on a character sheet. Absent keeps the stored effects on save; [] removes them. */
   effects?: ItemEffect[];
+  /** What it lets its bearer do. Absent keeps the stored uses on save; [] removes them. */
+  uses?: ItemUse[];
 }
 
 export const blankItemDraft = (): ItemDraft => ({
@@ -120,6 +123,7 @@ export function itemToDraft(item: Item, options: { duplicate?: boolean } = {}): 
     rechargeAmount: details.rechargeAmount ?? "",
     spells: details.spells,
     effects: details.effects,
+    uses: details.uses,
   };
 }
 
@@ -167,6 +171,7 @@ export function draftToInput(draft: ItemDraft, originalCharges?: ItemDetails["ch
     rechargeAmount: text(draft.rechargeAmount),
     spells: draft.spells,
     effects: draft.effects,
+    uses: draft.uses,
   };
   return {
     name: draft.name.trim(),

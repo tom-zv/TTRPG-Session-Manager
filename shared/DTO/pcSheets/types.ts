@@ -164,6 +164,10 @@ export interface PcItemSpell {
   /** The item's own numbers for this spell. They stand in for the source's `dc` and `attack`. */
   saveDc?: number;
   attackBonus?: number;
+  /** The item keeps the spell going by itself. */
+  noConcentration?: true;
+  /** What this item changes about the spell. */
+  note?: string;
   /** Casting spends the row's charges or the linked per-rest pool. */
   cost: ItemSpellCost;
   poolId?: PcItemPoolId;
@@ -174,6 +178,8 @@ export interface PcItemSpellSource {
   item: string;
   attack: number;
   dc: number;
+  /** The spellcasting ability modifier within both. */
+  modifier: number;
   spells: PcItemSpell[];
 }
 

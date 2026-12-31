@@ -3,7 +3,6 @@ import { castSpell, spellRecords } from "../../../../tests/fixtures/bookSpells.j
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { buildPack as features } from "./features.js";
-import { buildPack as items } from "./items.js";
 import { buildPack as monsters } from "./monsters.js";
 
 const slug = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replace(/-$/, "");
@@ -13,7 +12,7 @@ const packs = {
     const preset = castSpell(name);
     return preset ? [{ key: slug(name), preset }] : [];
   }) },
-  features: features([], castSpell), items: items([], castSpell), monsters: monsters([], castSpell),
+  features: features([], castSpell), monsters: monsters([], castSpell),
 };
 
 interface Row { id: string; preset: EffectPreset; variant: string; rules: EffectRules }
@@ -41,8 +40,6 @@ test("each preset the accuracy audit graded wrong now releases its victims with 
   const audited: [string, string][] = [
     ["spells/evard-s-black-tentacles", "trapped"], ["spells/conjure-elemental", "captured"],
     ["spells/web", "trapped"], ["spells/grasping-vine", "held"],
-    ["items/wand-of-web-cast-web", "trapped"], ["items/cloak-of-arachnida-cast-web", "trapped"],
-    ["items/staff-of-the-magi-cast-web", "trapped"], ["items/staff-of-the-magi-cast-conjure-elemental", "captured"],
     ["monsters/harpy-luring-song", "lured"], ["monsters/djinni-create-whirlwind", "caught"],
     ["monsters/drider-magic-of-the-spider-queen-cast-web", "trapped"],
     ["monsters/yochlol-multiattack-cast-web", "trapped"], ["monsters/yochlol-spellcasting-cast-web", "trapped"],
@@ -67,10 +64,6 @@ const outlastsConcentration: Record<string, string> = {
   "spells/sleet-storm/knocked-prone": "An instant knockdown, cleared by standing.",
   "spells/yolande-s-regal-presence/knocked-prone": "An instant knockdown, cleared by standing.",
   "spells/stinking-cloud/poison": "Poison that the reminder clears at the end of that turn.",
-  "items/hat-of-many-spells-cast-stinking-cloud/poison": "Poison that the reminder clears at the end of that turn.",
-  "items/wand-of-wonder-cast-stinking-cloud/poison": "Poison that the reminder clears at the end of that turn.",
-  "items/ring-of-elemental-command-earth-cast-earthquake/knocked-prone": "An instant knockdown, cleared by standing.",
-  "items/shield-of-the-cavalier/forceful-bash": "An instant knockdown, cleared by standing.",
 };
 
 test("no manual victim variant of a concentration preset lacks its release, except the reviewed list", () => {
@@ -83,7 +76,6 @@ test("no manual victim variant of a concentration preset lacks its release, exce
 // Grappled rows that do not end with the grappler, and why.
 const grapplerIndependent: Record<string, string> = {
   "monsters/kuo-toa-sticky-shield/holding-on": "Held by the stuck weapon, which stays with the target if the wielder dies.",
-  "items/apparatus-of-kwalish/claws": "The apparatus is not a creature and the text names no operator condition.",
   "spells/bigby-s-hand/grasping-hand": "Concentration spell: the hand ends with the caster's concentration.",
 };
 
@@ -99,7 +91,6 @@ test("grapples held by a creature end when it dies or is incapacitated, and swal
   expect(snapshotEnding(at("monsters/behir-constrict"))).toEqual(["sourceDead", "sourceIncapacitated"]);
   expect(snapshotEnding(at("monsters/mind-flayer-tentacles"))).toEqual(["sourceDead", "sourceIncapacitated"]);
   expect(snapshotEnding(at("features/punch-and-grab"))).toEqual(["sourceDead", "sourceIncapacitated"]);
-  expect(snapshotEnding(at("items/tentacle-rod"))).toEqual(["sourceDead", "sourceIncapacitated"]);
   for (const id of ["monsters/beholder-eye-rays-6-telekinetic-ray", "monsters/death-tyrant-eye-rays-6-telekinetic-ray"]) {
     expect(snapshotEnding(at(id))).toEqual(["sourceDead", "sourceIncapacitated"]);
   }
@@ -126,9 +117,6 @@ test("05-R2: the Erinyes rope restraint ends when the Erinyes dies", () => {
   expect(snapshotEnding(at("monsters/erinyes-entangling-rope-requires-magic-rope"))).toEqual(["sourceDead"]);
 });
 
-// Item states with no condition that their own text ends on the source's death.
-const endsWithSource = ["items/deck-of-many-things/flames", "items/ring-of-mind-shielding/imperceptible"];
-
 test("rows that only reuse a grapple preset's base never inherit its release", () => {
   for (const row of rows.filter(entry => entry.variant && entry.rules.endsWhen?.length)) {
     const own = row.preset.variants?.find(variant => variant.key === row.variant)?.rules.endsWhen;
@@ -136,7 +124,7 @@ test("rows that only reuse a grapple preset's base never inherit its release", (
     // Feature modes are the user's own state, ending with them as the printed rule says.
     // A Find Steed mount vanishes when its caster dies.
     expect(row.id.startsWith("features/") || row.id === "spells/find-steed" || has(row, "grappled") || has(row, "restrained")
-      || row.rules.endsWhen!.includes("sourceConcentrationEnds") || endsWithSource.includes(`${row.id}/${row.variant}`)).toBe(true);
+      || row.rules.endsWhen!.includes("sourceConcentrationEnds")).toBe(true);
   }
   expect(at("monsters/kraken-swallow", "knockdown").rules.endsWhen).toBeUndefined();
   expect(snapshotEnding(at("monsters/roper-tentacle", "regrowth"))).toEqual([]);
@@ -144,8 +132,7 @@ test("rows that only reuse a grapple preset's base never inherit its release", (
 
 test("effects the text lets outlive their source stay manual", () => {
   for (const id of ["monsters/gelatinous-cube-engulf", "monsters/blob-of-annihilation-engulf", "monsters/ettercap-web-strand",
-    "monsters/kuo-toa-sticky-net-1-day", "items/net", "items/iron-bands-of-bilarro",
-    "items/rope-of-entanglement", "monsters/centaur-warden-entangling-trail", "items/apparatus-of-kwalish"]) {
+    "monsters/kuo-toa-sticky-net-1-day", "monsters/centaur-warden-entangling-trail"]) {
     expect(at(id).rules.endsWhen).toBeUndefined();
   }
 });

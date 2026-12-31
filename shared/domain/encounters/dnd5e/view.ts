@@ -99,11 +99,11 @@ export function effectNameFor(
 type Sourced = { source: number | string; formerSources?: number[] };
 type LeftName = { preset?: Pick<AppliedFrom, "kind">; snapshot: { name: string; variant?: { name: string } } };
 
-/** The name of what a use left, from its parts: a feature's name and a variant's can name their creature, a spell's own is everybody's. */
+/** The name of what a use left, from its parts: the name of a feature or an item and a variant's can name their creature, a spell's own is everybody's. */
 function leftName({ preset, snapshot: { name, variant } }: LeftName, neutral: (text: string) => string) {
   const part = variant && `: ${variant.name}`, joined = !!part && name.endsWith(part);
   const own = joined ? name.slice(0, -part.length) : name;
-  return (preset?.kind === "feature" ? neutral(own) : own) + (joined ? `: ${neutral(variant.name)}` : "");
+  return (preset?.kind === "feature" || preset?.kind === "item" ? neutral(own) : own) + (joined ? `: ${neutral(variant.name)}` : "");
 }
 
 /** Every combatant this effect came from. Tracking it by hand does not change whose effect it is. */
@@ -152,7 +152,7 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
   /** What the use is called and says of its end, in the effect that keeps it and in the notice that it ended. */
   const projectUse = <T extends NonNullable<EffectApplication["active"]>>(active: T, neutral: (text: string) => string): T => {
     const { owner, rules, rules: { effect } } = active;
-    return { ...active, ...(owner.kind === "feature" && { owner: { ...owner, name: neutral(owner.name) } }),
+    return { ...active, ...(owner.kind !== "spell" && { owner: { ...owner, name: neutral(owner.name) } }),
       ...(effect?.afterwards && { rules: { ...rules, effect: { ...effect, afterwards: neutral(effect.afterwards) } } }) };
   };
   const applications = effects.applications.map((app): EffectApplication => {

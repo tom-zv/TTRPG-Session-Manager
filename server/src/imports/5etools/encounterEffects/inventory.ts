@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { monsterCopyProfile, resolveCopies, TEMPLATE_COPY_PROFILE, walkStrings, type CopyProfile, type UpstreamRecord } from "../convert/copy.js";
-import { createSpecific, familyRecord, matchesVariant } from "../convert/item-variants.js";
 import { editionOf } from "../convert/pcChoicePools.js";
 import { asArray, asString, isRecord } from "../convert/primitives.js";
 import { childIdentity, copyKey, coreSources, recordName, recordSource, sourceIdentity } from "./sourceIdentity.js";
@@ -27,8 +26,7 @@ const sections = ["trait", "action", "bonus", "reaction", "legendary", "mythic",
   "entries", "entriesHigherLevel", "items", "options", "entriesTemplate", "additionalSpells",
   "optionalfeatureProgression", "featProgression"];
 const origins = ["monster", "spell", "class", "subclass", "classFeature", "subclassFeature", "optionalfeature",
-  "feat", "background", "race", "subrace", "baseitem", "item", "itemGroup", "itemProperty", "itemType",
-  "itemEntry", "itemMastery", "magicvariant"];
+  "feat", "background", "race", "subrace"];
 
 function records(value: unknown, path: string) {
   if (!Array.isArray(value) || !value.every(isRecord)) throw new Error(`Invalid records at ${path}`);
@@ -93,7 +91,6 @@ export function enumerateInventory(files: InventoryFile[]) {
     records(data.legendaryGroup ?? [], path).map(templateKey)));
   const ids = new Set<string>();
   const counts = new Map<string, number>();
-  const bases: Candidate[] = [];
   const templates = resolveCopies(files.flatMap(({ path, data }) =>
     records(data.monsterTemplate ?? [], path)), templateKey, TEMPLATE_COPY_PROFILE);
   losses.push(...templates.failures.map(failure => failure.error));
@@ -130,14 +127,12 @@ export function enumerateInventory(files: InventoryFile[]) {
       const source = recordSource(raw);
       if (!source) throw new Error(`Missing source at ${path}`);
       if (!coreSources.includes(source)) return;
-      const row = resolved.records[index];
-      if (!row) {
+      const record = resolved.records[index];
+      if (!record) {
         losses.push(`${path}: ${resolved.failures.find(f => f.index === index)?.error}`);
         return;
       }
-      const warnings: string[] = [];
-      const record = origin === "magicvariant" ? familyRecord(row, warnings) : row;
-      const name = recordName(origin, record);
+      const name = recordName(record);
       if (!name) throw new Error(`Missing identity at ${path}`);
       const candidate = { id: sourceIdentity(origin, record), origin, source, path, name, record,
         edition: editionOf(record, source) ?? "2024" };
@@ -146,7 +141,6 @@ export function enumerateInventory(files: InventoryFile[]) {
         const key = templateKey(record.legendaryGroup);
         if (!legendaryGroups.has(key)) missingSources.add("legendaryGroup:" + key);
       }
-      if (origin === "baseitem") bases.push(candidate);
       for (const { version, suffix } of versions(record)) {
         const versionSource = asString(version.source) ?? source;
         if (!coreSources.includes(versionSource)) continue;
@@ -160,15 +154,6 @@ export function enumerateInventory(files: InventoryFile[]) {
           losses.push(`${path} ${label}: ${String(error)}`);
         }
       }
-      if (origin === "magicvariant") {
-        for (const base of bases) {
-          if (!matchesVariant(base.record, row)) continue;
-          const specific = createSpecific(base.record, row, warnings);
-          add({ ...candidate, origin: "specific", parentId: candidate.id, name: String(specific.name),
-            path: `${path}/specific/${base.path}`, id: childIdentity(candidate.id, "specific", base.id), record: specific });
-        }
-      }
-      losses.push(...warnings.map(message => `${path}: ${message}`));
     });
   }
   candidates.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -183,8 +168,7 @@ const manifest: Record<string, string[]> = {
   ...Object.fromEntries(coreSources.map(book => [`bestiary/bestiary-${book.toLowerCase()}.json`, ["monster"]])),
   ...Object.fromEntries(classes.map(name => [`class/class-${name}.json`, ["class", "subclass", "classFeature", "subclassFeature"]])),
   "backgrounds.json": ["background"], "feats.json": ["feat"], "optionalfeatures.json": ["optionalfeature"],
-  "races.json": ["race"], "items.json": ["item", "itemGroup"], "magicvariants.json": ["magicvariant"],
-  "items-base.json": ["baseitem", "itemEntry", "itemProperty", "itemType", "itemMastery"],
+  "races.json": ["race"],
 };
 
 export async function scanInventory(cache = process.env.CATALOG_CACHE, ref = process.env.CATALOG_REF) {

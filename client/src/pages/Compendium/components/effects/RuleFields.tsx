@@ -1,3 +1,4 @@
+import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import { FiTrash2 } from "react-icons/fi";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
@@ -165,7 +166,7 @@ function DefenseFields({ changes, change }: { changes: StatChange[]; change: (ch
 
 /** `owner`: what a use leaves. It needs no reference, and only a spell's takes concentration, which a variant can switch off. */
 export function RuleFields({ rules, change, base, owner, issue }: {
-  rules: EffectRules; change: Change; base?: EffectRules; owner?: "spell" | "feature"; issue?: RuleIssue;
+  rules: EffectRules; change: Change; base?: EffectRules; owner?: RulesOwner; issue?: RuleIssue;
 }) {
   const { conditions = [], changes = [], saves = [], reminders = [], endsWhen = [] } = rules;
   const group = { rules, base, issue, change };
