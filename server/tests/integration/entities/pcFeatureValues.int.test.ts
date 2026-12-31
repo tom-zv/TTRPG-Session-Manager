@@ -6,7 +6,7 @@ import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin, pcCatalogOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { pcFeatureNumbers } from 'shared/domain/encounters/dnd5e/pcFeatureValues.js';
-import { bindUse, heldUses, payerOf } from 'shared/domain/encounters/dnd5e/useAction/bind.js';
+import { bindUse, extrasOf, heldUses, offeredUses, payerOf } from 'shared/domain/encounters/dnd5e/useAction/bind.js';
 import { PC_FEATURE_VALUE_MARK } from 'shared/domain/encounters/dnd5e/pcFeatureValueMarks.js';
 import type { UseIntent } from 'shared/domain/encounters/dnd5e/useAction/types.js';
 import { dnd5ePool } from 'src/db.js';
@@ -36,7 +36,7 @@ const classes = (...taken: TakenClass[]): PinnedRecords => ({ classFile: pinnedC
 const fighterAnd = (...species: string[]): PinnedRecords => ({ ...classes(FIGHTER), races: named('races.json', 'race', ...species) });
 const feats = (...names: string[]): PinnedRecords => ({ feats: named('feats.json', 'feat', ...names) });
 
-type Level = { name: 'fighter' | 'rogue' | 'bard' | 'druid' | 'monk'; book?: 'phb'; subclass?: string; level: number };
+type Level = { name: 'fighter' | 'rogue' | 'bard' | 'druid' | 'monk' | 'cleric' | 'paladin'; book?: 'phb'; subclass?: string; level: number };
 const classKey = ({ name, book }: Level) => `class:${name}|${book ?? 'xphb'}`;
 type Earlier = Parameters<typeof pinnedWorld>[1];
 
@@ -221,6 +221,36 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
       return command?.kind === 'spendPool' ? [sheet.build.pools.find(pool => pool.id === command.poolId)?.resourceKey, command.amount] : undefined;
     };
     expect(['second-wind', 'inspire', 'stun'].map(paid)).toEqual([['second-wind', 1], ['bardic-inspiration', 1], [book === 'phb' ? 'ki-points' : 'focus-points', 1]]);
+  });
+
+  test.each([['xphb', 'XPHB'], ['phb', 'PHB']] as const)('a %s Cleric and Paladin pays each use from the counter of its own class, and the better touch comes with its level', async (book, source) => {
+    const made = await world(classes(['cleric', source], ['paladin', source]));
+    const older = book === 'phb' ? { book } as const : {};
+    const at = async (paladin: number) => {
+      await made.levels({ name: 'cleric', level: 6, ...older }, { name: 'paladin', level: paladin, ...older });
+      const sheet = await made.read();
+      return { sheet, offered: offeredUses(sheet).map(held => ({ key: held.use.key, held, after: held.inPlaceOf?.name, pool: sheet.build.pools.find(pool => pool.id === payerOf(sheet, held)?.id) })) };
+    };
+    await made.scores({ wis: 16, cha: 14 });
+    const { sheet, offered } = await at(3);
+    expect(offered.map(({ key, pool }) => [key, pool?.resourceKey, pool?.scaling?.kind !== undefined && 'classId' in pool.scaling && pool.scaling.classId])).toEqual(expect.arrayContaining([
+      ...book === 'xphb' ? [['spark-heal', 'channel-divinity', 'cleric'], ['spark-harm', 'channel-divinity', 'cleric']] : [], ['turn', 'channel-divinity', 'cleric'], ['touch', 'lay-on-hands', 'paladin']]));
+    // The 2024 classes each keep a counter, and the 2014 ones fill one together.
+    expect(sheet.build.pools.filter(pool => pool.resourceKey === 'channel-divinity')).toHaveLength(book === 'xphb' ? 2 : 1);
+
+    const { options } = await made.catalog();
+    const read = heldUses(sheet).map(({ option }) => ({ ...option, uses: options.get(option.id)!.metadata.uses }));
+    const turn = offered.find(({ key }) => key === 'turn')!, extras = extrasOf(sheet, turn.held);
+    const bound = bindUse(sheet, { source: { kind: 'feature', featureId: turn.held.feature.id, use: 'turn', option: turn.held.option,
+      ...(extras.length && { with: extras.map(({ feature, use, option }) => ({ featureId: feature.id, use: use.key, option })) }) },
+    payment: { kind: 'pool', poolId: turn.pool!.id }, rows: [], totals: [], added: [], effect: { kind: 'own' } } as unknown as UseIntent, { options: read });
+    if (!bound.ok) throw new Error(bound.message);
+    expect(bound.use).toMatchObject({ dc: 8 + 4 + 3, spends: 'action', command: { amount: 1, poolId: turn.pool!.id } });
+    expect(bound.use.rules.extras?.map(({ name }) => name)).toEqual(book === 'xphb' ? ['Sear Undead'] : undefined);
+    expect(bound.use.rules.steps.slice(1).flatMap(({ results }) => results)).toEqual(book === 'xphb' ? [{ on: 'always', kind: 'damage', damageTypes: ['radiant'], amount: { dice: { base: 3, sides: 8 } } }] : []);
+
+    const later = (await at(14)).offered.filter(({ pool }) => pool?.resourceKey === 'lay-on-hands');
+    expect(later).toMatchObject([book === 'xphb' ? { key: 'touch-14', after: 'Lay on Hands' } : { key: 'touch' }]);
   });
 
   const revelation = (name: string) => `lineage:aasimar; ${name}|aasimar|mpmm|mpmm`;
