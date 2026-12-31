@@ -125,12 +125,23 @@ function answer(form: HTMLElement) {
   for (const radios of Object.values(Object.groupBy(all(form, "[type=radio]"), field => field.closest("[role=group]")?.getAttribute("aria-label") ?? ""))) fireEvent.click(radios![0]);
 }
 
+/** Worked out once for each spell, as every attempt only reads them. */
+const once = <T,>(make: (spell: Spell) => T) => {
+  const made = new Map<number, T>();
+  return (spell: Spell): T => {
+    if (!made.has(spell.id)) made.set(spell.id, make(spell));
+    return made.get(spell.id)!;
+  };
+};
+const sheetOf = once(sheetWith);
+const castOf = once(spell => castBefore(spell, sheetOf(spell)));
+
 afterEach(() => { cleanup(); sent = []; });
 
 /** What is wrong with one spell, or nothing. */
 async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise<string | undefined> {
-  const sheet = sheetWith(spell);
-  const before = moment && castBefore(spell, sheet);
+  const sheet = sheetOf(spell);
+  const before = moment && castOf(spell);
   let request: UseActionRequest | undefined;
   sent = [];
   const { container: form } = render(<Form gm={gm} spell={spell} pick={before ? { kind: "laterStep", applicationId: before.app.id, moment: moment! } : pickOf(spell)} effects={before?.state ?? effects} sheet={sheet} apply={value => { request = value; }} />);

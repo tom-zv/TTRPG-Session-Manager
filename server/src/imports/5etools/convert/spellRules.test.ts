@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
-import { grown } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import { diceOf, grown } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { deriveSpellCast } from "./spell-cast.js";
 import { needsConcentration } from "./spell-converter.js";
 import { effectOf, RULES_BY_SOURCE, spellCastOf } from "./spellRules.js";
@@ -64,6 +65,23 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
     const amounts = spellCastOf(printed.get("Hunger of Hadar|XPHB")!).steps.flatMap(({ results }) => results.flatMap(result =>
       result.kind === "damage" && result.amount.dice ? [[...result.damageTypes, grown(result.amount.dice, atFive), result.amount.dice.sides]] : []));
     expect(amounts).toEqual([["cold", 4, 6], ["acid", 2, 6]]);
+  });
+
+  // Read in the books and not in the rows, so a wrong correction fails here.
+  test.each([
+    ["Moonfire", "WoW", { slot: 2, step: 0, outcome: "resisted", total: 13 }, { dice: "3d8", damage: [6], effects: 0 }],
+    ["Emberstorm", "WoW", { slot: 5, step: 0, outcome: "resisted", total: 30 }, { dice: "7d8", damage: [15], effects: 1 }],
+    ["Eye Beam", "WoW", { slot: 3, step: 1, outcome: "landed", total: 14 }, { dice: "4d6", damage: [14], effects: 0 }],
+    ["Negative Energy Flood", "AU", { slot: 6, step: 0, outcome: "landed", total: 47 }, { dice: "4d10+25", damage: [47], effects: 0 }],
+    ["Frostbite", "XGE", { slot: 0, step: 0, outcome: "resisted", total: 9 }, { dice: "3d6", damage: [], effects: 0 }],
+  ] as const)("%s of %s does what its book says", (name, source, { slot, step, outcome, total }, expected) => {
+    const spell = printed.get(keyOf(source, name))!, cast = spellCastOf(spell), member = { instanceId: 1, templateId: 1 };
+    const resolved = resolveUse(cast, { runId: "run", actor: { instanceId: 2, templateId: 2 }, source: { kind: "creatureAction", section: "", name }, payment: { kind: "none" },
+      rows: [{ step, target: member, outcome }], totals: [{ step, result: 0, amount: total }], effect: { kind: "spell", variant: null }, added: [] });
+    const row = resolved.ok ? resolved.steps[0].rows[0] : undefined;
+    const [first] = cast.steps[step].results;
+    expect({ dice: first.kind === "damage" && diceOf(first.amount, { level: spell.level, castLevel: slot, characterLevel: 11, modifier: 4 }).text,
+      damage: row?.damage.map(({ amount }) => amount), effects: row?.effects.length }).toEqual(expected);
   });
 
   test("two books can have a spell of the same name", () => {
