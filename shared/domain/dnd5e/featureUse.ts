@@ -43,15 +43,18 @@ const plus: Check = (value, path) => {
   return named.flatMap((of, index) => when(named.indexOf(of) === index, at(path, index), "Name each number once."));
 };
 
-const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)), plus: optional(plus) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
+const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)), plus: optional(plus), atLeast: optional(oneOf(1)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
 
 const key: Check = (value, path) => when(typeof value === "string" && value.length <= FEATURE_USE_LIMITS.key && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), path, "Expected a key of lower-case words joined by hyphens.");
 const text = (max: number): Check => (value, path) => when(typeof value === "string" && value !== "" && value.length <= max && value === value.trim(), path, `Expected a trimmed text of 1 to ${max} characters.`);
 
-/** The card's dice stand in place of others, and only a number of the holder is added to them. */
-const printedAlone: Check = (value, path) => (value as unknown as FeatureUse).steps.flatMap(({ results }, step) => results.flatMap((result, place) =>
-  "amount" in result && typeof result.amount === "object" && result.amount.printed
-    ? when(result.amount.dice === undefined && result.amount.flat === undefined, at(at(at(at(at(path, "steps"), step), "results"), place), "amount"), "The printed amount takes the place of others.") : []));
+/** The card's dice stand in place of others, and only a number of the holder is added to them. Only such a number can be too low. */
+const amountsFit: Check = (value, path) => (value as unknown as FeatureUse).steps.flatMap(({ results }, step) => results.flatMap((result, place) => {
+  if (!("amount" in result) || typeof result.amount !== "object") return [];
+  const { printed, dice, flat, plus: added, atLeast } = result.amount, here = at(at(at(at(at(path, "steps"), step), "results"), place), "amount");
+  return [...when(!printed || dice === undefined && flat === undefined, here, "The printed amount takes the place of others."),
+    ...when(atLeast === undefined || added !== undefined, at(here, "atLeast"), "Only what a number of its holder is added to has a minimum.")];
+}));
 
 const price = whole(1, FEATURE_USE_LIMITS.amount);
 const cost = object({ pool: text(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price) })) },
@@ -84,7 +87,7 @@ const use = object({
   key, name: text(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
   cost: optional(cost), limit: optional(oneOf("turn")), replaces: optional(key), with: optional(key),
   endsConcentration: optional(oneOf(true)), ...fields,
-}, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...printedAlone(value, path), ...pricedContent(value, path),
+}, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
   ...value.with === undefined ? [] : extraAlone(value, path),
   ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);
 
@@ -114,9 +117,6 @@ const amountsOf = ({ steps }: Pick<UseRules, "steps">): Amount[] =>
 
 /** Whether an amount follows the level of the class that the feature is held by. */
 export const needsClassLevel = (use: Pick<UseRules, "steps">) => amountsOf(use).some(({ plus: added }) => added?.some(({ of }) => of === "classLevel"));
-
-/** Whether a use needs the one class that its feature is held by: for the counter that pays, or for its level. */
-export const useFollowsClass = (use: FeatureUse) => use.cost !== undefined || needsClassLevel(use);
 
 /** Whether a use rests on a number of its card: one to roll or to show, or the DC or bonus of its tests. */
 export function printedNeeds({ steps, effect }: UseRules & { effect?: FeatureEffect }): { dice: boolean; dc: boolean; attack: boolean } {

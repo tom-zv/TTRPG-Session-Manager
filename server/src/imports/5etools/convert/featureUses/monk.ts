@@ -185,7 +185,7 @@ export const monk: ClassUses = {
     "After a hit with an unarmed strike. Later an action sets it off. A failed save then leaves the target at 0 HP: the GM sets that.")],
 
   "subclassFeature:touch of death|monk|phb|long death|scag|3|scag": [{ key: "touch", name: "Touch of Death",
-    note: "When you take a creature within 5 feet to 0 HP.", steps: [always({ who: "self" }, { on: "always", kind: "tempHp", amount: { plus: [{ of: "wis" }, { of: "classLevel" }] } })] }],
+    note: "When you take a creature within 5 feet to 0 HP.", steps: [always({ who: "self" }, { on: "always", kind: "tempHp", amount: { plus: [{ of: "wis" }, { of: "classLevel" }], atLeast: 1 } })] }],
   "subclassFeature:hour of reaping|monk|phb|long death|scag|6|scag": [{ key: "reaping", name: "Hour of Reaping", timing: "action",
     note: "Everyone within 30 feet who sees you, friends too.", steps: [save(area, "wis", falls)], effect: { duration: next("source", "end"), ...impose("frightened") } }],
   "subclassFeature:touch of the long death|monk|phb|long death|scag|17|scag": [{ key: "long-death", name: "Touch of the Long Death", timing: "action", ...ki(1),

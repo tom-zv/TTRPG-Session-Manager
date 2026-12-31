@@ -36,7 +36,7 @@ const kindOptions = (owner: Owner) => options<ResultForm["kind"]>({
 const CONDITIONS = STANDARD_CONDITIONS.map(value => ({ value, label: capitalize(value) }));
 /** What may stand in place of a roll. */
 const wordsFor = (owner: Owner, recovery: boolean) => {
-  const words = [...owner === "feature" ? [PRINTED, "level", "half level"] : [], ...recovery ? [WHOLE, BY_HAND] : []];
+  const words = [...owner === "feature" ? [PRINTED, "level", "half level", "Wisdom, at least 1"] : [], ...recovery ? [WHOLE, BY_HAND] : []];
   return words.length ? words.map(value => ({ value, label: value })) : undefined;
 };
 

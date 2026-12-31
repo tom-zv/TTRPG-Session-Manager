@@ -86,6 +86,8 @@ test.each<[string, Amount, string]>([
   ["1d8 + half level", { dice: { base: 1, sides: 8 }, plus: [{ of: "classLevel", times: 0.5 }] }, "1d8 + half class level"],
   ["5 + 4x level + con", { flat: { base: 5 }, plus: [{ of: "classLevel", times: 4 }, { of: "con" }] }, "5 + 4 × class level + Constitution modifier"],
   ["printed + Wisdom mod + proficiency", { printed: true, plus: [{ of: "wis" }, { of: "proficiency" }] }, "printed + Wisdom modifier + Proficiency Bonus"],
+  ["cha, at least 1", { plus: [{ of: "cha" }], atLeast: 1 }, "Charisma modifier (at least 1)"],
+  ["1d6 + Con (At least 1)", { dice: { base: 1, sides: 6 }, plus: [{ of: "con" }], atLeast: 1 }, "1d6 + Constitution modifier (at least 1)"],
 ])("a feature's amount is read as typed, and comes back from its own words: %s", (typed, amount, shown) => {
   const step = healing(typed);
   expect(step.results).toEqual([{ on: "always", kind: "heal", amount }]);
@@ -94,7 +96,7 @@ test.each<[string, Amount, string]>([
   expect(healing(text)).toEqual(step);
 });
 
-test.each(["half fighter", "character level"])("an amount with an unknown number in it is not read: %s", typed => {
+test.each(["half fighter", "character level", "level, at least 2"])("an amount with an unknown number in it is not read: %s", typed => {
   const step = healing(typed);
   expect(step.results).toEqual([{ on: "always", kind: "heal", amount: {} }]);
   expect(stepToForm(step).results[0].amount).toBe("0");

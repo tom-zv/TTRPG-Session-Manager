@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { printedNeeds, termsOfUse, useFollowsClass, validateFeatureUses, type FeatureUse } from "./featureUse.js";
+import { printedNeeds, termsOfUse, validateFeatureUses, type FeatureUse } from "./featureUse.js";
 import { validateSpellCast } from "./spellCast.js";
 
 const heal = { key: "mend", name: "Mend", timing: "bonus action", cost: { pool: "breath", amount: 2 }, endsConcentration: true,
@@ -90,7 +90,11 @@ test("an amount can add numbers of its holder to dice, a number or the printed d
   expect(paths({ ...amount(plus({ of: "classLevel" })), cost: { pool: "breath", per: { hp: 1 } } })).toEqual([]);
 });
 
-test("a use follows one class for its counter or for an amount by its level", () => {
-  const [free, byLevel, byWisdom] = [{ printed: true }, { plus: [{ of: "classLevel" }] }, { plus: [{ of: "wis" }] }].map(value => ({ ...amount(value), cost: undefined }) as FeatureUse);
-  expect([free, byLevel, byWisdom, { ...free, cost: { pool: "runes", amount: 1 } }].map(useFollowsClass)).toEqual([false, true, false, true]);
+test("only what a number of its holder is added to has a minimum, which is 1 and a feature's alone", () => {
+  const here = "uses.0.steps.0.results.0.amount";
+  for (const more of [{}, { printed: true }, { dice: { base: 1, sides: 6 } }]) expect(paths(amount({ ...more, plus: [{ of: "cha" }], atLeast: 1 }))).toEqual([]);
+  expect(paths(amount({ flat: { base: 5 }, atLeast: 1 }))).toEqual([`${here}.atLeast`]);
+  expect(paths(amount({ plus: [{ of: "cha" }], atLeast: 2 }))).toEqual([`${here}.atLeast`]);
+  const spell = validateSpellCast({ steps: amount({ flat: { base: 5 }, atLeast: 1 }).steps });
+  expect(spell.ok ? [] : spell.issues.map(issue => issue.path)).toEqual(["steps.0.results.0.amount.atLeast"]);
 });

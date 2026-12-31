@@ -7,7 +7,9 @@ import type { Amount } from "../../../dnd5e/useRules.js";
 import { calculatePcSheetPreview } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
-import { activeUse, bindCreature, bindLaterStep, bindUse, paymentOptions } from "./bind.js";
+import { classId as monkId, feature, held as monkOf, marked, sheetOf } from "../pcMonk/monk.testSupport.js";
+import { activeUse, bindCreature, bindLaterStep, bindUse, heldUses, offeredUses, paymentOptions } from "./bind.js";
+import { isUseAnswers } from "./intent.js";
 import type { UseIntent } from "./types.js";
 
 const actor = { instanceId: 1, templateId: 7 };
@@ -152,9 +154,18 @@ describe("an amount that follows its holder", () => {
     expect(held({ printed: true }, 0, {}, [grows, grows])).toMatchObject({ ok: false, message: expect.stringContaining("shows no number") as string });
   });
 
-  test("is at least 1 without dice, and lowers dice by a low modifier", () => {
-    expect(amountOf({ plus: [{ of: "cha" }] })).toEqual(flat(1));
-    expect(amountOf({ dice: { base: 1, sides: 6 }, plus: [{ of: "cha" }] })).toEqual({ dice: { base: 1, sides: 6 }, ...flat(-2) });
+  test("goes down to nothing, lowers dice by a low modifier, and is at least 1 where the text says so", () => {
+    const dice = { base: 1, sides: 6 };
+    expect(amountOf({ plus: [{ of: "cha" }] })).toEqual(flat(0));
+    expect(amountOf({ flat: { base: 1 }, plus: [{ of: "cha" }] })).toEqual(flat(0));
+    expect(amountOf({ dice, plus: [{ of: "cha" }] })).toEqual({ dice, ...flat(-2) });
+    expect([amountOf({ plus: [{ of: "cha" }], atLeast: 1 }), amountOf({ plus: [{ of: "wis" }], atLeast: 1 })]).toEqual([flat(1), flat(3)]);
+    expect(amountOf({ dice, plus: [{ of: "cha" }], atLeast: 1 })).toEqual({ dice, ...flat(1) });
+  });
+
+  test("never grows past what can be recorded", () => {
+    expect(amountOf({ flat: { base: 9999 }, plus: [{ of: "classLevel" }] })).toEqual(flat(9999));
+    expect(isUseAnswers({ rows: [], totals: [{ step: 0, result: 0, amount: 9999 }], effect: null, added: [] })).toBe(true);
   });
 
   test("stays the number of that moment in what the effect keeps for later", () => {
@@ -164,4 +175,21 @@ describe("an amount that follows its holder", () => {
       { when: ["casterTurnStart"], targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount }] }] });
     expect(bound.ok && activeUse(bound.use)?.rules.steps[1].results).toEqual([{ on: "always", kind: "tempHp", amount: flat(5) }]);
   });
+});
+
+test("an exchanged discipline that stays on the sheet for Undo is neither offered nor made", () => {
+  const picks = { "optionalfeatureProgression-1-3": 1, "optionalfeatureProgression-1-6": 2, "monk-ed-6-3": 3 };
+  const taken = (exchanged: boolean) => {
+    const answers = Object.entries(picks).filter(([key]) => exchanged || !key.startsWith("monk-ed"));
+    const build = monkOf(6, "four", answers.map(([choice, id]) => feature((["whip", "air", "fangs"] as const)[id - 1],
+      { from: { ref: `subclass:${monkId}`, choice }, source: { ...marked((["whip", "air", "fangs"] as const)[id - 1]), catalogId: id } })));
+    build.classes[0].subclass = { ...marked("four"), choices: answers.map(([key, id]) => ({ key, selections: [{ key: String(id), label: String(id), catalogId: id }] })) };
+    const uses = (id: number): FeatureUse[] => [{ key: `use-${id}`, name: `Use ${id}`, steps: [] }];
+    const sheet = { ...sheetOf(build), featureCatalog: Object.fromEntries([1, 2, 3].map(id => [id, { revision: 1, uses: uses(id) }])) } as unknown as PcSheet;
+    const whip = bindUse(sheet, { runId: "11111111-1111-4111-8111-111111111111", actor, payment: { kind: "none" }, rows: [], totals: [], effect: null, added: [],
+      source: { kind: "feature", featureId: "whip" as PcFeatureId, use: "use-1", option: { id: 1, revision: 1 } } }, { options: [{ id: 1, revision: 1, uses: uses(1) }] });
+    return { held: heldUses(sheet).map(({ use }) => use.key), offered: offeredUses(sheet).map(({ use }) => use.key), whip };
+  };
+  expect(taken(false)).toMatchObject({ held: ["use-1", "use-2"], offered: ["use-1", "use-2"], whip: { ok: true } });
+  expect(taken(true)).toMatchObject({ held: ["use-2", "use-3"], offered: ["use-2", "use-3"], whip: { ok: false, message: "This feature is no longer on the sheet." } });
 });

@@ -4,7 +4,8 @@ import type { WriteIssue } from "./writeValidation.js";
 export type Check = (value: unknown, path: string) => WriteIssue[];
 type Fields = Record<string, unknown>;
 
-const MAX = 9999;
+/** The biggest number a field takes unless it says another. */
+export const MAX_WHOLE = 9999;
 export const isRecord = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 export const at = (path: string, key: string | number) => path ? `${path}.${key}` : String(key);
 export const when = (ok: boolean, path: string, message: string): WriteIssue[] => ok ? [] : [{ path, message }];
@@ -13,7 +14,7 @@ export const optional = (check: Check): Check => (value, path) => value === unde
 export const nullable = (check: Check): Check => (value, path) => value === null ? [] : check(value, path);
 export const oneOf = (...values: readonly unknown[]): Check => (value, path) =>
   when(values.includes(value), path, `Expected one of: ${values.join(", ")}.`);
-export const whole = (min: number, max = MAX): Check => (value, path) =>
+export const whole = (min: number, max = MAX_WHOLE): Check => (value, path) =>
   when(typeof value === "number" && Number.isInteger(value) && value >= min && value <= max, path,
     `Expected a whole number from ${min} to ${max}.`);
 export const list = (check: Check, min: number, max: number = 20): Check => (value, path) =>

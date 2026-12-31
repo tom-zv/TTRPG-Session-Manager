@@ -147,6 +147,10 @@ export function variantsOf({ steps, effect }: Pick<UseRules, "steps"> & { effect
 export const isUnchosen = (choice: VariantChoice | undefined, variant: string | null | undefined) =>
   !!choice?.asked && (variant === undefined || variant === null && !choice.itself);
 
+/** Whether an added result leaves the use's own effect where that says nothing by itself, so which part of it is missing. */
+export const isBareEffect = (rules: WholeRules, effect: UseEffect) =>
+  effect.kind === "own" && isUnchosen(variantsOf(partOf(rules, -1)), effect.variant ?? null);
+
 /** The steps and the effect of one extra, or with -1 of the use itself. */
 export function partOf(rules: WholeRules, extra: number): UseRules {
   const { extras = [], steps } = rules, first = extras[extra]?.first ?? 0;
@@ -227,6 +231,7 @@ export function resolveUse(rules: WholeRules, intent: UseIntent): UseResolution 
     const rows = intent.rows.flatMap((row, index) => row.step === number ? resolveRow(intent, rules, step, row, index, open) : []);
     return rows.length ? [{ step: number, test: step.test, rows }] : [];
   });
+  if (intent.added.some(entry => entry.kind === "effect" && isBareEffect(rules, entry.effect))) open.push({ kind: "variant", step: rules.steps.length });
   if (intent.added.length) steps.push({ step: rules.steps.length, test: null, rows: intent.added.map(addedRow) });
   return { ok: true, steps, open };
 }

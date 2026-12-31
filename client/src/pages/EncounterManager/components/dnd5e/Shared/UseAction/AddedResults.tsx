@@ -1,7 +1,7 @@
 import { FiPlus, FiX } from "react-icons/fi";
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
-import { partOf, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { isBareEffect, partOf, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseEffect } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
@@ -60,7 +60,7 @@ export function AddedResults({ form }: { form: Form }) {
           <option value="" disabled>Choose…</option>
           {Object.entries(LIFE_NAMES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></div>}
-        {group.kind === "effect" && <div className={s.line}><select aria-label="Effect or condition" value={effectKey(group.effect)} onChange={event => change(index, { effect: effectAt(event.target.value) })}>
+        {group.kind === "effect" && <div className={s.line}><select aria-label="Effect or condition" value={group.effect && isBareEffect(form.rules, group.effect) ? "" : effectKey(group.effect)} onChange={event => change(index, { effect: effectAt(event.target.value) })}>
           <option value="" disabled>Choose…</option>
           {own && [...itself ? [{ key: "", name: form.owner!.name }] : [], ...own.variants ?? []].map(({ key, name }) => <option key={key} value={`own:${key}`}>{name}</option>)}
           {CONDITIONS.map(name => <option key={name} value={`condition:${name}`}>{titleCase(name)}</option>)}

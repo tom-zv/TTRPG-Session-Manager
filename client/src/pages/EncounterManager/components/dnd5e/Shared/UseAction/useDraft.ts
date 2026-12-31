@@ -3,7 +3,7 @@ import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.
 import type { HeldUse, UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import type { AddedResult, EffectPick, GivenNumbers, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { gets, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { gets, isBareEffect, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -292,7 +292,7 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
         case "heal": { const value = group.full ? "full" : amount(group.text); return value === undefined ? undefined : { kind: group.kind, amount: value }; }
         case "tempHp": { const value = amount(group.text); return value === undefined ? undefined : { kind: group.kind, amount: value }; }
         case "life": return group.becomes && { kind: group.kind, becomes: group.becomes };
-        case "effect": return group.effect && { kind: group.kind, effect: group.effect };
+        case "effect": return group.effect && !isBareEffect(rules, group.effect) ? { kind: group.kind, effect: group.effect } : undefined;
         case "end": return undefined;
       }
     })();

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -33,4 +33,22 @@ test.each([false, true])("Tough adds six once alongside repeated hidden grants, 
   expect(screen.queryAllByText(/Max HP .*→/)).toHaveLength(bound ? 0 : 1);
   await user.click(screen.getByRole("button", { name: "Add to character" }));
   expect(recorder.saves[0].confirmedMaximum).toEqual(bound ? { maximum: 31, credit: 3 } : { maximum: 37, credit: 9 });
+});
+
+test.each([["classLevel", true], ["wis", false]] as const)("a feat whose use heals by %s asks for the class it follows: %s", async (of, asks) => {
+  const user = userEvent.setup();
+  const renewal: PcCatalogOptionDetail = { ...runeSight, id: 988, name: "Renewal", kind: "feat", metadata: { uses: [{ key: "renew", name: "Renew",
+    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { plus: [{ of }] } }] }] }] } };
+  const { recorder } = renderSheet(
+    <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [renewal] }).adapter}>
+      <AcquireOptionForm detail={renewal} onDone={() => {}} onCancel={() => {}} />
+    </PcCatalogAdapterContext.Provider>, { sheet: runeguardTamsin },
+  );
+  const add = await screen.findByRole("button", { name: "Add to character" });
+  const follows = screen.queryByRole("combobox", { name: "Follows class" });
+  expect(!!follows).toBe(asks);
+  if (follows) await user.selectOptions(follows, "Runeguard 3");
+  await user.click(add);
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  expect(recorder.saves[0].build.features.at(-1)?.classId).toBe(asks ? runeguardTamsin.build.classes[0].id : undefined);
 });

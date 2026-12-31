@@ -13,6 +13,7 @@ import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { pcCastTiming } from "../pcCastingTime.js";
+import { pcMonk } from "../pcMonk/grants.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
@@ -159,9 +160,15 @@ type HeldSheet = Pick<PcSheet, "build" | "featureCatalog">;
 const names = (field: "replaces" | "with", one: Pick<HeldUse, "feature" | "use">, other: Pick<HeldUse, "feature" | "use">) =>
   one.use[field] === other.use.key && one.feature.classId === other.feature.classId;
 
+/** What a character has now. A feature that was exchanged stays on the sheet for Undo, and does nothing. */
+function activeFeatures(build: HeldSheet["build"]): PcFeature[] {
+  const dormant = pcMonk(build)?.dormant;
+  return build.features.filter(({ id }) => !dormant?.has(id));
+}
+
 /** The uses of the features on a sheet, by the options they are linked to, without those that a better version replaces. */
 export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {
-  const all = build.features.flatMap((feature): HeldUse[] => {
+  const all = activeFeatures(build).flatMap((feature): HeldUse[] => {
     const id = feature.source.catalogId, option = id === undefined ? undefined : featureCatalog?.[id];
     return id === undefined || !option?.uses ? [] : option.uses.map(use => ({ feature, use, option: { id, revision: option.revision } }));
   });
@@ -171,7 +178,7 @@ export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {
 /** What can be chosen by itself, each with the feature whose earlier version it takes the place of. */
 export function offeredUses(sheet: HeldSheet): (HeldUse & { inPlaceOf?: PcFeature })[] {
   return heldUses(sheet).filter(({ use }) => use.with === undefined).map(held => {
-    const earlier = held.use.replaces === undefined ? undefined : sheet.build.features.find(feature => {
+    const earlier = held.use.replaces === undefined ? undefined : activeFeatures(sheet.build).find(feature => {
       const id = feature.source.catalogId;
       return feature.classId === held.feature.classId && id !== undefined && !!sheet.featureCatalog?.[id]?.uses?.some(({ key }) => key === held.use.replaces);
     });
@@ -208,7 +215,7 @@ export function payerOf(sheet: PcSheet, { feature, use: { cost, replaces } }: Pi
 /** A use as the sheet and the Compendium have it now, with the numbers of its card, or why it cannot be made. */
 function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<UseExtra, "variant">, options: readonly UsesOption[]) {
   const { build, calculated } = sheet;
-  const feature = build.features.find(entry => entry.id === featureId);
+  const feature = activeFeatures(build).find(entry => entry.id === featureId);
   if (!feature || feature.source.catalogId !== read.id) return refuse("This feature is no longer on the sheet.");
   const use = options.find(({ id, revision }) => id === read.id && revision === read.revision)?.uses?.find(entry => entry.key === key);
   if (!use) return refuse("This feature changed in the Compendium. Open it again.");

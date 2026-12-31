@@ -1,5 +1,4 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
-import { useFollowsClass } from "../../../dnd5e/featureUse.js";
 import { importedAsWords, parseRichTextBlocks, stripInlineTags } from "../../../dnd5e/richText.js";
 import type { PcAbility, PcAcquireEntity, PcBuild, PcSkill, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
@@ -331,14 +330,14 @@ export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
 /**
- * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04, and an unarmed strike's) and attacks
+ * Uses, which name each other within one class, costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04, and an unarmed strike's) and attacks
  * per action by class level, and an infusion's bonus that rises with one, count only toward one class, so they need an unambiguous owner.
  */
 export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   isOptionalMonkRule(metadata.monkRule)
   || metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
-  || !!metadata.consumes?.length || (metadata.uses?.some(useFollowsClass) ?? false) || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
+  || !!metadata.consumes?.length || !!metadata.uses?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
   || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false) || !!metadata.itemPick?.bonus?.raised;
 
 /** A class option that grants or asks for spells: what it grants waits on the level of the class that owns it. */
@@ -362,7 +361,7 @@ export function owningClass(option: PcCatalogOptionDetail, { build, classId, fea
 }
 
 /**
- * The class a class option with costs, counters, maximum HP per class level or dice by class level follows when the player
+ * The class a class option with uses, costs, counters, maximum HP per class level or dice by class level follows when the player
  * names none ("Its own class"): the one class that holds its parent, so its costs reach that class's pools (13-F001), its
  * HP counts that class's levels (catalog-vitals 02) and its dice read that class's level (catalog-effects-gaps 04). An ambiguous owner, or an option with nothing to link, names none.
  */

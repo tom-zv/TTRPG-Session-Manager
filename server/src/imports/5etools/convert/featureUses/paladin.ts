@@ -174,7 +174,7 @@ export const paladin: ClassUses = {
     steps: [always(one, { on: "always", kind: "damage", damageTypes: ["psychic"], amount: HALF_LEVEL })] }],
   "subclassFeature:scornful rebuke|paladin|phb|conquest|xge|15|xge": [{ key: "scorn", name: "Scornful Rebuke",
     note: "Whenever a creature hits you with an attack. Not while you are Incapacitated.",
-    steps: [always(one, { on: "always", kind: "damage", damageTypes: ["psychic"], amount: { plus: [{ of: "cha" }] } })] }],
+    steps: [always(one, { on: "always", kind: "damage", damageTypes: ["psychic"], amount: { plus: [{ of: "cha" }], atLeast: 1 } })] }],
   "subclassFeature:invincible conqueror|paladin|phb|conquest|xge|20|xge": [olderForm("invincible-conqueror", "Invincible Conqueror", 1,
     "One more attack with the Attack action on your turn. Melee weapon attacks are critical on 19 and 20.", { effect: defend({ resist: allBut() }) })],
 

@@ -73,8 +73,10 @@ export interface Amount {
   modifier?: true;
   /** A feature's: the dice its card shows, or its one plain number where it shows none, in place of dice and a number of its own. */
   printed?: true;
-  /** A feature's: numbers of its holder, added to the rest. Without dice the whole is never less than 1. */
+  /** A feature's: numbers of its holder, added to the rest. */
   plus?: AddedNumber[];
+  /** A feature's, where its text says so: all that is added up, dice aside, counts as at least 1. */
+  atLeast?: 1;
 }
 
 /** An ability is its modifier. The class is the one the feature is held by, never the character. */

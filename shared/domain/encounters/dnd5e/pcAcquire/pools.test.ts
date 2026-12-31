@@ -105,6 +105,17 @@ describe("counters on the feature's own class", () => {
     expect(refreshPcOrigin(untracked, `feature:${linked.features[0].id}`, alone)!.features[0].poolIds).toEqual([]);
   });
 
+  test("a use follows the class of its feature, free or not, so that an extra and the use it goes with have one owner", () => {
+    const use = { key: "deflect", name: "Deflect", steps: [] };
+    const [free, extra] = [{ uses: [use] }, { uses: [{ ...use, key: "shroud", with: "deflect" }] }].map((metadata, index) => option(856 + index, "classFeature", `Ward ${index}`, { parent: runeguard, metadata }));
+    const sole = withClass(), two = withClass(classOf(), { classes: [classOf(), classOf({ id: "second" as PcClassId })] });
+    expect([free, extra].map(detail => pcOwningClassId(detail, sole))).toEqual([ID, ID]);
+    expect([free, extra].map(detail => pcOwningClassId(detail, two))).toEqual([undefined, undefined]);
+    const before = acquire({ ...free, metadata: {} }, sole).build;
+    expect(before.features[0].classId).toBeUndefined();
+    expect(refreshPcOrigin(before, `feature:${before.features[0].id}`, free)!.features[0].classId).toBe(ID);
+  });
+
   test("an explicit unlink survives the class pool leaving and returning, while a new consumer can use it", () => {
     const consumer = option(851, "optionalFeature", "Channel", { metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
     const first = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;

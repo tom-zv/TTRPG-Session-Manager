@@ -104,7 +104,7 @@ export const rogue: ClassUses = {
 
   "subclassFeature:aura of malevolence|rogue|xphb|scion of the three|frhof|13|frhof": [{
     key: "malevolence", name: "Aura of Malevolence", steps: [gives(some, { kind: "damage", damageTypes: ["necrotic", "poison", "psychic"], amount: { plus: [{ of: "int" }] } })],
-    note: "As you teleport with Bloodthirst. Those you choose within 10 feet of the space you left or of the one you reach. The type your Dread Allegiance resists. Ignores Resistance. Nothing without an Intelligence modifier of 1 or more.",
+    note: "As you teleport with Bloodthirst. Those you choose within 10 feet of the space you left or of the one you reach. The type your Dread Allegiance resists. Ignores Resistance.",
   }],
 
   "subclassFeature:panache|rogue|xphb|swashbuckler|wow|9|wow": [

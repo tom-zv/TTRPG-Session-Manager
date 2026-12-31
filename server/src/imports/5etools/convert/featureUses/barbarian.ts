@@ -170,7 +170,7 @@ export const barbarian: ClassUses = {
   }],
   "subclassFeature:reckless abandon|barbarian|phb|battlerager|scag|6|scag": [{
     key: "abandon", name: "Reckless Abandon", limit: "turn", note: "With a Reckless Attack while you rage.",
-    steps: [gives(self, { kind: "tempHp", amount: { plus: [{ of: "con" }] } }, effect)],
+    steps: [gives(self, { kind: "tempHp", amount: { plus: [{ of: "con" }], atLeast: 1 } }, effect)],
     effect: { duration: manual, endsWithoutTempHp: true, losesTempHp: true, ...remind("End this with the Rage.") },
   }],
 

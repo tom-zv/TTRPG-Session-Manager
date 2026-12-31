@@ -3,6 +3,7 @@ import { VitalsPreview } from "../build/VitalsPreview.js";
 import { useId, useMemo, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcClassId, PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { needsClassLevel } from "shared/domain/dnd5e/featureUse.js";
 import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -83,7 +84,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
   const ticked = lines.filter(line => line.state === "add" && line.ticked).length;
   const timingLabel = timing ? OPTIONAL_TIMING_OPTIONS.find(entry => entry.value === timing)?.label : undefined;
   const asksClass = sheet.build.classes.length > 0
-    && (CLASS_FEATURE_KINDS.includes(detail.kind) || lines.some(line => line.line.unticked === "class"));
+    && (CLASS_FEATURE_KINDS.includes(detail.kind) || lines.some(line => line.line.unticked === "class") || !!detail.metadata.uses?.some(needsClassLevel));
 
   const blocked = !!refusal.message || unavailable || preview.unavailable.includes(detail.id) || preview.invalid || preview.loading || vitalsLoading;
   const submit = async () => {

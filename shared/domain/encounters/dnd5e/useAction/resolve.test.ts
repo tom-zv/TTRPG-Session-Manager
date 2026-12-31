@@ -6,7 +6,7 @@ import { isUseIntent } from "./intent.js";
 import { useNotes } from "./notes.js";
 import { priceOf, priceText } from "./price.js";
 import { appliesDirectly, isUnchosen, playerMaySend, resolveUse, variantsOf, type WholeRules } from "./resolve.js";
-import type { UseIntent, UseMember } from "./types.js";
+import type { UseEffect, UseIntent, UseMember } from "./types.js";
 
 const member = (instanceId: number): UseMember => ({ instanceId, templateId: 10 + instanceId });
 const [caster, friend, foe] = [1, 2, 3].map(member);
@@ -252,4 +252,12 @@ test("an effect that says nothing itself is only a choice between its variants, 
   expect([openFor(bare), openFor(bare, null), openFor(speaks)]).toEqual(Array(3).fill([{ kind: "variant", step: 0 }]));
   expect([openFor(bare, "archer"), openFor(speaks, null)]).toEqual([[], []]);
   expect(isUnchosen(variantsOf({ steps, effect: { ...bare, conditions: [{ name: "prone" }] } }), undefined)).toBe(false);
+});
+
+test("an added effect that says nothing itself asks for its variant, and one that says something or is named does not", () => {
+  const variants = [{ key: "archer", name: "Archer", rules: {} }], bare = { duration: { kind: "manual" }, variants } satisfies UseRules["effect"];
+  const speaks = { ...bare, reminders: [{ context: "active", text: "Glows." }] } satisfies UseRules["effect"];
+  const openFor = (left: UseRules["effect"], added: UseEffect) => rowsOf({ steps: [heal], effect: left }, intent({ added: [{ kind: "effect", target: friend, effect: added }] })).open;
+  expect([openFor(bare, { kind: "own" }), openFor(bare, { kind: "own", variant: null })]).toEqual(Array(2).fill([{ kind: "variant", step: 1 }]));
+  expect([openFor(bare, { kind: "own", variant: "archer" }), openFor(bare, { kind: "conditions", conditions: ["prone"] }), openFor(speaks, { kind: "own" }), openFor(effect, { kind: "own" })]).toEqual([[], [], [], []]);
 });

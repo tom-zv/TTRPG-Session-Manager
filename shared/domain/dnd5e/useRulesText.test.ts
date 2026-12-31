@@ -86,4 +86,5 @@ test("what a feature adds is said as its rule, with the class where that is know
   expect(text({ printed: true, plus: [{ of: "classLevel", times: 0.5 }] }, "Fighter")).toBe("Self · Heals printed amount + half Fighter level Hit Points");
   expect(text({ plus: [{ of: "classLevel", times: 4 }] })).toBe("Self · Heals 4 × class level Hit Points");
   expect(text({ flat: { base: 5 }, plus: [{ of: "con" }, { of: "proficiency" }] })).toBe("Self · Heals 5 + Constitution modifier + Proficiency Bonus Hit Points");
+  expect(text({ plus: [{ of: "wis" }], atLeast: 1 })).toBe("Self · Heals Wisdom modifier (at least 1) Hit Points");
 });

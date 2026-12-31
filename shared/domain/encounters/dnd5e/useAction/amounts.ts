@@ -1,3 +1,4 @@
+import { MAX_WHOLE } from "../../../shapeChecks.js";
 import type { AddedNumber, Amount, Growing, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
@@ -35,12 +36,12 @@ export interface HolderNumbers {
   number: (of: AddedNumber["of"]) => number;
 }
 
-/** A feature's amount in plain dice and a number. */
-export function plainAmount({ printed, plus, ...own }: Amount, { dice: card, number }: HolderNumbers): Amount {
+/** A feature's amount in plain dice and a number. Dice can be lowered. Without them it is at least nothing, and never more than can be recorded. */
+export function plainAmount({ printed, plus, atLeast, ...own }: Amount, { dice: card, number }: HolderNumbers): Amount {
   const dice = printed && card?.count ? { base: card.count, sides: card.faces } : own.dice;
   const added = (own.flat?.base ?? 0) + (printed && card ? card.plus : 0) + (plus ?? []).reduce((sum, { of, times = 1 }) => sum + Math.floor(number(of) * times), 0);
-  const flat = plus && !dice ? Math.max(1, added) : added;
-  return { ...own, ...(dice && { dice }), ...((flat || own.flat) && { flat: { base: flat } }) };
+  const flat = Math.min(MAX_WHOLE, Math.max(atLeast ?? (dice ? -MAX_WHOLE : 0), added));
+  return { ...own, ...(dice && { dice }), ...((flat || own.flat || !dice) && { flat: { base: flat } }) };
 }
 
 /** What to roll. A critical hit doubles the dice and nothing else. */

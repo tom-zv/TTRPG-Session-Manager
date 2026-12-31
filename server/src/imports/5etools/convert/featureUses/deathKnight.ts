@@ -15,7 +15,7 @@ const ignores = (rune: "Frost" | "Unholy", type: "Cold" | "Necrotic") => ` While
 const deathCoil = (improved: boolean, suffix = improved ? "-14" : ""): FeatureUse[] => [
   { key: `coil${suffix}`, name: "Death Coil: harm", ...coil, ...(improved && { replaces: "coil" }), note: `${MORE}${ignores("Unholy", "Necrotic")}`,
     steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 1, sides: 8 } }, half: true },
-      ...improved ? [{ on: "always", kind: "damage", damageTypes: ["necrotic"], amount: { plus: [{ of: "cha" }] } } satisfies UseResult] : []] }] },
+      ...improved ? [{ on: "always", kind: "damage", damageTypes: ["necrotic"], amount: { plus: [{ of: "cha" }], atLeast: 1 } } satisfies UseResult] : []] }] },
   { key: `coil-heal${suffix}`, name: "Death Coil: heal an Undead", ...coil, ...(improved && { replaces: "coil-heal" }), note: MORE,
     steps: [{ targets: { who: "creatures", count: { base: 1 }, creatureTypes: ["undead"] }, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 8 }, ...improved && LEVEL } }] }] },
 ];

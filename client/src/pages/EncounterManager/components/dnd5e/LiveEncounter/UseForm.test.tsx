@@ -541,3 +541,19 @@ test("an effect that is only a choice offers its variants and never itself", asy
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toMatchObject([{ intent: { effect: { kind: "own", variant: "dragon" } } }]));
 });
+
+test("a returned request asks again for an added effect that is only a choice by now", async () => {
+  table.sheet = trained([{ key: "stars", name: "Stars", steps: [], effect: { duration: { kind: "manual" },
+    variants: ["Archer", "Dragon"].map(name => ({ key: name.toLowerCase(), name, rules: { reminders: [{ context: "active", text: `${name} shines.` }] } })) } }]);
+  table.proposals = [fireball({ status: "returned", controllerRevision: 1, name: "Stars", castLevel: 0, dc: undefined }, { rows: [], totals: [], payment: { kind: "none" },
+    source: { kind: "feature", featureId: "training" as never, use: "stars", option: { id: 90, revision: 3 } }, added: [{ kind: "effect", target: copy(PC), effect: { kind: "own" } }] })];
+  const { user } = open("desktop");
+  await user.click(await screen.findByRole("button", { name: "Fix Stars" }));
+  const form = await formOf("Stars"), effect = form.getByRole("combobox", { name: "Effect or condition" }), again = form.getByRole("button", { name: "Send again" });
+  await waitFor(() => expect(form.getAllByText("Fill in the added result, or remove it.")[0]).toBeVisible());
+  expect(effect).toHaveDisplayValue("Choose…");
+  expect(again).toBeDisabled();
+  await user.selectOptions(effect, "Dragon");
+  await user.click(again);
+  await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { added: [{ kind: "effect", effect: { kind: "own", variant: "dragon" } }] } }]));
+});
