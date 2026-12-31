@@ -37,7 +37,7 @@ export function itemCastSpell(sheet: PcSheet, command: Extract<PcSheetCommand, {
 /** Item level is an override. Its absence does not mean the spell is a cantrip. */
 export const itemSpellLevel = (spell: PcItemSpell, catalog?: PcCastingLookup) => spell.level ?? catalog?.(spell)?.level;
 
-export type PcCastTiming = { longCast: boolean; sustained: boolean };
+type PcCastTiming = { longCast: boolean; sustained: boolean };
 export const replacesConcentration = ({ longCast, sustained }: PcCastTiming) => longCast || sustained;
 type Payment = Pick<PcCastOutcome, "payment" | "castLevel"> | { payment: { kind: "item" }; castLevel: number };
 type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" | "binding">>;

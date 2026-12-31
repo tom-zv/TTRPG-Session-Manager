@@ -1,6 +1,6 @@
 import type { PcBuild, PcClass, PcManualPoolId, PcPlayState, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcSpellKey } from "../pcSpellGrants.js";
-import { wizardCounter, wizardFeature, type WizardFeature } from "./features.js";
+import { linkedPayer, pcSpellKey } from "../pcSpellGrants.js";
+import { wizardFeature, type WizardFeature } from "./features.js";
 import { setSpentCount } from "../pcPoolCounts.js";
 
 const counters = {
@@ -14,9 +14,9 @@ const counters = {
 export type WizardCounter = keyof typeof counters | "castFromMind";
 
 export function wizardPool(sheet: PcSheet, entry: PcClass, key: WizardCounter): PcPoolView | undefined {
-  const definition = key === "castFromMind" ? wizardCounter(sheet.build, entry, "mind", "manifest-mind-spellcasting")
-    : wizardCounter(sheet.build, entry, key, counters[key]);
-  return definition && sheet.calculated.pools.find(pool => pool.id === definition.id);
+  const casts = key === "castFromMind";
+  const feature = wizardFeature(sheet.build, entry, casts ? "mind" : key);
+  return feature && linkedPayer(sheet, feature, casts ? "manifest-mind-spellcasting" : counters[key]);
 }
 
 /** A real slot, not a feat's counter restricted to its own list. */
@@ -43,7 +43,7 @@ export function withWardPools(build: PcBuild, play: PcPlayState, pools: PcPoolVi
   for (const entry of build.classes) {
     const feature = wizardFeature(build, entry, "ward");
     if (!feature) continue;
-    const tracker = wizardCounter(build, entry, "ward", counters.ward);
+    const tracker = linkedPayer({ build, calculated: { pools } }, feature, counters.ward);
     const id = wardId(entry);
     if (!tracker || !play.spent[tracker.id] || pools.some(pool => pool.id === id)) continue;
     const capacity = wardMaximum(entry, intelligence);

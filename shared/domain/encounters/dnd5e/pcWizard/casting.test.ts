@@ -4,7 +4,6 @@ import { applyPcSheetCommand, previewPcSheetCommand } from "../pcResources.js";
 import { counter, id, run, src } from "../pcDruid/fixture.testSupport.js";
 import { changed } from "../pcMonk/monk.testSupport.js";
 import { replacesConcentration } from "../pcCastingTime.js";
-import { commandCastingTime } from "../pcConcentration.js";
 import { INNERVATE_SLOT } from "../pcDruid/innervate.js";
 import { SPELL_RECALL_MARK } from "../pcSpellRecall.js";
 import { wizardCastingTime } from "./cast.js";
@@ -39,21 +38,6 @@ function addBook(build: PcBuild, spell: PcSpell) {
   build.spellSources.push({ id: src, classId, origin: build.classes[0].origin, ability: "int", spells: [spell] });
   return build;
 }
-
-test("a completed Short Rest grants Walker timing even when a Long Rest was interrupted, but a failed portal casts nothing", () => {
-  const spell = { ...ritual, name: "Scrying", level: 5 };
-  const sheet = wizardSheet(addBook(wizardBuild("war"), spell), wizardPlay({}));
-  const walkerInDreams = { spellId: spell.id };
-  const rules = { catalog: () => ({ castingTime: "10 minutes", concentration: true }) };
-  for (const rest of [
-    { kind: "short", completed: true, walkerInDreams },
-    { kind: "long", completed: false, completedShortRest: { walkerInDreams } },
-  ] as const) {
-    const request = { kind: "rest", rest, expected: sheet.revisions } as const;
-    expect(commandCastingTime(sheet, request, { change: { castsSpell: true } }, rules)).toEqual({ longCast: true, sustained: true });
-    expect(commandCastingTime(sheet, request, { change: {} }, rules)).toBeUndefined();
-  }
-});
 
 test("Spell Recall on an Innervate gift does not refund an ordinary level 4 slot or spend Arcane Recovery", () => {
   const build = addBook(wizardBuild("abjurer"), ritual);

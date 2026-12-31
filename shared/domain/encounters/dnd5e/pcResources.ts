@@ -30,8 +30,8 @@ import { wizardRest } from "./pcWizard/rest.js";
 import { unavailable } from "./pcWizard/state.js";
 import { wizardAction } from "./pcWizard/actions.js";
 import { pcResolveSpellRecall } from "./pcSpellRecall.js";
-import { commandCastingTime } from "./pcConcentration.js";
-import { itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
+import { endsConcentration } from "./pcConcentration.js";
+import { itemCastSpell, type PcCastRules } from "./pcCastingTime.js";
 import { inactiveEtherealnessPools } from "./pcItemEffects.js";
 import { closeWizardChoices, dedicatedWizardCastIssue, wizardCast, wizardSlotPayment } from "./pcWizard/cast.js";
 import { applyDamage } from "./entity.js";
@@ -1041,7 +1041,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
       if (closed !== paid) plan.change.play = closed;
     }
   }
-  const timing = commandCastingTime(resolved, command, plan, options.castRules);
   if (plan.cast && plan.change.play && sheet.revisions.play >= PC_LIMITS.revision) return conflict("resource", "The revision limit has been reached.", "play");
   const result = plan.cast ? wizardCast(resolved, command.kind === "cast" ? command.wizard : undefined, plan, options) : plan;
   if ("ok" in result) return result;
@@ -1050,7 +1049,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const issue = afterDruidCast(resolved, result.cast, command.druidChoice, change);
     if (issue) return conflict("eligibility", issue, "play");
   }
-  if (result.cast && timing && replacesConcentration(timing)) result.takesConcentration = true;
+  if (result.cast && endsConcentration(resolved, command, options.castRules)) result.takesConcentration = true;
   afterFormCommand(sheet, command, change);
   if (change.items) {
     const paid = change.play ?? sheet.play;

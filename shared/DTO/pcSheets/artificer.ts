@@ -19,7 +19,6 @@ export interface ArtificerItem {
   baseId?: number;
   baseName?: string;
   consumable?: true;
-  martialRanged?: true;
   tool?: true;
   casts?: string[];
 }

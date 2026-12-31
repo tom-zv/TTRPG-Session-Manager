@@ -1,3 +1,4 @@
+import { linkedPayer } from "../pcSpellGrants.js";
 import { ARTISAN_TOOLS } from "../pcTools.js";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { ARMOR_MODELS, ELIXIRS, type ArtificerCopy, type ArtificerState, type Elixir, type Modification } from "shared/DTO/pcSheets/artificer.js";
@@ -72,9 +73,10 @@ export function artificerState(sheet: PcSheet, owner: Artificer): ArtificerState
 }
 
 export function artificerPool(sheet: PcSheet, owner: Artificer, key: string): PcPoolView | undefined {
-  const held = sheet.build.pools.find(pool => pool.resourceKey === key && pool.scaling?.classId === owner.id
-    && owner.feature(pool.source.name)?.poolIds?.includes(pool.id));
-  return held && sheet.calculated.pools.find(pool => pool.id === held.id);
+  for (const feature of sheet.build.features) {
+    const payer = owner.feature(feature.source.name) === feature && linkedPayer(sheet, feature, key);
+    if (payer) return payer;
+  }
 }
 
 /** Build acquires the printed counter without a timing. Keep any timing the player has set. */

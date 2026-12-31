@@ -183,7 +183,7 @@ export const paysFor = (key: string | undefined, cost: string) => key === cost |
 /** The counter that pays a feature's printed price: the linked one of its class, or a manual one when no other is linked.
  * Without it the feature cannot be used. It never becomes free. */
 export function linkedPayer(
-  { build, calculated }: Pick<PcSheet, "build" | "calculated">, { poolIds, classId }: Pick<PcFeature, "poolIds" | "classId">, cost: string,
+  { build, calculated }: { build: PcBuild; calculated: Pick<PcSheet["calculated"], "pools"> }, { poolIds, classId }: Pick<PcFeature, "poolIds" | "classId">, cost: string,
 ): PcPoolView | undefined {
   const linked = build.pools.filter(pool => poolIds?.includes(pool.id) && paysFor(pool.resourceKey, cost));
   const own = linked.filter(pool => pool.scaling && pool.scaling.classId === classId);

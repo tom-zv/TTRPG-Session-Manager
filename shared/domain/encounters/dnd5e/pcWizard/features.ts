@@ -1,5 +1,5 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { PC_EFFECT_MARK, type PcBuild, type PcClass, type PcClassId, type PcFeature, type PcOrigin, type PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { PC_EFFECT_MARK, type PcBuild, type PcClass, type PcClassId, type PcFeature, type PcOrigin } from "shared/DTO/pcSheets/types.js";
 
 /** The old traditions enter the revised class at 3, including the features printed at 2. */
 export const WIZARD_TRADITIONS = [
@@ -54,13 +54,4 @@ export function wizardFeature(build: PcBuild, entry: PcClass, key: WizardFeature
   const [level, tradition] = features[key];
   if (!isWizard(entry) || entry.level < level || (tradition && !holds(entry.subclass, tradition))) return;
   return build.features.find(row => row.classId === entry.id && holds(row.source, key));
-}
-
-export function wizardCounter(build: PcBuild, entry: PcClass, key: WizardFeature, resourceKey: string): PcPoolDefinition | undefined {
-  const feature = wizardFeature(build, entry, key);
-  if (!feature) return;
-  const [pool, duplicate] = build.pools.filter(row => row.resourceKey === resourceKey && row.scaling &&
-    feature.poolIds?.includes(row.id) && (row.scaling.classId === undefined || row.scaling.classId === entry.id)
-    && (feature.source.catalogId === undefined || row.source.catalogId === feature.source.catalogId));
-  return duplicate ? undefined : pool;
 }

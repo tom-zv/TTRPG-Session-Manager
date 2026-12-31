@@ -36,7 +36,6 @@ export async function artificerItems(
         attunement: optional ? { optional: true as const } : row.note ? { prerequisite: row.note } : {},
       } : {},
       ...row.consumable || row.category === "potion" || row.category === "scroll" ? { consumable: true as const } : {},
-      ...row.martial && row.category === "ranged weapon" ? { martialRanged: true as const } : {},
       ...row.spells?.length ? { casts: row.spells.map(spell => spell.name) } : {},
     }];
   });
