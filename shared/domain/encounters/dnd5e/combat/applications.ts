@@ -76,7 +76,7 @@ export function recipientEffect(app: EffectApplication, recipient: EffectRecipie
   return app.impliedConditions === false ? { ...effect, implications: [] } : effect;
 }
 
-export function activeConditions(snapshot: EffectSnapshot, implied = true) {
+export function activeConditions(snapshot: Pick<EffectSnapshot, "conditions" | "suppress" | "implications">, implied = true) {
   const active = new Set<StandardCondition>();
   // A dependency need not precede its child in an authored list.
   let previous = -1;

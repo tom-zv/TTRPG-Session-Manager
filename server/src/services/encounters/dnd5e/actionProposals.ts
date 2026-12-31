@@ -1,5 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
-import type { ProposalCommand, ProposalList, UseAnswers } from "shared/DTO/actionProposals.js";
+import type { ProposalCommand, ProposalList } from "shared/DTO/actionProposals.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { bindUse, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { carryReview } from "shared/domain/encounters/dnd5e/useAction/carry.js";
@@ -97,10 +97,7 @@ export async function changeProposal(db: PoolConnection, run: ActionRun, state: 
   return next.requesterId;
 }
 
-export type ApprovedProposal = Pick<StoredProposal, "requesterId" | "castLevel"> & { targets: number[] };
-
-/** Whom a request names. */
-export const namedTargets = ({ rows, added }: UseAnswers) => [...new Set([...rows, ...added].map(row => row.target.instanceId))];
+export type ApprovedProposal = Pick<StoredProposal, "requesterId" | "castLevel"> & { submitted: UseIntent };
 
 /** Called after the campaign and actor locks. Any later refusal rolls back this transition too. */
 export async function approveProposal(db: PoolConnection, state: DnD5eEncounterState, profiles: ReadonlyMap<number, EntityCombatProfile>,
@@ -117,5 +114,5 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   if (selected !== state.id || !await lockCampaignMembership(db, campaignId, requesterId)) throw unavailable();
   checkRequester(state, intent, profiles.get(intent.actor.templateId), requesterId, controllerRevision);
   await proposals.save(db, run, { ...row, revision: row.revision + 1, status: "applied" });
-  return { requesterId, castLevel, targets: namedTargets(row.intent) };
+  return { requesterId, castLevel, submitted: row.intent };
 }

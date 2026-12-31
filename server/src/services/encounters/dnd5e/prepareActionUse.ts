@@ -6,6 +6,7 @@ import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyCo
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { bindCreature, bindUse, effectOf, type Binding, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -102,6 +103,9 @@ async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, vi
   return recipients.length ? readConditionImmunities(db, state, viewer.campaignId, recipients, templates) : new Map<number, never>();
 }
 
+/** Whom a request names. */
+const namedTargets = ({ rows, added }: UseIntent) => [...new Set([...rows, ...added].map(row => row.target.instanceId))];
+
 function labelOf({ name, spell, castLevel, level }: BoundUse, { effect, payment }: UseIntent) {
   const variant = effect?.kind === "spell" ? spell?.cast.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
   const slot = castLevel > 0 && (castLevel > level || (payment.kind === "cast" && payment.casting.kind === "slot"));
@@ -122,11 +126,13 @@ export async function prepareActionUse(
     const resolved = resolve(binding, request);
     checkSteps(state, resolved.steps, resolved.use, intent);
     const friend = ({ instanceId, templateId }: UseMember) => isFriend(state.entityStates.find(row => row.instanceId === instanceId)!, profiles.get(templateId));
-    if (!viewer.isGm && !appliesDirectly(resolved.steps, friend)) throw refuse("The GM resolves this action.");
+    const own = ({ templateId }: UseMember) => !!profiles.get(templateId)?.controllerUserIds.includes(viewer.userId);
+    if (!viewer.isGm && !appliesDirectly(resolved.use.cast, resolved.steps, friend, own)) throw refuse("The GM resolves this action.");
     // Pact slots can change level while keeping the same pool ID.
     if (approval && resolved.use.castLevel !== approval.castLevel) throw refuse("The chosen slot changed. Send it back for the player to choose again.");
     return resolved;
   };
+  const names = playerIdentities(state, profiles);
   const planOf = async ({ use, steps }: ReturnType<typeof resolve>): Promise<UsePlan> => {
     const hurt = steps.flatMap(step => step.rows).filter(row => row.damage.length).map(row => row.target);
     const defensesOf = await loadDamageDefenses(db, state, viewer, hurt.map(row => row.instanceId), authority);
@@ -134,10 +140,10 @@ export async function prepareActionUse(
     return {
       request, use, steps, defensesOf, immunities: await readImmunities(db, state, viewer, use, steps),
       survival: await readMasteries(db, viewer, state.id, hurt.map(recipient => ({ recipient, facts: defensesOf(recipient.instanceId) }))),
-      makesDeathSaves: id => usesDeathSaves(profiles.get(id)!),
+      makesDeathSaves: id => usesDeathSaves(profiles.get(id)!), nameOf: id => names.get(id)!.name,
       record: {
         request, label: labelOf(use, intent), steps: [], targets: [...new Set(targets)], ...useObservations(use, steps, intent, viewer.isGm),
-        ...("marked" in intent.payment && { marked: true }), ...(approval && { approval: { requestedBy: approval.requesterId, targets: approval.targets } }),
+        ...(approval && { approval: { requestedBy: approval.requesterId, targets: namedTargets(approval.submitted), label: labelOf(use, approval.submitted) } }),
       },
     };
   };
@@ -165,13 +171,16 @@ export async function prepareActionUse(
   const { row, input } = result;
   const { pools, costs, monk } = reactionPayment(result);
   const costly = intent.payment.kind === "pool" || (intent.payment.kind === "cast" && "poolId" in intent.payment.casting);
-  if ((costly && !costs.length) || result.inventory) throw refuse("Mark this on the sheet first. Then choose that it is already marked.");
   const cast = row.play && reactionCast(input.play, row.play, input.revisions.build);
-  const sheetUse: SheetUse = { entityId: member.templateId, use: { name: plan.record.label, spell: intent.source.kind === "spell", costs }, pools,
+  const recall = cast?.recall?.after;
+  // Spell Recall can give the slot straight back. Anything else that costs nothing is not understood here.
+  if ((costly && !costs.length && !recall?.retained) || result.inventory) throw refuse("Mark this on the sheet first. Then choose that it is already marked.");
+  const spellRecall = recall && { roll: recall.roll, slotLevel: recall.slotLevel, retained: recall.retained };
+  const sheetUse: SheetUse = { entityId: member.templateId, pools,
+    use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell", costs, ...(spellRecall && { spellRecall }) },
     ...(monk && { monk }), ...(cast && { cast }) };
-  // Damage, temporary HP and death can also end what the caster's class keeps up, on the sheet this has just paid from.
-  const boardConsequences = steps.some(step => step.rows.some(target => target.damage.length > 0 || !!target.tempHp || !!target.life));
+  // What happens on the board can also start, link or end what the caster's class keeps up, on the sheet this has just paid from.
+  const boardConsequences = steps.length > 0 || !!intent.replaces;
   authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences });
   return { plan, sheetUse };
 }
-

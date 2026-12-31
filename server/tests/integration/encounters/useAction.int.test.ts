@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
-import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { AddedResult, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
+import { asToken } from "../../support/http.js";
 
 // Spells of our own on a real board, sheet and socket. One test for each promise of a use.
 
@@ -163,4 +165,79 @@ test("death follows the table: a Death Ward has to be ended first, and healing d
   const heal = t.cast("mend", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 9 }] });
   expect((await t.apply(heal, t.table)).error).toMatch(/dead/);
   expect(await t.left("slot:1")).toBe(4);
+});
+
+test("a spell that leaves one thing on its caster and another on its targets ends the earlier concentration", async () => {
+  const t = await useTable();
+  await t.accept(t.cast("courage", { rows: [t.row(ORIN)], effect: { kind: "spell" } }));
+  const snare = t.cast("snare", { rows: [t.row(LIN), t.row(CAPTAIN, "landed", { step: 1 }), t.row(ORIN, "resisted", { step: 1 })],
+    effect: { kind: "spell" }, replaces: await t.held() }, { saveDc: 11 });
+  const operation = await t.accept(snare, t.table);
+  expect(await t.effects()).toEqual([{ name: "snare", on: [LIN] }, { name: "snare: Caught", on: [CAPTAIN] }]);
+  // Both rest on the new one.
+  expect((await t.held()).applications).toHaveLength(2);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await t.effects()).toEqual([{ name: "courage", on: [ORIN] }]);
+});
+
+test("a later part of a cast stands or falls with the cast it names", async () => {
+  const t = await useTable();
+  const first = await t.accept(t.cast("guard", { rows: [t.row(LIN)], effect: { kind: "spell" } }));
+  const [{ id: applicationId }] = (await t.stored()).effects!.applications;
+  const later = await t.accept(t.cast("guard", { payment: { kind: "continues", castLevel: 3, applicationId },
+    rows: [t.row(CAPTAIN, "landed", { step: 1 })], totals: [{ step: 1, result: 0, amount: 12 }] }, { saveDc: 11, defenses: t.plain([1, CAPTAIN]) }), t.table);
+  const stand = async () => [(await t.member(CAPTAIN)).currentHp, (await t.effects()).length, await t.left("slot:3")];
+  expect(await stand()).toEqual([18, 1, 1]);
+  expect(await t.undo(first, true)).toMatchObject({ ok: false, reason: "dependency", blockerId: later });
+  expect(await t.undo(later, true)).toBe(true);
+  expect(await t.undo(first, true)).toBe(true);
+  expect(await stand()).toEqual([30, 0, 2]);
+  expect(await t.undo(later, true)).toMatchObject({ ok: false, reason: "dependency", blockerId: first });
+  expect(await t.undo(first, true)).toBe(true);
+  expect(await t.undo(later, true)).toBe(true);
+  expect(await stand()).toEqual([18, 1, 1]);
+
+  // Together they go in one step.
+  const { body } = await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/history/${first}/rewind-preview`), t.gm.token).query({ kind: "rewind" }).expect(200);
+  const review = body as RewindPreview;
+  if (!review.ok) throw new Error(JSON.stringify(body));
+  expect(await t.correct(t.table, review.preview)).toEqual({ success: true });
+  expect(await stand()).toEqual([30, 0, 2]);
+});
+
+test("what brought a target back from the edge cannot be undone under the heal that followed", async () => {
+  const t = await useTable();
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 0 } });
+  await t.send({ type: "effect", values: { type: "exhaustion", instanceId: ORIN, level: 6, confirmed: true } });
+  await t.send({ type: "effect", values: { type: "exhaustion", instanceId: ORIN, level: 5 } });
+  const [{ operationId: lowered }] = await t.entries(t.gm);
+  const heal = await t.accept(t.cast("mend", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 9 }] }), t.table);
+  expect(await t.undo(lowered, true)).toMatchObject({ ok: false, reason: "dependency", blockerId: heal });
+  expect(await t.undo(heal, true)).toBe(true);
+  expect(await t.undo(lowered, true)).toBe(true);
+  expect(await t.undo(heal, true)).toMatchObject({ ok: false, reason: "dependency", blockerId: lowered });
+});
+
+test("a player reads the form they asked for, and never the one the GM made of it", async () => {
+  const t = await useTable();
+  const bane = t.cast("bane", { rows: [t.row(CAPTAIN)], effect: { kind: "spell", variant: "slow" } });
+  const { useId, controllerRevision, intent } = bane;
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  const operation = await t.accept({ ...bane, proposalRevision: 1, saveDc: 11,
+    intent: { ...intent, rows: [t.row(CAPTAIN, "resisted")], effect: { kind: "spell", variant: "weak" } } }, t.table);
+  expect(await t.entry(operation, t.gm)).toMatchObject({ summary: "bane · Weak · level 1, Saved", actionLabel: "bane · Weak · level 1" });
+  expect(await t.entry(operation)).toMatchObject({ summary: "bane · Slow · level 1", actionLabel: "bane · Slow · level 1" });
+  for (const who of [t.mira, t.sam]) expect(await t.historyText(who, { mine: 0 })).not.toMatch(/Weak|Saved/);
+});
+
+test("nothing reaches whom the same use killed, and nothing rests on a concentration it cost", async () => {
+  const t = await useTable();
+  const effect = (id: number): AddedResult => ({ kind: "effect", target: t.copy(id), effect: { kind: "conditions", conditions: ["prone"] } });
+  await t.accept(t.cast("word", { rows: [t.row(ORIN, "landed")], added: [effect(ORIN), effect(CAPTAIN)] }), t.table);
+  expect(await t.effects()).toEqual([{ name: "word", on: [CAPTAIN] }]);
+  await t.accept(t.cast("courage", { rows: [t.row(CAPTAIN)], effect: { kind: "spell" }, added: [
+    { kind: "damage", target: t.copy(LIN), damageType: null, amount: 20 }, { kind: "effect", target: t.copy(CAPTAIN), effect: { kind: "spell" } },
+  ] }, { defenses: t.plain([1, LIN]) }), t.table);
+  expect((await t.member(LIN)).currentHp).toBe(0);
+  expect(await t.effects()).toEqual([{ name: "word", on: [CAPTAIN] }]);
 });

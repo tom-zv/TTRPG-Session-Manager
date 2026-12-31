@@ -116,11 +116,11 @@ export interface NewAction extends ActionRun, EncounterOperation {
   actionUse?: {
     /** As accepted. Its `useId` finds a repeated request. */
     request: UseActionRequest;
+    /** With an approval it names what the GM made of it, and is theirs alone. */
     label: string;
-    /** The sheet had paid before, so nothing is given back. */
-    marked?: true;
-    /** The player whose request the GM applied, and whom that request named. The rest of the use is never told to players. */
-    approval?: { requestedBy: number; targets: number[] };
+    /** The player whose request the GM applied, whom that request named and what it asked for. The rest of the use is never
+     * told to players. */
+    approval?: { requestedBy: number; targets: number[]; label: string };
     /** Everyone the use touched or tested. */
     targets: number[];
     /** Offered temporary HP, whether they took it or kept their own. */

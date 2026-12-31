@@ -1,5 +1,5 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
-import type { PcCastingPayment, PcFeature, PcPoolView, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeature, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { CastResult, SpellCast } from "../../../dnd5e/spellCast.js";
 import { spellEffectPreset } from "../../../dnd5e/spellEffect.js";
@@ -8,7 +8,6 @@ import { castingTools } from "../artificer/casting.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { companionTurn } from "../pcOwnerTurn.js";
-import { setPoolSpent } from "../pcPoolCounts.js";
 import { liveCompanion, withCompanionTurn } from "../pcRangerBeast.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import type { CastScale } from "./amounts.js";
@@ -34,11 +33,13 @@ type Source<K extends UseSource["kind"]> = Extract<UseSource, { kind: K }>;
 const refuse = (message: string) => ({ ok: false, message }) as const;
 const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
 
-/** Asks the sheet itself. One marked before is asked with its counter and its casting action free again. Nothing is written. */
-function askSheet(sheet: PcSheet, command: PcSheetCommand, pool: PcPoolView | undefined, marked = false) {
+/**
+ * Asks the sheet itself. For one marked before that is a rehearsal on a copy with every counter full and the casting action
+ * free, so whatever the cast costs can be paid again. Nothing is written.
+ */
+function askSheet(sheet: PcSheet, command: PcSheetCommand, marked = false) {
   if (!marked) return previewPcSheetCommand(sheet, command);
-  let play = { ...sheet.play, spent: { ...sheet.play.spent } };
-  if (pool?.spent && pool.capacity) setPoolSpent(play.spent, pool, Math.min(pool.spent, pool.capacity) - 1);
+  let play: PcSheet["play"] = { ...sheet.play, spent: {} };
   const companion = liveCompanion(sheet);
   const turn = companionTurn(play);
   if (companion && turn) play = withCompanionTurn(play, companion, { ...turn, bonus: undefined, action: undefined, attacks: undefined });
@@ -65,8 +66,8 @@ export interface PaymentOption {
 export function paymentOptions(sheet: PcSheet, spell: PcSpellView): PaymentOption[] {
   return castCandidates(sheet, spell).flatMap(({ payment: casting, label }): PaymentOption[] => {
     const pool = poolOf(sheet, casting);
-    const now = askSheet(sheet, castCommand(sheet, spell, casting), pool);
-    const result = now.ok ? now : askSheet(sheet, castCommand(sheet, spell, casting), pool, true);
+    const now = askSheet(sheet, castCommand(sheet, spell, casting));
+    const result = now.ok ? now : askSheet(sheet, castCommand(sheet, spell, casting), true);
     if (!result.ok || !result.cast) return [];
     return [{ casting, label, castLevel: result.cast.castLevel, available: now.ok && !castingTools(sheet, spell)?.artificer,
       ...(pool && { current: pool.current, capacity: pool.capacity }) }];
@@ -83,15 +84,14 @@ function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
   if (!marked && castingTools(sheet, spell)?.artificer) {
     return refuse("Cast on the sheet with your Artificer focus first. Then choose that it is already marked.");
   }
-  const pool = poolOf(sheet, casting);
   const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }) };
-  const result = askSheet(sheet, command, pool, marked);
+  const result = askSheet(sheet, command, marked);
   if (result.ok && result.cast) return { ok: true, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
   const issue = result.ok ? undefined : result.issue.kind === "conflict" ? result.issue.message : result.issue.issues[0]?.message;
   return refuse(issue ?? "The sheet refuses this cast.");
 }
 
-function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment, effect }: UseIntent, spell: Spell | null): Binding {
+function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseIntent, spell: Spell | null): Binding {
   const [copy, other] = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.entryId);
   if (!copy || other) return refuse("This spell is no longer on the sheet.");
   if (source.spell && (copy.spellId !== source.spell.id || spell?.id !== source.spell.id || spell.revision !== source.spell.revision)) {
@@ -101,7 +101,8 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment, effect }:
   if (!paid.ok) return paid;
   const { castLevel, command } = paid;
   const known = source.spell ? spell ?? undefined : undefined;
-  const preset = known && effect?.kind === "spell" ? spellEffectPreset(known, { castLevel, variant: effect.variant }) : undefined;
+  // The spell and its slot decide, never the part that one target gets.
+  const preset = known && spellEffectPreset(known, { castLevel });
   return { ok: true, use: {
     name: copy.name, cast: known?.cast ?? { steps: [] }, ...(known && { spell: known }), command,
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
@@ -133,7 +134,7 @@ function bindFeature(sheet: PcSheet, { featureId }: Source<"feature">, { payment
   if (!feature || !owner || !row?.resourceKey || !pool) return refuse("This feature is used from the sheet.");
   if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose a use of ${pool.label}.`);
   const command: PcSheetCommand = { kind: "spendPool", poolId: pool.id, amount: 1, expected: expected(sheet) };
-  const result = askSheet(sheet, command, pool, payment.marked);
+  const result = askSheet(sheet, command, payment.marked);
   if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
   return { ok: true, use: { name: feature.name, cast: FEATURES[row.resourceKey](owner.level), command: payment.marked ? null : command,
     level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false } };

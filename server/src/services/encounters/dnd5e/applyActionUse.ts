@@ -2,7 +2,7 @@ import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damage
 import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { preventsZero } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { EffectContext, EffectPreset } from "shared/DTO/effects/types.js";
-import { heldConcentration, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { activeConditions, heldConcentration, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -10,7 +10,6 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
-import { conditionOutcome } from "shared/domain/encounters/dnd5e/useAction/conditionOutcome.js";
 import type { ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest, UseEffect } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { spellKey } from "shared/domain/dnd5e/spell.js";
@@ -40,6 +39,8 @@ export interface UsePlan {
   /** As they are when a step reaches the target. */
   defensesOf: (targetId: number) => RecipientDefenses;
   survival: ReadonlyMap<number, SurvivalPayment>;
+  /** For a refusal, as every player may read it. */
+  nameOf: (targetId: number) => string;
 }
 
 /** What the effect engine itself works out for a spell, while nobody has edited that spell. */
@@ -98,7 +99,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   const applied: DnD5eEncounterEvent[] = [];
   const find = (id: number) => board.state.entityStates.find(row => row.instanceId === id)!;
   const run = (events: DnD5eEncounterEvent[]) => { applied.push(...events); };
-  let concentrating = false;
+  const effectsNow = () => normalizeEffects(rosterState(board.state));
+  /** The application that this use concentrates on. */
+  let started: number | undefined;
+  const died = new Set<number>();
 
   function prepareHits(step: number, rows: readonly ResolvedRow[]): PreparedDamage[] {
     return batchesOf(hitsOf(rows)).map(batch => {
@@ -114,30 +118,35 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       const prepared = prepareDamageRequest(hit, { encounterId: board.state.id, runId: intent.runId, source: intent.actor,
         recipients: batch.map(({ target }) => ({ recipient: target, facts: plan.defensesOf(target.instanceId) })) });
       if (!prepared) throw new ConflictError("A defense changed or needs a ruling. Review the damage again.");
-      for (const { targetId, amount } of prepared.hits) {
-        const offer = plan.survival.get(targetId)?.offer;
-        const { currentHp, tempHp } = find(targetId);
-        // Staying up at 0 HP is that player's choice, which this request cannot carry.
-        if (offer && preventsZero({ ...offer, threshold: currentHp + tempHp }, amount)) {
-          throw new ConflictError("A target can choose to stay above 0 HP. Leave its damage out here and use Damage for it.");
-        }
-      }
       return prepared;
     });
+  }
+
+  /** Staying up at 0 HP is that player's choice, which a use cannot carry. Asked right before the hit, after those before it. */
+  function checkSurvival({ hits }: PreparedDamage) {
+    for (const { targetId, amount } of hits) {
+      const offer = plan.survival.get(targetId)?.offer;
+      const { currentHp, tempHp } = find(targetId);
+      if (offer && preventsZero({ ...offer, threshold: currentHp + tempHp }, amount)) {
+        throw new ConflictError(`${plan.nameOf(targetId)} can choose to stay above 0 HP. Leave their damage out here, then deal it with Damage.`);
+      }
+    }
   }
 
   function die(id: number) {
     const target = find(id);
     if (board.state.effects?.applications.some(app => isDeathWard(app) && app.recipients.some(row => row.instanceId === id && !row.dormant))) {
-      throw new ConflictError("Death Ward stops this death. Leave it out for this target and end the ward.");
+      throw new ConflictError(`Death Ward stops the death of ${plan.nameOf(id)}. Leave it out for them and end the ward.`);
     }
     if (target.currentHp > 0) run(board.step({ type: "setCurrentHp", values: { source, targetId: id, hp: 0 } }));
     if (plan.makesDeathSaves(target.templateId)) run(board.step({ type: "setDeathSaves", values: { targetId: id, successes: 0, failures: 3 } }));
+    died.add(id);
   }
 
   function recover({ target: { instanceId: targetId }, heal, tempHp, life }: ResolvedRow) {
     const target = find(targetId);
     if (life === "alive") {
+      died.delete(targetId);
       const hp = heal === "full" ? target.maxHp : Math.min(heal ?? 1, target.maxHp);
       return run(board.step(target.inGrave ? { type: "restoreFromGrave", values: { targetId, hp } } : { type: "setCurrentHp", values: { source, targetId, hp } }));
     }
@@ -147,7 +156,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       run(board.step({ type: "stabilize", values: { targetId } }));
     }
     if (heal !== undefined) {
-      if (isDead(board.state, target)) throw new ConflictError("Healing does not reach the dead. Review the target.");
+      if (isDead(board.state, target)) throw new ConflictError(`Healing does not reach the dead. Leave ${plan.nameOf(targetId)} out.`);
+      if (spellRiders(board.state.effects, targetId, "chillTouch").length) {
+        throw new ConflictError(`${plan.nameOf(targetId)} cannot regain HP right now. Leave them out, or end the effect that stops it first.`);
+      }
       run(board.step({ type: "heal", values: { source, targetId, amount: heal === "full" ? Math.max(0, target.maxHp - target.currentHp) : heal } }));
     }
     // Fewer or as many are kept, and the record still says that they were offered.
@@ -160,28 +172,40 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const preset: EffectPreset | undefined = effect.kind === "spell" ? effectOf(use, effect.variant)
       : { name: use.name, category: "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration };
     if (!preset) throw new ConflictError("This spell leaves no such effect.");
-    const conditions = (preset.conditions ?? []).map(row => row.name);
+    const { conditions = [] } = preset;
     const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, effects }) => {
-      const { suppress, active } = conditionOutcome(conditions, plan.immunities.get(instanceId) ?? []);
-      const immune = conditions.length > 0 && !active.length && !effects.some(row => row.forced);
-      return immune || find(instanceId).inGrave ? [] : [{ instanceId, ...(suppress.length && { overrides: { suppress } }) }];
+      // One that depends on a circumstance is the table's to judge, and its word also goes over an immunity.
+      const immunities = effects.some(row => row.forced) ? [] : (plan.immunities.get(instanceId) ?? []).filter(rule => !rule.note?.trim());
+      const suppress = conditions.map(row => row.name).filter(name => immunities.some(rule => rule.value.toLowerCase() === name));
+      const immune = suppress.length > 0 && !activeConditions({ conditions, suppress, implications: [] }, false).size;
+      return immune || died.has(instanceId) || find(instanceId).inGrave ? [] : [{ instanceId, ...(suppress.length && { overrides: { suppress } }) }];
     });
     if (!targets.length) return;
+    const now = effectsNow();
+    if (started !== undefined && !now.applications.some(app => app.id === started)) {
+      // What rests on a concentration that this use has already cost its caster never takes hold.
+      const lost = find(caster).currentHp <= 0 || projectEffects(now, caster).badges.has("incapacitated");
+      if (lost && (preset.concentration || preset.endsWhen?.includes("sourceConcentrationEnds"))) return;
+      started = undefined;
+    }
     const rider = effect.kind === "spell" ? riderOf(use) : undefined;
     // One use holds one concentration. What it leaves beyond the first, or on a later step, follows that one.
-    const follows = !!preset.concentration && (!use.concentration || concentrating);
-    const held = heldConcentration(normalizeEffects(rosterState(board.state)), caster);
+    const follows = !!preset.concentration && (!use.concentration || started !== undefined);
+    const held = heldConcentration(now, caster);
+    const named = intent.payment.kind === "continues" ? intent.payment.applicationId : started;
+    const holds = named === undefined ? held.manual || held.applications.length > 0 : held.applications.some(({ id }) => id === named);
     run(board.effect({ type: "apply", source: caster, preset, targets, ...(rider && { cast: { name: rider, printing: "revised" } }),
       ...(follows && { overrides: { concentration: false,
-        ...((held.manual || held.applications.length > 0) && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
+        ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, use.dc === undefined ? {} : { sourceDC: use.dc }));
-    concentrating ||= !!preset.concentration && !follows;
+    if (preset.concentration && !follows) started = heldConcentration(effectsNow(), caster).applications.at(0)?.id ?? -1;
   }
 
   function settle(step: ResolvedStep, rows: readonly ResolvedRow[], kept: typeof record.steps[number]) {
     // Whoever an earlier step buried is past being hurt.
     const hits = prepareHits(step.step, rows.filter(row => !find(row.target.instanceId).inGrave));
     for (const hit of hits) {
+      checkSurvival(hit);
       kept.damage.push({ command: hit.history, outcomes: hit.results });
       run(board.damage(hit));
     }
@@ -197,7 +221,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
 
   /** Every attack spends what waited for one, a miss as well, and before a new effect of its own arrives. */
   const spend = (name: SpellRider, id: number) => {
-    for (const { id: applicationId, revision } of spellRiders(board.state.effects, id, name)) run(board.effect({ type: "remove", applicationId, revision }));
+    for (const { id: applicationId, revision, recipients } of spellRiders(board.state.effects, id, name)) {
+      const { id: recipientId } = recipients.find(row => row.instanceId === id && !row.dormant)!;
+      run(board.effect({ type: "remove", applicationId, recipientId, revision }));
+    }
   };
 
   // The earlier concentration ends as the spell is cast, whatever anyone's save says.

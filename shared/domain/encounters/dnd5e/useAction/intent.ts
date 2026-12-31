@@ -39,7 +39,7 @@ const step = whole(0, 20);
 const row = object({
   step, target: member, outcome: optional(oneOf("landed", "critical", "resisted")),
   results: optional(list(object({
-    result: step, amount: optional(amount), damageType: optional(damageType), applies: optional(oneOf(true, false)), ends: optional(list(object(pick), 0)),
+    result: step, amount: optional(amount), damageType: optional(damageType), applies: optional(oneOf(true, false)), replace: flag, ends: optional(list(object(pick), 0)),
   }), 0)),
   extra: optional(list(object(typed), 0)), finalDamage: optional(amount),
 });

@@ -17,7 +17,10 @@ export interface UseIntent {
   rows: UseRow[];
   /** One amount for every row of a step that has none of its own. */
   totals: UseTotal[];
-  /** What the cast's effect results leave. Null: nothing, tracked elsewhere or not at all. */
+  /**
+   * What the cast's effect results leave. Null: nothing, tracked elsewhere or not at all. A result that names its own
+   * part ignores `variant`. In a cast with such results, the others leave the effect itself unless `variant` is given.
+   */
   effect: UseEffect | null;
   /** The concentration that a new concentration cast ends, exactly as the caster was shown it. */
   replaces?: HeldConcentration;
@@ -75,6 +78,8 @@ export interface UseRowResult {
   damageType?: string;
   /** The table's word over the test's: false keeps the result off this target, true applies it anyway. */
   applies?: boolean;
+  /** For temporary HP: they take the place of what the target has, also when that is more. */
+  replace?: true;
   /** For a result that ends something. */
   ends?: EffectPick[];
 }

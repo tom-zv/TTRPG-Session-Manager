@@ -36,6 +36,19 @@ const SPELLS = {
   shell: { level: 1, cast: { steps: [{ targets: some, test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 8 } } }] }] } },
   word: { level: 3, cast: { steps: [{ targets: some, test: { kind: "hp", atMost: 100 }, results: [{ on: "landed", kind: "life", becomes: "dead" }] }] } },
   stride: { level: 2, cast: { steps: [] } },
+  snare: { level: 2, concentration: true, cast: { steps: [
+    { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] },
+    { targets: area, test: save("dex"), results: [{ on: "landed", kind: "effect", variant: "caught" }] },
+  ], effect: { duration: { kind: "manual" }, variants: [{ key: "caught", name: "Caught",
+    rules: { concentration: false, conditions: [{ name: "restrained" }], endsWhen: ["sourceConcentrationEnds"] } }] } } },
+  guard: { level: 3, concentration: true, cast: { steps: [
+    { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["enters"], targets: area, test: save("wis"), results: [{ on: "landed", kind: "damage", damageTypes: ["radiant"], half: true, amount: { dice: { base: 3, sides: 8 } } }] },
+  ], effect: { duration: { kind: "manual" } } } },
+  bane: { level: 1, cast: { steps: [{ targets: some, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, variants: [{ key: "slow", name: "Slow", rules: {} }, { key: "weak", name: "Weak", rules: {} }] } } },
+  Darkness: { level: 2, concentration: true, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" } } } },
 } satisfies Record<string, { level: number; concentration?: true; cast: SpellCast }>;
 export type SpellName = keyof typeof SPELLS;
 
@@ -102,6 +115,7 @@ export async function useTable() {
   /** The row as this reader has it, or nothing. */
   const entry = async (operationId: string, who = t.mira) => (JSON.parse(await t.historyText(who, { mine: 0, undone: "show" })) as EncounterHistory)
     .entries.find(item => item.operationId === operationId);
+  /** Turns it back, or forward again once it was undone. */
   const undo = async (operationId: string, gm = false) => {
     const correction = (await entry(operationId, gm ? t.gm : t.mira))?.correction;
     if (!correction?.ok) return correction ?? null;

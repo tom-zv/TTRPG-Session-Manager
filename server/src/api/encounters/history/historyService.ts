@@ -166,9 +166,9 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   const labels = new Set<string>();
   const { actionUse } = action;
   if (actionUse) {
+    if (!gm && actionUse.approval) return own ? actionUse.approval.label : "Action";
     if (gm || own) labels.add(actionUse.label);
-    if (!gm && isAnswered(action)) return own ? actionUse.label : "Action";
-    if ((gm || own) && actionUse.marked) labels.add("Already marked on sheet");
+    if ((gm || own) && "marked" in actionUse.request.intent.payment) labels.add("Already marked on sheet");
     if (gm) for (const { test, rows } of actionUse.steps) {
       if (test) labels.add(rows.map(({ outcome }) => outcome && OUTCOMES[test][outcome]).join(" / "));
     }
@@ -336,7 +336,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
-      ...(action.actionUse && (viewer.isGm || own) && { actionLabel: action.actionUse.label }),
+      ...(action.actionUse && (viewer.isGm || own) && { actionLabel: (viewer.isGm ? undefined : action.actionUse.approval?.label) ?? action.actionUse.label }),
       ...(action.sheetUse && !action.actionUse && { use: action.sheetUse.use }),
       reversal: action.reversal?.kind ?? null,
       affected: participants.filter(row => affected.has(row.instanceId))

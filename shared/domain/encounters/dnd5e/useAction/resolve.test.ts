@@ -74,9 +74,36 @@ describe("resolveUse", () => {
   });
 });
 
-test("only healing, temporary HP and the spell's own effect on friends go without the GM", () => {
+test("a result without a part leaves the effect itself when others name theirs, and is asked about when none does", () => {
+  const variants = [{ key: "caught", name: "Caught", rules: {} }];
+  const self: CastStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
+  const caught: CastStep = { ...area, results: [{ on: "landed", kind: "effect", variant: "caught" }] };
+  const use = intent({ rows: [{ step: 0, target: caster }, { step: 1, target: foe, outcome: "landed" }, { step: 1, target: friend, outcome: "resisted" }],
+    effect: { kind: "spell" } });
+  const { steps, open } = rowsOf({ steps: [self, caught], effect: { ...effect, variants } }, use);
+  expect(open).toEqual([]);
+  expect(steps.map(step => step.rows.map(row => row.effects))).toEqual([[[{ kind: "spell" }]], [[{ kind: "spell", variant: "caught" }], []]]);
+  expect(rowsOf({ steps: [self], effect: { ...effect, variants } }, { ...use, rows: use.rows.slice(0, 1) }).open).toEqual([{ kind: "variant", step: 0 }]);
+});
+
+test("only healing, temporary HP and the effect an untested step leaves on friends go without the GM", () => {
   const direct = (cast: SpellCast, use: Partial<UseIntent>) =>
-    appliesDirectly(rowsOf(cast, intent(use)).steps, ({ instanceId }) => instanceId !== foe.instanceId);
+    appliesDirectly(cast, rowsOf(cast, intent(use)).steps, ({ instanceId }) => instanceId !== foe.instanceId, ({ instanceId }) => instanceId === caster.instanceId);
+  const leaves: CastStep = { ...heal, results: [{ on: "always", kind: "effect" }] };
+  const row = { step: 0, target: friend }, spell = { kind: "spell" } as const;
+  expect(direct({ steps: [leaves], effect }, { rows: [row], effect: spell })).toBe(true);
+  // Without the save it asks for, against an immunity, or beside damage it is the GM's.
+  expect(direct({ steps: [area], effect }, { added: [{ kind: "effect", target: friend, effect: spell }] })).toBe(false);
+  expect(direct({ steps: [leaves], effect }, { rows: [{ ...row, results: [{ result: 0, applies: true }] }], effect: spell })).toBe(false);
+  expect(direct({ steps: [{ ...leaves, results: [...leaves.results, { on: "always", kind: "damage", damageTypes: ["fire"], amount: {} }] }], effect },
+    { rows: [{ ...row, results: [{ result: 1, applies: false }] }], effect: spell })).toBe(false);
+  // Temporary HP keep the higher, unless the table says otherwise. Over somebody else's that is the GM's word.
+  const shell: SpellCast = { steps: [{ ...heal, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 5 } } }] }] };
+  const grant = (target: UseMember, own: object) => ({ rows: [{ step: 0, target, results: [{ result: 0, amount: 0, ...own }] }] });
+  expect(rowsOf(shell, intent(grant(friend, { applies: true }))).steps[0].rows[0].tempHp).toEqual({ amount: 0, replace: false });
+  expect(direct(shell, grant(friend, { applies: true }))).toBe(true);
+  expect(direct(shell, grant(friend, { replace: true }))).toBe(false);
+  expect(direct(shell, grant(caster, { replace: true }))).toBe(true);
   const totals = [{ step: 0, result: 0, amount: 9 }];
   expect(direct({ steps: [heal] }, { rows: [{ step: 0, target: friend }], totals })).toBe(true);
   expect(direct({ steps: [] }, {})).toBe(true);
@@ -85,6 +112,13 @@ test("only healing, temporary HP and the spell's own effect on friends go withou
   expect(direct({ steps: [] }, { added: [{ kind: "damage", target: friend, damageType: null, amount: 1 }] })).toBe(false);
   expect(playerMaySend({ steps: [area] }, intent({ rows: [{ step: 0, target: foe, outcome: "landed" }] }))).toBe(false);
   expect(playerMaySend({ steps: [bolt] }, intent({ rows: [{ step: 0, target: foe, outcome: "landed" }] }))).toBe(true);
+});
+
+test("a player cannot answer a save or an HP test through a single result", () => {
+  const results = [{ result: 0, amount: 12, applies: true }];
+  const sends = (step: CastStep, own: object[] = results) => playerMaySend({ steps: [step] }, intent({ rows: [{ step: 0, target: foe, results: own as typeof results }] }));
+  expect([sends(area), sends({ ...area, test: { kind: "hp", atMost: 50 } })]).toEqual([false, false]);
+  expect([sends(area, [{ result: 0, amount: 12 }]), sends(bolt), sends(heal)]).toEqual([true, true, true]);
 });
 
 test("dice and targets grow with the slot, and a cantrip with its caster", () => {
@@ -111,6 +145,10 @@ test("a corrected request keeps the GM's answers wherever the player left theirs
   const review = { ...before, rows: [{ step: 0, target: foe, outcome: "landed" as const }, { step: 0, target: member(4), outcome: "resisted" as const }] };
   const next = { ...before, rows: [...before.rows, { step: 0, target: member(5) }], totals: [{ step: 0, result: 0, amount: 22 }] };
   expect(carryReview(before, review, next)).toEqual({ ...before, totals: next.totals, rows: [review.rows[0], { step: 0, target: member(5) }, review.rows[1]] });
+  // A ruling on the damage was about that roll. Who saved was not.
+  const ruled = { ...review, rows: review.rows.map(row => ({ ...row, finalDamage: 10 })) };
+  expect(carryReview(before, ruled, next).rows).toEqual([review.rows[0], { step: 0, target: member(5) }, review.rows[1]]);
+  expect(carryReview(before, ruled, { ...next, totals: before.totals }).rows).toEqual([ruled.rows[0], { step: 0, target: member(5) }, ruled.rows[1]]);
 });
 
 test("the wire takes exactly this shape", () => {

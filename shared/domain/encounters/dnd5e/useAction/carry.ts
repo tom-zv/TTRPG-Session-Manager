@@ -24,9 +24,14 @@ function merge<T>(before: readonly T[], review: readonly T[], next: readonly T[]
 
 /** The GM's private answers for a request that comes back corrected. */
 export function carryReview(before: UseAnswers, review: UseAnswers, next: UseAnswers): UseAnswers {
+  const totals = merge(before.totals, review.totals, next.totals, ({ step, result }) => `${step}:${result}`);
+  const rolled = (rows: UseAnswers["totals"], step: number) => rows.filter(row => row.step === step).sort((a, b) => a.result - b.result);
   return {
-    rows: merge(before.rows, review.rows, next.rows, ({ step, target }) => `${step}:${target.instanceId}`).sort((a, b) => a.step - b.step),
-    totals: merge(before.totals, review.totals, next.totals, ({ step, result }) => `${step}:${result}`),
+    // The GM ruled on the damage of the old roll. Who saved stays as it was.
+    rows: merge(before.rows, review.rows, next.rows, ({ step, target }) => `${step}:${target.instanceId}`).sort((a, b) => a.step - b.step)
+      .map(({ finalDamage, ...row }) => finalDamage === undefined || !sameJson(rolled(review.totals, row.step), rolled(totals, row.step))
+        ? row : { ...row, finalDamage }),
+    totals,
     effect: sameJson(before.effect, next.effect) ? review.effect : next.effect,
     added: merge(before.added, review.added, next.added, ({ kind, target }) => `${kind}:${target.instanceId}`),
   };

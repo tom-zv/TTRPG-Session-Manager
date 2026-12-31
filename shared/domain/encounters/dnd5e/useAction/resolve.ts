@@ -41,10 +41,10 @@ function fitsRow(cast: SpellCast, { actor }: UseIntent, { step: index, target, o
   const step = cast.steps.at(index);
   return !!step && (step.targets.who !== "self" || target.instanceId === actor.instanceId) &&
     (outcome === undefined || (step.test !== null && (outcome !== "critical" || step.test.kind === "attack"))) &&
-    unique(results.map(row => row.result)) && results.every(({ result, amount, damageType, ends }) => {
+    unique(results.map(row => row.result)) && results.every(({ result, amount, damageType, replace, ends }) => {
     const found = step.results.at(result);
     return !!found && (amount === undefined || takesAmount(found)) && (damageType === undefined || found.kind === "damage") &&
-      (ends === undefined || found.kind === "end");
+      (replace === undefined || found.kind === "tempHp") && (ends === undefined || found.kind === "end");
   });
 }
 
@@ -63,6 +63,9 @@ function fits(cast: SpellCast, intent: UseIntent) {
 const landed = (outcome?: UseOutcome) => outcome === "landed" || outcome === "critical";
 /** Whether this outcome earns the result, half damage aside. */
 export const reaches = ({ on }: CastResult, outcome?: UseOutcome) => on === "always" || (on === "landed" ? landed(outcome) : outcome === "resisted");
+
+/** Whether the cast says which results leave which part. Then a result without one leaves the effect itself. */
+const namesParts = ({ steps }: SpellCast) => steps.some(({ results }) => results.some(row => row.kind === "effect" && row.variant !== undefined));
 
 const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effects: [], ends: [] });
 
@@ -92,7 +95,7 @@ function resolveRow(intent: UseIntent, cast: SpellCast, step: CastStep, row: Use
         else missing("amount");
         break;
       case "tempHp":
-        if (amount !== undefined) resolved.tempHp = { amount, replace: own?.applies === true };
+        if (amount !== undefined) resolved.tempHp = { amount, replace: !!own?.replace };
         else missing("amount");
         break;
       case "life": resolved.life = entry.becomes; break;
@@ -101,7 +104,7 @@ function resolveRow(intent: UseIntent, cast: SpellCast, step: CastStep, row: Use
         const { effect } = intent;
         if (!effect) break;
         const variant = effect.kind === "spell" ? entry.variant ?? effect.variant : undefined;
-        if (effect.kind === "spell" && variant === undefined && cast.effect?.variants) open.push({ kind: "variant", step: row.step });
+        if (effect.kind === "spell" && variant === undefined && cast.effect?.variants && !namesParts(cast)) open.push({ kind: "variant", step: row.step });
         resolved.effects.push({ ...effect, ...(variant !== undefined && { variant }), ...(own?.applies && { forced: true as const }) });
       }
     }
@@ -142,13 +145,25 @@ export function isFriend(target: DnD5eEntityState, profile: IdentityProfile | un
 
 /**
  * Whether a player applies this without the GM: every target is a friend, and all it does is heal, give temporary HP or
- * leave the spell's own effect. A use without targets only pays.
+ * leave the spell's effect where the spell itself does so without a test or damage. Temporary HP that somebody else has
+ * are not replaced this way. A use without targets only pays.
  */
-export function appliesDirectly(steps: readonly ResolvedStep[], friend: (target: UseMember) => boolean) {
-  return steps.every(({ test, rows }) => test === null && rows.every(({ target, damage, finalDamage, life, effects, ends }) => friend(target) &&
-    !damage.length && finalDamage === undefined && !life && !ends.length && effects.every(effect => effect.kind === "spell")));
+export function appliesDirectly({ steps: rules }: SpellCast, steps: readonly ResolvedStep[],
+  friend: (target: UseMember) => boolean, own: (target: UseMember) => boolean) {
+  return steps.every(({ step, test, rows }) => {
+    // An added effect and one against the rules are forced. The GM judges both.
+    const harmless = !rules.at(step)?.results.some(({ kind }) => kind === "damage");
+    return test === null && rows.every(({ target, damage, finalDamage, tempHp, life, effects, ends }) => friend(target) &&
+      !damage.length && finalDamage === undefined && !life && !ends.length && (!tempHp?.replace || own(target)) &&
+      effects.every(effect => harmless && effect.kind === "spell" && !effect.forced));
+  });
 }
 
-/** A player enters what they rolled. Saves, HP and rulings on them are the GM's. */
-export const playerMaySend = ({ steps }: SpellCast, { rows }: UseIntent) => rows.every(({ step, outcome, finalDamage }) =>
-  finalDamage === undefined && (outcome === undefined || steps.at(step)?.test?.kind === "attack"));
+/** A player enters what they rolled. Saves, HP and rulings on them, also for a single result, are the GM's. */
+export const playerMaySend = ({ steps }: SpellCast, { rows }: UseIntent) => rows.every(({ step, outcome, results = [], finalDamage }) => {
+  const rule = steps.at(step);
+  if (finalDamage !== undefined) return false;
+  if (!rule?.test) return outcome === undefined;
+  return rule.test.kind === "attack" || (outcome === undefined &&
+    results.every(({ result, applies }) => applies === undefined || rule.results.at(result)?.on === "always"));
+});
