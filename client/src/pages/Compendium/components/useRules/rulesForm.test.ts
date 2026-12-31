@@ -28,6 +28,11 @@ const steps: UseStep[] = [{
     { on: "always", kind: "heal", amount: { flat: { base: 700 } }, shared: true },
     { on: "always", kind: "tempHp", amount: { dice: { base: 1, sides: 8, perLevel: 2 }, flat: { base: 0, perLevel: 5 } } },
   ],
+}, {
+  when: ["trigger"], part: "slow",
+  targets: { who: "affected" },
+  test: null,
+  results: [{ on: "always", kind: "end", own: true }, { on: "always", kind: "effect", variant: "numb", if: "it is still slowed" }],
 }];
 const note = "Equal dice leap.";
 const cast: SpellCast = { steps, effect, note };
@@ -35,8 +40,13 @@ const cast: SpellCast = { steps, effect, note };
 const by = (duration = "") => ({ duration, validate: validateSpellCast });
 
 describe("a step in its form", () => {
-  test.each([0, 1, 2])("comes back as it was stored (step %i)", index => {
+  test.each([0, 1, 2, 3])("comes back as it was stored (step %i)", index => {
     expect(placeStep(cast, index, stepToForm(steps[index]), by())).toEqual({ ok: true, rules: cast });
+  });
+
+  test("asks for no part and ends no effect of its own once it is not a later one", () => {
+    const placed = placeStep(cast, 3, { ...stepToForm(steps[3]), when: ["cast"] }, by());
+    expect(placed.ok && placed.rules.steps[3]).toEqual({ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "end" }, steps[3].results[1]] });
   });
 
   test("is refused when it never happens", () => {
@@ -63,8 +73,9 @@ test("a step that leaves an effect starts one as long as the spell, and removing
 
 test("a step that left a removed part of the effect lets the table pick", () => {
   const placed = placeEffect(cast, { ...effect, variants: [effect.variants![1]] }, validateSpellCast);
-  expect(placed).toMatchObject({ ok: true, rules: { note, steps: [{ results: [{}, { on: "resisted", kind: "effect" }] }, {}, {}] } });
+  expect(placed).toMatchObject({ ok: true, rules: { note, steps: [{ results: [{}, { on: "resisted", kind: "effect" }] }, {}, {}, { results: [{ own: true }, { variant: "numb" }] }] } });
   expect(placed.ok && placed.rules.steps[0].results[1]).not.toHaveProperty("variant");
+  expect(placed.ok && placed.rules.steps[3]).not.toHaveProperty("part");
 });
 
 test("the printed number of a feature is a word in its form, and only a feature has one", () => {

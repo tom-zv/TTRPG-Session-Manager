@@ -1,5 +1,5 @@
-import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import { FiTrash2 } from "react-icons/fi";
+import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, statChangeTexts, type DefenseChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
@@ -164,7 +164,7 @@ function DefenseFields({ changes, change }: { changes: StatChange[]; change: (ch
   </>;
 }
 
-/** `owner`: what a use leaves. It needs no reference, and only a spell's takes concentration, which a variant can switch off. */
+/** `owner`: what a use leaves. It needs no reference, and a feature’s takes no concentration, which a variant of any other can switch off. */
 export function RuleFields({ rules, change, base, owner, issue }: {
   rules: EffectRules; change: Change; base?: EffectRules; owner?: RulesOwner; issue?: RuleIssue;
 }) {
@@ -181,7 +181,7 @@ export function RuleFields({ rules, change, base, owner, issue }: {
       <header><h4>Duration</h4></header>
       <Issue issue={issue} field="duration" />
       <DurationFields rules={rules} base={base} change={change} />
-      {owner ? owner === "spell" && base && <label className={browser.toggle}>
+      {owner ? owner !== "feature" && base && <label className={browser.toggle}>
         <input type="checkbox" checked={rules.concentration === false} onChange={e => change({ concentration: e.target.checked ? false : undefined })} />
         Needs no concentration
       </label> : base ? <div className={styles.sentence}>

@@ -30,7 +30,7 @@ const source = variants("kind", {
     payment: variants("kind", {
       charges: object({ kind: oneOf("charges"), amount: whole(1) }), perRest: object({ kind: oneOf("perRest"), poolId: text(200) }), atWill: object({ kind: oneOf("atWill") }),
     }) }),
-  creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255) }),
+  creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255), state: id }),
   creatureSpell: object({ kind: oneOf("creatureSpell"), block: text(80), list: text(64), name: text(64), castLevel: whole(0, 9), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
   laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
 });

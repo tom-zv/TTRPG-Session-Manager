@@ -10,7 +10,7 @@ import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { readRowsWithRules } from "./dnd5e/dnd5eInventoryModel.js";
 import { syncPcBuildWithTemplateWrite } from "src/api/pcSheets/pcStatBlock.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
-import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
+import { dnd5eEntityWithUses, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { notifyRenameRepair, writeWithRepair, prepareRename, retryRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
@@ -146,7 +146,7 @@ async function printedAfterUpdate(connection: PoolConnection, id: number, data: 
   const stored = await dnd5eModel.readEntity(connection, id);
   if (!stored?.printed_details && !data.printed_details) return data.printed_details;
   if (!stored || (data.role ?? stored.role) === "pc") return null;
-  const before = dnd5eEntityDbToDomain(stored);
+  const before = dnd5eEntityWithUses(stored);
   if (stored.role === "pc" && (!data.printed_details || data.printed_details.initiative === before.printedDetails?.initiative)) return null;
   const sent = data.printed_details === undefined ? before.printedDetails : data.printed_details;
   return printedAfterEdit(before, {
@@ -246,7 +246,7 @@ async function duplicateEntity<T extends SystemType>(
     }
     const source = copy.source ?? "homebrew";
     await registerSource(connection, source);
-    const write = dnd5eEntityToWriteDb(dnd5eEntityDbToDomain(original) as CreateEntityRequest);
+    const write = dnd5eEntityToWriteDb(dnd5eEntityWithUses(original) as CreateEntityRequest);
     write.name = copy.name ?? `${[...original.name].slice(0, 128 - " (copy)".length).join("")} (copy)`;
     write.source = source;
     write.image_url = original.image_url;

@@ -16,6 +16,7 @@ import {
   buildEntitySections,
   EntityCardEntry,
   EntityCardSection,
+  EntryOrigin,
   entryParts,
   formatAc,
   formatCr,
@@ -143,19 +144,19 @@ export const EntityEntrySections: React.FC<EntityEntrySectionsProps> = ({ entity
 type TextDecorator = (text: string) => React.ReactNode;
 const DecorateText = createContext<TextDecorator | undefined>(undefined);
 /**
- * Rewrites one action before its text is split, with the decorator that reads the rewriting back.
- * Null leaves the action to the sections' own decorator.
+ * Rewrites one trait or action before its text is split, with the decorator that reads the rewriting back.
+ * Null leaves it to the sections' own decorator.
  */
-export type ActionAnnotator = (name: string, description: string, index: number) => { text: string; decorate?: TextDecorator; control?: React.ReactNode } | null;
+export type EntryAnnotator = (entry: { name: string; description: string; source: EntryOrigin }) => { text: string; decorate?: TextDecorator; control?: React.ReactNode } | null;
 /** Stands beside the name of a spellcasting block. */
 type SpellcastingControl = (spellcasting: EntitySpellcasting) => React.ReactNode;
 const ControlSpellcasting = createContext<SpellcastingControl | undefined>(undefined);
-const AnnotateAction = createContext<ActionAnnotator | undefined>(undefined);
+const AnnotateEntry = createContext<EntryAnnotator | undefined>(undefined);
 
 export function EntrySections({ entity, sections, decorate, annotate, spellcastingControl }: EntitySectionProps & {
   sections: EntityCardSection[];
   decorate?: TextDecorator;
-  annotate?: ActionAnnotator;
+  annotate?: EntryAnnotator;
   spellcastingControl?: SpellcastingControl;
 }) {
   const texts = sectionTexts(entity, sections);
@@ -166,13 +167,13 @@ export function EntrySections({ entity, sections, decorate, annotate, spellcasti
     <ItemLinks.Provider value={renderItem}>
       <ReferenceLinks.Provider value={renderReference}>
         <DecorateText.Provider value={decorate}>
-          <AnnotateAction.Provider value={annotate}>
+          <AnnotateEntry.Provider value={annotate}>
             <ControlSpellcasting.Provider value={spellcastingControl}>
               {sections.map((section) => (
                 <EntrySection key={section.key} section={section} entity={entity} />
               ))}
             </ControlSpellcasting.Provider>
-          </AnnotateAction.Provider>
+          </AnnotateEntry.Provider>
         </DecorateText.Provider>
       </ReferenceLinks.Provider>
     </ItemLinks.Provider>
@@ -283,15 +284,15 @@ const EntryRenderer: React.FC<EntryRendererProps> = ({ entry }) => {
     return <SpellcastingEntry spellcasting={entry.spellcasting} />;
   }
 
-  if (entry.kind === "action") return <ActionEntry index={entry.source.index} name={entry.name} description={entry.description} />;
-  return <TextEntry name={entry.name} description={entry.description} />;
+  return <AnnotatedEntry entry={entry} />;
 };
 
-const ActionEntry = ({ name, description, index }: { name: string; description: string; index: number }) => {
-  const annotate = useContext(AnnotateAction);
+const AnnotatedEntry = ({ entry }: { entry: Exclude<EntityCardEntry, { kind: "spellcasting" }> }) => {
+  const { name, description } = entry;
+  const annotate = useContext(AnnotateEntry);
   const decorate = useContext(DecorateText);
   if (!annotate) return <TextEntry name={name} description={description} />;
-  const annotated = annotate(name, description, index);
+  const annotated = annotate(entry);
   return <DecorateText.Provider value={annotated?.decorate ?? decorate}>
     <TextEntry name={name} description={annotated?.text ?? description} control={annotated?.control} />
   </DecorateText.Provider>;

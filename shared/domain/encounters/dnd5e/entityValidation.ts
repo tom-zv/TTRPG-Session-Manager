@@ -14,6 +14,7 @@ import { validateEntitySettingsPatch } from "./settings.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import type { CompendiumPlacement } from "../../compendiumScope.js";
 import { ENTITY_RESOLVE_LIMIT, type EntityRef, type EntityResolveRequest } from "../../dnd5e/references.js";
+import { validateActionUse, type ActionUse } from "../../dnd5e/actionUse.js";
 import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
 
 /**
@@ -254,9 +255,16 @@ export function validateDnD5eEntityWrite(
   const nonnegativeInt = integer(0, limits.int[1]);
   const maxOrderedRows = limits.smallInt[1] + 1; // Implicit sort orders start at zero.
   const strings = list(text());
+  const actionUse: Reader<ActionUse> = (raw, path) => {
+    const checked = validateActionUse(raw, path);
+    if (checked.ok) return checked.value;
+    checked.issues.forEach(({ path: at, message }) => issue(at, message));
+    return undefined;
+  };
   const traitFields = (entry: Input, path: string) => ({
     name: entryName(entry.name, `${path}.name`) ?? "",
     description: description(entry.description, `${path}.description`) ?? "",
+    use: optional(actionUse)(entry.use, `${path}.use`),
     sortOrder: optional(integer(...limits.smallInt))(entry.sortOrder, `${path}.sortOrder`),
   });
   const action = row((entry, path) => ({

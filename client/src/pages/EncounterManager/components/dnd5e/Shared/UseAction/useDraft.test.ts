@@ -4,7 +4,7 @@ import type { AddedResult } from "shared/domain/encounters/dnd5e/useAction/types
 import type { UseRules } from "shared/domain/dnd5e/useRules.js";
 import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { withRulings } from "./rulings.js";
-import { answersOf, newDraft, openProposal, settleDraft, type RowDraft } from "./useDraft.js";
+import { answersOf, asksTotal, newDraft, openProposal, settleDraft, type RowDraft } from "./useDraft.js";
 
 const target = (instanceId: number) => ({ instanceId, templateId: instanceId });
 const damage = (id: number): AddedResult => ({ kind: "damage", target: target(id), damageType: "fire", amount: 5 });
@@ -68,4 +68,15 @@ test("one ruling covers all darts on a target, and none when their number change
   const two = ruled(three.slice(0, 2));
   expect(two.answers.rows.map(row => row.finalDamage)).toEqual([undefined, undefined]);
   expect(two.rowRuling(0)).toBe("");
+});
+
+test("the amount of a result with a condition is asked for once somebody meets it, and goes with that target alone", () => {
+  const step: UseRules["steps"][number] = { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" },
+    results: [{ on: "landed", if: "it has more than 20 Hit Points", kind: "damage", damageTypes: ["psychic"], amount: { dice: { base: 4, sides: 8 } } }] };
+  const rows: RowDraft[] = [{ step: 0, target: 1, outcome: "landed" }, { step: 0, target: 2, outcome: "landed" }];
+  const met = [rows[0], { ...rows[1], results: { 0: { applies: true } } }];
+  expect([rows, met].map(all => asksTotal(step, 0, all, row => row.outcome))).toEqual([false, true]);
+  const { answers } = answersOf({ ...newDraft(), rows: met }, { rules: { steps: [step] }, scale: { level: 0, castLevel: 0, characterLevel: 0, modifier: 0 }, steps: [0], effect: null,
+    memberOf: target, endsFor: () => [], outcomeOf: row => row.outcome });
+  expect(answers.rows.map(row => row.results)).toEqual([undefined, [{ result: 0, applies: true }]]);
 });

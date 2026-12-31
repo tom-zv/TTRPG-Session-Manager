@@ -6,7 +6,7 @@ import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/
 import * as recall from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
-import { CAPTAIN, ORIN, useTable } from "../../fixtures/useTable.js";
+import { blade, CAPTAIN, ORIN, useTable } from "../../fixtures/useTable.js";
 import { rebuild } from "../../support/markedHunt.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { castOf, printedSpell } from "../../support/useIntent.js";
@@ -65,8 +65,8 @@ test.skipIf(!existsSync(book))("a printed rider waits for the next attack on its
   // One attacker spends only their own part of what two of them got.
   await t.accept(t.request({ ...await castOf(await t.sheet(), "mockery"), rows: [t.row(CAPTAIN, "landed"), t.row(ORIN, "landed")],
     totals: [{ step: 0, result: 0, amount: 2 }], effect: { kind: "own" } }, { saveDc: 11, defenses: t.plain([0, CAPTAIN], [0, ORIN]) }), t.table);
-  const blade: UseActionRequest = t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" }, rows: [t.row(ORIN, "resisted")] });
-  const swing = await t.accept(blade, t.table);
+  const attack: UseActionRequest = t.request({ actor: t.copy(CAPTAIN), source: blade, payment: { kind: "none" }, rows: [t.row(ORIN, "resisted")] });
+  const swing = await t.accept(attack, t.table);
   expect(await riders()).toEqual([["guidingBolt", CAPTAIN], ["viciousMockery", ORIN]]);
   expect(await t.undo(swing, true)).toBe(true);
   expect(await riders()).toEqual([["guidingBolt", CAPTAIN], ["viciousMockery", CAPTAIN, ORIN]]);

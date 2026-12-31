@@ -75,7 +75,7 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
     ["Frostbite", "XGE", { slot: 0, step: 0, outcome: "resisted", total: 9 }, { dice: "3d6", damage: [], effects: 0 }],
   ] as const)("%s of %s does what its book says", (name, source, { slot, step, outcome, total }, expected) => {
     const spell = printed.get(keyOf(source, name))!, cast = spellCastOf(spell), member = { instanceId: 1, templateId: 1 };
-    const resolved = resolveUse(cast, { runId: "run", actor: { instanceId: 2, templateId: 2 }, source: { kind: "creatureAction", section: "", name }, payment: { kind: "none" },
+    const resolved = resolveUse(cast, { runId: "run", actor: { instanceId: 2, templateId: 2 }, source: { kind: "creatureAction", section: "", name, state: 0 }, payment: { kind: "none" },
       rows: [{ step, target: member, outcome }], totals: [{ step, result: 0, amount: total }], effect: { kind: "own", variant: null }, added: [] });
     const row = resolved.ok ? resolved.steps[0].rows[0] : undefined;
     const [first] = cast.steps[step].results;

@@ -1,6 +1,6 @@
 import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
 import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
-import type { HeldUse, UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { creatureSource, type HeldUse, type UseCreature, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import type { ItemRecord } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { ItemCast } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
@@ -15,7 +15,7 @@ import { newUseId } from "./useIds.js";
 /** What is used. The spell or option behind it is read when the form opens. */
 export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with">
   | Omit<Extract<UseSource, { kind: "item" }>, "item"> | ItemCast | Omit<Extract<UseSource, { kind: "creatureSpell" }>, "spell" | "castLevel">
-  | Extract<UseSource, { kind: "creatureAction" | "laterStep" }>;
+  | Omit<Extract<UseSource, { kind: "creatureAction" }>, "state"> | Extract<UseSource, { kind: "laterStep" }>;
 
 /** What was read for the form: the records a use is bound to, and that of the carried item as the sheet has it. */
 export type ReadRecords = UseRecords & { item?: ItemRecord | null };
@@ -54,7 +54,7 @@ export interface AddedDraft extends AmountDraft {
 
 /** What the answers were given on, beside the actor and the payment. Whatever changed since is asked about again, never exchanged. */
 export interface Pins {
-  /** The spell or catalog option behind it. Null for what has none, as a sheet's copy of a spell can. */
+  /** The spell, catalog option or stat block row behind it. Null for what has none, as a sheet's copy of a spell can. */
   record: ReturnType<typeof recordOf>;
   /** Of the payment. Absent while a newly chosen one still follows the board. */
   castLevel?: number;
@@ -237,7 +237,7 @@ export const takesExtra = ({ test }: UseStep, outcome?: UseOutcome) => test?.kin
 
 /** Whether a step asks for one amount for everybody. Once all are marked, a roll that nobody takes is not asked for. */
 export const asksTotal = ({ test, results }: UseStep, at: number, rows: readonly RowDraft[], outcomeOf: (row: RowDraft) => UseOutcome | undefined) =>
-  test?.kind !== "attack" && !(test && rows.length && rows.every(row => { const outcome = outcomeOf(row); return outcome && !gets(results[at], outcome, row.results?.[at]?.applies); }));
+  test?.kind !== "attack" && (results[at].if === undefined || rows.some(row => row.results?.[at]?.applies)) && !(test && rows.length && rows.every(row => { const outcome = outcomeOf(row); return outcome && !gets(results[at], outcome, row.results?.[at]?.applies); }));
 
 export type Answers = {
   answers: UseAnswers;
@@ -281,7 +281,7 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
       const value = taken ? amount(text) : undefined;
       // Without a total the chosen type has no other place to travel in.
       const damageType = !taken && (!test || outcome) ? undefined : own ?? (totals.some(total => total.step === row.step && total.result === result) ? undefined : use.totals[totalKey(row.step, result)]?.damageType);
-      const picks = taken && entry.kind === "end" ? ends ?? endsFor(row.target, entry) : undefined;
+      const picks = taken && entry.kind === "end" && !entry.own ? ends ?? endsFor(row.target, entry) : undefined;
       const answer = { ...(value !== undefined && { amount: value }), ...(damageType && { damageType }), ...(applies !== undefined && { applies }), ...(taken && replace && { replace }), ...(picks && { ends: picks }) };
       return Object.keys(answer).length ? [{ result, ...answer }] : [];
     });
@@ -318,23 +318,27 @@ type AddedAnswer = WithoutTarget<AddedResult>;
 
 const typed = (value: number | undefined) => value === undefined ? {} : { text: String(value) };
 
-/** What the use is recorded with: the pick, and the spell, option or item it was read from. The first option is that of the use itself. */
-export function sourceOf(pick: UsePick, { spell, options: [option] = [], item }: ReadRecords, castLevel = 0): UseSource {
+/**
+ * What the use is recorded with: the pick, and the spell, option, item or row it was read from. The first option is that of
+ * the use itself. `actor`: the creature whose stat block says it all.
+ */
+export function sourceOf(pick: UsePick, { spell, options: [option] = [], item }: ReadRecords, castLevel = 0, actor: Pick<UseCreature, "actions" | "traits"> = {}): UseSource {
   const known = (record: { id: number; revision: number } | undefined) => ({ id: record?.id ?? 0, revision: record?.revision ?? 0 });
   switch (pick.kind) {
     case "spell": return { ...pick, spell: spell ? known(spell) : null };
     case "itemSpell": return { ...pick, item: item ?? known(undefined), spell: spell ? known(spell) : null };
     case "creatureSpell": return { ...pick, castLevel, spell: spell ? known(spell) : null };
+    case "creatureAction": return creatureSource(actor, pick);
     case "feature": return { ...pick, option: known(option) };
     case "item": return { ...pick, item: item ?? null };
     default: return pick;
   }
 }
 
-/** The spell, option or item a source was read from. For an item's spell that is both. */
+/** What a source was read from. For an item's spell that is both. A row of a stat block has no number of its own beside its state. */
 export const recordOf = (source: UseSource): ItemRecord & { item?: ItemRecord } | null => source.kind === "spell" || source.kind === "creatureSpell" ? source.spell
   : source.kind === "itemSpell" ? { ...source.spell ?? { id: 0, revision: 0 }, item: source.item }
-  : source.kind === "feature" ? source.option : source.kind === "item" ? source.item : null;
+  : source.kind === "feature" ? source.option : source.kind === "item" ? source.item : source.kind === "creatureAction" ? { id: 0, revision: source.state } : null;
 
 /** The same choice without the record it was read from. */
 function pickOf(source: UseSource): UsePick {
@@ -343,6 +347,7 @@ function pickOf(source: UseSource): UsePick {
     case "itemSpell": return { kind: source.kind, rowId: source.rowId, name: source.name, ...(source.level !== undefined && { level: source.level }), payment: source.payment };
     case "feature": return { kind: source.kind, featureId: source.featureId, use: source.use };
     case "item": return { kind: source.kind, rowId: source.rowId, use: source.use };
+    case "creatureAction": return { kind: source.kind, section: source.section, name: source.name };
     default: return source;
   }
 }

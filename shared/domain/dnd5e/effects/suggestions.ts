@@ -159,7 +159,10 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
 export function monsterEffectSources(entity: DnD5eEntityDetails): ActorSources {
   const actor: ActorSources = { grants: new Map(), spells: new Map() };
   if (entity.role === "pc") return actor;
-  grant(actor, "entity", entity.templateId);
+  // A creature that casts with two abilities gives an effect linked to it no DC that could be told.
+  for (const block of entity.spellcasting?.length ? entity.spellcasting : [undefined]) {
+    grant(actor, "entity", entity.templateId, { ability: block?.ability, dc: block?.saveDc });
+  }
   for (const block of entity.spellcasting ?? []) {
     for (const group of [...block.levels ?? [], ...block.frequencyGroups ?? []]) {
       for (const { spellId } of group.spells) {

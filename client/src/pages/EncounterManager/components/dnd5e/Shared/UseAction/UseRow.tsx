@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { FiMinus, FiPlus, FiSliders } from "react-icons/fi";
 import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
-import { gets, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { allows, gets, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { conditionText } from "shared/domain/dnd5e/useRulesText.js";
+import { dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
@@ -43,7 +45,9 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const same = mine.filter(other => other.target === row.target);
   // Each line of darts has its own count. Attacks are told apart by their marks, so one count is enough.
   const steppable = repeat && (!test || first), counted = test ? same : rows, countName = test ? form.nameOf(row.target) : name;
-  const overruled = Object.values(row.results ?? {}).some(({ applies }) => applies !== undefined);
+  /** What takes more than the outcome, by its condition. One tick answers all that rest on the same. */
+  const conditions = Map.groupBy(results.flatMap((result, at) => result.if !== undefined && allows(result, outcome) ? [{ result, at }] : []), ({ result }) => result.if!);
+  const overruled = results.some((result, at) => result.if === undefined && row.results?.[at]?.applies !== undefined);
   const adjustable = mine.length > 1 || !!test || overruled || results.some(result => result.kind === "damage");
   // Darts and other rows of one step are one hit on their target, so they have one ruling.
   const ruled = attack ? rows : same;
@@ -66,7 +70,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       </div>}
       {dice && form.mayMark(row) && <Button variant="ghost" size="sm" iconOnly icon={<GiDiceTwentyFacesTwenty />} aria-label={`Roll d20 for ${name}`} title="Roll d20" onClick={() => {
         const die = rollD20(dice);
-        change({ rolled: die, outcome: save ? saveOutcome(die.total, scale.dc) : die.natural === 20 ? "critical" : die.natural === 1 ? "resisted" : undefined });
+        change({ rolled: die, outcome: save ? saveOutcome(die.total, dcAt(scale, row.step)) : die.natural === 20 ? "critical" : die.natural === 1 ? "resisted" : undefined });
       }} />}
       {adjustable && <Button variant="ghost" size="sm" iconOnly icon={<FiSliders />} aria-label={`Adjust ${name}`} title="Adjust" aria-expanded={adjusting}
         onClick={() => setAdjusting(!adjusting)} />}
@@ -79,6 +83,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         }} />
       </>}
     </div>
+    {[...conditions].map(([condition, all]) => <label key={condition} className={s.tick}><input type="checkbox" checked={all.every(({ at }) => counts(at))} onChange={event =>
+      change({ results: { ...row.results, ...Object.fromEntries(all.map(({ at }) => [at, { ...row.results?.[at], applies: event.target.checked || undefined }])) } })} />{conditionText(all.map(({ result }) => result), rules.effect)}</label>)}
     {results.map((result, at) => {
       if (!counts(at)) return null;
       if (hasAmount(result) && perRow(at)) {
@@ -87,7 +93,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         return fixed ? null : <AmountLine key={at} label={resultLabel(result)} name={`${resultLabel(result)} for ${name}`} dice={attack && !form.waits ? die : undefined}
           value={row.results?.[at]?.text ?? ""} change={text => own(at, { text })} />;
       }
-      if (result.kind !== "end") return null;
+      if (result.kind !== "end" || result.own) return null;
       const { conditions } = result;
       if (conditions) {
         const options = conditionOptions(form.board, row.target, conditions), moved = form.endsMoved(row);
@@ -128,7 +134,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       {results.map((result, at) => <div key={at}>
         {(adjusting || !!row.results?.[at]?.text) && hasOwn(at, true) && <AmountLine label={`Own ${resultLabel(result).toLowerCase()}`} name={`Own ${resultLabel(result).toLowerCase()} for ${name}`}
           value={row.results?.[at]?.text ?? ""} change={text => own(at, { text })} />}
-        {adjusting && form.mayOverrule(row, at) && <label className={s.tick}><input type="checkbox" checked={counts(at)} onChange={event => own(at, { applies: event.target.checked })} />{resultLabel(result)} applies</label>}
+        {adjusting && result.if === undefined && form.mayOverrule(row, at) && <label className={s.tick}><input type="checkbox" checked={counts(at)} onChange={event => own(at, { applies: event.target.checked })} />{resultLabel(result)} applies</label>}
       </div>)}
       {extra.map((part, at) => <AmountLine key={at} label="Extra damage" name={extraName(at)} value={part.text}
         change={text => change({ extra: extra.map((entry, place) => place === at ? { ...entry, text } : entry) })}>

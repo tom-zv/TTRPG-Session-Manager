@@ -27,11 +27,16 @@ export interface ResultForm {
   variant: string;
   conditions: StandardCondition[];
   one: boolean;
+  own: boolean;
+  /** What it takes beside the outcome, or "". */
+  condition: string;
   becomes: Extract<UseResult, { kind: "life" }>["becomes"];
 }
 
 export interface StepForm {
   when: Moment[];
+  /** The effect's part that a later step belongs to, or "" for all of it. */
+  part: string;
   who: "self" | "creatures" | "area" | "affected";
   count: string;
   growth: string;
@@ -43,9 +48,9 @@ export interface StepForm {
 }
 
 const BLANK_RESULT: ResultForm = {
-  on: "always", kind: "damage", damageTypes: [], amount: "", growth: "", half: false, shared: false, variant: "", conditions: [], one: false, becomes: "stable",
+  on: "always", kind: "damage", damageTypes: [], amount: "", growth: "", half: false, shared: false, variant: "", conditions: [], one: false, own: false, condition: "", becomes: "stable",
 };
-const BLANK_STEP: StepForm = { when: ["cast"], who: "creatures", count: "1", growth: "", repeat: false, creatureTypes: [], test: "none", atMost: "", results: [] };
+const BLANK_STEP: StepForm = { when: ["cast"], part: "", who: "creatures", count: "1", growth: "", repeat: false, creatureTypes: [], test: "none", atMost: "", results: [] };
 
 export const newResult = (test: TestChoice): ResultForm => ({ ...BLANK_RESULT, on: test === "none" ? "always" : "landed" });
 
@@ -55,6 +60,13 @@ export const STEP_SHAPES: Record<"attack" | "save" | "healing" | "effect", StepF
   save: { ...BLANK_STEP, who: "area", test: "save.dex", results: [{ ...newResult("save.dex"), half: true }] },
   healing: { ...BLANK_STEP, results: [{ ...BLANK_RESULT, kind: "heal" }] },
   effect: { ...BLANK_STEP, results: [{ ...BLANK_RESULT, kind: "effect" }] },
+};
+
+/** For a creature's action, whose text already gives the damage: its steps say what is left. */
+export const shapesFor = (owner: RulesEdit["owner"]): typeof STEP_SHAPES => owner !== "creature" ? STEP_SHAPES : {
+  ...STEP_SHAPES,
+  attack: { ...BLANK_STEP, test: "attack.melee", results: [{ ...newResult("attack.melee"), kind: "effect" }] },
+  save: { ...BLANK_STEP, who: "area", test: "save.dex", results: [{ ...newResult("save.dex"), kind: "effect" }] },
 };
 
 export const canHalve = (test: TestChoice, { kind, on }: Pick<ResultForm, "kind" | "on">) =>
@@ -120,7 +132,7 @@ export const isWord = (amount: string) => [WHOLE, BY_HAND].includes(amount.trim(
 // ─── Step ↔ form ──────────────────────────────────────────────────────────────
 
 function resultToForm(result: UseResult): ResultForm {
-  const form = { ...BLANK_RESULT, on: result.on, kind: result.kind };
+  const form = { ...BLANK_RESULT, on: result.on, kind: result.kind, condition: result.if ?? "" };
   switch (result.kind) {
     case "damage":
     case "heal":
@@ -134,16 +146,16 @@ function resultToForm(result: UseResult): ResultForm {
       };
     }
     case "effect": return { ...form, variant: result.variant ?? "" };
-    case "end": return { ...form, conditions: result.conditions ?? [], one: result.one === true };
+    case "end": return { ...form, conditions: result.conditions ?? [], one: result.one === true, own: result.own === true };
     case "life": return { ...form, becomes: result.becomes };
     case "extraAction": return form;
   }
 }
 
-export function stepToForm({ when = ["cast"], targets, test, results }: UseStep): StepForm {
+export function stepToForm({ when = ["cast"], part = "", targets, test, results }: UseStep): StepForm {
   const counted = targets.who === "creatures" ? targets : undefined;
   return {
-    when,
+    when, part,
     who: counted ? counted.count ? "creatures" : "area" : targets.who,
     count: String(counted?.count?.base ?? 1),
     growth: String(counted?.count?.perLevel ?? ""),
@@ -156,23 +168,23 @@ export function stepToForm({ when = ["cast"], targets, test, results }: UseStep)
 }
 
 function formToResult(form: ResultForm, test: TestChoice): UseResult {
-  const on = test === "none" ? "always" : form.on;
+  const on = { on: test === "none" ? "always" as const : form.on, ...(form.condition.trim() && { if: form.condition.trim() }) };
   switch (form.kind) {
     case "damage": return {
-      on, kind: "damage", damageTypes: form.damageTypes, amount: readAmount(form.amount, form.growth),
-      ...(form.half && canHalve(test, { ...form, on }) && { half: true }),
+      ...on, kind: "damage", damageTypes: form.damageTypes, amount: readAmount(form.amount, form.growth),
+      ...(form.half && canHalve(test, { ...form, on: on.on }) && { half: true }),
     };
     case "heal":
     case "tempHp": {
       const word = isWord(form.amount) ? form.amount.trim().toLowerCase() === WHOLE ? "full" as const : "byHand" as const : undefined;
-      return { on, kind: form.kind, amount: word ?? readAmount(form.amount, form.growth), ...(form.shared && !word && { shared: true }) };
+      return { ...on, kind: form.kind, amount: word ?? readAmount(form.amount, form.growth), ...(form.shared && !word && { shared: true }) };
     }
-    case "effect": return { on, kind: "effect", ...(form.variant && { variant: form.variant }) };
-    case "end": return {
-      on, kind: "end", ...(form.conditions.length > 0 && { conditions: form.conditions }), ...(form.one && form.conditions.length > 1 && { one: true }),
+    case "effect": return { ...on, kind: "effect", ...(form.variant && { variant: form.variant }) };
+    case "end": return form.own ? { ...on, kind: "end", own: true } : {
+      ...on, kind: "end", ...(form.conditions.length > 0 && { conditions: form.conditions }), ...(form.one && form.conditions.length > 1 && { one: true }),
     };
-    case "life": return { on, kind: "life", becomes: form.becomes };
-    case "extraAction": return { on, kind: "extraAction" };
+    case "life": return { ...on, kind: "life", becomes: form.becomes };
+    case "extraAction": return { ...on, kind: "extraAction" };
   }
 }
 
@@ -183,10 +195,15 @@ function formToTest(test: TestChoice, atMost: string): UseTest | null {
   return (kind === "attack" ? { kind, reach: value } : { kind: "save", ability: value }) as UseTest;
 }
 
-export function formToStep({ when, who, count, growth, repeat, creatureTypes, test, atMost, results }: StepForm): UseStep {
+/** Only a later step can belong to one part of the effect, or end it. */
+export const isLater = (when: readonly Moment[]) => when.length > 0 && !when.includes("cast");
+export const canEndOwn = (when: readonly Moment[]) => isLater(when) && !when.includes("ends");
+
+export function formToStep({ when, part, who, count, growth, repeat, creatureTypes, test, atMost, results }: StepForm): UseStep {
   return {
     // The cast alone goes without saying.
     ...(!(when.length === 1 && when[0] === "cast") && { when }),
+    ...(part && isLater(when) && { part }),
     targets: who === "self" || who === "affected" ? { who } : {
       who: "creatures",
       count: who === "area" ? null : growing(count, growth),
@@ -194,7 +211,7 @@ export function formToStep({ when, who, count, growth, repeat, creatureTypes, te
       ...(creatureTypes.length > 0 && { creatureTypes }),
     },
     test: formToTest(test, atMost),
-    results: results.map(result => formToResult(result, test)),
+    results: results.map(result => formToResult(result.own && !canEndOwn(when) ? { ...result, own: false } : result, test)),
   };
 }
 
@@ -232,9 +249,9 @@ export function placeEffect({ steps, ...rules }: EditedRules, effect: EditedEffe
   const keys = effect.variants?.map(({ key }) => key) ?? [];
   return check({
     ...rules,
-    steps: steps.map(step => ({
-      ...step,
-      results: step.results.map(result => result.kind === "effect" && result.variant !== undefined && !keys.includes(result.variant) ? { on: result.on, kind: "effect" } : result),
+    steps: steps.map(({ part, ...step }) => ({
+      ...step, ...(part !== undefined && keys.includes(part) && { part }),
+      results: step.results.map(result => result.kind === "effect" && result.variant !== undefined && !keys.includes(result.variant) ? { on: result.on, ...(result.if !== undefined && { if: result.if }), kind: "effect" } : result),
     })),
     effect,
   }, "effect", validate);

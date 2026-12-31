@@ -216,16 +216,20 @@ test("the turn of a target offers the spell's later step, which opens on them at
   expect(table.commands[0]).not.toHaveProperty("intent.replaces");
 });
 
-test("what follows the end of a spell is offered for whoever it ended on, and for nobody else", async () => {
-  board("Rush", 0, { ended: true });
+test.each([
+  ["follows the end of a spell", "Apply Tired", true, "Leave out whoever it did not end on."],
+  ["ends a spell", "When triggered", false, "Leave out whoever is not under this effect."],
+])("what %s is offered for whoever is on it, and for nobody else", async (_, step, ended, refusal) => {
+  board("Rush", 0, { ended });
   const { user } = open("gm");
-  await user.click(await screen.findByRole("button", { name: "Apply Tired" }));
+  if (!ended) await user.click(await screen.findByRole("button", { name: "Inspect Orc · Rush" }));
+  await user.click(await screen.findByRole("button", { name: step }));
   const form = await formOf("Rush");
   await user.click(form.getByRole("button", { name: "Choose" }));
   expect(form.getAllByRole("checkbox").map(box => box.textContent)).toEqual(["Orc"]);
   // The board itself still takes a press on anybody.
   await user.click(screen.getByRole("checkbox", { name: /Goblin/ }));
-  expect(form.getByText("Leave out whoever it did not end on.")).toBeVisible();
+  expect(form.getByText(refusal)).toBeVisible();
   expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
 });
 
@@ -422,6 +426,12 @@ test("the GM reads that a request is from a turn that is over, and applies it to
   expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 }, allowance: 1 });
 });
 
+/** `trained`, with the DC that its saves are rolled against. */
+function withDc(...args: Parameters<typeof trained>) {
+  const made = trained(...args), dc = pcFeatureValueMark({ kind: "dc", abilities: ["int"] });
+  return { ...made, build: { ...made.build, features: made.build.features.map(feature => ({ ...feature, source: { ...feature.source, applied: [...feature.source.applied ?? [], dc] } })) } };
+}
+
 const one = { who: "creatures", count: { base: 1 } } as const;
 const touch = (key: string, conditions: ("poisoned" | "blinded")[]): FeatureUse => ({ key, name: "Touch", timing: "bonus action", cost: { pool: "breath", per: { hp: 1, condition: 1 } },
   steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions }] }] });
@@ -449,12 +459,10 @@ test("a price follows from what is entered, stands in the form, and is not sent 
 });
 
 test("an extra is ticked in the form of its use, reaches whom that landed on, and goes in the same request", async () => {
-  table.sheet = trained([
+  table.sheet = withDc([
     { key: "turn", name: "Turn", cost: { pool: "breath", amount: 1 }, steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
       effect: { duration: { kind: "manual" }, conditions: [{ name: "frightened" }] } },
     { key: "sear", name: "Sear", with: "turn", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }] }] }], 1);
-  table.sheet = { ...table.sheet, build: { ...table.sheet.build, features: table.sheet.build.features.map(feature => ({ ...feature, source: { ...feature.source,
-    applied: [...feature.source.applied ?? [], pcFeatureValueMark({ kind: "dc", abilities: ["int"] })] } })) } };
   const { user } = open("gm");
   const form = await useSpell(user, "Turn", "gm");
   await choose(user, form, "Goblin", "Orc");
@@ -556,4 +564,31 @@ test("a returned request asks again for an added effect that is only a choice by
   await user.selectOptions(effect, "Dragon");
   await user.click(again);
   await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { added: [{ kind: "effect", effect: { kind: "own", variant: "dragon" } }] } }]));
+});
+
+const TICK = "somebody failed this save";
+/** A save whose parts last differently, somebody else who gains from a failure, and a second stage of one part. */
+const gaze: FeatureUse = { key: "gaze", name: "Gaze", steps: [
+  { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect", variant: "stiff" }, { on: "resisted", kind: "effect", variant: "immune" }] },
+  { targets: one, test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 10 } }, if: TICK }] },
+  { when: ["trigger"], part: "stiff", targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "end", own: true }] },
+], effect: { duration: { kind: "manual" }, variants: [
+  { key: "stiff", name: "Stiff", rules: { duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" } } },
+  { key: "immune", name: "Immune", rules: { duration: { kind: "minutes", count: 60, anchor: "source", boundary: "start" } } }] } };
+
+test("the form says how long each part lasts that is really left, and whoever gains by a condition is chosen anew", async () => {
+  table.sheet = withDc([gaze]);
+  const { user } = open("gm");
+  const form = await useSpell(user, "Gaze", "gm");
+  expect(form.queryByText(/Until ended by hand/)).toBeNull();
+  await choose(user, within(form.getByRole("region", { name: "Wisdom save" })), "Goblin", "Orc");
+  await user.click(mark(form, "Goblin", "Failed"));
+  expect(form.getByText("Gaze: Stiff", { selector: "strong" }).parentElement).toHaveTextContent("1 minute");
+  expect(form.queryByText("Gaze: Immune")).toBeNull();
+  await user.click(mark(form, "Orc", "Saved"));
+  expect(form.getByText("Gaze: Immune", { selector: "strong" }).parentElement).toHaveTextContent("1 hour");
+
+  const grant = within(form.getByRole("region", { name: "Target" }));
+  await user.click(grant.getByRole("button", { name: "Choose" }));
+  expect(grant.getAllByRole("checkbox").map(box => box.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
 });

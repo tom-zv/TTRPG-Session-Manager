@@ -40,8 +40,8 @@ export function dnd5eEntityToWriteDb(entity: UpdateEntityRequest): DnD5eEntityUp
     vulnerabilities: entity.vulnerabilities?.map(r => ({ damage_type: r.damageType, condition_note: r.conditionNote })),
     condition_immunities: entity.conditionImmunities?.map(c => ({ condition_name: c.conditionName, condition_note: c.conditionNote })),
 
-    traits: entity.traits?.map((t, i) => ({ name: t.name, description: t.description, sort_order: t.sortOrder ?? i })),
-    actions: entity.actions?.map((a, i) => ({ name: a.name, description: a.description, action_type: a.actionType, sort_order: a.sortOrder ?? i })),
+    traits: entity.traits?.map((t, i) => ({ name: t.name, description: t.description, ...(t.use && { use_rules: t.use }), sort_order: t.sortOrder ?? i })),
+    actions: entity.actions?.map((a, i) => ({ name: a.name, description: a.description, ...(a.use && { use_rules: a.use }), action_type: a.actionType, sort_order: a.sortOrder ?? i })),
     spellcasting: entity.spellcasting?.map(spellcastingToDb),
   };
 }
@@ -79,8 +79,8 @@ export function dnd5eEntityWriteDbToOfficial(db: DnD5eEntityWriteDB): UpdateEnti
     immunities: (db.immunities ?? []).map(r => ({ damageType: r.damage_type, ...(r.condition_note ? { conditionNote: r.condition_note } : {}) })),
     vulnerabilities: (db.vulnerabilities ?? []).map(r => ({ damageType: r.damage_type, ...(r.condition_note ? { conditionNote: r.condition_note } : {}) })),
     conditionImmunities: (db.condition_immunities ?? []).map(c => ({ conditionName: c.condition_name, ...(c.condition_note ? { conditionNote: c.condition_note } : {}) })),
-    traits: (db.traits ?? []).map((t, i) => ({ name: t.name, description: t.description, sortOrder: t.sort_order ?? i })),
-    actions: (db.actions ?? []).map((a, i) => ({ name: a.name, description: a.description, actionType: a.action_type, sortOrder: a.sort_order ?? i })),
+    traits: (db.traits ?? []).map((t, i) => ({ name: t.name, description: t.description, ...(t.use_rules && { use: t.use_rules }), sortOrder: t.sort_order ?? i })),
+    actions: (db.actions ?? []).map((a, i) => ({ name: a.name, description: a.description, ...(a.use_rules && { use: a.use_rules }), actionType: a.action_type, sortOrder: a.sort_order ?? i })),
     spellcasting: (db.spellcasting ?? []).map(spellcastingDbToDomain),
   };
 }
@@ -89,7 +89,7 @@ const originOf = (db: DnD5eEntityDB | DnD5eEntitySummaryDB): EntityOrigin =>
   !db.imported ? "homebrew" : db.locally_edited ? "edited" : "imported";
 
 export function gmEntity(db: DnD5eEntityDB): DnD5eEntityDetails {
-  return { ...dnd5eEntityDbToDomain(db), ...catalogFields(db), ...classificationOf(db) };
+  return { ...dnd5eEntityWithUses(db), ...catalogFields(db), ...classificationOf(db) };
 }
 
 /** Habitat, treasure and group, in alphabetical order. Never part of what a player's encounter reads. */
@@ -107,6 +107,15 @@ export function playerTemplate(db: DnD5eEntityDB): DnD5eEntityDetails {
   return { ...dnd5eEntityDbToDomain(db), iconKey: catalogFields(db).iconKey };
 }
 
+/** With what each action and trait could leave, for the GM and for a write that has to keep it. */
+export function dnd5eEntityWithUses(db: DnD5eEntityDB): DnD5eEntityDetails {
+  const { traits, actions, ...entity } = dnd5eEntityDbToDomain(db);
+  return { ...entity,
+    traits: traits?.map((trait, index) => ({ ...trait, ...(db.traits![index].use_rules && { use: db.traits![index].use_rules }) })),
+    actions: actions?.map((action, index) => ({ ...action, ...(db.actions![index].use_rules && { use: db.actions![index].use_rules }) })) };
+}
+
+/** Everything but what its actions could leave. A copy on a sheet and whatever a player reads is made from this. */
 export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
   return {
     templateId: db.id,

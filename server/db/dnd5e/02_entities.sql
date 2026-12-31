@@ -47,6 +47,7 @@ CREATE TABLE
         entity_id INT NOT NULL,
         name VARCHAR(255) NOT NULL,
         description TEXT NOT NULL,
+        use_rules JSON NULL, -- ActionUse: what it leaves. The attack, damage and saves are read from the text
         sort_order SMALLINT NOT NULL DEFAULT 0,
         CONSTRAINT fk_entity_trait_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE
     );
@@ -56,6 +57,7 @@ CREATE TABLE
         entity_id INT NOT NULL,
         name VARCHAR(255) NOT NULL,
         description TEXT NOT NULL,
+        use_rules JSON NULL, -- as in entity_traits
         action_type VARCHAR(64) NOT NULL DEFAULT 'action', -- 'action','bonus action','reaction','legendary','mythic','villain','lair'
         sort_order SMALLINT NOT NULL DEFAULT 0,
         CONSTRAINT fk_entity_action_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE

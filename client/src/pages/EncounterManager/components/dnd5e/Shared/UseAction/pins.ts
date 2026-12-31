@@ -28,7 +28,7 @@ export function pinned(use: ActionDraft, { rules, payment, castLevel, record, re
   const rows = use.rows.map((row): RowDraft => {
     const { results } = rules.steps[row.step];
     const hp = row.outcome ? undefined : row.hp ?? hpAnswer(row);
-    const own = results.flatMap((result, at) => result.kind === "end" && !row.results?.[at]?.ends
+    const own = results.flatMap((result, at) => result.kind === "end" && !result.own && !row.results?.[at]?.ends
       ? [[at, { ...row.results?.[at], ends: endsFor(row.target, result) }] as const] : []);
     const on = basis.rows[from.rowDrafts.indexOf(row)];
     return { ...row, hp, ...(own.length && { results: { ...row.results, ...Object.fromEntries(own) } }),

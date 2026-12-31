@@ -97,10 +97,10 @@ function SpellUse({ sheet, pick, spellId, item, back, ...props }: ActorProps & {
   return <ReadUse {...props} sheet={sheet} pick={pick} noun="spell" records={{ spell: data ?? null, item }} back={back} />;
 }
 
-/** The form on the spell, option or item as it is now, unless the draft was filled in on something else. */
+/** The form on the spell, option, item or action as it is now, unless the draft was filled in on something else. */
 function ReadUse({ noun, records, pick, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; noun: string; records: ReadRecords; back?: () => void }) {
   const { targets, board } = props, use = targets.draft!.use!;
-  const now = recordOf(sourceOf(pick, records));
+  const now = recordOf(sourceOf(pick, records, undefined, props.actor));
   // Amounts and marks belong to the steps they were given for. A request under review is refused by its own source.
   const changed = use.pins && !(board.viewer.isGm && use.proposal) && !sameJson(use.pins.record, now);
   const asked = use.proposal && recordOf(use.proposal.intent.source);
@@ -135,7 +135,7 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
     const id = sheet.build.features.find(row => row.id === pick.featureId)?.source.catalogId;
     return <ReadUse key={`${pick.featureId}:${pick.use}`} {...props} sheet={sheet} pick={pick} noun="feature" records={{ options: options(sheet, id) }} back={back} />;
   }
-  if (pick) return <UseForm key={JSON.stringify(pick)} {...props} sheet={sheet} pick={pick} records={{}} back={back} />;
+  if (pick) return <ReadUse key={JSON.stringify(pick)} {...props} sheet={sheet} pick={pick} noun="action" records={{}} back={back} />;
   return <Notice {...props}>
     <div className={s.heading}><h3>{memberLabel(actor, board.viewer.isGm)}</h3>
       <Button variant="ghost" size="sm" onClick={() => targets.editUse(newDraft())}>Change</Button></div>

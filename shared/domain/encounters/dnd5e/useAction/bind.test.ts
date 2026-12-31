@@ -1,3 +1,4 @@
+import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
 import type { PcFeatureId, PcManualPoolId, PcSheet } from "../../../../DTO/pcSheets/types.js";
@@ -8,7 +9,7 @@ import { calculatePcSheetPreview } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
 import { classId as monkId, feature, held as monkOf, marked, sheetOf } from "../pcMonk/monk.testSupport.js";
-import { activeUse, bindCreature, bindLaterStep, bindUse, heldUses, offeredUses, paymentOptions } from "./bind.js";
+import { activeUse, bindCreature, creatureSource, bindLaterStep, bindUse, effectOf, heldUses, offeredUses, paymentOptions, type BoundUse } from "./bind.js";
 import { isUseAnswers } from "./intent.js";
 import type { UseIntent } from "./types.js";
 
@@ -81,7 +82,8 @@ test("what a cast takes follows its casting time, and a ritual, a longer one, an
 
 test("a creature's action takes what its section says, and a later step what its moment says", () => {
   const creature = (section: "action" | "bonusAction" | "reaction" | "legendary") => {
-    const bound = bindCreature({ role: "creature", actions: [{ name: "Blade", description: "Text.", actionType: section }] } as never, { kind: "creatureAction", section, name: "Blade" } as never);
+    const brute = { role: "creature", actions: [{ name: "Blade", description: "Text.", actionType: section }] } as never;
+    const bound = bindCreature(brute, creatureSource(brute, { section, name: "Blade" }));
     return bound.ok && bound.use.spends;
   };
   expect((["action", "bonusAction", "reaction", "legendary"] as const).map(creature)).toEqual(["action", "bonus", "reaction", null]);
@@ -192,4 +194,62 @@ test("an exchanged discipline that stays on the sheet for Undo is neither offere
   };
   expect(taken(false)).toMatchObject({ held: ["use-1", "use-2"], offered: ["use-1", "use-2"], whip: { ok: true } });
   expect(taken(true)).toMatchObject({ held: ["use-2", "use-3"], offered: ["use-2", "use-3"], whip: { ok: false, message: "This feature is no longer on the sheet." } });
+});
+
+test("what an action leaves goes on the attack or the save that its text prints, after the damage and with its DC", () => {
+  const bite = "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Piercing damage. Constitution Saving Throw: DC 13. Failure: 10 (3d6) Poison damage, and it is ill. Success: Half damage only.";
+  const left = { on: "landed", kind: "effect" } as const, effect = { duration: { kind: "manual" } } as const;
+  const some = { who: "creatures", count: { base: 1 } } as const, con = { kind: "save", ability: "con" } as const;
+  const bound = (use?: ActionUse, description = bite) => {
+    const viper = { templateId: 7, name: "Viper", role: "creature" as const, actions: [{ name: "Bite (Recharge 5–6)", description, actionType: "action", ...(use && { use }) }] };
+    const result = bindCreature(viper, creatureSource(viper, { section: "action", name: "Bite (Recharge 5–6)" }));
+    if (!result.ok) throw new Error(result.message);
+    return result.use;
+  };
+  const shape = (use: BoundUse) => [use.attack, use.rules.steps.find(({ dc }) => dc)?.dc, use.rules.steps.map(({ test: asked, results }) => [asked?.kind, results.map(({ kind }) => kind)])];
+  expect(shape(bound())).toEqual([5, 13, [["attack", ["damage"]], ["save", ["damage"]]]]);
+  const onSave = bound({ steps: [{ targets: some, test: con, results: [left] }], effect, concentration: true });
+  expect(shape(onSave)).toEqual([5, 13, [["attack", ["damage"]], ["save", ["damage", "effect"]]]]);
+  expect(onSave).toMatchObject({ concentration: true, owner: { kind: "creature", id: 7, key: "action/Bite (Recharge 5–6)", name: "Bite" } });
+  expect(effectOf(onSave)).toMatchObject({ name: "Bite", category: "Monster" });
+  // A step without its test in the text stands alone, and one that says its own damage takes the place of the printed one.
+  expect(shape(bound({ steps: [{ targets: some, test: { kind: "attack", reach: "melee" }, results: [{ on: "landed", kind: "damage", damageTypes: ["acid"], amount: { flat: { base: 2 } } }] },
+    { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect }))).toEqual([5, 13, [["attack", ["damage"]], [undefined, ["effect"]], ["save", ["damage"]]]]);
+  // A save that deals nothing gives its DC too.
+  expect(shape(bound({ steps: [{ targets: some, test: con, results: [left] }], effect }, "Constitution Saving Throw: DC 15, one creature. Failure: It is ill."))).toEqual([undefined, 15, [["save", ["effect"]]]]);
+});
+
+test("a trait can be used once it leaves something, and takes nothing of the turn", () => {
+  const viper = (use?: ActionUse) => ({ templateId: 7, name: "Viper", role: "creature" as const, traits: [{ name: "Stench", description: "Constitution Saving Throw: DC 11.", ...(use && { use }) }] });
+  const bind = (creature: ReturnType<typeof viper>) => bindCreature(creature, creatureSource(creature, { section: "trait", name: "Stench" }));
+  expect(bind(viper()).ok).toBe(false);
+  expect(bind(viper({ steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect" }] }], effect: { duration: { kind: "manual" } } })))
+    .toMatchObject({ ok: true, use: { rules: { steps: [{ dc: 11 }] }, spends: null } });
+});
+
+test("each save has the DC that its own text prints, a repeated one that of the save it repeats, and one without a number none", () => {
+  const save = (ability: "con" | "wis") => ({ kind: "save", ability } as const), some = { who: "creatures", count: null } as const;
+  const leaves = (variant: string) => ({ on: "landed", kind: "effect", variant } as const);
+  const retry = [{ ability: "con", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end", onSuccess: "endRecipient", onFailure: "continue" }] as const;
+  const dcs = (description: string, use: ActionUse) => {
+    const viper = { templateId: 7, name: "Viper", role: "creature" as const, actions: [{ name: "Gaze", description, actionType: "action", use }] };
+    const bound = bindCreature(viper, creatureSource(viper, { section: "action", name: "Gaze" }));
+    return bound.ok && bound.use.rules.steps.map(({ dc }) => dc);
+  };
+  const effect = { duration: { kind: "manual" }, variants: [{ key: "ill", name: "Ill", rules: { saves: [...retry] } }, { key: "afraid", name: "Afraid", rules: {} }] } as const;
+  const use = { steps: [{ targets: some, test: save("con"), results: [leaves("ill")] }, { targets: some, test: save("wis"), results: [leaves("afraid")] },
+    { when: ["trigger"], targets: { who: "affected" }, test: save("con"), results: [leaves("afraid")] }], effect } as unknown as ActionUse;
+  expect(dcs("Constitution Saving Throw: DC 13. Failure: It is ill. Wisdom Saving Throw: DC 17. Failure: It is afraid.", use)).toEqual([13, 17, 13]);
+  expect(dcs("Constitution Saving Throw: DC 13. Failure: It is ill. Wisdom Saving Throw: DC equals your spell save DC. Failure: It is afraid.", use)).toEqual([13, undefined, 13]);
+  // A hit without a save leaves its effect with the DC of the save it asks for later.
+  expect(dcs("Melee Attack Roll: +5. Hit: It is ill. At the end of its turn it makes this save. Constitution Saving Throw: DC 14.",
+    { ...use, steps: [{ targets: some, test: { kind: "attack", reach: "melee" }, results: [leaves("ill")] }] } as ActionUse)).toEqual([14]);
+});
+
+test("a form filled from an action that has changed since is refused, whatever the order of its stored keys", () => {
+  const viper = (description: string, use?: ActionUse) => ({ templateId: 7, name: "Viper", role: "creature" as const, actions: [{ name: "Bite", description, actionType: "action", ...(use && { use }) }] });
+  const use: ActionUse = { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } };
+  const from = creatureSource(viper("It bites.", use), { section: "action", name: "Bite" });
+  expect(bindCreature(viper("It bites.", { effect: use.effect, steps: use.steps }), from).ok).toBe(true);
+  for (const other of [viper("It bites twice.", use), viper("It bites."), viper("It bites.", { ...use, note: "Once." })]) expect(bindCreature(other, from)).toMatchObject({ ok: false });
 });

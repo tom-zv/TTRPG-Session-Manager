@@ -1,3 +1,4 @@
+import type { ActionUse } from "shared/domain/dnd5e/actionUse.js";
 import type { EntityAction, EntityTrait } from "shared/domain/encounters/dnd5e/entity.js";
 import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
@@ -637,6 +638,15 @@ const writeEntry = (
   const item: LayoutItem = added.list === "traits" ? { kind: "trait", value } : { kind: "action", value: value as EntityAction };
   const layout = readLayout(draftEntries(draft), modes.spellcasting);
   return ok(writeLayout(layout, insertItem(layout, added.sectionKey, item), new Set([added.list])).patch);
+};
+
+/** What the entry with this key leaves, changed in the latest draft. One that is left with nothing is taken off. */
+export const writeEntryUse = (draft: EntityDraft, modes: EntityDraftModes, key: number, change: (use: ActionUse) => ActionUse): Partial<EntityDraft> => {
+  const written = writeEntry(draft, modes, key, undefined, ({ use = { steps: [] }, ...row }) => {
+    const next = change(use);
+    return next.steps.length || next.effect || next.note !== undefined ? { ...row, use: next } : row;
+  });
+  return written.ok ? written.patch : {};
 };
 
 /**

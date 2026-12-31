@@ -5,15 +5,15 @@ import type { BuildPack, Family } from "./packTypes.js";
 export const registry: Record<Family, BuildPack> = { features, monsters };
 
 // Independent of the builders. Review a changed family with --family before
-// promoting its revision here. The monsters also carry what the spells they cast leave.
+// promoting its revision here. The items also carry what the spells they cast leave.
 export const reviewed = {
   features: {
     revision: "da7c04f74fdfb589c209a1bf2ba2d8f48318303d9cb87d0bd36a7f819c0812b8",
     candidates: 1443, effects: 89, mapped: 237, excluded: 1268,
   },
   monsters: {
-    revision: "2a86d51296a5fb753804d4bde3073fb7f2b44c69bf3c3d339da6b5697903d31b",
-    candidates: 2991, effects: 1231, mapped: 1718, excluded: 2344,
+    revision: "3e278c7235105da4ec3a7511cb2c390ffc7b2250f6b8fa56d0981cfe78190dc4",
+    candidates: 2991, effects: 0, mapped: 0, excluded: 2991,
   },
 };
 

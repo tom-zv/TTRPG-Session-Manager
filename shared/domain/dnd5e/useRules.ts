@@ -19,9 +19,13 @@ export interface UseRules {
 export interface UseStep {
   /** Absent for the use alone. A step that also comes back later names "cast" beside the other moments. */
   when?: Moment[];
+  /** Of a later step that belongs to one part of the effect: the key of that variant. Only those under that part are in it. */
+  part?: string;
   targets: UseTargets;
   test: UseTest | null;
   results: UseResult[];
+  /** Filled in when a creature's action is read: what its text prints for this save. No stored rules have it. */
+  dc?: number;
 }
 
 export type UseTargets =
@@ -48,7 +52,11 @@ export type UseTest =
   | { kind: "hp"; atMost: number };
 
 /** `resisted`: a miss, a successful save or more HP than the limit. Without a test everything is `always`. */
-export type UseResult = { on: "always" | "landed" | "resisted" } & (
+export type UseResult = {
+  on: "always" | "landed" | "resisted";
+  /** What it takes beside the outcome, to be read after "if": "it is Large or smaller". Off until the table says so. */
+  if?: string;
+} & (
   /** The caster picks one of several types. `half`: a target that resists takes half of it. */
   | { kind: "damage"; damageTypes: string[]; amount: Amount; half?: true }
   /** `shared`: one amount, divided among the targets. `byHand`: something outside the spell sets it. */
@@ -56,8 +64,8 @@ export type UseResult = { on: "always" | "landed" | "resisted" } & (
   | { kind: "life"; becomes: "stable" | "alive" | "dead" }
   /** Leaves the spell's effect. `variant` is the key of the part it leaves. Without one it is the effect itself, or a variant the table picks. */
   | { kind: "effect"; variant?: string }
-  /** Ends these conditions, or one of them. Without a list it ends an effect that the table picks. */
-  | { kind: "end"; conditions?: StandardCondition[]; one?: true }
+  /** Ends these conditions, or one of them. Without a list it ends an effect that the table picks. `own`: the effect that this later step belongs to. */
+  | { kind: "end"; conditions?: StandardCondition[]; one?: true; own?: true }
   /** Gives the user one more action on this turn. */
   | { kind: "extraAction" }
 );
@@ -126,7 +134,7 @@ export type Moment = typeof MOMENTS[number];
 export type LaterMoment = Exclude<Moment, "cast">;
 export const LATER_MOMENTS = MOMENTS.filter((moment): moment is LaterMoment => moment !== "cast");
 
-const LIMITS = { steps: 10, name: 64, note: 300 } as const;
+const LIMITS = { steps: 10, name: 64, note: 300, condition: 100 } as const;
 
 type Fields = Record<string, Check>;
 const flag = optional(oneOf(true));
@@ -181,7 +189,10 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check; fitEx
     });
   const recovery: Check = (value, path) => value === "full" || value === "byHand" ? [] : amount(value, path);
 
-  const base = { on: oneOf("always", "landed", "resisted") };
+  const condition: Check = (value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.condition && value === value.trim(),
+    path, `Expected a trimmed text of 1 to ${LIMITS.condition} characters.`);
+  const base = { on: oneOf("always", "landed", "resisted"), if: optional(condition) };
+  const variant = optional((value, path) => when(typeof value === "string" && value !== "", path, "Expected the key of a variant."));
   const recover = object({ ...base, kind: oneOf("heal", "tempHp"), amount: recovery, shared: flag },
     (value, path) => when(!value.shared || isRecord(value.amount), at(path, "shared"), "Only an amount can be shared."));
   const result = variants("kind", {
@@ -189,16 +200,16 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check; fitEx
       (value, path) => when(!value.half || value.on === "landed", at(path, "half"), "Only damage that lands can be halved.")),
     heal: recover,
     tempHp: recover,
-    effect: object({ ...base, kind: oneOf("effect"),
-      variant: optional((value, path) => when(typeof value === "string" && value !== "", path, "Expected the key of a variant.")) }),
-    end: object({ ...base, kind: oneOf("end"), conditions: optional(conditions), one: flag },
-      (value, path) => when(!value.one || value.conditions !== undefined, at(path, "one"), "Name the conditions to choose from.")),
+    effect: object({ ...base, kind: oneOf("effect"), variant }),
+    end: object({ ...base, kind: oneOf("end"), conditions: optional(conditions), one: flag, own: flag },
+      (value, path) => [...when(!value.one || value.conditions !== undefined, at(path, "one"), "Name the conditions to choose from."),
+        ...when(!value.own || value.conditions === undefined, at(path, "own"), "It ends as a whole, so name no conditions.")]),
     life: object({ ...base, kind: oneOf("life"), becomes: oneOf("stable", "alive", "dead") }),
     extraAction: object({ ...base, kind: oneOf("extraAction") }),
   });
 
   const step = object({
-    when: optional(moments), targets, test: nullable(test), results: list(result, 0),
+    when: optional(moments), part: variant, targets, test: nullable(test), results: list(result, 0),
   }, (value, path) => {
     const { test: asked, results } = value as unknown as UseStep;
     if (asked === null && results.length === 0) return [{ path: at(path, "results"), message: "A step needs a test or a result." }];
@@ -227,11 +238,19 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check; fitEx
         `Step ${index + 1} comes later, so a step at the start has to leave an effect first.`)),
       ...when(left?.afterwards === undefined, at(at(path, "effect"), "afterwards"), "This is told when the effect ends, so a step at the start has to leave the effect first."),
     ];
-    return [...nobody, ...unreached, ...steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
-      if (found.kind !== "effect") return [];
+    const known = (key: string | undefined) => key === undefined || left?.variants?.some(variant => variant.key === key) === true;
+    // Where a result names its part, nobody is asked for another one. What a later step leaves has no later steps of its own.
+    const namedBy = (among: readonly UseStep[]) => new Set(among.flatMap(({ results }) => results.flatMap(result => result.kind === "effect" && result.variant !== undefined ? [result.variant] : [])));
+    const atStart = namedBy(steps.filter(({ when: moments = ["cast"] }) => moments.includes("cast"))), asked = namedBy(steps).size === 0;
+    const parts = steps.flatMap(({ when: moments = ["cast"], part }, index) => part === undefined ? []
+      : when(known(part) && !moments.includes("cast") && (asked || atStart.has(part)), at(at(at(path, "steps"), index), "part"), "Only a later step belongs to a part, and to one that a step at the start leaves."));
+    return [...nobody, ...unreached, ...parts, ...steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
       const here = at(at(at(at(path, "steps"), index), "results"), place);
+      // By then the effect has to be there still.
+      if (found.kind === "end" && found.own) return when(!!entry.when && !entry.when.some(moment => moment === "cast" || moment === "ends"), at(here, "own"), "Only a step while the effect lasts can end it.");
+      if (found.kind !== "effect") return [];
       return left === undefined ? [{ path: here, message: "There is no effect to leave." }]
-        : when(found.variant === undefined || left.variants?.some(({ key }) => key === found.variant) === true, at(here, "variant"), "Unknown variant.");
+        : when(known(found.variant), at(here, "variant"), "Unknown variant.");
     }))];
   };
   return {

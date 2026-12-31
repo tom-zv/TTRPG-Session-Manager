@@ -35,6 +35,7 @@ import { MONSTER_TEXT_OPTIONS } from "./constants.js";
 import type { RenderOptions } from "./text-renderer.js";
 import { buildTags } from "./tag-normalizer.js";
 import { asArray, asNumber, asString, fitField } from "./primitives.js";
+import { withCreatureUses } from "./creatureUses/index.js";
 import { replaceCreatureReferences, type Replacements } from "./replacements.js";
 
 export { parse5eToolsMonsters } from "./monster-parser.js";
@@ -108,7 +109,7 @@ export function transform5eToolsMonster(
   };
 
   return {
-    entity: replaceCreatureReferences(entity, replacements),
+    entity: replaceCreatureReferences(withCreatureUses(entity, source), replacements),
     tags: buildTags(monster, warnings),
     source,
     page,

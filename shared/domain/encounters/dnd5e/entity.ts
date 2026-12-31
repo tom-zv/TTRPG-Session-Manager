@@ -2,6 +2,7 @@ import type { CreatureCatalog } from "./catalog.js";
 import type { Affiliation } from "./combat/rosterTypes.js";
 import type { PcCondition } from "shared/DTO/pcSheets/types.js";
 import type { CompendiumGmState } from "../../compendiumScope.js";
+import type { ActionUse } from "../../dnd5e/actionUse.js";
 import { CoreEntity } from "../coreEntity.js";
 import type { EntitySettings } from "./settings.js";
 import type { PublicIdentity } from "./publicIdentity.js";
@@ -24,12 +25,15 @@ export interface ConditionImmunity {
 export interface EntityTrait {
   name: string;
   description: string;
+  /** What it leaves on the board. Taken out of a stat block that a player reads. */
+  use?: ActionUse;
   sortOrder?: number;
 }
 
 export interface EntityAction {
   name: string;
   description: string;
+  use?: ActionUse;
   actionType: string;
   sortOrder?: number;
 }

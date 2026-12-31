@@ -11,15 +11,17 @@ export type ApplicationSource = number | "manual" | "environment";
 export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar"
   | "hex" | "deathWard";
 
-/** What a use belongs to: a spell of the Compendium, or a feature or an item by its catalog record and the key of the use. */
+/**
+ * What a use belongs to: a spell of the Compendium, a feature or an item by its catalog record and the key of the use, or a
+ * creature by its stat block and the section and name of the action.
+ */
 export type UseOwner = {
   id: number;
-  revision: number;
   /** What its effect is called. */
   name: string;
   /** Whether this use's effect is held by concentration. A feature's never is. */
   concentration: boolean;
-} & (Pick<Spell, "source" | "origin" | "school"> & { kind: "spell" } | { kind: "feature" | "item"; key: string });
+} & (Pick<Spell, "source" | "origin" | "school"> & { kind: "spell"; revision: number } | { kind: "feature" | "item"; revision: number; key: string } | { kind: "creature"; key: string });
 
 /** A use as it was made, for its later steps. An edit of its owner or the sheet never reaches it. */
 export interface ActiveUse {

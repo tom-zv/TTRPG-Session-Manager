@@ -12,11 +12,12 @@ import { playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { bindCreatureUse, bindLaterStep, bindUse, effectOf, unpricedIssue, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
+import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
 import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { ConflictError } from "src/api/HttpErrors.js";
-import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
+import { dnd5eEntityDbToDomain, dnd5eEntityWithUses } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { readEntity, type EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
@@ -67,6 +68,7 @@ function resolve(binding: Binding, { intent, saveDc }: UseActionRequest) {
   if (result.steps.some(({ rows }) => rows.some(row => row.finalDamage !== undefined && !row.damage.length))) {
     throw refuse("A final damage needs a target that takes damage.");
   }
+  // A creature's action has its own for each save, which the state of the row stands for.
   if (result.steps.some(({ test }) => test?.kind === "save") && saveDc !== use.dc) throw refuse(`The save DC is ${use.dc}. Check the saves against it.`);
   return { use, steps: result.steps };
 }
@@ -94,10 +96,10 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
   const effects = normalizeEffects(rosterState(state));
   const part = (applicationId: number, recipientId: number) => effects.applications.find(app => app.id === applicationId &&
     app.recipients.some(row => row.id === recipientId));
-  const waiting = source.kind === "laterStep" && source.moment === "ends" ? ownerBehind(effects, source) : undefined;
-  if (waiting && "instanceIds" in waiting && steps.some(({ step, rows }) => use.rules.steps[step]?.targets.who === "affected" &&
-      rows.some(({ target }) => !waiting.instanceIds.includes(target.instanceId)))) {
-    throw refuse("It did not end on every target, or that was settled already. Review the targets.");
+  const behind = source.kind === "laterStep" ? ownerBehind(effects, source) : undefined;
+  if (behind && steps.some(({ step, rows }) => use.rules.steps[step] && rows.some(({ target }) => !reachesNow(behind, use.rules.steps[step], target.instanceId)))) {
+    throw refuse("instanceIds" in behind ? "It did not end on every target, or that was settled already. Review the targets."
+      : "Not every target is under this effect now. Review the targets.");
   }
   for (const { target, life, ends } of steps.flatMap(step => step.rows)) {
     const { inGrave } = state.entityStates.find(row => row.instanceId === target.instanceId)!;
@@ -156,7 +158,7 @@ export async function prepareActionUse(
     checkSteps(state, resolved.steps, resolved.use, intent);
     const friend = ({ instanceId, templateId }: UseMember) => isFriend(state.entityStates.find(row => row.instanceId === instanceId)!, profiles.get(templateId));
     const own = ({ templateId }: UseMember) => !!profiles.get(templateId)?.controllerUserIds.includes(viewer.userId);
-    if (!viewer.isGm && !appliesDirectly(resolved.use.rules, resolved.steps, friend, own)) throw refuse("The GM resolves this action.");
+    if (!viewer.isGm && !appliesDirectly(resolved.use.rules, resolved.steps, intent.actor, friend, own)) throw refuse("The GM resolves this action.");
     // Pact slots can change level while keeping the same pool ID.
     if (approval && resolved.use.castLevel !== approval.castLevel) throw refuse("The chosen slot changed. Send it back for the player to choose again.");
     return resolved;
@@ -185,7 +187,7 @@ export async function prepareActionUse(
     if (!viewer.isGm || (intent.source.kind === "creatureAction" && intent.payment.kind !== "none")) throw refuse("The GM uses a creature's actions.");
     const row = await readEntity(db, member.templateId);
     if (!row) throw refuse("This stat block is no longer available.");
-    return { plan: await planOf(check(bindCreatureUse(dnd5eEntityDbToDomain(row), intent, await readUseRecords(db, viewer, intent)))) };
+    return { plan: await planOf(check(bindCreatureUse(dnd5eEntityWithUses(row), intent, await readUseRecords(db, viewer, intent)))) };
   }
 
   if (!authority.isBound(member.templateId, member.instanceId)) throw refuse("Use the character's active, bound copy.");

@@ -8,6 +8,7 @@ import { commitParse } from "../../sheetEditor/fieldSpec.js";
 import { LiveInput, LiveSpecField } from "../../sheetEditor/live/LiveField.js";
 import { LiveSourceText } from "../../sheetEditor/live/LiveSourceText.js";
 import { useActiveEdit, useLiveRegion } from "./EntityEditContext.js";
+import { ActionUseFields } from "./editors/ActionUseFields.js";
 import { ActionFactsNote } from "./editors/ActionFactsNote.js";
 import { EntryGrip, useEntryDrag, type EntryActions } from "./editors/EntryGrip.js";
 import { EntryNameEditor, LegendaryCountEditor } from "./editors/InlineEditors.js";
@@ -427,6 +428,9 @@ const EntryRow: React.FC<EntryRowProps> = ({ rowKey, id, row, place, added, menu
   }, [left]);
 
   const name = row.name.trim();
+  const [adding, setAdding] = useState(false);
+  const showsUse = !added && (row.use !== undefined || adding);
+  const offered = added || showsUse ? actions : { ...actions, items: actions.items.toSpliced(-1, 0, { label: "Add what it leaves", onSelect: () => setAdding(true) }) };
   return (
     <div
       {...rowProps}
@@ -468,8 +472,9 @@ const EntryRow: React.FC<EntryRowProps> = ({ rowKey, id, row, place, added, menu
           note={"actionType" in row ? text => <ActionFactsNote name={row.name} text={text} /> : undefined}
         />
       </div>
+      {showsUse && <ActionUseFields rowKey={rowKey} id={id} name={name} use={row.use} />}
       {/* After the text, so Tab goes name, text, grip. An added entry cannot be dragged yet. */}
-      <EntryGrip id={id} label={menuLabel} actions={actions} rowRef={rowRef} arm={added ? undefined : arm} />
+      <EntryGrip id={id} label={menuLabel} actions={offered} rowRef={rowRef} arm={added ? undefined : arm} />
     </div>
   );
 };

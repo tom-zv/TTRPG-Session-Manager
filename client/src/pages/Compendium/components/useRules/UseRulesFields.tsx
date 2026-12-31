@@ -9,7 +9,7 @@ import { RemoveLiveEntry } from "../sheetEditor/live/LiveField.js";
 import { StepEditor } from "./StepEditor.js";
 import { LeftEffectEditor } from "./LeftEffectEditor.js";
 import { useRulesEdit } from "./RulesEdit.js";
-import { removeEffect, STEP_SHAPES } from "./rulesForm.js";
+import { removeEffect, shapesFor, STEP_SHAPES } from "./rulesForm.js";
 import cardStyles from "../spells/SpellCard.module.css";
 import styles from "./UseRules.module.css";
 
@@ -77,7 +77,7 @@ export const UseRulesFields: React.FC = () => {
           )}
           <div className={styles.add}>
             {SHAPE_NAMES.map(shape => (
-              <EditTarget key={shape} id={`${id}.add.${shape}`} label={shape} placeholder size="tall" editor={<StepEditor index={steps.length} start={STEP_SHAPES[shape]} />} />
+              <EditTarget key={shape} id={`${id}.add.${shape}`} label={shape} placeholder size="tall" editor={<StepEditor index={steps.length} start={shapesFor(owner)[shape]} />} />
             ))}
           </div>
         </dd>

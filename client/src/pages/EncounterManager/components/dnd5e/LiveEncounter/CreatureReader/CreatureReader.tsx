@@ -2,14 +2,14 @@ import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalo
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEntity, DnD5eEntityDetails, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
-import { creatureRules } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { creatureRules, TRAIT_SECTION } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { listedSpell, listedSpells, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import type { UsePick } from "../../Shared/UseAction/useDraft.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
-import { EntrySections, type ActionAnnotator } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import { EntrySections, type EntryAnnotator } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
 import type { PrintedHit } from "../../Shared/printedDamage.js";
 import { actionLabel, numberedAction } from "./actionNumbers.js";
 import { rollDie } from "../../Shared/dice.js";
@@ -30,7 +30,7 @@ const primary = ["trait", "action", "bonus action", "reaction"];
 const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency Bonus"]);
 
 /**
- * `onOpenDamage` turns the numbers of the creature's actions into controls, and `onUse` gives each action that can be
+ * `onOpenDamage` turns the numbers of the creature's actions into controls, and `onUse` gives each action or trait that can be
  * worked out, and each block of spells, its Use by the name. A block of several spells leaves the choice to the picker. Only the GM's running board passes them.
  */
 export function CreatureReader({ entity, turnMarks, onOpenDamage, onUse }: {
@@ -117,15 +117,17 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
     return { key, score, mod: formatSignedNumber(mod), save: formatSignedValue(entity.saves?.[key] ?? mod) };
   });
 
-  const annotate: ActionAnnotator | undefined = onOpenDamage && ((name, description, index) => {
-    const numbered = numberedAction(name, description, emphasize, (number, text) => {
+  const annotate: EntryAnnotator | undefined = onOpenDamage && (({ name, description, source: { list, index } }) => {
+    const trait = list === "traits" ? entity.traits?.[index] : undefined;
+    const numbered = trait ? null : numberedAction(name, description, emphasize, (number, text) => {
       if (number.kind === "attack") onRoll?.(name, number.bonus);
       else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
     });
     const action = entity.actions?.[index];
-    if (!onUse || !action || !creatureRules(action).rules.steps.length) return numbered;
+    const row = trait ? trait.use && { ...trait, section: TRAIT_SECTION } : action && { ...action, section: action.actionType };
+    if (!onUse || !row || !creatureRules(row).rules.steps.length) return numbered;
     return { ...numbered ?? { text: description }, control: <button type="button" className={styles.use}
-      aria-label={`Use ${action.name}`} onClick={event => { if (event.detail < 2) onUse({ kind: "creatureAction", section: action.actionType, name: action.name }); }}>Use</button> };
+      aria-label={`Use ${row.name}`} onClick={event => { if (event.detail < 2) onUse({ kind: "creatureAction", section: row.section, name: row.name }); }}>Use</button> };
   });
 
   const spells = onUse && listedSpells(entity).filter(row => listedSpell(entity, sourceNames(row)));

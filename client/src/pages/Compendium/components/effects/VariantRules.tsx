@@ -1,6 +1,6 @@
-import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import { FiPlus } from "react-icons/fi";
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
+import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import { Button } from "src/components/Button/Button.js";
 import { replaceAt } from "./effectDraft.js";
 import { RuleFields, type RuleIssue } from "./RuleFields.js";

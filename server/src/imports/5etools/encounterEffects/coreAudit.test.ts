@@ -10,9 +10,10 @@ test("strict mode loads all reviewed families and refuses a substituted inventor
   inventory.candidates.push(...spellCandidates);
   const compiled = await loadPacks(["--strict"], inventory);
   const { errors, families, missingSources } = compiled.report;
-  expect(families.map(row => row.family)).toEqual(["features", "monsters"]);
-  expect(errors.filter(error => error.includes("stale input digest"))).toHaveLength(2);
-  expect(errors.filter(error => error.includes("expected reviewed partition"))).toEqual([]);
+  expect(families.map(row => row.family)).toEqual(["features", "items", "monsters"]);
+  expect(errors.filter(error => error.includes("stale input digest"))).toHaveLength(3);
+  // Only the monsters' partition is counted from the inventory it is given.
+  expect(errors.filter(error => error.includes("expected reviewed partition"))).toEqual([expect.stringContaining("monsters: ")]);
   expect(errors.some(error => error.includes("Candidate identity drift"))).toBe(true);
   expect(errors.some(error => error.includes("Unexpected core reference"))).toBe(true);
   expect(errors).toContain("Unavailable core sources changed");

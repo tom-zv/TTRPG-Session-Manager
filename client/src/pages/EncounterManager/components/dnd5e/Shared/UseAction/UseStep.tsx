@@ -1,5 +1,6 @@
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { extraAt, isDerived } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { stepName, testText } from "shared/domain/dnd5e/useRulesText.js";
 import { Button } from "src/components/Button/Button.js";
@@ -40,7 +41,8 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   /** Whoever the use landed on, so nobody is chosen. */
   const derived = isDerived(rules, index), extra = rules.extras?.[extraAt(rules, index)];
   const title = extra ? extra.name : self ? `On the ${owner && owner !== "spell" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
-  const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test, owner), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
+  const dc = dcAt(scale, index);
+  const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test, owner), test.kind === "save" ? dc !== undefined && `DC ${dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
     return member ? [{ row, ...savingThrow(member, test.ability, spell) }] : [];
@@ -90,7 +92,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
         const rolled = new Map(rollable.map(({ row, dice }) => [row.target, rollD20(dice!)]));
         form.editRows(row => {
           const die = row.step === index && !row.outcome ? rolled.get(row.target) : undefined;
-          return die && { outcome: saveOutcome(die.total, scale.dc), rolled: die };
+          return die && { outcome: saveOutcome(die.total, dc), rolled: die };
         });
       }}>Roll {ABILITY_NAMES[test.ability]} for the rest</Button>}
     </div> : <p className={s.line}>The GM records the saves.</p>)}

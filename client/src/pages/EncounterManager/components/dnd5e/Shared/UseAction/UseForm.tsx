@@ -90,17 +90,16 @@ function Takes({ form: { takes, refusal, edit } }: { form: Form }) {
 function Leaves({ form }: { form: Form }) {
   const { left, choice, scale, ends, use } = form;
   const unchosen = isUnchosen(choice, use.variant);
-  const text = left?.duration && lastingText({ ...rulesOf(left), duration: left.duration }, form.owner?.kind);
   return <>
-    {left && <div className={s.leaves}>
-      <span><strong>{unchosen ? "Effect" : left.name}</strong> · {text}</span>
+    {left.map(effect => <div key={effect.name} className={s.leaves}>
+      <span><strong>{unchosen ? "Effect" : effect.name}</strong> · {effect.duration && lastingText({ ...rulesOf(effect), duration: effect.duration }, form.owner?.kind)}</span>
       {choice && <select aria-label="Effect" value={unchosen ? "" : String(choice.variants.findIndex(({ key }) => key === use.variant))}
         onChange={event => form.edit({ variant: choice.variants.find((_, index) => index === Number(event.target.value))?.key ?? null })}>
         {unchosen && <option value="" disabled>Choose…</option>}
         {choice.itself && <option value="-1">{scale.name}</option>}
         {choice.variants.map(({ key, name }, index) => <option key={key} value={index}>{name}</option>)}
       </select>}
-    </div>}
+    </div>)}
     {(scale.concentration || ends || form.holdMoved) && <p className={ends || form.holdMoved ? s.warn : s.hint} role={form.holdMoved ? "alert" : undefined}>
       {form.holdMoved && "Changed since this was filled in · "}{[scale.concentration && "Concentration", ends && `ends ${ends}`].filter(Boolean).join(" · ")}
       {form.holdMoved && <> <Button size="sm" variant="ghost" onClick={form.confirmHold}>Go on with this</Button></>}</p>}

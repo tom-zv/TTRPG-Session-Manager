@@ -56,7 +56,8 @@ export type UseSource =
   | { kind: "item"; rowId: PcInventoryRowId; use: string; item: ItemRecord | null }
   /** A spell that a carried item casts, at the price the item asks for it. `spell`: as for a spell of the sheet. */
   | { kind: "itemSpell"; rowId: PcInventoryRowId; name: string; level?: number; payment: PcItemCastPayment; item: ItemRecord; spell: { id: number; revision: number } | null }
-  | { kind: "creatureAction"; section: string; name: string }
+  /** `state`: `rowState` of the row as it was read. */
+  | { kind: "creatureAction"; section: string; name: string; state: number }
   /** A spell as the stat block lists it: in which block, in which of its lists (`listedSpells`), the Compendium spell as it was read, and the
    * level that the payment casts it at. */
   | { kind: "creatureSpell"; block: string; list: string; name: string; castLevel: number; spell: { id: number; revision: number } | null }

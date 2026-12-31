@@ -7,7 +7,6 @@ import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
-import type { SourceBinding } from "src/api/compendium/effects/effectModel.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { createCompendium } from "../../support/compendium.js";
@@ -342,42 +341,19 @@ test("a copy stands in for the effect it was made from until it no longer matche
   expect(await shown()).toEqual(["Ward"]);
 });
 
-test("a renamed monster retains distinct authored abilities, requiring an exact binding and a unique live ability", async () => {
+test("an effect linked to a creature is offered for it with its DC, also when renamed, and not when two abilities could give the DC", async () => {
   const { createEntity, create, send, suggest, scope } = await setup();
-  const action = { name: "Multiattack", description: "Cast.", actionType: "action" };
-  const dryad = await createEntity("Dryad", { actions: [action], spellcasting: [
-    { name: "Spellcasting", descriptions: ["Cast."], ability: "cha", saveDc: 14 },
-  ] });
-  const id = dryad.templateId;
-  const attack = { candidateId: "2024|xmm|monster|dryad/action/multiattack", disambiguator: "first" };
-  const casting = { candidateId: "2024|xmm|monster|dryad/spellcasting/spellcasting" };
-  const install = (key: string, source: typeof casting, bindings: SourceBinding[]) =>
-    withTransaction(dnd5ePool, db => upsertCatalogEffect(db, { importKey: key, importRevision: "one",
-      preset: { ...ward, sources: [source] }, metadata: { sourceBindings: bindings } }));
-  const binding = { kind: "entity", id } as const;
-  const attackId = await install("attack", attack, [{ ...binding, ...attack }, { ...binding, ...attack, disambiguator: "second" }]);
-  const castId = await install("cast", casting, [{ ...binding, ...casting }]);
-  await install("missing", casting, []);
-  await install("wrong", attack, [{ ...binding, ...attack, disambiguator: "second" }]);
-  await install("duplicate", attack, [{ ...binding, ...attack }, { ...binding, ...attack }]);
-  await send("put", `/entities/${id}`, { data: { name: "Ash Guardian" } }).expect(200);
-  expect(await suggest(id)).toMatchObject([
-    { effect: { id: attackId }, matchedSources: [attack], snapshot: { saves: [{ dc: null }] } },
-    { effect: { id: castId }, matchedSources: [casting], snapshot: { saves: [{ dc: 14 }] } },
-  ]);
-  await send("put", `/entities/${id}`, { data: { actions: [action, action] } }).expect(200);
-  expect(await suggest(id)).toMatchObject([{ effect: { id: castId } }]);
+  const book = { name: "Spellcasting", descriptions: ["Cast."], ability: "cha", saveDc: 14 } as const;
+  const { templateId: id } = await createEntity("Dryad", { spellcasting: [book] });
   const local = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("entity", id) }] });
-  expect(await suggest(id)).toMatchObject([{ effect: { id: castId } }, { effect: local, snapshot: { saves: [{ dc: 14 }] } }]);
-  await send("put", `/entities/${id}`, { data: { spellcasting: [
-    ...dryad.spellcasting ?? [], { name: "Innate", descriptions: ["Cast."], ability: "wis", saveDc: 13 },
-  ] } }).expect(200);
-  const innate = { candidateId: "2024|xmm|monster|dryad/spellcasting/innate" };
-  await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey: "two-casters", importRevision: "one", preset: { ...ward, sources: [casting, innate] },
-    metadata: { sourceBindings: [{ ...binding, ...casting }, { ...binding, ...innate }] },
-  }));
-  expect(await suggest(id)).toMatchObject([{ effect: { id: castId }, snapshot: { saves: [{ dc: 14 }] } }]);
+  await send("put", `/entities/${id}`, { data: { name: "Ash Guardian" } }).expect(200);
+  const offered = [{ effect: local, snapshot: { saves: [{ dc: 14 }] } }];
+  expect(await suggest(id)).toMatchObject(offered);
+  const innate = (saveDc: number) => ({ data: { spellcasting: [book, { name: "Innate", descriptions: ["Cast."], ability: "wis", saveDc }] } });
+  await send("put", `/entities/${id}`, innate(13)).expect(200);
+  expect(await suggest(id)).toEqual([]);
+  await send("put", `/entities/${id}`, { data: { spellcasting: [book] } }).expect(200);
+  expect(await suggest(id)).toMatchObject(offered);
   await send("put", `/entities/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   expect(await suggest(id)).toEqual([]);
 });

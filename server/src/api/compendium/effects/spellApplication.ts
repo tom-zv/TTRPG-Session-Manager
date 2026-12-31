@@ -15,8 +15,11 @@ const RIDERS: ReadonlyMap<string, SpellRider> = new Map([
 export type Application = Pick<Extract<EffectChange, { type: "apply" }>, "preset" | "origin" | "cast" | "part" | "variantKey">;
 
 export const originOf = (owner: UseOwner): AppliedFrom => {
-  const { id, revision } = owner;
-  return owner.kind === "spell" ? { kind: owner.kind, id, revision } : { kind: owner.kind, id, revision, key: owner.key };
+  switch (owner.kind) {
+    case "spell": return { kind: owner.kind, id: owner.id, revision: owner.revision };
+    case "feature": case "item": return { kind: owner.kind, id: owner.id, revision: owner.revision, key: owner.key };
+    case "creature": return { kind: owner.kind, id: owner.id, key: owner.key };
+  }
 };
 
 /** What a use of this owner puts on the board. Nothing when it leaves no effect or has no such variant. */

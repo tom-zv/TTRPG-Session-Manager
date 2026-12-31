@@ -11,7 +11,7 @@ import type { UseEffect, UseIntent, UseMember } from "./types.js";
 const member = (instanceId: number): UseMember => ({ instanceId, templateId: 10 + instanceId });
 const [caster, friend, foe] = [1, 2, 3].map(member);
 const intent = (patch: Partial<UseIntent> = {}): UseIntent => ({
-  runId: "11111111-1111-4111-8111-111111111111", actor: caster, source: { kind: "creatureAction", section: "action", name: "Claw" },
+  runId: "11111111-1111-4111-8111-111111111111", actor: caster, source: { kind: "creatureAction", section: "action", name: "Claw", state: 0 },
   payment: { kind: "none" }, rows: [], totals: [], effect: null, added: [], ...patch,
 });
 const area: UseStep = { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [
@@ -63,6 +63,14 @@ describe("resolveUse", () => {
     expect(steps[1]).toMatchObject({ step: 1, test: null, rows: [{ target: friend, life: "stable" }] });
   });
 
+  test("a result with a condition waits for the table's word, and the outcome has to allow it too", () => {
+    const rules: UseRules = { steps: [{ ...area, results: [area.results[0], { on: "landed", kind: "effect", if: "it is Large or smaller" }] }], effect };
+    const told = [{ result: 1, applies: true }];
+    const { steps } = rowsOf(rules, intent({ totals: [{ step: 0, result: 0, amount: 20 }], effect: { kind: "own" },
+      rows: [{ step: 0, target: friend, outcome: "landed" }, { step: 0, target: foe, outcome: "landed", results: told }, { step: 0, target: caster, outcome: "resisted", results: told }] }));
+    expect(steps[0].rows.map(row => row.effects)).toEqual([[], [{ kind: "own" }], []]);
+  });
+
   test("what nobody answered stays open, and a use that does not fit its rules is refused", () => {
     expect(rowsOf({ steps: [area] }, intent({ rows: [{ step: 0, target: foe }] })).open).toEqual([{ kind: "outcome", step: 0, row: 0 }]);
     expect(rowsOf({ steps: [heal] }, intent({ rows: [{ step: 0, target: friend }] })).open).toEqual([{ kind: "amount", step: 0, row: 0, result: 0 }]);
@@ -111,7 +119,7 @@ test("added damage takes a final amount, which only the GM gives", () => {
 
 test("only healing, temporary HP and the effect an untested step leaves on friends go without the GM", () => {
   const direct = (rules: UseRules, use: Partial<UseIntent>) =>
-    appliesDirectly(rules, rowsOf(rules, intent(use)).steps, ({ instanceId }) => instanceId !== foe.instanceId, ({ instanceId }) => instanceId === caster.instanceId);
+    appliesDirectly(rules, rowsOf(rules, intent(use)).steps, caster, ({ instanceId }) => instanceId !== foe.instanceId, ({ instanceId }) => instanceId === caster.instanceId);
   const leaves: UseStep = { ...heal, results: [{ on: "always", kind: "effect" }] };
   const row = { step: 0, target: friend }, spell = { kind: "own" } as const;
   expect(direct({ steps: [leaves], effect }, { rows: [row], effect: spell })).toBe(true);
@@ -129,6 +137,10 @@ test("only healing, temporary HP and the effect an untested step leaves on frien
   expect(direct(shell, grant(caster, { replace: true }))).toBe(true);
   const totals = [{ step: 0, result: 0, amount: 9 }];
   expect(direct({ steps: [heal] }, { rows: [{ step: 0, target: friend }], totals })).toBe(true);
+  // A later step ends its own effect on its user alone. On anybody else that is an ending like any other.
+  const over: UseRules = { steps: [{ when: ["trigger"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "end", own: true }] }], effect };
+  const source = { kind: "laterStep", applicationId: 1, moment: "trigger" } as const;
+  expect([caster, friend].map(target => direct(over, { source, rows: [{ step: 0, target }], effect: spell }))).toEqual([true, false]);
   expect(direct({ steps: [] }, {})).toBe(true);
   expect(direct({ steps: [heal] }, { rows: [{ step: 0, target: foe }], totals })).toBe(false);
   expect(direct({ steps: [area] }, { rows: [{ step: 0, target: friend, outcome: "resisted" }] , totals })).toBe(false);

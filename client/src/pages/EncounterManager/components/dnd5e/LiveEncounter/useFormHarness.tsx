@@ -74,6 +74,7 @@ const CASTS: Record<string, { level: number; concentration?: true; castingTime?:
   Rush: { level: 3, concentration: true, cast: { steps: [
     { targets: creatures(1), test: null, results: [{ on: "always", kind: "effect" }] },
     { when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
+    { when: ["trigger"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "end", own: true }] },
   ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: {} }] } } },
 };
 const NAMES = Object.keys(CASTS);

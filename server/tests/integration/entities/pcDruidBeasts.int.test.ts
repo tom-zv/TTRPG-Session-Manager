@@ -68,6 +68,8 @@ describe.skipIf(!existsSync(pinnedData))('the printed actions of a Wild Shape an
     const shifted = await app.use(shape);
     const index = shifted.play.druid!.known[0].actions!.findIndex(action => action.name.startsWith('Web (Recharge 5'));
     expect(index).toBeGreaterThanOrEqual(0);
+    // What the action leaves stays on the creature it was copied from.
+    expect(JSON.stringify(shifted)).not.toContain('"use":');
     const web = { kind: 'beastUse', actor: 'form', part: 'action', index } as const;
     await app.use(web);
     await app.use(web, 409);

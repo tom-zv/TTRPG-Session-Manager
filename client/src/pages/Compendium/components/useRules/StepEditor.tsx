@@ -14,7 +14,7 @@ import type { FieldOption } from "../sheetEditor/fieldSpec.js";
 import { AddChoice, Field, PopoverForm, SuggestionList } from "../sheetEditor/PopoverForm.js";
 import { useEditorState } from "../sheetEditor/SheetEditContext.js";
 import { useRulesEdit, type EditedEffect, type RulesEdit } from "./RulesEdit.js";
-import { BY_HAND, canHalve, isWord, newResult, placeStep, PRINTED, stepToForm, WHOLE, type ResultForm, type StepForm } from "./rulesForm.js";
+import { BY_HAND, canEndOwn, canHalve, isLater, isWord, newResult, placeStep, PRINTED, stepToForm, WHOLE, type ResultForm, type StepForm } from "./rulesForm.js";
 import browser from "../browser/Browser.module.css";
 import styles from "./UseRules.module.css";
 
@@ -30,7 +30,7 @@ const testOptions = (owner: Owner): readonly FieldOption[] => [
 ];
 
 const kindOptions = (owner: Owner) => options<ResultForm["kind"]>({
-  damage: "Damage", heal: "Healing", tempHp: "Temporary Hit Points", effect: `The ${owner}’s effect`, end: "Ends a condition", life: "Life and death", extraAction: "One more action",
+  damage: "Damage", heal: "Healing", tempHp: "Temporary Hit Points", effect: `The ${owner === "creature" ? "action" : owner}’s effect`, end: "Ends a condition", life: "Life and death", extraAction: "One more action",
 });
 
 const CONDITIONS = STANDARD_CONDITIONS.map(value => ({ value, label: capitalize(value) }));
@@ -121,11 +121,11 @@ const Several: React.FC<{
 };
 
 type ResultProps = {
-  result: ResultForm; index: number; test: StepForm["test"]; owner: Owner; level?: number; effect?: EditedEffect; problems: Problems;
+  result: ResultForm; index: number; test: StepForm["test"]; when: StepForm["when"]; owner: Owner; level?: number; effect?: EditedEffect; problems: Problems;
   change: (patch: Partial<ResultForm>) => void; remove: () => void;
 };
 
-const ResultFields: React.FC<ResultProps> = ({ result, index, test, owner, level, effect, problems, change, remove }) => {
+const ResultFields: React.FC<ResultProps> = ({ result, index, test, when, owner, level, effect, problems, change, remove }) => {
   const at = `results.${index}`;
   const { kind } = result;
   const outcomes = test === "none" ? undefined : OUTCOME_NAMES[test.split(".")[0] as UseTest["kind"]];
@@ -162,7 +162,8 @@ const ResultFields: React.FC<ResultProps> = ({ result, index, test, owner, level
             choices={[{ value: "", label: "Chosen at the table" }, ...effect.variants!.map(({ key, name }) => ({ value: key, label: name }))]} />}
         </Field>
       )}
-      {kind === "end" && (
+      {kind === "end" && canEndOwn(when) && <Check checked={result.own} onChange={own => change({ own })}>The effect that this step belongs to</Check>}
+      {kind === "end" && !(result.own && canEndOwn(when)) && (
         <>
           <Several label="Conditions, or none for an effect chosen at the table" noun="condition" path={`${at}.conditions`} values={result.conditions}
             choices={CONDITIONS} problems={problems} onChange={conditions => change({ conditions: conditions.filter(isStandardCondition) })} />
@@ -174,6 +175,10 @@ const ResultFields: React.FC<ResultProps> = ({ result, index, test, owner, level
           {id => <Select id={id} value={result.becomes} choices={options(LIFE_NAMES)} onChange={value => change({ becomes: value as ResultForm["becomes"] })} />}
         </Field>
       )}
+      <Field label="Only if (asked at the table)">
+        {id => <><input id={id} data-sheet-field-id={`${at}.if`} value={result.condition} placeholder="it is Large or smaller" {...marked(problems(`${at}.if`))}
+          onChange={event => change({ condition: event.target.value })} /><Problem of={problems(`${at}.if`)} /></>}
+      </Field>
     </fieldset>
   );
 };
@@ -207,7 +212,7 @@ export const StepEditor: React.FC<{ index: number; start?: StepForm }> = ({ inde
     const found = issues.find(issue => fieldOf(issue.path) === field);
     return found && { id: `${errorId}-${field}`, message: found.message };
   };
-  const shown = /^(when|targets\.(count|growth|creatureTypes)|test\.atMost|results\.\d+\.(amount|growth|damageTypes|conditions))$/;
+  const shown = /^(when|targets\.(count|growth|creatureTypes)|test\.atMost|results\.\d+\.(amount|growth|damageTypes|conditions|if))$/;
   const elsewhere = issues.find(issue => !shown.test(fieldOf(issue.path)));
 
   const { who, test, when, results } = form;
@@ -240,7 +245,7 @@ export const StepEditor: React.FC<{ index: number; start?: StepForm }> = ({ inde
         </Field>
       )}
       {results.map((result, at) => (
-        <ResultFields key={at} result={result} index={at} test={test} owner={owner} level={level} effect={rules.effect} problems={problems}
+        <ResultFields key={at} result={result} index={at} test={test} when={when} owner={owner} level={level} effect={rules.effect} problems={problems}
           change={patch => setResult(at, patch)} remove={() => set({ results: results.toSpliced(at, 1) })} />
       ))}
       <div><Button size="sm" variant="ghost" onClick={() => set({ results: [...results, newResult(test)] })}>+ Another result</Button></div>
@@ -265,6 +270,12 @@ export const StepEditor: React.FC<{ index: number; start?: StepForm }> = ({ inde
           ))}
         </div>
       </details>
+      {isLater(when) && rules.effect?.variants && (
+        <Field label="For those under">
+          {id => <Select id={id} value={form.part} onChange={part => set({ part })}
+            choices={[{ value: "", label: "Any part of the effect" }, ...rules.effect!.variants!.map(({ key, name }) => ({ value: key, label: name }))]} />}
+        </Field>
+      )}
       <Problem of={problems("when")} />
     </PopoverForm>
   );

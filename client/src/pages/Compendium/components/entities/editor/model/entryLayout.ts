@@ -173,10 +173,11 @@ export const itemForSection = (item: LayoutItem, sectionKey: string, actionType 
     delete value.displayAs;
     return { kind: "spellcasting", value: isSpellcastingDisplay(sectionKey) ? { ...value, displayAs: sectionKey } : value, modes: item.modes };
   }
-  const { name, description } = item.value;
+  const { name, description, use } = item.value;
+  const row = { name, description, ...(use && { use }) };
   return sectionKey === "trait"
-    ? { kind: "trait", value: carryEntryKey(item.value, { name, description }) }
-    : { kind: "action", value: carryEntryKey(item.value, { name, description, actionType }) };
+    ? { kind: "trait", value: carryEntryKey(item.value, row) }
+    : { kind: "action", value: carryEntryKey(item.value, { ...row, actionType }) };
 };
 
 /** The sections an item may move to: every standard section, and the custom ones already in use. */

@@ -9,7 +9,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { activeUse, effectSource, OWNER_CATEGORY, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse, dcAt, effectSource, OWNER_CATEGORY, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { isDerived, type LeftEffect, type ResolvedRow, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { originOf, ownApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
@@ -92,7 +92,6 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   const opening = board.state.effects;
   /** The application that this use concentrates on. */
   let started: number | undefined;
-  const active = intent.source.kind === "laterStep" ? undefined : activeUse(use);
   let carried = false;
   /** Whether this use gave its one more action. */
   let gave = false;
@@ -181,14 +180,16 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const held = heldConcentration(now, caster);
     const named = intent.source.kind === "laterStep" ? intent.source.applicationId : started;
     const holds = named === undefined ? held.manual || held.applications.length > 0 : held.applications.some(({ id }) => id === named);
-    // One effect keeps the later steps: the one that is concentrated on, or else the first.
-    const keeps = !!active && extra === undefined && !carried && (!use.concentration || !!preset.concentration);
-    carried ||= keeps;
+    // Each part keeps its own later steps. Those of the whole use go with one effect: the one that is concentrated on, or else the first.
+    const common = !carried && (!use.concentration || !!preset.concentration);
+    const active = intent.source.kind === "laterStep" || extra !== undefined || effect.kind !== "own" ? undefined : activeUse(use, effect.variant, common);
+    carried ||= common && !!active;
+    const dc = dcAt(use, step);
     const next = now.nextId;
-    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(keeps && { active }), targets: reached, ...(endsWith !== undefined && { endsWith }),
+    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), targets: reached, ...(endsWith !== undefined && { endsWith }),
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
-    }, use.dc === undefined ? {} : { sourceDC: use.dc }));
+    }, dc === undefined ? {} : { sourceDC: dc }));
     // An extra goes with the effect that the use itself left on each of them, or for whoever is chosen apart with the first.
     if (extra !== undefined && use.rules.effect) {
       const held = now.applications.filter(app => left.includes(app.id));
@@ -232,6 +233,12 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
         const here = found();
         if (here) run(board.effect({ type: "suppress", applicationId, recipientId, condition, revision: here.app.revision }));
       }
+    }
+    // It makes way for what this step leaves in its place, its repeated save included.
+    if (intent.source.kind === "laterStep") for (const { target: { instanceId } } of rows.filter(row => row.endsOwn)) {
+      const { applicationId } = intent.source;
+      const app = board.state.effects?.applications.find(row => row.id === applicationId), recipient = app?.recipients.find(row => row.instanceId === instanceId);
+      if (app && recipient) run(board.effect({ type: "remove", applicationId, recipientId: recipient.id, revision: app.revision }));
     }
     const effects = grouped(rows.flatMap(row => row.effects.map(({ forced: _forced, ...effect }) => ({ row, effect }))), ({ effect }) => JSON.stringify(effect));
     for (const group of effects) leave(step.step, group[0].effect, group.map(entry => entry.row));

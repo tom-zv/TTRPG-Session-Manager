@@ -1,5 +1,6 @@
 import type { CreatureCatalog } from "shared/domain/encounters/dnd5e/catalog.js";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { ActionUse } from "shared/domain/dnd5e/actionUse.js";
 import type { CompendiumGmState } from "shared/domain/compendiumScope.js";
 
 import { CoreEntityDB, CoreEntitySummaryDB } from "../types.js";
@@ -25,12 +26,14 @@ export interface ConditionImmunityDB {
 export interface EntityTraitDB {
   name: string;
   description: string;
+  use_rules?: ActionUse | null;
   sort_order?: number;
 }
 
 export interface EntityActionDB {
   name: string;
   description: string;
+  use_rules?: ActionUse | null;
   action_type: string;
   sort_order?: number;
 }

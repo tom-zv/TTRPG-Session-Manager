@@ -13,7 +13,7 @@ import { withRider } from "../../fixtures/spellRiders.js";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { AddedResult, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { rebuild } from "../../support/markedHunt.js";
-import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
+import { blade, CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
 import { asToken } from "../../support/http.js";
 
 // Spells of our own on a real board, sheet and socket. One test for each promise of a use.
@@ -125,10 +125,10 @@ test("a use without a price can end the concentration of its user, and its effec
 
 test("a creature's action goes the same way", async () => {
   const t = await useTable();
-  const blade = t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" },
+  const attack = t.request({ actor: t.copy(CAPTAIN), source: blade, payment: { kind: "none" },
     rows: [t.row(ORIN, "landed")], totals: [{ step: 0, result: 0, amount: 7 }] }, { defenses: t.plain([0, ORIN]) });
-  expect(await t.apply(blade)).toMatchObject({ success: false });
-  const operation = await t.accept(blade, t.table);
+  expect(await t.apply(attack)).toMatchObject({ success: false });
+  const operation = await t.accept(attack, t.table);
   expect((await t.member(ORIN)).currentHp).toBe(13);
   expect((await t.entry(operation, t.gm))!.summary).toBe("Blade, Orin: Hit, 7");
   // The players see what it dealt. That it was a use of the GM's, and its name, stay with the GM.
@@ -527,7 +527,7 @@ test("a request names the turn it was sent in, comes back unspent, and is filed 
 
 test("a creature's action that misses still marks it, and the players read nothing of it", async () => {
   const t = await useTable();
-  const operation = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" },
+  const operation = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: blade, payment: { kind: "none" },
     rows: [t.row(ORIN, "resisted")], totals: [], spends: await taking(t, "action", CAPTAIN) }), t.table);
   expect(await marks(t)).toEqual([["action", "Blade"]]);
   expect((await t.entry(operation, t.gm))!.summary).toMatch(/^Blade/);
@@ -539,7 +539,7 @@ test("a creature's action that misses still marks it, and the players read nothi
 
 test("a creature's hit names whom it reached to the players, and not whoever's action it took", async () => {
   const t = await useTable();
-  const operation = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" },
+  const operation = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: blade, payment: { kind: "none" },
     rows: [t.row(ORIN, "landed")], totals: [{ step: 0, result: 0, amount: 7 }], spends: await taking(t, "action", CAPTAIN) }, { defenses: t.plain([0, ORIN]) }), t.table);
   expect((await t.entry(operation, t.sam))!.affected.map(row => row.instanceId)).toEqual([ORIN]);
 });

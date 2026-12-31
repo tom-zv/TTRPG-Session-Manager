@@ -46,6 +46,8 @@ export interface ResolvedRow {
   extraAction?: true;
   effects: (LeftEffect & { forced?: true })[];
   ends: EffectPick[];
+  /** The effect that this later step belongs to ends on the target. */
+  endsOwn?: true;
 }
 
 /** `step` counts the cast's steps. Added results come after the last of them. */
@@ -75,7 +77,7 @@ function fitsRow(rules: UseRules, { actor }: UseIntent, { step: index, target, o
     unique(results.map(row => row.result)) && results.every(({ result, amount, damageType, replace, ends }) => {
     const found = step.results.at(result);
     return !!found && (amount === undefined || takesAmount(found)) && (damageType === undefined || found.kind === "damage") &&
-      (replace === undefined || found.kind === "tempHp") && (ends === undefined || found.kind === "end" && fitsEnds(found, ends));
+      (replace === undefined || found.kind === "tempHp") && (ends === undefined || found.kind === "end" && !found.own && fitsEnds(found, ends));
   });
 }
 
@@ -89,7 +91,8 @@ function fitsEnds({ conditions, one }: Extract<UseResult, { kind: "end" }>, ends
 /** Whether the use landed on whoever is in a row: it was hit, failed, or had no test to pass, and something of that reached it. */
 export function landedOn({ steps }: UseRules, { step, outcome, results = [] }: Pick<UseRow, "step" | "outcome" | "results">) {
   const { test, results: rules } = steps[step];
-  return rules.length ? rules.some((rule, index) => rule.on !== "resisted" && (results.find(row => row.result === index)?.applies ?? reaches(rule, outcome)))
+  // One that takes more than the outcome says nothing about whether it landed.
+  return rules.length ? rules.some((rule, index) => rule.on !== "resisted" && ((rule.if === undefined ? results.find(row => row.result === index)?.applies : undefined) ?? reaches(rule, outcome)))
     : !test || landed(outcome);
 }
 
@@ -116,8 +119,14 @@ const reaches = ({ on }: UseResult, outcome?: UseOutcome) => on === "always" || 
 
 /** A target that resists still takes half of it. */
 const halves = (result: UseResult, outcome?: UseOutcome) => result.kind === "damage" && !!result.half && outcome === "resisted";
-/** Whether a target gets the result. `own` is the table's word over the outcome's. */
-export const gets = (result: UseResult, outcome?: UseOutcome, own?: boolean) => own ?? (reaches(result, outcome) || halves(result, outcome));
+/** Whether the outcome allows the result. One with a condition still waits for the table's word. */
+export const allows = (result: UseResult, outcome?: UseOutcome) => reaches(result, outcome) || halves(result, outcome);
+/** Whether a target gets the result. `own` is the table's word: over the outcome's, or for a result with a condition that it is met. */
+export const gets = (result: UseResult, outcome?: UseOutcome, own?: boolean) =>
+  result.if === undefined ? own ?? allows(result, outcome) : own === true && allows(result, outcome);
+
+/** Whether everything in a step takes more than the outcome. Whom it is for then follows from nothing on the board. */
+export const isConditional = ({ results }: UseStep) => results.length > 0 && results.every(result => result.if !== undefined);
 
 /** The steps a use fills in: those of the cast, or those of one later moment. */
 export const stepsOf = ({ steps }: UseRules, source: UseSource) =>
@@ -174,7 +183,8 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
     const own = row.results?.find(found => found.result === result);
     const total = intent.totals.find(found => found.step === row.step && found.result === result);
     if (!gets(entry, outcome, own?.applies)) continue;
-    const halved = halves(entry, outcome) && own?.applies === undefined;
+    const forced = own?.applies === true && entry.if === undefined;
+    const halved = halves(entry, outcome) && !forced;
     // A shared amount is divided by the table, so its total belongs to nobody.
     const amount = own?.amount ?? ("shared" in entry && entry.shared ? undefined : total?.amount);
     const missing = (kind: "amount" | "damageType") => open.push({ kind, step: row.step, row: index, result });
@@ -197,13 +207,16 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
         break;
       case "life": resolved.life = entry.becomes; break;
       case "extraAction": resolved.extraAction = true; break;
-      case "end": resolved.ends.push(...own?.ends ?? []); break;
+      case "end":
+        if (entry.own) resolved.endsOwn = true;
+        else resolved.ends.push(...own?.ends ?? []);
+        break;
       case "effect": {
         const extra = extraAt(rules, row.step), part = rules.extras?.[extra];
         const effect: UseEffect | null = part ? { kind: "own", variant: part.variant } : intent.effect;
         if (!effect) break;
         if (effect.kind === "own" && isUnchosen(variantsOf(partOf(rules, extra)), effect.variant)) open.push({ kind: "variant", step: row.step });
-        resolved.effects.push({ ...leftEffect(effect, entry.variant), ...(part && { extra }), ...(own?.applies && { forced: true as const }) });
+        resolved.effects.push({ ...leftEffect(effect, entry.variant), ...(part && { extra }), ...(forced && { forced: true as const }) });
       }
     }
   }
@@ -246,15 +259,15 @@ export function isFriend(target: DnD5eEntityState, profile: IdentityProfile | un
 /**
  * Whether a player applies this without the GM: every target is a friend, and all it does is heal, give temporary HP or
  * leave the use's effect where the use itself does so without a test or damage. Temporary HP that somebody else has
- * are not replaced this way. A use without targets only pays.
+ * are not replaced this way. An effect ends without the GM only on the user. A use without targets only pays.
  */
-export function appliesDirectly({ steps: rules }: UseRules, steps: readonly ResolvedStep[],
+export function appliesDirectly({ steps: rules }: UseRules, steps: readonly ResolvedStep[], user: UseMember,
   friend: (target: UseMember) => boolean, own: (target: UseMember) => boolean) {
   return steps.every(({ step, test, rows }) => {
     // An added effect and one against the rules are forced. The GM judges both.
     const harmless = !rules.at(step)?.results.some(({ kind }) => kind === "damage");
-    return test === null && rows.every(({ target, damage, finalDamage, tempHp, life, effects, ends }) => friend(target) &&
-      !damage.length && finalDamage === undefined && !life && !ends.length && (!tempHp?.replace || own(target)) &&
+    return test === null && rows.every(({ target, damage, finalDamage, tempHp, life, effects, ends, endsOwn }) => friend(target) &&
+      !damage.length && finalDamage === undefined && !life && !ends.length && (!endsOwn || target.instanceId === user.instanceId) && (!tempHp?.replace || own(target)) &&
       effects.every(effect => harmless && effect.kind === "own" && !effect.forced));
   });
 }

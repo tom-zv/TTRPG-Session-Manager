@@ -7,6 +7,7 @@ import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { DnD5eEntityDetails, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
+import { creatureSource } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { listedSpells, paymentsFor, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
@@ -23,6 +24,10 @@ import { CAPTAIN, LIN, ORIN, reactionTable } from "./reactionTable.js";
 const some = { who: "creatures", count: { base: 1 } } as const;
 const area = { who: "creatures", count: null } as const;
 const save = (ability: "dex" | "wis") => ({ kind: "save", ability }) as const;
+
+const BLADE = { name: "Blade", actionType: "action" as const, description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." };
+/** The captain's one attack, as its stat block has it. */
+export const blade = creatureSource({ actions: [BLADE] }, { section: "action", name: "Blade" });
 
 /** Spells of our own, one for each way a cast can go. */
 const SPELLS = {
@@ -128,7 +133,7 @@ export async function useTable() {
         frequencyGroups: [{ frequency: "daily", count: 1, spells: [listed("guard"), listed("bane")] }, { frequency: "daily", count: 1, each: true, spells: [listed("shell"), listed("ward")] }] },
       { name: "Relic", descriptions: [], frequencyGroups: [{ frequency: "daily", count: 1, spells: [listed("burst")] }] },
     ],
-    actions: [{ name: "Blade", actionType: "action", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." }] },
+    actions: [BLADE] },
   }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
   const captain = captainEntity.templateId;
   const t = await reactionTable({ captain, character: ({ build, revisions }: PcSheet) => ({ expectedRevision: revisions.build, build: { ...build,

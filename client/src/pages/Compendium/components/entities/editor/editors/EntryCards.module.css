@@ -72,6 +72,13 @@
   list-style: none;
 }
 
+/* What an entry leaves, set off from the text that it stands under. */
+.use {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--border-color);
+}
+
 /* Always mounted, so screen readers announce a delete; empty, it takes no space. */
 .status {
   margin: 0;

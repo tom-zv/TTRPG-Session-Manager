@@ -180,6 +180,34 @@ describe("traits and actions in edit mode", () => {
     expect(data.traits).toEqual(drake.traits);
   });
 
+  test("what an action leaves is added from its options, stays with it in another section, and is gone once nothing is left of it", async () => {
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    const puts = serveCatalog();
+    const sheet = await startEditing(user, drake);
+    await chooseOption(user, "Claw", "Add what it leaves");
+    const claw = () => within(sheet.getByRole("group", { name: "What Claw leaves" }));
+    await user.click(claw().getByRole("button", { name: /attack$/ }));
+    // The text already deals the damage, so a new step only leaves the effect.
+    expect(screen.getByRole("combobox", { name: "Result" })).toHaveValue("effect");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(claw().getByRole("button", { name: /Step 1, 1 creature · Melee attack · Its effect/ })).toBeVisible();
+    await user.click(claw().getByRole("button", { name: "Claw takes the creature’s concentration" }));
+    await chooseOption(user, "Claw", "Move to section ▸", "Traits");
+    expect(claw().getByRole("button", { name: "Claw takes the creature’s concentration" })).toHaveAttribute("aria-pressed", "true");
+
+    await chooseOption(user, "Bite", "Add what it leaves");
+    await user.click(within(sheet.getByRole("group", { name: "What Bite leaves" })).getByRole("button", { name: /healing$/ }));
+    await fill(user, screen.getByRole("combobox", { name: "Healing" }), "10");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(sheet.getByRole("button", { name: "Bite: Remove step 1" }));
+
+    const data = await save(user, puts);
+    expect(data.traits!.at(-1)).toMatchObject({ name: "Claw", use: { concentration: true, effect: { duration: { kind: "manual" } },
+      steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "melee" }, results: [{ on: "landed", kind: "effect" }] }] } });
+    expect(data.actions!.find(({ name }) => name === "Bite")).not.toHaveProperty("use");
+  });
+
   test("a new entry left blank is dropped with its section; one with a name and text is a change Undo and Redo replay", async () => {
     installMatchMedia(1280);
     const user = userEvent.setup();

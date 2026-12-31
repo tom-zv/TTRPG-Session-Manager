@@ -136,8 +136,8 @@ export function suggestEffects(viewer: EffectAccess, entityId: number) {
     await checkAccess(db, viewer, false);
     const actor = await readSuggestionActor(db, { campaignId, userId, isGm }, entityId);
     if (!actor) return [];
-    const choices = actor.monster && !isGm ? undefined : await model.readActorChoices(db, { userId, campaignId, entityId });
-    const controllers = actor.monster ? undefined : await model.readControllers(db, entityId);
+    const choices = actor.isCreature && !isGm ? undefined : await model.readActorChoices(db, { userId, campaignId, entityId });
+    const controllers = actor.isCreature ? undefined : await model.readControllers(db, entityId);
     const belongs = (row: model.EffectRow) => row.owner_id === null || model.isShared(row)
       || (controllers ? controllers.has(row.owner_id) : !!row.owner_is_gm || row.owner_id === userId);
     const candidates: { row: model.EffectRow; choice: EffectChoice | undefined; given: boolean; manual: boolean }[] = [];

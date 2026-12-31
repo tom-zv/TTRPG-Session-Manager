@@ -24,6 +24,8 @@ const bolt: SpellCast = {
 };
 const { effect } = bolt;
 const [step] = bolt.steps;
+const parts = { ...effect, variants: ["slow", "fast"].map(key => ({ key, name: key, rules: {} })) };
+const forPart = (part: string) => ({ when: ["trigger"], part, targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: "full" }] });
 const paths = (input: unknown) => {
   const result = validateSpellCast(input, "cast");
   return result.ok ? [] : result.issues.map(issue => issue.path);
@@ -34,6 +36,9 @@ describe("validateSpellCast", () => {
     expect(paths(bolt)).toEqual([]);
     expect(paths({ steps: [] })).toEqual([]);
     expect(paths({ steps: [], note: "x".repeat(300) })).toEqual([]);
+    // One part is named at the start, and without names the table picks any.
+    expect(paths({ effect: parts, steps: [step, forPart("slow")] })).toEqual([]);
+    expect(paths({ effect: parts, steps: [{ ...step, results: [{ on: "landed", kind: "effect" }] }, forPart("slow"), forPart("fast")] })).toEqual([]);
   });
 
   test.each([
@@ -64,6 +69,8 @@ describe("validateSpellCast", () => {
     ["a later step after a start that leaves nothing", { effect: { duration: minutes(1) }, steps: [{ when: ["ends"], targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: "full" }] }] }, "cast.steps.0.when"],
     ["an effect that only a later step leaves", { effect: { duration: minutes(1) }, steps: [{ ...step, when: ["enters"], results: [{ on: "landed", kind: "effect" }] }] }, "cast.steps.0.when"],
     ["words for the end of an effect that no step leaves", { steps: [], effect: { ...effect, afterwards: "It falls." } }, "cast.effect.afterwards"],
+    ["steps for a part that no result names beside one that is named", { effect: parts, steps: [step, forPart("fast")] }, "cast.steps.1.part"],
+    ["steps for a part that only a later step leaves", { effect: parts, steps: [step, { ...forPart("slow"), results: [{ on: "always", kind: "effect", variant: "fast" }] }, forPart("fast")] }, "cast.steps.2.part"],
     ["a choice of one condition without the conditions", { steps: [{ ...step, results: [{ on: "always", kind: "end", one: true }] }] }, "cast.steps.0.results.0.one"],
   ])("refuses %s", (_, input, path) => {
     expect(paths(input)).toEqual([path]);

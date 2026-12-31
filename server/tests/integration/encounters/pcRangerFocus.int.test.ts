@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { creatureSource } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcClassId, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
@@ -75,7 +76,7 @@ describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's 
 
     // The GM's reviewed attack of a creature, applied and taken back.
     const blow = await useEvent(t.encounterId, { instanceId: captain, templateId: entityId! }, {
-      source: { kind: "creatureAction", section: "action", name: "Longsword" }, payment: { kind: "none" },
+      source: creatureSource({ actions: [{ name: "Longsword", description: text, actionType: "action" }] }, { section: "action", name: "Longsword" }), payment: { kind: "none" },
       rows: [{ step: 0, target: { instanceId: 0, templateId: app.id }, outcome: "landed" }], totals: [{ step: 0, result: 0, amount: 7 }],
     }, { defenses: [{ step: 0, facts: { status: "known", targetId: 0, defenses: [] } }] });
     expect(await t.send([blow], undefined, true)).toEqual({ success: true });

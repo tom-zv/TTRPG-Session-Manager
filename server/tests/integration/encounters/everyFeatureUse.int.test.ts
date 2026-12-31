@@ -3,18 +3,14 @@ import { join } from "node:path";
 import type { RowDataPacket } from "mysql2/promise";
 import { describe, expect, test, vi } from "vitest";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
-import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { inThisTurn, spendChoice, spendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import { bindLaterStep, bindUse, extrasOf, heldUses, offeredUses, payerOf, type BoundUse, type HeldUse, type UsesOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
-import { gets, landedOn, laterMoments, ownSteps, resolveUse, stepsOf, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
-import type { UseIntent, UseMember, UseRow, UseRowResult } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { bindUse, extrasOf, heldUses, offeredUses, payerOf, type HeldUse, type UsesOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { landedOn, ownSteps, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { FEATURE_USE_KEYS, featureUseGrants } from "src/imports/5etools/convert/featureUses/index.js";
 import { dnd5ePool } from "src/db.js";
 import encounterRateLimiter from "src/socket/namespaces/encounters/encounterRateLimiter.js";
@@ -23,7 +19,7 @@ import { reviewed } from "../../fixtures/lifecycle.js";
 import { asToken } from "../../support/http.js";
 import { classWorld, type Answers } from "../../support/pcClassPreview.js";
 import { picks, pinnedClasses, pinnedData } from "../../support/pinnedPcCatalog.js";
-import { useEvent } from "../../support/useIntent.js";
+import { filled, laterSteps, send, undo, type Affected, type Filled } from "../../support/tryUse.js";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
 
 // Every use the import gives: a character of that class and level, as the import makes it, is offered it, sends it and takes it back.
@@ -154,50 +150,10 @@ async function fight(app: Awaited<ReturnType<typeof importedClass>>) {
     return JSON.parse(JSON.stringify({ entityStates, spends: spends ?? {}, effects: effects?.applications ?? [], notices: effects?.followUps ?? [], left: calculated.pools.map(({ id, current }) => [id, current]) }, (key, value: unknown) =>
       key === "revision" || key === "controllerRevision" ? undefined : value)) as object;
   };
-  return { ...app, board, state, members, seen, end };
+  const [actor, ...others] = members;
+  return { ...app, board, state, actor, others, seen, end };
 }
 type Table = Awaited<ReturnType<typeof fight>>;
-
-type Filled = Parameters<typeof useEvent>[2];
-type Request = { intent: Filled; rest: Parameters<typeof useEvent>[3] };
-/** Those the use landed on, or those under its effect. */
-type Affected = (rows: UseRow[]) => UseMember[];
-
-/** Answers a use as a table would: the right people, every other one resisting, and the first of every choice. */
-function filled(t: Table, board: DnD5eEncounterState, { rules, dc, spends, limit }: BoundUse, intent: Filled, affected: Affected, counts: (result: UseResult) => boolean = () => true): Request {
-  const roster = rosterState(board), { applications } = normalizeEffects(roster), [actor, ...all] = t.members;
-  const rows: UseRow[] = [];
-  for (const step of stepsOf(rules, intent.source)) {
-    const { targets, test, results } = rules.steps[step];
-    // Nobody strikes the one creature that the same use protects.
-    const guarded = new Set([...applications.flatMap(({ recipients }) => recipients).map(row => row.instanceId),
-      ...rows.filter(row => rules.steps[row.step].results.some(({ kind }) => kind === "effect")).map(row => row.target.instanceId)]);
-    const spares = rules.effect?.changes && results.some(({ kind }) => kind === "damage");
-    const others = spares ? all.filter(({ instanceId }) => !guarded.has(instanceId)) : all;
-    const who = targets.who === "self" ? [actor] : targets.who === "affected" ? affected(rows) : others.slice(0, targets.count?.base ?? others.length);
-    who.forEach((target, index) => {
-      const outcome = !test ? undefined : index % 2 ? "resisted" as const : "landed" as const;
-      const own = results.flatMap((result, place): UseRowResult[] => {
-        if (!gets(result, outcome) || !counts(result)) return [];
-        if (result.kind === "damage") return [{ result: place, amount: 4, damageType: result.damageTypes[0] }];
-        if (result.kind === "heal" || result.kind === "tempHp") return result.amount === "full" ? [] : [{ result: place, amount: 2 }];
-        if (result.kind !== "end") return [];
-        const app = applications.filter(({ recipients }) => recipients.some(row => row.instanceId === target.instanceId)).at(-1)!;
-        const recipient = app.recipients.find(row => row.instanceId === target.instanceId)!;
-        return [{ result: place, ends: [{ applicationId: app.id, recipientId: recipient.id, revision: app.revision, ...(result.conditions && { conditions: [result.conditions[0]] }) }] }];
-      });
-      rows.push({ step, target, ...(outcome && { outcome }), ...(own.length && { results: own }) });
-    });
-  }
-  const choice = variantsOf({ steps: rules.steps.slice(0, ownSteps(rules)), effect: rules.effect });
-  const answers: Filled = { ...intent, rows, effect: rules.effect ? { kind: "own", ...(choice?.asked && { variant: choice.variants[0].key }) } : null,
-    ...(spends && { spends: spendChoice(board, board.entityStates[HERO], spends) }), ...(limit !== undefined && { limit: spendSeen(board, inThisTurn(roster, actor), limit) }) };
-  const resolved = resolveUse(rules, { runId: "", actor, totals: [], added: [], ...answers } as UseIntent);
-  if (!resolved.ok) throw new Error(`not opened: ${resolved.message}`);
-  const defenses = resolved.steps.flatMap(({ step, rows: reached }) => reached.filter(row => row.damage.length)
-    .map(({ target }) => ({ step, facts: { targetId: target.instanceId, status: "known" as const, defenses: [] } })));
-  return { intent: answers, rest: { ...(resolved.steps.some(({ test }) => test?.kind === "save") && { saveDc: dc }), ...(defenses.length && { defenses }) } };
-}
 
 /** The use with its extras as the sheet and the import have it. A price by content is asked for each content alone, as the counter of a low level holds no more. */
 function requests(t: Table, board: DnD5eEncounterState, sheet: PcSheet, main: HeldUse, extras: HeldUse[]) {
@@ -209,7 +165,7 @@ function requests(t: Table, board: DnD5eEncounterState, sheet: PcSheet, main: He
       ...(variantsOf(extra.use)?.asked && { variant: extra.use.effect!.variants![0].key }) })) }) },
     payment: payer ? { kind: "pool", poolId: payer.id } : { kind: "none" },
   };
-  const bound = bindUse(sheet, { runId: "", actor: t.members[HERO], rows: [], totals: [], added: [], effect: null, ...intent }, { options });
+  const bound = bindUse(sheet, { runId: "", actor: t.actor, rows: [], totals: [], added: [], effect: null, ...intent }, { options });
   if (!bound.ok) throw new Error(`not opened: ${bound.message}`);
   const { use } = bound;
   if (use.endsConcentration && (held.manual || held.applications.length)) intent.replaces = held;
@@ -217,25 +173,6 @@ function requests(t: Table, board: DnD5eEncounterState, sheet: PcSheet, main: He
   const { per } = main.use.cost ?? {};
   const contents = !per ? [undefined] : [...per.hp ? [({ kind }: UseResult) => kind !== "end"] : [], ...per.condition ? [({ kind }: UseResult) => kind !== "heal"] : []];
   return contents.map(counts => filled(t, board, use, intent, landed, counts));
-}
-
-const historyOf = async (t: Table) => ((await asToken(t.http.get(`/api/dnd5e/encounters/${t.board.encounterId}/history`), t.gm.token)
-  .query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory).entries;
-
-/** Sends it as the GM and gives its place in the history, or throws what the table is told. */
-async function send(t: Table, { intent, rest }: Request) {
-  const sent = await t.board.send([await useEvent(t.board.encounterId, t.members[HERO], intent, rest)], undefined, true) as { success: boolean; error?: string };
-  if (!sent.success) throw new Error(`not sent: ${sent.error}`);
-  return (await historyOf(t))[0].operationId;
-}
-
-/** Takes one thing back and compares the table with what it was. */
-async function undo(t: Table, operationId: string, before: object) {
-  const correction = (await historyOf(t)).find(row => row.operationId === operationId)?.correction;
-  if (!correction?.ok) throw new Error(`no Undo: ${JSON.stringify(correction)}`);
-  const undone = await t.board.send([{ type: "history", values: correction.preview }], correction.preview.version, true) as { success: boolean; error?: string };
-  if (!undone.success) throw new Error(`not undone: ${undone.error}`);
-  expect(await t.seen(), "Undo left something").toEqual(before);
 }
 
 /** The uses this very record gives the character. Another level of the feature may have its name. */
@@ -250,38 +187,16 @@ async function usesOf(sheet: PcSheet, key: string) {
   return held;
 }
 
-/** What the use does later, from the effect it left or the notice that it ended, each sent and taken back. */
-async function laterSteps(t: Table, { use }: HeldUse) {
-  for (const moment of laterMoments(use)) {
-    const before = await t.seen();
-    const ofUse = ({ active }: Pick<EffectApplication, "active">) => active?.owner.kind === "feature" && active.owner.key === use.key;
-    const left = (await t.state()).effects!.applications.find(ofUse);
-    if (!left) throw new Error(`not opened later (${moment}): no effect of it is there`);
-    if (moment === "ends") await t.board.board.send({ type: "effect", values: { type: "remove", applicationId: left.id, revision: left.revision } });
-    const [{ operationId: ending }] = await historyOf(t);
-    const board = await t.state(), app = moment === "ends" ? board.effects!.followUps?.find(ofUse) : left;
-    if (!app) throw new Error(`not opened later (${moment}): no notice of its end is there`);
-    const intent: Filled = { source: { kind: "laterStep", applicationId: app.id, moment }, payment: { kind: "none" } };
-    const bound = bindLaterStep(app, { runId: "", actor: t.members[HERO], rows: [], totals: [], added: [], effect: null, ...intent });
-    if (!bound.ok) throw new Error(`not opened later (${moment}): ${bound.message}`);
-    const between = await t.seen();
-    const later = await send(t, filled(t, board, bound.use, intent, () => t.members.filter(({ instanceId }) => left.recipients.some(row => row.instanceId === instanceId))));
-    if (moment === "ends" && (await t.state()).effects!.followUps?.some(ofUse)) throw new Error("the notice of its end is still there after the later step");
-    await undo(t, later, between);
-    if (moment === "ends") await undo(t, ending, before);
-  }
-}
-
 async function useAndUndo(t: Table, main: HeldUse, extras: HeldUse[] = []) {
   // Something for it to end.
   const ended = [main, ...extras].flatMap(({ use }) => use.steps).flatMap(({ results }) => results).find(result => result.kind === "end");
-  if (ended) await t.board.board.send({ type: "effect", values: { type: "apply", source: HERO, targets: t.members.map(({ instanceId }) => ({ instanceId })),
+  if (ended) await t.board.board.send({ type: "effect", values: { type: "apply", source: HERO, targets: [t.actor, ...t.others].map(({ instanceId }) => ({ instanceId })),
     preset: { name: "Before", conditions: [{ name: ended.conditions?.[0] ?? "poisoned" }] } } });
   const before = await t.seen();
   for (const request of requests(t, await t.state(), await t.read(), main, extras)) {
     const operation = await send(t, request);
     expect(await t.seen(), "it changed nothing").not.toEqual(before);
-    await laterSteps(t, main);
+    await laterSteps(t, main.use, owner => owner.kind === "feature" && owner.key === main.use.key);
     await undo(t, operation, before);
   }
 }

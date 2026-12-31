@@ -35,11 +35,10 @@ export const LATER_NAMES: Record<LaterMoment, string> = {
 };
 
 /** Whoever makes the use, by what owns it. */
-export type RulesOwner = "spell" | "feature" | "item";
-type Owner = RulesOwner;
-const byOwner = (text: string, owner: Owner = "spell") => owner === "spell" ? text : text.replace("caster", "user").replace("On the cast", "On the use");
-export const momentName = (moment: Moment, owner?: Owner) => byOwner(MOMENT_NAMES[moment], owner);
-export const laterName = (moment: LaterMoment, owner?: Owner) => byOwner(LATER_NAMES[moment], owner);
+export type RulesOwner = "spell" | "feature" | "item" | "creature";
+const byOwner = (text: string, owner: RulesOwner = "spell") => owner === "spell" ? text : text.replace("caster", "user").replace("On the cast", "On the use");
+export const momentName = (moment: Moment, owner?: RulesOwner) => byOwner(MOMENT_NAMES[moment], owner);
+export const laterName = (moment: LaterMoment, owner?: RulesOwner) => byOwner(LATER_NAMES[moment], owner);
 
 /** What each outcome is called, by the test it depends on. */
 export const OUTCOME_NAMES: Record<UseTest["kind"], Record<UseResult["on"], string>> = {
@@ -69,7 +68,7 @@ export function amountText({ dice, flat, modifier, printed, plus = [], atLeast }
     || (own ? "0" : "");
 }
 
-export const testText = (test: UseTest, owner: Owner = "spell"): string => test.kind === "attack" ? `${capitalize(test.reach)} ${owner === "spell" ? "spell " : ""}attack`
+export const testText = (test: UseTest, owner: RulesOwner = "spell"): string => test.kind === "attack" ? `${capitalize(test.reach)} ${owner === "spell" ? "spell " : ""}attack`
   : test.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : `${test.atMost} Hit Points or fewer`;
 
 const RESULT_NAMES: Record<UseResult["kind"], string> = {
@@ -103,6 +102,12 @@ function leftText(effect: LastingEffect | undefined, key: string | undefined, be
   return leaves + (name ?? ((effect?.variants?.length ?? 0) > 1 ? "one of its effects" : "its effect"));
 }
 
+/** What a result with a condition would do and when, for whoever answers it: "Prone, if it is Large or smaller". A part named after its condition is told once. */
+export const conditionText = (results: readonly UseResult[], effect?: LastingEffect): string => {
+  const condition = results[0].if!, told = results.map(result => resultText(result, effect, [])).filter(text => !condition.endsWith(text));
+  return told.length ? `${capitalize(all.format(told))}, if ${condition}` : `If ${condition}`;
+};
+
 function resultText(result: UseResult, effect: LastingEffect | undefined, beside: readonly UseResult[], className?: string): string {
   switch (result.kind) {
     case "damage": return `${amountText(result.amount, "base", className)} ${any.format(result.damageTypes)}`;
@@ -113,7 +118,7 @@ function resultText(result: UseResult, effect: LastingEffect | undefined, beside
       return `${result.kind === "heal" ? "heals" : "gives"} ${amount === "full" ? `all ${points}` : amount === "byHand" ? `${points} entered by hand` : `${amount} ${points}`}`;
     }
     case "effect": return leftText(effect, result.variant, beside);
-    case "end": return result.conditions ? `ends ${(result.one ? any : all).format(names(result.conditions))}` : "ends an effect";
+    case "end": return result.own ? "ends this effect" : result.conditions ? `ends ${(result.one ? any : all).format(names(result.conditions))}` : "ends an effect";
     case "life": return LIFE_NAMES[result.becomes];
     case "extraAction": return "gives one more action";
   }
@@ -121,9 +126,10 @@ function resultText(result: UseResult, effect: LastingEffect | undefined, beside
 
 /** When a result counts, put after it. A hit goes without saying. */
 function outcomeText(result: UseResult, test: UseTest | null): string {
-  if (test === null) return "";
-  if (result.kind === "damage" && result.half) return `, half ${OUTCOME_NAMES[test.kind].resisted}`;
-  return test.kind === "attack" && result.on === "landed" ? "" : ` ${OUTCOME_NAMES[test.kind][result.on]}`;
+  const more = result.if === undefined ? "" : ` if ${result.if}`;
+  if (test === null) return more;
+  if (result.kind === "damage" && result.half) return `, half ${OUTCOME_NAMES[test.kind].resisted}${more}`;
+  return test.kind === "attack" && result.on === "landed" ? more : ` ${OUTCOME_NAMES[test.kind][result.on]}${more}`;
 }
 
 function growthTexts({ targets, results }: UseStep, level: number): string[] {
@@ -141,8 +147,9 @@ function growthTexts({ targets, results }: UseStep, level: number): string[] {
 }
 
 /** One line for one step: "Area · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level". `level` is the spell's own, `className` the class that has the feature. */
-export function stepText(step: UseStep, { level, effect, owner, className }: { level: number; effect?: LastingEffect; owner?: Owner; className?: string }): string {
-  const { when, targets, test, results } = step;
+export function stepText(step: UseStep, { level, effect, owner, className }: { level: number; effect?: LastingEffect; owner?: RulesOwner; className?: string }): string {
+  const { when, part, targets, test, results } = step;
+  const under = part !== undefined && (effect?.variants?.find(({ key }) => key === part)?.name ?? part);
   const moments = when?.map(moment => momentName(moment, owner)).map(name => name.charAt(0).toLowerCase() + name.slice(1));
   const outcomes: { on: string; together: UseResult[] }[] = [];
   for (const result of results) {
@@ -152,7 +159,7 @@ export function stepText(step: UseStep, { level, effect, owner, className }: { l
   }
   return [
     ...(moments ? [capitalize(any.format(moments))] : []),
-    targetsText(targets, when),
+    targetsText(targets, when) + (under ? ` (${under})` : ""),
     ...(test ? [testText(test, owner)] : []),
     ...outcomes.map(({ on, together }) => all.format(together.map(result => resultText(result, effect, together.filter(other => other !== result), className))) + on),
     ...growthTexts(step, level),
@@ -163,7 +170,7 @@ const turnText = ({ anchor, boundary }: EffectTiming, user: string) =>
   `the ${boundary} of ${anchor === "source" ? `the ${user}’s` : anchor === "target" ? "the target’s" : "a combatant’s"} turn`;
 
 /** One line for what the use leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
-export function lastingText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards, ...rules }: LastingEffect & Pick<SpellEffect, "bySlot">, owner?: Owner): string {
+export function lastingText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards, ...rules }: LastingEffect & Pick<SpellEffect, "bySlot">, owner?: RulesOwner): string {
   const user = byOwner("caster", owner);
   const changes = bySlot.filter(({ duration: longer, concentration }) => longer || concentration === false);
   const bands = changes.map(({ from, duration: longer, concentration }) =>

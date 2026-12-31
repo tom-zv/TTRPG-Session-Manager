@@ -99,11 +99,11 @@ export function effectNameFor(
 type Sourced = { source: number | string; formerSources?: number[] };
 type LeftName = { preset?: Pick<AppliedFrom, "kind">; snapshot: { name: string; variant?: { name: string } } };
 
-/** The name of what a use left, from its parts: the name of a feature or an item and a variant's can name their creature, a spell's own is everybody's. */
+/** The name of what a use left, from its parts: the name of a feature, an item or an action and a variant's can name their creature, a spell's own is everybody's. */
 function leftName({ preset, snapshot: { name, variant } }: LeftName, neutral: (text: string) => string) {
   const part = variant && `: ${variant.name}`, joined = !!part && name.endsWith(part);
   const own = joined ? name.slice(0, -part.length) : name;
-  return (preset?.kind === "feature" || preset?.kind === "item" ? neutral(own) : own) + (joined ? `: ${neutral(variant.name)}` : "");
+  return (preset && preset.kind !== "spell" && preset.kind !== "library" ? neutral(own) : own) + (joined ? `: ${neutral(variant.name)}` : "");
 }
 
 /** Every combatant this effect came from. Tracking it by hand does not change whose effect it is. */
@@ -155,7 +155,9 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
     return { ...active, ...(owner.kind !== "spell" && { owner: { ...owner, name: neutral(owner.name) } }),
       ...(effect?.afterwards && { rules: { ...rules, effect: { ...effect, afterwards: neutral(effect.afterwards) } } }) };
   };
-  const applications = effects.applications.map((app): EffectApplication => {
+  // What a creature's action does later is for the GM, who alone can use it.
+  const ofCreature = ({ active }: Pick<EffectApplication, "active">) => active?.owner.kind === "creature";
+  const applications = effects.applications.map((row): EffectApplication => ofCreature(row) ? { ...row, active: undefined } : row).map(app => {
     const { snapshot } = app;
     if (!unknown(app)) return app;
     const cut = snapshot.name.indexOf(PRESET_SEPARATOR);
@@ -176,7 +178,7 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
       recipients: app.recipients.map(recipient => ({ ...recipient, overrides: project(recipient.overrides) })),
     };
   });
-  const followUps = effects.followUps?.map(row => unknown(row) ? { ...row, active: projectUse(row.active, text => withoutCreature(text, namesOf(row, templateNameOf))) } : row);
+  const followUps = effects.followUps?.filter(row => !ofCreature(row)).map(row => unknown(row) ? { ...row, active: projectUse(row.active, text => withoutCreature(text, namesOf(row, templateNameOf))) } : row);
   return { ...effects, applications, ...(followUps && { followUps }) };
 }
 

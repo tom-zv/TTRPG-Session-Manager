@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { SpellCast, SpellEffect } from "./spellCast.js";
 import type { Amount, UseStep } from "./useRules.js";
 import { addedSpellTags, castTags } from "./spellTags.js";
-import { lastingText, stepText } from "./useRulesText.js";
+import { conditionText, lastingText, stepText } from "./useRulesText.js";
 
 const clock = { anchor: "source", boundary: "start" } as const;
 const held: SpellEffect = {
@@ -38,6 +38,9 @@ test.each<[string, UseStep, number]>([
     ...blast, when: ["enters", "targetTurnEnd"], test: { kind: "save", ability: "con" },
     results: [{ on: "landed", kind: "damage", damageTypes: ["poison"], amount: { flat: { base: 5 } }, half: true }, { on: "landed", kind: "effect" }],
   }, 3],
+  ["1 creature · Melee spell attack · 4 piercing · Paralyzed if it is Large or smaller", { targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "melee" },
+    results: [{ on: "landed", kind: "damage", damageTypes: ["piercing"], amount: { flat: { base: 4 } } }, { on: "landed", kind: "effect", if: "it is Large or smaller" }] }, 0],
+  ["When something sets it off · Those under the effect · Ends this effect", { when: ["trigger"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "end", own: true }] }, 0],
   ["When something sets it off · Each target · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level", { ...blast, when: ["trigger"] }, 3],
 ])("a step reads as one line: %s", (line, step, level) => {
   expect(stepText(step, { level, effect: held })).toBe(line);
@@ -46,6 +49,12 @@ test.each<[string, UseStep, number]>([
 const left = { on: "always", kind: "effect" } as const;
 const ends: UseStep["results"][number] = { on: "always", kind: "end", conditions: ["poisoned"] };
 const named = (...keys: string[]): SpellEffect => ({ duration: { kind: "manual" }, variants: keys.map(key => ({ key, name: `Part ${key}`, rules: {} })) });
+
+test("a tick says what it gives and when, and once where the part has the name of its condition", () => {
+  const dice: SpellEffect = { duration: { kind: "manual" }, variants: [{ key: "low", name: "1–4", rules: {} }] };
+  expect(conditionText([{ on: "landed", kind: "effect", if: "it is Large or smaller" }], held)).toBe("Paralyzed, if it is Large or smaller");
+  expect(conditionText([{ on: "landed", kind: "effect", variant: "low", if: "its d8 shows 1–4" }], dice)).toBe("If its d8 shows 1–4");
+});
 
 test.each<[string, UseStep["results"], SpellEffect]>([
   ["Self · Its effect", [left], named("a")],

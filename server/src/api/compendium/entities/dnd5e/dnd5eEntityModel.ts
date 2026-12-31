@@ -111,7 +111,7 @@ async function fetchDamageModifiers(
 
 async function fetchTraits(pool: PoolConnection | typeof dnd5ePool, entityId: number): Promise<EntityTraitDB[]> {
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT name, description, sort_order FROM dnd5e.entity_traits WHERE entity_id = ? ORDER BY sort_order`,
+    `SELECT name, description, use_rules, sort_order FROM dnd5e.entity_traits WHERE entity_id = ? ORDER BY sort_order`,
     [entityId]
   );
   return rows as EntityTraitDB[];
@@ -119,7 +119,7 @@ async function fetchTraits(pool: PoolConnection | typeof dnd5ePool, entityId: nu
 
 async function fetchActions(pool: PoolConnection | typeof dnd5ePool, entityId: number): Promise<EntityActionDB[]> {
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT name, description, action_type, sort_order FROM dnd5e.entity_actions WHERE entity_id = ? ORDER BY sort_order`,
+    `SELECT name, description, use_rules, action_type, sort_order FROM dnd5e.entity_actions WHERE entity_id = ? ORDER BY sort_order`,
     [entityId]
   );
   return rows as EntityActionDB[];
@@ -289,8 +289,8 @@ async function upsertTraits(conn: PoolConnection, entityId: number, traits: Enti
   for (let i = 0; i < traits.length; i++) {
     const t = traits[i];
     await conn.execute(
-      `INSERT INTO dnd5e.entity_traits (entity_id, name, description, sort_order) VALUES (?, ?, ?, ?)`,
-      [entityId, t.name, t.description, t.sort_order ?? i]
+      `INSERT INTO dnd5e.entity_traits (entity_id, name, description, use_rules, sort_order) VALUES (?, ?, ?, ?, ?)`,
+      [entityId, t.name, t.description, t.use_rules ? JSON.stringify(t.use_rules) : null, t.sort_order ?? i]
     );
   }
 }
@@ -301,8 +301,8 @@ async function upsertActions(conn: PoolConnection, entityId: number, actions: En
   for (let i = 0; i < actions.length; i++) {
     const a = actions[i];
     await conn.execute(
-      `INSERT INTO dnd5e.entity_actions (entity_id, name, description, action_type, sort_order) VALUES (?, ?, ?, ?, ?)`,
-      [entityId, a.name, a.description, a.action_type, a.sort_order ?? i]
+      `INSERT INTO dnd5e.entity_actions (entity_id, name, description, use_rules, action_type, sort_order) VALUES (?, ?, ?, ?, ?, ?)`,
+      [entityId, a.name, a.description, a.use_rules ? JSON.stringify(a.use_rules) : null, a.action_type, a.sort_order ?? i]
     );
   }
 }
@@ -499,8 +499,8 @@ async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntityDB[]> {
   const [resistRows]      = await dnd5ePool.execute<RowDataPacket[]>(`SELECT entity_id, damage_type, condition_note FROM dnd5e.entity_resistances WHERE entity_id IN (${placeholders})`, entityIds);
   const [immuneRows]      = await dnd5ePool.execute<RowDataPacket[]>(`SELECT entity_id, damage_type, condition_note FROM dnd5e.entity_immunities WHERE entity_id IN (${placeholders})`, entityIds);
   const [vulnRows]        = await dnd5ePool.execute<RowDataPacket[]>(`SELECT entity_id, damage_type, condition_note FROM dnd5e.entity_vulnerabilities WHERE entity_id IN (${placeholders})`, entityIds);
-  const [traitRows]       = await dnd5ePool.execute<RowDataPacket[]>(`SELECT entity_id, name, description, sort_order FROM dnd5e.entity_traits WHERE entity_id IN (${placeholders}) ORDER BY sort_order`, entityIds);
-  const [actionRows]      = await dnd5ePool.execute<RowDataPacket[]>(`SELECT entity_id, name, description, action_type, sort_order FROM dnd5e.entity_actions WHERE entity_id IN (${placeholders}) ORDER BY sort_order`, entityIds);
+  const [traitRows]       = await dnd5ePool.execute<RowDataPacket[]>(`SELECT entity_id, name, description, use_rules, sort_order FROM dnd5e.entity_traits WHERE entity_id IN (${placeholders}) ORDER BY sort_order`, entityIds);
+  const [actionRows]      = await dnd5ePool.execute<RowDataPacket[]>(`SELECT entity_id, name, description, use_rules, action_type, sort_order FROM dnd5e.entity_actions WHERE entity_id IN (${placeholders}) ORDER BY sort_order`, entityIds);
 
   // Build maps keyed by entity_id
   type R = RowDataPacket & { entity_id: number };
@@ -518,9 +518,9 @@ async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntityDB[]> {
   const resistMap   = byId(resistRows,  r => ({ damage_type: r.damage_type, condition_note: r.condition_note } as DamageModifierDB));
   const immuneMap   = byId(immuneRows,  r => ({ damage_type: r.damage_type, condition_note: r.condition_note } as DamageModifierDB));
   const vulnMap     = byId(vulnRows,    r => ({ damage_type: r.damage_type, condition_note: r.condition_note } as DamageModifierDB));
-  const traitMap    = byId(traitRows,   r => ({ name: r.name, description: r.description, sort_order: r.sort_order } as EntityTraitDB));
+  const traitMap    = byId(traitRows,   r => ({ name: r.name, description: r.description, use_rules: r.use_rules, sort_order: r.sort_order } as EntityTraitDB));
   const spellcastingMap = await fetchSpellcastingForEntities(dnd5ePool, entityIds);
-  const actionMap   = byId(actionRows,  r => ({ name: r.name, description: r.description, action_type: r.action_type, sort_order: r.sort_order } as EntityActionDB));
+  const actionMap   = byId(actionRows,  r => ({ name: r.name, description: r.description, use_rules: r.use_rules, action_type: r.action_type, sort_order: r.sort_order } as EntityActionDB));
 
   for (const entity of entities) {
     entity.senses              = sensesMap.get(entity.id)   ?? [];

@@ -1,12 +1,13 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { needsClassLevel, printedNeeds, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
+import { canonicalJson, sameJson } from "../../../sameJson.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
-import type { UseResult, UseRules } from "../../../dnd5e/useRules.js";
-import { sameJson } from "../../../sameJson.js";
-import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
+import type { UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
+import { readActionChecks, readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import { castingTools } from "../artificer/casting.js";
 import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsState.js";
 import { endsWithMore } from "../combat/followUps.js";
@@ -32,8 +33,9 @@ export interface BoundUse extends UseScale {
   name: string;
   /** With every number that the slot or the feature's card decides filled in, and the extras chosen with it. */
   rules: WholeRules;
-  /** Absent for a creature's action, and a sheet's copy of a spell that the Compendium does not have. */
+  /** Absent for a sheet's copy of a spell that the Compendium does not have. */
   owner?: UseOwner;
+  /** Of the whole use. A creature's prints one for each save instead, which stands on the step. */
   dc?: number;
   attack?: number;
   /** Whether this use starts concentration. A later step never does. */
@@ -350,28 +352,99 @@ function printedAmount({ dice, average = 0 }: ActionDamagePart) {
   return { dice: { base: Number(count), sides: Number(sides) }, ...(Number(flat) > 0 && { flat: { base: Number(flat) } }) };
 }
 
-export type UseCreature = Pick<DnD5eEntityDetails, "name" | "role" | "actions">;
+export type UseCreature = Pick<DnD5eEntityDetails, "templateId" | "name" | "role" | "actions" | "traits">;
+/** One row of a stat block that can be used. */
+export type UsableRow = { name: string; description: string; use?: ActionUse };
 
-/** The attack and damage a stat block prints. Whatever else the action does is an added result. */
-export function creatureRules(action: { name: string; description: string }): Pick<BoundUse, "rules" | "dc" | "attack"> {
-  const { attack, hit, saves } = readActionFacts({ name: action.name, text: action.description });
-  const damage = (parts: readonly ActionDamagePart[], half?: true) => parts.map((part): UseResult =>
-    ({ on: "landed", kind: "damage", damageTypes: [part.type], amount: printedAmount(part), ...(half && { half }) }));
-  return {
-    attack: attack?.bonus, dc: saves[0]?.dc,
-    rules: { steps: [
-      ...(attack ? [{ targets: { who: "creatures", count: { base: 1 } } as const, test: { kind: "attack", reach: /\branged\b/i.test(action.description) ? "ranged" : "melee" } as const, results: damage(hit?.parts ?? []) }] : []),
-      // One DC is reviewed for the whole use, so a save against another one stays with the table.
-      ...saves.filter(save => save.dc === saves[0].dc).map(save => ({ targets: { who: "creatures", count: null } as const,
-        test: { kind: "save", ability: save.ability } as const, results: damage(save.damage.parts, save.onSuccess === "half" ? true : undefined) })),
-    ] },
-  };
+type Printed = UseStep & { test: UseTest };
+const FNV = { start: 0x811c9dc5, prime: 0x01000193 };
+/** Which version of a row a form was filled from: a number from all that decides its use. A stat block has no revision for it. */
+export function rowState({ description, use }: UsableRow): number {
+  let hash = FNV.start;
+  for (const char of canonicalJson([description, use ?? null])) hash = Math.imul(hash ^ char.codePointAt(0)!, FNV.prime);
+  return hash >>> 0;
 }
 
-export function bindCreature({ role, actions = [] }: UseCreature, { section, name }: Source<"creatureAction">): Binding {
-  const [action, other] = actions.filter(row => row.actionType === section && row.name === name);
+/** The save DC a step is rolled against and its effect is left with. */
+export const dcAt = ({ rules, dc }: Pick<BoundUse, "rules" | "dc">, step: number) => rules.steps.at(step)?.dc ?? dc;
+
+const sameTest = (one: UseTest, other: UseTest) => one.kind === other.kind && (one.kind !== "save" || other.kind !== "save" || one.ability === other.ability);
+
+/** The attack and the saves a stat block prints, each with the damage that can be read from it. */
+function printedSteps({ name, description }: UsableRow): { attack?: number; steps: Printed[] } {
+  const { attack, hit, saves } = readActionFacts({ name, text: description });
+  const damage = (parts: readonly ActionDamagePart[], half?: true) => parts.map((part): UseResult =>
+    ({ on: "landed", kind: "damage", damageTypes: [part.type], amount: printedAmount(part), ...(half && { half }) }));
+  return { attack: attack?.bonus, steps: [
+    ...(attack ? [{ targets: { who: "creatures", count: { base: 1 } } as const, test: { kind: "attack", reach: /\branged\b/i.test(description) ? "ranged" : "melee" } as const, results: damage(hit?.parts ?? []) }] : []),
+    ...readActionChecks(description).map(({ ability, dc, span }) => {
+      const save = saves.find(row => row.span.start === span.start);
+      return { targets: { who: "creatures", count: null } as const, test: { kind: "save", ability } as const, ...(dc !== undefined && { dc }),
+        results: save ? damage(save.damage.parts, save.onSuccess === "half" ? true : undefined) : [] };
+    }),
+  ] };
+}
+
+/**
+ * What an action does: the attack and damage its text prints, together with what it leaves. A step of `use` goes on the first
+ * printed one with the same test that no step before it took, and any other stands alone. What the text prints and nobody
+ * reviewed is an added result. Each step keeps the DC of its own save. A save that is only repeated, by those under the
+ * effect or at the end of their turns, is the printed one of that ability. Without a number the table marks it.
+ */
+export function creatureRules(action: UsableRow): Pick<BoundUse, "rules" | "attack"> {
+  const { attack, steps: printed } = printedSteps(action), { steps: left = [], effect, note } = action.use ?? {};
+  const taken = new Set<Printed>();
+  const printedDc = (ability: string) => {
+    const all = new Set(printed.flatMap(({ test, dc }) => test.kind === "save" && test.ability === ability ? [dc] : []));
+    return all.size === 1 ? [...all][0] : undefined;
+  };
+  const repeatedDc = ({ targets, test, results }: UseStep) => {
+    if (test?.kind === "save") return targets.who === "affected" ? printedDc(test.ability) : undefined;
+    const ability = results.flatMap(result => result.kind === "effect" ? savesOf(effect, result.variant) : []).find(({ dc }) => dc.kind === "sourceDC")?.ability;
+    return ability && printedDc(ability);
+  };
+  const joined = left.map((step): UseStep => {
+    const found = step.test && printed.find(row => !taken.has(row) && sameTest(row.test, step.test!));
+    const dc = found && step.test?.kind === "save" ? found.dc : repeatedDc(step), known = dc !== undefined && { dc };
+    if (!found) return { ...step, ...known };
+    taken.add(found);
+    // A step with damage of its own says it in place of the text. One with a condition does so for the same damage, and is more beside any other.
+    const own = step.results.filter(({ kind }) => kind === "damage");
+    const says = (one: UseResult, other: UseResult) => one.kind === "damage" && other.kind === "damage" && sameJson([one.damageTypes, one.amount], [other.damageTypes, other.amount]);
+    const dealt = own.some(result => result.if === undefined) ? [] : found.results.filter(result => !own.some(other => says(result, other)));
+    return { ...step, test: found.test, results: [...dealt, ...step.results], ...known };
+  });
+  const rest = printed.filter(row => !taken.has(row) && (row.test.kind === "attack" || row.results.length > 0));
+  return { attack, rules: {
+    steps: [...rest.filter(({ test }) => test.kind === "attack"), ...joined, ...rest.filter(({ test }) => test.kind !== "attack")],
+    ...(effect && { effect }), ...(note !== undefined && { note }),
+  } };
+}
+
+const savesOf = (effect: UseRules["effect"], variant?: string) => (effect?.variants?.find(({ key }) => key === variant)?.rules.saves ?? effect?.saves) ?? [];
+
+/** Its rows by the section they are used from. A trait has none of its own on the turn. */
+export const TRAIT_SECTION = "trait";
+export const usableRows = ({ actions = [], traits = [] }: Pick<UseCreature, "actions" | "traits">): (UsableRow & { section: string })[] => [
+  ...actions.map(row => ({ ...row, section: row.actionType })), ...traits.filter(({ use }) => use).map(row => ({ ...row, section: TRAIT_SECTION })),
+];
+
+/** The source of one of its rows as it is now. */
+export function creatureSource(creature: Pick<UseCreature, "actions" | "traits">, { section, name }: { section: string; name: string }): Source<"creatureAction"> {
+  const row = usableRows(creature).find(other => other.section === section && other.name === name);
+  return { kind: "creatureAction", section, name, state: row ? rowState(row) : 0 };
+}
+
+/** "Fire Breath" of "Fire Breath (Recharge 5–6)": how often it can be used is not what its effect is called. */
+const calledName = (name: string) => name.replace(/(?:\s*\([^()]*\))+$/, "") || name;
+
+export function bindCreature({ templateId, role, ...rows }: UseCreature, { section, name, state }: Source<"creatureAction">): Binding {
+  const [action, other] = usableRows(rows).filter(row => row.section === section && row.name === name);
   if (role === "pc" || !action || other) return refuse("This action is no longer on the stat block.");
-  return { ok: true, use: { name, ...creatureRules(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: timingSpends(section) } };
+  if (rowState(action) !== state) return refuse("This action was changed. Open it again.");
+  const concentration = action.use?.concentration === true;
+  const owner: UseOwner = { kind: "creature", id: templateId, key: `${section}/${name}`, name: calledName(name), concentration };
+  return { ok: true, use: { name, owner, ...creatureRules(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration, command: null, spends: timingSpends(section) } };
 }
 
 /** Whatever a stat block offers. The same reading on both sides. */
@@ -380,10 +453,17 @@ export function bindCreatureUse(creature: UseCreature & SpellCreature, { source,
     : refuse("Choose something on the stat block.");
 }
 
-/** What an effect keeps of the use that left it. Nothing where there is no more to do or to say. */
-export function activeUse({ owner, rules: whole, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveUse | undefined {
+/**
+ * What an effect keeps of the use that left it. Nothing where there is no more to do or to say. The later steps of one part
+ * go with that part alone. `common`: this effect also keeps those of the whole use, which one effect of it does.
+ */
+export function activeUse({ owner, rules: whole, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse, variant?: string, common = true): ActiveUse | undefined {
   // An extra says nothing about later moments.
-  const { effect, steps } = partOf(whole, -1), rules: UseRules = { steps, ...(effect && { effect }), ...(whole.note !== undefined && { note: whole.note }) };
+  const { effect, steps: all } = partOf(whole, -1);
+  const own = all.some(({ part }) => part !== undefined && part === variant);
+  if (!common && !own) return undefined;
+  const steps = all.filter(({ when = ["cast"], part }) => part === undefined ? common || when.includes("cast") : part === variant);
+  const rules: UseRules = { steps, ...(effect && { effect }), ...(whole.note !== undefined && { note: whole.note }) };
   if (!owner || !laterMoments(rules).length && !endsWithMore(rules)) return undefined;
   return { ...structuredClone({ owner, rules }), level, castLevel, characterLevel, modifier,
     ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }) };
@@ -417,7 +497,7 @@ export const effectSource = ({ owner, rules }: { owner?: UseOwner; rules: WholeR
   extra === undefined ? { owner, effect: rules.effect } : { owner: rules.extras?.[extra]?.owner, effect: rules.extras?.[extra]?.effect };
 
 /** What the effects of each owner are filed under. */
-export const OWNER_CATEGORY = { spell: "Spell", feature: "Feature", item: "Item" } as const satisfies Record<UseOwner["kind"], string>;
+export const OWNER_CATEGORY = { spell: "Spell", feature: "Feature", item: "Item", creature: "Monster" } as const satisfies Record<UseOwner["kind"], string>;
 
 /** What the use, or one of its extras, leaves for one variant, or nothing. */
 export function effectOf(use: Pick<BoundUse, "owner" | "rules">, variant?: string, extra?: number): EffectPreset | undefined {

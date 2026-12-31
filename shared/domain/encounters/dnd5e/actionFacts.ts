@@ -153,7 +153,7 @@ const BONUS_CHANGE = /\bto hit\b|\bbonus to (?:[a-z']+ )?attack|[+−-]\d+ (?:bo
 const HIT = /\bHit(?: or Miss)?:\s*(?:The target takes )?/g;
 
 const CLASSIC_SAVE = new RegExp(String.raw`\bDC (\d{1,2}) (${ABILITIES})( or (?:DC \d+ )?(?:${ABILITIES}))? sav(?:ing throw|e)s?\b`, "gi");
-const MODERN_SAVE = new RegExp(String.raw`\b(${ABILITIES}) Saving Throw: DC (\d{1,2})\b`, "g");
+const MODERN_SAVE = new RegExp(String.raw`\b(${ABILITIES}) Saving Throws?: DC (\d{1,2})\b`, "g");
 
 /** The match of a sticky pattern at `at`. */
 function at(pattern: RegExp, text: string, index: number): RegExpExecArray | null {
@@ -356,8 +356,14 @@ function leftoverRisk(text: string, shown: string, claimed: ActionDamage[]): boo
   return changesDamage(rest) || changesDamage(shown);
 }
 
-/** The facts, with every span in the text as given: a rule, creature or option mention is read as the words it shows. */
-export function readActionFacts({ name, text }: { name: string; text: string }): ActionFacts {
+/** Every save the text prints, in its order, also where no damage can be read from it. */
+export function readActionChecks(source: string): Pick<ActionSave, "ability" | "dc" | "span">[] {
+  const { words, placed } = asWords(source);
+  return saveHeaders(maskReferences(words).text).map(({ ability, value, dc }) => placed({ ability, dc: value, span: dc }));
+}
+
+/** The text with every rule, creature or option mention as the words it shows, and the way back to where a span stands in the text as given. */
+function asWords(text: string) {
   const mentions: Array<{ end: number; removed: number }> = [];
   let removed = 0;
   const words = importedAsWords(text, { onWords: (at, tagLength, wordsLength) => {
@@ -365,10 +371,14 @@ export function readActionFacts({ name, text }: { name: string; text: string }):
     removed += tagLength - wordsLength;
     mentions.push({ end, removed });
   } });
-  const facts = readWords({ name, text: words });
-  if (mentions.length === 0) return facts;
   const place = (index: number) => index + (mentions.filter(mention => mention.end <= index).at(-1)?.removed ?? 0);
   const placed = <T extends { span: TextSpan }>(fact: T): T => ({ ...fact, span: { start: place(fact.span.start), end: place(fact.span.end) } });
+  return { words, placed };
+}
+
+/** The facts, with every span in the text as given. */
+export function readActionFacts({ name, text }: { name: string; text: string }): ActionFacts {
+  const { words, placed } = asWords(text), facts = readWords({ name, text: words });
   return {
     saves: facts.saves.map(save => ({ ...placed(save), damage: placed(save.damage) })),
     ...(facts.attack ? { attack: placed(facts.attack) } : {}),

@@ -56,7 +56,7 @@ export const changedEnds = (board: Board, target: number, ends: readonly EffectP
 
 /** What ends while nobody chose: everything that fits, unless the caster ends only one of several. */
 export const defaultEnds = (board: Board, target: number, result: UseResult): EffectPick[] => {
-  if (result.kind !== "end") return [];
+  if (result.kind !== "end" || result.own) return [];
   if (!result.conditions) { const options = endOptions(board, target); return options.length > 1 ? [] : options.map(option => option.pick); }
   const options = conditionOptions(board, target, result.conditions).map(({ condition }) => condition);
   return result.one && options.length > 1 ? [] : conditionPicks(board, target, options);
@@ -105,7 +105,7 @@ function healOutcome(heal: number | "full", member: DnD5eEntity, exact: boolean)
   return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${heal !== "full" && gain < heal ? " (full)" : ""}`;
 }
 
-const changes = ({ damage, heal, tempHp, life, effects, ends }: ResolvedRow) => damage.length > 0 || heal !== undefined || !!tempHp || !!life || effects.length > 0 || ends.length > 0;
+const changes = ({ damage, heal, tempHp, life, effects, ends, endsOwn }: ResolvedRow) => !!endsOwn || damage.length > 0 || heal !== undefined || !!tempHp || !!life || effects.length > 0 || ends.length > 0;
 
 /**
  * What one creature gets from a step, in the viewer's words. A player reads no defenses and no hidden HP. `earlier`: what it
@@ -127,7 +127,7 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
       ({ issue, ruling } = hit);
     } else parts.push(`${sumOf(rows.flatMap(row => row.damage))} damage`);
   }
-  for (const { heal, tempHp, life, effects, ends } of rows) {
+  for (const { heal, tempHp, life, effects, ends, endsOwn } of rows) {
     if (heal !== undefined && life !== "alive") {
       parts.push(healOutcome(heal, member, exact));
       if (spellRiders(board.effects, member.instanceId, "chillTouch").length) issue ??= "Cannot regain HP now. Leave the healing out for this target.";
@@ -144,6 +144,7 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
     }
     const names = [...unique(ends.flatMap(end => end.conditions ?? [])).map(titleCase),
       ...endOptions(board, member.instanceId).filter(({ pick }) => ends.some(end => !end.conditions && end.applicationId === pick.applicationId && end.recipientId === pick.recipientId)).map(({ name }) => name)];
+    if (endsOwn) parts.unshift("Ends this effect");
     if (names.length) parts.push(`Ends ${list.format(names)}`);
   }
   const told = unique(parts.filter(Boolean));
