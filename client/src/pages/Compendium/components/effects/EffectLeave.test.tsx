@@ -5,7 +5,7 @@ import { beforeEach, expect, test } from "vitest";
 import { toEffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
-import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
@@ -135,6 +135,22 @@ test("returning to the edited effect's own address takes the question back", asy
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   shows("Effects");
   expect(variantName()).toHaveValue("Snow storm");
+});
+
+test("narrowing the window under Back's question keeps it above the editor's new dialog, and Cancel puts the address back", async () => {
+  const user = await openFrost();
+  await renameSnow(user);
+  await go(-1);
+  await question();
+
+  act(() => setViewportWidth(390));
+  await user.click(within(await question()).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(currentUrl()).toBe("/compendium?effect=7"));
+  expect(await screen.findByRole("dialog", { name: "Effect editor" })).toBeVisible();
+  // The editor starts on the base rules in its new place.
+  await user.click(screen.getByRole("button", { name: "Snow storm" }));
+  expect(variantName()).toHaveValue("Snow storm");
+  expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull();
 });
 
 test("while a changed effect is being saved, leaving does nothing and asks nothing; saved, it is left at once", async () => {

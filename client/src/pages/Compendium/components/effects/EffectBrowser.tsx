@@ -124,9 +124,14 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
     if (to === null || typeof to === "number") onSelect(to);
   };
   const dirty = !!draft && Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length > 0;
+  // A newer leave declines the one that waits, and so does the start of a save.
+  const ask = (next?: Leaving) => {
+    setLeaving(next);
+    leaving?.onStay?.();
+  };
   const cancel = (to: Exit = "reader") => {
     if (write.isPending) return;
-    if (access || dirty) setLeaving({ onLeave: () => leave(to) });
+    if (access || dirty) ask({ onLeave: () => leave(to) });
     else leave(to);
   };
   const guarded = !!draft && (dirty || write.isPending);
@@ -134,8 +139,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
     if (!guarded) return onLeave();
     if (write.isPending) return onStay?.();
     const next: Leaving = { onLeave, onStay, outside: true };
-    setLeaving(next);
-    leaving?.onStay?.();
+    ask(next);
     return () => setLeaving(current => current === next ? undefined : current);
   });
   useEffect(() => {
@@ -167,6 +171,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
     });
   };
   const save = ({ original, preset }: EffectDraft) => {
+    ask();
     if (!original) return submit({ action: "create", input: preset });
     const patch = changedFields(original.preset, preset);
     if (!Object.keys(patch).length) return edit();
@@ -262,7 +267,8 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
               }} />} />
           : <p role="status" className={browser.status}>Loading effect…</p>}
       />
-      <ConfirmDialog isOpen={!!leaving} title="Discard changes?" message="Your unsaved effect changes will be lost."
+      {/* Narrowing the window opens the editor in a dialog. Mounted again after it, the question stays on top. */}
+      <ConfirmDialog key={String(detailState.isNarrow)} isOpen={!!leaving} title="Discard changes?" message="Your unsaved effect changes will be lost."
         confirmLabel="Discard changes" danger
         historyButtons={leaving?.outside ? "hold" : undefined} returnFocusRef={leaving?.outside ? editorFocus : undefined}
         onConfirm={() => {
@@ -270,10 +276,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
           edit();
           leaving?.onLeave();
         }}
-        onCancel={() => {
-          setLeaving(undefined);
-          leaving?.onStay?.();
-        }} />
+        onCancel={() => ask()} />
       {selected && (dialog === "delete" || dialog === "reset") && <ConfirmDialog isOpen danger
         title={dialog === "delete" ? "Delete effect?" : "Reset to official?"}
         message={dialog === "delete" ? deletionWarning(selected, userId)
