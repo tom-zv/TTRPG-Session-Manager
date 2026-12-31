@@ -98,7 +98,7 @@ test("an addition without an answer is judged only by who is new since it was se
 });
 
 const table = (id: number) => id === 9 ? { templateName: "Elara", role: "pc" as const } : { templateName: "Scout", role: "creature" as const };
-type Members = NonNullable<Parameters<typeof state>[1]>["entityStates"];
+type Members = NonNullable<NonNullable<Parameters<typeof state>[1]>["entityStates"]>;
 /** Six members of an ended fight. 1 and 2 share a turn, as do 5 and 6, who wait in reserve. */
 function ended(change: (board: RosterState) => void = () => {}) {
   const scored = { initiative: 0, initiativeEntered: true };
