@@ -66,11 +66,6 @@ export interface ActionReversal {
   keptArtificerFields?: number[];
   /** Server-only class fields preserved across the whole range. */
   keptFields?: KeptField[];
-  /** Public board corrections made after applying the originals. */
-  repairs?: { operationId: string; step: number }[];
-  /** An earlier Undo can cross a later, still-undone writer's correction. Remember
-   * which changes it inverted, until Redo puts them back in version order. */
-  suspendedRepairs?: { reversalId: string; step: number; change: number }[];
 }
 
 /** One reviewed hit as entered and decided. The outcomes keep prevented recipients, which have no HP event.

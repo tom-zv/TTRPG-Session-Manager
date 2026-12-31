@@ -18,15 +18,13 @@ import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.j
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
 import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
-import { wizardConsequence, type wizardStands } from "./wizardHistory.js";
+import type { wizardStands } from "./wizardHistory.js";
 import { planWizardChanges } from "./wizardReplay.js";
-import { reconcileWizardForms, wizardLinkDependency } from "./wizardReconciliation.js";
 import { onlyPrivateSince } from "./privateWork.js";
 import type { druidStands } from "./druidHistory.js";
 import { FieldReplay } from "./fieldReplay.js";
 import { planPools } from "./sheetPayments.js";
 import { planDruidChanges } from "./druidReplay.js";
-import { appendRepairs, originalSteps, type BoardRepair } from "./boardRepairs.js";
 import { planBeastChanges, type beastStands } from "./beastHistory.js";
 
 export interface ReversalContext extends ActionRun {
@@ -103,7 +101,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     const prior = events[index - 1];
     if (event.type === "stabilize" && prior?.type === "setDeathSaves" && prior.values.targetId === event.values.targetId &&
         prior.values.successes === 3 && prior.values.failures < 3) return false;
-    return event.type !== "remindersDue" && !wizardConsequence(action, index);
+    return event.type !== "remindersDue";
   });
   const entity = (id: number) => board.entityStates.find(row => row.instanceId === id);
   const profile = (id: number) => {
@@ -260,7 +258,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (barrier) return refuse("boundary", barrier);
   const handoff = targets.find(action => !bindingUnchanged(action, context.bindings));
   if (handoff) return refuse("handoff", handoff);
-  const blocker = firstBlocker(history, targets, redo, wizardLinkDependency);
+  const blocker = firstBlocker(history, targets, redo);
   if (blocker) return refuse("dependency", blocker);
   const replay = new FieldReplay(kind, previous);
   const ordered = redo ? targets : [...targets].reverse();
@@ -286,23 +284,13 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const druids = forms();
   const { wizards, casts } = magic();
 
-  const walk = originalSteps(targets, index, redo);
-  if (!walk) return refuse("mismatch");
-  const { steps, suspendedRepairs } = walk;
   const restore: CombatRestore = {
     direction: redo ? "after" : "before",
-    steps,
+    steps: ordered.map(action => action.changes),
     advanceTurn: targets.some(action => action.writeKeys.includes("turn") || action.writeKeys.includes("initiativeOrder")),
   };
-  let restored = restoreCombat(state, restore);
+  const restored = restoreCombat(state, restore);
   if (!restored) return refuse("mismatch");
-  const changes: BoardRepair[] = [];
-  reconcileWizardForms(ordered, restore, restored, context.wizards, wizards, changes);
-  const { repairs, boardReview } = appendRepairs(restore, restored, changes);
-  if (repairs.length) {
-    restored = restoreCombat(state, restore);
-    if (!restored) return refuse("mismatch");
-  }
   const beasts = companions();
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
@@ -311,12 +299,11 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const preview: ReversalPreview = {
     encounterId, runId, version: state.version, kind, anchorOperationId: operationId,
     targets: targets.map(action => ({ operationId: action.operationId, expectedLastReversalId: action.lastReversalId })),
-    ...(boardReview && { boardReview }),
     ...(kept.length && { kept }),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
   return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer, ...fieldPlan,
-    beasts, druids, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
+    beasts, druids, wizards, casts, statistics, targets, restored };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js";
@@ -282,7 +281,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction?.spent);
   const { hunt, sendMark } = reaction ?? {};
   const { resolve } = useSpellResolver({
-    enabled: !!data && (!!hunt?.marked || !!activeWizardForm(data.build, data.play)) && data.calculated.spells.some(row => !row.details),
+    enabled: !!data && !!hunt?.marked && data.calculated.spells.some(row => !row.details),
   });
   const { run: runSheet, refresh, latest } = sheet;
 
@@ -402,7 +401,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         const rules: PcCastRules = { catalog: spell => resolve(catalogSpellRef(spell)) };
         const ending = command.kind === "cast" && endsConcentration(liveSheet, command, rules) ? command : undefined;
         const rimed = command.kind === "cast" && command.winter && command.winter.tempHp?.choice !== "keep" ? command : undefined;
-        if (requiresWizardBoard(liveSheet, command, rules)) {
+        if (requiresWizardBoard(liveSheet, command)) {
           const dispatch = reaction?.sendWizard;
           if (!bound || !dispatch) return PAUSED;
           send = () => dispatch(command);

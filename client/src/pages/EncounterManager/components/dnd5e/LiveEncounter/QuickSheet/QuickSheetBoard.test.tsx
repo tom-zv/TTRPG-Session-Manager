@@ -589,7 +589,7 @@ describe("encounter quick sheet", () => {
       id: "shape" as PcFeatureId, name: "Shape-Shifter", source: { name: "Shape-Shifter", applied: [WIZARD_MARK + "shapeShifter"] },
       classId: entry.id, choices: [], category: "subclass", paragraphs: [], poolIds: [],
     });
-    served.play.wizards = [{ classId: entry.id, form: { temporary: true, at: 8, beast: {
+    served.play.wizards = [{ classId: entry.id, form: { at: 8, beast: {
       name: "Wolf", size: "Medium", source: "XMM", cr: 0.25, ac: 12, hp: 11, speeds: { walk: 40 },
       abilityScores: { str: 14, dex: 15, con: 12, int: 3, wis: 12, cha: 6 },
     } } }];
@@ -599,7 +599,7 @@ describe("encounter quick sheet", () => {
     await user.click(await page().findByRole("button", { name: /^My sheet/i }));
     await user.click(await screen.findByRole("button", { name: "Transmuter · Wolf" }));
     const dialog = within(screen.getByRole("dialog", { name: /Wizard · Level 10/ }));
-    await user.click(dialog.getByRole("button", { name: "End concentration · lose 6 Temporary HP" }));
+    await user.click(dialog.getByRole("button", { name: "End form · lose 6 Temporary HP" }));
     await waitFor(() => expect(socket().emitsOf("encounter:request")[0]?.[0]).toMatchObject({
       baseVersion: 4, requestedEvents: [{ type: "useWizard", values: { targetId: 0,
         command: { kind: "wizard", classId: entry.id, action: { kind: "endShape" } } } }],

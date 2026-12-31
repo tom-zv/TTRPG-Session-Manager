@@ -77,7 +77,7 @@ import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.j
 import { huntersMarks } from "./pcRangerMarkModel.js";
 import { readCompanionBeast } from "./pcRangerBeastModel.js";
 import { readWinterWalker } from "./pcWinterWalkerModel.js";
-import { conflict, playForSheet, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
+import { conflict, project, rangerGrants, rangerPrintings, rejected } from "./pcSheetView.js";
 import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
 import { bondedCompanion, settleRangerPlay } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { addsLinkedFeature, settleBeastAwards } from "shared/domain/encounters/dnd5e/pcBeastAwards.js";
@@ -760,7 +760,7 @@ export async function commandOnLockedSheet(
   const printed = build && await rangerPrintings(connection, build);
   const input = projectPcSheet({
     ranger: build && printed ? pcRangerGrants(build, printed, locked.row.play?.drake) : undefined,
-    entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: playForSheet(locked.row, locked.context), currentHp: locked.currentHp,
+    entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
     inventory: await withWizardPages(connection, locked.context.campaignId, await attachItemRules(connection, items, inventoryViewer(viewer))),
     revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
     context: locked.context, asOf,

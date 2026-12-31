@@ -39,7 +39,7 @@ export async function wizardEncounter(app: WizardTable, duplicate = false, attac
   await board.send({ type: "startCombat", values: {} });
   const owner = await scriptedEncounterClient(await server.connect("/encounter", actor.token), encounterId, actor.user.username);
   const stored = async () => (await snapshots.getSnapshot(encounterId))!;
-  const marker = /beastId|Pack Tactics|wizardChanges|wizardBoard|wizardLive|previousForm|spellId|poolId|useWizard|offeredHp|[Vv]erses|keptFields/;
+  const marker = /beastId|Pack Tactics|wizardChanges|wizardBoard|wizardLive|spellId|poolId|useWizard|keptFields/;
   const send = async (events: DnD5eEncounterEvent[], baseVersion?: number, gm = false) => {
     const result = await emitWithAck(gm ? board.socket : owner.socket, "encounter:request",
       encounterRequest(events, { encounterId, baseVersion: baseVersion ?? (await stored()).version }));

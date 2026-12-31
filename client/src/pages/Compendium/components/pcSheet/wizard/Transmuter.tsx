@@ -5,7 +5,8 @@ import { STONE_BENEFITS, type StoneBenefit, type StonePower } from "shared/DTO/p
 import { canChangeStone, stoneBenefits } from "shared/domain/encounters/dnd5e/pcWizard/stone.js";
 import { ShapeShifter } from "./ShapeShifter.js";
 import { wizardSlots } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
-import { Check, Group, NumberField, slotText, type WizardPanel } from "./controls.js";
+import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { Check, Group, slotText, type WizardPanel } from "./controls.js";
 import styles from "./Wizard.module.css";
 
 const labels: Record<StoneBenefit, string> = {
@@ -20,16 +21,11 @@ function MasterTransmuter({ panel }: { panel: WizardPanel }) {
   const [effect, select] = useState<StonePower>("panacea");
   const [confirm, ask] = useState(false);
   const [payment, pay] = useState("");
-  const [target, me] = useState(false);
-  const [maximum, setMaximum] = useState(0);
   const slot = wizardSlots(sheet, 7).find(row => row.id === payment && row.current);
-  const live = sheet.context.authority.kind !== "persistent";
   const armor = effect === "life" ? sheet.calculated.untrainedArmor : undefined;
-  const personal = effect === "panacea" || effect === "youth";
-  const self = personal && target && !live;
   const use = () => {
     ask(false);
-    void run({ kind: "masterStone", effect, ...(self && { self: true }), ...(slot && { slot: slot.id }) },
+    void run({ kind: "masterStone", effect, ...(slot && { slot: slot.id }) },
       powers[effect] + " · " + (slot ? "slot spent, stone preserved." : "stone consumed."));
   };
   return <Group title="Master Transmuter · Magic action">
@@ -38,13 +34,8 @@ function MasterTransmuter({ panel }: { panel: WizardPanel }) {
         {Object.entries(powers).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select>
     </label>
-    {personal && !live && <Check checked={target} onChange={me}>Apply to myself</Check>}
-    {effect === "panacea" && <>
-      {!self && <NumberField label="Target maximum HP" value={maximum} onChange={setMaximum} />}
-      <p>Heal {Math.floor((self ? sheet.vitals.maxHp : maximum || 0) / 2)} HP. End Poisoned and Petrified. Clear magical contagions, curses and cursed attunements with the GM.</p>
-    </>}
+    {effect === "panacea" && <p>Heal half the target’s maximum HP ({Math.floor(sheet.vitals.maxHp / 2)} for you). End Poisoned and Petrified. Clear magical contagions, curses and cursed attunements with the GM.</p>}
     {effect === "youth" && <p>A willing target loses Exhaustion and appears 3d10 years younger, down to young adulthood.</p>}
-    {personal && !self && <p>The target’s controller applies these changes{live && " on the board"}.</p>}
     {effect === "transformation" && <p>Handle a nonmagical object for 10 minutes. Up to a 10 ft. cube or eight linked 5 ft. cubes. Keep similar size and mass, with equal or lower value.</p>}
     {effect === "life" && <p>Cast Raise Dead using the stone in place of material components. No spell slot required.</p>}
     <label className={styles.field}>Cost
@@ -84,7 +75,6 @@ function Stone({ panel }: { panel: WizardPanel }) {
   const perks = state.lentStone ?? held;
   const carry = new Map([["tiny", 15], ["small", 15], ["medium", 30], ["large", 60], ["huge", 120], ["gargantuan", 120]]);
   const multiplier = carry.get(sheet.entity.size.toLowerCase());
-  const reserve = state.transmuted;
   return <>
     <Group title="Transmuter’s Stone">
       {perks ? <>
@@ -96,38 +86,20 @@ function Stone({ panel }: { panel: WizardPanel }) {
           {state.lentStone ? "Take stone back" : "Lend stone and remove its benefits"}
         </Button>}
       </> : <p>{state.crumbled ? "Stone consumed." : "No stone carried."} Finish a Long Rest to create one.</p>}
-      {!state.stoneReady && perks && <p>Use a slot to cast a Transmutation to change benefits.</p>}
-      {reserve && <p>Last use · {powers[reserve.effect]}{reserve.years && " · " + reserve.years + " years younger"}
-        {reserve.healed !== undefined && " · " + reserve.healed + " HP restored"}</p>}
+      {!state.stoneReady && perks && <p>A Transmutation cast with a slot lets you change its benefits.</p>}
     </Group>
     {canWrite && canChangeStone(sheet, entry) && <StonePicker panel={panel} initial={perks ?? []} />}
     {held && has("masterTransmuter") && <MasterTransmuter panel={panel} />}
   </>;
 }
 
-const alterations = [
-  ["aquatic", "Aquatic Adaptation", "Dash underwater as a Bonus Action."],
-  ["appearance", "Change Appearance", "Advantage on Charisma (Deception)."],
-  ["weapons", "Natural Weapons", "2d6 damage and Advantage on Constitution saves for concentration."],
-] as const;
-
 export function Transmuter({ panel }: { panel: WizardPanel }) {
-  const { sheet, has, state, locked, pool, run } = panel;
-  if (state.form) return <ShapeShifter panel={panel} />;
-  const spell = sheet.calculated.spells.find(row => row.id === state.cast?.spell);
+  const { sheet, has, pool } = panel;
+  if (activeWizardForm(sheet.build, sheet.play)) return <ShapeShifter panel={panel} />;
   return <>
     {has("stone") && <Stone panel={panel} />}
     {has("alteration") && <Group title="Wondrous Alteration">
-      {spell?.name.toLowerCase() === "alter self" || state.alteration ? <>
-        <div className={styles.row}>
-          {alterations.map(([form, label]) => <Button key={form} disabled={locked} aria-pressed={state.alteration === form}
-            onClick={() => void run({ kind: "alter", form }, label + " active.")}>{label}</Button>)}
-        </div>
-        {state.alteration && <>
-          <p>{alterations.find(([form]) => form === state.alteration)?.[2]}</p>
-          <Button variant="ghost" disabled={locked} onClick={() => void run({ kind: "endAlteration" }, "Alter Self ended.")}>End Alter Self</Button>
-        </>}
-      </> : <p>Cast Alter Self and choose your adaptation here.</p>}
+      <p>Alter Self also gives · Aquatic Adaptation, Dash underwater as a Bonus Action · Change Appearance, Advantage on Charisma (Deception) · Natural Weapons, 2d6 damage and Advantage on Constitution saves for concentration.</p>
     </Group>}
     {has("empoweredTransmutation") && <p>Empowered Transmutation · {pool("empoweredTransmutation")?.current} left. Add a level when casting with a slot and no attack roll or saving throw.</p>}
     {has("shapeShifter") && <ShapeShifter panel={panel} />}

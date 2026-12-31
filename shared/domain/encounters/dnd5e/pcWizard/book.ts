@@ -57,23 +57,19 @@ export function wizardBook(sheet: PcSheet, command: Extract<PcSheetCommand, { ki
       if (action.quill && !wizardFeature(build, entry, "quill")) return unavailable("Wizardly Quill is unavailable.");
       const fromScroll = action.from === "scroll";
       if (fromScroll !== (action.arcana !== undefined)) return unavailable("Enter the Intelligence (Arcana) total only for a scroll.");
-      const { gp, minutes } = writingCost(action.from, next.level, !!action.quill);
+      const { gp } = writingCost(action.from, next.level, !!action.quill);
       const paid = payForWriting(play, gp, action.payment);
       if (!paid) return insufficient("You need " + gp + " GP for this spell.");
       const success = !fromScroll || action.arcana! >= 10 + next.level;
-      const scroll = fromScroll ? success ? "success" as const : "failure" as const : undefined;
-      const recorded = withWizard(paid, {
-        ...state, lastCopy: { name: next.name, cost: gp, minutes, scroll },
-        missing: success && previous ? state.missing?.filter(id => id !== previous.id) : state.missing,
-      });
-      if (!success || previous) return { change: { play: recorded } };
+      if (!success) return { change: { play: paid } };
+      if (previous) return { change: { play: withWizard(paid, { ...state, missing: state.missing?.filter(id => id !== previous.id) }) } };
       if (source.spells.length >= PC_LIMITS.entries) return insufficient("The spell list is full.");
       // A copy belongs to this class, never to the level at which the player paid for it.
       const origin = { ...entry.origin, applied: [...entry.origin.applied ?? [], pcSpellMark(next.id, "book", 1, "classLevel")] };
       const classes = build.classes.map(row => row === entry ? { ...entry, origin } : row);
       const result = write([...source.spells, { ...next, inSpellbook: true, availability: "preparable" }], { classes });
       const pages = wizardVolumeBuild(result, sheet.inventory.items);
-      return { change: { play: wizardVolumePlay(pages, recorded, sheet.inventory.items), build: result } };
+      return { change: { play: wizardVolumePlay(pages, paid, sheet.inventory.items), build: result } };
     }
     case "cantrip": {
       const old = classCantrips(build, entry).find(spell => spell.id === action.replace);

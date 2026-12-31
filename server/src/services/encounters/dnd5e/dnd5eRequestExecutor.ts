@@ -516,7 +516,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 ? await payForDruid(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : sheetUse.type === "useWizard"
                 ? await payForWizard(this.transaction as PoolConnection, viewer, member, sheetUse.values, before,
-                    normalizeEffects(rosterState(this.state)).nextId)
+                    rosterState(this.state).effects)
                 : sheetUse.type === "useMark"
                 ? await payForMark(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
@@ -687,13 +687,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
-        const applied = this.applyBoardStep(requested);
-        // Record the server's own consequences before the base executor copies them.
-        this.pcAuthority?.recordConsequences(applied);
-        return applied;
-    }
-
-    private applyBoardStep(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
         const clock = scheduleClock(this.state);
@@ -702,26 +695,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const tracked = this.pcAuthority && processConsequences ? rosterState(this.state) : undefined;
         const before = tracked && { ...tracked, entityStates: tracked.entityStates.map(member => ({ ...member })) };
         const applied = this.applyRequested(requested);
-        if (before) this.pcAuthority?.updateWizards(this.state, applied, before, (targetId, { effect, clearHp }) => {
-            const generated: DnD5eEncounterEvent[] = [];
-            if (effect) {
-                const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.resolveEffect(effect) };
-                this.applyEvent(replay);
-                generated.push(replay);
-            }
-            if (clearHp) {
-                const clear: DnD5eEncounterEvent = { type: "setTempHp", values: { targetId, tempHp: 0 } };
-                this.applyEvent(clear);
-                generated.push(clear);
-            }
-            applied.push(...generated);
-            return generated;
-        });
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
         // Each reviewed hit, and each step of a use, already came through this method. Its settlement only records
         // the outcomes. Running this pass on the outer request would add a second save.
         if (processConsequences) {
-            this.pcAuthority?.updateDruids(this.state);
+            this.pcAuthority?.updateForms(this.state);
             this.pcAuthority?.updateArtificers(this.state, applied);
             if (before) this.pcAuthority?.updateBeasts(this.state);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
@@ -849,7 +827,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (requested.type === "useAction") {
             const plan = this.usePlan;
             if (!plan) throw new Error("Missing action outcome.");
-            const step = (event: DnD5eEncounterEvent) => this.applyBoardStep(event);
+            const step = (event: DnD5eEncounterEvent) => this.applyValidatedEvent(event);
             return applyActionUse(plan, {
                 state: this.state, step,
                 effect: (change, context) => {
@@ -1019,7 +997,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             } };
             // As in an amount-only batch and its Undo, an earlier burial can end a player's part in the fight.
             this.authorizeEvent(hit, reviewer);
-            return this.applyBoardStep(hit);
+            return this.applyValidatedEvent(hit);
         });
         const effects = this.state.effects;
         if (link && recipients && effects) {

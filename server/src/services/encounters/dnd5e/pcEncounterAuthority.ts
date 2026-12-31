@@ -5,11 +5,6 @@ import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsMod
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
 import { hideCompanion, presentCompanion, releaseCompanion, showCompanion, type BeastChange } from "./history/beastHistory.js";
 import { rangerDiedOnBoard } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
-import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { hasWizardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
-import { bindWizard, carryWizardSaves, wizardBoardEffects, type WizardConsequence } from "./wizardBoard.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -31,11 +26,12 @@ import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { artificerBoardEffects, artificerFieldChange, releaseArtificerField, restoreArtificerFields, type ArtificerFieldChange } from "./history/artificerField.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { restoreWizardState, wizardChange, type WizardChange } from "./history/wizardHistory.js";
+import { restoreWizardForms, wizardChange, type WizardChange } from "./history/wizardHistory.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
-import { afterDruidVitals, afterLiveDruidVitals } from "shared/domain/encounters/dnd5e/pcDruid/recovery.js";
+import { afterDruidVitals, afterLiveVitals } from "shared/domain/encounters/dnd5e/pcDruid/recovery.js";
+import { activeWizardForm, afterWizardVitals } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 
 interface LivePc {
   campaignId: number;
@@ -84,8 +80,8 @@ function combatProjection(snapshot: Pick<DnD5eEncounterState, "spends">, instanc
 /** Only the body and equipment in use can change the visible armor of a copy already on the board. */
 function boardArmor(row: PcSheetRow) {
   const { shape, dropped } = row.play?.druid ?? {};
-  const wizard = row.play?.wizards?.flatMap(state => state.singing || state.form ? [[state.classId, state.singing, state.form?.at]] : []);
-  return [(shape || dropped?.length) && [row.binding, shape, dropped], wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
+  const form = row.build && row.play && activeWizardForm(row.build, row.play);
+  return [(shape || dropped?.length) && [row.binding, shape, dropped], form?.at];
 }
 
 /** Read the actual recipient's board HP and conditions, even when the same template has several copies. */
@@ -191,15 +187,7 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], { reset }: { r
   }
   if (reset && pc.row.play && !pc.row.play.tempHp) {
     // The HP from before the fight are back. A body borrowed during it has none of its own left.
-    const play = afterDruidVitals(pc.row.play, false, true);
-    if (play !== pc.row.play) {
-      pc.row.play = play;
-      pc.playChanged = true;
-    }
-  }
-  if (pc.row.play?.wizards?.length) {
-    const play = bindWizard(pc.row.play, !!binding, reset);
-    if (play.tempHp !== pc.row.play.tempHp) pc.row.carryRevision = advance(pc.row.carryRevision);
+    const play = afterDruidVitals(afterWizardVitals(pc.row.play, false, true), false, true);
     if (play !== pc.row.play) {
       pc.row.play = play;
       pc.playChanged = true;
@@ -271,7 +259,7 @@ export interface RestorePoolExtras {
   redo: boolean;
   artificer?: { reactions?: ArtificerReaction[]; fields?: ArtificerFieldChange[] };
   druid?: DruidChange["after"];
-  wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardState>[1] };
+  wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardForms>[1] };
 }
 
 export class PcEncounterAuthority {
@@ -281,8 +269,6 @@ export class PcEncounterAuthority {
   private readonly written = new Set<number>();
   readonly artificerFields: ArtificerFieldChange[] = [];
   readonly druidChanges: DruidChange[] = [];
-  private readonly wizardEvents = new WeakMap<DnD5eEncounterEvent, { change: WizardChange; cause: DnD5eEncounterEvent }>();
-  private journalLength = 0;
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
 
   /** Whether the character's sheet is bound to exactly this combatant. Another copy has no part in its resources. */
@@ -339,34 +325,6 @@ export class PcEncounterAuthority {
 
   readonly wizardChanges: WizardChange[] = [];
 
-  /** Follow each public event on the bound copy alone. Multiple hits in a single operation share a play revision. */
-  updateWizards(
-    state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: RosterState,
-    apply: (id: number, consequence: WizardConsequence) => DnD5eEncounterEvent[],
-  ) {
-    if (state.phase !== "running" || this.selection !== state.id || applied.some(event => event.type === "restoreCombat")) return;
-    for (const member of state.entityStates) {
-      const { templateId, instanceId } = member;
-      const pc = this.pcs.get(templateId);
-      if (this.written.has(templateId) || !this.isBound(templateId, instanceId) || !pc?.row.play || !pc.row.build) continue;
-      if (!pc.row.play.wizards?.length && !applied.some(event => event.type === "damage" && event.values.targetId === instanceId)) continue;
-      const board = rosterState(state);
-      const next = wizardBoardEffects(pc.row.build, pc.row.play, member, applied, before, board, board.effects?.nextId ?? normalizeEffects(board).nextId);
-      if (next.play === pc.row.play) continue;
-      const change = wizardChange(templateId, instanceId, pc.row, next.play);
-      if (change) this.wizardChanges.push(change);
-      pc.row.play = next.play;
-      if (pc.row.playRevision === pc.original.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
-      pc.playChanged = true;
-      const cause = applied.find(event => event.type === "effectChange" &&
-        [...event.values.affectedIds, ...event.values.references].includes(instanceId))
-        ?? applied.find(event => event.type === "nextTurn") ?? applied[0];
-      for (const event of apply(instanceId, next.change)) {
-        if (cause && change) this.wizardEvents.set(event, { change, cause });
-      }
-    }
-  }
-
   updateArtificers(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[]) {
     if (state.phase !== "running" || this.selection !== state.id) return;
     for (const member of state.entityStates) {
@@ -383,42 +341,25 @@ export class PcEncounterAuthority {
   }
 
   /** A form ends with its owner's consciousness, and a borrowed body with its temporary HP. */
-  updateDruids(state: DnD5eEncounterState) {
+  updateForms(state: DnD5eEncounterState) {
     if (state.phase !== "running" || this.selection !== state.id) return;
     for (const member of state.entityStates) {
       const { templateId, instanceId } = member;
       const pc = this.pcs.get(templateId);
-      if (!pc?.row.play?.druid || this.written.has(templateId) || !this.isBound(templateId, instanceId)) continue;
-      const next = afterLiveDruidVitals(pc.row.play, {
+      if (!pc?.row.play || !pc.row.play.druid && !pc.row.play.wizards || this.written.has(templateId) || !this.isBound(templateId, instanceId)) continue;
+      const next = afterLiveVitals(pc.row.play, {
         currentHp: member.currentHp, maxHp: member.maxHp, tempHp: member.tempHp ?? 0, conditions: [],
         exhaustion: member.exhaustion ?? pc.row.play.exhaustion,
       }, member);
-      const change = druidChange(templateId, instanceId, pc.row, { play: next });
-      if (!change) continue;
-      this.druidChanges.push(change);
+      if (next === pc.row.play) continue;
+      const druid = druidChange(templateId, instanceId, pc.row, { play: next });
+      if (druid) this.druidChanges.push(druid);
+      const wizard = wizardChange(templateId, instanceId, pc.row, next);
+      if (wizard) this.wizardChanges.push(wizard);
       pc.row.play = next;
       if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
       pc.playChanged = true;
     }
-  }
-
-  /** Resolve by object identity after all hits have been flattened and any pre-Reset prefix removed.
-   * A client sending the same values never acquires this private evidence. */
-  recordConsequences(events: readonly DnD5eEncounterEvent[]) {
-    events.forEach((event, position) => {
-      if (event.type === "resetEncounter") {
-        this.journalLength = 0;
-        return;
-      }
-      const index = this.journalLength++;
-      const generated = this.wizardEvents.get(event);
-      if (generated) {
-        const trigger = events.indexOf(generated.cause);
-        if (trigger >= 0 && trigger < position) {
-          (generated.change.generated ??= []).push({ index, cause: index - position + trigger, type: generated.cause.type });
-        }
-      }
-    });
   }
 
   /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */
@@ -432,7 +373,7 @@ export class PcEncounterAuthority {
     let play = restoreArtificerReactions(current, row.buildRevision, artificer?.reactions ?? [], redo);
     play = restoreArtificerFields(play, artificer?.fields ?? [], redo);
     play = reverseReactionCasts(play, row.buildRevision, wizard?.casts ?? [], redo);
-    play = restoreWizardState(play, wizard?.state);
+    play = restoreWizardForms(play, wizard?.state);
     play = restoreDruidState(play, druid);
     if (extras?.companionHidden !== undefined) play = extras.companionHidden ? hideCompanion(play) : showCompanion(play);
     if (!stands.size && play === current && !druid) return;
@@ -584,13 +525,6 @@ export class PcEncounterAuthority {
       });
       if (transfer) {
         carry(pc, instance, this.now);
-        if (pc.row.play && state.effects?.pending.length) {
-          const play = carryWizardSaves(pc.row.play, state.effects, instance.instanceId);
-          if (play !== pc.row.play) {
-            pc.row.play = play;
-            pc.playChanged = true;
-          }
-        }
       }
       setBinding(pc, null, { reset: !transfer });
       pc.live = null;

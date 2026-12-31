@@ -65,8 +65,7 @@ function correct(scenario: ReversalScenario, current: ReversalContext, kind: Kin
   const operationId = `correction-${version}`;
   const { targets, kept } = plan.preview;
   const reversal: ActionReversal = { kind, targets, kept, keptFields: plan.keptFields,
-    keptArtificer: [...plan.keptArtificer], keptArtificerFields: plan.keptArtificerFields,
-    repairs: plan.repairs, suspendedRepairs: plan.suspendedRepairs };
+    keptArtificer: [...plan.keptArtificer], keptArtificerFields: plan.keptArtificerFields };
   const history = current.history.map(row => plan.targets.includes(row)
     ? { ...row, isEffective: kind === "redo", lastReversalId: operationId } : row);
   history.push({
@@ -98,7 +97,7 @@ function compare(scenario: ReversalScenario, label: string, a: ReversalContext, 
 }
 
 export function checkReversalSequences(scenario: ReversalScenario, depth: number) {
-  const tally = { sequences: 0, ranges: 0, compared: 0, commits: 0, repairs: 0, redone: 0, swappedUndo: 0, swappedRedo: 0 };
+  const tally = { sequences: 0, ranges: 0, compared: 0, commits: 0, redone: 0, swappedUndo: 0, swappedRedo: 0 };
   // The planner decides which consecutive steps can trade places.
   function swapped(kind: "undo" | "redo", start: ReversalContext, expected: ReversalContext, first: string, second: string) {
     const a = correct(scenario, start, kind, first, { alternate: true });
@@ -146,7 +145,6 @@ export function checkReversalSequences(scenario: ReversalScenario, depth: number
         compare(scenario, "Redo vs original", redo.next, { ...original, state: expected }, key => rewind.skipped.has(key));
         const again = correct(scenario, redo.next, "rewind", id)!;
         compare(scenario, "second Rewind", again.next, rewind.next);
-        if (rewind.next.history.at(-1)?.reversal?.repairs?.length) tally.repairs++;
         tally.commits += 3;
         tally.ranges++;
       } catch (error) {

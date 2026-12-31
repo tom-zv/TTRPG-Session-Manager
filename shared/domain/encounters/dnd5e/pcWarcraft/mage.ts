@@ -93,9 +93,8 @@ export function rememberMageCast(
     if (cast) {
       const { sourceId, spellId, castLevel } = cast;
       const spell = sheet.calculated.spells.find(row => row.id === spellId && row.sourceId === sourceId);
-      const replaced = command.kind === "cast" ? command.wizard?.replaceDamage?.type : undefined;
-      if (spell && relevant(feats, spell, replaced)) {
-        next = { sourceId, spellId, rank: castLevel, at, printing: spell.spellId, replaced };
+      if (spell && relevant(feats, spell)) {
+        next = { sourceId, spellId, rank: castLevel, at, printing: spell.spellId };
       }
     } else if (change.castsSpell) {
       const spell = command.kind === "castItem" ? itemSpell : mageScroll(sheet, command);

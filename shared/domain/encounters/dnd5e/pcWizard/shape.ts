@@ -1,18 +1,15 @@
-import type { PcBuild, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheet, PcSheetCommand, PcSpell } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { WizardState } from "shared/DTO/pcSheets/wizard.js";
-import type { PcCommandResult } from "../pcResources.js";
 import { PC_GRANT_MARK, PC_OWN_MARK, PC_SHARE_MARK, pcClaimedTraining, pcPriorRanks } from "../pcAcquire/marks.js";
 import { pcTrainingOwners } from "../pcAcquire/origins.js";
 import { wizardClass, wizardFeature } from "./features.js";
-import { wizardState, withWizard } from "./state.js";
-import { pcIncapacitated } from "../pcConditions.js";
-import { concentrationDc, needsPricedOrConsumedMaterial } from "../spellcasting.js";
+import { withWizard } from "./state.js";
+import { needsPricedOrConsumedMaterial } from "../spellcasting.js";
 
 type Calculate = typeof import("../pcSheet.js").calculatePcSheet;
-type Change = Extract<PcCommandResult, { ok: true }>["change"];
 
 export function activeWizardForm(build: PcBuild, play: PcPlayState) {
-  const row = play.wizards?.find(state => state.form);
+  const row = play.wizards?.find(state => state.form && !state.form.ended);
   const entry = row && wizardClass(build, row.classId);
   return entry && wizardFeature(build, entry, "shapeShifter") ? row?.form : undefined;
 }
@@ -83,42 +80,16 @@ export function wizardFormSheet(
   return sheet;
 }
 
-/** PHB p. 306, including errata. Replacing the grant does not itself end Polymorph.
- * Reaching zero Temporary HP ends it regardless of which source supplied the last point. */
+/** The form's temporary HP go with it. */
 export function endWizardShape(play: PcPlayState, state: WizardState) {
-  return withWizard(state.form?.temporary && play.tempHp ? { ...play, tempHp: 0 } : play, { ...state, form: undefined });
+  return withWizard(play.tempHp ? { ...play, tempHp: 0 } : play, { ...state, form: state.form && { ...state.form, ended: true } });
 }
 
-export function wizardConcentrationSaves(form: NonNullable<WizardState["form"]>, damage: number[]) {
-  const saves = damage.filter(value => value > 0).map(concentrationDc);
-  return saves.length ? { ...form, saves: [...form.saves ?? [], ...saves] } : form;
-}
-
-export function afterWizardShape(sheet: PcSheet, command: PcSheetCommand, change: Change) {
-  const live = sheet.context.authority.kind !== "persistent";
-  if (live && !change.replacedTempHp) return;
-  for (const before of sheet.play.wizards ?? []) {
-    if (!before.form) continue;
-    const entry = wizardClass(sheet.build, before.classId);
-    if (!entry) continue;
-    const play = change.play ?? sheet.play;
-    const current = wizardState(play, entry);
-    const form = current.form;
-    if (!form || form.at !== before.form.at) continue;
-    const hp = change.currentHp ?? sheet.vitals.currentHp;
-    const replaced = change.replacedTempHp || command.kind === "setTempHp";
-    const state = replaced && form.temporary ? { ...current, form: { ...form, temporary: undefined } } : current;
-    if (live) {
-      if (state !== current) change.play = withWizard(play, state);
-      continue;
-    }
-    if (!play.tempHp || pcIncapacitated({ currentHp: hp, exhaustion: play.exhaustion, conditions: play.conditions })) {
-      change.play = endWizardShape(play, state);
-      continue;
-    }
-    const damage = sheet.vitals.currentHp - hp + sheet.vitals.tempHp - play.tempHp;
-    if (command.kind === "damage" && damage > 0) {
-      change.play = withWizard(play, { ...state, form: wizardConcentrationSaves(form, [damage]) });
-    } else if (state !== current) change.play = withWizard(play, state);
+/** XPHB p. 306. Without temporary HP the form ends, whichever source supplied the last point. */
+export function afterWizardVitals(play: PcPlayState, incapacitated: boolean, noTemp: boolean) {
+  if (!incapacitated && !noTemp) return play;
+  for (const state of play.wizards ?? []) {
+    if (state.form && !state.form.ended) play = withWizard(play, { ...state, form: { ...state.form, ended: true } });
   }
+  return play;
 }

@@ -43,20 +43,16 @@ function dependsOn(later: ActionRecord, writes: ReadonlySet<string>) {
 
 /** Reversal rows toggle originals, they aren't additional combat effects.
  * A later live reader (even one with no delta) depends on the original writer. */
-export function firstBlocker(history: readonly ActionRecord[], targets: ActionRecord[], redo: boolean,
-  journalDependency: (earlier: ActionRecord, later: ActionRecord, redo: boolean) => boolean) {
+export function firstBlocker(history: readonly ActionRecord[], targets: ActionRecord[], redo: boolean) {
   const selected = new Set(targets);
   const writes = new Set<string>();
   const reads = new Set<string>();
-  const earlierTargets: ActionRecord[] = [];
   for (const action of history) {
     if (selected.has(action)) {
-      earlierTargets.push(action);
       for (const key of writesOf(action)) writes.add(key);
       if (redo) for (const key of action.readKeys) reads.add(key);
     } else if (!action.reversal && action.isEffective &&
-        (dependsOn(action, writes) || [...writesOf(action)].some(key => reads.has(key))
-          || earlierTargets.some(target => journalDependency(target, action, redo)))) {
+        (dependsOn(action, writes) || [...writesOf(action)].some(key => reads.has(key)))) {
       return action;
     }
   }
@@ -75,7 +71,7 @@ export function firstBlocker(history: readonly ActionRecord[], targets: ActionRe
     for (const id of changed) {
       const earlier = originals.get(id);
       if (earlier && earlier.version < action.version && !selected.has(earlier) &&
-          (dependsOn(action, writesOf(earlier)) || journalDependency(earlier, action, redo))) return earlier;
+          dependsOn(action, writesOf(earlier))) return earlier;
     }
   }
 }

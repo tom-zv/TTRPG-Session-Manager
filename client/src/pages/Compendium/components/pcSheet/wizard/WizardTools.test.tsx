@@ -89,12 +89,7 @@ test("a cast can create a ward and its owner sees the cost in the quick reader",
   expect(recorder.runs[0]).toMatchObject({ kind: "cast", spellId: ids.shield, wizard: { classId: ids.wizard, createWard: true } });
   await user.click(await screen.findByRole("button", { name: /Abjurer · Ward 14\/14/ }));
   const book = within(screen.getByRole("dialog", { name: /Wizard/ }));
-  await user.clear(book.getByLabelText("Damage before defenses"));
-  await user.type(book.getByLabelText("Damage before defenses"), "10");
-  await user.click(book.getByLabelText("Resistance"));
-  expect(book.getByText(/5 absorbed · 9 ward HP left/)).toBeVisible();
-  await user.click(book.getByRole("button", { name: "Apply to ward and HP" }));
-  expect(await book.findByText(/Arcane Ward · 9 \/ 14 HP/)).toBeVisible();
+  expect(book.getByText(/Arcane Ward · 14 \/ 14 HP/)).toBeVisible();
 });
 
 test("the spellbook filters by class and printing, quotes the scroll check and sends only a deliberate payment", async () => {
@@ -191,7 +186,7 @@ test("a held book lists all its pages but only its current school is available f
   expect(await screen.findByText(/2 of 3 charges/)).toBeVisible();
 });
 
-test("choose the target Beast, keep an existing grant, then see a save and end the form in the quick reader", async () => {
+test("choose the target Beast, keep an existing grant, then end the form in the quick reader", async () => {
   const user = userEvent.setup();
   const base = abjurer();
   const entry = base.build.classes[0];
@@ -217,8 +212,6 @@ test("choose the target Beast, keep an existing grant, then see a save and end t
       });
       if (!result.ok || !result.change.play) throw new Error(JSON.stringify(result));
       const play = result.change.play;
-      const form = play.wizards?.[0].form;
-      if (form) form.saves = [13, 10];
       return { kind: "ok", sheet: reprojectSheet(current, { play, revisions: result.revisions }) };
     },
   });
@@ -230,51 +223,12 @@ test("choose the target Beast, keep an existing grant, then see a save and end t
   await user.click(screen.getByRole("radio", { name: /Keep 18 existing/ }));
   await user.click(screen.getByRole("button", { name: /^Cast with/ }));
   expect(recorder.runs[0]).toMatchObject({ wizard: { classId: ids.wizard, shape: { beastId: 79, keepTemp: true } } });
-  await user.click(await screen.findByRole("button", { name: /Transmuter · Wolf · Save DC 13/ }));
+  await user.click(await screen.findByRole("button", { name: /Transmuter · Wolf/ }));
   const dialog = within(screen.getByRole("dialog", { name: /Wizard/ }));
   expect(dialog.queryByRole("button", { name: /Copy spell/ })).toBeNull();
   expect(dialog.getByText(/Spellbook melded/)).toBeVisible();
   await user.click(dialog.getByText("Bite"));
   expect(dialog.getByText("Apply Prone.")).toBeVisible();
-  expect(dialog.getByText(/Constitution save · DC 13/)).toBeVisible();
-  expect(dialog.getByText(/Next saves · DC 10/)).toBeVisible();
-  await user.click(dialog.getByRole("button", { name: "Save succeeded" }));
-  expect(await dialog.findByText(/Constitution save · DC 10/)).toBeVisible();
-  await user.click(dialog.getByRole("button", { name: /Save failed · end form · keep 18/ }));
-  expect(recorder.runs[2]).toMatchObject({ kind: "wizard", action: { kind: "endShape" } });
-});
-
-test.each([
-  ["Web", "XPHB", false], ["Unseen Servant", "XPHB", false], ["Conjure Animals", "XPHB", false],
-  ["Summon Beast", "XPHB", true], ["Find Familiar", "XPHB", true], ["Conjure Animals", "PHB", true],
-] as const)("the Codex preview and charge button agree for %s (%s)", async (name, source, available) => {
-  const user = userEvent.setup();
-  const base = abjurer();
-  base.context.capabilities.commands.push("wizardVolume");
-  const page = base.build.spellSources[0].spells.find(row => row.id === webId)!;
-  const level = name === "Find Familiar" || name === "Unseen Servant" ? 1 : name === "Conjure Animals" ? 3 : 2;
-  Object.assign(page, { name, source, level, magic: { school: "conjuration", castingUnit: "action", damage: [] } });
-  base.play.preparedSpellIds.push(webId);
-  const inventory = [{ name: "Planecaller's Codex", rowId: "codex", quantity: 1, equipped: true, copy: { attuned: true as const },
-    chargeCapacity: 3, rules: { wizardBook: "codex" as const } }];
-  const sheet = reprojectSheet(base, { inventory });
-  const { recorder } = renderSheet(<SpellsTab layout="compact" />, { sheet });
-  await user.click(screen.getAllByRole("button", { name: "Cast " + name })[0]);
-  expect(!!screen.queryByText(/Only if the Conjuration summons/)).toBe(available);
-  const dialog = within(screen.getByRole("dialog", { name: "Cast " + name }));
-  await user.click(dialog.getByRole("button", { name: new RegExp("^Level " + level + " slot") }));
-  expect(recorder.runs[0]).toMatchObject({ kind: "cast", spellId: webId });
-  await user.click(screen.getByRole("button", { name: "Spellbook" }));
-  await user.click(screen.getByRole("button", { name: "Magic books" }));
-  const button = screen.queryByRole("button", { name: "Use power · 1 charge" });
-  expect(!!button).toBe(available);
-  if (!button) return;
-  expect(button.hasAttribute("disabled")).toBe(name !== "Summon Beast");
-  if (name !== "Summon Beast") {
-    await user.click(screen.getByRole("checkbox", { name: /I summoned a familiar|I chose the option/ }));
-  }
-  await user.click(button);
-  expect(recorder.runs[1]).toMatchObject({ kind: "wizardVolume", action: { kind: "enhance", spell: webId,
-    ...(name !== "Summon Beast" && { oneCreature: true }) } });
-  expect(await screen.findByText(/2 of 3 charges/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: /^End/ }));
+  expect(recorder.runs[1]).toMatchObject({ kind: "wizard", action: { kind: "endShape" } });
 });

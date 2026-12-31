@@ -1,19 +1,15 @@
-import { usePcSheetAdapter } from "../adapter.js";
 import { useState } from "react";
 import type { PcInventoryRow, PcSpellId } from "shared/DTO/pcSheets/types.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { tomeCastingTime } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
-import { deflectionIssue } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { useCatalogCasting } from "../play/SpellActionPreview.js";
-import { codexPower } from "shared/domain/encounters/dnd5e/pcWizard/summons.js";
-import { wizardSource } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
-import { availablePages, inscribedPages, volumeCharges, volumeTrigger } from "shared/domain/encounters/dnd5e/pcWizard/volumePowers.js";
+import type { WizardBook } from "shared/domain/encounters/dnd5e/pcWizard/volumeCatalog.js";
+import { availablePages, inscribedPages, volumeCharges } from "shared/domain/encounters/dnd5e/pcWizard/volumePowers.js";
 import { exchangeOnly, volumeRule } from "shared/domain/encounters/dnd5e/pcWizard/volumes.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { ignoreHeldEnter } from "../play/ReactionUse.js";
-import { Check, Group, type WizardPanel } from "./controls.js";
+import { Group, type WizardPanel } from "./controls.js";
 import { PayForWriting } from "./Writing.js";
 import { bySpell, SpellChecks, SpellSelection } from "./SpellChoices.js";
 import styles from "./Wizard.module.css";
@@ -68,7 +64,7 @@ function Tome({ panel, row, written }: Props & Pick<Pages, "written">) {
   const options = written.filter(spell => spell.eligible && volume.spells.includes(spell.id));
   const spell = options.find(spell => spell.id === page);
   const catalog = useCatalogCasting();
-  const blocked = panel.sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(panel.sheet, spell?.level);
+  const blocked = panel.sheet.calculated.untrainedArmor?.reason;
   const warning = spell && tomeCastingTime(spell, { catalog }).sustained && concentrationWarning(panel.sheet);
   return <>
     <p>Once per dawn · cast a spell you wrote, prepared or not. No slot, verbal or somatic components. Material components still apply.</p>
@@ -90,87 +86,27 @@ function Tome({ panel, row, written }: Props & Pick<Pages, "written">) {
   </>;
 }
 
-function Special({ panel, row }: Props) {
-  const { sheet, state, entry, locked, volume } = panel;
-  const remaining = volumeCharges(row);
-  const record = inscribedPages(state, row);
-  const [target, describe] = useState("");
-  const [charges, spend] = useState(1);
-  const disabled = locked || !row.equipped || remaining < 1;
-  const book = row.rules?.wizardBook;
-  const id = row.rowId;
-  const cast = state.cast;
-  const spell = cast?.volumes?.includes(id) && sheet.calculated.spells.find(row => row.id === cast.spell);
-  const effect = spell && volumeTrigger(row, spell, wizardSource(sheet.build, entry)?.id === spell.sourceId, cast);
-  const question = book === "codex" && spell && codexPower(spell, cast?.rank)?.confirm;
-  const [confirmedAt, confirmOne] = useState<number>();
-  const confirmed = confirmedAt === sheet.revisions.play;
-  const { wizardBoard } = usePcSheetAdapter();
-  const self = sheet.context.authority.kind === "persistent" || wizardBoard;
-  const adjust = (bonus: boolean) => void volume(id, { kind: "adjust", bonus, confirmed: true }, "Reaction used.");
-  const empower = (onSelf: boolean) => spell && void volume(id,
-    { kind: "enhance", spell: spell.id, ...(onSelf && { self: true }), ...(question && confirmed && { oneCreature: true }), confirmed: true }, "Book power used.");
+/** What one charge buys. It is spent on the book in Gear. */
+const powers: Partial<Record<WizardBook, string>> = {
+  chronicle: "Omit verbal and somatic components and materials worth up to 100 GP of a Wizard spell. Provide any costlier materials.",
+  manuscript: "Reaction · impose Disadvantage on a visible creature’s save or Investigation check against your Illusion.",
+  treatise: "Reaction · a creature you see taking damage from your Evocation takes 2d6 extra Force and falls Prone if Large or smaller.",
+  primer: "Give one target Disadvantage on its first save against your Enchantment.",
+  codex: "When a Conjuration summons one creature, it gains Advantage on attack rolls for 1 minute.",
+  verses: "When you cast an Abjuration, grant one visible creature within 30 feet 2d10 Temporary HP.",
+  libram: "Appear Undead for 10 minutes. Undead you haven’t damaged are indifferent. Ends on dealing damage or forcing a save.",
+  archive: "Reaction · after a visible creature within 30 feet makes a D20 Test, add or subtract 1d4 before applying its effects.",
+  atlas: "Reaction when hit · teleport up to 10 feet to a visible unoccupied space. Moving out of range makes the attack miss.",
+  compendium: "Action · transform an unworn, uncarried nonmagical object you touch, 1 ft. on a side or less. A second charge allows 3 ft., a third 5 ft. The new object can’t be worth more than the original.",
+};
+
+function Cover({ panel, row }: Props) {
+  const { sealed } = inscribedPages(panel.state, row);
   return <>
-    {spell && effect && <Group title={spell.name}>
-      <p>{effect}</p>
-      {question && <Check checked={confirmed} onChange={checked => confirmOne(checked ? sheet.revisions.play : undefined)}>{question}</Check>}
-      <div className={styles.row}>
-        {book === "verses" && self && <Button disabled={disabled} onKeyDown={ignoreHeldEnter} onClick={() => empower(true)}>For myself · 1 charge</Button>}
-        <Button disabled={disabled || (!!question && !confirmed)} onKeyDown={ignoreHeldEnter} onClick={() => empower(false)}>
-          {book === "verses" ? self ? "For another creature" : "Roll for the board" : "Use power"} · 1 charge
-        </Button>
-      </div>
-    </Group>}
-    {record.offeredHp !== undefined && <Group title={record.offeredHp + " Temporary HP offered"}>
-      <p>{!self ? "Choose on your encounter sheet." : sheet.vitals.tempHp
-        ? "You have " + sheet.vitals.tempHp + ". Choose which grant to retain." : "Apply this grant on the board."}</p>
-      <div className={styles.row}>
-        <Button disabled={locked} onClick={() => void volume(id, { kind: "acceptHp", replace: false }, "Existing grant kept.")}>{sheet.vitals.tempHp ? "Keep " + sheet.vitals.tempHp : "Decline"}</Button>
-        <Button disabled={locked || !self} onClick={() => void volume(id, { kind: "acceptHp", replace: true }, "New Temporary HP applied.")}>{sheet.vitals.tempHp ? "Replace with " : "Apply "}{record.offeredHp}</Button>
-      </div>
-    </Group>}
-    {book === "verses" && <>
-      <p>{record.sealed ? "Arcane Lock · only designated creatures or your password can open the cover until dispelled." : "Iron lock · DC 20. Touch the cover to seal it as an action."}</p>
-      <Button disabled={locked} onClick={() => void volume(id, { kind: record.sealed ? "unseal" : "seal" }, "Cover updated.")}>
-        {record.sealed ? "Arcane Lock dispelled" : "Seal the cover"}
-      </Button>
-    </>}
-    {book === "libram" && <>
-      <p>Appear Undead for 10 minutes. Undead you haven’t damaged are indifferent. Ends on dealing damage or forcing a save.</p>
-      <Button disabled={record.semblance ? locked : disabled} onKeyDown={ignoreHeldEnter} onClick={() =>
-        void volume(id, { kind: record.semblance ? "endSemblance" : "semblance" }, record.semblance ? "Semblance ended." : "Semblance of undeath active.")}>
-        {record.semblance ? "End semblance" : "Take on semblance · 1 charge"}
-      </Button>
-    </>}
-    {book === "archive" && <>
-      <p>Reaction · after a visible creature within 30 feet makes a D20 Test, before applying its effects.</p>
-      <div className={styles.row}>
-        <Button disabled={disabled} onKeyDown={ignoreHeldEnter} onClick={() => adjust(true)}>Add 1d4 · 1 charge</Button>
-        <Button disabled={disabled} onKeyDown={ignoreHeldEnter} onClick={() => adjust(false)}>Subtract 1d4 · 1 charge</Button>
-      </div>
-    </>}
-    {book === "atlas" && <>
-      <p>Reaction when hit · teleport up to 10 feet to a visible unoccupied space. Moving out of range makes the attack miss.</p>
-      <Button disabled={disabled} onKeyDown={ignoreHeldEnter} onClick={() => void volume(id, { kind: "escape", confirmed: true }, "Reaction used.")}>Teleport · 1 charge</Button>
-    </>}
-    {book === "compendium" && <details className={styles.disclosure}>
-      <summary>Transform an object</summary>
-      <div className={styles.stack}>
-        <p>Action · touch an unworn, uncarried nonmagical object. The new object can’t be worth more than the original.</p>
-        <label className={styles.field}>New object
-          <input value={target} maxLength={PC_LIMITS.label} onChange={event => describe(event.target.value)} />
-        </label>
-        <label className={styles.field}>Maximum size on a side
-          <select value={charges} onChange={event => spend(Number(event.target.value))}>
-            {[1, 2, 3].map(count => <option key={count} value={count} disabled={remaining < count}>
-              {count * 2 - 1} ft. · {count} {count === 1 ? "charge" : "charges"}
-            </option>)}
-          </select>
-        </label>
-        <Button disabled={disabled || !target.trim() || charges > remaining} onKeyDown={ignoreHeldEnter} onClick={() =>
-          void volume(id, { kind: "transform", charges, object: target.trim(), confirmed: true }, "Object transformed.")}>Transform</Button>
-      </div>
-    </details>}
+    <p>{sealed ? "Arcane Lock · only designated creatures or your password can open the cover until dispelled." : "Iron lock · DC 20. Touch the cover to seal it as an action."}</p>
+    <Button disabled={panel.locked} onClick={() => void panel.volume(row.rowId, { kind: sealed ? "unseal" : "seal" }, "Cover updated.")}>
+      {sealed ? "Arcane Lock dispelled" : "Seal the cover"}
+    </Button>
   </>;
 }
 
@@ -178,15 +114,14 @@ function Volume({ panel, row }: Props) {
   const pages = availablePages(panel.sheet, panel.entry, row);
   const rule = volumeRule(row);
   const book = row.rules?.wizardBook;
-  const { lastVolume } = panel.state;
   if (!rule || !book) return null;
   return <Group title={row.name}>
     {rule.school && <p className={styles.meta}>{volumeCharges(row)} of {row.chargeCapacity ?? 3} charges · regain 1d3 at dawn</p>}
     {rule.extra && <p>Choose this book under Prepare after a Long Rest for {rule.extra} extra {rule.extra === 1 ? "spell" : "spells"}.</p>}
     {!row.equipped && rule.school && <p>Equip this book in Gear to use its charges and hold it as a focus.</p>}
     {book === "chronicle" && <p>{row.equipped ? "Held" : "While held"} · Mage Hand, Message and Mind Sliver if you don’t already know them.</p>}
-    {rule.school && <Special row={row} panel={panel} />}
-    {lastVolume?.rowId === row.rowId && <p role="status">{lastVolume.result}</p>}
+    {powers[book] && <p>{powers[book]}</p>}
+    {book === "verses" && <Cover row={row} panel={panel} />}
     {rule.school && row.equipped && <Study panel={panel} row={row} {...pages} />}
     {book === "tongue" && <Tome panel={panel} row={row} written={pages.written} />}
     <details className={styles.disclosure}>

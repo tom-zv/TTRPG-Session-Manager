@@ -879,8 +879,8 @@ export function calculatePcCommandSheet(
 export function calculatePcPlaySheet(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
 ): PcCalculatedSheet {
-  const { calculated, worn } = currentBody(entity, build, play, items, shown);
-  return wizardBonuses(calculated, build, play, worn, shown.vitals, shown.context.authority);
+  const { calculated } = currentBody(entity, build, play, items, shown);
+  return wizardBonuses(calculated, build, shown.context.authority);
 }
 
 /** Read projection. Missing documents use defaults independently of their revisions. */

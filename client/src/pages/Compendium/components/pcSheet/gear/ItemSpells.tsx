@@ -3,7 +3,7 @@ import type { PcInventoryRow, PcItemSpell, PcSheet, PcSheetCommand } from "share
 import { pcArmorCastingIssue } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
 import { pcItemRequirement } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
-import { deflectionIssue, lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
+import { lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, itemSpellLevel } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { useCatalogCasting } from "../play/SpellActionPreview.js";
 import { Button } from "src/components/Button/Button.js";
@@ -108,14 +108,12 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
   const verb = direct ? "Use" : "Cast";
   const castable = canRun(context, "castItem") && !(direct && cost.kind === "atWill");
   const level = itemSpellLevel(spell, catalog);
-  const restricted = !direct && deflectionIssue(sheet, level);
   const warning = !direct && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
     && concentrationWarning(sheet);
   const blocked = !direct && pcArmorCastingIssue(sheet.calculated);
   const unit = cost.kind === "charges" ? "charges" : "uses";
   const reason = needs ? NEEDS_TEXT[needs]
     : blocked ? "Untrained armor prevents casting"
-    : restricted ? "Arcane Deflection · cantrips only"
     : !direct && lostWizardSpell(sheet, spell) ? "One with the Word · spell temporarily lost"
     : castable && left !== undefined && left.current < price ? (cost.kind === "charges" ? "Not enough charges left" : "No uses left")
       : undefined;

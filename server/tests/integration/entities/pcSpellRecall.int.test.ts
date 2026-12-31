@@ -86,7 +86,7 @@ describe.skipIf(!hasWizard)("the imported Boon of Spell Recall", () => {
     expect(recall.pcSpellRecall(features.build)).toBe("active");
   });
 
-  test("matching Counterspell still triggers the ward but never a second refund, even on a later identical spend", async () => {
+  test("a retained slot still recharges the ward, and the next spend rolls again", async () => {
     const made = await wizardWorld(["Shield", "Counterspell", "Dispel Magic"], ["Abjurer", "XPHB"]);
     let sheet = await take(made, await made.prepare(await made.start(19, ["Shield"]), "Shield"));
     const d4 = dice(4);
@@ -105,15 +105,10 @@ describe.skipIf(!hasWizard)("the imported Boon of Spell Recall", () => {
     sheet = await made.cast(sheet, "Counterspell", 4);
     expect(ward(sheet)).toBe(before + 8);
     expect(sheet.play.spent["slot:4"]).toBeUndefined();
-    await made.refuse(sheet, { kind: "resolveSpell", stopped: false });
-    sheet = await made.run(sheet, { kind: "spendPool", poolId: "slot:4", amount: 1 });
-    await made.refuse(sheet, { kind: "resolveSpell", stopped: false });
     d4.mockReturnValue(2);
     sheet = await made.cast(sheet, "Counterspell", 4);
-    expect(sheet.play.spent["slot:4"]).toBe(2);
-    expect(sheet.play.spellRecall).toMatchObject({ retained: false, roll: 2, slotLevel: 4 });
-    sheet = await made.play(sheet, { kind: "resolveSpell", stopped: false });
     expect(sheet.play.spent["slot:4"]).toBe(1);
+    expect(sheet.play.spellRecall).toMatchObject({ retained: false, roll: 2, slotLevel: 4 });
     expect(d4.mock.calls).toEqual([[4], [4], [4]]);
     const undone = await made.undo(19, [made.wizard, made.subclass!, await made.option("feat", boon)]);
     expect(undone.play.spellRecall).toBeUndefined();
@@ -124,7 +119,7 @@ describe.skipIf(!hasWizard)("the imported Boon of Spell Recall", () => {
     let sheet = await take(made, await made.prepare(await made.start(19, ["Charm Person"]), "Charm Person"));
     const d4 = dice(1);
     const charm = (state: PcSheet) => wizardPool(state, state.build.classes[0], "charm")?.current;
-    sheet = await made.play(sheet, { kind: "use", feature: "charm" });
+    sheet = await made.run(sheet, { kind: "spendPool", poolId: wizardPool(sheet, sheet.build.classes[0], "charm")!.id, amount: 1 });
     sheet = await made.cast(sheet, "Charm Person", 1);
     expect(charm(sheet)).toBe(0);
     sheet = await made.cast(sheet, "Charm Person", 2);

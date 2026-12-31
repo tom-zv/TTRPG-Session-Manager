@@ -23,8 +23,8 @@ import { wizardBook, type WizardBookPick } from "./pcWizard/book.js";
 import { arcaneRecoveryBudget } from "./pcWizard/items.js";
 import { splitWizardBoard, requiresWizardBoard, wizardBoardCommand, type WizardBoardUpdate } from "./pcWizard/live.js";
 import { wizardClass } from "./pcWizard/features.js";
-import { activeWizardForm, afterWizardShape } from "./pcWizard/shape.js";
-import { expireVolumeTriggers, reconcileWizardInventory, wizardVolume } from "./pcWizard/volumePowers.js";
+import { activeWizardForm } from "./pcWizard/shape.js";
+import { reconcileWizardInventory, wizardVolume } from "./pcWizard/volumePowers.js";
 import { absorbWizardDamage } from "./pcWizard/pools.js";
 import { wizardPreparationIssue } from "./pcWizard/writing.js";
 import { checkClearcasting, rememberMageCast } from "./pcWarcraft/mage.js";
@@ -33,11 +33,10 @@ import { wizardRest } from "./pcWizard/rest.js";
 import { unavailable } from "./pcWizard/state.js";
 import { wizardAction } from "./pcWizard/actions.js";
 import { pcResolveSpellRecall } from "./pcSpellRecall.js";
-import { commandCastingTime, settleConcentration } from "./pcConcentration.js";
+import { commandCastingTime } from "./pcConcentration.js";
 import { itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
 import { inactiveEtherealnessPools } from "./pcItemEffects.js";
 import { closeWizardChoices, dedicatedWizardCastIssue, wizardCast, wizardSlotPayment } from "./pcWizard/cast.js";
-import { interruptWizardEffects, wizardBloodied } from "./pcWizard/bonuses.js";
 import { applyDamage } from "./entity.js";
 import { planPaladin } from "./pcPaladin/commands.js";
 import { pcPlantGrowth } from "./pcPlantGrowth.js";
@@ -56,7 +55,7 @@ import { recoverWornItemUses } from "./pcWornItemUses.js";
 import { pcMonk } from "./pcMonk/grants.js";
 import { PC_CREATED_SLOT_LIMIT, pcCreatedSlots, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
 import { calculatePcCommandSheet, calculatePcPlaySheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
-import { afterDruidCommand, restDruid } from "./pcDruid/recovery.js";
+import { afterFormCommand, restDruid } from "./pcDruid/recovery.js";
 import { afterDruidCast } from "./pcDruid/calls.js";
 import { planDruid } from "./pcDruid/commands.js";
 import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDruid/spells.js";
@@ -124,7 +123,7 @@ export interface PcCommandOptions {
   /** From the selected item spell in the player-visible catalog, never from the request. */
   mageItemSpell?: MageSpell & { level: number };
   /** Allocated by the board executor under the active encounter lock. */
-  wizardLive?: { effectId: number };
+  wizardLive?: true;
   wizardPick?: WizardBookPick;
   wizardBeast?: { id: number; beast: WizardBeast };
   /** Rules for the locked rows, keyed by carried ID, regardless of link visibility. */
@@ -144,7 +143,6 @@ export interface PcCommandOptions {
 
 interface PcCommandChange {
   wizardBoard?: WizardBoardUpdate;
-  damageTaken?: number;
   /** Planner only. The character accepted a new grant over existing temporary HP, even if the values match. */
   replacedTempHp?: true;
   artificerVitals?: { tempHp: number } | { reaction: true; currentHp?: number };
@@ -820,12 +818,12 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "wizardVolume":
       return wizardVolume(sheet, command, amount => planGear(sheet, {
         kind: "spendCharge", rowId: command.rowId, amount, expected: command.expected,
-      }, options), options.rollDie, !!options.wizardLive);
+      }, options));
     case "wizardBook":
       return wizardBook(sheet, command, options.wizardPick);
     case "wizard": {
       const entry = wizardClass(sheet.build, command.classId);
-      return entry ? wizardAction(sheet, entry, command.action, options.rollDie, !!options.wizardLive) : unavailable("This Wizard is unavailable.");
+      return entry ? wizardAction(sheet, entry, command.action, !!options.wizardLive) : unavailable("This Wizard is unavailable.");
     }
     case "setHp":
       if (!isPcInteger(command.hp, 0, sheet.vitals.maxHp)) return invalid("hp", "HP must fit the current maximum.");
@@ -835,7 +833,6 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       const ward = absorbWizardDamage(sheet, command.amount);
       const { currentHp, tempHp } = applyDamage(sheet.vitals, ward.amount);
       return { change: {
-        damageTaken: ward.amount,
         ...(currentHp !== sheet.vitals.currentHp ? { currentHp } : {}),
         ...(tempHp !== play.tempHp || ward.play !== play ? { play: { ...ward.play, tempHp } } : {}),
       } };
@@ -962,8 +959,8 @@ export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, opt
 
 /** Client only. A redacted build can lack the marks that authorized a projected grant. */
 export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules): PcCommandResult {
-  // A live concentration switch is eligible in the board picker. The board allocates the actual effect ID.
-  const live = requiresWizardBoard(sheet, command, rules) ? { wizardLive: { effectId: 0 } } : {};
+  // The board picker may start or end a form.
+  const live = requiresWizardBoard(sheet, command) ? { wizardLive: true as const } : {};
   return checkedCommand(sheet, command, { ...live, castRules: rules }, command.kind === "cast" || command.kind === "paladin" ? sheet.calculated.spells : undefined);
 }
 
@@ -1039,7 +1036,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   }
   if (armor && (plan.cast || plan.change.castSlot || plan.change.castsSpell)) return conflict("eligibility", armor, "inventory");
   if (plan.cast || plan.change.castsSpell || plan.change.castSlot) {
-    const restricted = !plan.cast && dedicatedWizardCastIssue(resolved, command, options.castRules);
+    const restricted = !plan.cast && dedicatedWizardCastIssue(resolved, command);
     if (restricted) return unavailable(restricted);
     if (sheet.play.druid?.shape && command.kind !== "cast" && command.kind !== "druid" && command.kind !== "rest") {
       if (sheet.play.druid.shape.form === "guardian") return unavailable("End Polymorph before casting.");
@@ -1055,9 +1052,8 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     }
   }
   const timing = commandCastingTime(resolved, command, plan, options.castRules);
-  if (plan.cast && (plan.change.play || command.kind === "cast" && command.wizard?.overchannel)
-    && sheet.revisions.play >= PC_LIMITS.revision) return conflict("resource", "The revision limit has been reached.", "play");
-  const result = plan.cast ? wizardCast(resolved, command.kind === "cast" ? command.wizard : undefined, plan, options, timing) : plan;
+  if (plan.cast && plan.change.play && sheet.revisions.play >= PC_LIMITS.revision) return conflict("resource", "The revision limit has been reached.", "play");
+  const result = plan.cast ? wizardCast(resolved, command.kind === "cast" ? command.wizard : undefined, plan, options) : plan;
   if ("ok" in result) return result;
   const { change } = result;
   rememberMageCast(resolved, command, result, options.mageItemSpell);
@@ -1065,36 +1061,14 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const issue = afterDruidCast(resolved, result.cast, command.druidChoice, change);
     if (issue) return conflict("eligibility", issue, "play");
   }
-  settleConcentration(resolved, command, result, timing);
   if (result.cast && timing && replacesConcentration(timing)) result.takesConcentration = true;
-  // Overchannel damage occurs after the new cast, just like a separate hit (XPHB p174).
-  const took = change.damageTaken ?? (command.kind === "damage" ? command.amount : 0);
-  afterDruidCommand(sheet, command, change);
-  delete change.damageTaken;
+  afterFormCommand(sheet, command, change);
   if (change.items) {
     const paid = change.play ?? sheet.play;
     const play = reconcileWizardInventory(sheet, paid, change.items);
     if (play !== paid) change.play = play;
   }
-  if (change.currentHp !== undefined && (took > 0 || command.kind === "setHp")) {
-    const after = change.play ?? sheet.play;
-    const injured = wizardBloodied(sheet, after, change.currentHp, took > 0);
-    if (injured !== after) change.play = injured;
-  }
-  if (sheet.context.authority.kind === "persistent" && (change.currentHp === 0 || command.kind === "setConditions")) {
-    const after = change.play ?? sheet.play;
-    const interrupted = interruptWizardEffects(after, { ...sheet.vitals, conditions: after.conditions, currentHp: change.currentHp ?? sheet.vitals.currentHp });
-    if (interrupted !== after) change.play = interrupted;
-  }
   if (options.wizardLive && !splitWizardBoard(sheet, command, change)) return unavailable("The board no longer needs this Wizard action.");
-  afterWizardShape(sheet, command, change);
-  const after = change.play ?? sheet.play;
-  const hpChanged = command.kind === "setTempHp" || change.replacedTempHp || change.winterTempHp !== undefined || after.tempHp !== sheet.play.tempHp
-    || took > 0;
-  if (hpChanged) {
-    const expired = expireVolumeTriggers(after, id => sheet.inventory.items.find(item => item.rowId === id)?.rules?.wizardBook === "verses");
-    if (expired !== after) change.play = expired;
-  }
   // Settle the source last. Other classes can replace or clear temporary HP even on a tie.
   if (change.play?.artificer?.field) {
     const raisedField = command.kind === "artificer" && command.action.type === "defensiveField";
@@ -1134,7 +1108,7 @@ function settleCastPayment(sheet: PcSheet, result: Exclude<Plan, Failure>, revis
     change.play = paid;
     if (result.cast) {
       result.cast.slotExpended = !retained;
-      change.play = wizardSlotPayment(sheet, paid, result.cast, retained);
+      if (!retained) change.play = wizardSlotPayment(sheet, paid, result.cast);
     }
   }
 }

@@ -4,9 +4,7 @@ import type { WizardAction, WizardBookAction, WizardState, WizardVolumeAction } 
 import type { WizardFeature } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { type WizardCounter, wizardSlots } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
 import { Button } from "src/components/Button/Button.js";
-import { linkedPools } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { usePcSheetAdapter } from "../adapter.js";
-import { ignoreHeldEnter, useNamedReaction, UseReaction } from "../play/ReactionUse.js";
+import { ignoreHeldEnter } from "../play/ReactionUse.js";
 import styles from "./Wizard.module.css";
 
 export type WizardPanel = {
@@ -17,7 +15,6 @@ export type WizardPanel = {
   state: WizardState;
   has: (key: WizardFeature) => boolean;
   pool: (key: WizardCounter) => PcPoolView | undefined;
-  damage: (amount: number) => Promise<void>;
   run: (action: WizardAction, description: string) => Promise<boolean>;
   write: (action: WizardBookAction, description: string) => Promise<boolean>;
   volume: (rowId: string, action: WizardVolumeAction, description: string) => Promise<boolean>;
@@ -50,22 +47,10 @@ export function NumberField({ label, value, onChange, min = 0, max = 9999 }: {
   </label>;
 }
 
-export function Use({ panel, feature, label, children }: {
-  panel: WizardPanel; feature: Extract<WizardAction, { kind: "use" }>["feature"]; label: string; children?: ReactNode;
-}) {
-  const pool = panel.pool(feature);
-  const { reactions } = usePcSheetAdapter();
-  const reaction = useNamedReaction((row, sheet) => linkedPools(sheet, row).some(cost => cost.id === pool?.id));
-  if (!pool) return null;
-  return <div className={styles.stack}>
-    {children}
-    {reaction && reactions?.use ? <div className={styles.row}>{label} · {pool.current}/{pool.capacity} <UseReaction entry={reaction} /></div>
-      : <Button disabled={panel.locked || !pool.current} onKeyDown={ignoreHeldEnter}
-      onClick={() => void panel.run({ kind: "use", feature }, label + " used.")}>
-      {label} · {pool.current}/{pool.capacity}
-    </Button>}
-  </div>;
-}
+export const signed = (value: number) => (value >= 0 ? "+" : "") + value;
+
+/** The price is paid on the feature's own counter. */
+export const usesLeft = (pool: PcPoolView | undefined) => pool ? " · " + pool.current + " / " + pool.capacity : "";
 
 export const slotText = (pool: PcPoolView) => (pool.kind === "pact" ? "Pact " : "") + "Level " + pool.slotLevel + " · " + pool.current + " left";
 

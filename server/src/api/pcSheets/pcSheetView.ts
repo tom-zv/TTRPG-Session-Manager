@@ -31,7 +31,7 @@ import { isPcMissingLine, pcReviewLines, pcReviewOptionIds } from "shared/domain
 import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { wizardBeastChoices } from "./wizardBeastModel.js";
 import { withWizardPages } from "./wizardVolumes.js";
-import { clearManualWizardConcentration, wizardSpellViews } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
+import { wizardSpellViews } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { pcReplacedReferences } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
@@ -389,13 +389,6 @@ function redactBuild(build: PcBuild, links: LinkScope, marks: ReadonlySet<number
   };
 }
 
-/** Old bound rows can still hold the off-board flag, even between a missing
- * instance and release of the stale binding. Keep the original row for history. */
-export function playForSheet(row: PcSheetRow, context: PcSheetContext) {
-  return row.play && (row.binding || context.authority.kind !== "persistent")
-    ? clearManualWizardConcentration(row.play) : row.play;
-}
-
 /** The one scoped projection for reads, successful writes and conflicts. */
 export async function project(
   connection: PoolConnection, viewer: PcSheetViewer,
@@ -428,7 +421,7 @@ export async function project(
     entity: dnd5eEntityDbToDomain(entity),
     build: row.build && redactBuild(row.build, scope, marks),
     ranger: row.build && printed ? pcRangerGrants(row.build, printed, row.play?.drake) : undefined,
-    play: paladinView(playForSheet(row, context)),
+    play: paladinView(row.play),
     currentHp,
     inventory: await withWizardPages(connection, context.campaignId, items),
     revisions: { build: row.buildRevision, play: row.playRevision, inventory: inventory.revision },

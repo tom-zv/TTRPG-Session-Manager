@@ -88,11 +88,8 @@ test("Tireless follows the class and its award even with overlapping old classes
   expect(rest(short)).toBe(0);
 });
 
-test("a refused mark leaves concentration intact and the last use ends it exactly once", () => {
+test("a refused mark changes nothing and the last use is paid once", () => {
   const sheet = rangerFixture();
-  const classId = "wizard" as PcClassId;
-  sheet.build.classes.push({ id: classId, origin: { name: "Wizard", applied: ["effect.wizard=wizard"] }, level: 1, hitDie: 6 });
-  sheet.play.wizards = [{ classId, concentrating: true }];
   sheet.play.spent[favored] = 4;
   const before = structuredClone(sheet);
   expect(cast(resolve(sheet)).ok).toBe(false);
@@ -101,7 +98,6 @@ test("a refused mark leaves concentration intact and the last use ends it exactl
   const result = cast(resolve(sheet));
   if (!result.ok) throw new Error(JSON.stringify(result.issue));
   expect(result.change.play?.spent[favored]).toBe(4);
-  expect(result.change.play?.wizards?.[0]?.concentrating).toBeUndefined();
 });
 
 test("Wild Shape still blocks a free mark without touching its payment", () => {

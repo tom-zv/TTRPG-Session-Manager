@@ -23,8 +23,6 @@ export interface HistoryPreview {
   anchorOperationId: string;
   /** Original operations in chronological order, including their current reversal guards. */
   targets: { operationId: string; expectedLastReversalId: string | null }[];
-  /** Opaque guard when a sheet update can change the reviewed board result without advancing the encounter. */
-  boardReview?: string;
   /** Only for the GM: what a rewind does not give back and its Redo does not take again, by character and pool ID.
    * Absent when it keeps nothing. */
   kept?: KeptPool[];

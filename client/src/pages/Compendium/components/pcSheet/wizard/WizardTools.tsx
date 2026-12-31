@@ -4,6 +4,7 @@ import type { PcClass, PcClassId, PcSheet, PcSpellId, PcSpellSource } from "shar
 import type { WizardAction, WizardBookAction } from "shared/DTO/pcSheets/wizard.js";
 import { isWizard, wizardClass, wizardFeature, wizardTradition } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { wizardPool, wardPool } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
+import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { wizardSource, wizardSpells, wizardState } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -22,24 +23,12 @@ type Page = "tradition" | "prepare" | "copy" | "scrolls" | "safekeeping" | "volu
 function activePower(sheet: PcSheet, entry: PcClass) {
   const state = wizardState(sheet.play, entry);
   const ward = wardPool(sheet, entry);
-  if (state.cast?.volumes?.length && sheet.inventory.items.some(row =>
-    row.equipped && volumeRule(row) && state.cast?.volumes?.includes(row.rowId))) return "Book power";
   if (ward) return "Ward " + ward.current + "/" + ward.capacity;
   if (state.portent) return state.portent.slice(0, wizardPool(sheet, entry, "portent")?.current ?? 0).join(" · ");
-  if (state.singing) return "Singing";
-  if (state.deflection) return "Cantrips only";
   if (state.surges) return "Power surges " + state.surges;
-  if (state.mind) return "Mind active";
-  if (state.horizon) return "Event Horizon";
-  if (state.density) return "Density changed";
-  if (state.bead) return "Bead ready";
-  if (state.form) return state.form.beast.name + (state.form.saves?.length ? " · Save DC " + state.form.saves[0] : "");
+  const form = activeWizardForm(sheet.build, sheet.play);
+  if (form) return form.beast.name;
   if (state.crumbled) return "Stone spent";
-  if (state.cast?.backlash) return "Backlash " + state.cast.backlash;
-  if (state.cast && !state.cast.resolved && state.cast.slot
-    && (!state.cast.slot.retained || wizardFeature(sheet.build, entry, "surge"))
-    && sheet.calculated.spells.some(row =>
-    row.id === state.cast?.spell && /^(counterspell|dispel magic)$/i.test(row.name))) return "Resolve spell";
   return undefined;
 }
 
@@ -53,7 +42,7 @@ function WizardButton({ entry, book }: { entry: PcClass; book: boolean }) {
     <Button size="sm" ref={anchor} icon={<FiBookOpen aria-hidden="true" />} aria-haspopup="dialog" onClick={() => setOpen(true)}>
       {tradition || "Spellbook"}{status ? " · " + status : ""}
     </Button>
-    {open && <WizardDialog classId={entry.id} initial={status === "Book power" ? "volumes" : tradition ? "tradition" : "prepare"} onClose={() => setOpen(false)} anchor={anchor} />}
+    {open && <WizardDialog classId={entry.id} initial={tradition ? "tradition" : "prepare"} onClose={() => setOpen(false)} anchor={anchor} />}
   </>;
 }
 
@@ -78,17 +67,9 @@ export function WizardDialog({ classId, initial, onClose, anchor, exchange }: {
   const submit = async (request: { kind: "wizard"; action: WizardAction } | { kind: "wizardBook"; action: WizardBookAction }, description: string) => {
     if (command.locked) return false;
     setNotice("");
-    const describe = (next: PcSheet) => {
-      if (request.kind === "wizardBook" && request.action.kind === "copy") {
-        const result = wizardState(next.play, entry).lastCopy;
-        if (result) return result.name + (result.scroll === "failure" ? " failed. The scroll was destroyed." :
-          result.scroll ? " copied. The scroll was destroyed." : " copied.") + " " + result.cost + " GP spent.";
-      }
-      return description;
-    };
-    const outcome = await command.submit({ ...request, classId, expected }, { describe });
+    const outcome = await command.submit({ ...request, classId, expected }, { describe: () => description });
     if (outcome?.kind !== "ok") return false;
-    setNotice(describe(outcome.sheet));
+    setNotice(description);
     return true;
   };
   const spells = wizardSpells(sheet, entry);
@@ -97,11 +78,6 @@ export function WizardDialog({ classId, initial, onClose, anchor, exchange }: {
     sheet, entry, spells, exchange, state: wizardState(sheet.play, entry),
     has: key => !!wizardFeature(sheet.build, entry, key),
     pool: key => wizardPool(sheet, entry, key),
-    damage: async amount => {
-      const describe = (next: PcSheet) => "Ward " + (wardPool(next, entry)?.current ?? 0) + " · HP " + next.vitals.currentHp + " · Temporary " + next.vitals.tempHp;
-      const outcome = await command.submit({ kind: "damage", amount, expected }, { describe });
-      if (outcome?.kind === "ok") setNotice(describe(outcome.sheet));
-    },
     run: (action, description) => submit({ kind: "wizard", action }, description),
     write: (action, description) => submit({ kind: "wizardBook", action }, description),
     volume: async (rowId, action, description) => {
@@ -121,15 +97,16 @@ export function WizardDialog({ classId, initial, onClose, anchor, exchange }: {
   if (canRun(context, "wizardVolume") && sheet.inventory.items.some(volumeRule)) pages.push(["volumes", "Magic books"]);
   if (panel.canWrite) pages.push(["copy", "Copy spell"]);
   pages.push(["scrolls", "Scrolls"], ["safekeeping", "Backups"]);
-  if (panel.state.form) pages.splice(1);
-  const current = pages.some(([key]) => page === key) ? page : panel.state.form ? "tradition" : "prepare";
+  const melded = !!activeWizardForm(sheet.build, sheet.play);
+  if (melded) pages.splice(1);
+  const current = pages.some(([key]) => page === key) ? page : melded ? "tradition" : "prepare";
   const section = { volumes: Volumes, tradition: Tradition, prepare: PrepareSpells, copy: CopySpell, scrolls: Scrolls, safekeeping: Safekeeping };
   const Section = section[current];
   const prep = sheet.calculated.spellPreparation.find(row => row.sourceId === wizardSource(sheet.build, entry)?.id);
   return <Dialog isOpen title={entry.origin.name + " · Level " + entry.level} onClose={onClose} returnFocusRef={anchor} keepScrollOnReturn>
     <div className={styles.dialog}>
       <div className={styles.stack}>
-        <p className={styles.meta}>{panel.state.form ? "Spellbook melded" : spells.filter(row => row.inSpellbook).length + " in book"}
+        <p className={styles.meta}>{melded ? "Spellbook melded" : spells.filter(row => row.inSpellbook).length + " in book"}
           {prep && " · " + prep.count + " / " + prep.limit + " prepared"} · DC {panel.dc}</p>
         <div role="group" aria-label="Wizard tools" className={styles.row}>
           {pages.map(([key, title]) => <Button key={key} aria-pressed={key === current} variant={key === current ? "primary" : "secondary"}

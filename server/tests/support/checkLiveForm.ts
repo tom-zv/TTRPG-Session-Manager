@@ -17,14 +17,14 @@ export function formHistory(
   const url = `/api/dnd5e/encounters/${encounterId}/history`;
   const originals = async () => {
     const result = await asToken(app.http.get(url), app.gm.token).query({ mine: 0, undone: 'show' }).expect(200);
-    expect(result.text).not.toMatch(/keptFields|suspendedRepairs|boardLink|guardianAt|concentrationSaves|druidChanges/);
+    expect(result.text).not.toMatch(/keptFields|druidChanges/);
     return (result.body as EncounterHistory).entries.filter(row => !row.reversal);
   };
   const latest = async () => (await originals())[0].operationId;
   const review = async (id: string, kind: 'undo' | 'rewind' | 'redo') => {
     if (kind === 'undo') return (await originals()).find(row => row.operationId === id)!.correction;
     const result = await asToken(app.http.get(`${url}/${id}/rewind-preview`), app.gm.token).query({ kind }).expect(200);
-    expect(result.text).not.toMatch(/keptFields|suspendedRepairs|boardLink|guardianAt|concentrationSaves|druidChanges/);
+    expect(result.text).not.toMatch(/keptFields|druidChanges/);
     return result.body as RewindPreview;
   };
   const reverse = async (id: string, kind: 'undo' | 'rewind' | 'redo') => {

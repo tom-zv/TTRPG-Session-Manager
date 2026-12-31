@@ -4,6 +4,7 @@ import type { DnD5eEntityState } from "../entity.js";
 import { druidFormHours, druidState, INNERVATE_SLOT, pcFormUser } from "./rules.js";
 import { guardianPool } from "./guardian.js";
 import { setBeastUses } from "./beastUses.js";
+import { afterWizardVitals } from "../pcWizard/shape.js";
 import { pcIncapacitated } from "../pcConditions.js";
 import { setPoolSpent, setSpentCount } from "../pcPoolCounts.js";
 
@@ -104,23 +105,26 @@ export function afterDruidVitals(play: PcPlayState, incapacitated: boolean, noTe
 }
 
 /** Projecting a live copy and committing the board must end the same forms. */
-export function afterLiveDruidVitals(
+export function afterLiveVitals(
   play: PcPlayState, vitals: PcVitals, combat: Pick<DnD5eEntityState, "conditions" | "deathSaveFailures">,
 ) {
   const conditions = combat.conditions ?? [];
   const died = combat.deathSaveFailures >= 3 || vitals.exhaustion >= 6
     || [...vitals.conditions, ...conditions].some(({ name }) => /^dead$/i.test(name.trim()));
-  return afterDruidVitals(play, died || pcIncapacitated(vitals, conditions), !vitals.tempHp || died, died);
+  const incapacitated = died || pcIncapacitated(vitals, conditions);
+  const noTemp = !vitals.tempHp || died;
+  return afterDruidVitals(afterWizardVitals(play, incapacitated, noTemp), incapacitated, noTemp, died);
 }
 
-export function afterDruidCommand(
+/** Out of a fight the sheet ends its own forms. */
+export function afterFormCommand(
   sheet: PcSheet, command: import("shared/DTO/pcSheets/types.js").PcSheetCommand,
   change: Extract<import("../pcResources.js").PcCommandResult, { ok: true }>["change"],
 ) {
-  if (!sheet.play.druid || command.kind === "druid") return;
+  if (command.kind === "druid" || !sheet.play.druid && !change.play?.wizards && !sheet.play.wizards) return;
   if (sheet.context.authority.kind !== "persistent" || (!change.play && change.currentHp === undefined)) return;
   const play = change.play ?? sheet.play;
-  const next = afterLiveDruidVitals(play, { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp,
+  const next = afterLiveVitals(play, { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp,
     tempHp: play.tempHp, conditions: play.conditions, exhaustion: play.exhaustion }, { conditions: [], deathSaveFailures: 0 });
   if (next !== play) change.play = next;
 }

@@ -13,43 +13,18 @@ export function wizardRest(sheet: PcSheet, rest: Extract<PcRest, { completed: tr
     state.prepare = long ? "long" : wizardFeature(sheet.build, entry, "memorize") ? "short" : undefined;
     state.cantrip = long ? true : undefined;
     state.stoneReady = long && wizardFeature(sheet.build, entry, "stone") ? true : undefined;
-    delete state.transmuted;
     state.mastery = long && wizardFeature(sheet.build, entry, "mastery") ? true : undefined;
     state.scrivener = long && wizardFeature(sheet.build, entry, "scrivener") ? true : undefined;
     state.awaken = !long && wizardFeature(sheet.build, entry, "awakened") ? true : undefined;
-    delete state.cast;
-    delete state.lastVolume;
-    state.volumes = state.volumes?.map(row => ({
-      ...row, semblance: undefined, offeredHp: undefined, ...(rest.kind === "long" && rest.dawn && { usedTongue: undefined }),
-    }));
-    delete state.eye;
-    delete state.seeInvisible;
-    delete state.usedThisTurn;
-    delete state.illusions;
-    delete state.memory;
-    delete state.singing;
-    delete state.deflection;
-    delete state.deflectionAt;
-    delete state.deflectionTurn;
-    delete state.deflectionBuried;
-    delete state.bloodied;
-    delete state.density;
-    if (long) delete state.concentrating;
-    delete state.horizon;
-    delete state.bead;
-    if (state.form?.temporary && play.tempHp) play = { ...play, tempHp: 0 };
+    if (rest.kind === "long" && rest.dawn) state.volumes = state.volumes?.map(row => ({ ...row, usedTongue: undefined }));
+    if (state.form && !state.form.ended && play.tempHp) play = { ...play, tempHp: 0 };
     delete state.form;
-    delete state.previousForm;
-    delete state.formHistory;
-    delete state.openingFormAt;
-    delete state.alteration;
     if (long) {
       delete state.scroll;
       delete state.overchannel;
       state.lost = state.lost?.flatMap(row => row.rests > 1 ? [{ ...row, rests: row.rests - 1 }] : []);
       if (state.future && play.exhaustion < sheet.play.exhaustion) state.future--;
       if (!state.future) delete state.future;
-      delete state.outcome;
       const portent = wizardPool(sheet, entry, "portent");
       state.portent = portent && rollDie ? Array.from({ length: portent.capacity }, () => rollDie(20)) : undefined;
     } else if (rest.arcaneRecovery?.classId === entry.id) {

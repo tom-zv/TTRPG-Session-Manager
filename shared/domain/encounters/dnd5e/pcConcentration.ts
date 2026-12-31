@@ -1,23 +1,13 @@
-import type { PcPlayState, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { PcCommandResult } from "./pcResources.js";
 import { chosenCasting, itemCastSpell, pcCastTiming, replacesConcentration, scrollCastingTime, tomeCastingTime, walkerSpell, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
-import { heldWizardConcentration, wizardCastingTime } from "./pcWizard/cast.js";
-import { wizardState, withWizard } from "./pcWizard/state.js";
-import { isWizard, wizardFeature } from "./pcWizard/features.js";
+import { wizardCastingTime } from "./pcWizard/cast.js";
 
 type Plan = Omit<Extract<PcCommandResult, { ok: true }>, "ok" | "revisions">;
 
-/** What a class keeps on the sheet itself. The board's own hold need not include it. */
-export function sheetConcentration(sheet: PcSheet): string | undefined {
-  return heldWizardConcentration(sheet);
-}
-
-/** Show the owner of the concentration the next casting would replace. */
-export function concentrationWarning(sheet: PcSheet) {
-  const held = heldWizardConcentration(sheet);
-  if (held) return "Ends " + held;
-  const board = sheet.context.authority.kind === "live" && sheet.context.authority.combat.isConcentrating;
-  return board ? "End the previous concentration effect on the combat board" : undefined;
+/** The reminder on a cast that needs concentration, while the board holds another. */
+export function concentrationWarning({ context: { authority } }: PcSheet) {
+  return authority.kind === "live" && authority.combat.isConcentrating ? "End the previous concentration effect on the combat board" : undefined;
 }
 
 /** Whether this cast would end the caster's concentration. */
@@ -25,14 +15,6 @@ export function endsConcentration(sheet: PcSheet, command: PcSheetCommand, rules
   if (command.kind !== "cast") return false;
   const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);
   return !!spell && replacesConcentration(wizardCastingTime(sheet, spell, command.payment, command.wizard, chosenCasting(spell, command, rules)));
-}
-
-/** Which concentration the sheet itself holds, to compare with later. Passing rounds and pending saves do not change it. */
-export function sheetFocus({ play }: PcSheet) {
-  return JSON.stringify([
-    play.wizards?.map(({ classId, form, alteration, density, horizon, concentrating }) => [classId, form?.at, alteration, density, horizon, concentrating])
-      .filter(row => row.slice(1).some(value => value !== undefined)),
-  ]);
 }
 
 /** Dedicated actions have already verified their grant, focus, spell, and price.
@@ -51,8 +33,6 @@ export function commandCastingTime(
   const sustain = { longCast: false, sustained: true };
   if (command.kind === "wizard") {
     const { action } = command;
-    if (action.kind === "density" || action.kind === "horizon" || action.kind === "alter"
-      || action.kind === "concentrate" && action.active) return sustain;
     if (action.kind === "useScrivener" || action.kind === "useScroll") {
       const state = sheet.play.wizards?.find(row => row.classId === command.classId);
       const scroll = action.kind === "useScroll" ? state?.scrolls?.[action.index] : undefined;
@@ -74,28 +54,4 @@ export function commandCastingTime(
     if (spell) return pcCastTiming(spell, { payment: { kind: "item" }, castLevel: spell.level }, rules);
   }
   if (command.kind === "druid" && command.action.kind === "guardian") return sustain;
-}
-
-/** XPHB p363. Interrupt the old casting, never the new one that the same command just paid for.
- * Shape-Shifter's board link and owned HP are settled by wizardCast and splitWizardBoard. */
-export function settleConcentration(sheet: PcSheet, command: PcSheetCommand, plan: Plan, timing?: PcCastTiming) {
-  const { change } = plan;
-  const start = change.play ?? sheet.play;
-  let play: PcPlayState = start;
-  if (!(timing && replacesConcentration(timing))) return;
-  for (const entry of sheet.build.classes.filter(isWizard)) {
-    const state = wizardState(play, entry);
-    const action = command.kind === "wizard" && entry.id === command.classId && command.action;
-    // The board and tracked spells each own their checks and expiry. Only an
-    // untracked casting off the board needs a manual Durable Magic flag.
-    const sustained = sheet.context.authority.kind === "persistent" && timing.sustained;
-    play = withWizard(play, {
-      ...state,
-      alteration: action && action.kind === "alter" ? state.alteration : undefined,
-      density: action && action.kind === "density" ? state.density : undefined,
-      horizon: action && action.kind === "horizon" ? state.horizon : undefined,
-      concentrating: sustained && wizardFeature(sheet.build, entry, "durableMagic") ? true : undefined,
-    });
-  }
-  if (play !== start) change.play = play;
 }

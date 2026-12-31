@@ -45,7 +45,6 @@ describe.skipIf(!hasWizard)("Wizard spellbook and spells after resting", () => {
     const copy = { kind: "copy", spellId: made.ids["Detect Magic"], from: "scroll", arcana: 10, payment: "purse" } as const;
     const request = { kind: "wizardBook", expected: expected(sheet), classId: ID, action: copy };
     sheet = await made.book(sheet, copy);
-    expect(sheet.play.wizards?.[0].lastCopy).toMatchObject({ minutes: 120, cost: 50, scroll: "failure" });
     expect(sheet.calculated.copperValue).toBe(8000);
     expect(held(sheet, "Detect Magic")).toBeUndefined();
     await made.command(request).expect(409);

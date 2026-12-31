@@ -1,6 +1,5 @@
 import type { PcBuild, PcClass, PcClassId, PcFeatureChoice, PcPlayState, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { STONE_BENEFITS, type StoneBenefit, type WizardState, type WizardStoneAction } from "shared/DTO/pcSheets/wizard.js";
-import { slottedCast } from "./cast.js";
 import { wizardFeature } from "./features.js";
 import { wizardSlots, wizardSpend } from "./pools.js";
 import { unavailable, wizardState, withWizard, type WizardPlan } from "./state.js";
@@ -36,23 +35,20 @@ export function stoneAnswers(benefits: StoneBenefit[] | undefined, potent: boole
 export function canChangeStone(sheet: PcSheet, entry: PcClass) {
   const state = wizardState(sheet.play, entry);
   if (state.stoneReady) return true;
-  if (state.crumbled || !state.cast || state.cast.triggered || !slottedCast(sheet, state)) return false;
-  return !!(state.lentStone || stoneBenefits(sheet.build, entry))
-    && sheet.calculated.spells.some(row => row.id === state.cast?.spell && row.magic?.school === "transmutation");
+  return !state.crumbled && !!(state.lentStone || stoneBenefits(sheet.build, entry));
 }
 
-export function wizardStone(sheet: PcSheet, entry: PcClass, action: WizardStoneAction, rollDie?: (sides: number) => number): WizardPlan {
+export function wizardStone(sheet: PcSheet, entry: PcClass, action: WizardStoneAction): WizardPlan {
   const { build, play } = sheet;
   const state = wizardState(play, entry);
   if (!wizardFeature(build, entry, "stone")) return unavailable("Transmuter’s Stone is unavailable.");
   const held = stoneBenefits(build, entry);
   const potent = !!wizardFeature(build, entry, "potentStone");
-  const update = (benefits: StoneChange["benefits"], fields: Partial<WizardState>, next: PcPlayState = play, hp?: number): WizardPlan => {
+  const update = (benefits: StoneChange["benefits"], fields: Partial<WizardState>, next: PcPlayState = play): WizardPlan => {
     if (!sheet.context.capabilities.editBuild) return unavailable("You cannot change the stone on this sheet.");
     return { change: {
       ...(action.kind === "masterStone" && action.effect === "life" && { castsSpell: true as const }),
       stone: { classId: entry.id, benefits }, play: withWizard(next, { ...state, ...fields }),
-      ...(hp !== undefined && { currentHp: hp }),
     } };
   };
   if (action.kind === "stone") {
@@ -62,8 +58,7 @@ export function wizardStone(sheet: PcSheet, entry: PcClass, action: WizardStoneA
       return unavailable("Choose distinct benefits after a Long Rest or a slotted Transmutation.");
     }
     const lentStone = state.lentStone && !state.stoneReady ? benefits : undefined;
-    return update(lentStone ? undefined : benefits, { lentStone, crumbled: undefined, stoneReady: undefined,
-      cast: state.cast ? { ...state.cast, triggered: true } : undefined });
+    return update(lentStone ? undefined : benefits, { lentStone, crumbled: undefined, stoneReady: undefined });
   }
   if (action.kind === "takeStone") {
     if (state.crumbled || !state.lentStone || held) return unavailable("You have no loaned stone to take back.");
@@ -76,24 +71,6 @@ export function wizardStone(sheet: PcSheet, entry: PcClass, action: WizardStoneA
   if (action.kind !== "masterStone" || !wizardFeature(build, entry, "masterTransmuter")) return unavailable("Master Transmuter is unavailable.");
   const slot = wizardSlots(sheet, 7).find(row => row.id === action.slot);
   if (action.slot && !slot?.current) return unavailable("A level 7 or higher slot can preserve your stone.");
-  if (action.self && (!["panacea", "youth"].includes(action.effect) || sheet.context.authority.kind !== "persistent")) {
-    return unavailable("Use the encounter to apply this benefit to live vitals.");
-  }
-  let next = slot ? wizardSpend(play, slot) : play;
-  let hp: number | undefined;
-  const transmuted: NonNullable<WizardState["transmuted"]> = { effect: action.effect };
-  if (action.effect === "youth") {
-    if (rollDie) transmuted.years = rollDie(10) + rollDie(10) + rollDie(10);
-    if (action.self) next = { ...next, exhaustion: 0 };
-  }
-  if (action.effect === "panacea" && action.self) {
-    hp = Math.min(sheet.vitals.maxHp, sheet.vitals.currentHp + Math.floor(sheet.vitals.maxHp / 2));
-    transmuted.healed = hp - sheet.vitals.currentHp;
-    next = { ...next, conditions: next.conditions.filter(row => !/^(poisoned|petrified)$/i.test(row.name.trim())) };
-  }
-  if (slot) return { change: {
-    ...(action.effect === "life" && { castsSpell: true as const }), play: withWizard(next, { ...state, transmuted }),
-    ...(hp !== undefined && { currentHp: hp }),
-  } };
-  return update(undefined, { crumbled: true, transmuted }, next, hp);
+  if (slot) return { change: { ...(action.effect === "life" && { castsSpell: true as const }), play: wizardSpend(play, slot) } };
+  return update(undefined, { crumbled: true });
 }

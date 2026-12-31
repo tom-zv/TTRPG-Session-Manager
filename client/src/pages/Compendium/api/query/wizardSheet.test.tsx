@@ -11,14 +11,9 @@ import { usePcSheet } from "./usePcSheet.js";
 
 const viewer = { userId: 2, isGm: false, campaignId: 3 };
 const path = "/api/dnd5e/entities/:id/pc-sheet";
-const variants = [
-  { build: wizardBuild("bladesinger", "bladesong"), play: wizardPlay({ singing: true }), ac: 16, walk: 40, wis: 1, str: 8 },
-  { build: wizardBuild("war", "durableMagic"), play: wizardPlay({ concentrating: true }), ac: 14, walk: 30, wis: 3, str: 8 },
-  { build: wizardBuild("transmuter", "shapeShifter"), play: wizardPlay({ form: { beast: wolf, at: 1, temporary: true } },
-    { tempHp: 11 }), ac: 12, walk: 40, wis: 1, str: 14 },
-];
-
-test.each(variants)("cached command, gear update and reread keep Wizard AC $ac and speed $walk once", async ({ build, play, ac, walk, str, wis }) => {
+test("cached command, gear update and reread keep the worn Beast's AC, speed and Strength", async () => {
+  const build = wizardBuild("transmuter", "shapeShifter");
+  const play = wizardPlay({ form: { beast: wolf, at: 1 } }, { tempHp: 11 });
   const initial = wizardSheet(build, play, { revisions: { play: 2, build: 4 } }, ["setInspiration"]);
   const sheet = { ...initial, wizardBeasts: [{ ...wolf, id: 123 }] };
   const later = { ...sheet, play: { ...play, inspired: true }, revisions: { ...sheet.revisions, play: 3 } };
@@ -27,7 +22,7 @@ test.each(variants)("cached command, gear update and reread keep Wizard AC $ac a
   const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, id));
   await waitFor(() => expect(result.current.data?.revisions.play).toBe(2));
   const check = () => expect(result.current.latest()).toMatchObject({
-    calculated: { ac: { total: ac }, speeds: { walk }, abilities: { str: { score: str } }, saves: { wis: { total: wis } } },
+    calculated: { ac: { total: 12 }, speeds: { walk: 40 }, abilities: { str: { score: 14 } } },
     wizardBeasts: [{ id: 123 }], revisions: { build: 4, play: 3 },
   });
   await act(async () => {

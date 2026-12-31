@@ -1,4 +1,4 @@
-import type { PcBuild, PcClass, PcPlayState, PcSheet, PcSpell, PcSpellId, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcPlayState, PcSheet, PcSpell, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardState } from "shared/DTO/pcSheets/wizard.js";
 import type { PcCommandResult } from "../pcResources.js";
 import { sameJson } from "../../../sameJson.js";
@@ -34,14 +34,6 @@ export function withWizard(play: PcPlayState, next: WizardState): PcPlayState {
   return sameJson(play.wizards, rows) ? play : { ...play, wizards: rows };
 }
 
-/** The manual Durable Magic marker never transfers to or from the board. */
-export function clearManualWizardConcentration(play: PcPlayState) {
-  for (const state of play.wizards ?? []) {
-    if (state.concentrating) play = withWizard(play, { ...state, concentrating: undefined });
-  }
-  return play;
-}
-
 /** Only a class's own book. An extra list belonging to a feature does not share it. */
 export function wizardSource(build: PcBuild, entry: PcClass): PcSpellSource | undefined {
   const [own, duplicate] = build.spellSources.filter(row => row.classId === entry.id && !row.featureId);
@@ -74,7 +66,7 @@ export function reconcileWizards(build: PcBuild, stored: PcPlayState): PcPlaySta
   let play = stored;
   for (const saved of stored.wizards ?? []) {
     const entry = wizardClass(build, saved.classId);
-    if (saved.form?.temporary && (!entry || !wizardFeature(build, entry, "shapeShifter"))) play = { ...play, tempHp: 0 };
+    if (saved.form && !saved.form.ended && (!entry || !wizardFeature(build, entry, "shapeShifter"))) play = { ...play, tempHp: 0 };
     if (!entry) {
       play = withWizard(play, { classId: saved.classId });
       continue;
@@ -92,22 +84,14 @@ export function reconcileWizards(build: PcBuild, stored: PcPlayState): PcPlaySta
     }
     if (state.scroll && !books.has(state.scroll)) delete state.scroll;
     const requires: Partial<Record<keyof WizardState, WizardFeature>> = {
-      eye: "thirdEye", seeInvisible: "thirdEye", illusions: "reality", memory: "memories", portent: "portent", overchannel: "overchannel", singing: "bladesong",
-      surges: "surge", concentrating: "durableMagic", deflection: "deflection", deflectionAt: "deflection", deflectionTurn: "deflection", deflectionBuried: "deflection", mind: "mind", bead: "abeyance",
-      lost: "word", horizon: "horizon", density: "density", form: "shapeShifter", previousForm: "shapeShifter", formHistory: "shapeShifter", familiar: "undeadBook", bloodied: "harvest", alteration: "alteration",
-      outcome: "future", future: "future", stoneReady: "stone", lentStone: "stone", crumbled: "stone", transmuted: "masterTransmuter",
+      portent: "portent", overchannel: "overchannel", surges: "surge", lost: "word", form: "shapeShifter", future: "future",
+      stoneReady: "stone", lentStone: "stone", crumbled: "stone",
     };
     for (const [field, feature] of Object.entries(requires)) {
       if (field in state && !wizardFeature(build, entry, feature)) delete state[field as keyof WizardState];
     }
     if (state.portent) state.portent = state.portent.slice(0, wizardFeature(build, entry, "greaterPortent") ? 3 : 2);
     if (state.lost) state.lost = state.lost.map(row => ({ ...row, spells: row.spells.filter(id => books.has(id)) })).filter(row => row.spells.length);
-    const held = (id: PcSpellId) => build.spellSources.some(source => source.spells.some(spell => spell.id === id));
-    if (state.usedThisTurn && !wizardFeature(build, entry, state.usedThisTurn)) delete state.usedThisTurn;
-    if (state.memory && !held(state.memory.spell)) delete state.memory;
-    state.illusions = state.illusions?.filter(row => held(row.spell));
-    if (state.cast && !held(state.cast.spell)) delete state.cast;
-    if (state.bead && !held(state.bead.spell)) delete state.bead;
     play = withWizard(play, state);
   }
   for (const key of Object.keys(play.spent) as (keyof typeof play.spent)[]) {

@@ -4,6 +4,7 @@ import type { WizardBeastChoice, WizardCasting } from "shared/DTO/pcSheets/wizar
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { RichText } from "../../RichText/RichText.js";
+import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { Group, type WizardPanel } from "./controls.js";
 import styles from "./Wizard.module.css";
 
@@ -56,29 +57,24 @@ export function ShapeChoice({ sheet, value, choose, uses }: {
           Replace with {current.hp} Temporary HP from Polymorph
         </label>
       </Group> : <p>Gain {current.hp} Temporary HP.</p>}
-      {!value?.keepTemp && <p>Any of the spell’s {current.hp} Temporary HP left when it ends will vanish.</p>}
+      <p>Temporary HP left when it ends will vanish.</p>
     </>}
   </div>;
 }
 
 export function ShapeShifter({ panel }: { panel: WizardPanel }) {
-  const { state: { form }, pool, locked, run, sheet } = panel;
-  const spell = form?.beast;
+  const { pool, locked, run, sheet } = panel;
+  const form = activeWizardForm(sheet.build, sheet.play);
   const { wizardBoard } = usePcSheetAdapter();
   const needsBoard = !wizardBoard && sheet.context.authority.kind !== "persistent";
-  return <Group title={spell ? "Shape-Shifter · " + spell.name : "Shape-Shifter"}>
+  return <Group title={form ? "Shape-Shifter · " + form.beast.name : "Shape-Shifter"}>
     {form ? <>
       <p>{form.beast.source} · CR {rating(form.beast.cr)} · AC {sheet.calculated.ac.total} · {movement(form.beast)}</p>
       <p>Retain mental scores, memories, speech, proficiencies, class features and feats. Gear is melded. Cast only Transmutations without priced or consumed materials.</p>
       <p>Concentration · up to 1 hour. Losing all Temporary HP ends the spell.</p>
-      {!!form.saves?.length && <>
-        <p role="status">Constitution save · DC {form.saves[0]}</p>
-        {form.saves.length > 1 && <p>Next saves · DC {form.saves.slice(1).join(", ")}</p>}
-        <Button disabled={locked} onClick={() => void run({ kind: "maintainShape" }, "Concentration maintained.")}>Save succeeded</Button>
-      </>}
       {needsBoard && <p>Use the encounter board to end this spell.</p>}
       <Button disabled={locked || needsBoard} onClick={() => void run({ kind: "endShape" }, "Shape-Shifter ended.")}>
-        {form.saves?.length ? "Save failed · end form" : "End concentration"} · {form.temporary ? "lose " : "keep "}{sheet.vitals.tempHp} Temporary HP
+        End form · lose {sheet.vitals.tempHp} Temporary HP
       </Button>
       {[...form.beast.traits ?? [], ...form.beast.actions ?? []].map((action, i) => <details key={i} className={styles.disclosure}>
         <summary><RichText inline text={action.name} /></summary>

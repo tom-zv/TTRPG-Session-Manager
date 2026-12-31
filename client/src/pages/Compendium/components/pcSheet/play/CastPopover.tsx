@@ -11,7 +11,6 @@ import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { paladinCastDialog } from "./paladin/PaladinCast.js";
 import { druidSpellBlock } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
-import { deflectionIssue, heldWizardConcentration } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, chosenCasting, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
@@ -45,7 +44,6 @@ const paymentKey = (payment: PcCastingPayment) => "poolId" in payment ? `${payme
 
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   if (sheet.calculated.untrainedArmor) return "Untrained armor";
-  if (deflectionIssue(sheet, spell.level)) return "Arcane Deflection · cantrips only";
   if (activeWizardForm(sheet.build, sheet.play) && !canCastTransmuted(spell)) return "Unavailable in Beast form";
   const atlas = castPoolId(spell);
   if (atlas && needsAtlas(sheet, atlas)) return "Carry your magical map";
@@ -181,7 +179,6 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const artificer = useArtificerCast(sheet, spell);
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const catalog = useCatalogCasting();
-  const wizardHeld = heldWizardConcentration(sheet);
   const warning = concentrationWarning(sheet);
   const timing = useCastingTimePending(spell) && (!!reactions?.use || !!warning || !!markBoard?.marked);
   if (!spell || retired) return null;
@@ -196,8 +193,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
-  // A Wizard's effect, a mark and a quarry each have their own words for what ends.
-  const reminder = !wizardHeld && !markBoard?.marked && !quarry ? warning : undefined;
+  // A mark and a quarry each have their own words for what ends.
+  const reminder = !markBoard?.marked && !quarry ? warning : undefined;
   const castingFacts = details ?? catalog?.(spell);
   const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
   const casting = [
@@ -331,14 +328,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
                 onClick={() => void cast(option)}
               >
                 <span>{[choiceLabel(option), castNeedsConcentration(spell, option, rules) && reminder,
-                  wizardHeld && castNeedsConcentration(spell, option, rules) && "Ends " + wizardHeld,
                   markBoard?.marked && !quarry && castNeedsConcentration(spell, option, rules) && "Ends " + markBoard.ends].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>
             ))}
           </div>
           </>
-        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? (spell.binding || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
+        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? (spell.binding || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
         <CommandNote command={command} />
       </div>
     </Popover>

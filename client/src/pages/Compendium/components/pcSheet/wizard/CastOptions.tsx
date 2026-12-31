@@ -1,16 +1,14 @@
 import { useState } from "react";
 import type { PcClass, PcPoolId, PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
-import { volumeCharges, volumeTrigger } from "shared/domain/encounters/dnd5e/pcWizard/volumePowers.js";
 import { replacesConcentration } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { useCatalogCasting } from "../play/SpellActionPreview.js";
-import { castCounter, grantIllusion, wizardCastChoices, wizardCastingTime } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
+import { castCounter, wizardCastChoices, wizardCastingTime } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { isWizard, wizardFeature, type WizardFeature } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { wizardPool } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
 import { wizardSource, wizardState } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { Button } from "src/components/Button/Button.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { PcCastChoice } from "../play/CastPopover.js";
 import { ignoreHeldEnter } from "../play/ReactionUse.js";
 import { ShapeChoice } from "./ShapeShifter.js";
@@ -24,13 +22,12 @@ type Props = {
   cast: (choice: PcCastChoice, options?: WizardCasting) => Promise<void>;
 };
 
-type Switch = Exclude<keyof WizardCasting, "classId" | "restore" | "replaceDamage" | "obscure" | "shape">;
+type Switch = Exclude<keyof WizardCasting, "classId" | "restore" | "shape">;
 const switches: Record<Switch, string> = {
   createWard: "Create Arcane Ward",
   overchannel: "Overchannel · maximum damage this turn",
   split: "Split Enchantment · effective level +1",
   empower: "Empowered Transmutation · effective level +1",
-  phantasmal: "Summon as an Illusion",
   splinter: "Splintered Summons · two spirits with half HP",
   thralls: "Undead Thralls · effective level +1",
   bead: "Arcane Abeyance · store for one hour",
@@ -48,16 +45,9 @@ function SpellNotes({ sheet, entry, spell, choices }: Pick<Props, "sheet" | "spe
   const illusion = has("improvedIllusions") && magic.school === "illusion";
   const damage = !!magic.damage.length;
   return <>
-    {sheet.inventory.items.map(row => {
-      const effect = choices.map(({ castLevel, payment }) => volumeTrigger(row, spell, own, {
-        rank: castLevel,
-        options: own && has("phantasmal") && grantIllusion(spell, payment) ? { classId: entry.id, phantasmal: true } : undefined,
-      })).find(Boolean);
-      return effect && volumeCharges(row) > 0 ? <p key={row.rowId}>{row.name} · {row.rules?.wizardBook === "codex" && "Only if the Conjuration summons one creature. "}{effect} Resolve under Magic books when casting.</p> : null;
-    })}
     {illusion && <p>No verbal component{distance && distance >= 10 ? " · range " + (distance + 60) + " ft." : ""}</p>}
     {illusion && /^minor illusion$/i.test(spell.name) && <p>Bonus Action · sound and image together</p>}
-    {has("phantasmal") && choices.some(row => grantIllusion(spell, row.payment)) && <p>Free use · Illusion with half HP</p>}
+    {has("phantasmal") && /^summon (beast|fey)$/i.test(spell.name) && choices.some(row => row.payment.kind === "freeUse") && <p>Free use · Illusion with half HP</p>}
     {has("potentCantrip") && !spell.level && damage && <p>Miss or successful save · half damage only</p>}
     {has("sculpt") && magic.school === "evocation" && <p>Sculpt Spells · protect {1 + spell.level} at base level, one more per level above it</p>}
     {has("empoweredEvocation") && magic.school === "evocation" && own && damage && <p>One damage roll can add Intelligence ({modifier >= 0 && "+"}{modifier})</p>}
@@ -72,11 +62,9 @@ function SpellNotes({ sheet, entry, spell, choices }: Pick<Props, "sheet" | "spe
 type Offered = ReturnType<typeof wizardCastChoices> & { choice: PcCastChoice };
 
 function Configure({ sheet, spell, entry, offer, brief, locked, cast }: Pick<Props, "sheet" | "spell" | "brief" | "locked" | "cast"> & { entry: PcClass; offer: Offered }) {
-  const { options, rank, restore, types, choice } = offer;
+  const { options, rank, restore, choice } = offer;
   const [draft, update] = useState<WizardCasting>({ classId: entry.id });
-  const [name, setName] = useState("");
   const state = wizardState(sheet.play, entry);
-  const selected = types.findIndex(row => row.type === draft.replaceDamage?.type && row.spell === draft.replaceDamage?.spell);
   const repeated = state.overchannel ?? 0;
   const catalog = useCatalogCasting();
   const timing = wizardCastingTime(sheet, spell, choice.payment, draft, { catalog, brief });
@@ -85,8 +73,8 @@ function Configure({ sheet, spell, entry, offer, brief, locked, cast }: Pick<Pro
   const pool = (key: Switch) => key in castCounter ? wizardPool(sheet, entry, castCounter[key as keyof typeof castCounter]) : undefined;
   const error = chosen.some(key => draft[key] && key in castCounter && !pool(key)?.current)
     || (!!draft.shape && !sheet.wizardBeasts?.some(beast => beast.id === draft.shape?.beastId))
-    || (!!draft.restore && !restore.some(row => row.id === draft.restore)) || (draft.replaceDamage && selected < 0);
-  const active = chosen.some(key => draft[key]) || draft.shape || draft.restore || draft.replaceDamage || name.trim();
+    || (!!draft.restore && !restore.some(row => row.id === draft.restore));
+  const active = chosen.some(key => draft[key]) || draft.shape || draft.restore;
   return <>
     {chosen.map(key => {
       const uses = pool(key);
@@ -104,22 +92,10 @@ function Configure({ sheet, spell, entry, offer, brief, locked, cast }: Pick<Pro
         {restore.map(row => <option key={row.id} value={row.id}>Recover {row.label} · {row.spent} spent</option>)}
       </select>
     </label>}
-    {options.replaceDamage && <label className={styles.field}>Awakened Spellbook · hold your book
-      <select value={selected} onChange={event => {
-        const other = types[Number(event.target.value)];
-        update({ ...draft, replaceDamage: other && { spell: other.spell, type: other.type } });
-      }}>
-        <option value="-1">Keep the damage type</option>
-        {types.map((row, index) => <option key={row.spell + row.type} value={index}>{row.type} · {row.name}</option>)}
-      </select>
-    </label>}
-    {options.obscure && <label className={styles.field}>Alter Memories · creature unaware of charm
-      <input maxLength={PC_LIMITS.label} value={name} placeholder="Creature name" onChange={event => setName(event.target.value)} />
-    </label>}
     {active && !error && warning && <p role="status">{replacesConcentration(timing)
       ? warning + "." : "Your current Concentration continues."}</p>}
     <Button variant="primary" disabled={locked || !!error || !active} onKeyDown={ignoreHeldEnter}
-      onClick={() => void cast(choice, { ...draft, ...(name.trim() && { obscure: name.trim() }) })}>
+      onClick={() => void cast(choice, draft)}>
       Cast with {choice.label}
     </Button>
   </>;

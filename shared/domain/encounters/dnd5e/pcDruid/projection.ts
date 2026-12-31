@@ -8,7 +8,7 @@ import { pcAcceptedTraits } from "../pcAcquire/traits.js";
 import { itemArmorClass } from "../pcItemEffects.js";
 import { pcArmorBonus, pcArmorWearer } from "../pcVitals.js";
 import { druidState, pcFormUser, type PcDruid } from "./rules.js";
-import { afterLiveDruidVitals } from "./recovery.js";
+import { afterLiveVitals } from "./recovery.js";
 import { withInnervate } from "./innervate.js";
 import { fluidSnapshot } from "./shapechanger.js";
 import { guardianPool, guardianSnapshot, wornGuardian } from "./guardian.js";
@@ -167,7 +167,7 @@ function circleEffects(sheet: PcCalculatedSheet, druid: PcDruid) {
 
 /** Resolve the current body and its equipment together, including an expired live form. */
 function druidBody(build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], authority: PcSheetAuthority) {
-  if (authority.kind === "live" && play.druid) play = afterLiveDruidVitals(play, authority.vitals, authority.combat);
+  if (authority.kind === "live" && play.druid) play = afterLiveVitals(play, authority.vitals, authority.combat);
   const hide = wornGuardian(items, play.druid);
   const druid = pcFormUser(build, !!hide || play.druid?.shape?.form === "guardian");
   if (!druid) return { play, worn: items };

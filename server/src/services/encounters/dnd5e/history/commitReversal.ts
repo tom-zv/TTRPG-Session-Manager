@@ -109,7 +109,7 @@ export async function prepareReversal(
 
   // Together with the marks, in this transaction. Nothing may be refused after this. Once per character: a second write
   // would start from the locked counts again and take back the first.
-  const { keptArtificer, keptArtificerFields, keptFields, repairs, suspendedRepairs } = plan;
+  const { keptArtificer, keptArtificerFields, keptFields } = plan;
   const redo = plan.preview.kind === "redo";
   const sequence = redo ? plan.targets : [...plan.targets].reverse();
   for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(),
@@ -157,8 +157,6 @@ export async function prepareReversal(
       kind, round, turnIndex, ...(turn?.id != null && { occurrence: { id: turn.id, slotId: turn.slot.id } }), visibility, participants,
       reversal: { kind, targets, ...(kept && { kept }), ...(keptArtificer.size && { keptArtificer: [...keptArtificer] }),
         ...(keptArtificerFields.length && { keptArtificerFields }),
-        ...(repairs.length && { repairs }),
-        ...(suspendedRepairs.length && { suspendedRepairs }),
         ...(keptFields.length && { keptFields }) },
       pcAuthority: bindings.filter(binding => involved.has(binding.instanceId)),
       changes: [], readKeys: [], writeKeys: [],

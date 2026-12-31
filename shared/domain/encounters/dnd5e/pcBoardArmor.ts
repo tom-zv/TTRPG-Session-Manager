@@ -3,13 +3,10 @@ import { druidArmor } from "./pcDruid/projection.js";
 import { wizardFeature } from "./pcWizard/features.js";
 import { activeWizardForm } from "./pcWizard/shape.js";
 
-/** A spell or a song can change this copy's AC without changing the saved template.
- * A War Wizard can be concentrating on a board spell with no private Play document. */
+/** A Beast's body, or a War Wizard concentrating on a board spell, changes this copy's AC without changing the saved template. */
 export function hasWizardArmor(build: PcBuild | null, play: PcPlayState | null, concentrating: boolean) {
-  if (!build) return false;
-  return !!(play && activeWizardForm(build, play)) || build.classes.some(entry =>
-    (concentrating && wizardFeature(build, entry, "durableMagic"))
-    || (play?.wizards?.some(row => row.classId === entry.id && row.singing) && wizardFeature(build, entry, "bladesong")));
+  return !!build && (!!(play && activeWizardForm(build, play))
+    || concentrating && build.classes.some(entry => wizardFeature(build, entry, "durableMagic")));
 }
 
 export function pcBoardArmor(sheet: PcSheet) {

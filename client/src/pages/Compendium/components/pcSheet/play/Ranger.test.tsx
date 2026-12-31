@@ -1,7 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
-import type { PcClassId, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PcManualPoolId } from "shared/DTO/pcSheets/types.js";
 import { favored, rangerFixture, tireless } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -24,17 +24,14 @@ const button = (name: string) => screen.getByRole("button", { name });
 test.each(["full", "quick"] as const)("%s Play sends the chosen payment and keeps the alternative independent", async variant => {
   const user = userEvent.setup();
   const base = rangerFixture(1);
-  const classId = "wizard" as PcClassId;
-  base.build.classes.push({ id: classId, origin: { name: "Wizard", applied: ["effect.wizard=wizard"] }, level: 1, hitDie: 6, spellcasting: "full" });
   const sheet = reprojectSheet(base, { ranger: base.ranger, context: variant === "quick" ? boundNeris.context : base.context,
-    play: { ...base.play, spent: { [favored]: 1 }, wizards: [{ classId, concentrating: true }] } });
+    play: { ...base.play, spent: { [favored]: 1 } } });
   const { recorder } = renderSheet(<PlayTab layout="compact" variant={variant} />, { sheet });
   await user.click(button("Cast Hunter's Mark"));
   const popup = within(screen.getByRole("dialog", { name: "Cast Hunter's Mark" }));
   const free = popup.getByRole("button", { name: /Favored Enemy/ });
   const slot = popup.getByRole("button", { name: /Level 1 slot/ });
   expect(free).toHaveTextContent("1 of 2 left");
-  expect(slot).toHaveTextContent(variant === "full" ? "Ends your previous Concentration" : "Level 1 slot");
   await user.click(variant === "quick" ? free : slot);
   expect(recorder.runs).toEqual([expect.objectContaining({ kind: "cast",
     payment: variant === "quick" ? { kind: "freeUse", poolId: favored } : { kind: "slot", poolId: "slot:1" } })]);
@@ -282,18 +279,14 @@ test("an ordinary concentration spell warns of the effect on the board on each p
   expect(screen.getByRole("dialog", { name: "Cast Summon Fey" })).not.toHaveTextContent("End the previous");
 });
 
-test("a refused short cast keeps its duration for the other payment, and the warning on each payment follows it", async () => {
+test("a refused short cast keeps its duration for the other payment", async () => {
   const user = userEvent.setup();
-  const base = rangerFixture(11);
-  const classId = "wizard" as PcClassId;
-  const sheet = feyWanderer({ play: { ...base.play, wizards: [{ classId, concentrating: true }] } });
+  const sheet = feyWanderer({});
   const { recorder } = renderSheet(spellsTab(), { sheet, run: (_command, current) => ({
     kind: "conflict", sheet: { ...current, revisions: { ...current.revisions, play: current.revisions.play + 1 } }, reason: "The character has changed.",
   }) });
   await user.click(button("Cast Summon Fey"));
-  expect(summoning().free).toHaveTextContent("Ends your previous Concentration");
   await user.selectOptions(summoning().duration, "minute");
-  expect(summoning().free).not.toHaveTextContent("Ends");
   await user.click(summoning().free);
   expect(await screen.findByText(/The character has changed/)).toBeVisible();
   expect(summoning().duration).toHaveValue("minute");

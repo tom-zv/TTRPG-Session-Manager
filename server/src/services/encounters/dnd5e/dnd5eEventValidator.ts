@@ -59,8 +59,7 @@ const historyId = (value: unknown) =>
 
 function validPreview(values: Record<string, unknown>): boolean {
   const { encounterId, runId, version, kind, anchorOperationId, targets, kept } = values;
-  if ("boardReview" in values && (typeof values.boardReview !== "string" || !/^[a-f0-9]{64}$/.test(values.boardReview))) return false;
-  if (Object.keys(values).length !== 6 + Number("kept" in values) + Number("boardReview" in values)
+  if (Object.keys(values).length !== 6 + Number("kept" in values)
       || !id(encounterId) || !historyId(runId) || !id(version) ||
       !historyId(anchorOperationId) || (kind !== "undo" && kind !== "redo" && kind !== "rewind") ||
       !Array.isArray(targets) || !targets.length || targets.length > version) return false;

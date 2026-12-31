@@ -5,7 +5,6 @@ import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { pcCastTiming, replacesConcentration, scrollCastingTime } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { useCatalogCasting } from "../play/SpellActionPreview.js";
-import { deflectionIssue } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { inBook, wizardSource } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { canScribe, writingCost } from "shared/domain/encounters/dnd5e/pcWizard/writing.js";
 import { Button } from "src/components/Button/Button.js";
@@ -44,13 +43,14 @@ export function CopySpell({ panel }: { panel: WizardPanel }) {
   const [from, setFrom] = useState<"book" | "library" | "scroll" | "volume">("book");
   const [spell, setSpell] = useState<SpellSummary>();
   const [arcana, setArcana] = useState(Number.NaN);
-  const { state, write, sheet } = panel;
+  const { write, sheet } = panel;
   const total = sheet.calculated.skills.arcana.total;
   const scroll = from === "scroll";
   const dc = 10 + (spell?.level ?? 0);
   const submit = async (payment: WizardPayment) => {
     if (!spell) return;
-    const ok = await write({ kind: "copy", from, spellId: spell.id, ...(scroll && { arcana }), ...payment }, spell.name + " copied.");
+    const ok = await write({ kind: "copy", from, spellId: spell.id, ...(scroll && { arcana }), ...payment },
+      spell.name + (scroll ? arcana < dc ? " failed. The scroll was destroyed." : " copied. The scroll was destroyed." : " copied."));
     if (ok) {
       setSpell(undefined);
       setArcana(Number.NaN);
@@ -79,8 +79,6 @@ export function CopySpell({ panel }: { panel: WizardPanel }) {
       {spell && <PayForWriting key={spell.id} panel={panel} rank={spell.level} kind={from} submit={payment => void submit(payment)}
         disabled={scroll && !Number.isInteger(arcana)} label={scroll && arcana < dc ? "Record failed attempt" : "Copy " + spell.name} />}
     </Group>
-    {state.lastCopy && <p className={styles.meta}>Last attempt · {state.lastCopy.name} · {state.lastCopy.cost} GP · {state.lastCopy.minutes} minutes
-      {state.lastCopy.scroll && " · " + state.lastCopy.scroll + ", scroll spent"}</p>}
   </>;
 }
 
@@ -92,18 +90,16 @@ export function Scrolls({ panel }: { panel: WizardPanel }) {
   const prepared = spells.filter(row => row.prepared && row.magic && row.eligible);
   const source = prepared.find(row => row.id === id);
   const ready = spells.find(row => row.id === state.scroll);
-  const restricted = deflectionIssue(sheet, 1);
   const warning = concentrationWarning(sheet);
   const catalog = useCatalogCasting();
   const options = spells.filter(row => row.eligible && inBook(state, row) && row.level <= 2 && row.magic?.castingUnit === "action");
   const magic = options.find(row => row.id === enhanced);
   return <>
-    {restricted && (ready || state.scrolls?.some(row => row.level > 0)) && <p>{restricted}</p>}
     {panel.has("scrivener") && <Group title="Master Scrivener">
       {ready ? <>
         <p>{ready.name} · Level {ready.level + 1} · usable by you until your next Long Rest</p>
         {warning && replacesConcentration(pcCastTiming(ready, { payment: { kind: "item" }, castLevel: ready.level + 1 }, { catalog })) && <p>{warning}</p>}
-        <Button disabled={locked || !ready.eligible || !!armor || !!restricted} title={armor?.reason ?? restricted} onClick={() => void run({ kind: "useScrivener" }, ready.name + " cast from the enhanced scroll.")}>Use enhanced scroll</Button>
+        <Button disabled={locked || !ready.eligible || !!armor} title={armor?.reason} onClick={() => void run({ kind: "useScrivener" }, ready.name + " cast from the enhanced scroll.")}>Use enhanced scroll</Button>
       </> : state.scrivener ? <>
         <SpellSelection label="Level 1 or 2 action spell" spells={options} value={magic?.id ?? ""} choose={select} />
         <Button disabled={locked || !magic} onClick={() => magic && void run({ kind: "scrivener", spell: magic.id }, magic.name + " enhanced scroll created.")}>
@@ -119,7 +115,7 @@ export function Scrolls({ panel }: { panel: WizardPanel }) {
             {!row.level && " · Caster level " + row.casterLevel}</small>
           {warning && replacesConcentration(scrollCastingTime(sheet, row, { catalog })) && <small>{warning}</small>}
         </span>
-        <Button disabled={locked || !!armor || (!!restricted && row.level > 0)} title={armor?.reason ?? (row.level ? restricted : undefined)}
+        <Button disabled={locked || !!armor} title={armor?.reason}
           onKeyDown={ignoreHeldEnter} onClick={() => void run({ kind: "useScroll", index }, row.name + " scroll expended.")}>Use scroll</Button>
       </div>)}
     </Group>}
