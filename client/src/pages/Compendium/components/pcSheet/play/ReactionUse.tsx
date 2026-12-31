@@ -93,15 +93,15 @@ export function ReviewAgain({ spent, name, onReview }: { spent: boolean; name: s
 }
 
 /** One use although the reaction is spent. It still pays, and the reaction stays spent. */
-export function ReactionException({ name, costs, spell, locked, onCancel, onConfirm }: {
-  name: string; costs: { label: string; from: number; to: number }[]; spell: boolean; locked: boolean; onCancel: () => void; onConfirm: () => void;
+export function ReactionException({ used, name, costs, spell, locked, onCancel, onConfirm }: {
+  used: string | undefined; name: string; costs: { label: string; from: number; to: number }[]; spell: boolean; locked: boolean; onCancel: () => void; onConfirm: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const alertId = useId();
   useEffect(() => cancel.current?.focus({ preventScroll: true }), []);
   return (
     <div role="group" aria-labelledby={alertId}>
-      <p id={alertId} className={styles.costAlert}><b>Reaction already spent</b><br />{name}’s reaction will stay spent.</p>
+      <p id={alertId} className={styles.costAlert}><b>{used}</b><br />{name}’s reaction will stay spent.</p>
       {costs.map(({ label, from, to }) => <p key={label} className={styles.exceptionCost}>{label} · {from} → {to}</p>)}
       {!costs.length && <p className={styles.exceptionCost}>No other cost</p>}
       <div className={styles.overrideActions}>
@@ -140,6 +140,7 @@ function UseChoice({ entry, pools, command, onDone, onCancel }: ChoiceProps) {
   useEffect(() => { if (!chosen) list.current?.querySelector("button")?.focus({ preventScroll: true }); }, [chosen, moved]);
   if (!reactions) return null;
   const { spent, name, locked } = reactions;
+  const used = reactions.used("reaction");
   const pay = async (payer: PcPoolView | undefined, override: boolean) => {
     if (command.locked || locked) return;
     setSent(true);
@@ -148,12 +149,12 @@ function UseChoice({ entry, pools, command, onDone, onCancel }: ChoiceProps) {
   };
   if (moved) return <ReviewAgain spent={spent} name={name} onReview={() => { setChosen(sole); if (!spent && !several) onCancel(); else review(); }} />;
   if (spent && (pool || !pools.length)) {
-    return <ReactionException name={name} spell={false} locked={command.locked || locked} onCancel={onCancel} onConfirm={() => void pay(pool, true)}
+    return <ReactionException used={used} name={name} spell={false} locked={command.locked || locked} onCancel={onCancel} onConfirm={() => void pay(pool, true)}
       costs={pool && !pool.unlimited ? [{ label: pool.label, from: pool.current, to: pool.current - 1 }] : []} />;
   }
   return (
     <>
-      <p className={spent ? styles.costAlert : styles.willSpend}>{spent ? "Reaction already spent. Choose a cost to review an exception." : `Also spends ${name}’s reaction.`}</p>
+      <p className={spent ? styles.costAlert : styles.willSpend}>{spent ? `${used}. Choose a cost to review an exception.` : `Also spends ${name}’s reaction.`}</p>
       <div ref={list} role="group" aria-labelledby={labelId} className={styles.choices}>
         <span id={labelId} className={styles.useLabel}>Use</span>
         {usable.map(option => (

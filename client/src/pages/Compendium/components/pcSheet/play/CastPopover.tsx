@@ -312,11 +312,11 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
         {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
         {blocked || quarry?.elsewhere ? <p role="status" className={styles.empty}>{blocked || quarry?.elsewhere}</p>
           : desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />
-          : desk && asked ? <ReactionException name={desk.name} costs={priceOf(asked)} spell locked={command.locked || desk.locked}
+          : desk && asked ? <ReactionException used={desk.used("reaction")} name={desk.name} costs={priceOf(asked)} spell locked={command.locked || desk.locked}
             onCancel={finish} onConfirm={() => void react(asked, true)} />
           : options.length > 0 ? (
           <>
-          {desk && <p className={desk.spent ? styles.costAlert : styles.willSpend}>{desk.spent ? "Reaction already spent. Choose a payment to review an exception." : `Also spends ${desk.name}’s reaction.`}</p>}
+          {desk && <p className={desk.spent ? styles.costAlert : styles.willSpend}>{desk.spent ? `${desk.used("reaction")}. Choose a payment to review an exception.` : `Also spends ${desk.name}’s reaction.`}</p>}
           {used.map(text => <p key={text} className={styles.costAlert}>{text}</p>)}
           {!desk && <WizardCastOptions sheet={sheet} spell={spell} choices={options} brief={rules?.brief} locked={command.locked || timing} cast={cast} />}
           <div ref={listRef} role="group" aria-labelledby={useLabelId} className={styles.choices}>
