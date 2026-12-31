@@ -47,6 +47,11 @@ const TAKERS: { [family: string]: { [book: string]: string } } = {
  * An option (`optionalFeature:name|book`) names none: a Fighter takes it at the first level it can be had.
  */
 interface Wanted { key: string; klass: string; book: string; subclass?: string; level: number }
+/** A class whose subclass is fixed, so that it starts at that level, and the class whose features it has besides its own. */
+const FIXED: { [klass: string]: { subclass: string; level: number; lender: [file: string, book: string] } | undefined } = {
+  "death knight": { subclass: "ebon blade|wow", level: 3, lender: ["paladin", "XPHB"] },
+};
+
 function wanted(key: string): Wanted {
   const [kind, rest] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1).split("|").map(decodeURIComponent)];
   if (kind === "optionalFeature") {
@@ -58,7 +63,9 @@ function wanted(key: string): Wanted {
   }
   if (kind !== "classFeature" && kind !== "subclassFeature") throw new Error(`${key}: this test makes no character that holds a ${kind}.`);
   const [, klass, book, ...more] = rest;
-  return { key, klass, book, level: Number(more.at(-2)), ...(kind === "subclassFeature" && { subclass: `${more[0]}|${more[1]}` }) };
+  const fixed = FIXED[klass];
+  const subclass = kind === "subclassFeature" ? `${more[0]}|${more[1]}` : fixed?.subclass;
+  return { key, klass, book, level: Math.max(Number(more.at(-2)), fixed?.level ?? 1), ...(subclass && { subclass }) };
 }
 function groups<T>(rows: readonly T[], keyOf: (row: T) => string) {
   const made = new Map<string, T[]>();

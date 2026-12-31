@@ -140,7 +140,9 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "classFeature:divine spark|cleric|xphb|2|xphb": [byClass(8, [[2, 1], [7, 2], [13, 3], [18, 4]], { plus: "wis" }), spellDc("wis")],
   "classFeature:turn undead|cleric|xphb|2|xphb": [spellDc("wis")],
   "classFeature:channel divinity: turn undead|cleric|phb|2|phb": [spellDc("wis")],
-  "classFeature:death coil|death knight|wow|1|wow": [byClass(8, [[1, 1]], { count: "cha" })],
+  "classFeature:death coil|death knight|wow|1|wow": [byClass(8, [[1, 1]], { count: "cha" }), spellDc("cha")],
+  "classFeature:improved death coil|death knight|wow|14|wow": [spellDc("cha")],
+  "subclassFeature:runic mastery|death knight|wow|ebon blade|wow|15|wow": [spellDc("cha")],
   // Soul Shatter (15) raises Soul Cleave.
   "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [byClass(12, [[3, 1], [15, 2]], { plus: "wis" })],
   "classFeature:sear undead|cleric|xphb|5|xphb": [byClass(8, [[5, 1]], { count: "wis" })],

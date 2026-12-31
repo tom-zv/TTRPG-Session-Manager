@@ -3,6 +3,7 @@ import { artificer } from "./artificer.js";
 import { barbarian } from "./barbarian.js";
 import { bard } from "./bard.js";
 import { cleric } from "./cleric.js";
+import { deathKnight } from "./deathKnight.js";
 import { druid } from "./druid.js";
 import { fighter } from "./fighter.js";
 import { monk } from "./monk.js";
@@ -16,7 +17,7 @@ import type { ClassUses } from "./shared.js";
  * The dice, DCs and attack bonuses are those of `featureValues.ts`, and the counter in `cost` is one of `resourceGrants.ts`.
  * Notes and reminders are our own short words for what the steps cannot say.
  */
-const USES: ClassUses = { ...artificer, ...barbarian, ...bard, ...cleric, ...druid, ...fighter, ...monk, ...paladin, ...rogue, ...wizard };
+const USES: ClassUses = { ...artificer, ...barbarian, ...bard, ...cleric, ...deathKnight, ...druid, ...fighter, ...monk, ...paladin, ...rogue, ...wizard };
 
 export function featureUseGrants(key: string, metadata: PcCatalogMetadata): void {
   if (Object.hasOwn(USES, key)) metadata.uses = structuredClone(USES[key]);
