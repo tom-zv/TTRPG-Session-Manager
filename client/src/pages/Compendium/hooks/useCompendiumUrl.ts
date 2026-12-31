@@ -241,7 +241,7 @@ export const leaveThrough = (guard: RefObject<LeaveGuard | null> | undefined, ot
 };
 
 /** Asks `first` and, on its yes, `then`. */
-const both = (first: LeaveGuard, then: LeaveGuard): LeaveGuard => (onLeave, onStay) => {
+export const bothLeave = (first: LeaveGuard, then: LeaveGuard): LeaveGuard => (onLeave, onStay) => {
   let withdrawThen: ReturnType<LeaveGuard>;
   const withdrawFirst = first(() => { withdrawThen = then(onLeave, onStay); }, onStay);
   return () => {
@@ -255,7 +255,8 @@ const both = (first: LeaveGuard, then: LeaveGuard): LeaveGuard => (onLeave, onSt
  * `guarded` says there is such work now; `mayLeave` asks the user, who answers later. `kept` says a
  * hidden reader's unsaved work is stored (another page or section is shown): it is lost only when the
  * entity, edit or view changes, so only that asks. `effect` asks the same for an effect being edited,
- * which goes with its section. An address that would drop both asks about the effect first.
+ * which stays under another page but goes with its section. An address that would drop both asks about
+ * the effect first.
  */
 export type CompendiumLeaveGuard = {
   guarded: boolean; kept?: boolean; mayLeave: LeaveGuard;
@@ -351,7 +352,7 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
   const askEffect = held !== null && guard?.effect?.guarded === true && leavesEffect(state, held) ? guard.effect.mayLeave : undefined;
   const sheetHeld = held !== null && (editing || guard?.kept === true) && (state.section !== "effects" || replacesEntitySheet(state, held));
   const guarded = askEffect !== undefined || sheetHeld;
-  const mayLeave = guard && askEffect && sheetHeld ? both(askEffect, guard.mayLeave) : askEffect ?? guard?.mayLeave;
+  const mayLeave = guard && askEffect && sheetHeld ? bothLeave(askEffect, guard.mayLeave) : askEffect ?? guard?.mayLeave;
   // The held location the guard was last asked about, so each one is asked once, how to withdraw it, and
   // whether an editor with unsaved work was open meanwhile, which takes the question with it when it goes.
   const asked = useRef<{ location: CompendiumLocation; editing: boolean; withdraw?: () => void } | null>(null);

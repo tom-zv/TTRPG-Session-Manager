@@ -20,6 +20,8 @@ type Props = {
   error: Error | null;
   /** The control last used in the editor, where the focus returns after a leave is declined. */
   focusRef?: RefObject<HTMLElement | null>;
+  /** The rules on screen and how to show others, held by a caller that mounts the editor again for the same draft. */
+  shown?: [key: string, show: (key: string) => void];
   update: (draft: EffectDraft) => void;
   onCancel: () => void;
   onSave: () => void;
@@ -28,12 +30,13 @@ type Props = {
 
 const CATEGORIES = ["Feature", "Item", "Monster", "Spell"];
 
-export function EffectEditor({ viewer, draft, latest, pending, error, focusRef, update, onCancel, onSave, onResolve }: Props) {
+export function EffectEditor({ viewer, draft, latest, pending, error, focusRef, shown, update, onCancel, onSave, onResolve }: Props) {
   const { original, preset } = draft;
   const [issue, setIssue] = useState("");
   const [iconOpen, setIconOpen] = useState(false);
   // The rules on screen: a variant's, or the base's.
-  const [shownKey, setShownKey] = useState("");
+  const own = useState("");
+  const [shownKey, setShownKey] = shown ?? own;
   const notice = useRef<HTMLDivElement>(null);
   const id = useId();
   const change = (patch: Partial<EffectPreset>) => {

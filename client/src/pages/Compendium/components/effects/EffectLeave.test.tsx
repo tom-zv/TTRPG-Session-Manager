@@ -1,8 +1,9 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { toEffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
@@ -35,14 +36,26 @@ beforeEach(() => {
 });
 
 function SwitchCampaign() {
-  const { select } = useCampaignSelection();
-  return <>{[1, 2].map(id => <button key={id} onClick={() => select(id)}>Campaign {id}</button>)}</>;
+  const { select, selected } = useCampaignSelection();
+  return <>{[1, 2].map(id => <button key={id} aria-pressed={selected?.id === id} onClick={() => select(id)}>Campaign {id}</button>)}</>;
 }
 
-/** Opens Frost from Spells, so Back leads there. */
-async function openFrost(campaigns = [testCampaign()]) {
-  renderWithProviders(<KeyboardShortcutsProvider><SwitchCampaign /><Compendium /><RouterProbe /></KeyboardShortcutsProvider>, {
-    route: "/compendium?section=spells", user: testUser({ isGm: true }), campaigns,
+/** Signs another GM in while the page stays mounted. */
+function SwitchAccount() {
+  const { login } = useAuth();
+  const user = testUser({ id: 2, username: "other" });
+  return <button onClick={() => {
+    server.use(http.post("/api/auth/login", () =>
+      json({ user, session: { token: "other", createdAt: user.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" } })));
+    void login({ username: user.username, password: "secret" });
+  }}>Sign in as other</button>;
+}
+
+/** Opens Frost from Spells, so Back leads there. The maker opens it, as a GM or as a player. */
+async function openFrost(campaigns = [testCampaign()], isGm = true) {
+  localStorage.setItem("ttrpg.lastCampaign.1", "1");
+  renderWithProviders(<KeyboardShortcutsProvider><SwitchCampaign /><SwitchAccount /><Compendium /><RouterProbe /></KeyboardShortcutsProvider>, {
+    route: "/compendium?section=spells", user: testUser({ isGm }), campaigns,
   });
   await go("/compendium?effect=7");
   await screen.findByRole("button", { name: "Edit effect" });
@@ -147,8 +160,6 @@ test("narrowing the window under Back's question keeps it above the editor's new
   await user.click(within(await question()).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(currentUrl()).toBe("/compendium?effect=7"));
   expect(await screen.findByRole("dialog", { name: "Effect editor" })).toBeVisible();
-  // The editor starts on the base rules in its new place.
-  await user.click(screen.getByRole("button", { name: "Snow storm" }));
   expect(variantName()).toHaveValue("Snow storm");
   expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull();
 });
@@ -177,20 +188,208 @@ test("while a changed effect is being saved, leaving does nothing and asks nothi
   shows("Spells");
 });
 
-test("a changed effect does not follow the GM into another campaign and back", async () => {
-  const user = await openFrost([testCampaign({ id: 1 }), testCampaign({ id: 2 })]);
-  await user.click(screen.getByText("Campaign 1"));
-  await screen.findByRole("button", { name: "Edit effect" });
-  await renameSnow(user);
+// The other pages stay mounted beside the Compendium in the app; here only the address tells them apart.
+const fight = "/encounter-manager/1/1";
+const twoCampaigns = () => [testCampaign({ id: 1 }), testCampaign({ id: 2 })];
+const inCampaign = (id: number) => screen.getByRole("button", { name: `Campaign ${id}`, hidden: true, pressed: true });
+const switchTo = (user: ReturnType<typeof userEvent.setup>, id: number) => user.click(screen.getByRole("button", { name: `Campaign ${id}` }));
+const answer = async (user: ReturnType<typeof userEvent.setup>, name: "Cancel" | "Discard changes") =>
+  user.click(within(await question()).getByRole("button", { name }));
 
-  await user.click(screen.getByText("Campaign 2"));
-  await screen.findByRole("button", { name: "Edit effect" });
-  await user.click(screen.getByText("Campaign 1"));
+/** Frost's editor, asked for again, shows what is stored. */
+async function expectDiscarded(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Edit effect" }));
   expect(screen.getByRole("button", { name: "Snow" })).toBeVisible();
+}
 
-  // Nor does the question about it.
-  await user.click(tab("Spells"));
+describe("another page", () => {
+  test.each([
+    { isGm: true, width: 1280 }, { isGm: false, width: 1280 }, { isGm: false, width: 390 },
+  ])("leaves a changed effect open and asks nothing (GM $isGm, $width px)", async ({ isGm, width }) => {
+    installMatchMedia(width);
+    const user = await openFrost(undefined, isGm);
+    await renameSnow(user);
+
+    await go(fight);
+    asksNothing();
+    expect(screen.queryByLabelText("Variant name")).toBeNull();
+    await go("/compendium");
+    expect(await screen.findByLabelText("Variant name")).toHaveValue("Snow storm");
+    await go(fight);
+    await go(-1);
+    expect(await screen.findByLabelText("Variant name")).toHaveValue("Snow storm");
+    expect(currentUrl()).toBe("/compendium?effect=7");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await answer(user, "Discard changes");
+    await expectDiscarded(user);
+  });
+
+  test("a new effect waits there too", async () => {
+    const user = await openFrost();
+    await user.click(screen.getByRole("button", { name: "New effect" }));
+    focus(screen.getByLabelText("Name"));
+    await user.keyboard("Ember");
+    await go(fight);
+    asksNothing();
+    await go("/compendium");
+    expect(await screen.findByLabelText("Name")).toHaveValue("Ember");
+  });
+
+  test.each([
+    { to: "/compendium?spell=3", opened: () => shows("Spells") },
+    { to: "/compendium?effect=8", opened: async () => expect(await screen.findByText("Torch")).toBeVisible() },
+  ])("a link from it to $to asks: Cancel returns to the page, Discard follows it", async ({ to, opened }) => {
+    server.use(http.get("/api/dnd5e/spells/3", () => json({ message: "Not found" }, 404)));
+    const user = await openFrost();
+    await renameSnow(user);
+    await go(fight);
+
+    await go(to);
+    await answer(user, "Cancel");
+    await waitFor(() => expect(currentUrl()).toBe(fight));
+    asksNothing();
+    await go(to);
+    await answer(user, "Discard changes");
+    await opened();
+    expect(currentUrl()).toBe(to);
+    asksNothing();
+  });
+
+  test("a link from it to another effect replaces one opened for editing and not changed", async () => {
+    const user = await openFrost();
+    await user.click(screen.getByRole("button", { name: "Edit effect" }));
+    await go(fight);
+    await go("/compendium?effect=8");
+    expect(await screen.findByText("Torch")).toBeVisible();
+    asksNothing();
+  });
+
+  test("leaving for it takes back a question asked about a section tab", async () => {
+    const user = await openFrost();
+    await renameSnow(user);
+    await user.click(tab("Spells"));
+    await question();
+    await go(fight);
+    asksNothing();
+    await go("/compendium");
+    asksNothing();
+    expect(await screen.findByLabelText("Variant name")).toHaveValue("Snow storm");
+  });
+});
+
+/** Saves the changed Frost and leaves for a fight before the answer. */
+async function saveThenFight(status = 200) {
+  let finish = () => {};
+  const saving = new Promise<void>(resolve => { finish = resolve; });
+  let stored = frost;
+  server.use(
+    http.get(`${base}/7`, () => json(stored)),
+    http.put(`${base}/7`, async ({ request }) => {
+      const { patch } = await request.json() as { patch: Partial<LibraryEffect["preset"]> };
+      await saving;
+      if (status !== 200) return json({ message: "The effect was refused." }, status);
+      stored = { ...frost, revision: 2, preset: { ...frost.preset, ...patch } };
+      return json(stored);
+    }),
+  );
+  const user = await openFrost(twoCampaigns());
+  await renameSnow(user);
+  await user.click(screen.getByRole("button", { name: "Save effect" }));
+  await go(fight);
   asksNothing();
-  shows("Spells");
+  return { user, finish };
+}
+
+describe("a save still running as its page is left", () => {
+  test("ends the edit once stored, and closes a question asked meanwhile", async () => {
+    const { user, finish } = await saveThenFight();
+    await switchTo(user, 2);
+    await question();
+    finish();
+    await waitFor(asksNothing);
+    expect(inCampaign(1)).toBeVisible();
+
+    await go("/compendium");
+    await user.click(await screen.findByRole("button", { name: "Edit effect" }));
+    expect(screen.getByRole("button", { name: "Snow storm" })).toBeVisible();
+    await switchTo(user, 2);
+    asksNothing();
+  });
+
+  test("keeps the edit and the reason once refused", async () => {
+    const { finish } = await saveThenFight(400);
+    finish();
+    await go("/compendium");
+    expect(await screen.findByText("The effect was refused.")).toBeVisible();
+    expect(variantName()).toHaveValue("Snow storm");
+  });
+});
+
+describe("switching campaign", () => {
+  test.each([true, false])("asks: Cancel keeps the edit and its focus, Discard switches (GM %s)", async isGm => {
+    const user = await openFrost(twoCampaigns(), isGm);
+    await renameSnow(user);
+
+    await switchTo(user, 2);
+    await answer(user, "Cancel");
+    expect(inCampaign(1)).toBeVisible();
+    expect(variantName()).toHaveValue("Snow storm");
+    await waitFor(() => expect(variantName()).toHaveFocus());
+
+    await switchTo(user, 2);
+    await answer(user, "Discard changes");
+    await waitFor(() => expect(inCampaign(2)).toBeVisible());
+    await expectDiscarded(user);
+    await switchTo(user, 1);
+    asksNothing();
+    await waitFor(() => expect(inCampaign(1)).toBeVisible());
+    await expectDiscarded(user);
+  });
+
+  test("an effect not changed asks nothing", async () => {
+    const user = await openFrost(twoCampaigns());
+    await user.click(screen.getByRole("button", { name: "Edit effect" }));
+    await switchTo(user, 2);
+    asksNothing();
+    await waitFor(() => expect(inCampaign(2)).toBeVisible());
+  });
+
+  test("from another page it asks there, by the menu and by an address in the other campaign", async () => {
+    const user = await openFrost(twoCampaigns());
+    await renameSnow(user);
+    await go(fight);
+    await switchTo(user, 2);
+    await answer(user, "Cancel");
+    expect(currentUrl()).toBe(fight);
+    expect(inCampaign(1)).toBeVisible();
+
+    await go("/encounter-manager/2/7");
+    await question();
+    expect(inCampaign(1)).toBeInTheDocument();
+    await answer(user, "Cancel");
+    await waitFor(() => expect(currentUrl()).toBe(fight));
+    await go("/compendium");
+    expect(await screen.findByLabelText("Variant name")).toHaveValue("Snow storm");
+
+    // Straight from the editor, too.
+    await go("/encounter-manager/2/7");
+    await answer(user, "Discard changes");
+    await waitFor(() => expect(inCampaign(2)).toBeVisible());
+    expect(currentUrl()).toBe("/encounter-manager/2/7");
+    asksNothing();
+    await go("/compendium?effect=7");
+    await expectDiscarded(user);
+  });
+});
+
+test("another account signed in meanwhile never gets the changed effect", async () => {
+  const user = await openFrost();
+  await renameSnow(user);
+  await go(fight);
+  await user.click(screen.getByText("Sign in as other"));
+  await go("/compendium?effect=7");
+  await user.click(await screen.findByRole("button", { name: "Edit effect" }));
+  expect(screen.getByRole("button", { name: "Snow" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

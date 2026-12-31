@@ -18,7 +18,7 @@ import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query
 import { EFFECT_KEYS } from "../api/query/useEffectQueries.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
-import { isFollowedRecordLink, isRecordLink, leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
+import { bothLeave, isFollowedRecordLink, isRecordLink, leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
 import { ReaderMemory, useReaderMemory } from "../hooks/useReaderMemory.js";
 import { useItemViewer } from "../hooks/useItemViewer.js";
 import { BrowserActiveContext, BrowserDetailSlot, NARROW_BROWSER_QUERY } from "./browser/BrowserLayout.js";
@@ -27,7 +27,7 @@ import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitc
 import { LibraryDialog } from "./library/LibraryDialog.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
 import { useKeptDraftGuard, type KeptDraft } from "./pcSheet/host/keptDraft.js";
-import { EffectBrowser } from "./effects/EffectBrowser.js";
+import { EffectsSection } from "./effects/EffectsSection.js";
 import { ItemBrowser } from "./items/ItemBrowser.js";
 import { PlayerEntities } from "./entities/PlayerEntities.js";
 import { OptionsSection } from "./pcSheet/host/OptionsSection.js";
@@ -68,11 +68,11 @@ export const Compendium: React.FC = () => {
   const kept = useKeptDraftGuard(keptDraft);
   // The editor can mount under a control's dialog; Back then asks in that dialog, not in both.
   const mayLeaveDraft = leaveThrough(kept.asking ? undefined : leaveGuard, kept.guard);
-  // The draft belongs to the campaign it was typed in: switching drops it, also from another page or section.
-  useCampaignSwitchGuard(keptDraft !== null, mayLeaveDraft);
-  // The same for an effect being edited, which goes with its section. It asks in the browser's own dialog.
+  // The same for an effect being edited, which stays while another page is shown but goes with its section.
   const effectGuard = useRef<LeaveGuard | null>(null);
   const [effectGuarded, setEffectGuarded] = useState(false);
+  // Both belong to the campaign they were typed in: switching drops them, also from another page or section.
+  useCampaignSwitchGuard(keptDraft !== null || effectGuarded, bothLeave(leaveThrough(effectGuard), mayLeaveDraft));
   const {
     addressed, section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
@@ -360,24 +360,24 @@ export const Compendium: React.FC = () => {
               className={styles.panel}
               hidden={section !== "effects"}
             >
-              {isActive && section === "effects" && (
-                <BrowserActiveContext.Provider value={true}>
-                  <BrowserDetailSlot.Provider value={isNarrow ? null : effectsReader}>
-                    {authLoading || !viewer ? (
-                      <p className={browserStyles.status}>Loading…</p>
-                    ) : (
-                      <EffectBrowser
-                        key={ITEM_KEYS.scopeSegment(viewer)}
-                        viewer={viewer}
-                        selectedId={selection.effects}
-                        onSelect={(id, via) => choose("effects", id, via)}
-                        leaveGuard={effectGuard}
-                        onGuardedChange={setEffectGuarded}
-                      />
-                    )}
-                  </BrowserDetailSlot.Provider>
-                </BrowserActiveContext.Provider>
-              )}
+              <BrowserActiveContext.Provider value={isActive && section === "effects"}>
+                <BrowserDetailSlot.Provider value={isNarrow ? null : effectsReader}>
+                  {authLoading || !viewer ? (
+                    <p className={browserStyles.status}>Loading…</p>
+                  ) : (
+                    <EffectsSection
+                      key={ITEM_KEYS.scopeSegment(viewer)}
+                      viewer={viewer}
+                      isSection={section === "effects"}
+                      isActive={isActive}
+                      selectedId={selection.effects}
+                      onSelect={(id, via) => choose("effects", id, via)}
+                      leaveGuard={effectGuard}
+                      onGuardedChange={setEffectGuarded}
+                    />
+                  )}
+                </BrowserDetailSlot.Provider>
+              </BrowserActiveContext.Provider>
             </section>
           </div>
         </Panel>

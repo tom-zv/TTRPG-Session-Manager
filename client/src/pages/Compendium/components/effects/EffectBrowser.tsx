@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { MdContentCopy, MdDelete, MdEdit, MdGroups, MdRestore } from "react-icons/md";
 import { isProtectedEffectField, sourceProjection, type EffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
@@ -10,7 +10,6 @@ import { capitalize } from "src/utils/text.js";
 import { EffectConflict, EffectUnavailable, type EffectWrite } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useEffectDetail, useEffectRows, useEffectWrite } from "../../api/query/useEffectQueries.js";
-import type { LeaveGuard } from "../../hooks/useCompendiumUrl.js";
 import type { ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
@@ -21,6 +20,7 @@ import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import { characterList, searchList, useCharacterEffects, type ListedEffect } from "./characterEffects.js";
 import { changedFields, type EffectDraft } from "./effectDraft.js";
+import type { EffectSession } from "./EffectsSection.js";
 import { EffectEditor } from "./EffectEditor.js";
 import { EffectFilters } from "./EffectFilters.js";
 import { collectEffectOptions, EMPTY_EFFECT_FILTERS, filterEffects, isSearching, sortEffects, type EffectSort } from "./effectFilters.js";
@@ -60,8 +60,8 @@ const renderEffect = ({ row, holders }: ListedEffect, userId: number) => {
 /** Where leaving a draft goes: back to the reader, to another record, to none (null), or to a new draft. */
 type Exit = "reader" | "new" | number | null;
 
-/** What waits for the answer about unsaved changes. `outside`: asked by a leave from outside the browser. */
-type Leaving = { onLeave: () => void; onStay?: () => void; outside?: boolean };
+/** What the reader's actions send. The editor's own saves go through the session. */
+type ActionWrite = Exclude<EffectWrite, { action: "create" | "edit" }>;
 
 /** A choice under review in its dialog. It outlives a failed save and the refresh after it. */
 type AccessDraft = Extract<EffectWrite, { action: "campaigns" | "share" }>;
@@ -69,19 +69,15 @@ type Props = {
   viewer: ItemViewer;
   selectedId: number | null;
   onSelect: (id: number | null, via?: SelectVia) => void;
-  /** Set while mounted: asks before a section tab, a link or Back drops the effect being edited. */
-  leaveGuard: RefObject<LeaveGuard | null>;
-  /** Whether leaving now needs `leaveGuard` (unsaved changes or a save in flight). False once unmounted. Stable. */
-  onGuardedChange: (guarded: boolean) => void;
+  /** The effect being edited, which outlives this browser while another page is shown. */
+  session: EffectSession;
 };
 
-export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuardedChange }: Props) {
+export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) {
+  const { draft, dirty, saving, ask } = session;
   const [filters, setFilters] = useState(EMPTY_EFFECT_FILTERS);
   const [sort, setSort] = useState<EffectSort>("name");
-  const [draft, setDraft] = useState<EffectDraft>();
   const [dialog, setDialog] = useState<"delete" | "reset" | AccessDraft>();
-  const [leaving, setLeaving] = useState<Leaving>();
-  const editorFocus = useRef<HTMLElement>(null);
   const [character, setCharacter] = useState<number>();
   const campaignList = useCampaignList();
   const write = useEffectWrite(viewer);
@@ -116,36 +112,18 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
 
   const edit = (next?: EffectDraft) => {
     write.reset();
-    setDraft(next);
+    session.edit(next);
     setDialog(undefined);
   };
   const leave = (to: Exit) => {
     edit(to === "new" ? { preset: { name: "" } } : undefined);
     if (to === null || typeof to === "number") onSelect(to);
   };
-  const dirty = !!draft && Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length > 0;
-  // A newer leave declines the one that waits, and so does the start of a save.
-  const ask = (next?: Leaving) => {
-    setLeaving(next);
-    leaving?.onStay?.();
-  };
   const cancel = (to: Exit = "reader") => {
-    if (write.isPending) return;
+    if (write.isPending || saving) return;
     if (access || dirty) ask({ onLeave: () => leave(to) });
     else leave(to);
   };
-  const guarded = !!draft && (dirty || write.isPending);
-  useImperativeHandle(leaveGuard, (): LeaveGuard => (onLeave, onStay) => {
-    if (!guarded) return onLeave();
-    if (write.isPending) return onStay?.();
-    const next: Leaving = { onLeave, onStay, outside: true };
-    ask(next);
-    return () => setLeaving(current => current === next ? undefined : current);
-  });
-  useEffect(() => {
-    onGuardedChange(guarded);
-    return () => onGuardedChange(false);
-  }, [guarded, onGuardedChange]);
   const select = (id: number, via: SelectVia) => {
     if (draft) {
       if (id !== draft.original?.id) cancel(id);
@@ -154,17 +132,20 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
     detailState.onRowSelected(id, via);
     onSelect(id, via);
   };
+  // A new effect is not hidden by what the list was narrowed to.
+  const showAnyRow = () => {
+    setFilters(EMPTY_EFFECT_FILTERS);
+    setCharacter(undefined);
+  };
   const startEdit = () => {
     if (selected) edit({ original: selected, preset: selected.preset });
   };
-  const submit = (command: EffectWrite) => {
+  const submit = (command: ActionWrite) => {
     write.mutate(command, {
       onSuccess: result => {
         setDialog(undefined);
-        setDraft(undefined);
-        if (command.action === "create" || command.action === "duplicate") {
-          setFilters(EMPTY_EFFECT_FILTERS);
-          setCharacter(undefined);
+        if (command.action === "duplicate") {
+          showAnyRow();
           onSelect(result?.id ?? null);
         } else if (!result) onSelect(null);
       },
@@ -172,10 +153,10 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
   };
   const save = ({ original, preset }: EffectDraft) => {
     ask();
-    if (!original) return submit({ action: "create", input: preset });
+    if (!original) return session.save({ action: "create", input: preset }, showAnyRow);
     const patch = changedFields(original.preset, preset);
     if (!Object.keys(patch).length) return edit();
-    submit({ action: "edit", id: original.id, input: {
+    session.save({ action: "edit", id: original.id, input: {
       revision: original.revision, patch,
       ...(Object.keys(patch).some(isProtectedEffectField) && { sourceProjection: sourceProjection(original.preset) }),
     } });
@@ -214,7 +195,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
     <div role="alert" className={browser.status}>
       <p>{list.isError ? "Could not load effects." : "This effect is unavailable."}</p>
       <button type="button" className="btn" onClick={retry}>Try again</button>
-      {detailId !== null && <button type="button" className="btn" disabled={write.isPending} onClick={() => cancel(null)}>Back to effects</button>}
+      {detailId !== null && <button type="button" className="btn" disabled={write.isPending || saving} onClick={() => cancel(null)}>Back to effects</button>}
     </div>
   );
 
@@ -251,8 +232,8 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
             selectedId={draft && !draft.original ? null : selectedId} onSelect={select} onActivate={detailState.open} />}
         </>}
         detail={draft && (!draft.original || !unavailable) ? (
-          <EffectEditor viewer={viewer} draft={draft} latest={selected} pending={write.isPending} error={write.error}
-            focusRef={editorFocus} update={setDraft} onCancel={() => cancel()} onSave={() => save(draft)} onResolve={edit} />
+          <EffectEditor viewer={viewer} draft={draft} latest={selected} pending={saving} error={session.error}
+            focusRef={session.focusRef} shown={session.shown} update={session.update} onCancel={() => cancel()} onSave={() => save(draft)} onResolve={edit} />
         ) : unavailable ? recovery
           : selectedId === null ? <p className={`${browser.status} ${browser.selectPrompt}`}>Select an effect to read its rules.</p>
           : selected ? <EffectReader key={selected.id} effect={selected}
@@ -267,16 +248,6 @@ export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuar
               }} />} />
           : <p role="status" className={browser.status}>Loading effect…</p>}
       />
-      {/* Narrowing the window opens the editor in a dialog. Mounted again after it, the question stays on top. */}
-      <ConfirmDialog key={String(detailState.isNarrow)} isOpen={!!leaving} title="Discard changes?" message="Your unsaved effect changes will be lost."
-        confirmLabel="Discard changes" danger
-        historyButtons={leaving?.outside ? "hold" : undefined} returnFocusRef={leaving?.outside ? editorFocus : undefined}
-        onConfirm={() => {
-          setLeaving(undefined);
-          edit();
-          leaving?.onLeave();
-        }}
-        onCancel={() => ask()} />
       {selected && (dialog === "delete" || dialog === "reset") && <ConfirmDialog isOpen danger
         title={dialog === "delete" ? "Delete effect?" : "Reset to official?"}
         message={dialog === "delete" ? deletionWarning(selected, userId)
@@ -329,7 +300,7 @@ function EffectActions({ effect, viewer, pending, submit, onEdit, open }: {
   effect: LibraryEffect;
   viewer: ItemViewer;
   pending: boolean;
-  submit: (command: EffectWrite) => void;
+  submit: (command: ActionWrite) => void;
   onEdit: () => void;
   open: (action: "delete" | "reset" | AccessDraft["action"]) => void;
 }) {
