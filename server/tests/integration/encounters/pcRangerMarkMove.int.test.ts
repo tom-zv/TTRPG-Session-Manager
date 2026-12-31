@@ -29,8 +29,8 @@ async function marked(app: Hunt, older = false) {
   expect(await t.cast(command)).toEqual({ success: true });
   const [first] = await t.marks();
   const drops = async () => (await t.effects())?.markDrops ?? [];
-  const move = (quarryId = t.ogre, change: object = {}, version?: number, gm = false) =>
-    t.send([{ type: "moveMark", values: { targetId: 0, applicationId: first.id, quarryId, ...change } }], version, gm);
+  const move = async (quarryId = t.ogre, change: object = {}, version?: number, gm = false) =>
+    t.send([{ type: "moveMark", values: { targetId: 0, applicationId: first.id, quarryId, spends: await t.takes(), ...change } }], version, gm);
   const gm = (event: DnD5eEncounterEvent | DnD5eEncounterEvent[]) => t.board.send(event);
   const hit = (targetId = t.goblin, amount = 50) => gm({ type: "damage", values: { targetId, amount } });
   const hp = (targetId: number, value: number) => gm({ type: "setCurrentHp", values: { targetId, hp: value } });
@@ -81,9 +81,24 @@ describe.skipIf(!existsSync(pinnedData))("moving Hunter's Mark to a new quarry",
     await t.stays("Review the current board", undefined, {}, version);
     await t.stays(NOTHING, t.goblin);
     await vi.waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].appliedEvents.map(event => event.type)).toEqual(["effectChange"]);
+    expect(seen[0].appliedEvents.map(event => event.type)).toEqual(["setSpend", "effectChange"]);
     expect(JSON.stringify(seen)).not.toMatch(/"type":"moveMark"|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:/);
     expect(await t.latest()).toMatchObject({ summary: "Hunter's Mark moved (Bonus Action)", affected: [{ name: "Ogre" }] });
+  });
+
+  test("a move takes the bonus action of its turn with it, and one Undo gives both back", async () => {
+    const t = await marked(await hunt());
+    const bonus = async () => Object.entries((await t.stored()).spends ?? {}).filter(([key]) => key.includes(":bonus:")).map(([, { on }]) => on);
+    await t.hit();
+    const stale = await t.takes();
+    await t.gm({ type: "setSpend", values: { targetId: 0, used: true, ...stale } });
+    await t.stays("Something else took the bonus action meanwhile", undefined, { spends: stale });
+    await t.stays("Something else took", undefined, { spends: await t.takes("action") });
+    const before = await bonus();
+    expect(await t.move()).toEqual({ success: true });
+    expect(await bonus()).toEqual([...before, mark]);
+    await t.correct();
+    expect([await t.on(), await bonus()]).toEqual([[t.goblin], before]);
   });
 
   test("the older printing waits for a later turn of its caster, also after a missed one", async () => {
@@ -236,13 +251,13 @@ describe.skipIf(!existsSync(pinnedData))("moving Hunter's Mark to a new quarry",
     await t.stays(/bound copy/, undefined, { targetId: 1, applicationId: namesake.id });
     for (const quarryId of [0, 99]) await t.stays("Not authorized", quarryId);
     await t.stays("Not authorized", t.ogre, { targetId: t.goblin });
-    for (const forged of [{ command: {} }, { quarryId: undefined }, { free: true }]) await t.stays("Invalid DnD5e event", t.ogre, forged);
+    for (const forged of [{ command: {} }, { quarryId: undefined }, { free: true }, { spends: undefined }]) await t.stays("Invalid DnD5e event", t.ogre, forged);
     await t.stays("Invalid DnD5e event", t.ogre, { applicationId: "1" });
     await t.gm({ type: "setHidden", values: { targetId: t.ogre, hidden: true } });
     await t.stays("Not authorized");
     await t.gm({ type: "setHidden", values: { targetId: t.ogre, hidden: false } });
     // Two of them in one request, or one beside another change.
-    const both: DnD5eEncounterEvent = { type: "moveMark", values: { targetId: 0, applicationId: t.first.id, quarryId: t.ogre } };
+    const both: DnD5eEncounterEvent = { type: "moveMark", values: { targetId: 0, applicationId: t.first.id, quarryId: t.ogre, spends: await t.takes() } };
     await t.refused(() => t.send([both, both]), "Review the current board");
     await t.refused(() => t.send([both, { type: "damage", values: { targetId: t.ogre, amount: 1 } }]), "Review the current board");
     expect(await t.move()).toEqual({ success: true });

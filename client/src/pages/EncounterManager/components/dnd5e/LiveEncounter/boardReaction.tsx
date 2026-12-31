@@ -31,7 +31,9 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   markMove?: MovableMark & {
     from: string;
     quarries: { id: number; name: string }[];
-    send: (request: MarkMoveRequest) => Promise<UseAnswer>;
+    /** The bonus action is gone already, and what it went on. */
+    used?: string;
+    send: (request: Omit<MarkMoveRequest, "spends">) => Promise<UseAnswer>;
   };
   hunt: Omit<PcMarkBoard, "cast">;
   wizardVitals?: { tempHp: number; concentrating: boolean };
@@ -83,7 +85,8 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
       { ...request, ...(kind && { spends: { kind, seen: spendSeen(encounter, entity, kind) } }) }, encounter.version) : undefined,
     markMove: movable && fallen && {
       ...movable, from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
-      send: request => uses.send("the moved mark", id, request, encounter.version),
+      used: spentText(encounter, entity, "bonus"),
+      send: request => uses.send("the moved mark", id, { ...request, spends: { kind: "bonus", seen: spendSeen(encounter, entity, "bonus") } }, encounter.version),
     },
     hunt: {
       quarries,

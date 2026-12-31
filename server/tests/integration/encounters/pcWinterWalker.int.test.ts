@@ -312,7 +312,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     await t.gm({ type: "setTempHp", values: { targetId: 0, tempHp: 3, correction: true } });
     await t.gm({ type: "damage", values: { targetId: t.goblin, amount: 50 } });
     const sheet = await app.read();
-    expect(await t.send([{ type: "moveMark", values: { targetId: 0, applicationId: quarry.id, quarryId: t.ogre } }])).toEqual({ success: true });
+    expect(await t.send([{ type: "moveMark", values: { targetId: 0, applicationId: quarry.id, quarryId: t.ogre, spends: await t.takes() } }])).toEqual({ success: true });
     expect(await t.marks()).toMatchObject([{ id: quarry.id, clock: quarry.clock, recipients: [{ instanceId: t.ogre }] }, form]);
     expect(await t.tempHp()).toBe(3);
     expect((await app.read()).play).toEqual(sheet.play);

@@ -28,7 +28,7 @@ import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import type { UserDB } from "src/api/users/types.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import type { ActionRecord, ReviewedDamage } from "src/services/encounters/dnd5e/history/actionRecord.js";
-import { compareReversal, recipientsOf, type ReversedPool } from "src/services/encounters/dnd5e/history/compareReversal.js";
+import { compareReversal, movesMark, recipientsOf, type ReversedPool } from "src/services/encounters/dnd5e/history/compareReversal.js";
 import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInput.js";
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { templatesBroughtBack } from "src/services/encounters/dnd5e/history/commitReversal.js";
@@ -221,7 +221,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "stabilize": if (exact) labels.add("Stabilized"); break;
       case "setSpend": {
         // The mark of a use is part of it, and says nothing about whose it was.
-        if (actionUse || action.sheetUse) break;
+        if (actionUse || action.sheetUse || movesMark(action)) break;
         const { kind, used, targetId, on } = event.values;
         // Only the reaction of a creature is on every board.
         if (!gm && !own && !seesSpend({ isGm: false, userId: undefined }, kind,

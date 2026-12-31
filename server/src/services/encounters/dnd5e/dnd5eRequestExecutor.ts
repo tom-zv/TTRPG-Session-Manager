@@ -547,6 +547,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (move) {
             this.authorizeEvent(move, user);
             this.effect = this.resolveMarkMove(move.values, user);
+            this.checkSpend(move.values.targetId, "bonus", move.values.spends);
         }
         if (use) {
             this.authorizeEvent(use, user);
@@ -810,9 +811,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         if (requested.type === "effect" || requested.type === "moveMark") {
             if (!this.effect) throw new Error("Missing resolved effect");
-            const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
-            this.applyEvent(replay);
-            const applied: DnD5eEncounterEvent[] = [replay];
+            const applied: DnD5eEncounterEvent[] = [];
+            if (requested.type === "moveMark") {
+                const { targetId, applicationId } = requested.values;
+                const name = this.state.effects!.applications.find(app => app.id === applicationId)!.snapshot.name;
+                applied.push({ type: "setSpend", values: { targetId, kind: "bonus", used: true, ...(!this.findEntity(targetId).hidden && { on: name }) } });
+            }
+            applied.push({ type: "effectChange", values: this.effect });
+            for (const event of applied) this.applyEvent(event);
             if (this.effect.kind === "exhaustion" && this.effect.level === PC_LIMITS.exhaustion) {
                 this.checkConcentration(this.effect.affectedIds[0], 0, true, applied);
             }

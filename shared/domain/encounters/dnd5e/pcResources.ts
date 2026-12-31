@@ -32,7 +32,7 @@ import { wizardAction } from "./pcWizard/actions.js";
 import { pcResolveSpellRecall } from "./pcSpellRecall.js";
 import type { TurnKind } from "./combat/turnSpends.js";
 import { castTiming, endsConcentration } from "./pcConcentration.js";
-import { itemCastSpell, type PcCastRules } from "./pcCastingTime.js";
+import { itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
 import { inactiveEtherealnessPools } from "./pcItemEffects.js";
 import { closeWizardChoices, dedicatedWizardCastIssue, wizardCast, wizardSlotPayment } from "./pcWizard/cast.js";
 import { applyDamage } from "./entity.js";
@@ -194,6 +194,8 @@ export type PcCommandResult =
     conversion?: PcConversionOutcome;
     /** Only on a cast that replaces concentration, by its verified printing, payment and choices. */
     takesConcentration?: true;
+    /** Any cast that needs concentration, also an item's, which leaves the board's own to the table. */
+    concentrates?: true;
     /** What a cast takes of a turn. Absent when it takes nothing, or its time is unknown. */
     spends?: TurnKind;
   };
@@ -1053,8 +1055,9 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     if (issue) return conflict("eligibility", issue, "play");
   }
   if (result.cast && endsConcentration(resolved, command, options.castRules)) result.takesConcentration = true;
-  const spends = castTiming(resolved, command, options.castRules)?.spends;
-  if (spends) result.spends = spends;
+  const timing = castTiming(resolved, command, options.castRules);
+  if (timing?.spends) result.spends = timing.spends;
+  if (timing && replacesConcentration(timing)) result.concentrates = true;
   afterFormCommand(sheet, command, change);
   if (change.items) {
     const paid = change.play ?? sheet.play;

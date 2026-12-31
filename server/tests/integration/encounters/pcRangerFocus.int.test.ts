@@ -136,7 +136,7 @@ describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's 
     while (currentSlot(rosterState(await t.stored()))!.memberIds.includes(0)) await t.advance();
     while (!currentSlot(rosterState(await t.stored()))!.memberIds.includes(0)) await t.advance();
     const [{ id }] = await t.marks();
-    expect(await t.send([{ type: "moveMark", values: { targetId: 0, applicationId: id, quarryId: t.ogre } }])).toEqual({ success: true });
+    expect(await t.send([{ type: "moveMark", values: { targetId: 0, applicationId: id, quarryId: t.ogre, spends: await t.takes() } }])).toEqual({ success: true });
     await t.hit();
     const [moved] = await t.marks();
     await t.gm({ type: "effect", values: { type: "edit", applicationId: id, revision: moved.revision, overrides: { reminders: [] } } });

@@ -87,7 +87,7 @@ export type DnD5eEncounterEvent =
       /** What it takes of the turn, and what the sender saw of that. */
       spends?: SpendChoice }>
   /** Request only. Moves the caster's own mark once its quarry has fallen. It costs no slot and no use. */
-  | TargetedEventBase<'moveMark', { applicationId: number; quarryId: number }>
+  | TargetedEventBase<'moveMark', { applicationId: number; quarryId: number; spends: SpendChoice }>
   // Replay only. Spends the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
   | TargetedEventBase<'namedReaction', { use?: ReactionUse }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>

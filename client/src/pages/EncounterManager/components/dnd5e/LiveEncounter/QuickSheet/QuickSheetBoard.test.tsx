@@ -520,7 +520,7 @@ describe("Hunter's Mark on the board", () => {
       await press(user);
       await waitFor(() => expect(asked()).toHaveLength(1));
       expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [
-        { type: "moveMark", values: { targetId: 0, applicationId: 7, quarryId: 2 } }] });
+        { type: "moveMark", values: { targetId: 0, applicationId: 7, quarryId: 2, spends: { kind: "bonus" } } }] });
       expect(commands).toEqual([]);
       deliver(operation(5, [{ type: "effectChange", values: { kind: "moveMark", affectedIds: [2], references: [0, 1], nextId: 50,
         keys: { applications: [7], legacy: [], pending: [], manualConcentration: [], fallenProne: [], markDrops: [7] },

@@ -48,6 +48,7 @@ function MoveForm({ caster, move, offline, sheet }: Props) {
       <p id={id}>{move.from} dropped to 0 HP. {move.wait
         ? `Hunter's Mark can move on ${move.wait === "laterTurn" ? "a later turn of " : ""}${name}${move.wait === "turn" ? "'s turn" : ""}.`
         : "Hunter's Mark can move."}</p>
+      {!move.wait && move.used && <p>{move.used}</p>}
       {!move.wait && <div className={styles.controls}>
         <select aria-label="New quarry" aria-describedby={id} value={picked ?? ""} disabled={disabled || busy}
           onChange={event => { setPicked(event.target.value ? Number(event.target.value) : undefined); setProblem(undefined); }}>

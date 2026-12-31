@@ -174,7 +174,8 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         if (preceding?.type !== "nextTurn") return false;
       } else if (change.kind === "moveMark") {
         // The mark is its caster's, so it takes control of that caster, not of just anyone in the fight.
-        if (appliedEvents.length !== 1 || !change.resolved.applications.every(({ source }) => typeof source === "number" && controls(source))) return false;
+        if (!appliedEvents.every(other => other === event || other.type === "setSpend")
+          || !change.resolved.applications.every(({ source }) => typeof source === "number" && controls(source))) return false;
       } else {
         if (change.kind !== "manual" && change.kind !== "resolution") return false;
         const paired = action.wizard?.some(row => (row.use === "wizard" || caster === row.instanceId) && change.affectedIds.includes(row.instanceId)

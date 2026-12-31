@@ -30,7 +30,7 @@ export async function payForCast(
   { targetId, command, quarryId, replaces }: CastRequest, before: PcSheetRow,
 ) {
   const result = await commandOnLockedSheet(db, viewer, member.templateId, command, { row: before, markLive: true });
-  const { locked, input, row, inventory, currentHp, castLevel, takesConcentration, wizardBoard, winterTempHp, spends } = result;
+  const { locked, input, row, inventory, currentHp, castLevel, takesConcentration, concentrates, wizardBoard, winterTempHp, spends } = result;
   const { authority } = input.context;
   // Only an item that pays with its own charges changes anything carried.
   const charge = inventory && command.kind === "castItem" && command.payment.kind === "charges"
@@ -69,7 +69,7 @@ export async function payForCast(
   const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
   const reaction: PaidReaction = {
     use: { name: castName(input, command), spell: true, costs, ...(spends !== "reaction" && { took: spends ?? null }), ...publicRecall(cast) },
-    pools, ...(takesConcentration && { concentration: true }), ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
+    pools, ...(concentrates && { concentration: true }), ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
   };
   return { events, effect, form, after: row, takesConcentration, spends, payment: { kind: "reaction" as const, reaction } };
 }

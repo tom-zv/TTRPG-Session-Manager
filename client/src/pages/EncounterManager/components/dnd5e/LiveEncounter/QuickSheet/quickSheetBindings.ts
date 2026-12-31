@@ -139,7 +139,7 @@ export type QuickSheetBinding = {
   /** Puts the held Hunter's Mark on another creature. Present only on the copy this sheet is bound to. */
   markMove?: Omit<NonNullable<BoardReaction["markMove"]>, "send"> & {
     disabled: boolean;
-    send: (request: MarkMoveRequest) => Promise<PcCommandOutcome>;
+    send: (request: Omit<MarkMoveRequest, "spends">) => Promise<PcCommandOutcome>;
   };
   /** Subscribes and reads again after a failure. Never re-sends a command. */
   retry: () => void;
