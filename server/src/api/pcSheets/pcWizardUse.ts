@@ -9,7 +9,7 @@ import type { ActiveUse } from "shared/domain/encounters/dnd5e/combat/effectsSta
 import type { PcBuild, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
-import { castMark } from "./pcCastUse.js";
+import { castMarks } from "./pcCastUse.js";
 import { reactionPayment } from "./pcReactionUse.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
@@ -46,14 +46,14 @@ export async function payForWizard(
   { targetId, command }: Extract<DnD5eEncounterEvent, { type: "useWizard" }>["values"], before: PcSheetRow, effects: RosterState["effects"],
 ) {
   const { templateId } = member;
-  const { locked, input, row, wizardBoard, castLevel, spends } = await commandOnLockedSheet(db, viewer, templateId, command, { row: before, wizardLive: true });
+  const { locked, input, row, wizardBoard, castLevel, spends, turnSlot } = await commandOnLockedSheet(db, viewer, templateId, command, { row: before, wizardLive: true });
   const authority = input.context.authority;
   if (authority.kind !== "live" || authority.instanceId !== targetId || !row.play || !wizardBoard ||
       member.currentHp !== authority.vitals.currentHp || (member.tempHp ?? 0) !== authority.vitals.tempHp) {
     throw new Error("The Wizard or encounter changed. Review the action.");
   }
   const events: DnD5eEncounterEvent[] = [];
-  if (spends && command.kind === "cast") events.push(castMark(input, command, member, spends));
+  if (command.kind === "cast") events.push(...castMarks(input, command, member, { spends, turnSlot }));
   const { shape, tempHp } = wizardBoard;
   if (shape === "start" && pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
     conditions: member.conditions ?? [] })) throw new Error("A character who cannot concentrate cannot use Shape-Shifter.");

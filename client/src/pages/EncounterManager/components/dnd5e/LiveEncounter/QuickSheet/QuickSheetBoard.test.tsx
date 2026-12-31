@@ -15,7 +15,7 @@ import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/e
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { beastMaster, companion, drakewarden, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
@@ -348,12 +348,16 @@ describe("Hunter's Mark on the board", () => {
     const spells = served.calculated.spells;
     for (const rows of [spells, served.build.spellSources[0].spells]) Object.assign(rows.find(row => row.name === "Bless")!, { name: "Healing Word", details: details("1 bonus action") });
     joinState.spends = spend(joinState, joinState.entityStates[0], "bonus", "Lay on Hands");
+    // One slot a turn is a 2024 rule, counted on whoever's turn it is.
+    joinState.spends = spend(joinState, inThisTurn(rosterState(joinState), joinState.entityStates[0]), "slot", "Shield");
+    served.build.classes[0].origin.book = "XPHB";
     const user = userEvent.setup();
     socket().autoAck("encounter:request", () => ({ success: true }));
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     const dialog = await castDialog(user, "Healing Word");
     expect(dialog.getByText("Bonus action already used: Lay on Hands")).toBeVisible();
+    expect(dialog.getByText("Spell slot of this turn already used: Shield")).toBeVisible();
     await user.click(dialog.getByRole("button", { name: /Level 1 slot/ }));
     await waitFor(() => expect(asked()).toHaveLength(1));
     expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [{ type: "useCast", values: { targetId: 0, command: { spellId: "bless", payment: { kind: "slot" } } } }] });

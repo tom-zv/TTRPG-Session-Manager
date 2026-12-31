@@ -65,6 +65,10 @@ test("successful saves against haunting replace fear and repeat saves with a day
   });
 });
 
+test("only the haste of a sword gives one more action, not what follows it or its other power", () => {
+  expect(["", "lethargy", "devour-soul"].map(key => apply("Blackrazor", key || undefined).extraAction ?? false)).toEqual([true, false, false]);
+});
+
 test("poison dependencies, counted successes and delayed petrification use distinct release rules", () => {
   expect(apply("Carrion Crawler Mucus")).toMatchObject({
     conditions: [{ name: "poisoned" }, { name: "paralyzed", dependsOn: "poisoned" }],

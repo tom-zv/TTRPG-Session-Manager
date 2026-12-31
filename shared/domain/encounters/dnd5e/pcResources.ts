@@ -45,7 +45,7 @@ import { pcFighterExchange, pcRegainDie, pcTelekinesisDie } from "./pcFighterRes
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcArmorCastingIssue } from "./pcArmorTraining.js";
-import { pcAdjustedMaximum } from "./pcVitals.js";
+import { follows2024, pcAdjustedMaximum } from "./pcVitals.js";
 import { restRecovery } from "./pcRecoveryOffers.js";
 import { mysticFocus, recoverMysticSlot } from "./pcMonk/mysticFocus.js";
 import { finishMonkBrew } from "./pcMonk/brewing.js";
@@ -198,6 +198,8 @@ export type PcCommandResult =
     concentrates?: true;
     /** What a cast takes of a turn. Absent when it takes nothing, or its time is unknown. */
     spends?: TurnKind;
+    /** The cast spends a spell slot, and the character's rules allow one a turn. */
+    turnSlot?: true;
   };
 
 type Success = Extract<PcCommandResult, { ok: true }>;
@@ -1058,6 +1060,10 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   const timing = castTiming(resolved, command, options.castRules);
   if (timing?.spends) result.spends = timing.spends;
   if (timing && replacesConcentration(timing)) result.concentrates = true;
+  if (result.cast?.payment.kind === "slot") {
+    const { spellId, sourceId } = result.cast, spell = resolved.calculated.spells.find(row => row.id === spellId && row.sourceId === sourceId);
+    if (follows2024(sheet.build, spell?.source)) result.turnSlot = true;
+  }
   afterFormCommand(sheet, command, change);
   if (change.items) {
     const paid = change.play ?? sheet.play;

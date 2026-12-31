@@ -315,14 +315,16 @@ function compareSpends(before: RestoredState, was: DnD5eEntityState, after: Rest
   });
   const kinds = new Set(keys.map(key => spendParts(key).kind).map(kind => kind === EXTRA_ACTION ? "action" : kind));
   const playing = turnOccurrence(rosterState(after))?.id;
-  const compare = (old: DnD5eEntityState, now: DnD5eEntityState, earlier: boolean) => [...kinds].flatMap(kind => {
-    const a = spendStatus(before, { ...old, role, settings }, kind), b = spendStatus(after, { ...now, role, settings }, kind);
+  const compare = (old: DnD5eEntityState, now: DnD5eEntityState, earlier: boolean, effects = true) => [...kinds].flatMap(kind => {
+    const on = ({ spends, effects: running }: RestoredState) => ({ spends, ...(effects && { effects: running }) });
+    const a = spendStatus(on(before), { ...old, role, settings }, kind), b = spendStatus(on(after), { ...now, role, settings }, kind);
     return a.count === b.count && a.allowance === b.allowance ? [] : [{ kind, before: a.spent, after: b.spent, earlier }];
   });
   const current = compare(was, is, false);
   if (was.lastStart !== is.lastStart) return current;
+  // Nobody knows which effects ran back then, so an earlier turn is told by its marks and what was given on it.
   const past = new Set(keys.map(key => spendParts(key).start).filter(start => start !== is.lastStart));
-  return [...current, ...[...past].flatMap(lastStart => compare({ ...was, lastStart }, { ...is, lastStart }, lastStart !== playing))];
+  return [...current, ...[...past].flatMap(lastStart => compare({ ...was, lastStart }, { ...is, lastStart }, lastStart !== playing, false))];
 }
 
 interface EffectRow { id: number; recipientId?: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }

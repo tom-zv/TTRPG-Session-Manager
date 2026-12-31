@@ -102,10 +102,10 @@ export function reactionPayment(
  */
 export async function payForReaction(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number, request: ReactionRequest, before: PcSheetRow,
-): Promise<PaidReaction & { changed: boolean; after: PcSheetRow }> {
+): Promise<PaidReaction & { changed: boolean; after: PcSheetRow; turnSlot?: true }> {
   const { key, payment, override, expected } = request;
   let entry: ActionEntry | undefined;
-  const { locked, input, row, changed, takesConcentration } = await commandOnLockedSheet(connection, viewer, entityId, (sheet, catalog) => {
+  const { locked, input, row, changed, takesConcentration, turnSlot } = await commandOnLockedSheet(connection, viewer, entityId, (sheet, catalog) => {
     // A use without a cost has no command to check these for it.
     if (sheet.revisions.build !== expected.build || sheet.revisions.play !== expected.play) throw refuse("The character has changed. Review the reaction and try again.");
     entry = actionEntries(sheet, acquiredFeatures(sheet.build.features, sheet.legacyFeatures), spell => catalog?.(spell)?.castingTime)
@@ -124,7 +124,7 @@ export async function payForReaction(
     ? { classId: drake.classId, featureId: drake.featureId, stamp: drake.stamp } : undefined;
   return {
     use: { name: entry!.label, spell, costs, ...(override && { override }), ...publicRecall(cast) },
-    pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(takesConcentration && { concentration: true }), ...(cast && { cast }),
+    pools, changed, after: row, ...(turnSlot && { turnSlot }), ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(takesConcentration && { concentration: true }), ...(cast && { cast }),
   };
 }
 

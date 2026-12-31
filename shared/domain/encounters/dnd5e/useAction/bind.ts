@@ -40,6 +40,8 @@ export interface BoundUse extends UseScale {
   spends: TurnKind | null;
   /** The name it is remembered by where a turn allows it once. Absent for one marked before. */
   limit?: string;
+  /** The cast spends a spell slot, of which the character's rules allow one a turn. */
+  turnSlot?: true;
   /** Where its price follows from what is entered. `priceOf` works it out, here and for the form. */
   cost?: UseCost;
 }
@@ -94,7 +96,7 @@ function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
   }
   const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }) };
   const result = askSheet(sheet, command, marked);
-  if (result.ok && result.cast) return { ok: true, casting, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
+  if (result.ok && result.cast) return { ok: true, casting, turnSlot: result.turnSlot, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
   const pool = poolOf(sheet, casting);
   if (pool && !marked && pool.current < 1) {
     // The sheet's own words are about any counter. Here it is one person's slot.
@@ -113,7 +115,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   }
   const paid = pay(sheet, copy, payment);
   if (!paid.ok) return paid;
-  const { casting, castLevel, command } = paid;
+  const { casting, castLevel, command, turnSlot } = paid;
   const printed = source.spell && spell ? spell : undefined, known = printed && spellUse(printed, castLevel);
   return { ok: true, use: {
     name: copy.name, rules: { steps: [] }, ...known, command,
@@ -121,6 +123,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
     // The spell and its slot decide, never the part that one target gets.
     concentration: known ? known.owner.concentration : !!copy.details?.concentration,
     spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed }).spends,
+    ...(command && turnSlot && { turnSlot }),
   } };
 }
 

@@ -7,7 +7,7 @@ import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
-import { flipSpend, spendSeen, spendStatus, spentText, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { flipSpend, inThisTurn, spendChoice, spendStatus, spentText, TURN_SLOT, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { canBeQuarry, holdsMark, movableMark, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
@@ -71,6 +71,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     name: entity.displayName ?? entity.name,
     spent: reaction.spent,
     used: kind => spentText(encounter, entity, kind),
+    slotUsed: controller.board && spentText(encounter, inThisTurn(controller.board, entity), TURN_SLOT),
     seen: { start: reaction.start, count: reaction.count },
     turn: controller.activeIds.includes(id) ? String(controller.board?.turnGeneration) : undefined,
     locked: uses.locked || !!marking,
@@ -82,11 +83,11 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     wizardVitals: { tempHp: entity.tempHp ?? 0, concentrating: !!entity.isConcentrating },
     sendWizard: mayMark ? command => uses.send("Wizard", id, command, encounter.version) : undefined,
     sendCast: mayMark ? (request, kind) => uses.send("the cast", id,
-      { ...request, ...(kind && { spends: { kind, seen: spendSeen(encounter, entity, kind) } }) }, encounter.version) : undefined,
+      { ...request, ...(kind && { spends: spendChoice(encounter, entity, kind) }) }, encounter.version) : undefined,
     markMove: movable && fallen && {
       ...movable, from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
       used: spentText(encounter, entity, "bonus"),
-      send: request => uses.send("the moved mark", id, { ...request, spends: { kind: "bonus", seen: spendSeen(encounter, entity, "bonus") } }, encounter.version),
+      send: request => uses.send("the moved mark", id, { ...request, spends: spendChoice(encounter, entity, "bonus") }, encounter.version),
     },
     hunt: {
       quarries,

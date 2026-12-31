@@ -30,6 +30,8 @@ export type PcReactionDesk = {
   spent: boolean;
   /** What this turn's action, bonus action or reaction went on, once it is gone. */
   used(kind: TurnKind): string | undefined;
+  /** That a cast already spent a slot in the turn being played, for a character whose rules allow one. */
+  slotUsed?: string;
   /** The turn it is counted from and what was spent since, which the server compares. */
   seen: SpendSeen;
   /** The character's own turn while it lasts, a new value for each one. */

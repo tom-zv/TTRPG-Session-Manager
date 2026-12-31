@@ -5,7 +5,7 @@ import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { inThisTurn, metKind, isSpent, spendSeen, spentText } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, metKind, isSpent, spendChoice, spendSeen, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
@@ -149,7 +149,7 @@ export function useForm(props: FormProps) {
   const preview = defenses.status === "ready" ? defenses.preview : undefined;
   const ruled = withRulings(use, filledIn, rolled.ok ? rolled.steps : [], rules.steps.length, preview);
   const { answers } = ruled;
-  const intent: UseIntent = { ...base, ...answers, ...(takes && { spends: { kind: takes, seen: spendSeen(board, actor, takes) } }),
+  const intent: UseIntent = { ...base, ...answers, ...(takes && { spends: spendChoice(board, actor, takes) }),
     ...(limit !== undefined && turnMember && { limit: spendSeen(board, turnMember, limit) }), ...(replaces && { replaces }) };
   const resolution = resolveUse(rules, intent);
   const resolved = resolution.ok ? resolution.steps : [];
@@ -186,7 +186,7 @@ export function useForm(props: FormProps) {
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
     ...vitalsOf(board, member), ...(app && turnMember && { met: steps.filter(step => isSpent(board, turnMember, metKind(app.id, step, member.instanceId))) }),
     effects: unique((board.effects?.applications ?? []).filter(left => !endedHere.has(left.id) && left.recipients.some(row => row.instanceId === member.instanceId && !row.dormant))
-      .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound).filter(name => !related.has(name)) : []) : [];
+      .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound).filter(name => !related.has(name)) : [], turnMember && spentText(board, turnMember, TURN_SLOT)) : [];
 
   const counted = steps.some(step => { const { targets: who } = rules.steps[step]; return who.who === "creatures" && who.count; });
   // The cast itself can reach nobody yet. A later step is only for somebody.

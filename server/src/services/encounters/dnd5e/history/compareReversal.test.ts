@@ -5,6 +5,7 @@ import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e
 import { settleDamage, linkedRecipients } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
+import { EXTRA_ACTION } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pendingForTurn, afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -192,6 +193,17 @@ test("one of two spends of an earlier turn leaves that turn's reaction spent", (
   expect(read(game.compare("undo", first)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → true"]);
   game.commit("undo", first);
   expect(read(game.compare("undo", second)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → false"]);
+});
+
+test("an effect gained today says nothing about an earlier turn, and what was given on that turn does", () => {
+  const game = fight();
+  const mark = (kind: string): DnD5eEncounterEvent => ({ type: "setSpend", values: { targetId: 1, kind, used: true } });
+  game.act(mark("action"));
+  const surge = game.act(mark(EXTRA_ACTION));
+  game.nextTurn();
+  const haste = game.apply({ name: "Haste", extraAction: true }, 1, 1);
+  expect(read(game.compare("undo", haste)).lines.filter(text => text.startsWith("spend"))).toEqual(["spend · Orin · Action · false → false"]);
+  expect(read(game.compare("undo", surge)).lines).toEqual(["spend · Orin · Action (earlier turn) · false → true"]);
 });
 
 describe("the turn of someone with checks", () => {

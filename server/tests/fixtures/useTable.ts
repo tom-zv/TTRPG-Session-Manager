@@ -191,6 +191,6 @@ export async function useTable() {
   const left = async (id: string) => (await t.sheet()).calculated.pools.find(pool => pool.id === id)!.current;
   const effects = async () => ((await t.stored()).effects?.applications ?? []).map(app => ({ name: app.snapshot.name, on: app.recipients.map(entry => entry.instanceId) }));
   const held = async () => heldConcentration((await t.stored()).effects!, LIN);
-  return { ...t, player, copy, row, request, cast, use, editSpell, editUses, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
+  return { ...t, /** A named reaction. */ react: t.use, player, copy, row, request, cast, use, editSpell, editUses, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
 }
 export { CAPTAIN, LIN, ORIN };

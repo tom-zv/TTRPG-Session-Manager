@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import type { PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { spendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { CAPTAIN, LIN, useTable, type SpellName } from "../../fixtures/useTable.js";
+import { slot } from "../../fixtures/reactionTable.js";
+import { rebuild } from "../../support/markedHunt.js";
 import { encounterRequest } from "../../fixtures/encounters.js";
 import { asToken } from "../../support/http.js";
 import { emitWithAck } from "../../support/socket.js";
@@ -21,7 +23,7 @@ async function castTable() {
   const look = async (command: Cast) => {
     const state = await t.stored();
     const kind = KINDS[command.kind === "cast" ? command.spellId : command.name] ?? "action";
-    return { baseVersion: state.version, spends: { kind, seen: spendSeen(state, await t.member(LIN), kind) } };
+    return { baseVersion: state.version, spends: spendChoice(state, await t.member(LIN), kind) };
   };
   const send = async (command: Cast, seen?: Awaited<ReturnType<typeof look>>, client: typeof t.player | typeof t.table = t.player) => {
     const { baseVersion, spends } = seen ?? await look(command);
@@ -80,6 +82,35 @@ test("a cast from the sheet marks its casting time with its payment, and Undo an
   expect(await t.undo(heal)).toMatchObject({ ok: false });
 });
 
+test("a cast and a reaction that spend slots mark the turn being played under the 2024 rules, a cantrip and an older character do not", async () => {
+  const t = await castTable();
+  const plays = (book: string) => rebuild(t.lin, build => { build.classes[0].origin.book = book; });
+  await plays("PHB");
+  await t.cast(await t.from("swift"));
+  await plays("XPHB");
+  await t.cast(await t.from("spark", { kind: "atWill" }));
+  expect(await t.marks()).toEqual(["action: spark", "bonus: swift"]);
+  const second = await t.cast(await t.from("swift"));
+  expect(await t.marks()).toEqual(["action: spark", "bonus: swift", "bonus: swift", "slot: swift"]);
+  expect(await t.react(t.player, { key: "spell:cleric:ward", payment: slot })).toEqual({ success: true });
+  const reaction = (await t.entries(t.gm))[0].operationId;
+  expect((await t.marks()).filter(mark => mark.startsWith("slot"))).toEqual(["slot: swift", "slot: ward"]);
+  for (const operation of [reaction, second]) expect(await t.undo(operation)).toBe(true);
+  expect(await t.marks()).toEqual(["action: spark", "bonus: swift"]);
+});
+
+test("an effect that gave an action and ended meanwhile refuses the cast that counted on it, and the next look lets it through", async () => {
+  const t = await castTable();
+  await t.gmSends({ type: "effect", values: { type: "apply", source: LIN, preset: { name: "Rush", extraAction: true }, targets: [{ instanceId: LIN }] } });
+  await t.cast(await t.from("spark", { kind: "atWill" }));
+  const command = await t.from("stride", { kind: "slot", poolId: "slot:2" }), seen = await t.look(command);
+  const [{ id: applicationId, revision }] = (await t.stored()).effects!.applications;
+  await t.gmSends({ type: "effect", values: { type: "remove", applicationId, revision } });
+  expect(await t.send(command, seen)).toMatchObject({ success: false, error: expect.stringMatching(/Nothing was spent/) });
+  expect([await t.left("slot:2"), await t.marks()]).toEqual([3, ["action: spark"]]);
+  expect(await t.send(command)).toEqual({ success: true });
+});
+
 test("two reactions in one round and a cast on somebody else's turn are all recorded under their names", async () => {
   const t = await castTable();
   // The captain is acting.
@@ -101,7 +132,7 @@ test("a cast that did not see the board, one that takes nothing and one from ano
   const seen = await t.look(await t.from("swift"));
   await t.cast(await t.from("swift"));
   const before = [await t.marks(), await t.left("slot:1")];
-  expect(await t.send(await t.from("swift"), seen)).toEqual({ success: false, error: "Something else took the bonus action meanwhile, or a new turn began. Nothing was spent. Look again before you use this." });
+  expect(await t.send(await t.from("swift"), seen)).toEqual({ success: false, error: "Something else took the bonus action meanwhile, or what this turn has changed. Nothing was spent. Look again before you use this." });
   const { use } = await t.wand();
   expect(await t.send(await use("Trance", 1))).toEqual({ success: false, error: expect.stringMatching(/changes nothing on the board/) });
   expect(await t.send(await t.from("swift"), undefined, await t.join(t.sam))).toMatchObject({ success: false });
@@ -127,7 +158,7 @@ test("whoever cannot react casts no reaction from the sheet or an item, and Undo
   const { use, left } = await t.wand();
   const stunned = (on: boolean) => t.gmSends({ type: "setConditions", values: { targetId: LIN, conditions: on ? [{ name: "Stunned", duration: null, startedOnRound: null }] : [] } });
   await stunned(true);
-  const chosen = async (kind: TurnKind) => t.apply(t.form("ward", { spends: { kind, seen: spendSeen(await t.stored(), await t.member(LIN), kind) } }));
+  const chosen = async (kind: TurnKind) => t.apply(t.form("ward", { spends: spendChoice(await t.stored(), await t.member(LIN), kind) }));
   for (const attempt of [async () => t.send(await t.from("ward")), async () => t.send(await use("Parry", 1)), () => chosen("action"), () => t.apply(t.form("ward"))]) {
     expect(await attempt()).toEqual({ success: false, error: "Stunned prevents reactions." });
   }

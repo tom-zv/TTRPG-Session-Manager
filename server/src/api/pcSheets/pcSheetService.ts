@@ -875,7 +875,7 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.stone !== undefined || change.build !== undefined || change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, concentrates: outcome.concentrates, spends: outcome.spends, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, winterTempHp: change.winterTempHp, artificerVitals: change.artificerVitals };
+  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, concentrates: outcome.concentrates, spends: outcome.spends, turnSlot: outcome.turnSlot, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, winterTempHp: change.winterTempHp, artificerVitals: change.artificerVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {

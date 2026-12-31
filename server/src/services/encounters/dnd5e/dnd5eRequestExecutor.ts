@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from "node:util";
 import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { changeSchedule, dueReminders, passedReminders, samePlan, scheduleClock, scheduleOf, scheduleRefusalText, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
-import { inThisTurn, isSpent, spendLabel, spendStatus, type SpendChoice, type SpendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, isSpent, slotMark, spendLabel, spendStatus, turnAllowance, type SpendChoice, type SpendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
@@ -756,8 +756,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private checkSpend(instanceId: number, kind: TurnKind, choice: SpendChoice | undefined) {
-        if (choice?.kind !== kind || !this.sawSpends(this.findEntity(instanceId), kind, choice.seen)) {
-            throw new Error(`Something else took the ${spendLabel(kind).toLowerCase()} meanwhile, or a new turn began. Nothing was spent. Look again before you use this.`);
+        const member = this.findEntity(instanceId);
+        if (choice?.kind !== kind || !this.sawSpends(member, kind, choice.seen)
+            || choice.allowance !== turnAllowance(this.state, { ...this.profiles.get(member.templateId), ...member }, kind)) {
+            throw new Error(`Something else took the ${spendLabel(kind).toLowerCase()} meanwhile, or what this turn has changed. Nothing was spent. Look again before you use this.`);
         }
     }
 
@@ -787,10 +789,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         // The engine runs every request in one transaction on a pooled connection.
         const before = pcAuthority.commandRow(member);
-        const { changed, after, ...paid } = await this.payForReaction(transaction as PoolConnection,
+        const { changed, after, turnSlot, ...paid } = await this.payForReaction(transaction as PoolConnection,
             { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request, before);
         if (changed) pcAuthority.stageCommand(member, before, after, { kind: "reaction", reaction: paid });
         this.paidReaction = { entityId: member.templateId, instanceId: member.instanceId, ...paid };
+        this.sheetEvents = turnSlot ? [slotMark(member, paid.use.name)] : [];
     }
 
     /** A player's request says nothing about reminders and is never refused over one. */
@@ -842,14 +845,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const { targetId } = requested.values;
             const event: DnD5eEncounterEvent = { type: "namedReaction",
                 values: { targetId, ...(!this.findEntity(targetId).hidden && { use: this.paidReaction.use }) } };
-            this.applyEvent(event);
+            const events = [event, ...this.sheetEvents ?? []];
+            for (const each of events) this.applyEvent(each);
             // Blood pays with HP, not damage. Use the normal zero-HP and concentration consequences
             // while leaving temporary HP, resistance and damage-save triggers alone.
             if (this.paidReaction.bloodLoss) {
                 const hp = Math.max(0, this.findEntity(targetId).currentHp - this.paidReaction.bloodLoss);
-                return [event, ...this.applyRequested({ type: "setCurrentHp", values: { targetId, hp } })];
+                return [...events, ...this.applyRequested({ type: "setCurrentHp", values: { targetId, hp } })];
             }
-            return [event];
+            return events;
         }
         if (requested.type === "history") {
             if (!this.reversal) throw new Error("Missing history preview");

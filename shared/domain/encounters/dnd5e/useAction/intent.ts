@@ -64,7 +64,7 @@ const addedResult = variants("kind", {
 });
 
 const seen = object({ start: id, count: id });
-const spends = object({ kind: oneOf(...TURN_KINDS), seen });
+const spends = object({ kind: oneOf(...TURN_KINDS), seen, allowance: id });
 
 const held = object({
   source: id, manual: oneOf(true, false),

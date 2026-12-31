@@ -283,11 +283,12 @@ export function pcArmorBonus(build: PcBuild, worn: readonly PcInventoryRow[], ef
 const BOOKS_2014: readonly string[] = ["PHB", "TCE", "UATheMysticClass"];
 const BOOKS_2024: readonly string[] = ["XPHB", "XDMG", "EFA", "WoW"];
 
-/** The starting class's edition decides, as it does for origins; without a known one, the shield's own book. */
-function shieldNeedsTraining(build: PcBuild, row?: PcInventoryRow): boolean {
+/** Whether the 2024 rules hold: the starting class's edition decides, as it does for origins; without a known one, the own
+ * book of the shield or spell it is about. */
+export function follows2024(build: PcBuild, own?: string): boolean {
   const book = (build.classes.find(entry => entry.id === build.startingClassId) ?? build.classes[0])?.origin.book;
   if (book !== undefined && BOOKS_2014.includes(book)) return false;
-  return [book, row?.item?.source].some(source => source !== undefined && BOOKS_2024.includes(source));
+  return [book, own].some(source => source !== undefined && BOOKS_2024.includes(source));
 }
 
 /** On a class whose record gives no shield (`pcWithOptionMarks`); written here to keep this module below `pcSheet.ts`. */
@@ -304,9 +305,9 @@ export function pcArmorWearer(build: PcBuild, rows: readonly PcInventoryRow[], e
     ? build.classes.length === 0 || !build.classes.every(entry => entry.origin.applied?.includes(PC_NO_SHIELD_MARK))
     : armor.some(entry => /shield|\ball\b/i.test(entry));
   return {
-    ...(!trained && shieldNeedsTraining(build) && { untrainedOwnShield: true as const }),
+    ...(!trained && follows2024(build) && { untrainedOwnShield: true as const }),
     untrainedShields: new Set(trained ? [] : rows
-      .filter(row => row.rules?.category === "shield" && shieldNeedsTraining(build, row)).map(row => row.rowId)),
+      .filter(row => row.rules?.category === "shield" && follows2024(build, row.item?.source)).map(row => row.rowId)),
     mediumDexterity: effects.mediumArmorDexterity,
   };
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { inThisTurn, isSpent, metKind, spendSeen, spendStatus, spentText, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, isSpent, metKind, spendChoice, spendSeen, spendStatus, spentText, TURN_SLOT, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -412,7 +412,7 @@ test("an Incapacitated caster reads why a spell with concentration is not applie
 
 type Table = Awaited<ReturnType<typeof useTable>>;
 /** What a form open now would send for this kind. */
-const taking = async (t: Table, kind: TurnKind, who = LIN) => ({ kind, seen: spendSeen(await t.stored(), await t.member(who), kind) });
+const taking = async (t: Table, kind: TurnKind, who = LIN) => spendChoice(await t.stored(), await t.member(who), kind);
 const marks = async (t: Table) => Object.entries((await t.stored()).spends ?? {}).map(([key, { on }]) => [key.split(":")[2], on]);
 const atWill = { kind: "cast", casting: { kind: "atWill" } } as const;
 
@@ -696,6 +696,32 @@ test("a use that gives one more action counts on its turn, only one of two devic
   expect((await t.stored()).spends).toEqual(spends);
 });
 
+test("a use gives its one more action once, whatever rows it is sent with", async () => {
+  const t = await useTable();
+  await t.accept(t.use("surge", { rows: [t.row(LIN), t.row(LIN)] }));
+  expect([await has(t, "action"), await t.left("breath")]).toEqual([[0, 2], 3]);
+});
+
+/** Lin's class comes from this book, and with it the edition she plays by. */
+const playsBy = (t: Table, book: string) => rebuild(t.lin, build => { build.classes[0].origin.book = book; });
+
+test("a use that spends a slot marks the turn being played, a second one goes through, and a new turn or an Undo frees it", async () => {
+  const t = await useTable();
+  await playsBy(t, "XPHB");
+  const slots = async () => { const board = await t.stored(); return spendStatus(board, inThisTurn(rosterState(board), await t.member(LIN)), TURN_SLOT).count; };
+  await t.accept(t.cast("spark", { payment: atWill }));
+  await t.accept(t.cast("stride", { payment: { kind: "cast", casting: { kind: "slot", poolId: "slot:2" as never }, marked: true } }));
+  expect(await slots()).toBe(0);
+  await t.accept(t.cast("stride"));
+  expect([await slots(), await t.left("slot:2")]).toEqual([1, 2]);
+  const second = await t.accept(t.cast("stride"));
+  expect(await slots()).toBe(2);
+  expect(await t.undo(second)).toBe(true);
+  expect([await slots(), await t.left("slot:2")]).toEqual([1, 2]);
+  await t.advance();
+  expect(await slots()).toBe(0);
+});
+
 test("an effect gives one more action while it runs, not what follows it, and a spend past the rest stays", async () => {
   const t = await useTable();
   await t.accept(t.cast("rush", { rows: [t.row(LIN)], effect: { kind: "own" }, spends: await taking(t, "action") }));
@@ -723,7 +749,7 @@ test("a creature with three reactions has them until its next turn, and its Undo
   const { body } = await asToken(t.http.post("/api/dnd5e/entities/batch"), t.gm.token).send({ entityIds: [t.captain] }).expect(200);
   const [details] = (body as { entities: DnD5eEntityDetails[] }).entities;
   const status = async () => spendStatus(await t.stored(), { ...details, ...await t.member(CAPTAIN) }, "reaction");
-  const react = async () => t.send({ type: "setSpend", values: { targetId: CAPTAIN, used: true, ...await taking(t, "reaction", CAPTAIN) } });
+  const react = async () => t.send({ type: "setSpend", values: { targetId: CAPTAIN, used: true, kind: "reaction", seen: spendSeen(await t.stored(), await t.member(CAPTAIN), "reaction") } });
   await react();
   await react();
   expect(await status()).toMatchObject({ count: 2, allowance: 3, spent: false });

@@ -9,9 +9,12 @@ import { turnOccurrence } from "./turnSlots.js";
 export const TURN_KINDS = ["action", "bonus", "reaction"] as const;
 export type TurnKind = (typeof TURN_KINDS)[number];
 
-const LABELS: Record<TurnKind, string> = { action: "Action", bonus: "Bonus action", reaction: "Reaction" };
+/** A cast that spent a spell slot, under the turn being played. The 2024 rules allow one a turn. */
+export const TURN_SLOT = "slot";
+
+const LABELS: Record<TurnKind | typeof TURN_SLOT, string> = { action: "Action", bonus: "Bonus action", reaction: "Reaction", [TURN_SLOT]: "Spell slot of this turn" };
 /** A kind is any key, so a limit with a name of its own reads as that name. */
-export const spendLabel = (kind: string) => LABELS[kind as TurnKind] ?? kind;
+export const spendLabel = (kind: string) => LABELS[kind as keyof typeof LABELS] ?? kind;
 
 const TIMINGS = new Map<string | undefined, TurnKind>([["action", "action"], ["bonus action", "bonus"], ["bonusAction", "bonus"], ["reaction", "reaction"]]);
 /** What something with this timing takes: a feature's own, the section of a stat block or the moment of a later step. Anything else takes nothing. */
@@ -36,6 +39,8 @@ export interface SpendSeen {
 export interface SpendChoice {
   kind: TurnKind;
   seen: SpendSeen;
+  /** How many there were then. An effect that ended or a use that was undone since changes it. */
+  allowance: number;
 }
 
 /** What a use gave on a turn is filed like a spend, under a kind that nobody marks by hand. */
@@ -96,6 +101,10 @@ export function spendSeen(state: Board, member: SpendMember, kind: string): Spen
   return { start, count };
 }
 
+/** What a sender spends, on the board they look at. */
+export const spendChoice = (state: Board, member: SpendMember, kind: TurnKind): SpendChoice =>
+  ({ kind, seen: spendSeen(state, member, kind), allowance: turnAllowance(state, member, kind) });
+
 /** "Bonus action already used: Healing Word", after everything the marks went on. Nothing while there is one left. A mark by hand has no name. */
 export function spentText(state: Board, member: SpendMember, kind: string): string | undefined {
   if (!isSpent(state, member, kind)) return undefined;
@@ -123,6 +132,10 @@ export function unspend(state: Board, member: SpendMember, kind: string): Spends
 /** The kind under which a later step of an effect, at whichever moment, remembers whom it met this turn. Only for a note, so nobody is told of it as a spend. */
 export const metKind = (applicationId: number, step: number, targetId: number) => `met:${applicationId}:${step}:${targetId}`;
 export const isMetKind = (kind: string) => kind.startsWith("met:");
+
+/** The mark of a cast that spent a slot, whoever's turn it is. Nobody is told what a hidden combatant cast. */
+export const slotMark = ({ instanceId, hidden }: Pick<DnD5eEntityState, "instanceId" | "hidden">, name: string) =>
+  ({ type: "setSpend", values: { targetId: instanceId, kind: TURN_SLOT, used: true, thisTurn: true, ...(!hidden && { on: name }) } }) as const;
 
 /** One mark by hand, with what its sender saw. */
 export interface SpendMark {

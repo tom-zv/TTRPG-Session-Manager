@@ -77,7 +77,7 @@ function amountNotes(use: BoundUse, intent: UseIntent): UseNote[] {
 }
 
 /** For an intent that fits its cast. */
-export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly ResolvedStep[], members: readonly NotedMember[], features: readonly string[] = []): UseNote[] {
+export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly ResolvedStep[], members: readonly NotedMember[], features: readonly string[] = [], slotUsed?: string): UseNote[] {
   const memberOf = new Map(members.map(member => [member.instanceId, member]));
   const told = new Set<number>();
   /** Once for each creature, however often it is attacked. */
@@ -103,6 +103,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
   return [
     ...(!actor || !acts ? [] : actor.vitals && actor.vitals !== "up" ? [{ text: `${actor.name} is at 0 HP and cannot act.` }]
       : actor.incapacitated ? [{ text: `${actor.name} is Incapacitated and cannot act.` }] : []),
+    ...(use.turnSlot && slotUsed ? [{ text: `${slotUsed}.` }] : []),
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
     ...(attacks ? active(intent.actor.instanceId) : []),
     ...untargeted.map((step): UseNote => ({ step, text: `No targets for the ${stepName(use.rules.steps[step])}.` })),

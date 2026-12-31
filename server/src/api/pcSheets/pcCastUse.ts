@@ -6,7 +6,7 @@ import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js"
 import { hauntEffect, winterCast } from "shared/domain/encounters/dnd5e/pcWinterWalker.js";
 import { markCopy, markEffect } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { FOE_SLAYER_LEVEL, hasFoeSlayer } from "shared/domain/encounters/dnd5e/pcRangerFocus.js";
-import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { slotMark, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { spentArtificerCharge } from "./artificerCharges.js";
 import { publicRecall, reactionCast } from "./pcReactionCast.js";
@@ -21,8 +21,10 @@ const castName = (sheet: PcSheet, command: CastRequest["command"]) => command.ki
   : sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId)!.name;
 
 /** What the cast takes of the turn, under its name. Nobody is told what a hidden combatant does. */
-export const castMark = (sheet: PcSheet, command: CastRequest["command"], member: DnD5eEntityState, kind: TurnKind): DnD5eEncounterEvent =>
-  ({ type: "setSpend", values: { targetId: member.instanceId, kind, used: true, ...(!member.hidden && { on: castName(sheet, command) }) } });
+export const castMarks = (sheet: PcSheet, command: CastRequest["command"], member: DnD5eEntityState, { spends, turnSlot }: { spends?: TurnKind; turnSlot?: true }): DnD5eEncounterEvent[] => [
+  ...(spends ? [{ type: "setSpend", values: { targetId: member.instanceId, kind: spends, used: true, ...(!member.hidden && { on: castName(sheet, command) }) } } as const] : []),
+  ...(turnSlot ? [slotMark(member, castName(sheet, command))] : []),
+];
 
 /** Pays for the cast and says what it does to the board. The caller has checked the caster, the quarry and `replaces`. */
 export async function payForCast(
@@ -30,7 +32,7 @@ export async function payForCast(
   { targetId, command, quarryId, replaces }: CastRequest, before: PcSheetRow,
 ) {
   const result = await commandOnLockedSheet(db, viewer, member.templateId, command, { row: before, markLive: true });
-  const { locked, input, row, inventory, currentHp, castLevel, takesConcentration, concentrates, wizardBoard, winterTempHp, spends } = result;
+  const { locked, input, row, inventory, currentHp, castLevel, takesConcentration, concentrates, wizardBoard, winterTempHp, spends, turnSlot } = result;
   const { authority } = input.context;
   // Only an item that pays with its own charges changes anything carried.
   const charge = inventory && command.kind === "castItem" && command.payment.kind === "charges"
@@ -55,8 +57,7 @@ export async function payForCast(
     effect = { type: "apply", source: targetId, preset: markEffect(castLevel, copy.printing, slayer ? "1d10" : "1d6", !!winterCast(input, command)), targets: [{ instanceId: quarryId }],
       cast: { name: "huntersMark", printing: copy.printing }, ...(replaces && { concentration: "replace", replaces }) };
   }
-  const events: DnD5eEncounterEvent[] = [];
-  if (spends) events.push(castMark(input, command, member, spends));
+  const events = castMarks(input, command, member, { spends, turnSlot });
   if (effect) events.push({ type: "effect", values: effect });
   if (winterTempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp: winterTempHp } });
   // An operation has to change the board. The sheet's own cast pays for one that does not.

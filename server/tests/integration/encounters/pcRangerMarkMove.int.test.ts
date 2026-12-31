@@ -91,7 +91,7 @@ describe.skipIf(!existsSync(pinnedData))("moving Hunter's Mark to a new quarry",
     const bonus = async () => Object.entries((await t.stored()).spends ?? {}).filter(([key]) => key.includes(":bonus:")).map(([, { on }]) => on);
     await t.hit();
     const stale = await t.takes();
-    await t.gm({ type: "setSpend", values: { targetId: 0, used: true, ...stale } });
+    await t.gm({ type: "setSpend", values: { targetId: 0, used: true, kind: stale.kind, seen: stale.seen } });
     await t.stays("Something else took the bonus action meanwhile", undefined, { spends: stale });
     await t.stays("Something else took", undefined, { spends: await t.takes("action") });
     const before = await bonus();

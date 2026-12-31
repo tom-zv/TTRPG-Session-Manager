@@ -38,6 +38,8 @@ export type PcCastChoice = {
   /** Remaining uses of the paying pool, e.g. "1 of 2 left". */
   remaining?: string;
   castLevel: number;
+  /** It spends a slot, and the character's rules allow one a turn. */
+  turnSlot?: true;
 };
 
 const paymentKey = (payment: PcCastingPayment) => "poolId" in payment ? `${payment.kind}:${payment.poolId}` : payment.kind;
@@ -84,14 +86,15 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
     const recharge = payment.kind === "freeUse" && spell.binding?.kind === "limited"
       ? pool?.recovery.some(rule => rule.on === "short") ? " · short or long rest" : " · long rest"
       : "";
-    const { castLevel } = result.cast;
+    const { castLevel } = result.cast, once = result.turnSlot && { turnSlot: true as const };
     // A grant that casts above the spell's own level says so, as a slot does.
     const raised = payment.kind !== "slot" && castLevel > spell.level;
-    if (use && pool) return [{ payment, castLevel, label: `${pool.label} and 1 use`, remaining: `${usesLeft(pool)} · use ${usesLeft(use)} · long rest` }];
+    if (use && pool) return [{ payment, castLevel, ...once, label: `${pool.label} and 1 use`, remaining: `${usesLeft(pool)} · use ${usesLeft(use)} · long rest` }];
     const free = raised ? `Level ${castLevel} free use` : "Free use";
     return [{
       payment,
       castLevel,
+      ...once,
       label: payment.kind === "resource" ? resource ? `${pool?.label} × ${resource.amount}` : label : pool ? recharge || raised ? `${free} · ${pool.label}` : pool.label
         : raised ? `${label} at level ${castLevel}` : label,
       remaining: pool ? `${usesLeft(pool)}${recharge}` : undefined,
@@ -310,6 +313,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
           </select>
         </label>}
         {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
+        {!blocked && !moved && reactions?.use && reactions.slotUsed && options.some(option => option.turnSlot) && <p role="status" className={styles.costAlert}>{reactions.slotUsed}</p>}
         {blocked || quarry?.elsewhere ? <p role="status" className={styles.empty}>{blocked || quarry?.elsewhere}</p>
           : desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />
           : desk && asked ? <ReactionException used={desk.used("reaction")} name={desk.name} costs={priceOf(asked)} spell locked={command.locked || desk.locked}

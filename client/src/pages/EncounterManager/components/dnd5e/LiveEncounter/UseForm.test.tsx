@@ -327,7 +327,7 @@ test("the form marks what the spell takes, says what it was spent on already, an
   await user.selectOptions(takes, "Bonus action");
   await user.click(form.getByRole("button", { name: "Use anyway" }));
   await waitFor(() => expect(used()).toHaveLength(1));
-  expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 } });
+  expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 }, allowance: 1 });
 });
 
 test("a cast that takes nothing says nothing of the turn", async () => {
@@ -340,7 +340,7 @@ test("a cast that takes nothing says nothing of the turn", async () => {
 });
 
 test("the GM reads that a request is from a turn that is over, and applies it to the present one", async () => {
-  table.proposals = [fireball({ turn: { id: 900, memberIds: [ORC], start: 0 } }, { spends: { kind: "bonus", seen: { start: 0, count: 0 } } })];
+  table.proposals = [fireball({ turn: { id: 900, memberIds: [ORC], start: 0 } }, { spends: { kind: "bonus", seen: { start: 0, count: 0 }, allowance: 1 } })];
   board(undefined, 0, { spent: { bonus: "Lay on Hands" } });
   const { user } = open("gm");
   const form = await review(user);
@@ -351,7 +351,7 @@ test("the GM reads that a request is from a turn that is over, and applies it to
   await waitFor(() => expect(form.getByRole("button", { name: "Use anyway" })).toBeEnabled());
   await user.click(form.getByRole("button", { name: "Use anyway" }));
   await waitFor(() => expect(used()).toHaveLength(1));
-  expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 } });
+  expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 }, allowance: 1 });
 });
 
 const one = { who: "creatures", count: { base: 1 } } as const;
@@ -414,6 +414,15 @@ test("what a turn allows once is warned of on whoever's turn it is, and still go
   expect(form.getByText("Quick Strike already used this turn")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Use anyway" }));
   await waitFor(() => expect(used()).toMatchObject([{ intent: { limit: { count: 1 } } }]));
+});
+
+test("a second slot in the turn being played is a note under the 2024 rules, and the cast stays an ordinary one", async () => {
+  table.sheet.build.classes[0].origin.book = "XPHB";
+  board(undefined, 0, { turn: GOBLIN, spent: { slot: "Bless" }, thisTurn: true });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Healing Word");
+  expect(form.getByText("Spell slot of this turn already used: Bless.")).toBeVisible();
+  expect(form.queryByRole("button", { name: "Use anyway" })).toBeNull();
 });
 
 test("a condition kept on the sheet is offered and priced like one from an effect", async () => {

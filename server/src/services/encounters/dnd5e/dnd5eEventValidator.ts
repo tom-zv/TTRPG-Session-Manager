@@ -206,6 +206,12 @@ function validResolutions(value: unknown) {
 
 const validSpend = (value: unknown) => record(value) && Object.keys(value).length === 2 && TURN_KINDS.some(kind => kind === value.kind)
   && record(value.seen) && Object.keys(value.seen).length === 2 && rosterId(value.seen.start) && rosterId(value.seen.count);
+/** What a use takes also says how many its sender had. */
+const validSpendChoice = (value: unknown) => {
+  if (!record(value)) return false;
+  const { allowance, ...spend } = value;
+  return rosterId(allowance) && validSpend(spend);
+};
 
 function validReplacement(command: Record<string, unknown>) {
   const { concentration, replaces } = command;
@@ -371,11 +377,11 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       return Object.keys(e).length === 2 && Object.keys(values).every(key => fields.includes(key)) && rosterId(values.targetId)
         && checked.ok && (checked.value.kind === "cast" || (checked.value.kind === "castItem" && quarryId === undefined && replaces === undefined))
         && (quarryId === undefined || (rosterId(quarryId) && checked.value.kind === "cast" && !checked.value.noQuarry))
-        && (spends === undefined || validSpend(spends)) && validReplacement({ concentration: "replace", replaces });
+        && (spends === undefined || validSpendChoice(spends)) && validReplacement({ concentration: "replace", replaces });
     }
     case "moveMark":
       return Object.keys(e).length === 2 && Object.keys(values).length === 4 && rosterId(values.targetId) &&
-        rosterId(values.applicationId) && rosterId(values.quarryId) && validSpend(values.spends);
+        rosterId(values.applicationId) && rosterId(values.quarryId) && validSpendChoice(values.spends);
     case "useArtificer": {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId)

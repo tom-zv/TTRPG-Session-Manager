@@ -37,6 +37,10 @@ test("the warning names what each of them went on, and says nothing while one is
   for (const name of ["Lay on Hands", "Healing Word"]) board.spends = spend(board, member, "bonus", name);
   expect(spentText(board, member, "bonus")).toBe("Bonus action already used: Lay on Hands, Healing Word");
   expect(spentText(board, member, "action")).toBeUndefined();
+  // The last one went on what took the place of an undone one.
+  delete board.spends["4:6:bonus:2"];
+  board.spends = spend(board, member, "bonus", "Step");
+  expect(spentText(board, member, "bonus")).toBe("Bonus action already used: Step, Healing Word");
 });
 
 test("what a turn allows once counts on anybody's turn, and is free again on the next one without the member's own beginning", () => {

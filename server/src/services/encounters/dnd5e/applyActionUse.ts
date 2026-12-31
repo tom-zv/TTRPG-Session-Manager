@@ -6,7 +6,7 @@ import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { EXTRA_ACTION } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { activeUse, effectSource, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -92,6 +92,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   let started: number | undefined;
   const active = intent.source.kind === "laterStep" ? undefined : activeUse(use);
   let carried = false;
+  /** Whether this use gave its one more action. */
+  let gave = false;
   /** The effects that the use itself has left so far. */
   const left: number[] = [];
   const died = new Set<number>();
@@ -206,8 +208,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       run(board.damage(hit));
     }
     for (const row of rows) recover(row);
-    for (const { extraAction, target } of rows) {
-      if (extraAction) run(board.step({ type: "setSpend", values: { targetId: target.instanceId, kind: EXTRA_ACTION, used: true } }));
+    // Once for the whole use, however often a request names its user.
+    if (!gave && rows.some(row => row.extraAction)) {
+      gave = true;
+      run(board.step({ type: "setSpend", values: { targetId: caster, kind: EXTRA_ACTION, used: true } }));
     }
     for (const { applicationId, recipientId, conditions } of rows.flatMap(row => row.ends)) {
       // Checked against the opening board. An earlier part of this use may have ended it already.
@@ -241,6 +245,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   if (intent.spends) {
     run(board.step({ type: "setSpend", values: { targetId: caster, kind: intent.spends.kind, used: true, ...(!find(caster).hidden && { on: use.name }) } }));
   }
+  if (use.turnSlot) run(board.step(slotMark(find(caster), use.name)));
   if (use.limit !== undefined) run(board.step({ type: "setSpend", values: { targetId: caster, kind: use.limit, used: true, thisTurn: true } }));
   // The earlier concentration ends with the use itself, whatever anyone's save says.
   if (intent.replaces) run(board.effect({ type: "endConcentration", instanceId: caster }));

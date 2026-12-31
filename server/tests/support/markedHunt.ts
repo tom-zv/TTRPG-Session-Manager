@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcAcquireRequest, PcBuild, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { spendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
@@ -67,7 +67,7 @@ async function olderAcquisitions(older: OlderCompanion, sheet: PcSheet, build: P
 
 export const seenSpend = async (stored: () => Promise<DnD5eEncounterState>, kind: TurnKind = "bonus") => {
   const state = await stored();
-  return { kind, seen: spendSeen(state, state.entityStates[0], kind) };
+  return spendChoice(state, state.entityStates[0], kind);
 };
 
 /** A character with the free Hunter's Mark, bound beside a goblin and an ogre. Instance 0 is the caster. */
