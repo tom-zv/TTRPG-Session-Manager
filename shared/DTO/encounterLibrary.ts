@@ -1,5 +1,6 @@
 import type { PrepPick } from "../domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { EncounterPrepTemplate } from "./encounterPrep.js";
+import type { EffectRef } from "./effects/library.js";
 import type { EffectOverrides } from "./effects/types.js";
 import type { ReminderPlan } from "../domain/encounters/dnd5e/combat/encounterSchedule.js";
 
@@ -20,7 +21,7 @@ export interface CompositionGroup {
 
 /** Only source and target clocks are portable. Never persist live instance anchors. */
 export type StartingEffect = (
-  | { type: "preset"; presetId: number; revision: number; variantKey?: string }
+  | { type: "preset"; effect: EffectRef; castLevel?: number; variantKey?: string }
   | { type: "manual"; name: string }
 ) & {
   source: "manual" | "environment" | { key: string };

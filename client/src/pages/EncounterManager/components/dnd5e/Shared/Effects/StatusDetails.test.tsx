@@ -172,7 +172,7 @@ test("the source picker validates each target's own save before converting to ma
 
 test("a refused edit keeps the frozen draft and a later operation asks once before the retry", async () => {
   const snapshot = fight();
-  apply(snapshot, { ...flash, origin: { id: 9, revision: 12 } });
+  apply(snapshot, { ...flash, origin: { kind: "library", id: 9, revision: 12 } });
   const { user } = await board(snapshot);
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.click(button(/^Copy 7 · Lookout 7/));
@@ -783,7 +783,7 @@ describe("a publicly renamed source's preset name", () => {
 
 test("the board-changed prompt takes focus from a control it disables, and leaves focus elsewhere alone", async () => {
   const snapshot = fight();
-  apply(snapshot, { ...flash, origin: { id: 9, revision: 12 } });
+  apply(snapshot, { ...flash, origin: { kind: "library", id: 9, revision: 12 } });
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));

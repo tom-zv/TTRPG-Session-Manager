@@ -13,18 +13,23 @@ export interface Casting {
   dc?: number;
 }
 
-/** Keys are installation-local. Null means conflicting grants, even if their DCs happen to agree. */
+/** Null means conflicting grants, even if their DCs happen to agree. */
 export interface ActorSources {
+  /** What library effects can be linked to, by installation-local key. */
   grants: Map<string, Casting | null>;
+  /** The spells it can cast, by ID. */
+  spells: Map<number, Casting | null>;
   proficiency?: number;
 }
 
-function grant(actor: ActorSources, kind: EffectSourceKind, id: number | undefined, casting: Casting = {}) {
-  if (id === undefined) return;
-  const key = localEffectCandidate(kind, id);
-  const previous = actor.grants.get(key);
-  if (previous === undefined) actor.grants.set(key, casting);
-  else if (previous && (previous.ability !== casting.ability || previous.dc !== casting.dc)) actor.grants.set(key, null);
+function add<K>(held: Map<K, Casting | null>, key: K, casting: Casting) {
+  const previous = held.get(key);
+  if (previous === undefined) held.set(key, casting);
+  else if (previous && (previous.ability !== casting.ability || previous.dc !== casting.dc)) held.set(key, null);
+}
+
+function grant(actor: ActorSources, kind: Exclude<EffectSourceKind, "spell">, id: number | undefined, casting: Casting = {}) {
+  if (id !== undefined) add(actor.grants, localEffectCandidate(kind, id), casting);
 }
 
 // Mirror classCasting's rule selection. Redaction keeps the subclass snapshot
@@ -40,7 +45,7 @@ function usesSubclassCasting(entry: PcClass): boolean {
  * casting rights on that sheet, so check its links again before suggesting it. */
 export function pcEffectSources({ build, calculated, inventory, catalogStates }: Pick<PcSheet,
   "build" | "calculated" | "inventory" | "catalogStates">, hiddenGrants: ReadonlySet<PcSpellId> = new Set()): ActorSources {
-  const actor: ActorSources = { grants: new Map(), proficiency: calculated.proficiency };
+  const actor: ActorSources = { grants: new Map(), spells: new Map(), proficiency: calculated.proficiency };
   const classes = new Map(build.classes.map(entry => [entry.id, entry]));
   const features = new Map(build.features.map(feature => [feature.id, feature]));
   const visibleClass = (id: PcClassId) => !catalogStates?.[`class:${id}`] || !!classes.get(id)?.origin.catalogId;
@@ -89,7 +94,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
       if (!allowed.poolId && !allowed.atWill && !allowed.ritual
         && !(allowed.withSlot && spell.level > 0 && spell.level <= pcSlotRank(castingClasses))) continue;
     }
-    grant(actor, "spell", spell.spellId, { ability: spell.ability, dc: spell.dc });
+    add(actor.spells, spell.spellId, { ability: spell.ability, dc: spell.dc });
   }
 
   const heldPicks = new Set(build.features.flatMap(({ from, source }) => from && source.catalogId !== undefined ? [`${from.ref} ${from.choice} ${source.catalogId}`] : []));
@@ -145,23 +150,25 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
         continue;
       }
       // A DC the item prints holds for every wearer, whatever they cast with.
-      grant(actor, "spell", spellId, { ability, dc: saveDc ?? dc });
+      add(actor.spells, spellId, { ability, dc: saveDc ?? dc });
     }
   }
   // Another item casts the same spell with a DC that cannot be told, so neither is certain.
   for (const spellId of printed) {
-    if (unclear.has(spellId)) actor.grants.set(localEffectCandidate("spell", spellId), null);
+    if (unclear.has(spellId)) actor.spells.set(spellId, null);
   }
   return actor;
 }
 
 export function monsterEffectSources(entity: DnD5eEntityDetails): ActorSources {
-  const actor: ActorSources = { grants: new Map() };
+  const actor: ActorSources = { grants: new Map(), spells: new Map() };
   if (entity.role === "pc") return actor;
   grant(actor, "entity", entity.templateId);
   for (const block of entity.spellcasting ?? []) {
     for (const group of [...block.levels ?? [], ...block.frequencyGroups ?? []]) {
-      for (const spell of group.spells) grant(actor, "spell", spell.spellId, { ability: block.ability, dc: block.saveDc });
+      for (const { spellId } of group.spells) {
+        if (spellId !== undefined) add(actor.spells, spellId, { ability: block.ability, dc: block.saveDc });
+      }
     }
   }
   return actor;
@@ -171,6 +178,12 @@ export interface MatchedSource {
   source: EffectSource;
   kind: EffectSourceKind;
   casting: Casting;
+}
+
+/** What a spell's effect takes from whoever casts it. Conflicting castings leave the DC open, as no casting at all does. */
+export function spellContext({ proficiency, spells }: ActorSources, spellId: number): EffectContext {
+  const dc = spells.get(spellId)?.dc;
+  return { proficiency, sourceDC: dc && dc > 0 ? dc : undefined };
 }
 
 /** A preset can link several options. Only a single consistent casting supplies a

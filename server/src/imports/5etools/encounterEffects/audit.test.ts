@@ -22,7 +22,7 @@ test("a fully classified monster retains its missing legendary group and its act
 function mixedFixture() {
   const { inventory, pack, monster } = fixturePack();
   const mixed = { ...inventory, ...enumerateInventory([{ path: "mixed", data: {
-    monster: [monster], spell: [{ name: "Gaze", source: "XPHB" }],
+    monster: [monster], feat: [{ name: "Gaze", source: "XPHB" }],
   } }]) };
   return { mixed, pack };
 }
@@ -38,7 +38,7 @@ test("a selected module sees only its family while aggregate coverage still requ
     }`);
     const selected = await loadPacks(["--family", "monsters", "--module", path], mixed);
     expect(selected.report.errors).toEqual([]);
-    expect(compilePacks(mixed, [pack]).report.errors).toEqual([expect.stringContaining("2024|xphb|spell|gaze")]);
+    expect(compilePacks(mixed, [pack]).report.errors).toEqual([expect.stringContaining("2024|xphb|feat|gaze")]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -48,25 +48,25 @@ for (const family of [undefined, "monsters"] as const) {
   const mode = family ?? "aggregate";
   test(`${mode} audit rejects wrong-family, excluded and stale sources alongside a valid link`, () => {
     const { mixed, pack } = mixedFixture();
-    const spell = { candidateId: "2024|xphb|spell|gaze" };
-    const spells: EffectPack = {
-      family: "spells", inputDigest: mixed.inputDigest,
-      reviews: [{ ...spell, outcomes: [{ key: "sleep", effectKey: "sleep" }] }],
-      effects: [{ key: "sleep", preset: { name: "Sleep", description: "Check for waking.", sources: [spell] } }],
+    const feat = { candidateId: "2024|xphb|feat|gaze" };
+    const features: EffectPack = {
+      family: "features", inputDigest: mixed.inputDigest,
+      reviews: [{ ...feat, outcomes: [{ key: "sleep", effectKey: "sleep" }] }],
+      effects: [{ key: "sleep", preset: { name: "Sleep", description: "Check for waking.", sources: [feat] } }],
     };
-    const audit = () => compilePacks(mixed, family ? [pack] : [pack, spells], family).report.errors;
+    const audit = () => compilePacks(mixed, family ? [pack] : [pack, features], family).report.errors;
     expect(audit()).toEqual([]);
 
     const preset = pack.effects[0].preset;
     const valid = preset.sources![0];
     const excluded = { candidateId: pack.reviews[0].candidateId };
     const stale = { ...valid, disambiguator: "stale" };
-    const errors = [spell, excluded, stale].map(extra => {
+    const errors = [feat, excluded, stale].map(extra => {
       preset.sources = [valid, extra];
       return audit();
     });
     expect(errors).toEqual([
-      [expect.stringContaining(spell.candidateId)],
+      [expect.stringContaining(feat.candidateId)],
       [expect.stringContaining(excluded.candidateId)],
       [expect.stringContaining("stale")],
     ]);
@@ -139,7 +139,7 @@ test("duplicate effect or source keys cannot overwrite reviewed data", () => {
   ]));
 });
 
-test("catalog keys retain feature owners, generated item bases and the spell printing", () => {
+test("catalog keys retain feature owners, and generated item bases", () => {
   const { candidates } = enumerateInventory([{ path: "mixed", data: {
     spell: [{ name: "Glow", source: "XPHB" }],
     classFeature: [{ name: "Light", source: "XPHB", className: "Mage", classSource: "XPHB", level: 3,
@@ -154,5 +154,6 @@ test("catalog keys retain feature owners, generated item bases and the spell pri
   };
   expect(key("entries")).toEqual({ kind: "option", importKey: "classFeature:light|mage|xphb|3|xphb" });
   expect(key("specific")).toEqual({ kind: "item", importKey: "specific:glow|xdmg>sword|xphb" });
-  expect(key("spell")).toEqual({ kind: "spell", importKey: "glow|xphb" });
+  // A spell has its own effect, so nothing links one.
+  expect(key("spell")).toBeUndefined();
 });

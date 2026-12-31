@@ -1,3 +1,4 @@
+import type { EffectRef } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
 import type { DnD5eEncounterState } from "../encounter.js";
 import { projectEffects, type EffectChange } from "./applications.js";
@@ -18,10 +19,10 @@ export type SaveChoice = SaveResolution | (Omit<SaveResolution, "outcome"> &
   { outcome: "override"; ability: PendingEffect["save"]["ability"]; dc: number | null });
 export type SaveResult = SaveChoice & { prompt: PendingEffect };
 
-/** Preset requests identify an installed revision. Only the server supplies its rules. */
+/** Preset requests name a revision of a library effect or a spell. Only the server supplies its rules. `castLevel` is for a spell. */
 export type ApplicationIntent = ManualEffect
   | { type: "exhaustion"; instanceId: number; level: number; confirmed?: true }
-  | (Omit<Apply, "type"> & { type: "preset"; presetId: number; revision: number; variantKey?: string })
+  | (Omit<Apply, "type"> & { type: "preset"; effect: EffectRef; castLevel?: number; variantKey?: string })
   | ({ type: "resolve" } & SaveChoice)
   | { type: "resolve"; resolutions: SaveResolution[] };
 

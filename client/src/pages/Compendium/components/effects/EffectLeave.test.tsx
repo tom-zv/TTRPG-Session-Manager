@@ -14,7 +14,7 @@ import { Compendium } from "../Compendium.js";
 
 const base = "/api/dnd5e/effects";
 const frost: LibraryEffect = {
-  id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" },
+  kind: "library", id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" },
   preset: { name: "Frost", variants: [
     { key: "ice", name: "Ice", rules: { concentration: false } }, { key: "snow", name: "Snow", rules: { concentration: true } },
   ] },

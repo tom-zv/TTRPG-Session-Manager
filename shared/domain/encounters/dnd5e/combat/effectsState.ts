@@ -1,4 +1,5 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import type { EffectRef } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectSnapshot } from "shared/DTO/effects/types.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { SlotId } from "./rosterTypes.js";
@@ -22,7 +23,8 @@ export interface EffectRecipient {
 export interface EffectApplication {
   readonly id: number;
   revision: number;
-  readonly preset?: { id: number; revision: number };
+  /** What it was applied from. Never read again. One from before spells held their own effect has no kind. */
+  readonly preset?: EffectRef;
   source: ApplicationSource;
   /** Combatants that were the source before an edit. Its text can still name them, whatever tracks it now. */
   formerSources?: number[];

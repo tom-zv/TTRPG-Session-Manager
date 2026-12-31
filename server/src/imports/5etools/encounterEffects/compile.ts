@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { EffectSourceKind } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectRules, EffectSource } from "shared/DTO/effects/types.js";
 import { itemImportKey, itemUid } from "shared/domain/dnd5e/item.js";
-import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { entityImportKey } from "../5eToolsEntityImportModel.js";
 import type { Candidate } from "./inventory.js";
@@ -10,9 +9,9 @@ import type { EffectPack, Family, Inventory } from "./packTypes.js";
 
 const itemOrigins = new Set(["baseitem", "item", "itemGroup", "magicvariant", "itemProperty", "itemType", "itemEntry", "itemMastery"]);
 
-export function familyOf(root: Candidate): Family {
+export function familyOf(root: Candidate): Family | undefined {
   if (root.origin === "monster") return "monsters";
-  if (root.origin === "spell") return "spells";
+  if (root.origin === "spell") return undefined;
   return itemOrigins.has(root.origin) ? "items" : "features";
 }
 
@@ -65,7 +64,6 @@ function optionKey(root: Candidate, owner: Candidate) {
 export function sourceKey(root: Candidate, owner: Candidate): SourceKey | undefined {
   const { name, source } = root;
   switch (root.origin) {
-    case "spell": return { kind: "spell", importKey: spellKey(name, source) };
     case "monster": return { kind: "entity", importKey: entityImportKey(name, source) };
     case "item": case "itemGroup": case "baseitem": case "magicvariant": {
       const uid = itemUid(name, source);
@@ -119,7 +117,10 @@ export function compilePacks(inventory: Inventory, packs: EffectPack[], family?:
   const errors = [...inventory.losses];
   const keys = new Map<string, SourceKey>();
   const catalog = catalogKeys(roots, owners, errors, family);
-  const scope = inventory.candidates.filter(row => !family || familyOf(roots.get(row.id)!) === family);
+  const scope = inventory.candidates.filter(row => {
+    const own = familyOf(roots.get(row.id)!);
+    return own && (!family || own === family);
+  });
   const unseen = new Set(scope.map(row => row.id));
   const seen = new Set<Family>();
   const entries: { importKey: string; importRevision: string; preset: EffectPreset }[] = [];

@@ -1,15 +1,20 @@
 import type { PoolConnection } from "mysql2/promise";
+import type { EffectRef } from "shared/DTO/effects/library.js";
 import type { EffectContext, EffectSource } from "shared/DTO/effects/types.js";
-import { effectContext } from "shared/domain/dnd5e/effects/suggestions.js";
+import { effectContext, spellContext } from "shared/domain/dnd5e/effects/suggestions.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { getEncounterDetailsById } from "src/api/encounters/encounterModel.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
+import { fetchSpellById } from "../spells/spellModel.js";
+import { spellDbToDomain } from "../spells/spellTransformer.js";
 import { effectAccess } from "./effectAccess.js";
-import { fetchEffects, hasCampaignAccess, lockEffect } from "./effectModel.js";
-import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
+import { fetchEffects, hasCampaignAccess, lockEffect, type EffectRow, type EffectViewer } from "./effectModel.js";
+import type { EffectAccess } from "./effectService.js";
+import { linksSpell, matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
 import { projectPreset } from "./effectTransformer.js";
+import { spellApplication, type Application } from "./spellApplication.js";
 
 // The engine exposes only execute. The scoped catalog and sheet readers also need
 // query on that same connection. Never fall back to a pool during expansion.
@@ -19,21 +24,29 @@ function isConnection(db: SqlExecutor): db is PoolConnection {
 
 const unavailable = () => new Error("Effect unavailable. Review the preset and source and try again.");
 
-/** The caller has locked the campaign, templates and sheets and checked control of the acting instance. */
-export async function resolvePreset(
-  db: SqlExecutor, encounterId: number, user: UserDB,
-  intent: Extract<ApplicationIntent, { type: "preset" }>, templateId?: number,
-): Promise<{ change: Extract<EffectChange, { type: "apply" }>; context?: EffectContext }> {
-  if (!isConnection(db)) throw unavailable();
-  const encounter = await getEncounterDetailsById(encounterId, db);
-  if (encounter?.system !== "dnd5e") throw unavailable();
-  const campaignId = encounter.campaign_id;
-  const viewer = effectAccess(user, campaignId);
-  if (!await hasCampaignAccess(db, viewer, true)) throw unavailable();
-  await lockEffect(db, intent.presetId);
-  const [row] = await fetchEffects(db, viewer, intent.presetId);
-  if (!row || row.revision !== intent.revision) throw unavailable();
+/** How a request or a stored composition wants an effect. `castLevel` is for a spell, its own when omitted. */
+export interface EffectWanted { effect: EffectRef; castLevel?: number; variantKey?: string }
 
+/** `row` only for a library effect. */
+export type ResolvedEffect = Application & { origin: EffectRef; row?: EffectRow };
+
+/** The one reading of a reference: what it puts on the board now, as this viewer may read it. Its revision can differ from the one asked for. */
+export async function resolveEffect(
+  db: PoolConnection, viewer: EffectViewer, { effect: { kind, id }, castLevel, variantKey }: EffectWanted, lock = true,
+): Promise<ResolvedEffect | null> {
+  if (kind === "spell") {
+    const found = await fetchSpellById(db, id, viewer);
+    if (!found || (castLevel !== undefined && castLevel < found.spell.level)) return null;
+    return spellApplication(spellDbToDomain(found.spell, found.tags, viewer), { castLevel, variant: variantKey }) ?? null;
+  }
+  if (castLevel !== undefined) return null;
+  if (lock) await lockEffect(db, id);
+  const [row] = await fetchEffects(db, viewer, id);
+  return row ? { preset: row.preset, origin: { kind, id, revision: row.revision }, variantKey, row } : null;
+}
+
+/** The text and rules of a library effect that the table can keep, and the casting that its links give the source. */
+async function projectRow(db: PoolConnection, viewer: EffectAccess, row: EffectRow, actor?: Awaited<ReturnType<typeof readSuggestionActor>>) {
   const bindings = row.metadata.sourceBindings ?? [];
   const visible: EffectSource[] = [];
   const audience = { ...viewer, isGm: false };
@@ -46,13 +59,10 @@ export async function resolvePreset(
   }
 
   let context: EffectContext | undefined;
-  if (typeof intent.source === "number") {
-    if (templateId === undefined) throw unavailable();
-    const actor = await readSuggestionActor(db, { ...viewer, campaignId }, templateId);
-    if (!actor) throw unavailable();
+  if (actor) {
     const grants = matchSources(actor, visible, bindings);
     // A stale suggestion must not silently become a manual application.
-    if (row.preset.sources?.length && !grants.length) throw unavailable();
+    if (!grants.length && row.preset.sources?.some(source => !linksSpell(source, bindings))) throw unavailable();
     context = effectContext(actor, grants);
   }
 
@@ -65,7 +75,33 @@ export async function resolvePreset(
     delete preset.reference;
     for (const variant of preset.variants ?? []) delete variant.rules.reference;
   }
-  const { source, variantKey, targets, overrides, concentration } = intent;
-  return { change: { type: "apply", preset, origin: { id: row.id, revision: row.revision },
-    source, variantKey, targets, overrides, concentration }, context };
+  return { preset, context };
+}
+
+/** The caller has locked the campaign, templates and sheets and checked control of the acting instance. */
+export async function resolvePreset(
+  db: SqlExecutor, encounterId: number, user: UserDB,
+  intent: Extract<ApplicationIntent, { type: "preset" }>, templateId?: number,
+): Promise<{ change: Extract<EffectChange, { type: "apply" }>; context?: EffectContext }> {
+  if (!isConnection(db)) throw unavailable();
+  const encounter = await getEncounterDetailsById(encounterId, db);
+  if (encounter?.system !== "dnd5e") throw unavailable();
+  const campaignId = encounter.campaign_id;
+  const viewer = effectAccess(user, campaignId);
+  if (!await hasCampaignAccess(db, viewer, true)) throw unavailable();
+  const found = await resolveEffect(db, viewer, intent);
+  if (!found || found.origin.revision !== intent.effect.revision) throw unavailable();
+
+  const acts = typeof intent.source === "number";
+  const actor = acts && templateId !== undefined ? await readSuggestionActor(db, { ...viewer, campaignId }, templateId) ?? undefined : undefined;
+  if (acts && !actor) throw unavailable();
+  const { row, ...applied } = found;
+  const { source, targets, overrides, concentration } = intent;
+  const { preset, context } = row ? await projectRow(db, viewer, row, actor)
+    : { preset: applied.preset, context: actor && spellContext(actor, applied.origin.id) };
+  // Anybody can hand out a spell's effect, also from someone who has no such spell. Then whoever applies it enters
+  // the DC. A DC that was known in their review and is not any more must not go missing without a word.
+  if (!row && actor && context?.sourceDC === undefined && targets.some(target =>
+    (target.overrides?.saves ?? overrides?.saves ?? preset.saves)?.some(({ dc }) => dc.kind === "sourceDC" && dc.fallback === undefined))) throw unavailable();
+  return { change: { type: "apply", ...applied, preset, source, targets, overrides, concentration }, context };
 }

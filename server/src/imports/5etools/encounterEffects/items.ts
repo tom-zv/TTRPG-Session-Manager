@@ -1,12 +1,10 @@
 import { itemDecisions, type ItemDecision } from "./itemDecisions.js";
 import { childIdentity, sourceIdentity } from "./sourceIdentity.js";
-import { fixedCastEffect } from "../convert/spellRules.js";
-import { decisions } from "./spellDecisions.js";
+import { LEAVES_NOTHING } from "./castSpells.js";
 import { manual, next, remind } from "./spellVariants.js";
 import type { BuildPack, EffectPack, Outcome } from "./packTypes.js";
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
 
-const spells = new Map(decisions.map(spell => [spell.name.toLowerCase(), spell]));
 const keyOf = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replace(/-$/, "");
 const bases = new Map(itemDecisions.filter(row => row.origin === "baseitem").map(row =>
   [row.name.toLowerCase(), sourceIdentity("baseitem", { name: row.name, source: row.source ?? "XDMG" })]));
@@ -81,7 +79,7 @@ function cast<T extends EffectRules>(rules: T, item: ItemDecision, label: string
   };
 }
 
-export const buildPack: BuildPack = () => {
+export const buildPack: BuildPack = (_candidates, castSpell) => {
   const reviews: EffectPack["reviews"] = [];
   const effects: EffectPack["effects"] = [];
   const mastered = new Map<string, string[]>(masteries.map(({ name }) => [name, []]));
@@ -109,15 +107,12 @@ export const buildPack: BuildPack = () => {
     }
 
     for (const label of item.spells ?? []) {
-      const spell = spells.get(label);
-      if (!spell) throw new Error("Unknown XPHB spell " + label);
+      const effect = castSpell(label, levelOf(item, label));
       const spellKey = "cast-" + keyOf(label);
-      if (spell.excluded) {
-        outcomes.set(label, [{ key: spellKey, excluded: spell.excluded }]);
+      if (!effect) {
+        outcomes.set(label, [{ key: spellKey, excluded: LEAVES_NOTHING }]);
         continue;
       }
-      const effect = fixedCastEffect(spell.name, levelOf(item, label));
-      if (!effect) throw new Error("Missing spell rules for " + label);
       const effectKey = key + "-" + spellKey;
       const allowed = item.spellModes?.[label];
       const variants = (effect.variants ?? []).filter(({ name }) => !allowed || allowed.includes(name))
@@ -125,7 +120,7 @@ export const buildPack: BuildPack = () => {
       const description = [item.guidance, item.notes?.[label],
         item.dc && !item.noDc?.includes(label) && "Save DC " + item.dc,
         item.attackBonus && "Spell attack +" + item.attackBonus].filter(Boolean).join(" ");
-      presets.set(effectKey, { ...cast(effect, item, label), name: item.name + " — " + spell.name, category: "Item",
+      presets.set(effectKey, { ...cast(effect, item, label), name: item.name + " — " + effect.name, category: "Item",
         ...(description && { description }), ...(variants.length && { variants }) });
       outcomes.set(label, [{ key: spellKey, effectKey }, ...variants.map(({ key: variantKey }) =>
         ({ key: spellKey + "-" + variantKey, effectKey, variantKey }))]);

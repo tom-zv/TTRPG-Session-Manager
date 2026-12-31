@@ -20,6 +20,10 @@ const ward: EffectPreset = {
   variants: [{ key: "short", name: "Short", rules: { duration: { kind: "nextTurn", anchor: "source", boundary: "end" } } }],
 };
 
+/** What a spell made here leaves, and how it is offered. */
+const mark = { duration: { kind: "minutes" as const, count: 1, anchor: "source" as const, boundary: "start" as const }, saves: ward.saves };
+const offer = ({ id }: { id: number }) => ({ kind: "spell", id });
+
 async function setup() {
   const table = await createCompendium();
   const { send, campaign, player, createEntity, joinParty } = table;
@@ -40,17 +44,18 @@ async function setup() {
   const createSpell = async (name: string, level = 1, source = "HB", hidden = false) => (await send("post", "/spells", {
     name, source, level, school: "abjuration", ritual: false, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
-    materialConsumed: false, cast: { steps: [] }, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
+    materialConsumed: false, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: mark }, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
     damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
   }).expect(201)).body.spell as { id: number };
   return { ...table, scope, pc, sheet, create, suggest, controllers, read, store, hide, createSpell };
 }
 
-test("preparing a linked spell supplies its DC until unprepared, hidden or granted with conflicting abilities", async () => {
+test("a prepared spell offers its effect with its DC until unprepared or hidden, and with no DC when two abilities can cast it", async () => {
   const { player, send, scope, sheet, read, create, suggest, createOption, store, createSpell } = await setup();
   const spell = await createSpell("Rune Ward");
-  const link = { candidateId: localEffectCandidate("spell", spell.id) };
-  const effect = await create({ ...ward, sources: [link] });
+  const effect = offer(spell);
+  // Homebrew made from a spell is somebody's own copy. Having the spell suggests the spell's effect alone.
+  await create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] });
   const save = async (ambiguous: boolean) => {
     const { build, revisions } = await read();
     const copy = { id: "book-copy", name: "Rune Ward", spellId: spell.id, level: 1, availability: "preparable" };
@@ -68,12 +73,12 @@ test("preparing a linked spell supplies its DC until unprepared, hidden or grant
   await save(false);
   expect(await suggest()).toEqual([]);
   await prepare(true);
-  expect(await suggest()).toMatchObject([{ effect, matchedSources: [link], snapshot: { saves: [{ dc: 17 }] } }]);
+  expect(await suggest()).toMatchObject([{ effect, matchedSources: [], snapshot: { saves: [{ dc: 17 }] } }]);
   await prepare(false);
   expect(await suggest()).toEqual([]);
   await prepare(true);
   await save(true);
-  expect(await suggest()).toEqual([]);
+  expect(await suggest()).toMatchObject([{ effect, snapshot: { saves: [{ dc: null }] } }]);
   await prepare(false);
   expect(await suggest()).toMatchObject([{ effect }]);
   // A non-bound spell can live on another source than its granting option.
@@ -95,11 +100,11 @@ test("preparing a linked spell supplies its DC until unprepared, hidden or grant
 });
 
 test("hiding only Eldritch Knight removes Fighter casting until restored, leaving an independent Shield usable", async () => {
-  const { createOption, createSpell, create, read, store, hide, suggest } = await setup();
+  const { createOption, createSpell, read, store, hide, suggest } = await setup();
   const fighter = await createOption("Fighter", { kind: "class" });
   const knight = await createOption("Eldritch Knight", { kind: "subclass", parentId: fighter.id });
   const shield = await createSpell("Shield");
-  const effect = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", shield.id) }] });
+  const effect = offer(shield);
   const { build } = await read();
   const classId = "fighter" as PcClassId;
   const spell = { id: "pick" as PcSpellId, spellId: shield.id, name: "Shield", level: 1, availability: "learned" as const };
@@ -119,7 +124,7 @@ test("hiding only Eldritch Knight removes Fighter casting until restored, leavin
   build.spellSources.push({ id: "gift" as PcSpellSourceId, origin: { name: "Gift" }, ability: "wis", dcOverride: 16,
     spells: [{ ...spell, id: "copy" as PcSpellId, availability: "alwaysPrepared" }] });
   await store(build, 2);
-  expect(await suggest()).toEqual([]);
+  expect(await suggest()).toMatchObject([{ effect, snapshot: { saves: [{ dc: null }] } }]);
   await hide(knight.id, true);
   expect(await suggest()).toMatchObject([{ effect, snapshot: { saves: [{ dc: 16 }] } }]);
 });
@@ -146,8 +151,7 @@ test("an award, its choices and spells require every owner, while an independent
   await store(build, 1);
   const feat = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("option", alert.id) }] });
   const choice = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("option", pick.id) }] });
-  const alarm = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] });
-  const expected = [{ effect: feat }, { effect: choice }, { effect: alarm }];
+  const expected = [{ effect: feat }, { effect: choice }, { effect: offer(spell) }];
   expect(await suggest()).toMatchObject(expected);
   for (const owner of [ready, training]) {
     await hide(owner.id, true);
@@ -163,11 +167,11 @@ test("an award, its choices and spells require every owner, while an independent
 });
 
 test("prepared Darkness needs the Monk's Focus tracker even when its grant is visible", async () => {
-  const { createOption, createSpell, create, read, store, suggest } = await setup();
+  const { createOption, createSpell, read, store, suggest } = await setup();
   const monk = await createOption("Monk", { kind: "class" });
   const shadow = await createOption("Shadow Arts");
   const darkness = await createSpell("Darkness", 2);
-  const effect = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", darkness.id) }] });
+  const effect = offer(darkness);
   const { build } = pcCastingFixture("monk");
   build.classes[0].origin = pcBuildOrigin(monk);
   build.features[0].source.catalogId = shadow.id;
@@ -210,7 +214,7 @@ test("a hidden grant cannot suggest a visible nested pick, and an unequipped cop
 });
 
 test("a spell an item knows only by name is suggested with the item's DC, and its spent use stays spent", async () => {
-  const { send, scope, sheet, pc, player, gm, read, create, suggest, createItem, createSpell } = await setup();
+  const { send, scope, sheet, pc, player, gm, read, suggest, createItem, createSpell } = await setup();
   const cost = { kind: "perRest", uses: 1, rest: "long" };
   // The spells do not exist yet, so the item keeps their names, as an imported item does.
   const staff = await createItem("Staff", { details: { effects: [
@@ -225,29 +229,25 @@ test("a spell an item knows only by name is suggested with the item's DC, and it
   const poolId = calculated.itemSpells[0].spells[0].poolId;
   await send("post", sheet + "/commands" + scope, { kind: "spendPool", poolId, amount: 1, expected: revisions }, player.token).expect(200);
 
-  const presetFor = async (spell: { id: number }, token?: string) =>
-    create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] }, token);
-  await presetFor(await createSpell("Rune Hold", 2, "OTHER"));
+  await createSpell("Rune Hold", 2, "OTHER");
   expect(await suggest()).toEqual([]);
   const hold = await createSpell("Rune Hold", 2);
   // A homebrew namesake would come first, but this one is hidden.
-  const hiddenGleam = await createSpell("Gleam", 1, "homebrew", true);
+  await createSpell("Gleam", 1, "homebrew", true);
   const gleam = await createSpell("Gleam");
   const expected = [
-    { effect: await presetFor(hold), snapshot: { saves: [{ dc: 12 }] } },
-    { effect: await presetFor(gleam), snapshot: { saves: [{ dc: 12 }] } },
+    { effect: offer(gleam), snapshot: { saves: [{ dc: 12 }] } },
+    { effect: offer(hold), snapshot: { saves: [{ dc: 12 }] } },
   ];
   expect(await suggest()).toMatchObject(expected);
   // A GM can read the hidden namesake, but the item casts the spell its owner sees.
-  const hidden = await presetFor(hiddenGleam, gm.token);
-  await send("put", `/effects/${hidden.id}/share${scope}`, { revision: 1, campaign: true, characterIds: [] }).expect(200);
-  expect(await suggest(pc, gm.token)).toMatchObject(expected.map(({ effect, snapshot }) => ({ effect: { id: effect.id }, snapshot })));
+  expect(await suggest(pc, gm.token)).toMatchObject(expected);
   const after = (await read()).calculated;
   expect(after.itemSpells).toEqual(calculated.itemSpells);
   expect(after.pools.find(pool => pool.id === poolId)).toMatchObject({ spent: 1, current: 0 });
 
   await send("put", `/spells/${hold.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
-  expect(await suggest()).toMatchObject(expected.slice(1));
+  expect(await suggest()).toMatchObject(expected.slice(0, 1));
   await equip(false);
   expect(await suggest()).toEqual([]);
 });
@@ -294,20 +294,18 @@ test("sharing a manual preset never shares defaults and losing control leaves on
     choice: { added: true }, snapshot: { saves: [{ dc: null }], reference: "Inherited" } }]);
 });
 
-async function prepared() {
+async function equipped() {
   const world = await setup();
-  const { send, scope, sheet, read, player, createSpell } = world;
-  const spell = await createSpell("Rune Ward");
-  const { build, revisions } = await read();
-  await send("put", sheet + "/build" + scope, { expectedRevision: revisions.build, build: { ...build, spellSources: [
-    { id: "book", origin: { name: "Book" }, ability: "int", dcOverride: 17, spells: [
-      { id: "copy", name: "Rune Ward", spellId: spell.id, level: 1, availability: "alwaysPrepared" }] },
-  ] } }, player.token).expect(200);
-  return { ...world, link: { candidateId: localEffectCandidate("spell", spell.id) } };
+  const { send, scope, pc, player, createItem } = world;
+  const item = await createItem("Wand");
+  await send("put", `/entities/${pc}/inventory${scope}`, {
+    items: [{ itemId: item.id, name: "Wand", quantity: 1, equipped: true }],
+  }, player.token).expect(200);
+  return { ...world, link: { candidateId: localEffectCandidate("item", item.id) } };
 }
 
 test("a character lists the homebrew of whoever runs it and what a GM shares, never another player's copy", async () => {
-  const { gm, campaign, send, scope, create, suggest, pc, link } = await prepared();
+  const { gm, campaign, send, scope, create, suggest, pc, link } = await equipped();
   const friend = await createPlayer();
   await asToken(createHttpAgent().put(`/api/campaigns/${campaign.id}/members/${friend.user.id}`), gm.token).expect(200);
   const make = (name: string, token?: string) => create({ ...ward, name, sources: [link] }, token);
@@ -326,7 +324,7 @@ test("a character lists the homebrew of whoever runs it and what a GM shares, ne
 });
 
 test("a copy stands in for the effect it was made from until it no longer matches the character", async () => {
-  const { gm, send, scope, suggest, pc, player, link } = await prepared();
+  const { gm, send, scope, suggest, pc, player, link } = await equipped();
   const id = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
     importKey: "ward", importRevision: "v1", preset: { ...ward, sources: [link] } }));
   const shown = async (token?: string) => (await suggest(pc, token)).map(({ effect }) => effect.preset.name);

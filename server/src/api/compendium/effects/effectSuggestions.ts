@@ -96,18 +96,22 @@ function monsterCasting(monster: DnD5eEntityDetails, candidateId: string): Casti
   if (entries?.filter(named).length === 1) return {};
 }
 
+const LOCAL = /^local:(spell|item|option|entity):([1-9]\d*)$/;
+const kindOf = (source: EffectSource, bindings: SourceBinding[]) =>
+  bindings.find(binding => matches(source, binding))?.kind ?? LOCAL.exec(source.candidateId)?.[1] as EffectSourceKind | undefined;
+
+/** A link to a spell says where a homemade effect comes from. Whoever has the spell is offered the spell's own. */
+export const linksSpell = (source: EffectSource, bindings: SourceBinding[]) => kindOf(source, bindings) === "spell";
+
 /** Only match a viewer-projected preset. Hidden links must not influence
  * whether the remaining visible castings are ambiguous. */
 export function matchSources(actor: SuggestionActor, sources: EffectSource[] = [], bindings: SourceBinding[] = []): MatchedSource[] {
   const result: MatchedSource[] = [];
   for (const source of sources) {
     const found = bindings.filter(binding => matches(source, binding));
-    if (found.length > 1) continue;
-    const local = /^local:(spell|item|option|entity):([1-9]\d*)$/.exec(source.candidateId);
-    const kind = found[0]?.kind ?? local?.[1] as EffectSourceKind | undefined;
-    if (!kind) continue;
-    const key = found[0] ? localEffectCandidate(kind, found[0].id) : source.candidateId;
-    let casting = actor.grants.get(key);
+    const kind = kindOf(source, bindings);
+    if (found.length > 1 || !kind) continue;
+    let casting = actor.grants.get(found[0] ? localEffectCandidate(kind, found[0].id) : source.candidateId);
     if (!casting) continue;
     if (kind === "entity" && actor.monster) casting = monsterCasting(actor.monster, source.candidateId);
     if (casting) result.push({ source, casting, kind });

@@ -1,14 +1,16 @@
 import { useState, type RefObject } from "react";
 import { useUnsavedDraft } from "./useUnsavedDraft.js";
 import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
-import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import { effectKey, type EffectOffer } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectRules } from "shared/DTO/effects/types.js";
+import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { leaveOut, omissionsOf } from "shared/domain/encounters/dnd5e/combat/composition.js";
 import { Button } from "src/components/Button/Button.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import type { LibraryWrite } from "src/pages/EncounterManager/api/dnd5e/encounters/libraryApi.js";
 import { timeText } from "../../LiveEncounter/Console/scheduleText.js";
-import { useEntryCheck, validateEffects } from "./CompositionLibraryCheck.js";
+import { CastLevel } from "../Effects/CastLevel.js";
+import { findOffer, useEntryCheck, validateEffects } from "./CompositionLibraryCheck.js";
 import { labelsOf, OmissionReview, useOmissionAnswers } from "./CompositionLibraryEntry.js";
 import styles from "./CompositionLibrary.module.css";
 
@@ -171,6 +173,8 @@ function Policy({ label, value, change, rollable }: {
   </>;
 }
 
+const refOf = ({ kind, id, revision }: EffectOffer) => ({ kind, id, revision });
+
 /** Why the effect picker offers nothing but Manual. */
 export function PickerStatus({ picker }: { picker: ReturnType<typeof useEntryCheck>["picker"] }) {
   if (picker?.loading) return <p role="status">Loading effects…</p>;
@@ -179,15 +183,16 @@ export function PickerStatus({ picker }: { picker: ReturnType<typeof useEntryChe
 }
 
 export function EffectEditor({ effect, members, presets, readonly, change, remove }: {
-  effect: StartingEffect; members: Member[]; presets: LibraryEffect[]; readonly: boolean;
+  effect: StartingEffect; members: Member[]; presets: EffectOffer[]; readonly: boolean;
   change: (next: StartingEffect) => void; remove: () => void;
 }) {
-  const preset = effect.type === "preset" ? presets.find(p => p.id === effect.presetId) : undefined;
-  const variant = effect.type === "preset" ? preset?.preset.variants?.find(v => v.key === effect.variantKey) : undefined;
-  const base = { ...preset?.preset, ...variant?.rules };
+  const offer = findOffer(presets, effect);
+  const preset = offer && offeredPreset(offer, effect.type === "preset" ? effect.castLevel : undefined);
+  const variant = effect.type === "preset" ? preset?.variants?.find(v => v.key === effect.variantKey) : undefined;
+  const base = { ...preset, ...variant?.rules };
   const { source, targets, overrides } = effect;
   const memberName = (key: string) => members.find(m => m.key === key)?.label ?? "Excluded member";
-  const title = effect.type === "manual" ? effect.name : preset?.preset.name ?? "Unavailable preset";
+  const title = effect.type === "manual" ? effect.name : preset?.name ?? "Unavailable preset";
   if (readonly) return <div className={styles.card}>
     <strong>{title} {variant?.name}</strong>
     <span>{typeof source === "object" ? memberName(source.key) : source} → {targets.map(t => memberName(t.key)).join(", ")}</span>
@@ -195,24 +200,25 @@ export function EffectEditor({ effect, members, presets, readonly, change, remov
   return <fieldset className={styles.card}>
     <legend>{title || "New effect"}</legend>
     <div className={styles.row}>
-      <label>Effect preset<select value={effect.type === "preset" ? effect.presetId : ""} onChange={e => {
-        const row = presets.find(p => p.id === Number(e.target.value));
-        change(row ? { type: "preset", presetId: row.id, revision: row.revision, source, targets, overrides }
+      <label>Effect preset<select value={effect.type === "preset" ? effectKey(effect.effect) : ""} onChange={e => {
+        const row = presets.find(p => effectKey(p) === e.target.value);
+        change(row ? { type: "preset", effect: refOf(row), source, targets, overrides }
           : { type: "manual", name: "", source, targets, overrides });
       }}>
         <option value="">Manual</option>
-        {presets.map(p => <option key={p.id} value={p.id}>{p.preset.name} · #{p.id}</option>)}
+        {presets.map(p => <option key={effectKey(p)} value={effectKey(p)}>{p.preset.name} · {p.kind === "spell" ? p.source : `#${p.id}`}</option>)}
       </select></label>
       {effect.type === "manual" ? <label>Effect name<input required maxLength={128} value={effect.name}
         onChange={e => change({ ...effect, name: e.target.value })} /></label> : <>
-        {preset && effect.revision !== preset.revision && <Button onClick={() => change({ ...effect, revision: preset.revision })}>
-          Accept revision {preset.revision} (was {effect.revision})
+        {offer && effect.effect.revision !== offer.revision && <Button onClick={() => change({ ...effect, effect: refOf(offer) })}>
+          Accept revision {offer.revision} (was {effect.effect.revision})
         </Button>}
         <label>Variant<select value={effect.variantKey ?? ""} onChange={e => change({ ...effect, variantKey: e.target.value || undefined })}>
           <option value="">Default</option>
           {effect.variantKey && !variant && <option disabled value={effect.variantKey}>Unavailable</option>}
-          {preset?.preset.variants?.map(v => <option key={v.key} value={v.key}>{v.name}</option>)}
+          {preset?.variants?.map(v => <option key={v.key} value={v.key}>{v.name}</option>)}
         </select></label>
+        <CastLevel effect={offer} value={effect.castLevel} change={castLevel => change({ ...effect, castLevel })} />
       </>}
       <label>Effect source<select value={typeof source === "object" ? "member:" + source.key : source} onChange={e => {
         const value = e.target.value;

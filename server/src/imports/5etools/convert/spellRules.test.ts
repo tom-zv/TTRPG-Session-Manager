@@ -5,7 +5,9 @@ import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { deriveSpellCast } from "./spell-cast.js";
-import { effectOf, fixedCastEffect, SPELL_RULES, spellCastOf } from "./spellRules.js";
+import { needsConcentration } from "./spell-converter.js";
+import { effectOf, SPELL_RULES, spellCastOf } from "./spellRules.js";
+import { spellRecords } from "../../../../tests/fixtures/bookSpells.js";
 
 // The written rules against the pinned 5etools records themselves, so a row that no longer matches its spell fails. It
 // needs the importer's cache (CATALOG_CACHE, or server/.cache/5etools) and is skipped without it.
@@ -39,14 +41,8 @@ describe.skipIf(!cached)("SPELL_RULES", () => {
     expect(heals({ ...aid, entries: JSON.parse(JSON.stringify(aid.entries).replaceAll(/\b5\b/g, "7")) as unknown })).toBe(false);
   });
 
-  test("the library's copy takes concentration where the spell does", () => {
-    expect(failing((spell, name) => (SPELL_RULES[name].concentration ?? false) !== spell.duration.some(entry => entry.concentration === true)))
-      .toEqual([]);
+  test("the stand-ins of other tests need concentration and leave an effect where the book's spells do", () => {
+    const facts = (spell: Record<string, unknown>) => ({ name: spell.name, concentration: needsConcentration(spell), effect: spellCastOf(spell).effect });
+    expect(spellRecords.map(facts)).toEqual(spellRecords.map(({ name }) => facts(spells.get(name)!)));
   });
-});
-
-test("a cast at a fixed level lasts as long as that level says", () => {
-  expect(fixedCastEffect("Dominate Person")?.duration).toMatchObject({ kind: "minutes", count: 1 });
-  expect(fixedCastEffect("Dominate Person", 8)?.duration).toMatchObject({ kind: "minutes", count: 480 });
-  expect(fixedCastEffect("False Life")).toBeUndefined();
 });

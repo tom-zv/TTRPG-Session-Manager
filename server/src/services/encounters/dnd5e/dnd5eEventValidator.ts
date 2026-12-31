@@ -2,6 +2,7 @@ import { beastBoardAction } from "shared/domain/encounters/dnd5e/pcBeastTurn.js"
 import type { EffectRules } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { isEffectRef, validCastLevel } from "shared/domain/dnd5e/effects/effectRef.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { isUseActionRequest } from "shared/domain/encounters/dnd5e/useAction/intent.js";
@@ -238,8 +239,8 @@ function validEffect(command: Record<string, unknown>) {
             Object.keys(target).every(key => key === "instanceId" || key === "overrides") &&
             rosterId(target.instanceId) && validOverrides(target.overrides, fromPreset))) return false;
       if (fromPreset) {
-        return only("source", "presetId", "revision", "variantKey", "targets", "overrides", "concentration", "replaces") &&
-          validReplacement(command) && isCompendiumId(command.presetId) && rosterId(revision) && revision !== 0 &&
+        return only("source", "effect", "castLevel", "variantKey", "targets", "overrides", "concentration", "replaces") &&
+          validReplacement(command) && isEffectRef(command.effect) && validCastLevel(command) &&
           (command.variantKey === undefined || typeof command.variantKey === "string" && !!command.variantKey.trim());
       }
       if (!only("source", "preset", "targets", "overrides", "concentration", "replaces") || !validReplacement(command) ||

@@ -48,7 +48,7 @@ test("a player reads their own homebrew and what a GM shares with the campaign, 
   const shared = await changeEffect(admin, mine.id, mine.revision, share);
   expect(shared.sharing).toEqual({ campaign: true, characterIds: [] });
   expect(await listEffects(bob)).toEqual([
-    { id: mine.id, revision: shared.revision, preset: mine.preset, origin: "homebrew", maker: { id: a.id, name: a.username } }, theirs,
+    { kind: "library", id: mine.id, revision: shared.revision, preset: mine.preset, origin: "homebrew", maker: { id: a.id, name: a.username } }, theirs,
   ]);
   expect(await listEffects(viewer(b, other.id))).toEqual([theirs]);
   await expect(getEffect(viewer(c, other.id), mine.id)).rejects.toMatchObject(missing);

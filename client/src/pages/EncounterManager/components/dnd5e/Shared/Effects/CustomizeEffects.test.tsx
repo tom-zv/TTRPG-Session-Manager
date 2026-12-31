@@ -31,7 +31,7 @@ const socket = () => fakeSocket("/encounter");
 afterEach(() => resetFakeSockets());
 const button = (name: string) => screen.getByRole("button", { name });
 const save = { ability: "wis", boundary: "end", anchor: "target", onSuccess: "endRecipient", onFailure: "continue" };
-const effect = { id: 42, revision: 3, origin: "imported", preset: { name: "Sleep", reference: "Book",
+const effect = { kind: "library", id: 42, revision: 3, origin: "imported", preset: { name: "Sleep", reference: "Book",
   saves: [{ ...save, dc: { kind: "sourceDC" } }] } };
 
 async function board(firstRead?: () => Promise<Response>) {

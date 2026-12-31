@@ -1,6 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 import { expect, test, vi } from "vitest";
-import { localEffectCandidate, type LibraryEffect } from "shared/DTO/effects/library.js";
+import { localEffectCandidate, type EffectOffer } from "shared/DTO/effects/library.js";
 import type { EffectSourceKind } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { effectAccess } from "src/api/compendium/effects/effectAccess.js";
@@ -39,7 +39,7 @@ async function install(ids: Record<EffectSourceKind, number>, count: number) {
 }
 
 /** Every statement a list request sends on the connection it checks out. */
-async function countStatements(task: () => Promise<LibraryEffect[]>) {
+async function countStatements(task: () => Promise<EffectOffer[]>) {
   let count = 0;
   const getConnection = dnd5ePool.getConnection.bind(dnd5ePool);
   const checkout = vi.spyOn(dnd5ePool, "getConnection").mockImplementation((async () => {

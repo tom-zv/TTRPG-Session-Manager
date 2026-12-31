@@ -140,7 +140,7 @@ export function projectEffects(state: EffectsState, instanceId: number, tracking
   return { badges, conditions, effects, isConcentrating };
 }
 
-/** Only a reviewed Use grants these riders. The same name or library preset can also be applied by hand. */
+/** Only the spell itself grants these riders, by a Use or by hand. A library effect of the same name does not. */
 export function spellRiders(effects: EffectsState | undefined, instanceId: number, name: SpellRider) {
   return effects?.applications.filter(app => app.cast?.name === name &&
     app.recipients.some(row => row.instanceId === instanceId && !row.dormant)) ?? [];
@@ -444,7 +444,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
     if (!base.ok || base.value.conditions.some(condition => condition.name === "exhaustion")) return null;
-    if (!origin && typeof source === "number") base.value.endsWhen ??= conditionEndings(base.value.conditions);
+    if (origin?.kind !== "library" && typeof source === "number") base.value.endsWhen ??= conditionEndings(base.value.conditions);
     if (!base.value.endsWhen) delete base.value.endsWhen;
     const app: EffectApplication = {
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }),

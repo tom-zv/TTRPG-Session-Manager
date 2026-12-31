@@ -44,8 +44,8 @@ async function world() {
 }
 
 const casting = (sheet: PcSheet) => {
-  const { grants } = pcEffectSources(sheet);
-  return sheet.calculated.spells.map(spell => [spell.attack, spell.dc, grants.get(`local:spell:${spell.spellId}`)?.dc]);
+  const { spells: castings } = pcEffectSources(sheet);
+  return sheet.calculated.spells.map(spell => [spell.attack, spell.dc, castings.get(spell.spellId!)?.dc]);
 };
 
 describe.skipIf(!existsSync(pinnedData))('spellcasting items from the pinned inventory import', () => {
@@ -109,7 +109,7 @@ describe.skipIf(!existsSync(pinnedData))('spellcasting items from the pinned inv
     const hiddenClass = await app.read();
     expect(hiddenClass.build.classes[0].origin.catalogId).toBeUndefined();
     expect(hiddenClass.calculated.spells[0]).toMatchObject({ attack: 8, dc: 16 });
-    expect(pcEffectSources(hiddenClass).grants.has(`local:spell:${spellId}`)).toBe(false);
+    expect(pcEffectSources(hiddenClass).spells.has(spellId)).toBe(false);
 
     await app.hide(hunter.id, false);
     await asToken(app.http.put(`/api/dnd5e/items/${sickle.itemId}/visibility`), app.gm.token)

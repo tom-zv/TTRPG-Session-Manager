@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { effectKey } from "shared/DTO/effects/library.js";
 import type { EffectDuration, EffectOverrides, EffectPreset, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -6,6 +7,7 @@ import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/ef
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { STANDARD_CONDITIONS, isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { hasUnknownSource } from "shared/domain/encounters/dnd5e/view.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -16,6 +18,7 @@ import { TrackingFields } from "src/pages/Compendium/components/effects/Tracking
 import { changeDuration, NEW_SAVE } from "src/pages/Compendium/components/effects/trackingRules.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { once } from "../PlayerActions/PlayerDraftParts.js";
+import { CastLevel } from "./CastLevel.js";
 import { rememberApplied, useEffectLists } from "./effectLists.js";
 import { pickedConditions } from "./EffectRecipients.js";
 import { expiryText, titleCase, type TurnOwners } from "./effectText.js";
@@ -70,10 +73,11 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   actor?: DnD5eEntity; write: ReturnType<typeof useEffectWrite>;
 }) {
   const { viewer, members, editor: { source } } = board;
-  const { installed, custom, suggestion, variantKey, overrides } = pick;
-  const preset = installed?.preset ?? custom!;
+  const { installed, custom, suggestion, variantKey, castLevel, overrides } = pick;
+  const preset = installed ? offeredPreset(installed, castLevel) : custom!;
   const saveName = pick.saveName ?? "";
   const { favorites, toggleFavorite } = useEffectLists(viewer.userId);
+  const favorite = !!installed && favorites.includes(effectKey(installed));
   const resolved = resolveEffectSnapshot(preset, { variantKey, overrides });
   const snapshot = resolved.ok ? resolved.value : undefined;
   const invalidDefaults = suggestion?.snapshot === null && !pick.usePresetDefaults;
@@ -105,7 +109,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   // its preset would confirm the creature.
   const isPicked = (app: EffectApplication) => hasUnknownSource(viewer, app, id => members.find(m => m.instanceId === id))
     ? shownEffectName(viewer, members, app) === preset.name
-    : installed ? app.preset?.id === installed.id : app.snapshot.name === preset.name;
+    : installed ? !!app.preset && effectKey(app.preset) === effectKey(installed) : app.snapshot.name === preset.name;
   const looks = recipients.flatMap(member => {
     const notes = concerns(board, member, pickedConditions(pick, board.impliedConditions));
     const active = member.conditions?.some(c => c.name.toLowerCase() === preset.name.toLowerCase())
@@ -149,9 +153,9 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       concentration: needsChoice ? concentration : undefined, overrides: reviewed,
       ...(needsChoice && concentration === "replace" && pick.replaces && { replaces: pick.replaces }) };
     const accepted = await targets.actions!.effects.apply(version, installed
-      ? { ...common, type: "preset", presetId: installed.id, revision: installed.revision, variantKey }
+      ? { ...common, type: "preset", effect: { kind: installed.kind, id: installed.id, revision: installed.revision }, castLevel, variantKey }
       : { ...common, type: "apply", preset: custom! });
-    if (accepted && installed) rememberApplied(viewer.userId, installed.id);
+    if (accepted && installed) rememberApplied(viewer.userId, installed);
     return accepted;
   });
 
@@ -160,13 +164,13 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   return <ReviewForm note={problem} action={`Apply to ${targets.ids.length}`} disabled={disabled || !!problem} apply={apply}
     heading={<Heading name={custom && !pick.condition ? "One-off effect" : preset.name} icon={icon} names={recipients.map(name).join(" · ")}
       back={() => { write.reset(); back(); }} edit={targets.chooseRecipients}>
-      {installed && <button type="button" className={styles.star} aria-pressed={favorites.includes(installed.id)} aria-label="Favorite"
-        title={favorites.includes(installed.id) ? "Remove from favorites" : "Add to favorites"} onClick={once(() => toggleFavorite(installed.id))}>
-        {favorites.includes(installed.id) ? "★" : "☆"}</button>}
+      {installed && <button type="button" className={styles.star} aria-pressed={favorite} aria-label="Favorite"
+        title={favorite ? "Remove from favorites" : "Add to favorites"} onClick={once(() => toggleFavorite(effectKey(installed)))}>
+        {favorite ? "★" : "☆"}</button>}
     </Heading>}>
     {invalidDefaults && <p role="alert">Character defaults need review.{" "}
       <button type="button" onClick={() => reset({})}>Use preset defaults</button></p>}
-    {(custom && !pick.condition || !!preset.variants?.length) && <div className={styles.controls}>
+    {(custom && !pick.condition || !!preset.variants?.length || installed?.kind === "spell" && !!installed.bySlot?.length) && <div className={styles.controls}>
       {custom && !pick.condition && <>
         {nameField}
         <label>Condition <select value={status} onChange={event => {
@@ -178,10 +182,12 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
           {STANDARD_CONDITIONS.filter(code => code !== "exhaustion").map(code => <option key={code} value={code}>{titleCase(code)}</option>)}
         </select></label>
       </>}
-      {!!preset.variants?.length && <label>Variant <select value={variantKey ?? ""} onChange={event => reset({ variantKey: event.target.value || undefined })}>
+      {!!preset.variants?.length && <label>Variant <select value={variantKey ?? ""} onChange={event => reset({ castLevel, variantKey: event.target.value || undefined })}>
         <option value="">Base</option>
         {preset.variants.map(v => <option key={v.key} value={v.key}>{v.name}</option>)}
       </select></label>}
+      <CastLevel effect={installed} value={castLevel} change={next => choose({ ...pick, castLevel: next, concentration: undefined, replaces: undefined,
+        overrides: { ...overrides, duration: undefined, concentration: undefined } })} />
     </div>}
     <Timing duration={duration} owners={owners} several={recipients.length > 1} sourced={!!actor}
       change={next => change({ duration: next })} />

@@ -1,4 +1,5 @@
 import type { CompendiumCampaignsInput, CompendiumGmState, CompendiumVisibilityInput } from "../../domain/compendiumScope.js";
+import type { SpellEffect } from "../../domain/dnd5e/spellCast.js";
 import type { EffectOverrides, EffectPreset, EffectRules, EffectSnapshot, EffectSource } from "./types.js";
 
 /** `imported`: as installed. `edited`: installed, then changed by a GM. `homebrew`: made in the app. */
@@ -11,9 +12,32 @@ export interface EffectMaker {
   isGm?: true;
 }
 
-export interface LibraryEffect {
+/** Names what to apply: an effect of the library, or the one a spell leaves. The revision is the record's own. */
+export interface EffectRef {
+  kind: "library" | "spell";
   id: number;
   revision: number;
+}
+
+/** The two kinds number their records apart. */
+export const effectKey = ({ kind, id }: Pick<EffectRef, "kind" | "id">) => `${kind}:${id}`;
+
+/** The effect of a spell, as the encounter screens offer it. `preset` is at the spell's own level. */
+export interface SpellOffer extends EffectRef {
+  kind: "spell";
+  preset: EffectPreset;
+  origin: EffectOrigin;
+  /** The book. Two printings of a spell have the same name. */
+  source: string;
+  level: number;
+  bySlot?: SpellEffect["bySlot"];
+}
+
+/** Everything that can be applied. */
+export type EffectOffer = LibraryEffect | SpellOffer;
+
+export interface LibraryEffect extends EffectRef {
+  kind: "library";
   preset: EffectPreset;
   /** Read-only destinations in projected sources order. Never part of a preset write. */
   sourceLinks?: readonly ({ kind: EffectSourceKind; id: number } | null)[];
@@ -79,10 +103,12 @@ export interface EffectChoice {
 
 /** Private preview for the requesting viewer. Never copy it to encounter state. */
 export interface EffectSuggestion {
-  effect: LibraryEffect;
+  effect: EffectOffer;
+  /** The library effect's links to what the character has. */
   matchedSources: EffectSource[];
   /** A GM gave it to this character. */
   given?: true;
+  /** Only for a library effect. */
   choice?: EffectChoice;
   /** Null if stored defaults no longer fit the current preset. */
   snapshot: EffectSnapshot | null;

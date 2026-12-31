@@ -200,9 +200,12 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["a preset with library sources", effect({ type: "apply", source: "manual", targets: [{ instanceId: 1 }], preset: { name: "Bless", sources: [] } })],
     ["an unknown concentration choice", effect({ type: "apply", source: "manual", targets: [{ instanceId: 1 }], preset: { name: "Bless" }, concentration: "maybe" })],
   ] },
-  { type: "effect preset", valid: effect({ type: "preset", source: 0, presetId: 70_000_001, revision: 2, targets: [{ instanceId: 1 }] }), invalid: [
-    ["revision zero", effect({ type: "preset", source: 0, presetId: 70_000_001, revision: 0, targets: [{ instanceId: 1 }] })],
-    ["a blank variant", effect({ type: "preset", source: 0, presetId: 70_000_001, revision: 2, variantKey: " ", targets: [{ instanceId: 1 }] })],
+  { type: "effect preset", valid: effect({ type: "preset", source: 0, effect: { kind: "library", id: 70_000_001, revision: 2 }, targets: [{ instanceId: 1 }] }), invalid: [
+    ["revision zero", effect({ type: "preset", source: 0, effect: { kind: "library", id: 70_000_001, revision: 0 }, targets: [{ instanceId: 1 }] })],
+    ["an unknown kind of effect", effect({ type: "preset", source: 0, effect: { kind: "item", id: 7, revision: 2 }, targets: [{ instanceId: 1 }] })],
+    ["a slot for a library effect", effect({ type: "preset", source: 0, effect: { kind: "library", id: 7, revision: 2 }, castLevel: 3, targets: [{ instanceId: 1 }] })],
+    ["a slot above the ninth", effect({ type: "preset", source: 0, effect: { kind: "spell", id: 7, revision: 2 }, castLevel: 10, targets: [{ instanceId: 1 }] })],
+    ["a blank variant", effect({ type: "preset", source: 0, effect: { kind: "library", id: 70_000_001, revision: 2 }, variantKey: " ", targets: [{ instanceId: 1 }] })],
   ] },
   { type: "effect edit", valid: effect({ type: "edit", applicationId: 3, revision: 1, source: 2 }), invalid: [
     ["nothing to change", effect({ type: "edit", applicationId: 3, revision: 1 })],

@@ -1,13 +1,10 @@
-import { fixedCastEffect } from "../convert/spellRules.js";
-import { decisions } from "./spellDecisions.js";
+import { LEAVES_NOTHING } from "./castSpells.js";
 import { minutes, remind } from "./spellVariants.js";
 import type { EffectRules } from "shared/DTO/effects/types.js";
 import { monsterDecisions } from "./monsterDecisions.js";
 import type { BuildPack, EffectPack, Outcome } from "./packTypes.js";
 
 const slug = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replace(/-$/, "");
-
-const spells = new Map(decisions.map(spell => [spell.name.toLowerCase(), spell]));
 
 function fixedSaves<T extends EffectRules>(rules: T, dc?: number): T {
   if (!dc || !rules.saves) return { ...rules };
@@ -39,7 +36,7 @@ function fixedLevel<T extends EffectRules>(rules: T, level?: number): T {
   }) };
 }
 
-export const buildPack: BuildPack = () => {
+export const buildPack: BuildPack = (_candidates, castSpell) => {
   const reviews: EffectPack["reviews"] = [];
   const effects: EffectPack["effects"] = [];
   for (const decision of monsterDecisions) {
@@ -63,15 +60,12 @@ export const buildPack: BuildPack = () => {
         ({ key, effectKey: abilityKey, variantKey: key })));
     }
     for (const cast of decision.spells ?? []) {
-      const spell = spells.get(cast.name);
-      if (!spell) throw new Error("Unknown monster spell " + cast.name);
+      const effect = castSpell(cast.name, cast.level);
       const key = "cast-" + slug(cast.name);
-      if (spell.excluded) {
-        outcomes.push({ key, excluded: spell.excluded });
+      if (!effect) {
+        outcomes.push({ key, excluded: LEAVES_NOTHING });
         continue;
       }
-      const effect = fixedCastEffect(spell.name, cast.level);
-      if (!effect) throw new Error("Missing rules for " + cast.name);
       const effectKey = abilityKey + "-" + key;
       const rules = fixedLevel(fixedSaves(effect, decision.dc), cast.level);
       if (cast.day) rules.duration = minutes(1440);
@@ -86,7 +80,7 @@ export const buildPack: BuildPack = () => {
       const description = [decision.dc && "Save DC " + decision.dc, cast.level && "Level " + cast.level,
         limit > 1 && `Targets up to ${limit} creatures`,
         cast.guidance].filter(Boolean).join(". ");
-      effects.push({ key: effectKey, preset: { ...rules, name: label + " — " + spell.name, category: "Monster", sources,
+      effects.push({ key: effectKey, preset: { ...rules, name: label + " — " + effect.name, category: "Monster", sources,
         ...(description && { description }), ...(variants.length && { variants }) } });
       outcomes.push({ key, effectKey }, ...variants.map(({ key: variantKey }) =>
         ({ key: key + "-" + variantKey, effectKey, variantKey })));

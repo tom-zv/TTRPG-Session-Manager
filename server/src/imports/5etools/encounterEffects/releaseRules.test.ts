@@ -1,12 +1,20 @@
 import { expect, test } from "vitest";
+import { castSpell, spellRecords } from "../../../../tests/fixtures/bookSpells.js";
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { buildPack as features } from "./features.js";
 import { buildPack as items } from "./items.js";
 import { buildPack as monsters } from "./monsters.js";
-import { buildPack as spells } from "./spells.js";
 
-const packs = { spells: spells([]), features: features([]), items: items([]), monsters: monsters([]) };
+const slug = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replace(/-$/, "");
+const packs = {
+  // A spell owns its effect. The same rules hold for it.
+  spells: { effects: spellRecords.flatMap(({ name }) => {
+    const preset = castSpell(name);
+    return preset ? [{ key: slug(name), preset }] : [];
+  }) },
+  features: features([], castSpell), items: items([], castSpell), monsters: monsters([], castSpell),
+};
 
 interface Row { id: string; preset: EffectPreset; variant: string; rules: EffectRules }
 

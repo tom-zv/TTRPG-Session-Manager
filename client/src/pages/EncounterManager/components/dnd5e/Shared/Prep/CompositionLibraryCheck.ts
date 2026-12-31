@@ -1,10 +1,15 @@
 import type { CompositionGroup, CompositionMember, StartingEffect } from "shared/DTO/encounterLibrary.js";
-import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import { effectKey, type EffectOffer } from "shared/DTO/effects/library.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { rollNpcInitiative, rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { useEffects } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
+
+/** What a starting effect names, among what is offered now. */
+export const findOffer = (presets: readonly EffectOffer[] | undefined, effect: StartingEffect) =>
+  effect.type === "preset" ? presets?.find(offer => effectKey(offer) === effectKey(effect.effect)) : undefined;
 
 /** Compares an entry with the creatures and presets as they are now. Every write waits for it. */
 export function useEntryCheck({ campaignId, userId, destination, members, groups, effects, picking = false }: {
@@ -37,12 +42,12 @@ export function useEntryCheck({ campaignId, userId, destination, members, groups
   });
   const issues = [...new Set(choices.flatMap(choice => choice.issue ?? []))];
   const drift = choices.some(({ current }, index) => !current || current.name !== members[index].templateName || current.role !== members[index].role)
-    || effects.some(effect => effect.type === "preset" && !presets.data?.some(preset => preset.id === effect.presetId && preset.revision === effect.revision));
+    || effects.some(effect => effect.type === "preset" && findOffer(presets.data, effect)?.revision !== effect.effect.revision);
   return {
     templates: prep.data, presets: presets.data ?? [], choices, issues, loading, failed, drift: drift && !loading,
     ready: !loading && !failed && !drift && !issues.length,
     effectName: (effect: StartingEffect) => effect.type === "manual" ? effect.name || "New effect"
-      : presets.data?.find(preset => preset.id === effect.presetId)?.preset.name ?? "Effect preset #" + effect.presetId,
+      : findOffer(presets.data, effect)?.preset.name ?? "Effect preset " + effectKey(effect.effect),
     retry: () => {
       void prep.refetch();
       if (usesPresets) void presets.refetch();
@@ -54,7 +59,7 @@ export function useEntryCheck({ campaignId, userId, destination, members, groups
 }
 
 /** The first reason these starting effects cannot be saved. */
-export function validateEffects(effects: readonly StartingEffect[], keys: ReadonlySet<string>, presets: readonly LibraryEffect[]) {
+export function validateEffects(effects: readonly StartingEffect[], keys: ReadonlySet<string>, presets: readonly EffectOffer[]) {
   const concentrating = new Set<string>();
   for (const effect of effects) {
     const source = typeof effect.source === "object" ? effect.source.key : undefined;
@@ -62,7 +67,8 @@ export function validateEffects(effects: readonly StartingEffect[], keys: Readon
     if (!effect.targets.length || effect.targets.some(target => !keys.has(target.key))) {
       return "Select included members for every effect target.";
     }
-    const preset = effect.type === "manual" ? { name: effect.name } : presets.find(entry => entry.id === effect.presetId)?.preset;
+    const offer = findOffer(presets, effect);
+    const preset = effect.type === "manual" ? { name: effect.name } : offer && offeredPreset(offer, effect.castLevel);
     const variantKey = effect.type === "preset" ? effect.variantKey : undefined;
     let linked = false;
     // The shared clock exists even when every target replaces its duration.

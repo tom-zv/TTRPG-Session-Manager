@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { castSpell } from "../../../../tests/fixtures/bookSpells.js";
 import { compilePacks } from "./compile.js";
 import { enumerateInventory } from "./inventory.js";
 import { buildPack } from "./monsters.js";
 
-const pack = buildPack([]);
+const pack = buildPack([], castSpell);
 
 function apply(name: string, variantKey?: string) {
   const preset = pack.effects.find(entry => entry.preset.name === name)?.preset;

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { effectKey, type EffectOffer } from "shared/DTO/effects/library.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
@@ -159,7 +160,8 @@ function Choice({ board, targets, actor, recipients, disabled, actorScope }: Pro
     <p role="alert">Could not check what this source may use. {pickedName(editor)} is kept.{" "}
       <button type="button" onClick={refresh}>Try again</button></p></>;
   if (pick.moved) return <>{leave}<p role="status">Checking {pickedName(editor)} for this source…</p></>;
-  const current = pick.suggestion ? suggested.find(s => s.effect.id === pick.installed?.id) : library.find(e => e.id === pick.installed?.id);
+  const isPicked = (effect: EffectOffer) => !!pick.installed && effectKey(effect) === effectKey(pick.installed);
+  const current = pick.suggestion ? suggested.find(({ effect }) => isPicked(effect)) : library.find(isPicked);
   if (pick.installed && (pick.actorScope !== actorScope || JSON.stringify(current) !== JSON.stringify(pick.suggestion ?? pick.installed))) {
     return <>{leave}{loading ? <p role="status">Checking access…</p> : <p role="alert">Effect or source changed. Choose again.</p>}</>;
   }

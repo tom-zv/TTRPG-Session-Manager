@@ -224,10 +224,10 @@ test("returning to base tracking inherits the shared clock, concentration and su
   const user = userEvent.setup();
   const writes: unknown[] = [];
   const preset = { name: "Mist", concentration: true, duration: { kind: "nextTurn", anchor: "source", boundary: "end" } };
-  const effect = { type: "preset", presetId: 2, revision: 1, source: "manual", targets: [{ key: "a", overrides: { reference: null } }],
+  const effect = { type: "preset", effect: { kind: "library", id: 2, revision: 1 }, source: "manual", targets: [{ key: "a", overrides: { reference: null } }],
     overrides: { duration: { kind: "manual" }, concentration: false, conditions: [{ name: "blinded" }], suppress: ["blinded"] } };
   server.use(http.get(api, () => json([{ ...row, effects: [effect] }])),
-    http.get("/api/dnd5e/effects", () => json([{ id: 2, revision: 1, preset }])),
+    http.get("/api/dnd5e/effects", () => json([{ kind: "library", id: 2, revision: 1, preset }])),
     http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
   renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
   await user.click(await button("Squads"));
@@ -247,8 +247,8 @@ test("returning to base tracking inherits the shared clock, concentration and su
 });
 
 const mist = (more: { id?: number; revision?: number; name?: string } = {}) =>
-  ({ id: more.id ?? 2, revision: more.revision ?? 1, preset: { name: more.name ?? "Mist" } });
-const misty = { type: "preset" as const, presetId: 2, revision: 1, source: "manual" as const, targets: [{ key: "a" }] };
+  ({ kind: "library", id: more.id ?? 2, revision: more.revision ?? 1, preset: { name: more.name ?? "Mist" } });
+const misty = { type: "preset" as const, effect: { kind: "library" as const, id: 2, revision: 1 }, source: "manual" as const, targets: [{ key: "a" }] };
 
 /** Answers the full preset list and records the scope of each read. */
 function readPresets(answer: (scope: string | null) => Response | Promise<Response>) {
@@ -337,7 +337,7 @@ test("a first added effect reads the presets, and a failed read keeps the draft 
   await screen.findByRole("option", { name: /^Mist/ });
   expect(screen.getByLabelText("Effect name")).toHaveValue("Fog");
   expect(screen.queryByText(/Could not load effects/)).toBeNull();
-  await user.selectOptions(screen.getByLabelText("Effect preset"), "2");
+  await user.selectOptions(screen.getByLabelText("Effect preset"), "library:2");
   await waitFor(() => expect(screen.getByRole("button", { name: "Save library entry" })).toBeEnabled());
   await user.click(await button("Save library entry"));
   await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { name: "Patrol two", effects: [misty] } }]));

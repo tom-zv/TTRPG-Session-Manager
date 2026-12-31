@@ -1,17 +1,17 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { preventsZero } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
-import type { EffectContext, EffectPreset } from "shared/DTO/effects/types.js";
+import type { EffectContext } from "shared/DTO/effects/types.js";
 import { heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import type { BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { LeftEffect, ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { spellKey } from "shared/domain/dnd5e/spell.js";
+import { spellApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
 import { isDead } from "./death.js";
@@ -42,14 +42,6 @@ export interface UsePlan {
   /** For a refusal, as every player may read it. */
   nameOf: (targetId: number) => string;
 }
-
-/** What the effect engine itself works out for a spell, while nobody has edited that spell. */
-const RIDERS: ReadonlyMap<string, SpellRider> = new Map([
-  ["Blade Ward", "bladeWard"], ["Chill Touch", "chillTouch"], ["Vicious Mockery", "viciousMockery"], ["Guiding Bolt", "guidingBolt"],
-  ["Shocking Grasp", "shockingGrasp"], ["Arms of Hadar", "armsOfHadar"], ["Hex", "hex"], ["Death Ward", "deathWard"],
-].map(([name, rider]) => [spellKey(name, "XPHB"), rider as SpellRider]));
-
-const riderOf = ({ spell }: BoundUse) => spell?.origin === "imported" ? RIDERS.get(spellKey(spell.name, spell.source)) : undefined;
 
 /** One amount for each damage type, in the order they were entered. */
 function portionsOf(rows: readonly ResolvedRow[]): TypedAmount[] {
@@ -166,9 +158,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   }
 
   function leave(effect: LeftEffect, rows: readonly ResolvedRow[]) {
-    const preset: EffectPreset | undefined = effect.kind === "spell" ? effectOf(use, effect.variant)
-      : { name: use.name, category: "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration };
-    if (!preset) throw new ConflictError("This spell leaves no such effect.");
+    const applied: Application | undefined = effect.kind === "spell" ? use.spell && spellApplication(use.spell, { castLevel: use.castLevel, variant: effect.variant })
+      : { preset: { name: use.name, category: "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
+    if (!applied) throw new ConflictError("This spell leaves no such effect.");
+    const { preset } = applied;
     const { conditions = [] } = preset;
     const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, effects }) => {
       // The table's word goes over an immunity.
@@ -184,13 +177,12 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       if (lost && (preset.concentration || preset.endsWhen?.includes("sourceConcentrationEnds"))) return;
       started = undefined;
     }
-    const rider = effect.kind === "spell" ? riderOf(use) : undefined;
     // One use holds one concentration. What it leaves beyond the first, or on a later step, follows that one.
     const follows = !!preset.concentration && (!use.concentration || started !== undefined);
     const held = heldConcentration(now, caster);
     const named = intent.payment.kind === "continues" ? intent.payment.applicationId : started;
     const holds = named === undefined ? held.manual || held.applications.length > 0 : held.applications.some(({ id }) => id === named);
-    run(board.effect({ type: "apply", source: caster, preset, targets, ...(rider && { cast: { name: rider, printing: "revised" } }),
+    run(board.effect({ type: "apply", source: caster, ...applied, targets,
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, use.dc === undefined ? {} : { sourceDC: use.dc }));

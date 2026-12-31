@@ -116,7 +116,7 @@ test("Every recipient must clear inherited source saves and concentration on an 
     variants: [{ key: "linked", name: "Linked", rules: { saves: [sourceSave], concentration: true } }],
   }).expect(201)).body as LibraryEffect;
   const clear = { concentration: false, saves: [] };
-  const ward: StartingEffect = { type: "preset", presetId: preset.id, revision: 1, variantKey: "linked",
+  const ward: StartingEffect = { type: "preset", effect: { kind: "library", id: preset.id, revision: 1 }, variantKey: "linked",
     source: "environment", targets: [{ key: "a", overrides: clear }, { key: "b", overrides: clear }] };
   const data = { ...squad, members: [scout, { ...scout, key: "b" }] };
   await send("post", path + here, { ...data, effects: [ward] }).expect(400);
@@ -200,7 +200,7 @@ test("Preset edits require review and a linked source must still be readable in 
     name: "Ward", sources: [{ candidateId: localEffectCandidate("entity", source.templateId) }],
     variants: [{ key: "brief", name: "Brief", rules: { concentration: true } }],
   }).expect(201)).body as LibraryEffect;
-  const effect: StartingEffect = { type: "preset", presetId: preset.id, revision: 1, variantKey: "brief", source: "environment",
+  const effect: StartingEffect = { type: "preset", effect: { kind: "library", id: preset.id, revision: 1 }, variantKey: "brief", source: "environment",
     overrides: { concentration: false, reference: null }, targets: [{ key: "a" }] };
   const saved = await save({ ...squad, effects: [effect] });
   const url = `${path}/${saved.id}`;
@@ -208,7 +208,7 @@ test("Preset edits require review and a linked source must still be readable in 
   await send("put", `/effects/${preset.id}${here}`, { revision: 1, patch: { name: "New ward" } }).expect(200);
   expect(await read(saved.id)).toEqual({ ...saved, changed: true });
   await send("put", url + here, { revision: 1, patch: { tags: [] } }).expect(409);
-  await send("put", url + here, { revision: 1, patch: { effects: [{ ...effect, revision: 2 }] } }).expect(200);
+  await send("put", url + here, { revision: 1, patch: { effects: [{ ...effect, effect: { kind: "library", id: preset.id, revision: 2 } }] } }).expect(200);
   const campaigns = `/entities/${source.templateId}/campaigns`;
   await send("put", campaigns + here, { campaignIds: [saved.campaignId] }).expect(200);
   await send("post", url + "/duplicate" + here, { revision: 2, destinationCampaignId: other.id }).expect(404);

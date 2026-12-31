@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
+import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import { fetchEffects } from "src/api/compendium/effects/effectModel.js";
-import { dnd5ePool, withReadSnapshot } from "src/db.js";
+import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
 import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
@@ -26,7 +28,7 @@ test("a second install keeps the ID and revision, then a hidden local edit reset
   const read = () => send("get", path + scope, undefined, player.token);
   const preset = pack.effects[0].preset;
   expect((await send("get", "/effects" + scope, undefined, player.token).expect(200)).body)
-    .toEqual([{ id, revision: 1, origin: "imported", preset, sourceLinks: [{ kind: "entity", id: owner.entityId }] }]);
+    .toEqual([{ kind: "library", id, revision: 1, origin: "imported", preset, sourceLinks: [{ kind: "entity", id: owner.entityId }] }]);
 
   await send("put", path + scope, { revision: 1, patch: { name: "Local" } }).expect(200);
   await send("put", path + "/visibility" + scope, { revision: 2, scope: "campaign", hidden: true }).expect(200);
@@ -92,4 +94,28 @@ test("an incompatible installed feature rolls back an earlier preset in the same
   expect(compiled.report.errors).toEqual([]);
   await expect(installPacks(compiled)).rejects.toThrow(/incompatible option source.*dreamer/);
   expect((await send("get", "/effects").expect(200)).body).toEqual([]);
+});
+
+test("an install takes away the effects no pack writes any more, and homebrew made from one stays on its own", async () => {
+  const { campaign, player, send } = await createCompendium();
+  const { inventory, pack } = fixturePack();
+  const scope = `?campaignId=${campaign.id}`;
+  const before = (importKey: string, name: string) => withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey, importRevision: "old", preset: { name }, metadata: { sourceBindings: [] } }));
+  const old = await before("core/spells/bright-mark", "Bright Mark");
+  const dropped = await before("core/monsters/forgotten", "Forgotten");
+  const other = await before("core/items/kept", "Kept");
+  const mine = (await send("post", `/effects/${old}/duplicate${scope}`, { revision: 1, name: "My mark" }, player.token).expect(201)).body as LibraryEffect;
+  expect(mine.basedOn).toEqual({ id: old, name: "Bright Mark" });
+
+  // Only the monster pack is installed, so the items keep their rows. No pack writes spells at all.
+  const { installed, removed } = await installPacks(compilePacks(inventory, [pack]));
+  expect(removed).toBe(2);
+  const left = (await send("get", "/effects" + scope).expect(200)).body as LibraryEffect[];
+  expect(left.map(({ id }) => id)).toEqual(expect.arrayContaining([other, installed[0].id]));
+  expect(left.map(({ id }) => id)).not.toContain(old);
+  expect(left.map(({ id }) => id)).not.toContain(dropped);
+  const kept = (await send("get", `/effects/${mine.id}${scope}`, undefined, player.token).expect(200)).body as LibraryEffect;
+  expect(kept.preset).toEqual({ name: "My mark" });
+  expect(kept).not.toHaveProperty("basedOn");
 });

@@ -33,7 +33,7 @@ test("a GM reads, shares, edits and deletes a player's homebrew, and another pla
   const mine = (await send("post", "/effects", { ...ward, name: " Ward " }, player.token).expect(201)).body as LibraryEffect;
   const path = `/effects/${mine.id}`;
   expect((await send("get", "/effects", undefined, player.token).expect(200)).body).toEqual([
-    { id: mine.id, revision: 1, origin: "homebrew", maker, preset: ward },
+    { kind: "library", id: mine.id, revision: 1, origin: "homebrew", maker, preset: ward },
   ]);
   // The Compendium shows a GM every player's homebrew. The encounter library waits until it is shared.
   const rows = async (path: string, token?: string) => ((await send("get", path + scope, undefined, token).expect(200)).body as LibraryEffect[]).map(row => row.id);
@@ -49,7 +49,7 @@ test("a GM reads, shares, edits and deletes a player's homebrew, and another pla
   await send("put", path + "/share" + scope, share).expect(200);
   expect(await rows("/effects")).toEqual([mine.id]);
   expect((await send("get", "/effects" + scope, undefined, reader.token).expect(200)).body).toEqual([
-    { id: mine.id, revision: 2, origin: "homebrew", maker, preset: ward },
+    { kind: "library", id: mine.id, revision: 2, origin: "homebrew", maker, preset: ward },
   ]);
   await send("get", path + `?campaignId=${other.id}`, undefined, reader.token).expect(404);
   await send("post", path + `/duplicate?campaignId=${other.id}`, { revision: 2 }, reader.token).expect(404);
@@ -69,7 +69,7 @@ test("a GM reads, shares, edits and deletes a player's homebrew, and another pla
   await send("get", path, undefined, player.token).expect(404);
   // The original is out of the reader's sight, so the copy no longer names it.
   expect((await send("get", `/effects/${copy.id}`, undefined, reader.token).expect(200)).body).toEqual({
-    id: copy.id, revision: 1, origin: "homebrew", maker: { id: reader.user.id, name: reader.user.username }, preset: { ...ward, name: "My ward" },
+    kind: "library", id: copy.id, revision: 1, origin: "homebrew", maker: { id: reader.user.id, name: reader.user.username }, preset: { ...ward, name: "My ward" },
   });
 });
 
@@ -150,7 +150,7 @@ test("a projected save after revocation preserves protected fields without leaki
   expect(saved.body.preset).toEqual({ ...projected, name: "Revised" });
   expect((await save({ name: "Stale" }).expect(409)).body).toMatchObject({ revision: 3 });
   expect((await send("get", "/effects" + scope, undefined, reader.token).expect(200)).body).toEqual([
-    { id: mine.id, revision: 3, origin: "homebrew", maker: { id: player.user.id, name: player.user.username }, sourceLinks: [{ kind: "option", id: option.id }], preset: { ...projected, name: "Revised" } },
+    { kind: "library", id: mine.id, revision: 3, origin: "homebrew", maker: { id: player.user.id, name: player.user.username }, sourceLinks: [{ kind: "option", id: option.id }], preset: { ...projected, name: "Revised" } },
   ]);
   const fork = (await send("post", path + "/duplicate" + scope, { revision: 3 }, reader.token).expect(201)).body as LibraryEffect;
   await hide(false);
@@ -176,7 +176,7 @@ test("catalog writes require GM authority, respect availability and restore the 
   await send("post", "/effects" + scope, preset, player.token).expect(400);
   const read = () => send("get", path + scope, undefined, player.token);
   const sourceLinks = [{ kind: "entity", id: monster.templateId }];
-  expect((await read().expect(200)).body).toEqual({ id, revision: 1, origin: "imported", preset, sourceLinks });
+  expect((await read().expect(200)).body).toEqual({ kind: "library", id, revision: 1, origin: "imported", preset, sourceLinks });
   await send("put", path + scope, { revision: 1, patch: { name: "Player edit" } }, player.token).expect(404);
   await send("delete", path + scope, { revision: 1 }, player.token).expect(404);
   await send("post", path + "/reset" + scope, { revision: 1 }, player.token).expect(403);
@@ -199,12 +199,12 @@ test("catalog writes require GM authority, respect availability and restore the 
   await send("get", elsewhere).expect(404);
   await send("put", elsewhere, { revision: 6, patch: { name: "Other" } }).expect(404);
   await send("put", `/entities/${monster.templateId}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
-  expect((await read().expect(200)).body).toEqual({ id, revision: 6, origin: "imported", preset: { ...ward, sources: [] } });
+  expect((await read().expect(200)).body).toEqual({ kind: "library", id, revision: 6, origin: "imported", preset: { ...ward, sources: [] } });
   const list = async () => (await send("get", "/effects" + scope, undefined, player.token).expect(200)).body;
-  expect(await list()).toEqual([{ id, revision: 6, origin: "imported", preset: { ...ward, sources: [] } }]);
+  expect(await list()).toEqual([{ kind: "library", id, revision: 6, origin: "imported", preset: { ...ward, sources: [] } }]);
   expect((await send("get", path + scope).expect(200)).body.preset).toEqual(preset);
   await send("put", `/entities/${monster.templateId}/visibility${scope}`, { scope: "campaign", hidden: null }).expect(200);
-  const restored = { id, revision: 6, origin: "imported", preset, sourceLinks };
+  const restored = { kind: "library", id, revision: 6, origin: "imported", preset, sourceLinks };
   expect((await read().expect(200)).body).toEqual(restored);
   expect(await list()).toEqual([restored]);
 });

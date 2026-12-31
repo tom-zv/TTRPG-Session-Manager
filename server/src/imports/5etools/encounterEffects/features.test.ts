@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { castSpell } from "../../../../tests/fixtures/bookSpells.js";
 import { compilePacks } from "./compile.js";
 import { buildPack } from "./features.js";
 import { enumerateInventory } from "./inventory.js";
 
-const pack = buildPack([]);
+const pack = buildPack([], castSpell);
 function apply(name: string, variantKey?: string, sourceDC?: number) {
   const preset = pack.effects.find(entry => entry.preset.name === name)?.preset;
   const result = resolveEffectSnapshot(preset, { variantKey, context: { sourceDC } });
@@ -86,7 +87,7 @@ test("the compiler requires the nested shroud review and leaves class identity w
   };
   const inventory = { ...enumerateInventory([{ path: "fixture", data }]), ref: "fixture", inputDigest: pack.inputDigest };
   const ids = new Set(inventory.candidates.map(c => c.id));
-  const reviewed = buildPack(inventory.candidates);
+  const reviewed = buildPack(inventory.candidates, castSpell);
   const scoped = { ...reviewed, reviews: reviewed.reviews.filter(row => ids.has(row.candidateId)),
     effects: reviewed.effects.filter(entry => entry.preset.sources?.some(source => ids.has(source.candidateId))) };
   const compiled = compilePacks(inventory, [scoped], "features");

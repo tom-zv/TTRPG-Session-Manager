@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectOffer, EffectSuggestion } from "shared/DTO/effects/library.js";
 import type { EffectDuration, EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { activeConditions, changeEffects, type EffectChange, heldConcentration, recipientEffect, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
@@ -20,9 +20,11 @@ import { startingSource } from "../PlayerActions/playerSource.js";
 
 export type EffectPick = {
   actorScope?: string;
-  installed?: LibraryEffect;
+  installed?: EffectOffer;
   suggestion?: EffectSuggestion;
   variantKey?: string;
+  /** The slot of a spell, when it is not the spell's own level. */
+  castLevel?: number;
   /** The source was changed since, and what the new one offers for this effect is not known yet. */
   moved?: true;
   overrides: EffectOverrides;

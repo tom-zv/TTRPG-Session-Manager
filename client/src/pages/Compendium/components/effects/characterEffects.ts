@@ -1,11 +1,12 @@
 import { useMemo } from "react";
-import type { EffectRow, EffectSourceKind, EffectSuggestion } from "shared/DTO/effects/library.js";
+import type { EffectRow, EffectSourceKind, EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
 import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useCharacterSuggestions } from "../../api/query/useEffectQueries.js";
 import { useMyCharacterSummaries } from "../../api/query/useMyCharacterQueries.js";
 
-const KIND_SECTIONS: Record<EffectSourceKind, string> = { spell: "Spells", option: "Features", item: "Items", entity: "Other" };
+/** A spell gives nobody a library effect. It has its own. */
+const KIND_SECTIONS: Record<Exclude<EffectSourceKind, "spell">, string> = { option: "Features", item: "Items", entity: "Other" };
 const GIVEN = "Given by the GM";
 const BY_HAND = "Added by hand";
 /** In list order. */
@@ -16,7 +17,7 @@ export interface EffectCharacter {
   name: string;
   /** The accounts that run it. */
   controllerIds: number[];
-  /** Each effect it has, with the section that says why. */
+  /** Each effect of the library it has, with the section that says why. */
   effects: ReadonlyMap<number, string>;
   /** The effects its copies were made from, and stand in for. */
   originals: ReadonlySet<number>;
@@ -31,11 +32,11 @@ export interface ListedEffect {
 }
 
 /** Why a character has the effect: the first kind of record on its sheet that grants it, or that someone added it. */
-function heldSection({ effect, matchedSources, given }: EffectSuggestion) {
+function heldSection({ matchedSources, given }: EffectSuggestion, effect: LibraryEffect) {
   if (given) return GIVEN;
   const kinds = effect.preset.sources?.flatMap((source, index) => matchedSources.some(matched =>
     matched.candidateId === source.candidateId && matched.disambiguator === source.disambiguator) ? effect.sourceLinks?.[index]?.kind ?? [] : []);
-  return HELD_SECTIONS.find(section => kinds?.some(kind => KIND_SECTIONS[kind] === section)) ?? BY_HAND;
+  return HELD_SECTIONS.find(section => kinds?.some(kind => kind !== "spell" && KIND_SECTIONS[kind] === section)) ?? BY_HAND;
 }
 
 /** The characters the viewer looks after here, with their effects: a player's own, or a GM's whole party. */
@@ -48,11 +49,14 @@ export function useCharacterEffects(viewer: ItemViewer) {
     : (own.data ?? []).map(({ templateId, name }) => ({ id: templateId, name, controllerIds: [userId] })),
   [isGm, party.data, own.data, userId]);
   const { data, loading, failed, retry } = useCharacterSuggestions(viewer, people.map(person => person.id));
-  const characters = useMemo(() => people.map((person, index): EffectCharacter => ({
-    ...person,
-    effects: new Map(data[index]?.map(suggestion => [suggestion.effect.id, heldSection(suggestion)])),
-    originals: new Set(data[index]?.flatMap(({ effect }) => effect.basedOn?.id ?? [])),
-  })), [people, data]);
+  const characters = useMemo(() => people.map((person, index): EffectCharacter => {
+    const held = data[index]?.flatMap(suggestion => suggestion.effect.kind === "library" ? [{ suggestion, effect: suggestion.effect }] : []);
+    return {
+      ...person,
+      effects: new Map(held?.map(({ suggestion, effect }) => [effect.id, heldSection(suggestion, effect)])),
+      originals: new Set(held?.flatMap(({ effect }) => effect.basedOn?.id ?? [])),
+    };
+  }), [people, data]);
   const list = isGm ? party : own;
   return {
     characters,

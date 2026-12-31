@@ -4,13 +4,14 @@ import type { SourceBinding } from "../../../api/compendium/effects/effectModel.
 import { loadPacks } from "./audit.js";
 import type { compilePacks } from "./compile.js";
 import { scanInventory } from "./inventory.js";
+import { families } from "./packTypes.js";
 
 export async function installPacks(compiled: ReturnType<typeof compilePacks>) {
   const { report, entries, keys } = compiled;
   if (report.errors.length) throw new Error(`Effect audit failed: ${report.errors.join("\n")}`);
 
   const { dnd5ePool, withTransaction } = await import("../../../db.js");
-  const { findCatalogSource } = await import("../../../api/compendium/effects/effectModel.js");
+  const { findCatalogSource, removeCatalogEffects } = await import("../../../api/compendium/effects/effectModel.js");
   const { upsertCatalogEffect } = await import("../../../api/compendium/effects/effectService.js");
   return withTransaction(dnd5ePool, async db => {
     const installed = [];
@@ -38,7 +39,10 @@ export async function installPacks(compiled: ReturnType<typeof compilePacks>) {
       const id = await upsertCatalogEffect(db, { ...entry, metadata: { sourceBindings } });
       installed.push({ importKey: entry.importKey, id });
     }
-    return { installed, unavailable: [...unavailable].sort() };
+    // What no pack writes any more goes. A family that this install leaves out keeps its rows.
+    const left = families.filter(family => !report.families.some(row => row.family === family));
+    const removed = await removeCatalogEffects(db, installed.map(row => row.id), left.map(family => `core/${family}/`));
+    return { installed, removed, unavailable: [...unavailable].sort() };
   });
 }
 

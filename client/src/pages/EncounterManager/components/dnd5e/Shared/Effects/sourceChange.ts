@@ -1,5 +1,6 @@
-import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
+import { effectKey, type EffectOffer, type EffectSuggestion } from "shared/DTO/effects/library.js";
 import type { EffectOverrides } from "shared/DTO/effects/types.js";
+import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { Editor, EffectPick } from "./useEffectPicker.js";
@@ -29,10 +30,12 @@ function savesFor(overrides: EffectOverrides, before: EffectSuggestion | undefin
  * A saved effect with the source it was moved to: what the person changed stays, and everything they left alone is
  * what the new source has for it. Undefined when that source has no use of it.
  */
-export function movedPick(pick: EffectPick, actorScope: string, suggested: EffectSuggestion[], library: LibraryEffect[]): EffectPick | undefined {
+export function movedPick(pick: EffectPick, actorScope: string, suggested: EffectSuggestion[], library: EffectOffer[]): EffectPick | undefined {
   const { installed, suggestion: before, usePresetDefaults, variantKey, overrides } = pick;
-  const suggestion = suggested.find(({ effect }) => effect.id === installed?.id);
-  const effect = suggestion?.effect ?? library.find(({ id }) => id === installed?.id);
+  if (!installed) return undefined;
+  const isPicked = (effect: EffectOffer) => effectKey(effect) === effectKey(installed);
+  const suggestion = suggested.find(({ effect }) => isPicked(effect));
+  const effect = suggestion?.effect ?? library.find(isPicked);
   if (!effect) return undefined;
   const had = usePresetDefaults ? undefined : before?.choice;
   const has = usePresetDefaults ? undefined : suggestion?.choice;
@@ -44,12 +47,12 @@ export function movedPick(pick: EffectPick, actorScope: string, suggested: Effec
 }
 
 /** The draft once it is known what its new source may use. */
-export function settleSource(editor: Editor, actorScope: string, suggested: EffectSuggestion[], library: LibraryEffect[]): Editor {
+export function settleSource(editor: Editor, actorScope: string, suggested: EffectSuggestion[], library: EffectOffer[]): Editor {
   const { pick } = editor;
   if (!pick?.moved || !pick.installed) return editor;
   const next = movedPick(pick, actorScope, suggested, library);
   if (next) return { ...editor, pick: next };
-  const { preset } = pick.installed;
+  const preset = offeredPreset(pick.installed, pick.castLevel);
   const resolved = resolveEffectSnapshot(preset, pick);
   return { ...editor, pick: undefined, unusable: { name: preset.name, duration: resolved.ok ? resolved.value.duration : pick.overrides.duration } };
 }

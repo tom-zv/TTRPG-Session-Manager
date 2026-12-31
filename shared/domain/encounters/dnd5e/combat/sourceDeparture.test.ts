@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { EffectRef } from "shared/DTO/effects/library.js";
 import type { EffectEnding, EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
 import type { CampaignAutomation } from "shared/DTO/campaigns/types.js";
 import { state, withExtraTurn } from "../testSupport.js";
@@ -630,7 +631,7 @@ test("a hold follows manual concentration when the source's only spell is still 
 
 test("a standard grapple ends with its grappler, while presets and sourceless grapples do not", () => {
   const grapple: EffectPreset = { name: "Grappled", conditions: [{ name: "grappled" }] };
-  function held(source: number | "manual", origin?: { id: number; revision: number }) {
+  function held(source: number | "manual", origin?: EffectRef) {
     const fight = table();
     fight.change({ type: "apply", preset: grapple, source, origin, targets: [{ instanceId: 1 }] });
     return fight;
@@ -642,7 +643,7 @@ test("a standard grapple ends with its grappler, while presets and sourceless gr
   const stunned = held(0);
   stunned.apply(stun, "manual", 0);
   expect(names(stunned.effects)).toEqual(["Stun"]);
-  for (const fight of [held("manual"), held(0, { id: 4, revision: 1 })]) {
+  for (const fight of [held("manual"), held(0, { kind: "library", id: 4, revision: 1 })]) {
     expect(fight.effects.applications[0].snapshot).not.toHaveProperty("endsWhen");
     fight.apply(stun, "manual", 0);
     fight.roster({ type: "bury", instanceId: 0 });

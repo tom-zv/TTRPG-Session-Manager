@@ -86,7 +86,7 @@ test("Two patrols allocate separate labels, rollers, source clocks and recipient
     { ...scout, groupKey: "g" }, { ...scout, key: "c", inReserve: true, privateLabel: "Spy" },
     { ...mage, groupKey: "g" },
   ], groups: [{ key: "g", name: "Patrol", rollerKey: "b", initiative: "roll" }], effects: [
-    { type: "preset", presetId: preset.id, revision: 1, variantKey: "greater", source: { key: "b" },
+    { type: "preset", effect: { kind: "library", id: preset.id, revision: 1 }, variantKey: "greater", source: { key: "b" },
       overrides: { suppress: ["invisible"] }, targets: [{ key: "a" }, { key: "c",
         overrides: { concentration: false, suppress: [], saves: [], duration: { kind: "manual" } } }] },
   ] });
@@ -346,7 +346,7 @@ test("A denied actor rolls back the PC claim, then one guarded claim and release
   const preset = (await send("post", "/effects" + scope, {
     name: "Signal", sources: [{ candidateId: localEffectCandidate("entity", scout.templateId) }],
   }).expect(201)).body as LibraryEffect;
-  const effect: StartingEffect = { type: "preset", presetId: preset.id, revision: 1,
+  const effect: StartingEffect = { type: "preset", effect: { kind: "library", id: preset.id, revision: 1 },
     source: { key: pc.key }, targets: [{ key: scout.key }] };
   const data = { ...squad, members: [pc, scout] };
   const wrongActor = await save({ ...data, effects: [effect] });

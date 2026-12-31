@@ -18,6 +18,9 @@ const gmState = (spell: SpellScopeDB): SpellGmState => ({
   ...(spell.overridden ? { overridden: true as const } : {}),
 });
 
+export const spellOrigin = ({ import_key, locally_edited }: Pick<SpellSummaryDB, "import_key" | "locally_edited">) =>
+  import_key === null ? "homebrew" : locally_edited ? "edited" : "imported";
+
 // GM state only for a GM viewer; player answers never carry it.
 export function spellDbToSummary(spell: SpellSummaryDB, tags: SpellTagDB[], viewer: SpellViewer): SpellSummary {
   return {
@@ -43,7 +46,7 @@ function baseSummary(spell: SpellSummaryDB, tags: SpellTagDB[]): Omit<SpellSumma
     damageTypes: tagValues(tags, "damage"),
     saves: tagValues(tags, "save"),
     aliases: tagValues(tags, "alias"),
-    origin: spell.import_key === null ? "homebrew" : spell.locally_edited ? "edited" : "imported",
+    origin: spellOrigin(spell),
     ...(formerly ? { formerly } : {}),
   };
 }

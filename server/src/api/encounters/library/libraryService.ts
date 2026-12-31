@@ -2,7 +2,7 @@ import type { PoolConnection } from "mysql2/promise";
 import type {
   CompositionDefinition, CompositionDuplicate, EncounterComposition, EncounterNotes, StartingEffect,
 } from "shared/DTO/encounterLibrary.js";
-import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
+import type { EffectOverrides } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
@@ -13,7 +13,9 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { effectAccess } from "src/api/compendium/effects/effectAccess.js";
-import { fetchEffects, hasCampaignAccess, lockEffect } from "src/api/compendium/effects/effectModel.js";
+import { hasCampaignAccess } from "src/api/compendium/effects/effectModel.js";
+import { resolveEffect, type ResolvedEffect } from "src/api/compendium/effects/effectResolution.js";
+import { isEffectRef, validCastLevel } from "shared/domain/dnd5e/effects/effectRef.js";
 import { matches } from "src/api/compendium/effects/effectSuggestions.js";
 import type { UserDB } from "src/api/users/types.js";
 import { dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
@@ -37,12 +39,12 @@ function fields(value: unknown, ...keys: string[]): value is Record<string, unkn
 }
 
 function validEffect(value: unknown, members: Set<string>): value is StartingEffect {
-  if (!fields(value, "type", "name", "presetId", "revision", "variantKey", "source", "targets", "overrides")) return false;
-  const { type, name, presetId, revision, variantKey, source, targets } = value;
+  if (!fields(value, "type", "name", "effect", "castLevel", "variantKey", "source", "targets", "overrides")) return false;
+  const { type, name, effect, castLevel, variantKey, source, targets } = value;
   if (type === "manual") {
-    if (!label(name) || presetId !== undefined || revision !== undefined || variantKey !== undefined) return false;
-  } else if (type !== "preset" || name !== undefined || !isCompendiumId(presetId) ||
-    !Number.isSafeInteger(revision) || Number(revision) < 1 || (variantKey !== undefined && !label(variantKey))) return false;
+    if (!label(name) || effect !== undefined || castLevel !== undefined || variantKey !== undefined) return false;
+  } else if (type !== "preset" || name !== undefined || !isEffectRef(effect) || !validCastLevel({ effect, castLevel }) ||
+    (variantKey !== undefined && !label(variantKey))) return false;
   if (source !== "manual" && source !== "environment" &&
     !(fields(source, "key") && label(source.key) && members.has(source.key))) return false;
   const seen = new Set<string>();
@@ -106,8 +108,7 @@ export function definition(input: unknown): CompositionDefinition {
   return data;
 }
 
-function checkRules(effect: StartingEffect, preset: EffectPreset, concentrating: Set<string>) {
-  const variantKey = effect.type === "preset" ? effect.variantKey : undefined;
+function checkRules(effect: StartingEffect, { preset, variantKey }: Pick<ResolvedEffect, "preset" | "variantKey">, concentrating: Set<string>) {
   const hasSource = typeof effect.source === "object";
   function resolve(overrides?: EffectOverrides) {
     const result = resolveEffectSnapshot(preset, { variantKey, overrides });
@@ -159,21 +160,20 @@ async function dependencies(db: PoolConnection, user: User, campaignId: number |
   const effects = data.effects ?? [];
   const concentrating = new Set<string>();
   const presets = effects.filter(effect => effect.type === "preset");
-  for (const id of [...new Set(presets.map(effect => effect.presetId))].sort((a, b) => a - b)) {
-    if (lock) await lockEffect(db, id);
-    const [row] = await fetchEffects(db, viewer, id);
-    if (!row) return "missing";
-    for (const source of row.preset.sources ?? []) {
-      const bindings = row.metadata.sourceBindings?.filter(binding => matches(source, binding)) ?? [];
+  // Lock in one order.
+  for (const effect of presets.sort((a, b) => a.effect.id - b.effect.id)) {
+    const found = await resolveEffect(db, viewer, effect, lock);
+    if (!found) return "missing";
+    const { row } = found;
+    for (const source of row?.preset.sources ?? []) {
+      const bindings = row!.metadata.sourceBindings?.filter(binding => matches(source, binding)) ?? [];
       if (bindings.length > 1 || !await viewer.canReadSource?.(db, viewer, source, bindings[0])) return "missing";
     }
-    for (const effect of presets.filter(entry => entry.presetId === id)) {
-      if (effect.revision !== row.revision) changed = true;
-      else if (validate) checkRules(effect, row.preset, concentrating);
-    }
+    if (effect.effect.revision !== found.origin.revision) changed = true;
+    else if (validate) checkRules(effect, found, concentrating);
   }
   if (validate) {
-    for (const effect of effects) if (effect.type === "manual") checkRules(effect, { name: effect.name }, concentrating);
+    for (const effect of effects) if (effect.type === "manual") checkRules(effect, { preset: { name: effect.name } }, concentrating);
   }
   return changed ? "changed" : "current";
 }

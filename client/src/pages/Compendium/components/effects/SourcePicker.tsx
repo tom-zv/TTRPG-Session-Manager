@@ -53,7 +53,7 @@ export function SourcePicker({ viewer, preset: { sources = [] }, change }: Props
   return <section className={styles.card}>
     <header>
       <h3>Linked sources</h3>
-      <p>Records that give this effect. It is suggested to whoever has one.</p>
+      <p>Records this effect belongs to. Whoever has a linked item, option or creature is offered it. A spell offers its own effect.</p>
     </header>
     {shown.length > 0 && <ul className={styles.entries}>
       {shown.map((link, i) => {

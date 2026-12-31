@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { enumerateInventory } from "./inventory.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
+import type { CastSpell } from "./castSpells.js";
 import type { Candidate, scanInventory } from "./inventory.js";
 
-export const families = ["spells", "features", "items", "monsters"] as const;
+/** A spell has no family: it holds its own effect. */
+export const families = ["features", "items", "monsters"] as const;
 export type Family = typeof families[number];
 export type Inventory = Awaited<ReturnType<typeof scanInventory>>;
 
@@ -20,8 +22,8 @@ export interface EffectPack {
   effects: { key: string; preset: EffectPreset }[];
 }
 
-/** A family module exports buildPack. Only its own partition is supplied for review. */
-export type BuildPack = (candidates: readonly Candidate[]) => EffectPack;
+/** A family module exports buildPack. Only its own partition is supplied for review, with what the spells it casts leave. */
+export type BuildPack = (candidates: readonly Candidate[], castSpell: CastSpell) => EffectPack;
 
 /** Standalone synthetic review for tests and downstream library consumers. */
 export function fixturePack() {

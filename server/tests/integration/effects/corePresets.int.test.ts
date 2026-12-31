@@ -13,6 +13,7 @@ import { compilePacks } from "src/imports/5etools/encounterEffects/compile.js";
 import { enumerateInventory } from "src/imports/5etools/encounterEffects/inventory.js";
 import { registry, unavailableGroups } from "src/imports/5etools/encounterEffects/registry.js";
 import { installPacks } from "src/imports/5etools/encounterEffects/seed.js";
+import { castSpell } from "../../fixtures/bookSpells.js";
 import { itemSources } from "../../fixtures/5eToolsItems.js";
 import { createCompendium } from "../../support/compendium.js";
 
@@ -32,7 +33,7 @@ async function installFixture(data: Record<string, unknown[]> = { spell: [spell]
   const scan = enumerateInventory([{ path: "fixture", data }]);
   const ids = new Set(scan.candidates.map(row => row.id));
   const packs = Object.values(registry).map(build => {
-    const pack = build(scan.candidates);
+    const pack = build(scan.candidates, castSpell);
     const effects = pack.effects.filter(row => row.preset.sources?.some(source => ids.has(source.candidateId)));
     return { ...pack, reviews: pack.reviews.filter(row => ids.has(row.candidateId)),
       // The pack as it was before the release rules.
@@ -50,7 +51,7 @@ async function installCore() {
     "--tsconfig", "server/tsconfig.json", "server/src/imports/5etools/encounterEffects/seed.ts", "--install", "--strict",
   ], { env: { ...process.env, DOTENV_CONFIG_QUIET: "true" } });
   const result = JSON.parse(stdout) as Awaited<ReturnType<typeof installPacks>>;
-  expect(result.installed).toHaveLength(2267);
+  expect(result.installed).toHaveLength(1949);
   expect(result.unavailable.filter(id => id.startsWith("legendaryGroup:"))).toEqual(unavailableGroups);
   return result;
 }
@@ -82,22 +83,21 @@ for (const install of installs) {
     expect(new Set(ids.values()).size).toBe(first.installed.length);
     const path = (key: string) => `/effects/${ids.get("core/" + key)}?campaignId=${campaign.id}`;
     const read = async (key: string) => (await send("get", path(key)).expect(200)).body as LibraryEffect;
-    const entangle = "spells/entangle";
-    const opened = await read(entangle);
-    expect(opened.preset.sources).toEqual([{ candidateId: "2024|xphb|spell|entangle" }]);
+    const protection = "features/protection";
+    const opened = await read(protection);
+    expect(opened.preset.sources).toEqual([{ candidateId: "2024|xphb|feat|protection" }]);
+    // A spell holds its own effect, so nothing installs a copy.
+    expect([...ids.keys()].filter(key => key.startsWith("core/spells/"))).toEqual([]);
     const edit = { revision: opened.revision, sourceProjection: sourceProjection(opened.preset),
-      patch: { description: "Leave the vines in play." } };
-    await send("put", path(entangle), edit).expect(200);
+      patch: { description: "Keep the shield up." } };
+    await send("put", path(protection), edit).expect(200);
     await send("put", `/entities/${dryad.entityId}`, { data: { name: "Ash Guardian" } }).expect(200);
     expect(await install()).toEqual(first);
-    await send("put", path(entangle), { ...edit, patch: { description: "Stale" } }).expect(409);
+    await send("put", path(protection), { ...edit, patch: { description: "Stale" } }).expect(409);
 
-    const saved = await read(entangle);
+    const saved = await read(protection);
     expect(saved).toMatchObject({ id: opened.id, revision: opened.revision + 1, gm: { locallyEdited: true },
       preset: { ...edit.patch, sources: opened.preset.sources } });
-    expect(resolveMode(saved)).toMatchObject({ conditions: [], concentration: true, duration: { count: 10 } });
-    expect(resolveMode(saved, "initial-failure")).toMatchObject({ conditions: [{ name: "restrained" }], concentration: false, duration: { kind: "manual" }, endsWhen: ["sourceConcentrationEnds"] });
-    expect((await read("features/protection")).preset.sources).toEqual([{ candidateId: "2024|xphb|feat|protection" }]);
     const orb = await read("items/orb-of-dragonkind");
     expect(orb.preset.sources).toContainEqual({ candidateId: "2024|xdmg|item|orb%20of%20dragonkind/entries/call%20dragons" });
     expect(resolveMode(orb, "suggestion")).toMatchObject({ concentration: true, duration: { count: 4800 } });

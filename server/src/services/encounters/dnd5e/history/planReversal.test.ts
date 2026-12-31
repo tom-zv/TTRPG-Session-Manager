@@ -859,7 +859,7 @@ function effectTable() {
     } });
   }
   const apply = { type: "apply", source: 0, preset: { name: "Ward" }, targets: [{ instanceId: 1 }] } satisfies EffectChange;
-  const origin = { id: 17, revision: 1 };
+  const origin = { kind: "library", id: 17, revision: 1 } as const;
   return { ...board, change, apply, origin };
 }
 

@@ -141,7 +141,7 @@ test.each(["middle", "last"])("at the %s slot only a refreshed shared turn can s
       onSuccess: "endRecipient", onFailure: "continue",
     }] },
   }));
-  await gm.send({ type: "effect", values: { type: "preset", presetId, revision: 1, source: "manual",
+  await gm.send({ type: "effect", values: { type: "preset", effect: { kind: "library", id: presetId, revision: 1 }, source: "manual",
     targets: [{ instanceId: 0 }, { instanceId: 1 }] } });
   await gm.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: 0 }],
     preset: { name: "Ward", duration: { kind: "nextTurn", anchor: "target", boundary: "end" } } } });

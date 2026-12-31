@@ -12,7 +12,7 @@ import { Compendium } from "../Compendium.js";
 import { spellSummary } from "../pcSheet/testSupport/catalogFixtures.js";
 
 const base = "/api/dnd5e/effects";
-const ward: LibraryEffect = { id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Ward" } };
+const ward: LibraryEffect = { kind: "library", id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Ward" } };
 const button = (name: string) => screen.findByRole("button", { name });
 
 beforeEach(() => {

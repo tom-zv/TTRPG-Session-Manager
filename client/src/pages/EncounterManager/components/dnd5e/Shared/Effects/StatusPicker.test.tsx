@@ -83,7 +83,7 @@ async function board(gm = true, snapshot = fight()) {
   return { user: userEvent.setup(), queryClient };
 }
 
-const bless = { id: 42, revision: 3, origin: "homebrew", preset: { name: "Bless" } };
+const bless = { kind: "library", id: 42, revision: 3, origin: "homebrew", preset: { name: "Bless" } };
 const button = (name: string) => screen.getByRole("button", { name });
 const requests = () => socket().emitsOf("encounter:request");
 
@@ -121,7 +121,7 @@ test("Prone is reviewed and applied with Enter, then a reviewed Bless uses only 
   await user.click(applyButton());
   expect(requests()).toHaveLength(2);
   expect(request()).toMatchObject({ requestedEvents: [{ type: "effect", values: {
-    type: "preset", presetId: 42, revision: 3, targets: [{ instanceId: 4 }, { instanceId: 8 }, { instanceId: 0 }],
+    type: "preset", effect: { kind: "library", id: 42, revision: 3 }, targets: [{ instanceId: 4 }, { instanceId: 8 }, { instanceId: 0 }],
   } }] });
   expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
 });
@@ -214,8 +214,28 @@ test("suggestions follow the actor, preserving the reviewed variant and requirin
   await user.keyboard("14");
   await user.click(applyButton());
   expect(request()).toMatchObject({ requestedEvents: [{ values: {
-    source: 0, presetId: 42, revision: 3, variantKey: "deep",
+    source: 0, effect: { kind: "library", id: 42, revision: 3 }, variantKey: "deep",
     overrides: { concentration: false, saves: [{ dc: { kind: "fixed", value: 14 } }] },
+  } }] });
+});
+
+test("a search finds a spell beside a library effect with the same ID, and a higher slot goes with the reviewed spell", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const { user } = await board(true, snapshot);
+  const hex = { kind: "spell", id: 42, revision: 6, origin: "imported", source: "XPHB", level: 1, bySlot: [{ from: 3, duration: { kind: "minutes", count: 480, anchor: "source", boundary: "start" } }],
+    preset: { name: "Hex", concentration: true, duration: { kind: "minutes", count: 60, anchor: "source", boundary: "start" } } };
+  server.use(http.get("/api/dnd5e/effects", () => json([bless, hex])));
+  await user.click(button("Conditions and effects for Seren"));
+  await screen.findByText("Bless");
+  fireEvent.change(screen.getByLabelText("Search conditions and effects"), { target: { value: "hex" } });
+  expect(screen.queryByText("Bless")).toBeNull();
+  await user.click(screen.getByText("Hex"));
+  expect(screen.getByLabelText("Slot level")).toHaveValue("1");
+  await user.selectOptions(screen.getByLabelText("Slot level"), "4");
+  await user.click(applyButton());
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    type: "preset", effect: { kind: "spell", id: 42, revision: 6 }, castLevel: 4, source: 0, targets: [{ instanceId: 0 }],
   } }] });
 });
 
@@ -331,7 +351,7 @@ test.each(["library", "suggestion", "variant"])("%s applies the reviewed DC even
   const { requestedEvents: [{ values }] } = request() as { requestedEvents: { values: {
     variantKey?: string; overrides: unknown;
   } }[] };
-  expect(values).toMatchObject({ source: 0, presetId: 42, overrides: { saves: [{ dc: { kind: "fixed", value: dc } }] } });
+  expect(values).toMatchObject({ source: 0, effect: { kind: "library", id: 42 }, overrides: { saves: [{ dc: { kind: "fixed", value: dc } }] } });
   expect(values.variantKey).toBe(path === "variant" ? "deep" : undefined);
   expect(resolveEffectSnapshot(effect.preset, { ...values, context: { sourceDC: 17 } }))
     .toMatchObject({ ok: true, value: { saves: [{ dc }] } });
@@ -827,7 +847,7 @@ test.each([
   const snapshot = chestFight(disguised);
   const normalized = normalizeDnD5eEncounterState(snapshot);
   const swallow = { ...bless, id: 43, preset: { name: "Kraken \u2014 Swallow" } };
-  let effects = changeEffects(normalized.effects!, normalized, { type: "apply", source: 4, origin: { id: 43, revision: 3 },
+  let effects = changeEffects(normalized.effects!, normalized, { type: "apply", source: 4, origin: { kind: "library", id: 43, revision: 3 },
     targets: [{ instanceId: 7 }], preset: swallow.preset })!;
   if (manual) {
     const [{ id: applicationId, revision }] = effects.applications;
@@ -962,7 +982,7 @@ const saved = (id: number, name: string) => ({ ...bless, id, preset: { name } })
 
 test("favorites and recent effects are kept by ID, an accepted one is recent and a refused one is not", async () => {
   // Two effects share a name, and one that the library no longer offers was a favorite once.
-  localStorage.setItem("ttrpg.effects.1", JSON.stringify({ favorites: [99, 51], recent: [52] }));
+  localStorage.setItem("ttrpg.effects.1", JSON.stringify({ favorites: ["library:99", "library:51"], recent: ["library:52"] }));
   const { user } = await board();
   server.use(http.get("/api/dnd5e/effects", () => json([saved(50, "Gaze"), saved(51, "Gaze"), saved(52, "Hex"), saved(53, "Aid")])));
   await user.click(button("Conditions and effects for Seren"));
@@ -975,15 +995,15 @@ test("favorites and recent effects are kept by ID, an accepted one is recent and
   await user.click(button("Favorite"));
   await user.click(applyButton());
   await screen.findByText(/Review before retrying/);
-  expect(JSON.parse(localStorage.getItem("ttrpg.effects.1")!)).toEqual({ favorites: [99, 51, 53], recent: [52] });
+  expect(JSON.parse(localStorage.getItem("ttrpg.effects.1")!)).toEqual({ favorites: ["library:99", "library:51", "library:53"], recent: ["library:52"] });
   await user.click(button("Use current board"));
   await user.click(button("Back to library"));
   expect(listed("Favorites")).toEqual(["Gaze", "Aid"]);
   socket().autoAck("encounter:request", () => ({ success: true }));
   await user.click(within(screen.getByRole("group", { name: "All other effects" })).getByRole("button", { name: "Gaze" }));
   await user.click(applyButton());
-  expect(request()).toMatchObject({ requestedEvents: [{ values: { presetId: 50 } }] });
-  await waitFor(() => expect(JSON.parse(localStorage.getItem("ttrpg.effects.1")!).recent).toEqual([50, 52]));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: { effect: { kind: "library", id: 50 } } }] });
+  await waitFor(() => expect(JSON.parse(localStorage.getItem("ttrpg.effects.1")!).recent).toEqual(["library:50", "library:52"]));
 });
 
 test("blocked storage costs the lists and never the picker", async () => {
@@ -1126,11 +1146,11 @@ test("a library that cannot be refreshed keeps the chosen effect and what was ch
   await act(async () => { await queryClient.invalidateQueries({ queryKey: EFFECT_KEYS.all }); });
   expect(screen.getByRole("heading", { name: "Bless" })).toBeVisible();
   await user.click(applyButton());
-  expect(request()).toMatchObject({ requestedEvents: [{ values: { presetId: 42, overrides: { duration: { kind: "rounds" } } } }] });
+  expect(request()).toMatchObject({ requestedEvents: [{ values: { effect: { kind: "library", id: 42 }, overrides: { duration: { kind: "rounds" } } } }] });
 });
 
 const wis = (dc: object) => ({ ability: "wis", dc, boundary: "end", anchor: "target", onSuccess: "endRecipient", onFailure: "continue" }) as const;
-const gaze = { id: 44, revision: 2, origin: "homebrew", preset: { name: "Gaze", conditions: [{ name: "frightened" }], saves: [wis({ kind: "sourceDC", fallback: 12 })],
+const gaze = { kind: "library", id: 44, revision: 2, origin: "homebrew", preset: { name: "Gaze", conditions: [{ name: "frightened" }], saves: [wis({ kind: "sourceDC", fallback: 12 })],
   duration: { kind: "rounds", count: 4, anchor: "source", boundary: "start" }, variants: [{ key: "long", name: "Long", rules: { duration: { kind: "rounds", count: 9, anchor: "source", boundary: "start" } } }] } } as const;
 const suggest = (dc: number, choice?: object) => {
   const { value } = resolveEffectSnapshot(gaze.preset as never, { ...choice, context: { sourceDC: dc } } as never) as { value: object };

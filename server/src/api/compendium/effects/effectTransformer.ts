@@ -1,6 +1,10 @@
 import { matches } from "./effectSuggestions.js";
-import type { EffectMaker, EffectOrigin, EffectSourceKind, LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectMaker, EffectOrigin, EffectSourceKind, LibraryEffect, SpellOffer } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
+import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { spellEffectPreset } from "shared/domain/dnd5e/spellEffect.js";
+import type { SpellEffectRow } from "../spells/spellModel.js";
+import { spellOrigin } from "../spells/spellTransformer.js";
 import { isShared, type EffectRow, type EffectViewer } from "./effectModel.js";
 
 /** Descriptions and references may describe any linked source. Only expose them
@@ -38,7 +42,7 @@ export function toLibraryEffect(
   });
   const homebrew = row.owner_id !== null;
   return {
-    id: row.id, revision: row.revision, preset, ...effectProvenance(row),
+    kind: "library", id: row.id, revision: row.revision, preset, ...effectProvenance(row),
     ...(sourceLinks?.length && { sourceLinks }),
     ...(basedOn && { basedOn }),
     ...(viewer.isGm && viewer.campaignId !== null && {
@@ -57,4 +61,13 @@ export function toLibraryEffect(
       },
     }),
   };
+}
+
+/** Nothing for a stored effect that the format no longer allows. The spell's own page reports that one. */
+export function toSpellOffer(row: SpellEffectRow): SpellOffer | undefined {
+  const cast = validateSpellCast({ steps: [], effect: row.effect });
+  const preset = cast.ok ? spellEffectPreset({ ...row, cast: cast.value }) : undefined;
+  if (!cast.ok || !preset) return undefined;
+  const { bySlot } = cast.value.effect!;
+  return { kind: "spell", id: row.id, revision: row.revision, origin: spellOrigin(row), source: row.source, level: row.level, preset, ...(bySlot && { bySlot }) };
 }

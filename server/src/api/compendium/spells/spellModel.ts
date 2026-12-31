@@ -379,6 +379,24 @@ export async function readPaladinSpellPrintings(db: Queryable, ids: number[], ca
   return new Map<number, Printing>(rows.map(row => [row.id, row]));
 }
 
+/** What reading the effect that a spell leaves takes. */
+export type SpellEffectRow = Pick<SpellDB, "id" | "name" | "source" | "level" | "revision" | "import_key" | "concentration" | "locally_edited"> & { effect: unknown };
+
+/** The spells that leave an effect and that the viewer may read, in one statement without their text. */
+export async function fetchSpellEffects(db: Queryable, viewer: SpellViewer, ids?: readonly number[]): Promise<SpellEffectRow[]> {
+  if (ids?.length === 0) return [];
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.id, s.name, s.source, s.level, s.revision, s.import_key, s.concentration, s.locally_edited, s.cast_rules->'$.effect' AS effect
+     ${fromSpells} WHERE ${visibleTo(viewer)} AND JSON_CONTAINS_PATH(s.cast_rules, 'one', '$.effect') ${ids ? "AND s.id IN (?)" : ""} ORDER BY s.name, s.id`,
+    ids ? [viewer.campaignId, ids] : [viewer.campaignId]
+  );
+  return rows.map(row => ({
+    id: row.id as number, name: row.name as string, source: row.source as string, level: row.level as number, revision: row.revision as number,
+    import_key: row.import_key as string | null, concentration: Boolean(row.concentration), locally_edited: Boolean(row.locally_edited),
+    effect: row.effect as unknown,
+  }));
+}
+
 /** Which of these spells the viewer may read: one statement, the same scope as fetchSpellById. */
 export async function readVisibleSpellIds(db: Queryable, ids: number[], viewer: SpellViewer): Promise<Set<number>> {
   if (ids.length === 0) return new Set();

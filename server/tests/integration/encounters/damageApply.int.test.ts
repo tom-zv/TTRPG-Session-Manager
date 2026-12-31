@@ -677,7 +677,7 @@ describe("Damage a turn asked for", () => {
       preset: { name: "Ember", damageTiming: { anchor: "source", boundary: "end" } } }));
     const versions = [];
     for (const source of ["manual", "environment", MIRA] as const) {
-      expect(await t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "preset", source, presetId, revision: 1,
+      expect(await t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "preset", source, effect: { kind: "library", id: presetId, revision: 1 },
         targets: [{ instanceId: GUARD }] } }], { encounterId: t.id, baseVersion: (await snapshots.getSnapshot(t.id))!.version }))).toEqual({ success: true });
       versions.push((await snapshots.getSnapshot(t.id))!.effects!.applications.at(-1)!.snapshot.damageTiming);
     }

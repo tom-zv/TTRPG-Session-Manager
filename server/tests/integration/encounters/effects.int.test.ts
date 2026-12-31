@@ -138,7 +138,7 @@ test("Hidden recipients, forged authority, unsupported variants and mixed comman
   await refuse(gm, raw({ ...cast, preset: { name: "Fake", conditions: [{ name: "exhaustion" }] } }));
   await refuse(gm, raw({ ...cast, origin: { id: 1, revision: 1 } }));
   await refuse(gm, raw({ ...cast, exhaustion: 6 }));
-  await refuse(gm, raw({ type: "preset", presetId: 1, revision: 1, source: 0, targets: cast.targets }));
+  await refuse(gm, raw({ type: "preset", effect: { kind: "library", id: 1, revision: 1 }, source: 0, targets: cast.targets }));
   await refuse(gm, raw({ type: "resolve", pendingId: 1, revision: 1, outcome: "success" }));
   await gm.send(effect(cast));
   const saved = await stored();
@@ -388,7 +388,7 @@ test("A preset's endings survive an API read and save, then release every target
   const saved = (await api("get", `/${created.id}`).expect(200)).body as LibraryEffect;
   expect(saved).toMatchObject({ revision: 2, preset: { ...preset, name: "Crush" } });
   await gm.send(start);
-  await gm.send(effect({ type: "preset", presetId: saved.id, revision: 2, source: 2,
+  await gm.send(effect({ type: "preset", effect: { kind: "library", id: saved.id, revision: 2 }, source: 2,
     targets: [{ instanceId: 0 }, { instanceId: 1 }] }));
   const held = await stored();
   expect(held.effects!.applications[0].snapshot.endsWhen).toEqual(preset.endsWhen);

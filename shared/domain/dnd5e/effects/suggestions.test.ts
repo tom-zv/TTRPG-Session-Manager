@@ -29,27 +29,27 @@ function sources(value: PcBuild, items: PcInventoryRow[] = []) {
 }
 
 test("known and always-prepared spells use catalog IDs and the sheet's DC, never a namesake or local ID", () => {
-  const { grants } = sources(build);
-  expect(grants.get("local:spell:20")).toEqual({ ability: "int", dc: 14 });
-  expect(grants.get("local:spell:32")?.dc).toBe(15);
-  expect(grants.has("local:spell:31")).toBe(false);
-  expect(grants.has("local:spell:33")).toBe(false);
+  const { spells } = sources(build);
+  expect(spells.get(20)).toEqual({ ability: "int", dc: 14 });
+  expect(spells.get(32)?.dc).toBe(15);
+  expect(spells.has(31)).toBe(false);
+  expect(spells.has(33)).toBe(false);
 });
 
 test("two eligible casting abilities conflict even with identical DCs, on both sheets and monster templates", () => {
-  const { grants } = sources({ ...build, spellSources: [...build.spellSources, {
+  const { spells } = sources({ ...build, spellSources: [...build.spellSources, {
     id: "other" as PcSpellSourceId, origin: { name: "Charm" }, ability: "wis",
     spells: [{ id: "innate" as PcSpellId, spellId: 20, level: 1, name: "Mark", availability: "alwaysPrepared" }],
   }] });
-  expect(grants.get("local:spell:20")).toBeNull();
+  expect(spells.get(20)).toBeNull();
   const spell = { name: "Mark", spellId: 20 };
   const monster = monsterEffectSources({ ...pc, role: "creature", spellcasting: [
     { name: "Book", descriptions: [], ability: "int", saveDc: 14, levels: [{ level: 1, spells: [spell] }] },
     { name: "Innate", descriptions: [], ability: "wis", saveDc: 14,
       frequencyGroups: [{ frequency: "will", spells: [spell, { name: "Hold", spellId: 22 }] }] },
   ] });
-  expect(monster.grants.get("local:spell:20")).toBeNull();
-  expect(monster.grants.get("local:spell:22")).toEqual({ ability: "wis", dc: 14 });
+  expect(monster.spells.get(20)).toBeNull();
+  expect(monster.spells.get(22)).toEqual({ ability: "wis", dc: 14 });
 });
 
 test("a linked choice inherits its feature's class DC, but a redacted parent cannot grant even a visible pick", () => {
@@ -72,9 +72,9 @@ test("active copies follow the sheet's attunement and explicit carried rules, in
       { kind: "spell", name: "Hold", spellId: 99, cost: { kind: "atWill" } },
     ] } };
   expect(sources(build, [item]).grants.has("local:item:7")).toBe(false);
-  const { grants } = sources(build, [{ ...item, copy: { attuned: true } }]);
+  const { grants, spells } = sources(build, [{ ...item, copy: { attuned: true } }]);
   expect(grants.has("local:item:7")).toBe(true);
-  expect(grants.get("local:spell:99")?.dc).toBe(14);
+  expect(spells.get(99)?.dc).toBe(14);
   const carried = { ...item, equipped: false, rules: { effects: [
     { kind: "saves", bonus: 1, requires: "carried" },
   ] } } satisfies PcInventoryRow;
@@ -86,7 +86,7 @@ test("an item's printed save DC replaces the wearer's, even with several abiliti
     item: { name: "Staff", source: "HB" }, rules: { effects: [
       { kind: "spell", name: "Hold", spellId, ...(saveDc ? { saveDc } : {}), cost: { kind: "atWill" } },
     ] } });
-  const held = (value: PcBuild, ...items: PcInventoryRow[]) => sources(value, items).grants.get("local:spell:99");
+  const held = (value: PcBuild, ...items: PcInventoryRow[]) => sources(value, items).spells.get(99);
   const two: PcBuild = { ...build, spellSources: [...build.spellSources,
     { id: "gift" as PcSpellSourceId, origin: { name: "Gift" }, ability: "cha", spells: [] }] };
   expect(held(build, holding("own"))?.dc).toBe(14);
@@ -95,7 +95,7 @@ test("an item's printed save DC replaces the wearer's, even with several abiliti
   expect(held(two, holding("own"))).toBeUndefined();
 
   // The class grants spell 20 at DC 14. Another item can cast with the wearer's own DC.
-  expect(sources(build, [holding("staff", 12, 20)]).grants.get("local:spell:20")).toBeNull();
+  expect(sources(build, [holding("staff", 12, 20)]).spells.get(20)).toBeNull();
   for (const wearer of [build, two]) {
     expect(held(wearer, holding("staff", 12), holding("own"))).toBeNull();
     expect(held(wearer, holding("own"), holding("staff", 12))).toBeNull();
@@ -117,21 +117,21 @@ test("a hidden casting subclass cannot supply class or wand DCs, but base castin
       subclassSpellcasting,
     } }] };
     return pcEffectSources({ build: value, calculated: calculatePcSheet(pc, value, initialPcPlayState(), [item]),
-      inventory: { items: [item], revision: 1 }, catalogStates: { [`subclass:${classId}`]: "current" as const } }).grants;
+      inventory: { items: [item], revision: 1 }, catalogStates: { [`subclass:${classId}`]: "current" as const } });
   }
   const hidden = projected(false);
-  expect(hidden.get("local:option:5")).toEqual({});
-  expect(hidden.get("local:spell:99")).toEqual({});
+  expect(hidden.grants.get("local:option:5")).toEqual({});
+  expect(hidden.spells.get(99)).toEqual({});
   const visible = projected(true);
-  for (const key of ["local:option:5", "local:spell:20", "local:spell:99"]) {
-    expect(visible.get(key)).toEqual({ ability: "int", dc: 14 });
+  for (const casting of [visible.grants.get("local:option:5"), visible.spells.get(20), visible.spells.get(99)]) {
+    expect(casting).toEqual({ ability: "int", dc: 14 });
   }
 });
 
 test.each(["archfey", "wild", "chain"] as const)("a %s grant can still use its alternative casting rights without a pool", key => {
   const { build } = pcCastingFixture(key);
   build.spellSources[0].spells[0].spellId = 44;
-  expect(sources({ ...build, pools: [] }).grants.has("local:spell:44")).toBe(true);
+  expect(sources({ ...build, pools: [] }).spells.has(44)).toBe(true);
 });
 
 test("a spent allowance still grants a suggestion, but a missing allowance alone cannot", () => {
@@ -139,15 +139,15 @@ test("a spent allowance still grants a suggestion, but a missing allowance alone
   build.spellSources[0].spells[0].spellId = 44;
   const play = { ...initialPcPlayState(), spent: { [build.pools[0].id]: 1 } };
   const actor = pcEffectSources({ build, calculated: calculatePcSheet(pc, build, play, []), inventory: { items: [], revision: 0 } });
-  expect(actor.grants.has("local:spell:44")).toBe(true);
-  expect(sources({ ...build, pools: [] }).grants.has("local:spell:44")).toBe(false);
+  expect(actor.spells.has(44)).toBe(true);
+  expect(sources({ ...build, pools: [] }).spells.has(44)).toBe(false);
 });
 
 test("a slot-only alternative needs a high enough slot rank", () => {
   const { build } = pcCastingFixture("archfey");
   build.spellSources[0].spells[0].spellId = 44;
   build.classes[0].spellcasting = "none";
-  expect(sources({ ...build, pools: [] }).grants.has("local:spell:44")).toBe(false);
+  expect(sources({ ...build, pools: [] }).spells.has(44)).toBe(false);
 });
 
 test("a spell source follows its feature's award back through the owner's original choice", () => {
@@ -159,10 +159,10 @@ test("a spell source follows its feature's award back through the owner's origin
   feature.source.applied!.push(`award.feature:${parent}`);
   build.spellSources[0].spells[0].spellId = 44;
   build.background = { name: "Training", catalogId: 30, choices: [] };
-  expect(sources(build).grants.has("local:spell:44")).toBe(true);
+  expect(sources(build).spells.has(44)).toBe(true);
   build.background = { name: "Training" };
-  const { grants } = sources(build);
-  expect(grants.has("local:spell:44")).toBe(false);
+  const { grants, spells } = sources(build);
+  expect(spells.has(44)).toBe(false);
   expect(grants.has("local:option:20")).toBe(false);
 });
 

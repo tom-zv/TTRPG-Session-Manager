@@ -76,7 +76,7 @@ test("variant and recipient overrides survive later edits, including a suppresse
     reference: "Web", conditions: [{ name: "blinded", dependsOn: "stunned" }, { name: "stunned" }],
   } }] };
   const applied = changeEffects(empty, board, {
-    ...cast, preset, origin: { id: 9, revision: 2 }, variantKey: "web",
+    ...cast, preset, origin: { kind: "library", id: 9, revision: 2 }, variantKey: "web",
     targets: [{ instanceId: 1, overrides: { reference: null, suppress: ["stunned"], saves: [save] } }, { instanceId: 2 }],
   }, { sourceDC: 15 })!;
   preset.name = "Revised";

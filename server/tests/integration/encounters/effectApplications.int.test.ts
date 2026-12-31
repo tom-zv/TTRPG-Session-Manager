@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { localEffectCandidate, type EffectSuggestion, type LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectOffer, EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -15,6 +15,7 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { EffectActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/EffectActions.js";
+import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { addEntity, damage } from "../../fixtures/encounters.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createPlayer } from "../../support/factories.js";
@@ -22,6 +23,13 @@ import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.j
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
 const effect = (values: ApplicationIntent) => ({ type: "effect", values } as const);
+const save = { ability: "wis", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end",
+  onSuccess: "endRecipient", onFailure: "continue" } as const;
+/** A cast that leaves an effect with that save. */
+const leaves = (more: object = {}) => ({
+  steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+  effect: { duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" }, saves: [save], ...more },
+});
 const targets = [0, 1, 2].map(instanceId => ({ instanceId }));
 const ward: EffectPreset = {
   name: "Ward", reference: "Ward rules", concentration: true,
@@ -80,7 +88,7 @@ test("One three-person application keeps the chosen rules across library changes
   }));
   const client = await start();
   const opening = client.state.version;
-  const command = { type: "preset", source: 0, presetId, revision: 1, variantKey: "failed", targets: [
+  const command = { type: "preset", source: 0, effect: { kind: "library", id: presetId, revision: 1 }, variantKey: "failed", targets: [
     targets[0], targets[1], { instanceId: 2, overrides: { concentration: false, conditions: [], reference: null } },
   ] } satisfies ApplicationIntent;
   const actions = new EffectActions(async (events, expected, opening) => {
@@ -96,7 +104,7 @@ test("One three-person application keeps the chosen rules across library changes
   const saved = await stored();
   expect(saved).toEqual(client.state);
   const app = saved.effects!.applications[0];
-  expect(app).toMatchObject({ preset: { id: presetId, revision: 1 }, source: 0, clock: { remaining: 10 },
+  expect(app).toMatchObject({ preset: { kind: "library", id: presetId, revision: 1 }, source: 0, clock: { remaining: 10 },
     snapshot: { name: "Ward", variant: { key: "failed", name: "Failed save" }, conditions: [{ name: "restrained" }] } });
   expect(app.recipients).toHaveLength(3);
   expect(saved.entityStates.map(row => row.conditions?.map(c => c.name))).toEqual([["restrained"], ["restrained"], []]);
@@ -108,7 +116,7 @@ test("One three-person application keeps the chosen rules across library changes
   await send("put", `/effects/${presetId}${scope}`, { revision: 1, patch: { name: "Changed" } }).expect(200);
   await refuse(client, { ...command, concentration: "replace" });
   await send("put", `/effects/${presetId}/visibility${scope}`, { scope: "campaign", hidden: true, revision: 2 }).expect(200);
-  await refuse(client, { ...command, revision: 3, concentration: "replace" });
+  await refuse(client, { ...command, effect: { ...command.effect, revision: 3 }, concentration: "replace" });
   client.socket.disconnect();
   await client.reconnect();
   expect(client.state).toEqual(saved);
@@ -137,7 +145,7 @@ test("Reassigning the caster invalidates an open Redo even when the player still
     importKey: "pack:ward", importRevision: "v7", preset: ward,
   }));
   const client = await start();
-  await client.send(effect({ type: "preset", source: 0, presetId, revision: 1, variantKey: "area", targets: [targets[1]] }));
+  await client.send(effect({ type: "preset", source: 0, effect: { kind: "library", id: presetId, revision: 1 }, variantKey: "area", targets: [targets[1]] }));
   const applied = await stored();
   expect(applied.entityStates[0].isConcentrating).toBe(true);
   const undo = await correction(applied.version);
@@ -160,14 +168,14 @@ test("Reassigning the caster invalidates an open Redo even when the player still
   expect(await correction(applied.version)).toEqual({ ok: false, reason: "unavailable" });
 });
 
-test("A linked application rechecks the acting PC's grant and control, freezes DCs and never spends a slot", async () => {
+test("A spell's effect and a linked one recheck the acting PC's grant and control, freezes DCs and never spends a slot", async () => {
   const { createOption, player, send, scope, pc, guard, assign, sheet, start, stored, journal, refuse } = await table();
   const wizard = await createOption("Wizard", { kind: "class" });
   const gift = await createOption("Forest Gnome");
   const spell = (await send("post", "/spells", {
-    name: "Speak with Animals", source: "HB", level: 1, school: "divination", ritual: true, concentration: false,
+    name: "Speak with Animals", source: "HB", level: 1, school: "divination", ritual: true, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
-    materialConsumed: false, cast: { steps: [] }, duration: "10 minutes", description: "Quiet voices.", classes: ["Wizard"],
+    materialConsumed: false, cast: leaves({ variants: [{ key: "area", name: "Area", rules: {} }] }), duration: "10 minutes", description: "Quiet voices.", classes: ["Wizard"],
     damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body.spell as { id: number };
   const { build } = pcCastingFixture("gnome");
@@ -177,22 +185,20 @@ test("A linked application rechecks the acting PC's grant and control, freezes D
   build.spellSources[0].spells[0].spellId = spell.id;
   build.spellSources[0].dcOverride = 17;
   await withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, 1));
-  const link = { candidateId: "pack:animal-speech", disambiguator: "gift" };
-  const save = { ability: "wis", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end",
-    onSuccess: "endRecipient", onFailure: "continue" } as const;
+  const link = { candidateId: "pack:animal-gift", disambiguator: "gift" };
   const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
     importKey: "pack:whisper", importRevision: "one",
     preset: { ...ward, sources: [link], saves: [save] },
-    metadata: { sourceBindings: [{ ...link, kind: "spell", id: spell.id }, { ...link, disambiguator: "other", kind: "spell", id: spell.id }] },
+    metadata: { sourceBindings: [{ ...link, kind: "option", id: gift.id }, { ...link, disambiguator: "other", kind: "option", id: gift.id }] },
   }));
-  await send("put", `/effects/${presetId}/preferences/${pc}${scope}`,
-    { choice: { pinned: true, variantKey: "area" } }, player.token).expect(204);
   const client = await start();
   const before = await sheet();
   expect(before.calculated.pools).toContainEqual(expect.objectContaining({ id: "slot:1", current: 4 }));
-  const command = { type: "preset", source: 0, presetId, revision: 1, variantKey: "area",
+  const command = { type: "preset", source: 0, effect: { kind: "spell", id: spell.id, revision: 1 }, variantKey: "area",
     overrides: { concentration: false }, targets: [targets[1],
       { instanceId: 2, overrides: { saves: [{ ...save, ability: "dex" }] } }] } satisfies ApplicationIntent;
+  const linked = { ...command, effect: { kind: "library", id: presetId, revision: 1 } } satisfies ApplicationIntent;
+  await refuse(client, { ...command, effect: { ...command.effect, revision: 2 } });
   await client.send(effect(command));
   const app = (await stored()).effects!.applications[0];
   expect(app.snapshot).toMatchObject({ concentration: false, sources: [], conditions: [], saves: [{ dc: 17 }] });
@@ -202,6 +208,7 @@ test("A linked application rechecks the acting PC's grant and control, freezes D
   await hidden(true);
   expect((await sheet()).calculated.spells[0].prepared).toBe(true);
   await refuse(client, command);
+  await refuse(client, linked);
   await hidden(false);
   await send("put", `/spells/${spell.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   await refuse(client, command);
@@ -216,18 +223,20 @@ test("A linked application rechecks the acting PC's grant and control, freezes D
   expect(after.play).toEqual(before.play);
   expect(after.calculated.pools).toEqual(before.calculated.pools);
   await send("put", `/spells/${spell.id}/visibility${scope}`, { scope: "campaign", hidden: false }).expect(200);
+  await client.send(effect(linked));
+  expect((await stored()).effects!.applications.at(-1)!.snapshot).toMatchObject({ saves: [{ dc: 17 }] });
   await client.send(effect(command));
   await assign(guard, [player.user.id]);
   await assign(pc, []);
   await refuse(client, command);
 });
 
-test("A staff's linked spell applies its printed save DC over the wearer's, until the spell is hidden or another grant conflicts", async () => {
+test("A staff's spell applies its printed save DC over the wearer's, until the spell is hidden or another grant conflicts", async () => {
   const { createItem, player, send, scope, pc, sheet, start, stored, refuse } = await table();
   const spell = (await send("post", "/spells", {
     name: "Hold Person", source: "HB", level: 2, school: "enchantment", ritual: false, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false },
-    materialConsumed: false, cast: { steps: [] }, duration: "1 minute", description: "Held.", classes: ["Wizard"],
+    materialConsumed: false, cast: leaves(), duration: "1 minute", description: "Held.", classes: ["Wizard"],
     damageTypes: [], saves: ["wis"], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body.spell as { id: number };
   // Saving the item links the spell by its name.
@@ -249,19 +258,15 @@ test("A staff's linked spell applies its printed save DC over the wearer's, unti
   expect(calculated.itemSpells).toMatchObject([{ dc: 14, spells: [{ spellId: spell.id, saveDc: 12 }] }]);
   expect(calculated.spells[0].dc).toBe(14);
 
-  const save = { ability: "wis", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end",
-    onSuccess: "endRecipient", onFailure: "continue" } as const;
-  const preset = (await send("post", `/effects${scope}`, { name: "Held", concentration: true, saves: [save],
-    sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] }, player.token).expect(201)).body as LibraryEffect;
   const suggest = async () =>
     (await send("get", `/effects/suggestions/${pc}${scope}`, undefined, player.token).expect(200)).body as EffectSuggestion[];
-  const held = [{ effect: { id: preset.id }, snapshot: { saves: [{ ability: "wis", dc: 12 }] } }];
+  const held = [{ effect: { kind: "spell", id: spell.id }, snapshot: { saves: [{ ability: "wis", dc: 12 }] } }];
   expect(await suggest()).toMatchObject(held);
   await saveSources({ id: "gift", origin: { name: "Gift" }, ability: "wis", spells: [] });
   expect(await suggest()).toMatchObject(held);
 
   const client = await start();
-  const command = { type: "preset", source: 0, presetId: preset.id, revision: preset.revision, targets: [targets[1]] } satisfies ApplicationIntent;
+  const command = { type: "preset", source: 0, effect: { kind: "spell", id: spell.id, revision: 1 }, targets: [targets[1]] } satisfies ApplicationIntent;
   await client.send(effect(command));
   expect((await stored()).effects!.applications[0].snapshot.saves).toMatchObject([{ ability: "wis", dc: 12 }]);
 
@@ -272,7 +277,7 @@ test("A staff's linked spell applies its printed save DC over the wearer's, unti
   await hide(false);
   await saveSources({ id: "gift", origin: { name: "Gift" }, ability: "wis",
     spells: [{ id: "own", name: "Hold Person", spellId: spell.id, level: 2, availability: "alwaysPrepared" }] });
-  expect(await suggest()).toEqual([]);
+  expect(await suggest()).toMatchObject([{ effect: { kind: "spell", id: spell.id }, snapshot: { saves: [{ ability: "wis", dc: null }] } }]);
   await refuse(client, command);
 });
 
@@ -288,7 +293,7 @@ test("Private links stay out of shared replay and invalid variants or recipients
   } satisfies EffectPreset;
   const { id } = (await send("post", "/effects" + scope, preset).expect(201)).body as LibraryEffect;
   const client = await start();
-  const command = { type: "preset", source: "environment", presetId: id, revision: 2, variantKey: "glow", targets } satisfies ApplicationIntent;
+  const command = { type: "preset", source: "environment", effect: { kind: "library", id, revision: 2 }, variantKey: "glow", targets } satisfies ApplicationIntent;
   await refuse(client, { ...command, revision: 1 });
   await send("put", `/effects/${id}/share${scope}`, { revision: 1, campaign: true, characterIds: [] }).expect(200);
   await send("put", `/items/${item.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
@@ -318,7 +323,7 @@ test("A library preset replaces the named concentration from an older board and 
   const hold = { type: "apply", source: 0, preset: { name: "Hold", concentration: true }, targets: targets.slice(1) } as const;
   await host.send(effect(hold));
   const opening = await stored();
-  const command = { type: "preset", source: 0, presetId, revision: 1, targets: [targets[0]],
+  const command = { type: "preset", source: 0, effect: { kind: "library", id: presetId, revision: 1 }, targets: [targets[0]],
     concentration: "replace", replaces: heldConcentration(opening.effects!, 0) } satisfies ApplicationIntent;
   await host.send(damage(1, 1));
   await client.send(effect(command), opening.version);
@@ -331,4 +336,31 @@ test("A library preset replaces the named concentration from an older board and 
   expect(ack).toEqual({ success: false, error: "Concentration changed. Choose again." });
   expect(await stored()).toEqual(saved);
   expect(await journal()).toHaveLength(actions);
+});
+
+test("A book spell applied by hand keeps what the engine works out for it, follows the slot, and is listed only to who can read it", async () => {
+  const { player, send, scope, start, host, stored, refuse } = await table();
+  const { results } = await import5eToolsSpells([{
+    name: "Hex", source: "XPHB", level: 1, school: "E", time: [{ number: 1, unit: "bonus" }],
+    range: { type: "point", distance: { type: "feet", amount: 90 } }, components: { v: true, s: true },
+    duration: [{ type: "timed", duration: { type: "hour", amount: 1 }, concentration: true }], entries: ["A bad omen."],
+  }]);
+  const id = results[0].spellId!;
+  const offers = async (token?: string) => ((await send("get", "/effects" + scope, undefined, token).expect(200)).body as EffectOffer[]).filter(({ kind }) => kind === "spell");
+  const [offered] = await offers(player.token);
+  expect(offered).toMatchObject({ kind: "spell", id, source: "XPHB", level: 1, preset: { name: "Hex" } });
+  const client = await start();
+  const command = { type: "preset", source: 0, effect: { kind: "spell", id, revision: offered.revision }, targets: [targets[1]] } satisfies ApplicationIntent;
+  await refuse(client, { ...command, castLevel: 10 });
+  // The guard has no such spell, and the GM hands it out all the same.
+  await client.send(effect(command));
+  await host.send(effect({ ...command, source: 2, castLevel: 5 }));
+  const [mine, higher] = (await stored()).effects!.applications;
+  expect(mine).toMatchObject({ preset: command.effect, cast: { name: "hex", printing: "revised" }, clock: { remaining: 600 } });
+  expect(higher).toMatchObject({ preset: command.effect, cast: { name: "hex", printing: "revised" }, clock: { remaining: 14400 } });
+
+  await send("put", `/spells/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  expect(await offers(player.token)).toEqual([]);
+  expect(await offers()).toMatchObject([{ id }]);
+  await refuse(client, { ...command, concentration: "replace", replaces: heldConcentration((await stored()).effects!, 0) });
 });

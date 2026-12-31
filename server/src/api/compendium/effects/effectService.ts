@@ -2,20 +2,21 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
 import {
   isProtectedEffectField, localEffectCandidate, sourceProjection, toEffectRow,
-  type EffectChoice, type EffectEditInput, type EffectShareInput, type EffectSourceKind, type EffectSuggestion,
+  type EffectChoice, type EffectEditInput, type EffectOffer, type EffectShareInput, type EffectSourceKind, type EffectSuggestion,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
-import { effectContext } from "shared/domain/dnd5e/effects/suggestions.js";
+import { effectContext, spellContext } from "shared/domain/dnd5e/effects/suggestions.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
 import { checkCampaigns } from "../compendiumScope.js";
+import { fetchSpellEffects } from "../spells/spellModel.js";
 import * as model from "./effectModel.js";
 import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
-import { effectProvenance, projectPreset, toLibraryEffect } from "./effectTransformer.js";
+import { effectProvenance, projectPreset, toLibraryEffect, toSpellOffer } from "./effectTransformer.js";
 
 /** Construct from the authenticated user. Unresolved sources stay private until
  * the caller supplies an access check against the current installation. */
@@ -83,12 +84,18 @@ async function requireEffect(db: PoolConnection, viewer: EffectAccess, id: numbe
 /** A player's homebrew that no GM shared: a GM can read it, but it is not offered beside the table's own effects. */
 const isPlayersOwn = (row: model.EffectRow) => row.owner_id !== null && !row.owner_is_gm && !model.isShared(row);
 
-/** The library the encounter screens offer. A GM finds the players' unshared homebrew in the Compendium. */
-export function listEffects(viewer: EffectAccess) {
+/** What the viewer's spells leave. A player reads no Compendium before they select a campaign. */
+async function spellOffers(db: PoolConnection, viewer: EffectAccess, ids?: readonly number[]) {
+  if (viewer.campaignId === null && !viewer.isGm) return [];
+  return (await fetchSpellEffects(db, viewer, ids)).flatMap(row => toSpellOffer(row) ?? []);
+}
+
+/** Everything the encounter screens offer: the library, then the spells. A GM finds the players' unshared homebrew in the Compendium. */
+export function listEffects(viewer: EffectAccess): Promise<EffectOffer[]> {
   return withReadSnapshot(dnd5ePool, async db => {
     await checkAccess(db, viewer, false);
     const rows = await model.fetchEffects(db, viewer);
-    return presentAll(db, viewer, viewer.isGm ? rows.filter(row => !isPlayersOwn(row)) : rows);
+    return [...await presentAll(db, viewer, viewer.isGm ? rows.filter(row => !isPlayersOwn(row)) : rows), ...await spellOffers(db, viewer)];
   });
 }
 
@@ -115,9 +122,10 @@ export function listLinkedEffects(viewer: EffectAccess, kind: EffectSourceKind, 
 }
 
 /**
- * The effects of one character or creature: those a record it holds is linked to, and those a GM gave it.
+ * The effects of one character or creature: those of the spells it can cast, those a record it holds is
+ * linked to, and those a GM gave it.
  *
- * Homebrew joins only where it belongs. Several makers can copy the same spell's effect, and a GM reads
+ * Homebrew joins only where it belongs. Several makers can copy the same item's effect, and a GM reads
  * them all, so a character gets the copies of whoever runs it and the shared ones, and a creature gets
  * the GMs' and the shared ones. A matching copy stands in for the effect it was made from.
  */
@@ -162,7 +170,12 @@ export function suggestEffects(viewer: EffectAccess, entityId: number) {
       suggestions.push({ effect, matchedSources: matched.map(match => match.source), ...(given && { given }), choice,
         snapshot: result.ok ? result.value : null });
     });
-    return suggestions.filter(({ effect }) => !replaced.has(effect.id) || kept.has(effect.id)).sort((a, b) => Number(!!b.choice?.pinned) - Number(!!a.choice?.pinned));
+    const spells = (await spellOffers(db, viewer, [...actor.spells.keys()])).map((effect): EffectSuggestion => {
+      const result = resolveEffectSnapshot(effect.preset, { context: spellContext(actor, effect.id) });
+      return { effect, matchedSources: [], snapshot: result.ok ? result.value : null };
+    });
+    return [...suggestions.filter(({ effect }) => !replaced.has(effect.id) || kept.has(effect.id))
+      .sort((a, b) => Number(!!b.choice?.pinned) - Number(!!a.choice?.pinned)), ...spells];
   });
 }
 

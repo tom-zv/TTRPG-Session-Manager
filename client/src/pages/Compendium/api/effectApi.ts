@@ -1,5 +1,5 @@
 import type {
-  EffectCampaignsInput, EffectChoice, EffectChoiceInput, EffectDuplicateInput, EffectEditInput, EffectRevision,
+  EffectCampaignsInput, EffectChoice, EffectChoiceInput, EffectDuplicateInput, EffectEditInput, EffectOffer, EffectRevision,
   EffectRow, EffectShareInput, EffectSourceKind, EffectSuggestion, EffectVisibilityInput, LibraryEffect,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
@@ -9,7 +9,7 @@ import { writeFailure } from "src/api/writeFailure.js";
 const base = "/api/dnd5e/effects";
 
 export const listEffects = (campaignId: number | null, signal: AbortSignal) =>
-  requestJson<LibraryEffect[]>(inCampaign(base, campaignId), "Could not load effects.", { signal });
+  requestJson<EffectOffer[]>(inCampaign(base, campaignId), "Could not load effects.", { signal });
 
 export const listEffectRows = (campaignId: number | null, signal: AbortSignal) =>
   requestJson<EffectRow[]>(inCampaign(`${base}/rows`, campaignId), "Could not load effects.", { signal });

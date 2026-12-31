@@ -175,6 +175,9 @@ function readCast(spell: FiveEToolsSpell, warnings: string[]): SpellCast {
   return kept.ok ? kept.value : { steps: [] };
 }
 
+export const needsConcentration = (spell: Record<string, unknown>): boolean =>
+  asArray(spell.duration).some(duration => isRecord(duration) && duration.concentration === true);
+
 // Throws when a required field (name, level, school) is missing or invalid.
 export function transform5eToolsSpell(
   input: FiveEToolsSpell,
@@ -210,7 +213,7 @@ export function transform5eToolsSpell(
     level,
     school,
     ritual: meta.ritual === true,
-    concentration: durations.some(duration => duration.concentration === true),
+    concentration: needsConcentration(spell),
     casting_time: fitField(casting.text, 64, "casting time", warnings),
     casting_unit: casting.unit,
     casting_trigger: casting.trigger ? fitField(moved(casting.trigger), 512, "casting trigger", warnings) : null,

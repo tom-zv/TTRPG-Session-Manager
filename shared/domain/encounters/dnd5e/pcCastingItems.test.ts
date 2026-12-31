@@ -31,8 +31,8 @@ function result(classes: PcClass[], items: PcInventoryRow[]) {
     })),
   };
   const calculated = calculatePcSheet(pc, build, initialPcPlayState(), items);
-  const { grants } = pcEffectSources({ build, calculated, inventory: { items, revision: 1 } });
-  return { ...calculated, grants };
+  const { grants, spells: castings } = pcEffectSources({ build, calculated, inventory: { items, revision: 1 } });
+  return { ...calculated, grants, castings };
 }
 
 test.each([
@@ -42,14 +42,14 @@ test.each([
   const owner = caster(name, 33);
   const other = caster(kind === "sickle" ? "Wizard" : "Druid", 34);
   for (const order of [[owner, other], [other, owner]]) {
-    const { spells, grants } = result(order, [focus(kind)]);
+    const { spells, grants, castings } = result(order, [focus(kind)]);
     for (const [index, entry] of order.entries()) {
       const dc = entry === owner ? 16 : 14;
       const attack = entry === owner && kind !== "concertina" ? 8 : 6;
       expect(spells.find(spell => spell.sourceId === String(entry.id))).toMatchObject({ attack, dc });
       expect(grants.get(`local:option:${entry.origin.catalogId}`)?.dc).toBe(dc);
-      expect(grants.get(`local:spell:${index + 1}`)?.dc).toBe(dc);
-      expect(grants.get(`local:spell:${index + 10}`)?.dc).toBe(10);
+      expect(castings.get(index + 1)?.dc).toBe(dc);
+      expect(castings.get(index + 10)?.dc).toBe(10);
     }
     expect(spells.filter(spell => spell.name === "Storm")).toMatchObject([{ attack: 9 }, { attack: 9 }]);
   }
@@ -68,13 +68,13 @@ test.each(["Ranger", "Hunter", "Demon Hunter"])("a Moon Sickle follows the marke
   for (const bonus of [1, 2, 3]) {
     const row = focus("sickle", bonus);
     for (const order of [[owner], [owner, wizard], [wizard, owner]]) {
-      const { spells, grants } = result(order, [row]);
+      const { spells, grants, castings } = result(order, [row]);
       for (const [index, entry] of order.entries()) {
         const attack = (order.length === 1 ? 5 : 6) + (entry === owner ? bonus : 0);
         expect(spells.find(spell => spell.id === String(entry.id))).toMatchObject({ attack, dc: attack + 8 });
         expect(grants.get(`local:option:${entry.origin.catalogId}`)?.dc).toBe(attack + 8);
-        expect(grants.get(`local:spell:${index + 1}`)?.dc).toBe(attack + 8);
-        expect(grants.get(`local:spell:${index + 10}`)?.dc).toBe(10);
+        expect(castings.get(index + 1)?.dc).toBe(attack + 8);
+        expect(castings.get(index + 10)?.dc).toBe(10);
         expect(spells.find(spell => spell.id === `${entry.id}-override`)).toMatchObject({ attack: 9, dc: 10 });
       }
     }
@@ -104,8 +104,8 @@ test("a worn and attuned Amulet affects all spells and stacks once with an appli
   const amulet = focus("devout");
   const sickle = focus("sickle", 1);
   const bonuses = (row: PcInventoryRow) => {
-    const { spells, grants } = result(classes, [row, sickle]);
-    return [spells[0].attack, spells[0].dc, grants.get("local:spell:1")?.dc,
+    const { spells, grants, castings } = result(classes, [row, sickle]);
+    return [spells[0].attack, spells[0].dc, castings.get(1)?.dc,
       spells[2].attack, spells[2].dc, grants.get("local:option:34")?.dc];
   };
   expect(bonuses(amulet)).toEqual([8, 16, 16, 9, 17, 17]);
@@ -143,10 +143,10 @@ test("a class-only bonus cannot change a wand DC or replace the item's own fixed
       { kind: "spell", name: "Gust", spellId: 22, cost: { kind: "atWill" }, saveDc: 17, attackBonus: 9 },
       { kind: "spellAttack", bonus: 1 }, { kind: "spellDc", bonus: 1 },
     ] } };
-  const { spells, grants, itemSpells } = result([caster("Wizard", 33)], [focus("grimoire"), wand]);
+  const { spells, castings, itemSpells } = result([caster("Wizard", 33)], [focus("grimoire"), wand]);
   expect(spells[0]).toMatchObject({ attack: 8, dc: 16 });
   expect(itemSpells[0]).toMatchObject({ attack: 6, dc: 14 });
   expect(itemSpells[0].spells[1]).toMatchObject({ saveDc: 17, attackBonus: 9 });
-  expect(grants.get("local:spell:21")?.dc).toBe(14);
-  expect(grants.get("local:spell:22")?.dc).toBe(17);
+  expect(castings.get(21)?.dc).toBe(14);
+  expect(castings.get(22)?.dc).toBe(17);
 });

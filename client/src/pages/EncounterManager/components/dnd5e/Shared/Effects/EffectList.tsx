@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
+import { effectKey, type EffectOffer, type EffectSuggestion } from "shared/DTO/effects/library.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
@@ -35,7 +35,7 @@ export function EffectList({ board, targets, actor, recipients, read, choose }: 
   const customizable = actor && (viewer.isGm || actor.role === "pc") && authorized;
 
   if (customizing && actor) {
-    const effect = draftLibrary?.find(item => item.id === selected);
+    const effect = draftLibrary?.find(item => item.kind === "library" && item.id === selected);
     return <>
       <div className={styles.line}>
         <button type="button" onClick={() => setCustomizing(false)}>Back to library</button>
@@ -44,9 +44,9 @@ export function EffectList({ board, targets, actor, recipients, read, choose }: 
       </div>
       {authorized ? <label>Catalog effect <select value={effect?.id ?? ""} onChange={e => setSelected(Number(e.target.value))}>
         <option value="" disabled>Choose an effect…</option>
-        {library.map(item => <option key={item.id} value={item.id}>{item.preset.name} · {item.origin} #{item.id}</option>)}
+        {library.filter(item => item.kind === "library").map(item => <option key={item.id} value={item.id}>{item.preset.name} · {item.origin} #{item.id}</option>)}
       </select></label> : <p role="status">{loading ? "Checking access…" : "Character preferences unavailable."}</p>}
-      {effect && <CustomizeEffects key={effect.id} viewer={viewer} entityId={actor.templateId} effect={effect} confirmed={authorized} />}
+      {effect?.kind === "library" && <CustomizeEffects key={effect.id} viewer={viewer} entityId={actor.templateId} effect={effect} confirmed={authorized} />}
     </>;
   }
 
@@ -57,30 +57,34 @@ export function EffectList({ board, targets, actor, recipients, read, choose }: 
   const kept = unusable?.duration ? { duration: unusable.duration } : {};
   const custom = (name: string) => choose({ custom: { name }, overrides: kept });
 
-  const offered = new Map(library.map(effect => [effect.id, effect]));
-  const suggestions = new Map(suggested.map(suggestion => [suggestion.effect.id, suggestion]));
-  const listed = new Set<number>();
+  const offered = new Map(library.map(effect => [effectKey(effect), effect]));
+  /** How many spells go by a name. Their book tells them apart. */
+  const printings = new Map<string, number>();
+  for (const { kind, preset: { name } } of library) if (kind === "spell") printings.set(name, (printings.get(name) ?? 0) + 1);
+  const suggestions = new Map(suggested.map(suggestion => [effectKey(suggestion.effect), suggestion]));
+  const listed = new Set<string>();
   /** Each effect once, where it comes first. */
-  const rows = (found: (LibraryEffect | undefined)[]) => found.flatMap(effect => {
-    if (!effect || listed.has(effect.id) || !matches(effect.preset.name)) return [];
-    listed.add(effect.id);
-    return [[effect, suggestions.get(effect.id)] as const];
+  const rows = (found: (EffectOffer | undefined)[]) => found.flatMap(effect => {
+    if (!effect || listed.has(effectKey(effect)) || !matches(effect.preset.name)) return [];
+    listed.add(effectKey(effect));
+    return [[effect, suggestions.get(effectKey(effect))] as const];
   });
   const suggestedRows = rows(suggested.map(({ effect }) => effect));
-  const groups: [string, (readonly [LibraryEffect, EffectSuggestion | undefined])[]][] = query
+  const groups: [string, (readonly [EffectOffer, EffectSuggestion | undefined])[]][] = query
     ? [["Matching effects", [...suggestedRows, ...rows(library)]]]
     : [[`Suggested${actor ? ` for ${memberLabel(actor, viewer.isGm)}` : ""}`, suggestedRows],
-      ["Favorites", rows(favorites.map(id => offered.get(id)))],
-      ["Recently used", rows(recent.map(id => offered.get(id)))],
+      ["Favorites", rows(favorites.map(key => offered.get(key)))],
+      ["Recently used", rows(recent.map(key => offered.get(key)))],
       [listed.size ? "All other effects" : "All effects", rows(library)]];
   const last = groups.at(-1)![1];
-  const option = ([effect, suggestion]: readonly [LibraryEffect, EffectSuggestion | undefined]) => {
+  const option = ([effect, suggestion]: readonly [EffectOffer, EffectSuggestion | undefined]) => {
     const { preset } = effect;
     const pick = { installed: effect, suggestion, variantKey: suggestion?.choice?.variantKey, overrides: suggestion?.choice?.overrides ?? {} };
-    return <button key={effect.id} type="button" data-option className={styles.option}
-      aria-label={preset.name} aria-description={effectDetail(preset, suggestion)} onClick={once(() => choose(pick))}>
+    const detail = [effectDetail(preset, suggestion), effect.kind === "spell" && printings.get(preset.name)! > 1 && effect.source].filter(Boolean).join(" · ");
+    return <button key={effectKey(effect)} type="button" data-option className={styles.option}
+      aria-label={preset.name} aria-description={detail} onClick={once(() => choose(pick))}>
       <EffectEmblem {...preset} condition={pickedConditions(pick, board.impliedConditions)[0]} />
-      <span><b>{preset.name}</b><small>{effectDetail(preset, suggestion)}</small></span>
+      <span><b>{preset.name}</b><small>{detail}</small></span>
     </button>;
   };
 

@@ -7,7 +7,7 @@ import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 export const EFFECT_KEYS = {
   all: ["compendium", "dnd5e", "effects"] as const,
   scope: (viewer: ItemViewer) => [...EFFECT_KEYS.all, ITEM_KEYS.scopeSegment(viewer)] as const,
-  /** Every effect with its rules, for the encounter screens. */
+  /** Every effect with its rules, those of spells too, for the encounter screens. */
   list: (viewer: ItemViewer) => [...EFFECT_KEYS.scope(viewer), "list"] as const,
   /** The Compendium's list. */
   rows: (viewer: ItemViewer) => [...EFFECT_KEYS.scope(viewer), "rows"] as const,

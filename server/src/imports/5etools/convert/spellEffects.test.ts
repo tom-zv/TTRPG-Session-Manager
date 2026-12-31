@@ -1,13 +1,9 @@
 import { expect, test } from "vitest";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
-import { compilePacks } from "./compile.js";
-import { enumerateInventory } from "./inventory.js";
-import { buildPack } from "./spells.js";
+import { castSpell } from "../../../../tests/fixtures/bookSpells.js";
 
-const pack = buildPack([]);
-function apply(name: string, variantKey?: string, sourceDC?: number) {
-  const preset = pack.effects.find(entry => entry.preset.name === name)?.preset;
-  const result = resolveEffectSnapshot(preset, { variantKey, context: { sourceDC } });
+function apply(name: string, variantKey?: string, { sourceDC, castLevel }: { sourceDC?: number; castLevel?: number } = {}) {
+  const result = resolveEffectSnapshot(castSpell(name, castLevel), { variantKey, context: { sourceDC } });
   if (!result.ok) throw new Error(JSON.stringify(result.issues));
   return result.value;
 }
@@ -17,7 +13,7 @@ test("Bless uses a ten-round concentration clock and Hold Person releases each s
     duration: { kind: "rounds", anchor: "source", boundary: "start", count: 10 },
     concentration: true, saves: [], conditions: [],
   });
-  expect(apply("Hold Person", undefined, 16)).toMatchObject({
+  expect(apply("Hold Person", undefined, { sourceDC: 16 })).toMatchObject({
     concentration: true, conditions: [{ name: "paralyzed" }],
     saves: [{ ability: "wis", dc: 16, anchor: "target", boundary: "end", onSuccess: "endRecipient" }],
     implications: [{ parent: "paralyzed", child: "incapacitated" }],
@@ -29,16 +25,7 @@ test("a chosen impairment excludes its alternative and a cure never imposes the 
   expect(apply("Blindness/Deafness", "blinded").conditions).toEqual([{ name: "blinded" }]);
   expect(apply("Blindness/Deafness", "deafened").conditions).toEqual([{ name: "deafened" }]);
   expect(apply("Protection from Poison").conditions).toEqual([]);
-  const data = { spell: [{ name: "Lesser Restoration", source: "XPHB", conditionInflict: ["poisoned"] }] };
-  const inventory = { ...enumerateInventory([{ path: "fixture", data }]), ref: "fixture", inputDigest: pack.inputDigest };
-  const reviewed = buildPack(inventory.candidates);
-  const id = inventory.candidates[0].id;
-  const result = compilePacks(inventory, [{ ...reviewed,
-    reviews: reviewed.reviews.filter(row => row.candidateId === id),
-    effects: reviewed.effects.filter(entry => entry.preset.sources?.some(source => source.candidateId === id)),
-  }], "spells");
-  expect(result.report.errors).toEqual([]);
-  expect(result.entries).toEqual([]);
+  expect(castSpell("Lesser Restoration")).toBeUndefined();
 });
 
 test("delayed effects use the affected turn and Haste never incapacitates during the boost", () => {
@@ -54,10 +41,10 @@ test("delayed effects use the affected turn and Haste never incapacitates during
 });
 
 test("long slots change timing and concentration while indefinite curses require manual removal", () => {
-  expect(apply("Bestow Curse", "slot-5-6")).toMatchObject({
+  expect(apply("Bestow Curse", undefined, { castLevel: 6 })).toMatchObject({
     duration: { kind: "rounds", count: 4800 }, concentration: false,
   });
-  expect(apply("Bestow Curse", "slot-9")).toMatchObject({
+  expect(apply("Bestow Curse", undefined, { castLevel: 9 })).toMatchObject({
     duration: { kind: "manual" }, concentration: false, reminders: [{ text: expect.any(String) }],
   });
   expect(apply("Searing Smite").saves).toMatchObject([{ boundary: "start", ability: "con" }]);
@@ -73,17 +60,11 @@ test("Magic Jar distinguishes the active host from a trapped soul and a resisted
   });
 });
 
-function outcomesFor(name: string) {
-  const id = pack.effects.find(entry => entry.preset.name === name)?.preset.sources?.[0].candidateId;
-  return pack.reviews.find(row => row.candidateId === id)?.outcomes;
-}
-
 test("Sending tracks only an elected block against the sender", () => {
   expect(apply("Sending")).toMatchObject({
     duration: { kind: "rounds", count: 4800 }, concentration: false, conditions: [],
     reminders: [{ text: expect.stringMatching(/block.*sender/i) }],
   });
-  expect(outcomesFor("Sending")).toContainEqual({ key: "message", excluded: expect.any(String) });
 });
 
 test.each(["Augury", "Divination"])("%s counts repeat casts separately until a long rest", name => {
@@ -134,12 +115,11 @@ test("Color Spray has only failed-save blindness through the caster's next turn"
   expect(apply("Color Spray")).toMatchObject({
     duration: { kind: "nextTurn", anchor: "source", boundary: "end" }, conditions: [{ name: "blinded" }],
   });
-  expect(outcomesFor("Color Spray")).toHaveLength(1);
 });
 
 test("Hex can transfer during death saves without restarting the slot clock", () => {
-  for (const [variant, count] of [[undefined, 600], ["slot-2", 2400], ["slot-3-4", 4800], ["slot-5", 14400]] as const) {
-    const hex = apply("Hex", variant);
+  for (const [castLevel, count] of [[undefined, 600], [2, 2400], [4, 4800], [5, 14400]] as const) {
+    const hex = apply("Hex", undefined, { castLevel });
     expect(hex).toMatchObject({ concentration: true, duration: { count } });
     expect(hex.reminders?.[0].text).toMatch(/0 HP.*death saves.*bonus action on a later turn.*concentration.*remaining time/i);
   }
