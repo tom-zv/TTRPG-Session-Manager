@@ -16,3 +16,7 @@ test("Mage Hand Legerdemain keeps invisibility optional on the hand and names it
 test("Stealth Attack is tracked without granting a condition", () => {
   expect(apply("Stealth Attack").conditions).toEqual([]);
 });
+
+test("Psychic Whispers leaves its rolled hours to the table", () => {
+  expect(apply("Psychic Whispers").reminders?.[0].text).toMatch(/die in hours/i);
+});

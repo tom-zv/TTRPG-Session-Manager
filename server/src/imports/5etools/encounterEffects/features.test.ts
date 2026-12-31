@@ -16,7 +16,6 @@ test("the Valor option shares the Bard's hour and die while rolled resource pool
   expect(apply("Bastion of Law")).toMatchObject({
     duration: { kind: "manual" }, reminders: [{ text: expect.stringMatching(/d8.*points/i) }],
   });
-  expect(apply("Psychic Whispers").reminders?.[0].text).toMatch(/die in hours/i);
 });
 
 test("repeat saves use verified spell DCs only and release one recipient", () => {
