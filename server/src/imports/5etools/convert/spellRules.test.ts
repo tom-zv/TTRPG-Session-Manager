@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { grown } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { deriveSpellCast } from "./spell-cast.js";
 import { needsConcentration } from "./spell-converter.js";
 import { effectOf, RULES_BY_SOURCE, spellCastOf } from "./spellRules.js";
@@ -55,6 +56,14 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
     const heals = (spell: Record<string, unknown>) => spellCastOf(spell).steps[0].results.some(({ kind }) => kind === "heal");
     expect(heals(aid)).toBe(true);
     expect(heals({ ...aid, entries: JSON.parse(JSON.stringify(aid.entries).replaceAll(/\b5\b/g, "7")) as unknown })).toBe(false);
+  });
+
+  // The caster picks which of the two rolls grows: the row takes the cold one.
+  test("Hunger of Hadar grows in one of its two damage rolls", () => {
+    const atFive = { level: 3, castLevel: 5, characterLevel: 9, modifier: 4 };
+    const amounts = spellCastOf(printed.get("Hunger of Hadar|XPHB")!).steps.flatMap(({ results }) => results.flatMap(result =>
+      result.kind === "damage" && result.amount.dice ? [[...result.damageTypes, grown(result.amount.dice, atFive), result.amount.dice.sides]] : []));
+    expect(amounts).toEqual([["cold", 4, 6], ["acid", 2, 6]]);
   });
 
   test("two books can have a spell of the same name", () => {

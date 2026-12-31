@@ -937,10 +937,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
         held,
         on(["cast", "enters"], always(area, effect("always", "fully-inside"))),
         on(["targetTurnStart"], always(area, damage("always", dice(2, 6, 1), "cold"))),
-        on(["targetTurnEnd"], save(area, "dex", damage("landed", dice(2, 6, 1), "acid"))),
+        on(["targetTurnEnd"], save(area, "dex", damage("landed", dice(2, 6), "acid"))),
       ],
     },
-    effect: { duration: minutes(1), ...remind("Difficult Terrain; Blinded while fully inside. Only one of the two damage rolls grows on a higher level.") },
+    effect: { duration: minutes(1), ...remind("Difficult Terrain; Blinded while fully inside. At a higher level the cold damage grows; whoever chooses acid enters both totals by hand.") },
     variants: [
       { name: "Fully inside", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("blinded") } },
     ],
