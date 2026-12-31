@@ -185,8 +185,8 @@ export function useForm(props: FormProps) {
   const unnamed = steps.some(step => !isDerived(rules, step) && !use.rows.some(row => row.step === step) && (rules.steps[step].test || rules.steps[step].results.some(result => result.kind === "damage")));
   const sending = !isGm && (!!proposal || unnamed || !appliesDirectly(rules, resolved, friend, ({ instanceId }) => { const member = memberOf(instanceId); return !!member && controlsEntity(board.viewer, member); }));
 
-  // Its own extras are offered above, and a better version already is what this shows.
-  const related = new Set([...extras.map(({ held }) => held.feature.name), ...(main?.use.replaces === undefined || !sheet ? [] : offeredUses(sheet).flatMap(({ use: { key }, feature, inPlaceOf }) => feature.id === main.feature.id && key === main.use.key && inPlaceOf ? [inPlaceOf.name] : []))]);
+  // Its own extras are offered above, a better version already is what this shows, and its counter stands beside the price.
+  const related = new Set([...extras.map(({ held }) => held.feature.name), ...(payment.kind === "pool" ? sheet?.calculated.pools.flatMap(pool => pool.id === payment.poolId ? [pool.label] : []) ?? [] : []), ...(main?.use.replaces === undefined || !sheet ? [] : offeredUses(sheet).flatMap(({ use: { key }, feature, inPlaceOf }) => feature.id === main.feature.id && key === main.use.key && inPlaceOf ? [inPlaceOf.name] : []))]);
   const endedHere = new Set(intent.replaces?.applications.map(({ id }) => id));
   const notes = bound && resolution.ok ? notesOn(bound, intent, resolved, people.map(member => ({
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
