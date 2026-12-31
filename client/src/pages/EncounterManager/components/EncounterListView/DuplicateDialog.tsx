@@ -47,8 +47,12 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
   const [changed, setChanged] = useState(false);
   const [wanted, setWanted] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  /** This dialog's own request is out. */
-  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  /** The receipt of this dialog's own request. */
+  const [own, setOwn] = useState<object>();
+  // The answer settles the receipt a moment before `pending` shows it. Until then this is still the request it was, or
+  // the recovery view would flash up with its button under a held Enter.
+  const sending = busy || (!!pending && pending === own);
   const recovering = !!pending && !sending;
   const name = draft ?? `Copy of ${facts?.name ?? source.name}`;
 
@@ -66,7 +70,7 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
   }, [campaignId, source.id, session, attempt, recovering]);
 
   // A held Enter must neither confirm the next lineup unread nor cancel the draft.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (changed && !sending) notice.current?.focus();
   }, [changed, sending]);
 
@@ -91,7 +95,8 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
     const receipt = { sourceId: source.id, sourceName: facts.name, name: name.trim(), creating: true };
     if (pending || !remember(receipt)) return;
     nameRef.current?.focus();
-    setSending(true);
+    setOwn(receipt);
+    setBusy(true);
     setError("");
     setChanged(false);
     try {
@@ -113,7 +118,7 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
       // Without an answer the copy may exist. The mutation has the list read again, and the GM finds it there.
       remember({ ...receipt, creating: false }, receipt);
     } finally {
-      setSending(false);
+      setBusy(false);
     }
   }
 

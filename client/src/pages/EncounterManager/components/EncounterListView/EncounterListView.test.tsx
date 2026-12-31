@@ -1,8 +1,8 @@
-import { onlineManager } from "@tanstack/react-query";
+import { defaultScheduler, notifyManager, onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { delay, http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { BoardLibrary } from "../dnd5e/Shared/Prep/CompositionLibrary.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
@@ -758,14 +758,22 @@ describe("duplicating an ended fight", () => {
   });
 
   test("a changed fight is read again and needs a second confirmation, with the draft kept", async () => {
+    // As in a browser, the answer is slow enough for the dialog to know its receipt, and the dialog can paint before
+    // it is told that the receipt is gone.
+    notifyManager.setScheduler(callback => setTimeout(callback, 30));
+    onTestFinished(() => notifyManager.setScheduler(defaultScheduler));
     const user = userEvent.setup();
     const { sent, onOpen } = mill({
       reviews: [reviewed(), reviewed({ review: "second", field: [{ name: "Mira", count: 1 }] })],
-      reply: count => count === 1 ? apiError(409, "Changed") : json({ insertId: 777 }, 201),
+      reply: async count => {
+        await delay(80);
+        return count === 1 ? apiError(409, "Changed") : json({ insertId: 777 }, 201);
+      },
     });
     const dialog = await openMenu(user);
     await ready(dialog);
-    await user.clear(dialog.getByRole("textbox"));
+    const field = dialog.getByRole("textbox");
+    await user.clear(field);
     // Enter is still held when the second lineup arrives.
     await user.type(dialog.getByRole("textbox"), "Second wave{Enter>}");
     const notice = await dialog.findByText("The fight changed. Check the lineup again.");
@@ -774,7 +782,9 @@ describe("duplicating an ended fight", () => {
     await waitFor(() => expect(notice).toHaveFocus());
     await ready(dialog);
     await user.keyboard("{Enter>3/}");
-    expect(dialog.getByRole("textbox")).toHaveValue("Second wave");
+    // The same form stood there all along. A recovery view in between would have put a Close button under that key.
+    expect(dialog.getByRole("textbox")).toBe(field);
+    expect(field).toHaveValue("Second wave");
     expect(receipt()).toBeNull();
     expect(sent).toHaveLength(1);
     await user.click(await ready(dialog));
