@@ -1,5 +1,5 @@
-import { changeProposal, listProposals, type IncomingProposal } from "src/services/encounters/dnd5e/actionProposals.js";
-import { drainsTarget, grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
+import type { ProposalCommand } from "shared/DTO/actionProposals.js";
+import { changeProposal, listProposals } from "src/services/encounters/dnd5e/actionProposals.js";
 import { proposalChanged } from "./proposalChanges.js";
 import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
@@ -15,6 +15,7 @@ import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEn
 import { type EncounterSchedule, type ScheduleCommand, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { reactionUseText } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import type { UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { hpDisplayFor, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import { corePool, dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
@@ -27,7 +28,7 @@ import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
 import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import type { UserDB } from "src/api/users/types.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
-import type { ActionRecord } from "src/services/encounters/dnd5e/history/actionRecord.js";
+import type { ActionRecord, ReviewedDamage } from "src/services/encounters/dnd5e/history/actionRecord.js";
 import { compareReversal, recipientsOf, type ReversedPool } from "src/services/encounters/dnd5e/history/compareReversal.js";
 import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInput.js";
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
@@ -146,16 +147,16 @@ function reminderOf(command: ScheduleCommand, { changes }: ActionRecord, schedul
     : [...slices.flatMap(slice => slice.due), ...schedule.due].find(row => row.id === command.dueId)?.text;
 }
 
-/** What its attack left, who the GM added and who saved are the GM's. A player's row says only what was cast and how the
- * attack went, so it reads the same whatever followed. */
-const savesAfterAttack = ({ actionUse }: ActionRecord) => actionUse?.request.intent.rolls.kind === "attackSave";
+/** What a player asked for and the GM applied. Whom the GM added or took out, who saved and what it did are the GM's, so
+ * a player's row names the caster and those the request named, and reads the same whatever happened. */
+const isAnswered = ({ actionUse }: ActionRecord) => !!actionUse?.approval;
+const namedBy = ({ actionUse }: ActionRecord) => actionUse?.approval ? [actionUse.request.intent.actor.instanceId, ...actionUse.approval.targets] : undefined;
 
-/** Whom a player is told such an action was for: the targets their own request named, or the one attacked. */
-function toldTargets({ actionUse }: ActionRecord): Set<number> {
-  const rolls = actionUse?.request.intent.rolls;
-  const attacked = rolls?.kind === "attackSave" ? rolls.strike.instanceId : undefined;
-  return new Set(actionUse?.requestedTargets ?? (attacked === undefined ? [] : [attacked]));
-}
+const OUTCOMES: Record<string, Partial<Record<UseOutcome, string>>> = {
+  attack: { landed: "Hit", critical: "Critical hit", resisted: "Miss" },
+  save: { landed: "Failed", resisted: "Saved" },
+  hp: { landed: "Affected", resisted: "Not affected" },
+};
 
 // Never format a payload, custom label, or dependency key. Even a single operation
 // can include several intentions and replay-only consequences.
@@ -163,56 +164,39 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   if (action.kind === "useBeast") return "Companion action";
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
-  const strikes = action.actionUse?.strikes;
-  const secret = !gm && savesAfterAttack(action);
-  // A target that kept its own temporary HP left no event, so the row reads the same with or without one.
-  const divided = !!action.actionUse && grantsTempHp(action.actionUse.request.intent.definition.key);
-  // Whether and how much a hit healed its caster would tell what the target's defenses left of it.
-  const drained = !exact && !!action.actionUse?.attack && action.actionUse.attack !== "miss" && drainsTarget(action.actionUse.request.intent.definition.key);
-  if (action.actionUse) {
-    const { label, attack, alreadyMarked } = action.actionUse;
-    if (gm || own) {
-      labels.add(label);
-      if (alreadyMarked) labels.add("Already marked on sheet");
-      const { rolls } = action.actionUse.request.intent;
-      if (rolls.kind === "tempHp" && rolls.choice === "keep") labels.add(exact ? `Kept ${rolls.expected} temporary HP` : "Kept temporary HP");
-      if (rolls.kind === "tempHp" && rolls.choice === "replace") labels.add("Replaced temporary HP");
-      if (attack) labels.add(({ hit: "Hit", critical: "Critical hit", miss: "Miss" })[attack]);
-      if (strikes) labels.add(strikes.map(strike => {
-        if (strike.attack === "miss") return "Miss";
-        const grade = strike.attack === "critical" ? "Critical hit" : "Hit";
-        const outcome = strike.damage.outcomes[0];
-        return exact && !secret ? `${grade} ${outcome.status === "zero" ? 0 : outcome.amount}` : grade;
-      }).join(" / "));
-    } else if (attack || strikes) labels.add("Attack");
-    if (secret) return [...labels].join(", ");
-    if (savesAfterAttack(action)) {
-      const { blast } = action.actionUse;
-      labels.add(blast ? `Damage after saves ${blast.outcomes.map(result => result.status === "zero" ? 0 : result.amount).join(" / ")}` : "No damage after saves");
+  const { actionUse } = action;
+  if (actionUse) {
+    if (gm || own) labels.add(actionUse.label);
+    if (!gm && isAnswered(action)) return own ? actionUse.label : "Action";
+    if ((gm || own) && actionUse.marked) labels.add("Already marked on sheet");
+    if (gm) for (const { test, rows } of actionUse.steps) {
+      if (test) labels.add(rows.map(({ outcome }) => outcome && OUTCOMES[test][outcome]).join(" / "));
     }
+    // Whoever kept their own left no event, so the row reads the same with or without one.
+    if (actionUse.grantsTempHp) labels.add("Temporary HP");
   }
-  if (divided) labels.add("Temporary HP divided");
   let added = 0;
-  const outcomes = action.reviewedDamage?.outcomes;
+  // What a defense stopped in a use is the GM's. A player reads the damage that was dealt.
+  const reviewed = action.reviewedDamage?.outcomes ?? (gm ? actionUse?.steps.flatMap(step => step.damage.flatMap(row => row.outcomes)) : undefined);
+  const outcomes = reviewed?.length ? reviewed : undefined;
   if (outcomes) {
     if (!exact) labels.add("Damage");
     else if (outcomes.every(result => result.status === "zero")) labels.add("No damage");
     else labels.add(`Damage ${outcomes.map(result => result.status === "zero" ? 0 : result.amount).join(" / ")}`);
   }
-  if (drained) labels.add("Heals half the damage dealt");
   for (const event of action.appliedEvents) {
     switch (event.type) {
       case "damage":
-        if (!outcomes && !(strikes && (gm || own))) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
+        if (!outcomes) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
         break;
-      case "heal": if (!drained) labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
+      case "heal": labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
       case "setTempHp":
         // Only the GM's row says it was a correction. A player reads that HP changed, also with exact HP.
         if (event.values.correction) {
           labels.add(gm ? `Temporary HP corrected to ${event.values.tempHp}` : "HP updated");
           break;
         }
-        if (!divided || exact) labels.add(exact ? `Temporary HP ${event.values.tempHp}` : "HP updated");
+        if (!actionUse?.grantsTempHp || exact) labels.add(exact ? `Temporary HP ${event.values.tempHp}` : "HP updated");
         break;
       case "setCurrentHp": labels.add(exact ? `HP set to ${event.values.hp}` : "HP updated"); break;
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
@@ -268,27 +252,19 @@ function viewerNames({ viewer, profilesByTemplateId }: ReversalContext, run: Ret
   };
 }
 
-/** Each positive hit has one event in strike order. Pair even voided events before hiding them
- * from players so later hits keep their positions. Null denotes prevention, never a miss. */
-function actionResults(action: ActionRecord, recorded: CombatEventRecord[], nameOf: ReturnType<typeof viewerNames>): HistoryResult[] {
-  const strikes = action.actionUse?.strikes;
-  if (strikes) {
-    let index = 0;
-    // The damage of a save after the attack comes last, one event for each recipient that took any.
-    const outcomes = [...strikes.flatMap(strike => strike.attack === "miss" ? [] : strike.damage.outcomes[0]), ...action.actionUse?.blast?.outcomes ?? []];
-    return outcomes.flatMap(({ targetId: instanceId, status }): HistoryResult[] => {
-      const event = status === "zero" ? null : recorded[index++];
-      const row = action.participants.find(row => row.instanceId === instanceId);
-      if (!row || (event !== null && event?.targetInstanceId !== instanceId)) return [];
-      return [{ instanceId, name: nameOf(row), event }];
-    });
+/** One row for each recorded event. Null stands for a hit that was prevented, never for a miss. */
+function actionResults(action: ActionRecord, recorded: CombatEventRecord[], nameOf: ReturnType<typeof viewerNames>, gm: boolean): HistoryResult[] {
+  const result = (id: number, event: CombatEventRecord | null) =>
+    action.participants.filter(row => row.instanceId === id).map((row): HistoryResult => ({ instanceId: id, name: nameOf(row), event }));
+  const zeros = (outcomes: ReviewedDamage["outcomes"] = []) => outcomes.flatMap(row => row.status === "zero" ? [row.targetId] : []);
+  if (action.actionUse) {
+    // In the order it happened. One creature can be hit several times.
+    const prevented = gm ? action.actionUse.steps.flatMap(step => step.damage.flatMap(row => zeros(row.outcomes))) : [];
+    return [...recorded.flatMap(event => event.targetInstanceId === null ? [] : result(event.targetInstanceId, event)), ...prevented.flatMap(id => result(id, null))];
   }
-  const prevented = new Set(action.reviewedDamage?.outcomes.flatMap(result => result.status === "zero" ? result.targetId : []));
-  return action.participants.flatMap((row): HistoryResult[] => {
-    const result = { instanceId: row.instanceId, name: nameOf(row) };
-    if (prevented.has(row.instanceId)) return [{ ...result, event: null }];
-    return recorded.filter(event => event.targetInstanceId === row.instanceId).map(event => ({ ...result, event }));
-  });
+  const prevented = new Set(zeros(action.reviewedDamage?.outcomes));
+  return action.participants.flatMap(({ instanceId: id }) => prevented.has(id) ? result(id, null)
+    : recorded.filter(event => event.targetInstanceId === id).flatMap(event => result(id, event)));
 }
 
 /** A reversal that would be accepted now. */
@@ -325,6 +301,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
   const unsaid = new Set(viewer.isGm ? [] : history.filter(isPrivate).map(action => action.operationId));
   const isTold = (targets: { operationId: string }[]) => targets.some(({ operationId }) => visible.has(operationId)) &&
     targets.every(({ operationId }) => visible.has(operationId) || unsaid.has(operationId));
+  const byId = new Map(history.map(action => [action.operationId, action]));
   for (const action of history) {
     if (action.kind === "useBeast" && !viewer.isGm && (action.actorUserId !== viewer.userId ||
       !action.beasts?.every(change => sheets.has(change.entityId)))) {
@@ -332,7 +309,12 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
       continue;
     }
     if (!viewer.isGm && action.reversal && !isTold(action.reversal.targets)) continue;
-    if (action.participants.some(row => !isVisibleTo(viewer, row) || hidden.has(row.instanceId))) continue;
+    // An answered request is judged by those it named, and so is its correction. A missing row would tell of somebody else.
+    const secret = !viewer.isGm && isAnswered(action);
+    const covered = viewer.isGm ? [] : (action.reversal?.targets ?? [action]).map(({ operationId }) => byId.get(operationId)!);
+    const named = covered.some(isAnswered) ? new Set(covered.flatMap(row => namedBy(row) ?? row.participants.map(entry => entry.instanceId))) : undefined;
+    const participants = named ? action.participants.filter(row => named.has(row.instanceId)) : action.participants;
+    if (participants.some(row => !isVisibleTo(viewer, row) || hidden.has(row.instanceId))) continue;
     // Even the spell's name would confirm the target was alive at zero HP and uses death saves.
     const saves = action.appliedEvents.some(event => event.type === "stabilize" || event.type === "setDeathSaves");
     const exact = viewer.isGm || action.participants.every(row => {
@@ -342,23 +324,22 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
         { ...state.settings, visibility: action.visibility }) === "exact" &&
         hpDisplayFor(viewer, profile, state.settings) === "exact";
     });
-    if (saves && action.actionUse && !exact) continue;
-    const own = action.actorUserId === viewer.userId || action.actionUse?.requestedBy === viewer.userId;
+    if (saves && action.actionUse && !secret && !exact) continue;
+    const own = action.actorUserId === viewer.userId || action.actionUse?.approval?.requestedBy === viewer.userId;
     const summary = describe(action, viewer.isGm, exact, schedule, own);
     if (!summary) continue;
-    // deriveAction records recipients first in outcome order, including Zero without an HP event.
-    // A controller observed solely to authorize a hit is not a recipient.
-    const secret = !viewer.isGm && savesAfterAttack(action);
-    const affected = secret ? toldTargets(action) : recipientsOf(action);
+    // Whom the GM's own use left as they were is not told either.
+    const affected = secret ? new Set(action.actionUse!.approval!.targets)
+      : recipientsOf(viewer.isGm || action.source === "player" ? action : { ...action, actionUse: undefined });
     const recorded = eventsByVersion.get(action.version) ?? [];
-    const results = exact && !secret ? actionResults(action, recorded, nameOf).filter(row => viewer.isGm || !row.event?.isVoided) : [];
+    const results = exact && !secret ? actionResults(action, recorded, nameOf, viewer.isGm).filter(row => viewer.isGm || !row.event?.isVoided) : [];
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
       ...(action.actionUse && (viewer.isGm || own) && { actionLabel: action.actionUse.label }),
       ...(action.sheetUse && !action.actionUse && { use: action.sheetUse.use }),
       reversal: action.reversal?.kind ?? null,
-      affected: action.participants.filter(row => affected.has(row.instanceId))
+      affected: participants.filter(row => affected.has(row.instanceId))
         .map(row => ({ instanceId: row.instanceId, name: nameOf(row) })),
     });
   }
@@ -458,7 +439,9 @@ function correction(context: ReversalContext, action: ActionRecord, reading: Rea
     }
     return { ok: true, preview: result.preview, ...(told && consequences(context, result, reading)) };
   }
-  const blocker = result.reason === "dependency" && result.blockerId ? visible.get(result.blockerId) : undefined;
+  // Naming an answered request would tell that it reached somebody it did not name, or what it left of them.
+  const secret = context.history.some(row => row.operationId === result.blockerId && isAnswered(row));
+  const blocker = result.reason === "dependency" && result.blockerId && !secret ? visible.get(result.blockerId) : undefined;
   if (blocker) return { ...result, ...(told && { blocker }) };
   // Only reached with the right to read the sheet, so it says nothing they cannot see there.
   if (result.reason === "resource") return { ok: false, reason: "resource" };
@@ -496,7 +479,7 @@ async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, u
     if (cursor && action.version >= cursor.beforeVersion) continue;
     if (undone === "hide" && (action.reversal || !action.isEffective)) continue;
     if (mine !== undefined && action.reversal) continue;
-    if (mine && action.actorUserId !== scope.user.id && action.actionUse?.requestedBy !== scope.user.id) continue;
+    if (mine && action.actorUserId !== scope.user.id && action.actionUse?.approval?.requestedBy !== scope.user.id) continue;
     if (!reading.visible.has(action.operationId)) continue;
     if (page.entries.length === limit) {
       page.nextCursor = { runId: context.runId, beforeVersion: page.entries[limit - 1].version };
@@ -551,7 +534,7 @@ async function getUseReceipt(scope: Scope, runId: string, useId: string): Promis
     assertAccess(scope, access, access?.phase);
     if (access.runId !== runId) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
     const action = await actionModel.findUse({ encounterId, runId }, useId, corePool);
-    if (!action || (action.actorUserId !== user.id && action.actionUse?.requestedBy !== user.id)) return { saved: false };
+    if (!action || (action.actorUserId !== user.id && action.actionUse?.approval?.requestedBy !== user.id)) return { saved: false };
     const { operationId, version, isEffective } = action;
     return { saved: true, operationId, version, isEffective };
   });
@@ -568,7 +551,7 @@ async function getProposals(scope: Scope, runId: string) {
   });
 }
 
-async function updateProposals(scope: Scope, runId: string, command: IncomingProposal) {
+async function updateProposals(scope: Scope, runId: string, command: ProposalCommand) {
   const { encounterId, user } = scope;
   const run = { encounterId, runId };
   return encounterRequestQueue.enqueue(encounterId, async () => {

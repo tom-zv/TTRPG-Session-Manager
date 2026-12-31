@@ -37,8 +37,8 @@ import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
 import { payForDruid } from "src/api/pcSheets/pcDruidUse.js";
 import type { NewAction, SheetUse } from "./history/actionRecord.js";
 import { approveProposal } from "./actionProposals.js";
-import type { ActionEffect } from "./actionEffects.js";
-import { assertNoSurvivalChoice, prepareActionUse, type PreparedBlast, type PreparedStrike } from "./prepareActionUse.js";
+import { applyActionUse, type UsePlan } from "./applyActionUse.js";
+import { prepareActionUse } from "./prepareActionUse.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
@@ -238,17 +238,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     reversal?: Extract<Awaited<ReturnType<typeof prepareReversal>>, { ok: true }>;
     /** The accepted review. Private: the operation carries only the damage it causes. */
     reviewedDamage?: PreparedDamage;
-    private afterHit?: ActionEffect;
-    /** What the caster regains from the damage of its own hit. */
-    private drain?: Extract<DnD5eEncounterEvent, { type: "heal" }>;
-    private strikes?: PreparedStrike[];
-    /** The save that follows the attack, for a use that asks for both. */
-    private blast?: PreparedBlast;
+    private usePlan?: UsePlan;
     /** Who holds a Hunter's Mark that damage cannot end, as the request found them. No hit of a request starts another focus. */
     private relentless: ReadonlySet<number> = new Set();
     private reviewer?: UserDB;
-    /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
     actionUse?: NewAction["actionUse"];
+    /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
     paidReaction?: SheetUse;
     private sheetEvents?: DnD5eEncounterEvent[];
     /** Applied once the mark it follows stands. */
@@ -468,36 +463,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const approval = await approveProposal(db, this.state, this.profiles, this.campaign.id, action.values);
             const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
             const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, approval);
-            this.actionUse = prepared.record;
+            this.reviewer = user;
+            this.usePlan = prepared.plan;
+            this.actionUse = prepared.plan.record;
             this.paidReaction = prepared.sheetUse;
-            if ("benefits" in prepared) {
-                for (const benefit of prepared.benefits) this.authorizeEvent(benefit, user);
-                this.sheetEvents = prepared.benefits;
-                if (prepared.lasting) this.effect = this.resolveLasting(prepared.lasting);
-            } else if ("stabilize" in prepared) {
-                // Only the locked Use review can authorize this benefit on another player's ally.
-                this.sheetEvents = [prepared.stabilize];
-            } else if ("fall" in prepared) {
-                this.authorizeEvent(prepared.fall, user);
-                this.sheetEvents = [prepared.fall];
-            } else if ("grants" in prepared) {
-                this.sheetEvents = prepared.grants;
-            } else if ("strikes" in prepared) {
-                this.reviewer = user;
-                this.strikes = prepared.strikes;
-                this.blast = prepared.blast;
-            } else if (prepared.hit) {
-                this.reviewer = user;
-                this.reviewedDamage = await this.prepareDamage(this.transaction, this.state,
-                    { userId: user.id, isGm: this.isGm }, this.campaign, prepared.hit);
-                if (action.values.intent.source.kind === "pcSpell") await assertNoSurvivalChoice(db, viewer, this.reviewedDamage);
-                this.afterHit = prepared.lasting;
-                this.drain = prepared.drain;
-            } else if (prepared.lasting) {
-                // A miss that still leaves an effect resolves it once the attack's riders are spent.
-                if (prepared.record.attack) this.afterHit = prepared.lasting;
-                else this.effect = this.resolveLasting(prepared.lasting);
-            }
         }
         if (sheetUse) {
             this.authorizeEvent(sheetUse, user);
@@ -707,8 +676,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
         const clock = scheduleClock(this.state);
         // Snapshot the roster once. Vitals can change in place during a hit.
-        const processConsequences = requested.type !== "history" && requested.type !== "reviewDamage" &&
-            !(requested.type === "useAction" && (this.reviewedDamage || this.strikes || this.actionUse?.attack));
+        const processConsequences = requested.type !== "history" && requested.type !== "reviewDamage" && requested.type !== "useAction";
         const tracked = this.pcAuthority && processConsequences ? rosterState(this.state) : undefined;
         const before = tracked && { ...tracked, entityStates: tracked.entityStates.map(member => ({ ...member })) };
         const applied = this.applyRequested(requested);
@@ -728,7 +696,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return generated;
         });
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
-        // Each reviewed hit already came through this method. Its settlement only records
+        // Each reviewed hit, and each step of a use, already came through this method. Its settlement only records
         // the outcomes. Running this pass on the outer request would add a second save.
         if (processConsequences) {
             if (before) for (const expired of this.pcAuthority?.updateDruids(this.state, applied, before) ?? []) {
@@ -878,56 +846,17 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         if (requested.type === "addParty") return this.addParty();
         if (requested.type === "useAction") {
-            if (!this.actionUse) throw new Error("Missing action outcome.");
-            const applied: DnD5eEncounterEvent[] = [];
-            if (this.actionUse.attack || this.strikes) {
-                const { actor, targets } = this.actionUse.request.intent;
-                this.spendAttackRider("viciousMockery", actor.instanceId, applied);
-                if (this.strikes) {
-                    applied.push(...this.applySpellAttacks(this.actionUse, this.strikes));
-                    const damage = this.blast?.(id => this.findEntity(id));
-                    if (damage) {
-                        this.actionUse.blast = { command: damage.history, outcomes: damage.results };
-                        applied.push(...this.applyReviewedDamage(damage));
-                    }
-                    return applied;
-                }
-                this.spendAttackRider("guidingBolt", targets[0].instanceId, applied);
-                if (this.actionUse.attack === "miss" && !this.afterHit && !this.reviewedDamage) return applied;
-            }
-            if (this.reviewedDamage || this.actionUse.attack === "miss") {
-                // Casting ends the earlier concentration before the save, even if everyone saves
-                // or this damage buries every creature the new effect was meant for.
-                const { actor, replaces } = this.actionUse.request.intent;
-                if (replaces) {
-                    const change = { type: "endConcentration", instanceId: actor.instanceId } as const;
-                    this.effect = this.resolveEffect(change);
-                    applied.push(...this.applyBoardStep({ type: "effect", values: change }));
-                }
-                if (this.reviewedDamage) applied.push(...this.applyReviewedDamage());
-                // Whatever stops the caster from regaining HP leaves the damage and the spell alone.
-                if (this.drain && !spellRiders(this.state.effects, actor.instanceId, "chillTouch").length) {
-                    applied.push(...this.applyBoardStep(this.drain));
-                }
-                const rider = this.afterHit;
-                if (rider?.change.type === "apply") {
-                    // Damage can bury the recipient or allocate other effects. A hit still
-                    // delivers its rider even when a defense prevented all the damage.
-                    const targets = rider.change.targets.filter(({ instanceId }) => !this.findEntity(instanceId).inGrave);
-                    if (targets.length) {
-                        const change = { ...rider.change, targets };
-                        this.effect = this.resolveEffect(change, rider.context);
-                        applied.push(...this.applyBoardStep({ type: "effect", values: change }));
-                    }
-                }
-                return applied;
-            }
-            // Successful saves can leave only a slot and an Activity entry.
-            const benefits = this.sheetEvents?.flatMap(event => this.applyRequested(event)) ?? [];
-            if (!this.effect) return benefits;
-            const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
-            this.applyEvent(replay);
-            return [...benefits, replay];
+            const plan = this.usePlan;
+            if (!plan) throw new Error("Missing action outcome.");
+            const step = (event: DnD5eEncounterEvent) => this.applyBoardStep(event);
+            return applyActionUse(plan, {
+                state: this.state, step,
+                effect: (change, context) => {
+                    this.effect = this.resolveEffect(change, context);
+                    return step({ type: "effect", values: change });
+                },
+                damage: hit => this.applyReviewedDamage(hit),
+            });
         }
         if (requested.type === "reviewDamage") return this.applyReviewedDamage();
         if (requested.type === "roster" && this.prep) {
@@ -1074,41 +1003,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
-    /** The roll spends every matching cast, even on a miss or a prevented hit. Resolve it
-     * before damage so a new Guiding Bolt cannot spend its own mark. */
-    private spendAttackRider(name: "viciousMockery" | "guidingBolt", instanceId: number, applied: DnD5eEncounterEvent[]) {
-        for (const app of spellRiders(this.state.effects, instanceId, name)) {
-            const change = { type: "remove", applicationId: app.id, revision: app.revision } as const;
-            this.effect = this.resolveEffect(change);
-            applied.push(...this.applyBoardStep({ type: "effect", values: change }));
-        }
-    }
-
-    /** Each hit runs the whole board step before the next attack, including concentration and class effects.
-     * A later strike at 0 HP would need a death or death-save ruling, even without automatic burial. */
-    private applySpellAttacks(use: NonNullable<NewAction["actionUse"]>, strikes: PreparedStrike[]) {
-        const applied: DnD5eEncounterEvent[] = [];
-        const actorId = use.request.intent.actor.instanceId;
-        use.strikes = [];
-        for (const strike of strikes) {
-            const { targetId, attack } = strike;
-            const actor = this.findEntity(actorId);
-            const target = this.findEntity(targetId);
-            if (actor.currentHp <= 0 || actor.inGrave || actor.inReserve || target.currentHp <= 0 || target.inGrave || target.inReserve) {
-                throw new Error("An attack needs a ruling at 0 HP or after a combatant left play. Cast from the sheet and use Damage.");
-            }
-            this.spendAttackRider("guidingBolt", targetId, applied);
-            if (attack === "miss") {
-                use.strikes.push({ targetId, attack });
-                continue;
-            }
-            const damage = strike.resolve(target);
-            use.strikes.push({ targetId, attack, damage: { command: damage.history, outcomes: damage.results } });
-            applied.push(...this.applyReviewedDamage(damage));
-        }
-        return applied;
-    }
-
     /** A review that every recipient prevented still commits, as an operation without events. */
     private applyReviewedDamage(reviewedDamage = this.reviewedDamage): DnD5eEncounterEvent[] {
         const { reviewer } = this;
@@ -1186,17 +1080,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const replay = effectReplay(effects, moveMark(effects, applicationId, quarryId));
         if (!replay) throw new Error("There is no mark to move. Review the board and try again.");
         return { ...replay, kind: "moveMark", affectedIds: [quarryId], references: [targetId, mark.quarryId] };
-    }
-
-    /** What a use leaves. A first save can end the caster's own new concentration at once. */
-    private resolveLasting({ change, context, endsHold }: ActionEffect) {
-        const board = rosterState(this.state);
-        const prior = normalizeEffects(board);
-        const free = endsHold && change.type === "apply" && typeof change.source === "number"
-            ? changeEffects(prior, board, { type: "endConcentration", instanceId: change.source }) : prior;
-        const next = free && changeEffects(free, board, change, context);
-        if (!next) throw new Error("Review the current effect and its timing.");
-        return effectReplay(prior, next, change) ?? undefined;
     }
 
     private resolveEffect(command: EffectChange, context?: EffectContext): ApplicationReplay {

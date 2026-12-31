@@ -1,15 +1,14 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcClassId, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { creature, creatureIntent } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { useEvent } from "../../support/useIntent.js";
 import campaignService from "src/api/campaigns/campaignService.js";
-import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { addEntity } from "../../fixtures/encounters.js";
 import { createPlayer } from "../../support/factories.js";
@@ -75,13 +74,11 @@ describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's 
     await after(1);
 
     // The GM's reviewed attack of a creature, applied and taken back.
-    const { runId } = (await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), app.gm.token).query({ mine: 0 }).expect(200)).body as EncounterHistory;
-    const [profile] = await getCombatProfiles([entityId!]);
-    const intent = creatureIntent(creature([["Longsword", text]], { name: "Captain", templateId: entityId! }),
-      { kind: "attack", grade: "hit", damage: { by: "rolled", totals: [7] } }, []);
-    expect(await t.send([{ type: "useAction", values: { useId: crypto.randomUUID(), controllerRevision: profile.controllerRevision,
-      intent: { ...intent, turn: turnToken(rosterState(await t.stored()), runId!)!, actor: { instanceId: captain, templateId: entityId! },
-        targets: [{ instanceId: 0, templateId: app.id }] }, defenses: { status: "known", targetId: 0, defenses: [] } } }], undefined, true)).toEqual({ success: true });
+    const blow = await useEvent(t.encounterId, { instanceId: captain, templateId: entityId! }, {
+      source: { kind: "creatureAction", section: "action", name: "Longsword" }, payment: { kind: "none" },
+      rows: [{ step: 0, target: { instanceId: 0, templateId: app.id }, outcome: "landed" }], totals: [{ step: 0, result: 0, amount: 7 }],
+    }, { defenses: [{ step: 0, facts: { status: "known", targetId: 0, defenses: [] } }] });
+    expect(await t.send([blow], undefined, true)).toEqual({ success: true });
     expect(await t.checks()).toHaveLength(due + (asks ? 1 : 0));
     const hit = await app.read();
     expect(hit.play.primalBeast?.hp).toBe(beast.hp);

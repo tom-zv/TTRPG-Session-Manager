@@ -1,5 +1,4 @@
 import type { Consequences, HistoryOutcome, OutcomeKind } from "shared/DTO/encounterHistory.js";
-import { grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
@@ -44,7 +43,7 @@ interface Comparison {
 /** Everyone an action was recorded for, with or without a result. Never who only made it. */
 export function recipientsOf(action: ActionRecord): Set<number> {
   const recipients = new Set(action.reviewedDamage?.outcomes.map(result => result.targetId));
-  for (const { instanceId } of action.actionUse?.request.intent.targets ?? []) recipients.add(instanceId);
+  for (const id of action.actionUse?.targets ?? []) recipients.add(id);
   for (const event of action.appliedEvents) {
     if (isEntityEvent(event)) recipients.add(event.values.targetId);
     if (event.type === "removeEntity") recipients.add(event.values.instanceId);
@@ -130,14 +129,10 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     return (["hidden", "status"] as const).find(display => shown.includes(display)) ?? "exact";
   }
 
-  // A target of a divided grant may have kept its own temporary HP. Say the same of it either way.
-  for (const { actionUse } of targets) {
-    const intent = actionUse?.request.intent;
-    if (viewer.isGm || !intent || !grantsTempHp(intent.definition.key)) continue;
-    for (const { instanceId } of intent.targets) {
-      const row = member(instanceId);
-      if (row && hpShown(row) !== "exact") unspoken(instanceId);
-    }
+  // Someone offered temporary HP may have kept their own. Say the same of it either way.
+  if (!viewer.isGm) for (const id of targets.flatMap(({ actionUse }) => actionUse?.grantsTempHp ?? [])) {
+    const row = member(id);
+    if (row && hpShown(row) !== "exact") unspoken(id);
   }
 
   const shownBefore = publicIdentities(before.entityStates, profiles);

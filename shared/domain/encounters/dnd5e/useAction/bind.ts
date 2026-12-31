@@ -40,12 +40,9 @@ function askSheet(sheet: PcSheet, command: PcSheetCommand, pool: PcPoolView | un
   let play = { ...sheet.play, spent: { ...sheet.play.spent } };
   if (pool?.spent && pool.capacity) setPoolSpent(play.spent, pool, Math.min(pool.spent, pool.capacity) - 1);
   const companion = liveCompanion(sheet);
-  const { bonus: _bonus, action: _action, attacks: _attacks, ...turn } = companionTurn(play) ?? {};
-  if (companion && companionTurn(play)) play = withCompanionTurn(play, companion, turn);
-  if (play.paladin?.turn) {
-    const { action: _spent, "bonus action": _bonusSpent, ...rest } = play.paladin.turn;
-    play.paladin = { ...play.paladin, turn: rest, slotCast: false };
-  }
+  const turn = companionTurn(play);
+  if (companion && turn) play = withCompanionTurn(play, companion, { ...turn, bonus: undefined, action: undefined, attacks: undefined });
+  if (play.paladin?.turn) play.paladin = { ...play.paladin, turn: { ...play.paladin.turn, action: undefined, "bonus action": undefined }, slotCast: false };
   return previewPcSheetCommand({ ...sheet, play }, command);
 }
 

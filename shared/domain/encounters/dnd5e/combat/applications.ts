@@ -442,7 +442,6 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!base.value.endsWhen) delete base.value.endsWhen;
     const app: EffectApplication = {
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }),
-      ...((cast?.name === "bladeWard" || cast?.name === "blindnessDeafness" || cast?.name === "colorSpray" || cast?.name === "rayOfSickness") && { originalTracking: true }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,
@@ -477,7 +476,6 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     const app = draft.applications.find(a => a.id === change.applicationId);
     if (!app || change.revision !== app.revision) return null;
     app.revision++;
-    if (change.type !== "remove") delete app.originalTracking;
     if (change.type === "edit") {
       const updated = resolveEdit(app.snapshot, change.overrides ?? {}, context);
       if (!updated) return null;

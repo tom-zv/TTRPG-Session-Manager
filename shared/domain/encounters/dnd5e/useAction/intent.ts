@@ -46,7 +46,7 @@ const row = object({
 
 const effect = variants("kind", {
   spell: object({ kind: oneOf("spell"), variant: optional(text(64)) }),
-  conditions: object({ kind: oneOf("conditions"), conditions: list(oneOf(...STANDARD_CONDITIONS), 1) }),
+  conditions: object({ kind: oneOf("conditions"), conditions: list(oneOf(...STANDARD_CONDITIONS.filter(name => name !== "exhaustion")), 1) }),
 });
 
 const added = (fields: Record<string, Check>) => object({ kind: () => [], target: member, ...fields });

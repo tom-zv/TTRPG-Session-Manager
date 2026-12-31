@@ -4,6 +4,8 @@ import type { PublicIdentity } from "shared/domain/encounters/dnd5e/publicIdenti
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { KeptPool } from "shared/DTO/encounterHistory.js";
+import type { CastTest } from "shared/domain/dnd5e/spellCast.js";
+import type { UseActionRequest, UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { PaidReaction } from "src/api/pcSheets/pcReactionUse.js";
 import type { PreparedDamage } from "../damageRequest.js";
@@ -109,20 +111,24 @@ export interface NewAction extends ActionRun, EncounterOperation {
   reversal?: ActionReversal;
   /** Absent on amount-only hits and every other action. */
   reviewedDamage?: ReviewedDamage;
-  /** Private original intent. The public replay contains its board consequences only. */
+  /** A spell, feature or creature's action as it was applied. Private: the public replay has its board consequences only.
+   * History, Activity and Undo read this and the events. Nothing here is looked up again. */
   actionUse?: {
-    request: import("shared/domain/encounters/dnd5e/useActionRequest.js").UseActionRequest;
+    /** As accepted. Its `useId` finds a repeated request. */
+    request: UseActionRequest;
     label: string;
-    alreadyMarked?: boolean;
-    attack?: "hit" | "critical" | "miss";
-    /** In casting order. Misses have no damage review, prevented hits have a zero outcome. */
-    strikes?: ({ targetId: number; attack: "miss" } | { targetId: number; attack: "hit" | "critical"; damage: ReviewedDamage })[];
-    /** What the save after the attack dealt, to everyone who failed and was still up. Absent when it reached nobody. */
-    blast?: ReviewedDamage;
-    /** The player whose submission the GM approved. Private. */
-    requestedBy?: number;
-    /** The targets that submission named, for a use whose other targets the player is never told. */
-    requestedTargets?: number[];
+    /** The sheet had paid before, so nothing is given back. */
+    marked?: true;
+    /** The player whose request the GM applied, and whom that request named. The rest of the use is never told to players. */
+    approval?: { requestedBy: number; targets: number[] };
+    /** Everyone the use touched or tested. */
+    targets: number[];
+    /** Offered temporary HP, whether they took it or kept their own. */
+    grantsTempHp?: number[];
+    /** What it rested on beyond what its events write. */
+    observed: { read: string[]; write: string[] };
+    /** In order, with the reviewed damage of each. */
+    steps: { step: number; test: CastTest["kind"] | null; rows: { targetId: number; outcome?: UseOutcome }[]; damage: ReviewedDamage[] }[];
   };
   /** Exact sheet counters changed by a reaction or action. */
   sheetUse?: SheetUse;

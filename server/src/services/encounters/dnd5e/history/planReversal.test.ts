@@ -13,7 +13,7 @@ import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import type { PcClassId, PcFeatureId, PcPoolId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcPoolId, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { expireVolumeTriggers } from "shared/domain/encounters/dnd5e/pcWizard/volumePowers.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { classId as arcane, wizardBuild, wizardPlay, wizardSheet } from "shared/domain/encounters/dnd5e/pcWizard/fixtures.testSupport.js";
@@ -28,7 +28,6 @@ import { addEntity, combatProfile, damage, encounterEntity, encounterState, remo
 import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
 import { prepareDamageRequest, type PreparedDamage } from "../damageRequest.js";
 import { effectDelta, effectReplay, isPlacement, opensTurn } from "../dnd5eRequestExecutor.js";
-import { hexKey } from "./dependencyKeys.js";
 import { deriveAction } from "./deriveAction.js";
 import type { DruidStand } from "./druidHistory.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
@@ -1089,37 +1088,32 @@ test("A player can undo and redo a third save but cannot reverse an unpaired sta
   expect(previewReversal(context, "undo", record(stable).operationId)).toMatchObject({ ok: false, reason: "forbidden" });
 });
 
-test("A player's Spare the Dying on an ally reverses with both counters, and a repeat cast protects the first", () => {
-  const { context, journal, preview, commit, profilesByTemplateId, record } = table();
+test("A player takes back what they did for a friend while both are still that, and a later use of the same HP goes first", () => {
+  const { context, journal, preview, commit, profilesByTemplateId } = table();
   context.viewer = player;
   profilesByTemplateId.set(101, combatProfile(101, { role: "pc" }));
-  Object.assign(context.state.entityStates[1], { currentHp: 0, affiliation: "ally", deathSaveSuccesses: 1, deathSaveFailures: 2 });
-  const cast = () => journal([{ type: "stabilize", values: { targetId: 1 } }], undefined, {
-    label: "Spare the Dying", request: { useId: crypto.randomUUID(), controllerRevision: 0, intent: {
-      version: 1, actor: { instanceId: 0, templateId: 100 }, targets: [{ instanceId: 1, templateId: 101 }],
-      source: { kind: "pcSpell", spellId: "spare" as PcSpellId, sourceId: "cleric" as PcSpellSourceId },
-      definition: { key: "xphb/spare-the-dying", revision: 1 }, fingerprint: "spell", payment: { kind: "none" },
-      turn: turnToken(rosterState(context.state), context.runId)!, rolls: { kind: "stabilize" },
-    } },
-  });
-  const { row: first, combatEvents } = cast();
-  const { row: again, combatEvents: repeated } = cast();
-  expect([...combatEvents, ...repeated]).toEqual([]);
+  Object.assign(context.state.entityStates[1], { currentHp: 4, affiliation: "ally" });
+  const target = { instanceId: 1, templateId: 101 };
+  const use = (...events: DnD5eEncounterEvent[]) => journal(events, undefined, {
+    label: "Mend", targets: [1], steps: [], observed: { read: ["vitals:1"], write: [] },
+    request: { useId: crypto.randomUUID(), controllerRevision: 0, intent: { runId: context.runId, actor: { instanceId: 0, templateId: 100 },
+      source: { kind: "feature", featureId: "mend" as PcFeatureId }, payment: { kind: "none" }, rows: [{ step: 0, target }], totals: [], effect: null, added: [] } },
+  }).row;
+  const first = use({ type: "heal", values: { targetId: 1, amount: 3 } });
+  // It healed nothing, and still rested on the HP the first one left.
+  const again = use();
   expect(previewReversal(context, "undo", first.operationId)).toMatchObject({ reason: "dependency", blockerId: again.operationId });
   commit(preview("undo", again));
-  expect(context.state.entityStates[1].stable).toBe(true);
-  commit(preview("undo", first));
-  expect(context.state.entityStates[1]).toMatchObject({ deathSaveSuccesses: 1, deathSaveFailures: 2 });
-  expect(context.state.entityStates[1].stable).toBeUndefined();
-  commit(preview("redo", first));
-  expect(context.state.entityStates[1]).toMatchObject({ stable: true, deathSaveSuccesses: 0, deathSaveFailures: 0 });
-  commit(preview("redo", again));
-  const hit = record(damage(1, 1));
-  expect(previewReversal(context, "undo", again.operationId)).toMatchObject({ reason: "dependency", blockerId: hit.operationId });
-  commit(preview("undo", hit));
-  expect(context.state.entityStates[1].stable).toBe(true);
+  const refused = () => expect(previewReversal(context, "undo", first.operationId)).toMatchObject({ reason: "forbidden" });
+  Object.assign(context.state.entityStates[1], { hidden: true });
+  refused();
+  Object.assign(context.state.entityStates[1], { hidden: false });
+  const own = profilesByTemplateId.get(100)!;
   profilesByTemplateId.set(100, combatProfile(100, { role: "pc" }));
-  expect(previewReversal(context, "undo", again.operationId)).toMatchObject({ reason: "forbidden" });
+  refused();
+  profilesByTemplateId.set(100, own);
+  commit(preview("undo", first));
+  expect(context.state.entityStates[1].currentHp).toBe(4);
 });
 
 test("Undo and redo restore the interrupted schedule and invalidate each previous grant exactly once", () => {
@@ -1717,31 +1711,6 @@ test("an older row that did not say which turns its effect counted is protected 
   removed.writeKeys = [...removed.writeKeys.filter(key => !/round:|anchorKnown/.test(key)), "linkEdit:timing:0:start"];
   const extra = game.turns(1);
   expect(blockerOf(game, "undo", removed)).toBe(extra.operationId);
-});
-
-test("a hit holds the Hex it was judged by, in rows from before hits asked for it too, but not the turns it ran down in", () => {
-  const hex: EffectPreset = { name: "Hex", duration: { kind: "rounds", count: 600, anchor: "source", boundary: "start" } };
-  const hitBy = (game: Fight, caster: number) => {
-    const hit = game.play(damage(2, 5));
-    hit.readKeys.push(hexKey(caster, 2));
-    return hit;
-  };
-  const game = twoTurns([22, 17, 8]);
-  const cast = game.apply(hex, 0, 2);
-  expect(cast.writeKeys.filter(key => key.includes("hex"))).toEqual([]);
-  hitBy(game, 1);
-  expect(blockerOf(game, "undo", cast)).toBeUndefined();
-  const hit = hitBy(game, 0);
-  expect(blockerOf(game, "undo", cast)).toBe(hit.operationId);
-
-  const later = twoTurns([22, 17, 8]);
-  later.apply(hex, 0, 2);
-  const turn = later.turns(3);
-  expect(left(later)).toEqual([599]);
-  hitBy(later, 0);
-  expect(blockerOf(later, "undo", turn)).toBeUndefined();
-  const removed = later.remove("Hex");
-  expect(blockerOf(later, "undo", removed)).toBeUndefined();
 });
 
 test("a dead source without a score is protected where its own record counts it, at zero or behind everyone", () => {

@@ -5,15 +5,14 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { directBenefitTarget, restorationCause } from "shared/domain/encounters/dnd5e/useActionRequest.js";
-import { controlsEntity, hpDisplayFor, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
+import { isFriend } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { controlsEntity, hpDisplayFor, isInPlay, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { ArtificerStand } from "src/api/pcSheets/artificerReaction.js";
 import { planArtificerPayments } from "./artificerPayments.js";
 import { planArtificerFields, type artificerFieldStands } from "./artificerFieldReplay.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
-import { grantsTempHp } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
@@ -135,15 +134,14 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     if (!owner || owner.templateId !== change.entityId || owner.hidden || owner.inGrave || owner.inReserve || !controls(change.instanceId)) return false;
   }
   if (action.actionUse) {
-    const { actor, targets } = action.actionUse.request.intent;
+    // They applied it directly, so it only helped friends. Whoever is still their own caster among friends may take it back.
+    const { targets, request: { intent: { actor } } } = action.actionUse;
     const caster = entity(actor.instanceId);
-    if (action.actionUse.attack || !caster || caster.templateId !== actor.templateId ||
-        caster.inGrave || caster.inReserve || caster.hidden || !controls(actor.instanceId)) return false;
-    for (const target of targets) {
-      const recipient = entity(target.instanceId);
-      if (!recipient || recipient.templateId !== target.templateId ||
-          !directBenefitTarget(recipient, profile(target.instanceId))) return false;
-    }
+    return !!caster && caster.templateId === actor.templateId && !caster.hidden && isInPlay(caster) && controls(actor.instanceId) &&
+      targets.every(id => {
+        const target = entity(id);
+        return !!target && isFriend(target, profile(id));
+      });
   }
   if (action.reviewedDamage) {
     // Recipients that took nothing have no event below, and an amount-only event cannot check its source.
@@ -168,10 +166,6 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
   for (let index = 0; index < appliedEvents.length; index++) {
     const event = appliedEvents[index];
     const preceding = appliedEvents[index - 1];
-    // A divided grant reaches allies the player does not run. The caster and each side are checked above.
-    const divided = action.actionUse?.request.intent;
-    if (event.type === "setTempHp" && divided && grantsTempHp(divided.definition.key) &&
-        divided.targets.some(target => target.instanceId === event.values.targetId)) continue;
     if (event.type === "moveToGrave" && (preceding?.type === "damage" || preceding?.type === "setCurrentHp") &&
         preceding.values.targetId === event.values.targetId) {
       // Check the cascade while the caster is still in play. Earlier burials
@@ -187,7 +181,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     }
     if (event.type === "effectChange") {
       const change = event.values;
-      if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, change, action.actionUse?.request.intent)) return false;
+      if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, change)) return false;
       // Only server-generated consequences may accompany a hit or guarded turn.
       if (change.kind === "hit") {
         if (preceding?.type !== "damage" && preceding?.type !== "setCurrentHp" && preceding?.type !== "setDeathSaves") return false;
@@ -208,11 +202,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         const cast = action.wizard?.some(row => row.use === "mark" && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
           && [...change.affectedIds, ...change.references].includes(row.instanceId)
           && appliedEvents.every(other => other.type === "effectChange" || (other.type === "setTempHp" && other.values.targetId === row.instanceId)));
-        // A Use that grants temporary HP leaves its effect beside that grant, on its own caster.
-        const use = action.actionUse?.request.intent;
-        const granted = use?.rolls.kind === "tempHp" && appliedEvents.every(other => other === event ||
-          (other.type === "setTempHp" && other.values.targetId === use.actor.instanceId));
-        if (appliedEvents.length !== 1 && !paired && !cast && !granted) return false;
+        if (appliedEvents.length !== 1 && !paired && !cast) return false;
       }
       // Only a new preset requires control of its caster. Existing applications
       // can be edited by any participant, even when the edit changes the source.
@@ -228,15 +218,6 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         (consequence && (consequence.type !== "effectChange" || consequence.values.kind !== "turn")) ||
         !turnAccess(rosterState(before), viewer,
         id => profilesByTemplateId.get(id))?.eligible) return false;
-      continue;
-    }
-    if (event.type === "stabilize") {
-      // A direct cast needs control of the caster and a visible, eligible ally, checked above and here.
-      const intent = action.actionUse?.request.intent;
-      const { targetId } = event.values;
-      const target = profile(targetId);
-      if (intent?.rolls.kind !== "stabilize" || intent.targets[0]?.instanceId !== targetId ||
-          !target || !usesDeathSaves(target) || hpDisplay(targetId) !== "exact") return false;
       continue;
     }
     if (event.type === "setDeathSaves") {
@@ -351,14 +332,6 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   });
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
-  // A separate effect can appear without touching the original application's history.
-  // Check the would-be original board on both sides of a selective correction.
-  const intent = first.actionUse?.request.intent;
-  if (targets.length === 1 && intent?.rolls.kind === "restore") {
-    const cause = restorationCause(rosterState(redo ? state : restored), intent.targets[0].instanceId,
-      id => context.profilesByTemplateId.get(id));
-    if (!cause || !isDeepStrictEqual(cause, intent.rolls.cause)) return refuse("dependency");
-  }
   if (!viewer.isGm && !playerAllowed(context, first, redo ? state : restored)) return refuse("forbidden");
   if (leavesReminderBehind(state, restored, targets, redo)) return refuse("reminder");
   const preview: ReversalPreview = {

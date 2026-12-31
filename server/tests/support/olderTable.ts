@@ -8,13 +8,13 @@ import type { PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { HANDS, knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { companionTurn } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
-import { sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { healer } from "./beastTable.js";
 import { asToken } from "./http.js";
 import { reviewed } from "../fixtures/lifecycle.js";
 import { hunt, rebuild, type OlderCompanion } from "./markedHunt.js";
+import { printedSpell } from "./useIntent.js";
 import { pinnedData } from "./pinnedPcCatalog.js";
 
 export const ok = { success: true };
@@ -32,7 +32,7 @@ export async function olderTable(kind: OlderCompanion, { parent = "Ranger", leve
     return { type: "bond", beastId: results[0].entityId! };
   };
   await app.command({ kind: "primalBeast", expected: (await app.read()).revisions, action: await bring() }).expect(200);
-  await app.hold(sheetSpell("cure", "cure", { spellId: app.printing("Cure Wounds", "XPHB") }), sheetSpell("word", "word", { spellId: app.printing("Healing Word", "XPHB") }),
+  await app.hold(printedSpell("cure", "Cure Wounds", 1, app.printing("Cure Wounds", "XPHB")), printedSpell("word", "Healing Word", 1, app.printing("Healing Word", "XPHB")),
     { id: "shield", name: "Shield", source: "XPHB", spellId: app.printing("Shield", "XPHB") });
   if (levels) await rebuild(app.id, held => {
     const { build } = knight(levels);
@@ -92,7 +92,7 @@ export async function olderTable(kind: OlderCompanion, { parent = "Ranger", leve
   const board = (change: DnD5eEncounterEvent) => t.board.send(change);
   /** A healing spell cast through the board on its caster, which its history can take back. */
   const heal = async (id: "cure" | "word") => {
-    expect(await t.send([await (await healer(app, t)).reviewedHeal(id)])).toEqual(ok);
+    expect(await t.send([await healer(app, t).reviewedHeal(id)])).toEqual(ok);
     return last();
   };
   if (levels && track) await paladin({ kind: "turn", step: "start" });

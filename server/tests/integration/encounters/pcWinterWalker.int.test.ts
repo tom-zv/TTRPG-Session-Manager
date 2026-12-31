@@ -1,16 +1,13 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
-import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { WinterCasting } from "shared/DTO/pcSheets/winterWalker.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
-import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { sheetIntent, sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
+import { castOf, printedSpell, useEvent } from "../../support/useIntent.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
-import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
@@ -273,17 +270,11 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
 
   test("a reviewed Use of another spell gives neither temporary HP nor a form", async () => {
     const app = await winterHunt();
-    await app.hold(sheetSpell("bless", "bless", { spellId: app.printing("Bless", "XPHB"), magic: undefined }));
+    await app.hold(printedSpell("bless", "Bless", 1, app.printing("Bless", "XPHB")));
     const t = await table(app);
-    const sheet = await app.read();
-    const bless = sheet.calculated.spells.find(row => row.name === "Bless")!;
-    const state = await t.stored();
-    const { runId } = (await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), app.owner.token).query({ mine: 0 }).expect(200)).body as EncounterHistory;
-    const [profile] = await getCombatProfiles([app.id]);
     const me = { instanceId: 0, templateId: app.id };
-    const intent = sheetIntent(sheet, { kind: "pcSpell", sourceId: bless.sourceId, spellId: bless.id }, { kind: "slot", poolId: "slot:1", marked: false }, { kind: "buff" });
-    expect(await t.send([{ type: "useAction", values: { useId: crypto.randomUUID(), controllerRevision: profile.controllerRevision,
-      intent: { ...intent, turn: turnToken(rosterState(state), runId!)!, actor: me, targets: [me] } } }])).toEqual({ success: true });
+    expect(await t.send([await useEvent(t.encounterId, me, { ...await castOf(await app.read(), "bless", "slot:1"),
+      rows: [{ step: 0, target: me }], effect: { kind: "spell" } })])).toEqual({ success: true });
     expect([await t.tempHp(), await t.names(), spent(await app.read())]).toEqual([0, ["Bless"], [["Level 1 spell slots", 1]]]);
   });
 

@@ -1,9 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
-import { branchOf, drainsTarget, grantsTempHp, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { isBlindnessDeafness, isRestorationCondition } from "shared/domain/encounters/dnd5e/useActionRequest.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
-import { activeConditions, endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -24,7 +22,7 @@ import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
 import type { CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { beastParts } from "./beastHistory.js";
-import { anchorKeys, boundaryKeys, deathWardKey, hexKey, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -416,9 +414,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         }
         // Only the resolved side can start a clock or save, which depends on the turn it starts in.
         const old = resolved.applications.includes(app) ? previous.find(candidate => candidate.id === app.id) : app;
-        const manualImpairment = !app.cast && isBlindnessDeafness(app);
         for (const r of app.recipients) {
-          if (manualImpairment && !r.dormant) write.add(`linkEdit:blindnessDeafness:${r.instanceId}`);
           if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
           const kept = old?.recipients.find(candidate => candidate.id === r.id);
           if (startsTiming(kept && recipientTiming(old!, kept), recipientTiming(app, r))) read.add("turn");
@@ -440,11 +436,6 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
           // Only causes of incapacitation (including unconsciousness) interact
           // with concentration and falls. Independent applications can stack.
           const effect = recipientEffect(app, r);
-          // A cure relied on the absence of other causes. Preserve this dependency
-          // across an earlier removal and a grouped Redo, even for manual effects.
-          if (!r.dormant && [...activeConditions(effect)].some(isRestorationCondition)) {
-            write.add(`linkEdit:restoration:${r.instanceId}`);
-          }
           if (effect.conditions.some(c => c.name === "incapacitated") ||
               effect.implications.some(edge => edge.child === "incapacitated")) {
             read.add(`concentration:${r.instanceId}`);
@@ -634,70 +625,11 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (!recordedBy.isGm) observeWitness();
   }
   if (actionUse) {
-    for (const { instanceId } of actionUse.request.intent.targets) observe(find(instanceId));
-    observe(find(actionUse.request.intent.actor.instanceId));
-    const { actor, targets, impairment, rolls } = actionUse.request.intent;
-    // Every use needed someone up and able to act, so whatever made them so is undone after it.
-    for (const key of ["zeroHp", "conditions", "exhaustion", "linkEdit:canAct"]) read.add(`${key}:${actor.instanceId}`);
-    // A concentration cast found the caster free or ended the earlier hold, even when nobody was affected.
-    const resolution = spellDefinition(actionUse.request.intent.definition.key)?.resolution;
-    if (resolution && "lasting" in resolution && resolution.lasting?.concentration) read.add(`concentration:${actor.instanceId}`);
-    if (rolls.kind === "tempHp" || rolls.kind === "stabilize") {
-      // Keep depends on the original balance even though it writes no HP.
-      if (rolls.kind === "tempHp") read.add(`vitals:${actor.instanceId}`);
-      read.add("turn");
-      for (const { instanceId } of targets) {
-        read.add(`conditions:${instanceId}`).add(`exhaustion:${instanceId}`);
-      }
-      if (!recordedBy.isGm) read.add("settings:visibility").add(`metadata:${targets[0].instanceId}`);
-    }
-    // Whether each target kept its own balance or took the new one, a correction around it counts the same,
-    // so what is refused later tells nothing of which it was.
-    if (grantsTempHp(actionUse.request.intent.definition.key)) {
-      for (const { instanceId } of targets) { read.add(`vitals:${instanceId}`); write.add(`vitals:${instanceId}`); }
-      if (!recordedBy.isGm) read.add("settings:visibility");
-    }
-    // Restoring a dismissed casting cannot create an overlap that the next cast ruled out.
-    if (rolls.kind === "restore") {
-      const [target] = targets;
-      read.add("turn");
-      read.add(`linkEdit:restoration:${target.instanceId}`).add(`linkEdit:blindnessDeafness:${target.instanceId}`).add(`conditions:${target.instanceId}`);
-      if (!recordedBy.isGm) read.add(`metadata:${target.instanceId}`);
-    }
-    // Its branch was judged by the target's HP, also where it wrote none, and a death by there being no Death Ward.
-    if (rolls.kind === "threshold") {
-      read.add("turn");
-      for (const { instanceId } of targets) {
-        read.add(`vitals:${instanceId}`);
-        if (branchOf(actionUse.request.intent.definition.key, rolls)?.does === "dies") read.add(deathWardKey(instanceId));
-      }
-    }
-    if (impairment && rolls.kind === "save") {
-      for (const mark of rolls.marks) if (mark.mark === "fail") read.add(`linkEdit:blindnessDeafness:${mark.instanceId}`);
-    }
-    // A miss still depends on earlier rolls having spent the attacker's Disadvantage
-    // and any Advantage against this particular target.
-    if (actionUse.attack || actionUse.strikes) read.add(`linkEdit:viciousMockery:${actionUse.request.intent.actor.instanceId}`);
-    const observeAttack = (targetId: number, hit: boolean, ward?: number) => {
-      // With or without the die, a hit was judged by whether the caster's Hex was on the target.
-      if (hit) read.add(hexKey(actor.instanceId, targetId));
-      read.add(`linkEdit:guidingBolt:${targetId}`).add(`linkEdit:bladeWard:${targetId}`);
-      if (ward !== undefined) read.add(`linkEdit:pending:${ward}`);
-    };
-    if (actionUse.attack && rolls.kind === "attack") {
-      observeAttack(targets[0].instanceId, actionUse.attack !== "miss", rolls.bladeWard);
-      // Healed or not, the hit was judged by whether its caster could regain HP.
-      if (actionUse.attack !== "miss" && drainsTarget(actionUse.request.intent.definition.key)) read.add(`linkEdit:chillTouch:${actor.instanceId}`);
-    }
-    // Every strike checked that both combatants were still up, even on a miss or immunity.
-    if (actionUse.strikes) {
-      read.add(`vitals:${actionUse.request.intent.actor.instanceId}`);
-      for (const [index, { targetId, attack }] of actionUse.strikes.entries()) {
-        observeAttack(targetId, attack !== "miss", (rolls.kind === "attackSave" ? rolls.strike : rolls.kind === "attacks" ? rolls.attacks[index] : undefined)?.bladeWard);
-        read.add(`vitals:${targetId}`);
-      }
-    }
-    // Even a missed attack or healing at full HP is a recorded decision.
+    const { actor } = actionUse.request.intent;
+    for (const id of [...actionUse.targets, ...actionUse.approval?.targets ?? [], actor.instanceId]) observe(find(id));
+    for (const key of actionUse.observed.read) read.add(key);
+    for (const key of actionUse.observed.write) write.add(key);
+    // Even a miss or healing at full HP is a recorded decision.
     write.add(`use:${operation.operationId}`);
   }
   // This reaction needs the drake beside its Ranger, whatever its wounds.

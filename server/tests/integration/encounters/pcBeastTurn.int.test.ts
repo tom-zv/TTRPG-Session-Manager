@@ -1,11 +1,7 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { sheetIntent, sheetSpell } from "shared/domain/encounters/dnd5e/useAction/fixtures.testSupport.js";
-import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { castOf, printedSpell, useEvent } from "../../support/useIntent.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -30,7 +26,7 @@ async function secondRanger(t: Awaited<ReturnType<typeof master>>) {
   }).expect(201);
   const { templateId } = (created.body as { entity: { templateId: number } }).entity;
   const { build } = await app.read();
-  build.spellSources[0].spells.push(sheetSpell("cure", "cure", { spellId: app.printing("Cure Wounds", "XPHB") }));
+  build.spellSources[0].spells.push(printedSpell("cure", "Cure Wounds", 1, app.printing("Cure Wounds", "XPHB")));
   await withTransaction(dnd5ePool, connection => storePcBuild(connection, templateId, build, 1));
   const instanceId = (await t.stored()).nextInstanceId;
   await t.board.send(addEntity(templateId));
@@ -470,15 +466,9 @@ describe.skipIf(!existsSync(pinnedData))("a bound revised Beast Master", () => {
     const { instanceId, templateId, read } = await secondRanger(t);
     await t.board.send({ type: "setCurrentHp", values: { targetId: 0, hp: 0 } });
     await t.hp(4);
-    const healer = await read();
-    const spell = healer.calculated.spells.find(row => row.id === "cure")!;
-    const intent = sheetIntent(healer, { kind: "pcSpell", sourceId: spell.sourceId, spellId: spell.id },
-      { kind: "slot", poolId: "slot:1", marked: false }, { kind: "heal", total: 7 });
-    const { runId } = (await asToken(t.app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), t.app.gm.token).query({ mine: 0 }).expect(200)).body as EncounterHistory;
-    const [{ controllerRevision }] = await getCombatProfiles([templateId]);
-    expect(await t.send([{ type: "useAction", values: { useId: crypto.randomUUID(), controllerRevision,
-      intent: { ...intent, actor: { instanceId, templateId }, turn: turnToken(rosterState(await t.stored()), runId!)!,
-        targets: [{ instanceId: 0, templateId: t.app.id }] } } }], undefined, true)).toEqual(ok);
+    const heal = await useEvent(t.encounterId, { instanceId, templateId }, { ...await castOf(await read(), "cure", slot),
+      rows: [{ step: 0, target: { instanceId: 0, templateId: t.app.id } }], totals: [{ step: 0, result: 0, amount: 7 }] });
+    expect(await t.send([heal], undefined, true)).toEqual(ok);
     expect((await t.app.read()).vitals.currentHp).toBe(7);
     expect((await t.beast())?.hp).toBe(56);
     await t.hp(2);

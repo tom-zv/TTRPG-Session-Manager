@@ -4,9 +4,8 @@ import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
-import { branchOf, damagesOnMiss, spellDefinition } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import { parseUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
-import { isDamageRequest, knownDefenseFacts } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { isUseActionRequest } from "shared/domain/encounters/dnd5e/useAction/intent.js";
+import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
@@ -327,54 +326,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     }
     case "schedule": return Object.keys(e).length === 2 && validSchedule(values);
     case "history": return Object.keys(e).length === 2 && validPreview(values);
-    case "useAction": {
-      const { useId, controllerRevision, intent, defenses, attackDefenses, saveDefenses, saveDc, proposalRevision } = values;
-      const parsed = parseUseIntent(intent);
-      const optional = [defenses, attackDefenses, saveDefenses, saveDc, proposalRevision].filter(field => field !== undefined).length;
-      if (Object.keys(e).length !== 2 || Object.keys(values).length !== 3 + optional ||
-        !historyId(useId) || !id(controllerRevision) || !parsed.ok || !historyId(parsed.value.turn.runId) ||
-        (proposalRevision !== undefined && !id(proposalRevision))) return false;
-      const { targets, rolls } = parsed.value;
-      if (!targets.length || new Set(targets.map(target => target.instanceId)).size !== targets.length) return false;
-      if (rolls.kind === "attacks") {
-        const hits = rolls.attacks.filter(row => row.grade === "hit" || row.grade === "critical");
-        return defenses === undefined && saveDefenses === undefined && saveDc === undefined &&
-          Array.isArray(attackDefenses) && attackDefenses.length === hits.length &&
-          hits.every(({ instanceId }, i) => instanceId !== undefined && knownDefenseFacts(attackDefenses[i], instanceId));
-      }
-      if (rolls.kind === "attackSave") {
-        // The attack's defenses only for a hit, and everyone's for the save.
-        const { instanceId, grade } = rolls.strike;
-        const hits = grade === "miss" ? 0 : 1;
-        return defenses === undefined && id(saveDc) && instanceId !== undefined && targets.some(target => target.instanceId === instanceId) &&
-          Array.isArray(attackDefenses) && attackDefenses.length === hits && (!hits || knownDefenseFacts(attackDefenses[0], instanceId)) &&
-          Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
-          targets.every((target, index) => knownDefenseFacts(saveDefenses[index], target.instanceId));
-      }
-      if (attackDefenses !== undefined) return false;
-      if (rolls.kind === "save") {
-        if (defenses !== undefined || !id(saveDc)) return false;
-        // Only a damaging save needs the reviewed defenses of every target.
-        const resolution = spellDefinition(parsed.value.definition.key)?.resolution;
-        if (resolution?.kind !== "save" || !resolution.damage) return saveDefenses === undefined;
-        return Array.isArray(saveDefenses) && saveDefenses.length === targets.length &&
-          targets.every(({ instanceId }, index) => knownDefenseFacts(saveDefenses[index], instanceId));
-      }
-      if (saveDefenses !== undefined) return false;
-      if (rolls.kind === "threshold") {
-        // Defenses only for a branch that deals damage. The DC also where the branch asks for no save, so it tells nothing.
-        const { key } = parsed.value.definition;
-        const resolution = spellDefinition(key)?.resolution;
-        const branch = branchOf(key, rolls);
-        return resolution?.kind === "threshold" && !!branch && targets.length === 1 &&
-          (resolution.repeats ? id(saveDc) : saveDc === undefined) &&
-          (branch.does === "damage" ? knownDefenseFacts(defenses, targets[0].instanceId) : defenses === undefined);
-      }
-      if (saveDc !== undefined) return false;
-      if (rolls.kind !== "attack") return defenses === undefined;
-      const hit = rolls.grade !== "miss" || damagesOnMiss(parsed.value.definition.key);
-      return targets.length === 1 && (hit ? knownDefenseFacts(defenses, targets[0].instanceId) : defenses === undefined);
-    }
+    case "useAction": return Object.keys(e).length === 2 && isUseActionRequest(values);
     case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);
     case "addEntity":
       return id(values.templateId) && typeof values.name === "string" && values.name.trim().length > 0 &&

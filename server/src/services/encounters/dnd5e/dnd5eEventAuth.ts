@@ -1,6 +1,5 @@
 import type { EffectDuration, EffectRules, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ApplicationReplay, GraphReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { linked } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -167,7 +166,7 @@ const namesDamage = ({ values }: Extract<DnD5eEncounterEvent, { type: "effect" }
 
 /** The recipients acted on decide, not a hidden source the replay refers to.
  * Also used by history against the would-be original board with current assignments. */
-export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationReplay, use?: UseIntent) {
+export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationReplay) {
   const { entityStates, phase } = context.state;
   if ((change.kind === "resolution" || change.kind === "turn") &&
       change.results.some(result => !context.controls(result.prompt.instanceId))) return false;
@@ -176,12 +175,8 @@ export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationR
   // separate them, so they keep the full check.
   const ids = change.kind !== "turn" ? change.affectedIds
     : change.explicitIds ?? [...change.affectedIds, ...change.references];
-  // The locked Bless review checks the exact hold being replaced. Its former recipients
-  // can now be hidden, buried or in reserve. Only the new targets and links are choices.
-  const chosen = change.kind === "manual" && use?.rolls.kind === "buff" && use.replaces
-    ? use.targets.map(target => target.instanceId) : ids;
   return phase === "running" && hasControlledCombatant(actingContext(context), entityStates) &&
-    [...chosen, ...introducedLinks(context, change)].every(id => entityStates.some(member => member.instanceId === id && isInPlay(member)));
+    [...ids, ...introducedLinks(context, change)].every(id => entityStates.some(member => member.instanceId === id && isInPlay(member)));
 }
 
 const DND5E_EVENT_AUTH_RULES = {
@@ -219,8 +214,7 @@ const DND5E_EVENT_AUTH_RULES = {
     const { actor } = intent;
     const member = context.state.entityStates.find(row => row.instanceId === actor.instanceId);
     return context.state.phase === "running" && !!member && member.templateId === actor.templateId &&
-      !member.inGrave && !member.inReserve && mayRunEntity(actingContext(context), member) &&
-      (context.isGm || !context.effect || mayChangeEffects(context, context.effect, intent));
+      !member.inGrave && !member.inReserve && mayRunEntity(actingContext(context), member);
   },
   reviewDamage: context => context.isGm || (context.state.phase === "running" &&
     hasControlledCombatant(actingContext(context), context.state.entityStates)),

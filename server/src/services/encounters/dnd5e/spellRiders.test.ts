@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
-import { actionBoardFacts } from "shared/domain/encounters/dnd5e/useActionRequest.js";
-import { changeEffects, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { encounterEntity, encounterRequest, encounterState, encounterUser, turnRequest } from "../../../../tests/fixtures/encounters.js";
 import { withRider } from "../../../../tests/fixtures/spellRiders.js";
@@ -70,60 +69,4 @@ test("Shocking Grasp ends as the target starts its turn, but an unspent Guiding 
   expect(spellRiders(engine.snapshot().effects, 1, "guidingBolt")).toHaveLength(1);
   await advance();
   expect(spellRiders(engine.snapshot().effects, 1, "guidingBolt")).toHaveLength(0);
-});
-
-test("Lesser Restoration needs one public, verified cause even when the badge and display name look the same", () => {
-  const state = encounterState([encounterEntity(0), encounterEntity(1), encounterEntity(2)]);
-  const board = withRider(state, "blindnessDeafness");
-  const target = (current: typeof board) => actionBoardFacts(current, "run", false, current.entityStates[2],
-    [current.entityStates[1]], () => ({ role: "pc", name: "Lin" }), 1).participants[0];
-  const [cast] = board.effects.applications;
-  expect(target(board).restoration).toMatchObject({ condition: "blinded", applicationId: cast.id, recipientId: cast.recipients[0].id });
-  const unmarked = structuredClone(board);
-  unmarked.effects.applications = [{ ...cast, cast: undefined }];
-  const hidden = structuredClone(board);
-  hidden.entityStates[0].hidden = true;
-  const unknown = target(unmarked);
-  expect(unknown.restoration).toBeUndefined();
-  expect(target(hidden)).toEqual(unknown);
-  const older = structuredClone(board);
-  delete older.effects.applications[0].originalTracking;
-  expect(target(older)).toEqual(target(board));
-  older.effects.applications[0].revision++;
-  expect(target(older)).toEqual(unknown);
-  const mixed = structuredClone(board);
-  mixed.effects.applications = [{ ...cast, cast: { name: "huntersMark", printing: "older" } }];
-  expect(target(mixed)).toEqual(unknown);
-  const legacy = withRider(encounterState([encounterEntity(0), encounterEntity(1, {
-    conditions: [{ name: "Blinded", duration: null, startedOnRound: null }],
-  }), encounterEntity(2)]), "blindnessDeafness");
-  expect(target(legacy)).toEqual(unknown);
-  const edited = changeEffects(board.effects, board, { type: "edit", applicationId: cast.id, revision: cast.revision,
-    overrides: { saves: [{ ...cast.snapshot.saves[0], dc: { kind: "fixed", value: 17 } }] } });
-  expect(target({ ...board, effects: edited! })).toEqual(unknown);
-  const other = changeEffects(board.effects, board, { type: "apply", source: "manual", targets: [{ instanceId: 1 }],
-    preset: { name: "Poison", conditions: [{ name: "poisoned" }, { name: "paralyzed", dependsOn: "poisoned" }] } });
-  expect(target({ ...board, effects: other! })).toEqual(unknown);
-});
-
-test.each([
-  ["colorSpray", "blinded"], ["rayOfSickness", "poisoned"],
-] as const)("Lesser Restoration recognizes an unchanged %s, even under a different display name", (name, condition) => {
-  const board = withRider(encounterState([encounterEntity(0), encounterEntity(1)]), name);
-  const [cast] = board.effects.applications;
-  const cure = (current = board) => actionBoardFacts(current, "run", false, current.entityStates[1],
-    [current.entityStates[1]], () => ({ role: "pc", name: "Lin" }), 1).participants[0].restoration;
-  expect(cure()).toEqual({ applicationId: cast.id, recipientId: cast.recipients[0].id, revision: cast.revision, condition });
-  const hidden = structuredClone(board);
-  hidden.entityStates[0].hidden = true;
-  expect(cure(hidden)).toBeUndefined();
-  const old = structuredClone(board);
-  old.effects.applications = [{ ...cast, cast: undefined, originalTracking: undefined }];
-  expect(cure(old)).toBeUndefined();
-  // An edit can leave the condition and the shared snapshot unchanged.
-  const edited = changeEffects(board.effects, board, { type: "recipient", applicationId: cast.id, revision: cast.revision,
-    recipientId: cast.recipients[0].id, overrides: { duration: { kind: "manual" } } });
-  expect(cure({ ...board, effects: edited! })).toBeUndefined();
-  const overlap = withRider(board, "colorSpray");
-  expect(cure(overlap)).toBeUndefined();
 });

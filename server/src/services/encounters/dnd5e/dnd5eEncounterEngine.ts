@@ -49,7 +49,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         validateDnD5eEvent(use);
         return async (db: SqlExecutor): Promise<EncounterOperation | undefined> => {
             const run = await actionModel.currentRun(this.state.id, db);
-            if (!run || run.runId !== use.values.intent.turn.runId) throw new Error("Reopen this encounter before using an action.");
+            if (!run || run.runId !== use.values.intent.runId) throw new Error("Reopen this encounter before using an action.");
             const saved = await actionModel.findUse(run, use.values.useId, db);
             if (!saved) return;
             if (saved.actorUserId !== user.id || !sameJson(saved.actionUse?.request, use.values)) {
@@ -188,7 +188,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
     ) {
         const changes = await executor.pcAuthority?.persist(transaction, draft);
         const publish = changes && await afterPcCommit(changes);
-        const requester = executor.actionUse?.requestedBy;
+        const requester = executor.actionUse?.approval?.requestedBy;
         if (requester === undefined) return publish;
         return () => {
             proposalChanged(draft.id, requester);
