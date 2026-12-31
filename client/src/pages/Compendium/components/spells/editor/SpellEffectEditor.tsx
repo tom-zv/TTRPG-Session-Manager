@@ -31,7 +31,9 @@ const SlotBands: React.FC<{ effect: SpellEffect; level: number; error?: string; 
               <div className={effectStyles.entryFields}>
                 <label className={effectStyles.sentence}>
                   From slot level
-                  <input type="number" min="2" max="9" required value={band.from || ""} onChange={event => set(index, { from: Number(event.target.value) })} />
+                  <span className={effectStyles.slot}>
+                    <input type="number" min="2" max="9" required className={effectStyles.number} value={band.from || ""} onChange={event => set(index, { from: Number(event.target.value) })} />
+                  </span>
                 </label>
                 <DurationFields rules={band} base={effect} change={({ duration }) => set(index, { duration })} />
                 <label className={browser.toggle}>
