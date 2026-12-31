@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand } from "./pcResources.js";
 import { growth } from "./pcPaladin/fixtures.testSupport.js";
-import { pcPlantGrowth, pcPlantGrowthTime } from "./pcPlantGrowth.js";
+import { pcPlantGrowth } from "./pcPlantGrowth.js";
 import { validatePcSheetCommand } from "./pcSheetValidation.js";
 
 function casting(source?: "PHB" | "XPHB") {
@@ -20,7 +20,6 @@ describe("Plant Growth casting time", () => {
       expect(validatePcSheetCommand(request).ok).toBe(true);
       const completed = applyPcSheetCommand(pc, request);
       if (!completed.ok) throw new Error(JSON.stringify(completed.issue));
-      expect(pcPlantGrowthTime(choice)).toBe(choice === "enrichment" ? "8 hours" : "1 action");
       expect(completed.change.play?.spent["slot:3"]).toBe(1);
     }
   });

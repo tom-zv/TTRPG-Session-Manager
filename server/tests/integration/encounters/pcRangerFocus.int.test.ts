@@ -41,7 +41,7 @@ async function marked(app: Hunt, older = false) {
 
 describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's Mark", () => {
   test.each([[12, true], [13, false]] as const)("a level %i Ranger is asked: %s to keep the mark, whichever way the damage comes", async (level, asks) => {
-    const app = await hunt({ level, master: "ranger" });
+    const app = await hunt({ level, master: true });
     await app.command({ kind: "primalBeast", action: { type: "summon", damage: "piercing" }, expected: (await app.read()).revisions }).expect(200);
     const beast = (await app.read()).play.primalBeast!;
     const t = await marked(app);

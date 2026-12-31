@@ -11,7 +11,7 @@ import { rebuild } from "../../support/markedHunt.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { castOf, printedSpell } from "../../support/useIntent.js";
 
-// What a use starts on the caster's own sheet, and what a printed spell leaves for a later one.
+// What a use leaves on the caster's own sheet, and what a printed spell leaves for a later one.
 
 afterEach(() => vi.restoreAllMocks());
 

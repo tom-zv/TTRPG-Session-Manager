@@ -6,8 +6,8 @@ import { initialPcBuild, initialPcPlayState, projectPcSheet } from "../pcSheet.j
 import { pcSpellMark, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
 import { PALADIN_MARK, PALADIN_OATHS, PALADIN_TRAITS, ebonFeature, paladinStyle, type PaladinOath, type PaladinTrait } from "./traits.js";
 
-export const HANDS = "hands" as PcManualPoolId;
-export const CHANNEL = "channel" as PcManualPoolId;
+const HANDS = "hands" as PcManualPoolId;
+const CHANNEL = "channel" as PcManualPoolId;
 export const PALADIN_ID = "paladin" as PcClass["id"];
 
 /** Synthetic grants for the command and Play tests. The SQL tests acquire the real pinned catalog. */

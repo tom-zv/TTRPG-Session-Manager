@@ -1,7 +1,7 @@
 import type { BeastMastery, BeastMasteryAnswer, PrimalBeastGrant, WeaponMasteryPick } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { pcOriginAt } from "./pcAcquire/origins.js";
-import { pcHeldMasteries, pcHoldsOwner } from "./pcMastery.js";
+import { pcHoldsOwner } from "./pcMastery.js";
 import { sameFamily, type PetFamily } from "./pcPetFamilies.js";
 
 // A Warcraft Hunter can give up one weapon mastery they hold for the mastery of their beast's family (WoW 35). The choice
@@ -15,9 +15,6 @@ type State = Omit<BeastMastery, "classId" | "featureId">;
 export function spentMastery(given: Gift | undefined, held: readonly WeaponMasteryPick[]): WeaponMasteryPick | undefined {
   return given && held.find(pick => pick.ref === given.ref && pick.key === given.key && pick.weapon === given.weapon);
 }
-
-/** The weapon whose mastery its holder can no longer use. */
-export const givenWeapon = (play: PcPlayState, build: PcBuild) => spentMastery(play.beastMastery?.given, pcHeldMasteries(build))?.weapon;
 
 const owns = (grant: PrimalBeastGrant, state: BeastMastery) => !!grant.warcraft && grant.classId === state.classId && grant.featureId === state.featureId;
 

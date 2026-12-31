@@ -39,7 +39,7 @@ const isWornForArmorClass = (row: PcInventoryRow) =>
   hasArmorBase(row) || /^(?:shield|(?:light|medium|heavy) armor)$/.test(row.rules?.category ?? "");
 
 /** What an effect's `wielder` is read from. */
-export type PcItemWielder = Pick<PcBuild, "classes" | "story">;
+type PcItemWielder = Pick<PcBuild, "classes" | "story">;
 
 /** No alignment entered, or one without the word ("Neutral"), matches nothing. */
 const isWielder = ({ classes, alignment }: ItemWielder, build: PcItemWielder | undefined): boolean =>
@@ -494,7 +494,7 @@ export const pcItemWielder = ({ classes, story }: PcBuild, alignment: string | u
  * The equipment an attack that follows its item is read with while that item is put away: as if it were equipped now, beside
  * whatever else is. Every step that asks what is in hand for such an attack must use it. Undefined for any other attack.
  */
-export function pcDrawnWeapon(
+function pcDrawnWeapon(
   build: PcBuild, rows: readonly PcInventoryRow[], attack: PcAttack, wielder: PcItemWielder,
 ): { rows: PcInventoryRow[]; modifiers: PcItemModifier[]; picks: PcActiveItemPick[] } | undefined {
   const away = attack.followsItem !== undefined ? pcAttackRow(attack, rows) : undefined;

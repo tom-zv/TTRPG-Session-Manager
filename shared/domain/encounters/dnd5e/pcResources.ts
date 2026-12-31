@@ -123,8 +123,6 @@ export interface PcCommandOptions {
   castRules?: PcCastRules;
   /** From the selected item spell in the player-visible catalog, never from the request. */
   mageItemSpell?: MageSpell & { level: number };
-  /** Only the combat transaction can pay and mark a named reaction together. */
-  reaction?: true;
   /** Allocated by the board executor under the active encounter lock. */
   wizardLive?: { effectId: number };
   wizardPick?: WizardBookPick;

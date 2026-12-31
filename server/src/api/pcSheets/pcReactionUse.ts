@@ -111,7 +111,7 @@ export async function payForReaction(
       .find(candidate => candidate.key === key && isNamedReaction(candidate));
     if (!entry) throw refuse("This reaction is no longer on the sheet.");
     return commandFor(sheet, entry, request);
-  }, { row: before, reaction: true });
+  }, { row: before });
   const { costs, pools } = reactionPayment({ locked, input, row }, payment);
   const artificer = request.artificer && row.play && artificerReaction(input.play, row.play, input.revisions.build);
   const spell = entrySpell(input, entry!) !== undefined;

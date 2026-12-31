@@ -52,7 +52,7 @@ export const isFirearm = (row: PcInventoryRow): boolean =>
 
 const isRanged = (row: PcInventoryRow): boolean => row.rules?.category === "ranged weapon";
 /** A magic staff is a simple melee weapon with its own category. */
-export const isMelee = (row: PcInventoryRow): boolean =>
+const isMelee = (row: PcInventoryRow): boolean =>
   row.rules?.category === "melee weapon" || (!isRanged(row) && row.rules?.weapon?.weaponCategory !== undefined);
 
 /**
@@ -75,7 +75,7 @@ export const heldWeapons = (rows: readonly PcInventoryRow[]) => rows.filter(isIn
 
 export type ExtraMonkWeapons = PcInventoryRowId | ReadonlySet<PcInventoryRowId>;
 
-export const isMonkWeapon = (rule: keyof typeof MONK_WEAPONS, row: PcInventoryRow, extra?: ExtraMonkWeapons) =>
+const isMonkWeapon = (rule: keyof typeof MONK_WEAPONS, row: PcInventoryRow, extra?: ExtraMonkWeapons) =>
   (typeof extra === "string" ? row.rowId === extra : extra?.has(row.rowId)) || MONK_WEAPONS[rule](row);
 
 /**

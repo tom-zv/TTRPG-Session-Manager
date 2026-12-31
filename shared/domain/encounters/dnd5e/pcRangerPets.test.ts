@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { BeastMasteryAnswer, PrimalBeastAction, PrimalBeastLongRest } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { givenWeapon } from "./pcBeastMastery.js";
-import { pcMasteryMark } from "./pcMastery.js";
+import { spentMastery } from "./pcBeastMastery.js";
+import { pcHeldMasteries, pcMasteryMark } from "./pcMastery.js";
 import { PET_FAMILIES, PET_FAMILY_IDS, type PetFamily } from "./pcPetFamilies.js";
 import { beastMaster, companion, petHunter, printed, rangerFixture, rebuilt } from "./pcRanger.testSupport.js";
 import { settleBeastAwards } from "./pcBeastAwards.js";
@@ -10,6 +10,9 @@ import { activeSpecialization, beastMastery, primalBeastCasting, primalBeastStat
 import { applyPcSheetCommand } from "./pcResources.js";
 import { projectPcSheet } from "./pcSheet.js";
 import { validatePcSheetCommand } from "./pcSheetValidation.js";
+
+/** The weapon whose mastery its holder can no longer use. */
+const givenWeapon = ({ play, build }: PcSheet) => spentMastery(play.beastMastery?.given, pcHeldMasteries(build))?.weapon;
 
 const act = (sheet: PcSheet, action: PrimalBeastAction) => applyPcSheetCommand(sheet, { kind: "primalBeast", action, expected: sheet.revisions });
 const sleep = (sheet: PcSheet, rest: PcRest) => applyPcSheetCommand(sheet, { kind: "rest", rest, expected: sheet.revisions });
@@ -122,10 +125,10 @@ describe("the weapon mastery given up for the beast's", () => {
   test("comes with the first summon and then only with a completed Long Rest", () => {
     const start = summon(petHunter(3), "wolf", answer("longbow"));
     expect(beastMastery(start)).toMatchObject({ active: true, open: false, pick: { label: "Longbow" }, property: "Slow" });
-    expect(givenWeapon(start.play, start.build)).toBe("weapon:longbow");
+    expect(givenWeapon(start)).toBe("weapon:longbow");
     const declined = summon(petHunter(3), "wolf");
     expect(beastMastery(declined)).toMatchObject({ active: false, open: false });
-    expect(givenWeapon(declined.play, declined.build)).toBeUndefined();
+    expect(givenWeapon(declined)).toBeUndefined();
     // Without the beast the closed choice stays closed at the next summon.
     const empty = projectPcSheet({ ...declined, play: { ...declined.play, primalBeast: undefined }, inventory: [] });
     const again: PrimalBeastAction = { type: "summon", family: "wolf", damage: "slashing", mastery: answer("longbow") };
@@ -166,7 +169,7 @@ describe("the weapon mastery given up for the beast's", () => {
     const alone = projectPcSheet({ ...start, play: { ...start.play, primalBeast: undefined }, inventory: [] });
     const crab = summon(alone, "crab");
     expect(beastMastery(crab)).toMatchObject({ active: false, pick: { label: "Longbow" }, property: "Slow" });
-    expect(givenWeapon(crab.play, crab.build)).toBe("weapon:longbow");
+    expect(givenWeapon(crab)).toBe("weapon:longbow");
     expect(beastMastery(summon(alone, "wolf"))).toMatchObject({ active: true });
     // A rest that keeps the Crab asks nothing, and one that brings the Wolf back finds its own mastery.
     const slept = after(crab, sleep(crab, plainLong));
@@ -200,7 +203,7 @@ describe("the weapon mastery given up for the beast's", () => {
     });
     const gone = weapons(start, "pike", "maul");
     expect(beastMastery(gone)).toMatchObject({ active: false, open: false, pick: undefined, property: "Slow" });
-    expect(givenWeapon(gone.play, gone.build)).toBeUndefined();
+    expect(givenWeapon(gone)).toBeUndefined();
     expect(beastMastery(weapons(start, "pike", "whip"))).toMatchObject({ active: true, pick: { weapon: "weapon:whip" } });
     expect(beastMastery(weapons(gone, "maul", "whip"))).toMatchObject({ active: true, pick: { weapon: "weapon:whip" } });
     expect(beastMastery(weapons(start))).toMatchObject({ active: false, open: false, property: "Slow" });

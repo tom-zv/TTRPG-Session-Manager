@@ -28,7 +28,7 @@ export function applyPaladinAuras(build: PcBuild, conditions: PaladinConditions,
 }
 
 // The importer labels granted defenses with this restriction. Leave identical damage types from items and other sources in place.
-export const PALADIN_AURA_NOTE = "In your Aura of Protection, inactive while Incapacitated";
+const PALADIN_AURA_NOTE = "In your Aura of Protection, inactive while Incapacitated";
 const redemption = "Emissary of Redemption · From other creatures still under its protection";
 
 /** Name a single all-damage effect once in Play. Keep individual types in the board's damage calculation. */

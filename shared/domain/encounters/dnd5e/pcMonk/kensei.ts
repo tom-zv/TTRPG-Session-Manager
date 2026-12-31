@@ -35,7 +35,7 @@ export function kenseiIssue(build: PcBuild, only: (ref: PcOriginRef) => boolean)
 }
 
 /** A magic or renamed copy follows the catalog's weapon type. Only an exact word or phrase counts. */
-export function kenseiRows(monk: PcMonk, rows: readonly PcInventoryRow[]): PcInventoryRow[] {
+function kenseiRows(monk: PcMonk, rows: readonly PcInventoryRow[]): PcInventoryRow[] {
   const types = picks(monk).map(pick => pick.value.slice("weapon:".length)).filter(Boolean);
   if (!types.length) return [];
   return rows.filter(row => {

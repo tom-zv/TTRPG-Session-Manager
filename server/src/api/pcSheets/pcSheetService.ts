@@ -742,7 +742,7 @@ async function settleMaxHp(
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet, catalog?: PcCastingLookup) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
-  live?: { row: PcSheetRow; reaction?: true; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"]; markLive?: true },
+  live?: { row: PcSheetRow; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"]; markLive?: true },
 ) {
   const bookWrite = typeof command !== "function" && command.kind === "wizardBook";
   const stoneWrite = typeof command !== "function" && writesStone(command);
@@ -818,7 +818,6 @@ export async function commandOnLockedSheet(
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, artificerLive: live?.artificerLive,
     druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), castRules: { catalog }, mageItemSpell,
-    reaction: live?.reaction,
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
   // A mark ends on its board in one operation with the payment. Paid from anywhere else, it would run on.

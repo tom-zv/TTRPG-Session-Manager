@@ -7,7 +7,6 @@ import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applica
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { readPcSheetRow, storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
@@ -37,9 +36,6 @@ export async function rebuild(id: number, change: (build: PcBuild) => void) {
   await withTransaction(dnd5ePool, connection => storePcBuild(connection, id, saved, row.buildRevision + 1));
 }
 
-/** Who holds the revised Beast Master: its own Ranger, or a Warcraft Hunter with Beast Mastery or, for Survival, the Ranger's on loan. */
-export type BeastRoute = "ranger" | "mastery" | "survival";
-
 /** An older subclass that either parent borrows: the 2014 Beast Master with one of its two companions, or the Drakewarden. */
 export type OlderCompanion = "phb" | "tce" | "drake";
 
@@ -68,14 +64,11 @@ async function olderAcquisitions(older: OlderCompanion, sheet: PcSheet, build: P
 }
 
 /** A character with the free Hunter's Mark, bound beside a goblin and an ogre. Instance 0 is the caster. */
-export async function hunt({ master = false, older, klass = master && master !== "ranger" ? "Hunter" : "Ranger", second = false, level = 17, winter = false }:
-  { klass?: "Ranger" | "Hunter" | "Demon Hunter"; second?: boolean; level?: number; winter?: boolean; master?: BeastRoute | false; older?: OlderCompanion } = {}) {
-  // A Hunter's weapon masteries, one of which can pay for the beast's, are offered from the item file.
-  const pets = master === "mastery" || master === "survival";
+export async function hunt({ master = false, older, klass = "Ranger", second = false, level = 17, winter = false }:
+  { klass?: "Ranger" | "Hunter" | "Demon Hunter"; second?: boolean; level?: number; winter?: boolean; master?: boolean; older?: OlderCompanion } = {}) {
   const borrowed = older === "drake" ? "Drakewarden|FTD" : "Beast Master|PHB";
   const app = await pinnedWorld({ classFile: pinnedClasses(...older ? [["ranger", "PHB", borrowed]] as [string, string, ...string[]][] : [], ["ranger", "XPHB", ...older ? [borrowed] : winter ? ["Winter Walker|FRHoF"] : master ? ["Beast Master|XPHB"] : []], ...klass === "Ranger" ? []
-    : [["hunter", "WoW", ...master === "mastery" ? ["Beast Master|WoW"] : []], ["demonhunter", "WoW", "Demon Hunter|WoW"]] as [string, string, ...string[]][]),
-  ...(pets && { baseItems: (JSON.parse(readFileSync(join(pinnedData, "items-base.json"), "utf8")) as { baseitem: object[] }).baseitem }) });
+    : [["hunter", "WoW"], ["demonhunter", "WoW", "Demon Hunter|WoW"]] as [string, string, ...string[]][]) });
   const rows = ["xphb", "phb"].flatMap(book => parse5eToolsSpells(JSON.parse(readFileSync(join(pinnedData, `spells/spells-${book}.json`), "utf8"))));
   const revised = master || older ? ["Bless", "Cure Wounds", "Healing Word", "Shield", "Fire Bolt"] : ["Bless"];
   const { results } = await import5eToolsSpells(rows.filter(row => row.name === mark ||
@@ -86,18 +79,16 @@ export async function hunt({ master = false, older, klass = master && master !==
   const { build, expectedRevision } = app.levelTo(blank, option, level);
   const early = klass === "Demon Hunter";
   if (early) build.classes[0].subclass = pcBuildOrigin((await app.previewOptions()).find(row => row.kind === "subclass" && row.name === klass)!);
-  const acquire = [app.asks({ build, entity: blank.entity }, option, pets
-    ? [picks(option.choices.find(isPcMasteryChoice)!.key, ["weapon:longbow", "Longbow"], ["weapon:shortsword", "Shortsword"])] : undefined)];
+  const acquire = [app.asks({ build, entity: blank.entity }, option)];
   if (master) {
     const options = await app.previewOptions();
-    const subclass = options.find(row => row.kind === "subclass" && row.name === "Beast Master" && row.source === (master === "mastery" ? "WoW" : "XPHB"))!;
+    const subclass = options.find(row => row.kind === "subclass" && row.name === "Beast Master" && row.source === "XPHB")!;
     build.classes[0].subclass = pcBuildOrigin(subclass);
     const base = { build, entity: blank.entity };
     acquire.push(app.asks(base, subclass));
     const feature = (name: string) => options.find(row => row.kind === "subclassFeature" && row.name === name)!;
     acquire.push(app.asks(base, feature("Beast Master")), app.asks(base, feature("Primal Companion"),
-      // A Hunter's pet family decides the form.
-      pets ? undefined : [picks("branch.primal-companion", ["beast-of-the-land", "Beast of the Land"])]));
+      [picks("branch.primal-companion", ["beast-of-the-land", "Beast of the Land"])]));
   }
   if (winter) {
     const options = await app.previewOptions();
