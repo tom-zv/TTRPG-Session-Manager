@@ -6,7 +6,6 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { paysFor } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { printedNeeds } from "shared/domain/dnd5e/featureUse.js";
-import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
@@ -61,7 +60,6 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
         return [...valid.ok ? [] : [`${key}: ${JSON.stringify(valid)}`], ...lists.length ? [] : [`${key}: nobody holds it`], ...unpaid, ...unshown(key, content.metadata)];
       }
       // `classFeature:turn undead|cleric|xphb|2|xphb`: whatever that class prints, with its counters and its other uses.
-      // A subclass feature may also name what its own subclass has.
       const [, ...family] = /\|([^|]+)\|([^|]+)\|/.exec(key)!;
       const classRows = (of: string) => rows.filter(row => row.key === `class:${of}` || row.key.startsWith("classFeature:") && row.key.includes(`|${of}|`));
       const kin = classRows(family.join("|"));

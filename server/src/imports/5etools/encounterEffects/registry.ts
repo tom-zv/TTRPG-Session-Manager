@@ -9,8 +9,8 @@ export const registry: Record<Family, BuildPack> = { features, items, monsters }
 // promoting its revision here. The items and monsters also carry what the spells they cast leave.
 export const reviewed = {
   features: {
-    revision: "83c8b04a2c7ea22f13cbca2c879cf1bb643cd0156887a525a07ea2e43cdcc105",
-    candidates: 1443, effects: 119, mapped: 292, excluded: 1215,
+    revision: "5350c5cda42781c9cdc746a071619362428a54fcabd968e58d0c7d945efe8d16",
+    candidates: 1443, effects: 89, mapped: 237, excluded: 1268,
   },
   items: {
     revision: "09b26473ba657ec727861c282c42d34937e557ab6ab9573ad1b2090e7d2dcc86",

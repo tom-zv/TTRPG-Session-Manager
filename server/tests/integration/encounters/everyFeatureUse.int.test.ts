@@ -92,7 +92,8 @@ const HERO = 0;
 
 async function importedClass(wantedOne: Wanted) {
   const { file, record, subclass } = printed(wantedOne);
-  const app = await classWorld(() => pinnedClasses([file, record.source, ...subclass ? [`${subclass.shortName}|${subclass.source}`] : []]), undefined,
+  const lender = FIXED[wantedOne.klass]?.lender;
+  const app = await classWorld(() => pinnedClasses([file, record.source, ...subclass ? [`${subclass.shortName}|${subclass.source}`] : []], ...lender ? [lender] : []), undefined,
     optionRecords.filter(row => row.featureType.some(family => Object.hasOwn(TAKERS, family))));
   const klass = await app.named("class", record.name, record.source);
   const own = subclass && await app.named("subclass", subclass.name, subclass.source);
