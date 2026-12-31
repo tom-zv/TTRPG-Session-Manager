@@ -6,9 +6,9 @@ export type EncounterRoomData = {
 
 export const getEncounterRoom = (encounterId: number): string => `encounter:${encounterId}`;
 
-const getEncounterGmRoom = (encounterId: number): string => `encounter:${encounterId}:gm`;
+export const getEncounterGmRoom = (encounterId: number): string => `encounter:${encounterId}:gm`;
 
-const getEncounterPlayersRoom = (encounterId: number): string => `encounter:${encounterId}:players`;
+export const getEncounterPlayersRoom = (encounterId: number): string => `encounter:${encounterId}:players`;
 
 const getEncounterPlayerRoom = (encounterId: number, userId: number): string =>
   `encounter:${encounterId}:players:${userId}`;

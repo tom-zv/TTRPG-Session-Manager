@@ -12,9 +12,17 @@ export type TurnKind = (typeof TURN_KINDS)[number];
 /** A cast that spent a spell slot, under the turn being played. The 2024 rules allow one a turn. */
 export const TURN_SLOT = "slot";
 
+/**
+ * What a creature has used of its stat block: a slot, a use per day. It is kept beside the turn's marks and is the GM's alone. The
+ * first kind lasts for the whole fight, so it is filed under no turn. The second is back when the creature's own turn starts.
+ */
+const FIGHT_COUNTER = "fight:", TURN_COUNTER = "turn:";
+export const counterKind = (name: string, eachTurn = false) => (eachTurn ? TURN_COUNTER : FIGHT_COUNTER) + name;
+export const isCounter = (kind: string) => kind.startsWith(FIGHT_COUNTER) || kind.startsWith(TURN_COUNTER);
+
 const LABELS: Record<TurnKind | typeof TURN_SLOT, string> = { action: "Action", bonus: "Bonus action", reaction: "Reaction", [TURN_SLOT]: "Spell slot of this turn" };
-/** A kind is any key, so a limit with a name of its own reads as that name. */
-export const spendLabel = (kind: string) => LABELS[kind as keyof typeof LABELS] ?? kind;
+/** A kind is any key, so a limit or a counter with a name of its own reads as that name. */
+export const spendLabel = (kind: string) => LABELS[kind as keyof typeof LABELS] ?? (isCounter(kind) ? kind.slice(kind.indexOf(":") + 1) : kind);
 
 const TIMINGS = new Map<string | undefined, TurnKind>([["action", "action"], ["bonus action", "bonus"], ["bonusAction", "bonus"], ["reaction", "reaction"]]);
 /** What something with this timing takes: a feature's own, the section of a stat block or the moment of a later step. Anything else takes nothing. */
@@ -74,7 +82,9 @@ export interface SpendStatus extends SpendSeen {
   spent: boolean;
 }
 
-const keyOf = ({ instanceId, lastStart }: SpendMember, kind: string, number: number) => `${instanceId}:${lastStart}:${kind}:${number}`;
+/** The start it is filed under. Zero is before the first turn and, for a counter of the fight, the whole of it. */
+const startOf = ({ lastStart }: SpendMember, kind: string) => kind.startsWith(FIGHT_COUNTER) ? 0 : lastStart;
+const keyOf = (member: SpendMember, kind: string, number: number) => `${member.instanceId}:${startOf(member, kind)}:${kind}:${number}`;
 
 /** The kind can be a name with a colon of its own. */
 export function spendParts(key: string) {
@@ -83,14 +93,14 @@ export function spendParts(key: string) {
 }
 
 /** The numbers taken, lowest first. An undone one leaves a gap. */
-const taken = ({ spends = {} }: Board, { instanceId, lastStart }: SpendMember, kind: string) => Object.keys(spends).flatMap(key => {
+const taken = ({ spends = {} }: Board, member: SpendMember, kind: string) => Object.keys(spends).flatMap(key => {
   const parts = spendParts(key);
-  return parts.instanceId === instanceId && parts.start === lastStart && parts.kind === kind ? [parts.number] : [];
+  return parts.instanceId === member.instanceId && parts.start === startOf(member, kind) && parts.kind === kind ? [parts.number] : [];
 }).sort((a, b) => a - b);
 
 export function spendStatus(state: Board, member: SpendMember, kind: string, allowance = turnAllowance(state, member, kind)): SpendStatus {
   const { length: count } = taken(state, member, kind);
-  return { start: member.lastStart, count, allowance, spent: count >= allowance };
+  return { start: startOf(member, kind), count, allowance, spent: count >= allowance };
 }
 
 export const isSpent = (state: Board, member: SpendMember, kind: string) => spendStatus(state, member, kind).spent;
@@ -136,6 +146,12 @@ export const isMetKind = (kind: string) => kind.startsWith("met:");
 /** The mark of a cast that spent a slot, whoever's turn it is. Nobody is told what a hidden combatant cast. */
 export const slotMark = ({ instanceId, hidden }: Pick<DnD5eEntityState, "instanceId" | "hidden">, name: string) =>
   ({ type: "setSpend", values: { targetId: instanceId, kind: TURN_SLOT, used: true, thisTurn: true, ...(!hidden && { on: name }) } }) as const;
+
+/** The counters of a combatant with something used, and how much. */
+export function usedCounters({ spends = {} }: Board, member: SpendMember): { kind: string; count: number }[] {
+  const kinds = new Set(Object.keys(spends).map(spendParts).filter(({ instanceId, kind }) => instanceId === member.instanceId && isCounter(kind)).map(({ kind }) => kind));
+  return [...kinds].map(kind => ({ kind, count: taken({ spends }, member, kind).length })).filter(({ count }) => count > 0);
+}
 
 /** One mark by hand, with what its sender saw. */
 export interface SpendMark {

@@ -44,6 +44,9 @@ export interface IEncounterEngine<TState extends AnySystemEncounterState = AnySy
     /** A supplied check runs in the write transaction and may reject the whole operation. */
     commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: TransactionStep): Promise<EncounterCommit>;
     snapshot(): TState;
+    /** What a player's client may receive of the state and of a committed operation. */
+    playerSnapshot(): TState;
+    playerOperation(operation: EncounterOperation): EncounterOperation;
     cleanup(): Promise<void>;
 }
 
@@ -144,6 +147,14 @@ export abstract class BaseEncounterEngine<
 
     snapshot(): TState {
         return structuredClone(this.state);
+    }
+
+    playerSnapshot(): TState {
+        return this.snapshot();
+    }
+
+    playerOperation(operation: EncounterOperation): EncounterOperation {
+        return operation;
     }
 
     /**

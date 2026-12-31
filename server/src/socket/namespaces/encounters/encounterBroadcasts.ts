@@ -11,7 +11,7 @@ import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntity
 import encounterModel from "src/api/encounters/encounterModel.js";
 import encounterConnectionManager from "src/services/encounters/encounterConnectionManager.js";
 import type { UserDB } from "src/api/users/types.js";
-import { getCampaignRoom, getEncounterRoom } from "./encounterRooms.js";
+import { getCampaignRoom, getEncounterGmRoom, getEncounterPlayersRoom, getEncounterRoom } from "./encounterRooms.js";
 
 /** A change signal only; receivers re-read the stored selection. Emit after the change committed. */
 export const emitCurrentEncounterChanged = (namespace: Namespace, campaignId: number): void => {
@@ -22,7 +22,13 @@ export const emitCurrentEncounterChanged = (namespace: Namespace, campaignId: nu
 export const emitEncounterOperation = (
   namespace: Namespace,
   operation: EncounterOperation,
+  playerOperation: EncounterOperation,
 ): void => {
+  if (playerOperation !== operation) {
+    namespace.to(getEncounterGmRoom(operation.encounterId)).emit(EncounterSocketEvents.OPERATION, operation);
+    namespace.to(getEncounterPlayersRoom(operation.encounterId)).emit(EncounterSocketEvents.OPERATION, playerOperation);
+    return;
+  }
   namespace.to(getEncounterRoom(operation.encounterId)).emit(EncounterSocketEvents.OPERATION, operation);
 };
 

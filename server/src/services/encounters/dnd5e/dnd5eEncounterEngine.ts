@@ -1,3 +1,4 @@
+import { playerOperation, playerState } from "./playerPayload.js";
 import type { DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -77,6 +78,14 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
             normalizeDnD5eEncounterState(initialState),
             (state) => new DnD5eRequestExecutor(state, loadProfiles)
         );
+    }
+
+    override playerSnapshot(): DnD5eEncounterState {
+        return playerState(this.snapshot());
+    }
+
+    override playerOperation(operation: EncounterOperation): EncounterOperation {
+        return playerOperation(operation);
     }
 
     protected async persistSnapshot(state: DnD5eEncounterState, transaction?: SqlExecutor): Promise<void> {

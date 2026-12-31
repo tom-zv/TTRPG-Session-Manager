@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { entity, state } from "../testSupport.js";
 import { rosterState } from "./rosterReplay.js";
-import { EXTRA_ACTION, flipSpend, inThisTurn, spend, spendParts, spendStatus, spentText, unspend } from "./turnSpends.js";
+import { counterKind, EXTRA_ACTION, flipSpend, inThisTurn, spend, spendParts, spendStatus, spentText, unspend, usedCounters } from "./turnSpends.js";
+import { seesSpend } from "../view.js";
 
 const member = entity({ instanceId: 4, lastStart: 6 });
 
@@ -75,4 +76,16 @@ test("an action given on a turn counts on that turn alone", () => {
   expect(spendStatus(board, member, "action")).toMatchObject({ allowance: 2, count: 0, spent: false });
   expect(spendStatus(board, { ...member, lastStart: 7 }, "action").allowance).toBe(1);
   expect(spendStatus(board, member, "reaction").allowance).toBe(1);
+});
+
+test("what a creature used of its stat block lasts through its turns, a legendary one until its own next turn, and only the GM sees either", () => {
+  const board = state(0), slot = counterKind("Spellcasting · Level 3 slot"), legendary = counterKind("Spellcasting · Legendary action", true);
+  for (const kind of [slot, slot, legendary]) board.spends = spend(board, member, kind);
+  const later = { ...member, lastStart: 7 };
+  expect([spendStatus(board, member, slot, 2), spendStatus(board, later, slot, 2)].map(({ count, spent }) => [count, spent])).toEqual([[2, true], [2, true]]);
+  expect([usedCounters(board, member), usedCounters(board, later)]).toEqual([[{ kind: slot, count: 2 }, { kind: legendary, count: 1 }], [{ kind: slot, count: 2 }]]);
+  board.spends = unspend(board, later, slot);
+  expect(usedCounters(board, later)).toEqual([{ kind: slot, count: 1 }]);
+  const controller = { isGm: false, userId: 5 }, profile = { role: "creature" as const, controllerUserIds: [5] };
+  expect([seesSpend(controller, slot, profile), seesSpend(controller, "action", profile), seesSpend({ isGm: true, userId: 1 }, slot, profile)]).toEqual([false, true, true]);
 });

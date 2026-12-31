@@ -174,7 +174,7 @@ export const registerEncounterLifecycleHandlers = (socket: Socket): void => {
         encounterConnectionManager.addUser(encounterId, socket.id);
         encounterEngineManager.clearInactivityTimeout(encounterId);
 
-        return engine.snapshot();
+        return socket.data.user?.is_gm ? engine.snapshot() : engine.playerSnapshot();
       });
 
       console.log(`User ${socket.data.user?.username} joined encounter ${encounterId}`);

@@ -8,6 +8,7 @@
  */
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { currentSlot } from "./combat/turnSlots.js";
+import { isCounter } from "./combat/turnSpends.js";
 import type { RosterState } from "./combat/rosterTypes.js";
 import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
 import type { AppliedFrom } from "shared/DTO/effects/library.js";
@@ -60,9 +61,9 @@ export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean; 
   return viewer.isGm || (!entity.hidden && !entity.inReserve);
 }
 
-/** Everyone sees the reaction of a combatant in sight. The rest of a creature's turn is for the GM and whoever runs it. */
+/** Everyone sees the reaction of a combatant in sight. The rest of a creature's turn is for the GM and whoever runs it, and what it has used of its stat block for the GM alone. */
 export const seesSpend = (viewer: EncounterViewer, kind: string, profile: { role: "pc" | "npc" | "creature"; controllerUserIds?: number[] } | undefined) =>
-  viewer.isGm || kind === "reaction" || profile?.role === "pc" || (!!profile && controlsEntity(viewer, profile));
+  viewer.isGm || !isCounter(kind) && (kind === "reaction" || profile?.role === "pc" || (!!profile && controlsEntity(viewer, profile)));
 
 /** What the viewer's roster says about one combatant. Absent means it is not in the roster they can read. */
 export type NamedCombatant = {

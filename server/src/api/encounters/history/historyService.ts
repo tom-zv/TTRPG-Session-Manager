@@ -14,7 +14,7 @@ import { type EncounterSchedule, type ScheduleCommand, scheduleOf } from "shared
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { reactionUseText } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import type { UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { spendLabel } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { isCounter, spendLabel } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { hpDisplayFor, isVisibleTo, seesSpend } from "shared/domain/encounters/dnd5e/view.js";
 import { corePool, dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
@@ -224,7 +224,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
         if (actionUse || action.sheetUse || movesMark(action)) break;
         const { kind, used, targetId, on } = event.values;
         // Only the reaction of a creature is on every board.
-        if (!gm && !own && !seesSpend({ isGm: false, userId: undefined }, kind,
+        if (!gm && (!own || isCounter(kind)) && !seesSpend({ isGm: false, userId: undefined }, kind,
           { role: action.participants.find(row => row.instanceId === targetId)?.role ?? "creature" })) return null;
         // One mark of maybe several, so it does not say what is left.
         labels.add(on ? `${on} · ${spendLabel(kind)}` : `${spendLabel(kind)} ${used ? "marked" : "mark cleared"}`);
