@@ -240,17 +240,20 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     targets.begin("effect", row);
   };
   /**
-   * An action for `row`, or for everyone selected. A Use on the row of whoever acts says who acts and not whom it is for,
+   * An action for `row`, or for everyone selected. A Use on the row of somebody this viewer runs says who acts and not whom it is for,
    * so it takes the selection, or nobody. A spell that reaches only its caster fills them in by itself.
    */
   const start = (action: "damage" | "heal" | "effect" | "use", row?: number, onAccepted?: () => void) => {
     if (!targets) return;
     if (action === "effect") return open(row);
     if (action === "use") {
-      const source = isGm ? targets.nomination?.source ?? actionSource : actionSource;
-      const member = isGm ? undefined : targets.members.find(({ instanceId }) => instanceId === row);
-      const acts = source.kind === "combatant" ? source.instanceId === row : !!member && controlsEntity(controller.viewer, member);
-      return targets.begin("use", acts ? undefined : row, "", targets.seen, onAccepted, isGm ? undefined : actionSource);
+      // Whoever it was pressed on acts, else whoever was opened to be read, on turn or not. Only the GM's own word on the next source goes before.
+      const runs = (id: number | undefined) => targets.members.find(member => member.instanceId === id && (isGm || controlsEntity(controller.viewer, member)));
+      const named = isGm && (targets.nomination?.source ?? (controller.sourceKey === "auto" ? undefined : actionSource));
+      const own = named ? undefined : runs(row) ?? runs(controller.openedEntityId);
+      const source = named || (own ? { kind: "combatant", instanceId: own.instanceId } as const : actionSource);
+      const acts = source.kind === "combatant" && source.instanceId === row;
+      return targets.begin("use", acts ? undefined : row, "", targets.seen, onAccepted, isGm && !own ? undefined : source);
     }
     const chosen = targets.members.filter(member => row === undefined ? targets.selected.includes(member.instanceId) : member.instanceId === row);
     targets.begin(action, row, "", targets.seen, onAccepted,

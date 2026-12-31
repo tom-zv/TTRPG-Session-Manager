@@ -332,6 +332,14 @@ test("Use on the caster's own row starts with nobody, and the caster can still b
   await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ target: copy(PC) }] } }]));
 });
 
+test("with two characters, Use on the row of one starts with that one, also on the other's turn", async () => {
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: blocks.map(row => row.templateId === copy(GOBLIN).templateId ? { ...row, role: "pc", controllerUserIds: pc.controllerUserIds } : row) })));
+  board(undefined, 0, { turn: GOBLIN });
+  const { user } = open("phone", false);
+  const form = await useOnRow(user, "Neris Voss");
+  expect(form.getByText("Neris Voss · Level 1")).toBeVisible();
+});
+
 test("Use on another creature's row starts with that creature", async () => {
   const { user } = open("phone", false);
   const form = await useOnRow(user, "Goblin");

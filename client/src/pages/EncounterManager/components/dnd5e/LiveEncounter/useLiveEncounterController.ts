@@ -1069,7 +1069,7 @@ export function useLiveEncounterController({
     turnOwner, changeSchedule, dueReminders, reminderNotice: reminders.notice && reminders.notice.version <= version ? reminders.notice : undefined, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, turnLabel: active?.label, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeIds: active?.members.map(member => member.instanceId) ?? [], activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
-    selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
+    selectedEntity, selectedEntityId, openedEntityId: effectiveUserSelectedId, selectedEntityIsRedacted, effectiveIsPinned,
     references, inspecting, followReference, jumpToActive,
     handleSelectEntity, handleTogglePin, canEndTurn, endTurnHeld, nextTurnDisabled, handleNextTurn,
     refreshRun: history.retry,
