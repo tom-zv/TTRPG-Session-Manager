@@ -19,7 +19,7 @@ export interface UseIntent {
   totals: UseTotal[];
   /**
    * What the cast's effect results leave. Null: nothing, tracked elsewhere or not at all. A result that names its own
-   * part ignores `variant`. In a cast with such results, the others leave the effect itself unless `variant` is given.
+   * part ignores `variant`. The others leave the variant given here, or the effect itself.
    */
   effect: UseEffect | null;
   /** The concentration that a new concentration cast ends, exactly as the caster was shown it. */
@@ -98,11 +98,13 @@ export interface EffectPick {
 }
 
 export type UseEffect =
-  | { kind: "spell"; variant?: string }
+  /** `variant`: null is the effect itself, chosen over its variants. Absent also means that, or that nobody has chosen yet. */
+  | { kind: "spell"; variant?: string | null }
   | { kind: "conditions"; conditions: StandardCondition[] };
 
 export type AddedResult = { target: UseMember } & (
-  | ({ kind: "damage" } & TypedAmount)
+  /** `finalDamage` is the GM's alone, as on a row. */
+  | ({ kind: "damage"; finalDamage?: number } & TypedAmount)
   | { kind: "heal"; amount: number | "full" }
   | { kind: "tempHp"; amount: number }
   | { kind: "life"; becomes: "stable" | "alive" | "dead" }

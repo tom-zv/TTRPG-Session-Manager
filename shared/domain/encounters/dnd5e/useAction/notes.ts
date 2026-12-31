@@ -1,8 +1,9 @@
 import type { PcBuild } from "../../../../DTO/pcSheets/types.js";
 import { importedAsWords } from "../../../dnd5e/richText.js";
+import { stepName } from "../../../dnd5e/spellCastText.js";
 import { diceOf } from "./amounts.js";
 import type { BoundUse } from "./bind.js";
-import type { ResolvedStep } from "./resolve.js";
+import { stepsOf, type ResolvedStep } from "./resolve.js";
 import type { UseIntent } from "./types.js";
 
 /** Something the table should see before it applies. It never stops a use. */
@@ -17,15 +18,24 @@ export interface NotedMember {
   name: string;
   /** Only where the viewer may read the stat block. */
   creatureType?: string;
-  /** The active effects this viewer is shown on it. */
+  /** The active effects this viewer is shown on it, without those that this use ends. */
   effects: string[];
+  /** The viewer can tell that it is not dead. */
+  alive?: boolean;
 }
+
+const unique = <T,>(values: readonly T[]) => [...new Set(values)];
 
 /** A list of possible types still needs a look. */
 function isOfType(creatureType: string, wanted: string[]): boolean {
   const type = creatureType.toLowerCase();
   return wanted.some(name => new RegExp(`\\b${name}s?\\b`).test(type));
 }
+
+/** "an Elemental", "Humanoids": as the books write a creature type. */
+const typeName = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
+const aType = (type: string) => `${/^[aeiou]/i.test(type) ? "an" : "a"} ${typeName(type)}`;
+const typesName = (type: string) => /^(?:undead|fey)$/i.test(type) ? typeName(type) : typeName(type).replace(/y$/, "ie") + "s";
 
 /** The character's features that speak of casting, and of what this cast does. Read as a prompt, never as a rule. */
 export function castingFeatures({ features }: Pick<PcBuild, "features">, { name, cast, spell }: Pick<BoundUse, "name" | "cast" | "spell">): string[] {
@@ -65,27 +75,43 @@ function amountNotes(use: BoundUse, intent: UseIntent): UseNote[] {
 /** For an intent that fits its cast. */
 export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly ResolvedStep[], members: readonly NotedMember[], features: readonly string[] = []): UseNote[] {
   const memberOf = new Map(members.map(member => [member.instanceId, member]));
+  const told = new Set<number>();
+  /** Once for each creature, however often it is attacked. */
   const active = (id: number, step?: number): UseNote[] => {
     const { name = "", effects = [] } = memberOf.get(id) ?? {};
+    if (told.has(id)) return [];
+    told.add(id);
     return effects.length ? [{ ...(step !== undefined && { step }), instanceId: id, text: `May change this: ${effects.join(", ")} on ${name}.` }] : [];
   };
   const contested = steps.filter(({ test, rows }) => test || rows.some(row => row.damage.length));
   // What the caster has on counts for their own attack. A save is rolled by its target.
   const attacks = contested.some(({ test }) => test?.kind === "attack");
+  const open = stepsOf(use.cast, intent.payment).filter(step => use.cast.steps[step].targets.who !== "self");
+  const missing = open.filter(step => !intent.rows.some(row => row.step === step));
+  const untargeted = missing.length === open.length
+    // A form asks for the counted targets of a cast that has none yet.
+    ? missing.filter(step => { const { targets } = use.cast.steps[step]; return targets.who !== "creatures" || !targets.count; })
+    // Of several later steps, one at a time comes back.
+    : intent.payment.kind === "continues" ? [] : missing;
   return [
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
     ...(attacks ? active(intent.actor.instanceId) : []),
+    ...untargeted.map((step): UseNote => ({ step, text: `No targets for the ${stepName(use.cast.steps[step])}.` })),
     ...steps.flatMap(({ step, rows }): UseNote[] => {
       const rule = use.cast.steps.at(step);
       const types = rule?.targets.who === "creatures" ? rule.targets.creatureTypes : undefined;
-      const targets = [...new Set(rows.map(row => row.target.instanceId))];
+      const targets = unique(rows.map(row => row.target.instanceId));
       return [
         ...(types ? targets.flatMap((id): UseNote[] => {
           const member = memberOf.get(id);
           return member?.creatureType && !isOfType(member.creatureType, types)
-            ? [{ step, instanceId: id, text: `${member.name} is ${member.creatureType}, and this is for ${types.join(" or ")}.` }] : [];
+            ? [{ step, instanceId: id, text: `${member.name} is ${aType(member.creatureType)}, and this is for ${types.map(typesName).join(" or ")}.` }] : [];
         }) : []),
-        ...(contested.some(row => row.step === step) ? targets.filter(id => !attacks || id !== intent.actor.instanceId).flatMap(id => active(id, step)) : []),
+        ...unique(rows.filter(row => row.life === "alive").map(row => row.target.instanceId)).flatMap((id): UseNote[] => {
+          const member = memberOf.get(id);
+          return member?.alive ? [{ step, instanceId: id, text: `${member.name} is not dead.` }] : [];
+        }),
+        ...(contested.some(row => row.step === step) ? targets.flatMap(id => active(id, step)) : []),
       ];
     }),
     ...amountNotes(use, intent),

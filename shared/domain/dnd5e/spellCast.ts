@@ -53,7 +53,7 @@ export type CastResult = { on: "always" | "landed" | "resisted" } & (
   /** `shared`: one amount, divided among the targets. `byHand`: something outside the spell sets it. */
   | { kind: "heal" | "tempHp"; amount: Amount | "full" | "byHand"; shared?: true }
   | { kind: "life"; becomes: "stable" | "alive" | "dead" }
-  /** Leaves the spell's effect. `variant` is the key of the part it leaves. Without one the table picks, if there are any. */
+  /** Leaves the spell's effect. `variant` is the key of the part it leaves. Without one it is the effect itself, or a variant the table picks. */
   | { kind: "effect"; variant?: string }
   /** Ends these conditions, or one of them. Without a list it ends an effect that the table picks. */
   | { kind: "end"; conditions?: StandardCondition[]; one?: true }

@@ -45,13 +45,13 @@ const row = object({
 });
 
 const effect = variants("kind", {
-  spell: object({ kind: oneOf("spell"), variant: optional(text(64)) }),
+  spell: object({ kind: oneOf("spell"), variant: optional(nullable(text(64))) }),
   conditions: object({ kind: oneOf("conditions"), conditions: list(oneOf(...STANDARD_CONDITIONS.filter(name => name !== "exhaustion")), 1) }),
 });
 
 const added = (fields: Record<string, Check>) => object({ kind: () => [], target: member, ...fields });
 const addedResult = variants("kind", {
-  damage: added(typed),
+  damage: added({ ...typed, finalDamage: optional(amount) }),
   heal: added({ amount: (value, path) => value === "full" ? [] : amount(value, path) }),
   tempHp: added({ amount }),
   life: added({ becomes: oneOf("stable", "alive", "dead") }),

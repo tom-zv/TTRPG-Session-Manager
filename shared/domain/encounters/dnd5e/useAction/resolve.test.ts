@@ -74,7 +74,7 @@ describe("resolveUse", () => {
   });
 });
 
-test("a result without a part leaves the effect itself when others name theirs, and is asked about when none does", () => {
+test("a result without a part leaves the effect itself when others name theirs", () => {
   const variants = [{ key: "caught", name: "Caught", rules: {} }];
   const self: CastStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
   const caught: CastStep = { ...area, results: [{ on: "landed", kind: "effect", variant: "caught" }] };
@@ -83,7 +83,29 @@ test("a result without a part leaves the effect itself when others name theirs, 
   const { steps, open } = rowsOf({ steps: [self, caught], effect: { ...effect, variants } }, use);
   expect(open).toEqual([]);
   expect(steps.map(step => step.rows.map(row => row.effects))).toEqual([[[{ kind: "spell" }]], [[{ kind: "spell", variant: "caught" }], []]]);
-  expect(rowsOf({ steps: [self], effect: { ...effect, variants } }, { ...use, rows: use.rows.slice(0, 1) }).open).toEqual([{ kind: "variant", step: 0 }]);
+});
+
+test("the effect itself can always be chosen over its variants, and is meant by default when it imposes a condition", () => {
+  const variants = [{ key: "asleep", name: "Asleep", rules: { conditions: [{ name: "unconscious" as const }] } }];
+  const steps: CastStep[] = [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }];
+  const left = (kept: SpellCast["effect"], variant?: string | null) => {
+    const { steps: resolved, open } = rowsOf({ steps, effect: kept }, intent({ rows: [{ step: 0, target: caster }], effect: { kind: "spell", ...(variant !== undefined && { variant }) } }));
+    return { effects: resolved[0].rows[0].effects, open: open.map(({ kind }) => kind) };
+  };
+  const imposes = { duration: { kind: "manual" as const }, conditions: [{ name: "incapacitated" as const }], variants }, says = { duration: { kind: "manual" as const }, variants };
+  expect(left(imposes)).toEqual({ effects: [{ kind: "spell" }], open: [] });
+  expect(left(says)).toEqual({ effects: [{ kind: "spell" }], open: ["variant"] });
+  for (const effect of [imposes, says]) {
+    expect(left(effect, null)).toEqual({ effects: [{ kind: "spell" }], open: [] });
+    expect(left(effect, "asleep")).toEqual({ effects: [{ kind: "spell", variant: "asleep" }], open: [] });
+  }
+});
+
+test("added damage takes a final amount, which only the GM gives", () => {
+  const use = intent({ added: [{ kind: "damage", target: foe, damageType: "fire", amount: 12, finalDamage: 6 }] });
+  expect(rowsOf({ steps: [] }, use).steps[0].rows[0]).toMatchObject({ damage: [{ damageType: "fire", amount: 12 }], finalDamage: 6 });
+  expect(isUseIntent(use)).toBe(true);
+  expect([playerMaySend({ steps: [] }, use), playerMaySend({ steps: [] }, intent({ added: [{ ...use.added[0], finalDamage: undefined } as never] }))]).toEqual([false, true]);
 });
 
 test("only healing, temporary HP and the effect an untested step leaves on friends go without the GM", () => {
@@ -135,9 +157,19 @@ test("notes name what the table should look at and refuse nothing", () => {
   const notes = useNotes({ ...scale(), name: "Bolt", cast, concentration: false, command: null }, use, rowsOf(cast, use).steps, [
     { instanceId: 1, name: "Mira", effects: [] }, { instanceId: 3, name: "Ooze", creatureType: "Ooze", effects: ["Blade Ward"] }], ["Empowered Evocation"]);
   expect(notes.map(note => note.text)).toEqual([
-    "May change this: Empowered Evocation.", "Ooze is Ooze, and this is for humanoid.",
+    "May change this: Empowered Evocation.", "Ooze is an Ooze, and this is for Humanoids.",
     "May change this: Blade Ward on Ooze.", "40 is outside 1d10.",
   ]);
+});
+
+test("notes name a step without targets and somebody who is not dead, and an effect once for each creature", () => {
+  const raise: CastStep = { ...heal, results: [{ on: "always", kind: "life", becomes: "alive" }] };
+  const told = (cast: SpellCast, use: UseIntent) => useNotes({ ...scale(), name: "Bolt", cast, concentration: false, command: null }, use, rowsOf(cast, use).steps, [
+    { instanceId: 2, name: "Mira", effects: [], alive: true }, { instanceId: 3, name: "Ooze", effects: ["Blade Ward"] }]).map(note => note.text);
+  const hits = [foe, foe].map(target => ({ step: 0, target, outcome: "resisted" as const }));
+  expect(told({ steps: [bolt, area] }, intent({ rows: hits }))).toEqual(["No targets for the Dexterity save.", "May change this: Blade Ward on Ooze."]);
+  expect(told({ steps: [bolt] }, intent())).toEqual([]);
+  expect(told({ steps: [raise] }, intent({ rows: [friend, foe].map(target => ({ step: 0, target })) }))).toEqual(["Mira is not dead."]);
 });
 
 test("a corrected request keeps the GM's answers wherever the player left theirs alone", () => {

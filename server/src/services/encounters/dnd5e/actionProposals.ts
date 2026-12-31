@@ -28,7 +28,8 @@ export async function listProposals(db: SqlExecutor, run: ActionRun, viewer: PcS
     ? [{ ...row, status, ...(viewer.isGm && review && { review }) }] : []) };
 }
 
-const sameSource = (a: UseIntent, b: UseIntent) => sameJson(a.actor, b.actor) && sameJson(a.source, b.source);
+/** The spell may be read anew in the meantime, since a use on an older revision could never be applied. */
+const sameUse = (a: UseIntent, b: UseIntent) => sameJson(a.actor, b.actor) && sameJson({ ...a.source, spell: null }, { ...b.source, spell: null });
 
 function checkRequester(state: DnD5eEncounterState, { actor }: UseIntent, profile: EntityCombatProfile | undefined, userId: number, revision: number) {
   const member = state.entityStates.find(row => row.instanceId === actor.instanceId && row.templateId === actor.templateId);
@@ -52,7 +53,7 @@ function checkFit({ cast }: BoundUse, intent: UseIntent) {
 
 async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterState, viewer: PcSheetViewer,
   { useId, controllerRevision, intent, revision }: Extract<ProposalCommand, { kind: "send" }>, previous: StoredProposal | null): Promise<StoredProposal> {
-  if (viewer.isGm || (previous ? previous.status !== "returned" || previous.requesterId !== viewer.userId || !sameSource(previous.intent, intent)
+  if (viewer.isGm || (previous ? previous.status !== "returned" || previous.requesterId !== viewer.userId || !sameUse(previous.intent, intent)
     : await actionModel.findUse(run, useId, db))) throw changed();
   if (intent.runId !== run.runId) throw unavailable();
   const [profile] = await getCombatProfiles([intent.actor.templateId], db);
@@ -62,8 +63,8 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   if (!playerMaySend(use.cast, intent)) throw new ValidationError("Send the action without results of saves or HP. The GM records those.");
   const { name, cast, castLevel } = use;
   const dc = cast.steps.some(step => step.test?.kind === "save") ? use.dc : undefined;
-  // Another level or DC makes the GM's answers about another cast.
-  const review = previous?.review && previous.castLevel === castLevel && previous.dc === dc
+  // Another level, DC or revision of the spell makes the GM's answers about another cast.
+  const review = previous?.review && sameJson(previous.intent.source, intent.source) && previous.castLevel === castLevel && previous.dc === dc
     ? carryReview(previous.intent, previous.review, intent) : undefined;
   return { useId, controllerRevision, intent, name, castLevel, requesterId: viewer.userId, revision: revision + 1, status: "pending",
     ...(dc !== undefined && { dc }), ...(review && { review }) };
@@ -107,7 +108,7 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   if (!row && proposalRevision === undefined) return;
   // The player chose the action, how to pay for it and what it ends. Everything else is the GM's to change.
   if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
-      !sameSource(row.intent, intent) || !sameJson(row.intent.payment, intent.payment) ||
+      !sameUse(row.intent, intent) || !sameJson(row.intent.source, intent.source) || !sameJson(row.intent.payment, intent.payment) ||
       !sameJson(row.intent.replaces, intent.replaces) || (row.dc !== undefined && saveDc !== undefined && row.dc !== saveDc)) throw changed();
   const { requesterId, castLevel } = row;
   const { selected } = await readCampaignAndCurrentEncounter(db, campaignId);

@@ -9,8 +9,8 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
-import type { ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
-import type { TypedAmount, UseActionRequest, UseEffect } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { LeftEffect, ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
@@ -165,7 +165,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     }
   }
 
-  function leave(effect: UseEffect, rows: readonly ResolvedRow[]) {
+  function leave(effect: LeftEffect, rows: readonly ResolvedRow[]) {
     const preset: EffectPreset | undefined = effect.kind === "spell" ? effectOf(use, effect.variant)
       : { name: use.name, category: "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration };
     if (!preset) throw new ConflictError("This spell leaves no such effect.");
