@@ -41,6 +41,9 @@
 .foot p { margin-bottom: 8px; }
 .scroll { overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
 
+/* What the entered content costs, on a line of its own. */
+.price { flex-basis: 100%; color: var(--pewter-text); }
+
 /* In a drawer or side pane, let a swipe reach the container that scrolls the whole form. */
 .editor .scroll { overscroll-behavior: auto; }
 

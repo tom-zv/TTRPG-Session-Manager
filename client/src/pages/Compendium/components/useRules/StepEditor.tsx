@@ -181,7 +181,7 @@ const ResultFields: React.FC<ResultProps> = ({ result, index, test, owner, level
 /** One step of a use: who, the roll, and what happens. `start`: the shape of a new one. */
 export const StepEditor: React.FC<{ index: number; start?: StepForm }> = ({ index, start }) => {
   const edit = useRulesEdit();
-  const { rules, owner, sheet: { focusOpenRef } } = edit;
+  const { rules, owner, extra, sheet: { focusOpenRef } } = edit;
   const [form, setForm] = useEditorState<StepForm>("rules.step", () => start ?? stepToForm(rules.steps[index]));
   const [issues, setIssues] = useEditorState<WriteIssue[]>("rules.issues", []);
   // The rarer fields are in sight for a step that uses them.
@@ -219,7 +219,7 @@ export const StepEditor: React.FC<{ index: number; start?: StepForm }> = ({ inde
           { value: "creatures", label: "A number of creatures" },
           { value: "area", label: uncountedText(when) },
           { value: "self", label: "Self" },
-          ...(rules.effect || who === "affected" ? [{ value: "affected", label: "Those under the effect" }] : []),
+          ...(rules.effect || extra || who === "affected" ? [{ value: "affected", label: extra ? "Those the main use lands on" : "Those under the effect" }] : []),
         ]} />}
       </Field>
       {who === "creatures" && (

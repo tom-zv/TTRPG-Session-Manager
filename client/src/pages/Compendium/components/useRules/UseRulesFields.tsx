@@ -41,7 +41,7 @@ const NoteEditor: React.FC = () => {
  * presentations as an item's effects do. A new step starts from one of the common shapes.
  */
 export const UseRulesFields: React.FC = () => {
-  const { owner, id, name, before, rules, level, commit, sheet } = useRulesEdit();
+  const { owner, id, name, extra, before, rules, level, commit, sheet } = useRulesEdit();
   const { steps, effect, note } = rules;
   const of = name === undefined ? "" : `${name}: `;
   const text = (index: number) => stepText(steps[index], { level, effect, owner });
@@ -88,7 +88,7 @@ export const UseRulesFields: React.FC = () => {
           {effect ? (
             <>
               <EditTarget id={`${id}.effect`} label={`${of}Effect, ${lastingText(effect, owner)}`} size="wide" editor={<LeftEffectEditor />}><span className={styles.value}>{lastingText(effect, owner)}</span></EditTarget>
-              <RemoveLiveEntry label={`${of}Remove the effect`} focusId={before} onRemove={() => commit(removeEffect)} />
+              <RemoveLiveEntry label={`${of}Remove the effect`} focusId={before} onRemove={() => commit(latest => removeEffect(latest, extra))} />
             </>
           ) : <EditTarget id={`${id}.effect`} label="what it leaves" placeholder size="wide" editor={<LeftEffectEditor />} />}
         </dd>

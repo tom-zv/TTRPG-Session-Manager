@@ -20,10 +20,10 @@ export const originOf = (owner: UseOwner): AppliedFrom => {
 };
 
 /** What a use of this owner puts on the board. Nothing when it leaves no effect or has no such variant. */
-export function ownApplication(owner: UseOwner, rules: UseRules, variant?: string): Application | undefined {
-  const preset = effectOf({ owner, rules }, variant);
+export function ownApplication({ owner, effect }: { owner: UseOwner; effect?: UseRules["effect"] }, variant?: string): Application | undefined {
+  const preset = effectOf({ owner, rules: { steps: [], effect } }, variant);
   const rider = owner.kind === "spell" && owner.origin === "imported" ? RIDERS.get(spellKey(owner.name, owner.source)) : undefined;
-  const part = rules.effect?.variants?.find(({ key }) => key === variant);
+  const part = effect?.variants?.find(({ key }) => key === variant);
   return preset && {
     preset, origin: originOf(owner),
     ...(part && { part: { key: part.key, name: part.name } }),
@@ -34,5 +34,5 @@ export function ownApplication(owner: UseOwner, rules: UseRules, variant?: strin
 /** The same for a spell applied by hand. */
 export function spellApplication(spell: Spell, { castLevel, variant }: { castLevel?: number; variant?: string }) {
   const { owner, rules } = spellUse(spell, castLevel);
-  return ownApplication(owner, rules, variant);
+  return ownApplication({ owner, effect: rules.effect }, variant);
 }

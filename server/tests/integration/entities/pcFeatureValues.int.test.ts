@@ -207,9 +207,9 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
     const { options } = await made.catalog();
     const bound = Object.fromEntries(heldUses(sheet).map(held => {
       const { feature, use, option } = held;
-      const intent = { source: { kind: 'feature', featureId: feature.id, use: use.key, option }, payment: { kind: 'pool', poolId: payerOf(sheet, held)?.id } } as UseIntent;
+      const intent = { source: { kind: 'feature', featureId: feature.id, use: use.key, option }, payment: { kind: 'pool', poolId: payerOf(sheet, held)?.id }, rows: [], totals: [], added: [], effect: null } as unknown as UseIntent;
       const { metadata } = options.get(option.id)!;
-      const binding = bindUse(sheet, intent, { option: { ...option, uses: metadata.uses } });
+      const binding = bindUse(sheet, intent, { options: [{ ...option, uses: metadata.uses }] });
       if (!binding.ok) throw new Error(binding.message);
       return [use.key, binding.use];
     }));

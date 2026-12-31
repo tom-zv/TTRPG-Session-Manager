@@ -1,4 +1,5 @@
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
+import { extraAt, isDerived } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { stepName, testText } from "shared/domain/dnd5e/useRulesText.js";
 import { Button } from "src/components/Button/Button.js";
@@ -36,7 +37,9 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const owner = form.owner?.kind, spell = owner === "spell" || form.pick.kind === "spell";
   const name = stepName(rules.steps[index]);
   const titled = steps.length > 1;
-  const title = self ? `On the ${owner === "feature" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
+  /** Whoever the use landed on, so nobody is chosen. */
+  const derived = isDerived(rules, index), extra = rules.extras?.[extraAt(rules, index)];
+  const title = extra ? extra.name : self ? `On the ${owner === "feature" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
   const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test, owner), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
@@ -57,8 +60,9 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   return <section className={s.step} aria-label={titled ? title : "Targets"}>
     {(!self || titled) && <div className={s.heading}>
       <h3>{title} {!self && <span data-over={limit !== null && count > limit || undefined}>{limit === null ? count : `${count} of ${limit}`}</span>}</h3>
+      {derived && !count && <span>Whoever this lands on</span>}
       {facts && <span>{facts}</span>}
-      {!self && <Button variant="ghost" size="sm" data-choose aria-expanded={picking} onClick={() => active ? form.edit({ picking: !picking }) : form.activate(index, { picking: true })}>{picking ? "Done" : "Choose"}</Button>}
+      {!self && !derived && <Button variant="ghost" size="sm" data-choose aria-expanded={picking} onClick={() => active ? form.edit({ picking: !picking }) : form.activate(index, { picking: true })}>{picking ? "Done" : "Choose"}</Button>}
     </div>}
     {picking && <TargetList form={form} place={index} limit={repeat ? null : limit} />}
     {results.map((result, at) => {

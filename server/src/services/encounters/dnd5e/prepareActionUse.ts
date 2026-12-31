@@ -1,7 +1,8 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { momentName } from "shared/domain/dnd5e/useRulesText.js";
-import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { activeConditions, heldConcentration, recipientEffect, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectApplication, EffectRecipient } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -9,7 +10,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { bindCreature, bindLaterStep, bindUse, effectOf, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreature, bindLaterStep, bindUse, effectOf, unpricedIssue, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { ConflictError } from "src/api/HttpErrors.js";
@@ -31,11 +32,11 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 const refuse = (message: string) => new ConflictError(message);
 
-/** The Compendium spell or option a source names, as this viewer may read it. */
+/** The Compendium spell or options a source names, as this viewer may read it. */
 export async function readUseRecords(db: PoolConnection, viewer: PcSheetViewer, { source }: UseIntent): Promise<UseRecords> {
   if (source.kind === "feature") {
-    const { rows: [option] } = await readPcCatalogLinks(db, [source.option.id], viewer);
-    return { option: option && { id: option.id, revision: option.revision, uses: option.uses ?? undefined } };
+    const { rows } = await readPcCatalogLinks(db, [...new Set([source, ...source.with ?? []].map(({ option }) => option.id))], viewer);
+    return { options: rows.map(({ id, revision, uses }) => ({ id, revision, uses: uses ?? undefined })) };
   }
   const row = source.kind === "spell" && source.spell && await fetchSpellById(db, source.spell.id, viewer);
   return { spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null };
@@ -56,6 +57,8 @@ function resolve(binding: Binding, { intent, saveDc }: UseActionRequest) {
   const result = resolveUse(use.rules, intent);
   if (!result.ok) throw refuse(result.message);
   if (result.open.length) throw refuse(OPEN[result.open[0].kind]);
+  const unpriced = unpricedIssue(use, result.steps);
+  if (unpriced) throw refuse(unpriced);
   if (result.steps.some(({ rows }) => rows.some(row => row.finalDamage !== undefined && !row.damage.length))) {
     throw refuse("A final damage needs a target that takes damage.");
   }
@@ -76,6 +79,12 @@ function checkBoard(state: DnD5eEncounterState, profiles: ReadonlyMap<number, En
   return { member, profile };
 }
 
+/** Whether an effect imposes these conditions there itself, now. One that only comes with another cannot end alone. */
+function endable(app: EffectApplication, recipient: EffectRecipient, conditions: readonly string[]) {
+  const active: ReadonlySet<string> = activeConditions(recipientEffect(app, recipient), false);
+  return conditions.every(name => active.has(name));
+}
+
 function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], use: BoundUse, { actor, replaces, source }: UseIntent) {
   const effects = normalizeEffects(rosterState(state));
   const part = (applicationId: number, recipientId: number) => effects.applications.find(app => app.id === applicationId &&
@@ -88,9 +97,10 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
   for (const { target, life, ends } of steps.flatMap(step => step.rows)) {
     const { inGrave } = state.entityStates.find(row => row.instanceId === target.instanceId)!;
     if (inGrave && life !== "alive") throw refuse("A target is in the grave. Review the targets.");
-    for (const { applicationId, recipientId, revision } of ends) {
+    for (const { applicationId, recipientId, revision, conditions = [] } of ends) {
       const app = part(applicationId, recipientId);
-      if (app?.revision !== revision || !app.recipients.some(row => row.id === recipientId && row.instanceId === target.instanceId)) {
+      const recipient = app?.recipients.find(row => row.id === recipientId && row.instanceId === target.instanceId);
+      if (!app || app.revision !== revision || !recipient || !endable(app, recipient, conditions)) {
         throw refuse("The effect to end has changed. Choose it again.");
       }
     }
@@ -103,7 +113,7 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
 
 async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, viewer: PcSheetViewer, use: BoundUse, steps: readonly ResolvedStep[]) {
   const ids = new Set(steps.flatMap(step => step.rows).filter(row => row.effects.some(effect =>
-    effect.kind === "conditions" || effectOf(use, effect.variant)?.conditions?.length)).map(row => row.target.instanceId));
+    effect.kind === "conditions" || effectOf(use, effect.variant, effect.extra)?.conditions?.length)).map(row => row.target.instanceId));
   const recipients = state.entityStates.filter(row => ids.has(row.instanceId));
   const templates = new Map<number, DnD5eEntityDetails>();
   for (const id of new Set(recipients.map(row => row.templateId))) {
@@ -121,7 +131,7 @@ function labelOf({ name, owner, rules, castLevel, level }: BoundUse, { effect, p
   const variant = effect?.kind === "own" ? rules.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
   const later = source.kind === "laterStep" && momentName(source.moment, owner?.kind);
   const slot = castLevel > 0 && (castLevel > level || later || (payment.kind === "cast" && payment.casting.kind === "slot"));
-  return [name, variant, slot && `level ${castLevel}`, later].filter(Boolean).join(" · ");
+  return [name, variant, ...(rules.extras ?? []).map(part => part.name), slot && `level ${castLevel}`, later].filter(Boolean).join(" · ");
 }
 
 /**

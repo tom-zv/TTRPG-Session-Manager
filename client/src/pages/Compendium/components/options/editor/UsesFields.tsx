@@ -11,6 +11,15 @@ import styles from "./OptionEditor.module.css";
 
 const TIMINGS = [{ value: "", label: "none of its own" }, { value: "action", label: "action" }, { value: "bonus action", label: "bonus action" }, { value: "reaction", label: "reaction" }];
 
+const PRICES = [{ value: "each", label: "for each use" }, { value: "per", label: "by what it does" }];
+const PER = { hp: "Hit Point", condition: "condition ended" };
+/** A price for whatever the use has that can be paid for. */
+const priced = ({ steps }: FeatureUse) => {
+  const ends = steps.some(({ results }) => results.some(result => result.kind === "end" && result.conditions));
+  const heals = steps.some(({ results }) => results.some(result => result.kind === "heal" && result.amount !== "full"));
+  return { ...((heals || !ends) && { hp: 1 }), ...(ends && { condition: 1 }) };
+};
+
 /** The numbers a use rests on that no card of this option can show, whoever holds it. */
 function missingNumbers(draft: OptionDraft, use: FeatureUse): string[] {
   const needs = printedNeeds(use), prints = (kind: "dice" | "dc" | "attack") => draft.featureValues?.some(value => value.kind === kind);
@@ -57,7 +66,7 @@ function UseFields({ use }: { use: FeatureUse }) {
     const place = ({ effect: _effect, note: _note, ...rest }: FeatureUse, { steps, effect: left, note: said }: RulesEdit["rules"]): FeatureUse =>
       ({ ...rest, steps, ...(left && { effect: left }), ...(said !== undefined && { note: said }) });
     return {
-      owner: "feature", id, name, before: `${id}.name`, level: 0, duration: "",
+      owner: "feature", id, name, extra: use.with !== undefined, before: `${id}.name`, level: 0, duration: "",
       rules: { steps: use.steps, ...(effect && { effect }), ...(note !== undefined && { note }) },
       validate: next => {
         const checked = validateFeatureUses([place(use, next)]);
@@ -68,6 +77,7 @@ function UseFields({ use }: { use: FeatureUse }) {
   }, [use, id, key, name, commit]);
   const missing = missingNumbers(draft, use);
   const pools = draft.resources?.map(resource => ({ value: resource.key, label: resource.label }));
+  const others = draft.uses?.filter(entry => entry.key !== key).map(entry => ({ value: entry.key, label: entry.name }));
   return (
     <div className={styles.entry} role="group" aria-label={name}>
       <div className={styles.entryHead}>
@@ -84,18 +94,39 @@ function UseFields({ use }: { use: FeatureUse }) {
       <Line label="Costs">
         <LiveSpecField spec={lensField(lens, { id: `${id}.cost.pool`, label: `${name} counter`, placeholder: "nothing", suggestions: pools },
           value => value.cost?.pool ?? "", (text, value) => text.length > LIMITS.key ? { error: `Use at most ${LIMITS.key} characters.` }
-            : withField(value, "cost", text ? { pool: text, amount: value.cost?.amount ?? 1 } : undefined))} alsoTargets={[`${id}.cost`]} />
+            : withField(value, "cost", text ? { ...value.cost ?? { amount: 1 }, pool: text } : undefined))} alsoTargets={[`${id}.cost`]} />
         {cost && (
-          <span className={styles.pair}>× <LiveSpecField spec={lensField(lens, { id: `${id}.cost.amount`, label: `${name} price`, inputMode: "numeric" },
+          <span className={styles.pair}>× {!cost.per && <LiveSpecField spec={lensField(lens, { id: `${id}.cost.amount`, label: `${name} price`, inputMode: "numeric" },
             value => String(value.cost?.amount ?? ""), (text, value) => {
               const amount = parseWhole(text, 1, LIMITS.amount);
-              return typeof amount === "number" ? { ...value, cost: value.cost && { ...value.cost, amount } } : amount;
-            })} /></span>
+              return typeof amount === "number" ? { ...value, cost: value.cost && { pool: value.cost.pool, amount } } : amount;
+            })} />}
+            <LiveSelect id={`${id}.cost.per`} label={`${name} is priced`} value={cost.per ? "per" : "each"} options={PRICES}
+              onChange={value => change({ ...use, cost: { pool: cost.pool, ...value === "per" ? { per: priced(use) } : { amount: 1 } } })} />
+          </span>
         )}
+        {cost?.per && (["hp", "condition"] as const).map(kind => (
+          <span key={kind} className={styles.pair}><LiveSpecField spec={lensField(lens, { id: `${id}.cost.per.${kind}`, label: `${name} price for each ${PER[kind]}`, inputMode: "numeric", placeholder: "nothing" },
+            value => String(value.cost?.per?.[kind] ?? ""), (text, value) => {
+              const each = text ? parseWhole(text, 1, LIMITS.amount) : undefined;
+              return typeof each === "object" ? each : { ...value, cost: value.cost?.per && { pool: value.cost.pool, per: withField(value.cost.per, kind, each) } };
+            })} /> for each {PER[kind]}</span>
+        ))}
       </Line>
       <Line label="Concentration">
         <LiveToggle id={`${id}.endsConcentration`} label={`${name} ends the user’s concentration`} text="ends the user’s concentration" pressed={use.endsConcentration === true}
           onToggle={on => change(withField(use, "endsConcentration", on || undefined))} />
+      </Line>
+      <Line label="Per turn">
+        <LiveToggle id={`${id}.limit`} label={`${name} can be used once per turn`} text="once" pressed={use.limit === "turn"}
+          onToggle={on => change(withField(use, "limit", on ? "turn" : undefined))} />
+      </Line>
+      <Line label="Other uses">
+        {(["replaces", "with"] as const).map(field => (
+          <span key={field} className={styles.pair}>{field === "with" ? "goes with" : field} <LiveSpecField spec={textField(lens, field, { id: `${id}.${field}`, label: `${name} ${field === "with" ? "goes with" : field}`,
+            placeholder: "none", suggestions: others }, { max: LIMITS.key })} /></span>
+        ))}
+        <span className={styles.hint}>By its key, in this feature or another of the same class. The key of this use is {key}.</span>
       </Line>
       <RulesEditContext value={rules}><UseRulesFields /></RulesEditContext>
       {missing.length > 0 && <span className={styles.hint} role="note">{missing.join(" ")} Without that nobody can make this use.</span>}

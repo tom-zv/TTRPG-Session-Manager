@@ -3,7 +3,7 @@ import type { LaterMoment } from "../../../dnd5e/useRules.js";
 import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { RecipientDefenses } from "../combat/damageDefenses.js";
-import type { SpendChoice } from "../combat/turnSpends.js";
+import type { SpendChoice, SpendSeen } from "../combat/turnSpends.js";
 
 /**
  * One use of a spell, a feature or a creature's action, as the table resolved it. What the spell does comes from its
@@ -17,6 +17,8 @@ export interface UseIntent {
   payment: UsePayment;
   /** What it takes of the actor's turn, as its sender chose. Absent: nothing. */
   spends?: SpendChoice;
+  /** What its sender saw of a use that is limited to once per turn. Required for one. */
+  limit?: SpendSeen;
   /** In the order they happen. One creature can have several, also in one step. */
   rows: UseRow[];
   /** One amount for every row of a step that has none of its own. */
@@ -40,10 +42,20 @@ export type UseSource =
   /** The grant on the sheet, and the Compendium spell as it was read. Null when the sheet's copy has no such spell. */
   | { kind: "spell"; sourceId: PcSpellSourceId; entryId: PcSpellId; spell: { id: number; revision: number } | null }
   /** `use`: the key among the uses of the catalog option behind the feature, as that option was read. */
-  | { kind: "feature"; featureId: PcFeatureId; use: string; option: { id: number; revision: number } }
+  | { kind: "feature"; featureId: PcFeatureId; use: string; option: { id: number; revision: number };
+    /** The extras chosen with it, in the order they are applied. */
+    with?: UseExtra[] }
   | { kind: "creatureAction"; section: string; name: string }
   /** What a use does at a later moment, by what its effect froze when it was made. It costs nothing. */
   | { kind: "laterStep"; applicationId: number; moment: LaterMoment };
+
+/** An extra of a use, from the same sheet. `variant` is of its own effect, as in `UseEffect`. */
+export interface UseExtra {
+  featureId: PcFeatureId;
+  use: string;
+  option: { id: number; revision: number };
+  variant?: string | null;
+}
 
 /** `marked`: the sheet already shows it as spent. Nothing is taken, and an Undo gives nothing back. */
 export type UsePayment =
@@ -100,6 +112,8 @@ export interface EffectPick {
   applicationId: number;
   recipientId: number;
   revision: number;
+  /** Only these end, and the rest of the effect stays. Absent: all of it. */
+  conditions?: StandardCondition[];
 }
 
 export type UseEffect =
@@ -114,7 +128,7 @@ export type AddedResult = { target: UseMember } & (
   | { kind: "tempHp"; amount: number }
   | { kind: "life"; becomes: "stable" | "alive" | "dead" }
   | { kind: "effect"; effect: UseEffect }
-  | ({ kind: "end" } & EffectPick)
+  | ({ kind: "end" } & Omit<EffectPick, "conditions">)
 );
 
 /** The private request of the socket event `useAction`. The transport's own ID changes on a retry, `useId` does not. */

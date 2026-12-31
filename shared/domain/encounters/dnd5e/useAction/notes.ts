@@ -3,7 +3,7 @@ import { importedAsWords } from "../../../dnd5e/richText.js";
 import { stepName } from "../../../dnd5e/useRulesText.js";
 import { diceOf } from "./amounts.js";
 import type { BoundUse } from "./bind.js";
-import { stepsOf, type ResolvedStep } from "./resolve.js";
+import { isDerived, stepsOf, type ResolvedStep } from "./resolve.js";
 import type { UseIntent } from "./types.js";
 
 /** Something the table should see before it applies. It never stops a use. */
@@ -23,6 +23,8 @@ export interface NotedMember {
   /** As far as this viewer can tell. At 0 HP one that makes death saves is `dying`, and any other `down`. */
   vitals?: "dead" | "down" | "dying" | "up";
   incapacitated?: boolean;
+  /** A later step of the same effect already reached it in this turn. */
+  met?: boolean;
 }
 
 const unique = <T,>(values: readonly T[]) => [...new Set(values)];
@@ -88,7 +90,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
   const contested = steps.filter(({ test, rows }) => test || rows.some(row => row.damage.length));
   // What the caster has on counts for their own attack. A save is rolled by its target.
   const attacks = contested.some(({ test }) => test?.kind === "attack");
-  const open = stepsOf(use.rules, intent.source).filter(step => use.rules.steps[step].targets.who !== "self");
+  const open = stepsOf(use.rules, intent.source).filter(step => use.rules.steps[step].targets.who !== "self" && !isDerived(use.rules, step));
   const missing = open.filter(step => !intent.rows.some(row => row.step === step));
   const untargeted = missing.length === open.length
     // A form asks for the counted targets of a cast that has none yet.
@@ -109,6 +111,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
       const types = rule?.targets.who === "creatures" ? rule.targets.creatureTypes : undefined;
       const targets = unique(rows.map(row => row.target.instanceId));
       return [
+        ...targets.flatMap((id): UseNote[] => memberOf.get(id)?.met && rule ? [{ step, instanceId: id, text: `${memberOf.get(id)!.name} already met this in this turn.` }] : []),
         ...(types ? targets.flatMap((id): UseNote[] => {
           const member = memberOf.get(id);
           return member?.creatureType && !isOfType(member.creatureType, types)

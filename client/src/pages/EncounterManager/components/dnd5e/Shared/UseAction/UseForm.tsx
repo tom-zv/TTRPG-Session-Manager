@@ -1,7 +1,8 @@
-import { useContext, type KeyboardEvent } from "react";
+import { Fragment, useContext, type KeyboardEvent } from "react";
 import { FiCheck, FiSend } from "react-icons/fi";
 import { lastingText, momentName } from "shared/domain/dnd5e/useRulesText.js";
 import { spendLabel, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UsePayment } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
@@ -42,6 +43,25 @@ function Payment({ form }: { form: Form }) {
     {use.proposal && !reviewing && marked && <span className={s.hint}>Nothing more is spent.</span>}
     {paymentIssue && <p className={s.warn} role="alert">{paymentIssue} {!form.refusal && <Button size="sm" variant="ghost" onClick={() => pay(payment)}>Go on with this</Button>}</p>}
   </>;
+}
+
+/** What can be done along with it, and with an effect of its own which part of that. */
+function Extras({ form }: { form: Form }) {
+  const { extras, rules, reviewing, chooseExtra } = form;
+  if (reviewing) return rules.extras && <p className={s.line}>With {rules.extras.map(({ name }) => name).join(" and ")}</p>;
+  return extras.length > 0 && <div className={s.cost} role="group" aria-label="Goes with it">
+    {extras.map(({ held, featureId, use, chosen }) => {
+      const choice = chosen && variantsOf({ steps: held.use.steps, effect: held.use.effect }), { name } = held.use;
+      return <Fragment key={`${featureId}:${use}`}>
+        <label className={s.tick}><input type="checkbox" checked={!!chosen} onChange={event => chooseExtra({ featureId, use }, event.target.checked ? {} : undefined)} />With {name}</label>
+        {choice && <select aria-label={name} value={chosen.variant === undefined && choice.asked ? "" : String(choice.variants.findIndex(({ key }) => key === chosen.variant))}
+          onChange={event => chooseExtra({ featureId, use }, { variant: choice.variants.at(Number(event.target.value))?.key })}>
+          {choice.asked ? <option value="" disabled>Choose…</option> : <option value="-1">{name}</option>}
+          {choice.variants.map(({ key, name: part }, index) => <option key={key} value={index}>{part}</option>)}
+        </select>}
+      </Fragment>;
+    })}
+  </div>;
 }
 
 /** What it marks as spent this turn. What is printed is chosen already. */
@@ -120,7 +140,8 @@ export function UseForm(props: FormProps & { back?: () => void }) {
     </>}>
       {!isGm && proposal?.note && <p role="status" className={s.alert}>GM returned · {proposal.note}</p>}
       {form.late && <p role="status" className={s.alert}>{form.late}</p>}
-      <div className={s.cost}><Payment form={form} /><Takes form={form} /></div>
+      <div className={s.cost}><Payment form={form} /><Takes form={form} />{form.price && <output className={s.price}>{form.price}</output>}</div>
+      <Extras form={form} />
       {form.rules.note && <p className={s.hint}>{form.rules.note}</p>}
       {steps.map(step => <UseStep key={step} form={form} step={step} />)}
       <Leaves form={form} />

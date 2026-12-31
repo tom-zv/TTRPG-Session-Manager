@@ -1,12 +1,37 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { LaterMoment, UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
 import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
+import type { UseOwner } from "../combat/effectsState.js";
 import type { DnD5eEntityState } from "../entity.js";
 import { publicIdentityOf, type IdentityProfile } from "../publicIdentity.js";
 import type { AddedResult, EffectPick, TypedAmount, UseEffect, UseIntent, UseMember, UseOutcome, UseRow, UseSource } from "./types.js";
 
-/** An effect as it is left: a variant of the use's own, or without one that effect itself. */
-export type LeftEffect = { kind: "own"; variant?: string } | Exclude<UseEffect, { kind: "own" }>;
+/** The rules of a use together with those of the extras chosen for it, whose steps follow its own. */
+export interface WholeRules extends UseRules {
+  extras?: ExtraPart[];
+  /** The amounts are what is paid for, so one that was left empty is none. */
+  paidByContent?: true;
+}
+
+export interface ExtraPart {
+  name: string;
+  /** Its first step among all of them. The next extra begins where it ends. */
+  first: number;
+  owner: UseOwner;
+  effect?: UseRules["effect"];
+  /** The part of its effect that was chosen, as in `UseEffect`. */
+  variant?: string | null;
+}
+
+/** The extra that a step belongs to, by its place, or -1 for the use itself. */
+export const extraAt = ({ extras = [] }: WholeRules, step: number) => extras.filter(({ first }) => step >= first).length - 1;
+/** How many of the steps are the use's own. */
+export const ownSteps = ({ steps, extras }: WholeRules) => extras?.at(0)?.first ?? steps.length;
+/** Whether whoever is in this step follows from the marks of the steps before: those under the effect, in an extra. */
+export const isDerived = (rules: WholeRules, step: number) => extraAt(rules, step) >= 0 && rules.steps[step]?.targets.who === "affected";
+
+/** An effect as it is left: a variant of the use's own, or without one that effect itself. `extra`: of that extra's. */
+export type LeftEffect = { kind: "own"; variant?: string; extra?: number } | Exclude<UseEffect, { kind: "own" }>;
 
 /** What happens to one target in one step, before its defenses. */
 export interface ResolvedRow {
@@ -49,21 +74,39 @@ function fitsRow(rules: UseRules, { actor }: UseIntent, { step: index, target, o
     unique(results.map(row => row.result)) && results.every(({ result, amount, damageType, replace, ends }) => {
     const found = step.results.at(result);
     return !!found && (amount === undefined || takesAmount(found)) && (damageType === undefined || found.kind === "damage") &&
-      (replace === undefined || found.kind === "tempHp") && (ends === undefined || found.kind === "end");
+      (replace === undefined || found.kind === "tempHp") && (ends === undefined || found.kind === "end" && fitsEnds(found, ends));
   });
+}
+
+/** Named conditions are ended by name, and anything else as a whole. */
+function fitsEnds({ conditions, one }: Extract<UseResult, { kind: "end" }>, ends: readonly EffectPick[]) {
+  const named = ends.flatMap(end => end.conditions ?? []);
+  return ends.every(end => conditions ? !!end.conditions?.length && unique(end.conditions) && end.conditions.every(name => conditions.includes(name)) : !end.conditions)
+    && (!one || new Set(named).size <= 1);
+}
+
+/** Whether the use landed on whoever is in a row: it was hit, failed, or had no test to pass, and something of that reached it. */
+export function landedOn({ steps }: UseRules, { step, outcome, results = [] }: Pick<UseRow, "step" | "outcome" | "results">) {
+  const { test, results: rules } = steps[step];
+  return rules.length ? rules.some((rule, index) => rule.on !== "resisted" && (results.find(row => row.result === index)?.applies ?? reaches(rule, outcome)))
+    : !test || landed(outcome);
 }
 
 const fitsEffect = ({ effect: left }: UseRules, effect: UseEffect | null) => effect?.kind !== "own" ||
   (!!left && (effect.variant == null || !!left.variants?.some(({ key }) => key === effect.variant)));
 
-function fits(rules: UseRules, intent: UseIntent) {
+/** An extra for those under the effect reaches nobody else. */
+const fitsExtra = (rules: WholeRules, rows: readonly UseRow[]) => rows.every(row => !isDerived(rules, row.step) ||
+  rows.some(other => other.step < ownSteps(rules) && other.target.instanceId === row.target.instanceId && landedOn(rules, other)));
+
+function fits(rules: WholeRules, intent: UseIntent) {
   const { rows, totals, effect, added, source } = intent;
   const steps = stepsOf(rules, source);
   return rows.every(({ step }) => steps.includes(step)) && rows.every(row => fitsRow(rules, intent, row)) && unique(totals.map(({ step, result }) => `${step}:${result}`)) &&
     totals.every(({ step, result, damageType }) => {
       const found = rules.steps.at(step)?.results.at(result);
       return !!found && takesAmount(found) && (damageType === undefined || found.kind === "damage");
-    }) && fitsEffect(rules, effect) && added.every(entry => entry.kind !== "effect" || fitsEffect(rules, entry.effect));
+    }) && fitsExtra(rules, rows) && fitsEffect(rules, effect) && (rules.extras ?? []).every(part => part.variant == null || fitsEffect({ steps: [], effect: part.effect }, { kind: "own", variant: part.variant })) && added.every(entry => entry.kind !== "effect" || fitsEffect(rules, entry.effect));
 }
 
 const landed = (outcome?: UseOutcome) => outcome === "landed" || outcome === "critical";
@@ -93,6 +136,12 @@ export function variantsOf({ steps, effect }: Pick<UseRules, "steps"> & { effect
   return !effect?.variants || named ? undefined : { variants: effect.variants, asked: !effect.conditions?.length };
 }
 
+/** The steps and the effect of one extra, or with -1 of the use itself. */
+export function partOf(rules: WholeRules, extra: number): UseRules {
+  const { extras = [], steps } = rules, first = extras[extra]?.first ?? 0;
+  return { steps: steps.slice(first, extras[extra + 1]?.first), ...(extra < 0 ? rules.effect && { effect: rules.effect } : extras[extra].effect && { effect: extras[extra].effect }) };
+}
+
 const leftEffect = (effect: UseEffect, part?: string): LeftEffect => {
   if (effect.kind !== "own") return effect;
   const variant = part ?? effect.variant ?? undefined;
@@ -101,7 +150,7 @@ const leftEffect = (effect: UseEffect, part?: string): LeftEffect => {
 
 const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effects: [], ends: [] });
 
-function resolveRow(intent: UseIntent, rules: UseRules, step: UseStep, row: UseRow, index: number, open: OpenAnswer[]): ResolvedRow {
+function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: UseRow, index: number, open: OpenAnswer[]): ResolvedRow {
   const { outcome, extra = [], finalDamage } = row;
   const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), damage: [...extra],
     ...(finalDamage !== undefined && { finalDamage }) };
@@ -123,6 +172,7 @@ function resolveRow(intent: UseIntent, rules: UseRules, step: UseStep, row: UseR
         break;
       }
       case "heal":
+        if (rules.paidByContent && !amount) break;
         if (amount !== undefined || entry.amount === "full") resolved.heal = amount ?? "full";
         else missing("amount");
         break;
@@ -133,10 +183,11 @@ function resolveRow(intent: UseIntent, rules: UseRules, step: UseStep, row: UseR
       case "life": resolved.life = entry.becomes; break;
       case "end": resolved.ends.push(...own?.ends ?? []); break;
       case "effect": {
-        const { effect } = intent;
+        const extra = extraAt(rules, row.step), part = rules.extras?.[extra];
+        const effect: UseEffect | null = part ? { kind: "own", variant: part.variant } : intent.effect;
         if (!effect) break;
-        if (effect.kind === "own" && effect.variant === undefined && variantsOf(rules)?.asked) open.push({ kind: "variant", step: row.step });
-        resolved.effects.push({ ...leftEffect(effect, entry.variant), ...(own?.applies && { forced: true as const }) });
+        if (effect.kind === "own" && effect.variant === undefined && variantsOf(partOf(rules, extra))?.asked) open.push({ kind: "variant", step: row.step });
+        resolved.effects.push({ ...leftEffect(effect, entry.variant), ...(part && { extra }), ...(own?.applies && { forced: true as const }) });
       }
     }
   }
@@ -157,7 +208,7 @@ function addedRow(entry: AddedResult): ResolvedRow {
 }
 
 /** The one reading of a use: what every row gets, step by step. Nothing here knows a spell or a feature by name. */
-export function resolveUse(rules: UseRules, intent: UseIntent): UseResolution {
+export function resolveUse(rules: WholeRules, intent: UseIntent): UseResolution {
   if (!fits(rules, intent)) return MISFIT;
   const open: OpenAnswer[] = [];
   const steps = rules.steps.flatMap((step, number): ResolvedStep[] => {

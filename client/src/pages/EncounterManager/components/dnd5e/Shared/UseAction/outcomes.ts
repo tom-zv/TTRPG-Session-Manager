@@ -1,5 +1,6 @@
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
+import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { activeConditions, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
@@ -15,18 +16,34 @@ const list = new Intl.ListFormat("en", { type: "conjunction" });
 
 export interface EndOption { pick: EffectPick; name: string }
 
-/** The active effects on a creature that a result can end. */
-export function endOptions({ effects, viewer, members, impliedConditions }: Board, target: number, result?: UseResult): EndOption[] {
-  const wanted = result?.kind === "end" ? result.conditions : undefined;
-  return (effects?.applications ?? []).flatMap(app => app.recipients.filter(row => row.instanceId === target && !row.dormant).flatMap(row => {
-    const effect = recipientEffect(app, row), active = activeConditions(effect, impliedConditions);
-    if (wanted && !wanted.some(condition => active.has(condition))) return [];
-    // The name alone often does not say which condition goes with it.
-    const name = shownEffectName(viewer, members, app);
-    const conditions = [...wanted ? wanted.filter(condition => active.has(condition)) : activeConditions(effect, false)].filter(condition => !name.toLowerCase().includes(condition));
-    return [{ pick: { applicationId: app.id, recipientId: row.id, revision: app.revision }, name: conditions.length ? `${name} (${conditions.join(", ")})` : name }];
-  }));
-}
+/** What every active effect on a creature is called, and the conditions it imposes by itself. */
+const effectsOn = ({ effects, viewer, members }: Board, target: number) => (effects?.applications ?? []).flatMap(app =>
+  app.recipients.filter(row => row.instanceId === target && !row.dormant).map(row => ({ pick: { applicationId: app.id, recipientId: row.id, revision: app.revision },
+    name: shownEffectName(viewer, members, app), conditions: [...activeConditions(recipientEffect(app, row), false)] })));
+
+/** The active effects on a creature, each to be ended as a whole. */
+export const endOptions = (board: Board, target: number): EndOption[] => effectsOn(board, target).map(({ pick, name, conditions }) => {
+  // The name alone often does not say which condition goes with it.
+  const more = conditions.filter(condition => !name.toLowerCase().includes(condition));
+  return { pick, name: more.length ? `${name} (${more.join(", ")})` : name };
+});
+
+export interface ConditionOption { condition: StandardCondition; from: string[] }
+
+/** The conditions on a creature that a result can end, and the effects that impose them. */
+export const conditionOptions = (board: Board, target: number, wanted: readonly StandardCondition[]): ConditionOption[] => {
+  const on = effectsOn(board, target);
+  return wanted.flatMap(condition => {
+    const from = unique(on.filter(({ conditions }) => conditions.includes(condition)).map(({ name }) => name));
+    return from.length ? [{ condition, from }] : [];
+  });
+};
+
+/** A condition ends in every effect that imposes it. */
+export const conditionPicks = (board: Board, target: number, chosen: readonly StandardCondition[]): EffectPick[] => effectsOn(board, target).flatMap(({ pick, conditions }) => {
+  const ended = chosen.filter(condition => conditions.includes(condition));
+  return ended.length ? [{ ...pick, conditions: ended }] : [];
+});
 
 /** Something that was to end is gone from the creature or not what it was. */
 export const changedEnds = (board: Board, target: number, ends: readonly EffectPick[]) => {
@@ -36,9 +53,10 @@ export const changedEnds = (board: Board, target: number, ends: readonly EffectP
 
 /** What ends while nobody chose: everything that fits, unless the caster ends only one of several. */
 export const defaultEnds = (board: Board, target: number, result: UseResult): EffectPick[] => {
-  const options = endOptions(board, target, result);
-  if (result.kind !== "end" || !result.conditions && options.length > 1 || result.one && options.length > 1) return [];
-  return options.map(option => option.pick);
+  if (result.kind !== "end") return [];
+  if (!result.conditions) { const options = endOptions(board, target); return options.length > 1 ? [] : options.map(option => option.pick); }
+  const options = conditionOptions(board, target, result.conditions).map(({ condition }) => condition);
+  return result.one && options.length > 1 ? [] : conditionPicks(board, target, options);
 };
 
 export interface Outcome {
@@ -114,15 +132,16 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
     if (tempHp) parts.push(exact && !tempHp.replace && tempHp.amount <= member.tempHp ? `Keeps ${member.tempHp} temporary HP` : `${tempHp.amount} temporary HP`);
     if (life) parts.push(LIFE_NAMES[life]);
     for (const { forced, ...effect } of effects) {
-      const preset = effect.kind === "own" ? effectOf(use, effect.variant) : undefined;
+      const preset = effect.kind === "own" ? effectOf(use, effect.variant, effect.extra) : undefined;
       const conditions = effect.kind === "conditions" ? effect.conditions.map(name => ({ name })) : preset?.conditions ?? [];
       const { suppress, immune } = keptOff(conditions, isGm && !forced
         ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : []);
       const left = conditions.map(row => row.name).filter(name => immune || !suppress.includes(name));
       parts.push(`${immune ? "Immune to " : ""}${left.length ? list.format(left.map(titleCase)) : preset?.name ?? use.name}`);
     }
-    const names = endOptions(board, member.instanceId).filter(({ pick }) => ends.some(end => end.applicationId === pick.applicationId && end.recipientId === pick.recipientId));
-    if (names.length) parts.push(`Ends ${list.format(names.map(({ name }) => name))}`);
+    const names = [...unique(ends.flatMap(end => end.conditions ?? [])).map(titleCase),
+      ...endOptions(board, member.instanceId).filter(({ pick }) => ends.some(end => !end.conditions && end.applicationId === pick.applicationId && end.recipientId === pick.recipientId)).map(({ name }) => name)];
+    if (names.length) parts.push(`Ends ${list.format(names)}`);
   }
   const told = unique(parts.filter(Boolean));
   if (depends && told.length) told.push("depends on what comes first");

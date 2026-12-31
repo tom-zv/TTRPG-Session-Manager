@@ -4,8 +4,9 @@ import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import { gets, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
+import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, MARKS, resultLabel, TypeSelect } from "./Fields.js";
-import { endOptions, type Outcome } from "./outcomes.js";
+import { conditionOptions, conditionPicks, endOptions, type Outcome } from "./outcomes.js";
 import { rollD20, type D20 } from "./saves.js";
 import { hasAmount, rolls, takesExtra, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
@@ -87,7 +88,23 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
           value={row.results?.[at]?.text ?? ""} change={text => own(at, { text })} />;
       }
       if (result.kind !== "end") return null;
-      const options = endOptions(form.board, row.target, result);
+      const { conditions } = result;
+      if (conditions) {
+        const options = conditionOptions(form.board, row.target, conditions), moved = form.endsMoved(row);
+        const picked = moved ? [] : [...new Set((resolved?.ends ?? []).flatMap(end => end.conditions ?? []))];
+        const choose = (next: typeof picked) => own(at, { ends: conditionPicks(form.board, row.target, next) });
+        return options.length === 1 && picked.length && !moved && !form.priced ? null : <div key={at} className={s.choices}>
+          {moved && <p className={s.warn} role="alert">What this was to end has changed. <Button size="sm" variant="ghost" onClick={() => choose([])}>Choose again</Button></p>}
+          {!options.length && <span className={s.hint}>No condition on it to end.</span>}
+          {options.map(({ condition, from }) => {
+            const checked = picked.includes(condition), names = from.filter(name => !name.toLowerCase().includes(condition));
+            return <label key={condition} className={s.tick}><input type={result.one ? "radio" : "checkbox"} checked={checked} onChange={() =>
+              choose(result.one ? [condition] : checked ? picked.filter(name => name !== condition) : [...picked, condition])} />End {titleCase(condition)}{names.length > 0 && ` (${names.join(", ")})`}</label>;
+          })}
+          {options.length > 0 && !picked.length && !form.priced && <span className={s.hint}>Nothing is chosen to end.</span>}
+        </div>;
+      }
+      const options = endOptions(form.board, row.target);
       // What changed since it was picked is not picked any more.
       const picked = (resolved?.ends ?? []).filter(end => options.some(({ pick }) => sameJson(pick, end)));
       const moved = form.endsMoved(row);
@@ -96,8 +113,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         {!options.length && <span className={s.hint}>Nothing on it to end.</span>}
         {options.map(({ pick, name: effect }) => {
           const checked = picked.some(end => sameJson(pick, end));
-          return <label key={`${pick.applicationId}:${pick.recipientId}`} className={s.tick}><input type={result.one ? "radio" : "checkbox"} checked={checked} onChange={() =>
-            own(at, { ends: result.one ? [pick] : checked ? picked.filter(end => !sameJson(pick, end)) : [...picked, pick] })} />End {effect}</label>;
+          return <label key={`${pick.applicationId}:${pick.recipientId}`} className={s.tick}><input type="checkbox" checked={checked} onChange={() =>
+            own(at, { ends: checked ? picked.filter(end => !sameJson(pick, end)) : [...picked, pick] })} />End {effect}</label>;
         })}
         {options.length > 0 && !picked.length && <span className={s.hint}>Nothing is chosen to end.</span>}
       </div>;

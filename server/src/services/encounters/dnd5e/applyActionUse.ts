@@ -1,13 +1,14 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { EffectContext } from "shared/DTO/effects/types.js";
-import { heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { activeUse, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse, effectSource, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { LeftEffect, ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { originOf, ownApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
@@ -90,6 +91,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   let started: number | undefined;
   const active = intent.source.kind === "laterStep" ? undefined : activeUse(use);
   let carried = false;
+  /** The effects that the use itself has left so far. */
+  const left: number[] = [];
   const died = new Set<number>();
 
   function prepareHits(step: number, rows: readonly ResolvedRow[]): PreparedDamage[] {
@@ -146,7 +149,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   }
 
   function leave(effect: LeftEffect, rows: readonly ResolvedRow[]) {
-    const applied: Application | undefined = effect.kind === "own" ? use.owner && ownApplication(use.owner, use.rules, effect.variant)
+    const extra = effect.kind === "own" ? effect.extra : undefined, own = effectSource(use, extra);
+    const applied: Application | undefined = effect.kind === "own" ? own.owner && ownApplication({ owner: own.owner, effect: own.effect }, effect.variant)
       : { ...(use.owner && { origin: originOf(use.owner) }),
         preset: { name: use.name, category: use.owner?.kind === "feature" ? "Feature" : "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
     if (!applied) throw new ConflictError("This leaves no such effect.");
@@ -172,12 +176,16 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const named = intent.source.kind === "laterStep" ? intent.source.applicationId : started;
     const holds = named === undefined ? held.manual || held.applications.length > 0 : held.applications.some(({ id }) => id === named);
     // One effect keeps the later steps: the one that is concentrated on, or else the first.
-    const keeps = !!active && !carried && (!use.concentration || !!preset.concentration);
+    const keeps = !!active && extra === undefined && !carried && (!use.concentration || !!preset.concentration);
     carried ||= keeps;
-    run(board.effect({ type: "apply", source: caster, ...applied, ...(keeps && { active }), targets,
+    const next = now.nextId;
+    // An extra goes with the effect that the use itself left there, or with the first of them.
+    const main = extra === undefined ? undefined : left.find(id => now.applications.some(app => app.id === id && app.recipients.some(row => targets.some(target => target.instanceId === row.instanceId)))) ?? left.at(0);
+    run(board.effect({ type: "apply", source: caster, ...applied, ...(keeps && { active }), targets, ...(main !== undefined && { endsWith: main }),
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, use.dc === undefined ? {} : { sourceDC: use.dc }));
+    if (extra === undefined) left.push(...effectsNow().applications.filter(app => app.id >= next).map(app => app.id));
     if (preset.concentration && !follows) started = heldConcentration(effectsNow(), caster).applications.at(0)?.id ?? -1;
   }
 
@@ -190,10 +198,19 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       run(board.damage(hit));
     }
     for (const row of rows) recover(row);
-    for (const { applicationId, recipientId } of rows.flatMap(row => row.ends)) {
-      const app = board.state.effects?.applications.find(row => row.id === applicationId && row.recipients.some(entry => entry.id === recipientId));
+    for (const { applicationId, recipientId, conditions } of rows.flatMap(row => row.ends)) {
       // Checked against the opening board. An earlier part of this use may have ended it already.
-      if (app) run(board.effect({ type: "remove", applicationId, recipientId, revision: app.revision }));
+      const found = () => {
+        const app = board.state.effects?.applications.find(row => row.id === applicationId), recipient = app?.recipients.find(row => row.id === recipientId);
+        return app && recipient && { app, recipient };
+      };
+      const now = found();
+      if (!now) continue;
+      if (!conditions || endsWhole(now.app, now.recipient, conditions)) run(board.effect({ type: "remove", applicationId, recipientId, revision: now.app.revision }));
+      else for (const condition of conditions) {
+        const here = found();
+        if (here) run(board.effect({ type: "suppress", applicationId, recipientId, condition, revision: here.app.revision }));
+      }
     }
     const effects = grouped(rows.flatMap(row => row.effects.map(({ forced: _forced, ...effect }) => ({ row, effect }))), ({ effect }) => JSON.stringify(effect));
     for (const group of effects) leave(group[0].effect, group.map(entry => entry.row));
@@ -210,6 +227,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   if (intent.spends) {
     run(board.step({ type: "setSpend", values: { targetId: caster, kind: intent.spends.kind, used: true, ...(!find(caster).hidden && { on: use.name }) } }));
   }
+  if (use.limit !== undefined) run(board.step({ type: "setSpend", values: { targetId: caster, kind: use.limit, used: true, thisTurn: true } }));
   // The earlier concentration ends with the use itself, whatever anyone's save says.
   if (intent.replaces) run(board.effect({ type: "endConcentration", instanceId: caster }));
   for (const step of plan.steps) {
@@ -222,6 +240,13 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       spend("viciousMockery", caster);
       spend("guidingBolt", row.target.instanceId);
       settle(step, [row], kept, kept.rows[at]);
+    }
+  }
+  // So that the same creature is noticed if it meets this effect again in this turn.
+  if (intent.source.kind === "laterStep" && intent.source.moment !== "ends") {
+    const { applicationId } = intent.source;
+    for (const id of new Set(plan.steps.flatMap(({ step, rows }) => step < use.rules.steps.length ? rows.map(row => row.target.instanceId) : []))) {
+      if (id !== caster) run(board.step({ type: "setSpend", values: { targetId: caster, kind: metKind(applicationId, id), used: true, thisTurn: true } }));
     }
   }
   // What the end of the effect asked for is done: for these, or for everybody where it struck an area.

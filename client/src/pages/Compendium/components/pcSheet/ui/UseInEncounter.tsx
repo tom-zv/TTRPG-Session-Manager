@@ -1,6 +1,6 @@
 import type { PcFeature } from "shared/DTO/pcSheets/types.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { heldUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UsePick } from "src/pages/EncounterManager/components/dnd5e/Shared/UseAction/useDraft.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -25,10 +25,10 @@ export function UseInEncounter({ pick }: { pick: Extract<UsePick, { kind: "spell
   return spell && useInEncounter && !inGrave ? <Use name={spell.name} pick={pick}>Use in encounter</Use> : null;
 }
 
-/** The same for what a feature lets its holder do. Of several, each says its name. */
+/** The same for what a feature lets its holder do, by its better version where the sheet has one. Of several, each says its name. */
 export function UseFeatureInEncounter({ feature }: { feature: PcFeature }) {
   const { sheet, inGrave, useInEncounter } = usePcSheetAdapter();
-  const uses = useInEncounter && !inGrave ? heldUses(sheet).filter(held => held.feature.id === feature.id) : [];
-  return uses.map(({ use: { key, name } }) =>
-    <Use key={key} name={name} pick={{ kind: "feature", featureId: feature.id, use: key }}>{uses.length > 1 ? name : "Use in encounter"}</Use>);
+  const uses = useInEncounter && !inGrave ? offeredUses(sheet).filter(held => held.feature.id === feature.id || held.inPlaceOf?.id === feature.id) : [];
+  return uses.map(({ feature: { id }, use: { key, name } }) =>
+    <Use key={`${id}:${key}`} name={name} pick={{ kind: "feature", featureId: id, use: key }}>{uses.length > 1 ? name : "Use in encounter"}</Use>);
 }

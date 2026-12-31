@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from "node:util";
 import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { changeSchedule, dueReminders, passedReminders, samePlan, scheduleClock, scheduleOf, scheduleRefusalText, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
-import { isSpent, spendLabel, spendStatus, type SpendChoice, type SpendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, isSpent, spendLabel, spendStatus, type SpendChoice, type SpendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
@@ -301,7 +301,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (events.length !== 1) throw new Error("Mark one thing at a time");
             if (this.state.phase !== "running") throw new Error("Combat is not running");
             // One sent before a turn began must not spend what that turn gave, nor two devices the same thing.
-            if (!seen || !this.sawSpends(targetId, kind, seen)) throw new Error("This was marked meanwhile, or a new turn began. Look again before marking it.");
+            if (!seen || !this.sawSpends(this.findEntity(targetId), kind, seen)) throw new Error("This was marked meanwhile, or a new turn began. Look again before marking it.");
             if (!used && !seen.count) throw new Error("There is no mark to clear.");
         }
         // A change can share an older board within a fight. After Reset and Start the same IDs
@@ -493,7 +493,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
             const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, approval);
             // Whatever its sender lets it take instead, it still is a Reaction.
-            if (prepared.plan.use.spends === "reaction") this.checkPrintedReaction(actor.instanceId);
+            const { limit, spends: printed, name } = prepared.plan.use;
+            if (printed === "reaction") this.checkPrintedReaction(actor.instanceId);
+            const seen = action.values.intent.limit;
+            if (limit !== undefined && !(seen && this.sawSpends(inThisTurn(rosterState(this.state), actor), limit, seen))) {
+                throw new Error(`${name} was used meanwhile, or another turn began. Nothing was spent. Look again before you use this.`);
+            }
             this.reviewer = user;
             this.usePlan = prepared.plan;
             this.actionUse = prepared.plan.record;
@@ -744,13 +749,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
 
     /** Whether a combatant's turn and what it spent are still what the sender saw. A hit or somebody else's turn in between
      * does not matter. */
-    private sawSpends(instanceId: number, kind: string, seen: SpendSeen) {
-        const { start, count } = spendStatus(this.state, this.findEntity(instanceId), kind);
+    private sawSpends(member: { instanceId: number; lastStart: number }, kind: string, seen: SpendSeen) {
+        const { start, count } = spendStatus(this.state, member, kind);
         return start === seen.start && count === seen.count;
     }
 
     private checkSpend(instanceId: number, kind: TurnKind, choice: SpendChoice | undefined) {
-        if (choice?.kind !== kind || !this.sawSpends(instanceId, kind, choice.seen)) {
+        if (choice?.kind !== kind || !this.sawSpends(this.findEntity(instanceId), kind, choice.seen)) {
             throw new Error(`Something else took the ${spendLabel(kind).toLowerCase()} meanwhile, or a new turn began. Nothing was spent. Look again before you use this.`);
         }
     }
@@ -776,7 +781,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             throw new Error("This copy does not share the character's sheet. Mark its reaction by hand.");
         }
         this.checkPrintedReaction(targetId);
-        if (request.override !== isSpent(this.state, member, "reaction") || !this.sawSpends(targetId, "reaction", request.expected.reaction)) {
+        if (request.override !== isSpent(this.state, member, "reaction") || !this.sawSpends(member, "reaction", request.expected.reaction)) {
             throw new Error("This reaction changed since you looked. Nothing was spent. Review it and try again.");
         }
         // The engine runs every request in one transaction on a pooled connection.

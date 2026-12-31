@@ -20,9 +20,10 @@ const member = object({ instanceId: id, templateId: whole(1, ID) });
 const pick = { applicationId: id, recipientId: id, revision: id };
 const typed = { damageType: nullable(damageType), amount };
 
+const option = object({ id: whole(1, ID), revision: whole(1, ID) });
 const source = variants("kind", {
   spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
-  feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option: object({ id: whole(1, ID), revision: whole(1, ID) }) }),
+  feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option, with: optional(list(object({ featureId: text(200), use: text(64), option, variant: optional(nullable(text(64))) }), 1, 20)) }),
   creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255) }),
   laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
 });
@@ -42,7 +43,7 @@ const step = whole(0, 20);
 const row = object({
   step, target: member, outcome: optional(oneOf("landed", "critical", "resisted")),
   results: optional(list(object({
-    result: step, amount: optional(amount), damageType: optional(damageType), applies: optional(oneOf(true, false)), replace: flag, ends: optional(list(object(pick), 0)),
+    result: step, amount: optional(amount), damageType: optional(damageType), applies: optional(oneOf(true, false)), replace: flag, ends: optional(list(object({ ...pick, conditions: optional(list(oneOf(...STANDARD_CONDITIONS), 1)) }), 0)),
   }), 0)),
   extra: optional(list(object(typed), 0)), finalDamage: optional(amount),
 });
@@ -62,7 +63,8 @@ const addedResult = variants("kind", {
   end: added(pick),
 });
 
-const spends = object({ kind: oneOf(...TURN_KINDS), seen: object({ start: id, count: id }) });
+const seen = object({ start: id, count: id });
+const spends = object({ kind: oneOf(...TURN_KINDS), seen });
 
 const held = object({
   source: id, manual: oneOf(true, false),
@@ -73,7 +75,7 @@ const answers = {
   rows: list(row, 0, MAX_USE_ROWS), totals: list(object({ step, result: step, amount, damageType: optional(damageType) }), 0, 100),
   effect: nullable(effect), added: list(addedResult, 0, MAX_USE_ROWS),
 };
-const intent = object({ runId: uuid, actor: member, source, payment, spends: optional(spends), replaces: optional(held), ...answers });
+const intent = object({ runId: uuid, actor: member, source, payment, spends: optional(spends), limit: optional(seen), replaces: optional(held), ...answers });
 
 const defense: Check = object({ step, facts: (value, path) => when(isRecord(value) && typeof value.targetId === "number" && knownDefenseFacts(value, value.targetId), path, "Expected known defenses.") });
 const request = object({

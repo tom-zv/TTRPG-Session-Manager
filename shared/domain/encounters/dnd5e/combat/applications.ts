@@ -36,7 +36,7 @@ export type EffectChange =
   | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"]; cast?: EffectApplication["cast"]; active?: EffectApplication["active"];
       /** The part of a spell that `preset` is. Its name already says so. */
       part?: EffectSnapshot["variant"]; variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
-      replaces?: HeldConcentration;
+      replaces?: HeldConcentration; endsWith?: number;
       targets: { instanceId: number; overrides?: EffectOverrides }[] }
   | (ApplicationEdit & { type: "edit"; source?: ApplicationSource; overrides?: EffectOverrides;
       concentration?: ConcentrationChoice; replaces?: HeldConcentration; refresh?: boolean })
@@ -102,6 +102,12 @@ export function activeConditions(snapshot: Pick<EffectSnapshot, "conditions" | "
 export function keptOff(conditions: EffectSnapshot["conditions"], immunities: readonly { name: string; note?: string }[]) {
   const suppress = conditions.map(row => row.name).filter(name => immunities.some(rule => !rule.note?.trim() && rule.name.toLowerCase() === name));
   return { suppress, immune: suppress.length > 0 && !activeConditions({ conditions, suppress, implications: [] }, false).size };
+}
+
+/** Whether ending these conditions on a creature ends the whole effect there. What it says, asks for or does later stays without them. */
+export function endsWhole(app: EffectApplication, recipient: EffectRecipient, conditions: readonly StandardCondition[]) {
+  const { reminders, damageTiming, description, ...effect } = recipientEffect(app, recipient);
+  return !reminders?.length && !damageTiming && !description && !app.active && !activeConditions({ ...effect, suppress: [...effect.suppress, ...conditions] }).size;
 }
 
 type Cause = { applicationId: number; recipientId: number } | { legacyId: number } | "fall";
@@ -248,9 +254,23 @@ function releaseBound(state: EffectsState, before: EffectsState) {
   }
 }
 
+/** An extra ends with the effect it goes with. Whoever has the extra alone loses it once nobody is left on that one. */
+function releaseExtras(state: EffectsState, before: EffectsState) {
+  const on = (effects: EffectsState, id: number) => effects.applications.find(app => app.id === id)?.recipients.map(row => row.instanceId) ?? [];
+  for (const app of state.applications) {
+    if (app.endsWith === undefined) continue;
+    const now = on(state, app.endsWith), was = on(before, app.endsWith);
+    const kept = app.recipients.filter(({ instanceId }) => now.length > 0 && (now.includes(instanceId) || !was.includes(instanceId)));
+    if (kept.length === app.recipients.length) continue;
+    app.recipients = kept;
+    app.revision++;
+  }
+}
+
 /** Pass the state before this transition. It shows which concentration was held until now. */
 export function prune(state: EffectsState, before: EffectsState) {
   releaseBound(state, before);
+  releaseExtras(state, before);
   state.applications = state.applications.filter(app => app.recipients.length);
   if (state.dueDamage) state.dueDamage = state.dueDamage.filter(due => state.applications.some(app => app.id === due.applicationId));
   if (state.markDrops) {
@@ -443,7 +463,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
   const available = (id: number) => board.entityStates.some(row => row.instanceId === id
     && !row.inGrave && (board.phase === "setup" || !row.inReserve));
   if (change.type === "apply") {
-    const { targets, source, origin, cast, active, part, variantKey, overrides } = change;
+    const { targets, source, origin, cast, active, part, variantKey, overrides, endsWith } = change;
     if (!targets.length || new Set(targets.map(t => t.instanceId)).size !== targets.length
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
@@ -452,7 +472,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!base.value.endsWhen) delete base.value.endsWhen;
     if (part) base.value.variant = { ...part };
     const app: EffectApplication = {
-      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }), ...(active && { active }),
+      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }), ...(active && { active }), ...(endsWith !== undefined && { endsWith }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,

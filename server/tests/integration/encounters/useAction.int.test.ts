@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { spendSeen, spentText, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, isSpent, metKind, spendSeen, spentText, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -521,4 +522,101 @@ test("a creature's hit names whom it reached to the players, and not whoever's a
   const operation = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" },
     rows: [t.row(ORIN, "landed")], totals: [{ step: 0, result: 0, amount: 7 }], spends: await taking(t, "action", CAPTAIN) }, { defenses: t.plain([0, ORIN]) }), t.table);
   expect((await t.entry(operation, t.sam))!.affected.map(row => row.instanceId)).toEqual([ORIN]);
+});
+
+test("Hit Points and a condition are one price, one use and one Undo, and what else the effect does stays without that condition", async () => {
+  const t = await useTable();
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 5 } });
+  await t.accept(t.cast("venom", { rows: [t.row(ORIN, "landed")], effect: { kind: "own" } }, { saveDc: 11 }), t.table);
+  const venom = async () => (await t.stored()).effects!.applications.find(app => app.snapshot.name === "venom")!;
+  const [app] = (await t.stored()).effects!.applications;
+  const end = { applicationId: app.id, recipientId: app.recipients[0].id, revision: app.revision };
+  const touch = (amount?: number, conditions?: ("poisoned" | "stunned")[]) => t.use("touch", { rows: [t.row(ORIN, undefined, conditions && { results: [{ result: 1, ends: [{ ...end, conditions }] }] })],
+    totals: amount === undefined ? [] : [{ step: 0, result: 0, amount }] });
+  const stand = async () => [(await t.member(ORIN)).currentHp, await t.left("breath"), projectEffects((await t.stored()).effects!, ORIN).conditions.map(({ name }) => name), (await t.effects()).length];
+  // One above the counter, nothing at all, a condition it does not impose, and the effect as a whole.
+  expect((await t.apply(touch(3, ["poisoned"]), t.table)).error).toBe("Touch takes 5 of Breath, and Lin has 4.");
+  expect((await t.apply(touch(), t.table)).error).toBe("Enter the Hit Points or a condition to end.");
+  expect(await t.apply(touch(1, ["stunned"]), t.table)).toMatchObject({ success: false });
+  expect(await t.apply(t.use("touch", { rows: [t.row(ORIN, undefined, { results: [{ result: 1, ends: [end] }] })] }), t.table)).toMatchObject({ success: false });
+  expect(await stand()).toEqual([5, 4, ["poisoned"], 1]);
+
+  const operation = await t.accept(touch(2, ["poisoned"]), t.table);
+  expect(await stand()).toEqual([7, 0, [], 1]);
+  // Its damage is still due, by whoever cast it.
+  expect(await venom()).toMatchObject({ source: LIN, active: { owner: { name: "venom" } } });
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await stand()).toEqual([5, 4, ["poisoned"], 1]);
+
+  // Nothing is left of an effect that only stunned.
+  await t.accept(t.use("stun", { rows: [t.row(ORIN, "landed")], effect: { kind: "own" } }, { saveDc: 11 }), t.table);
+  const stun = (await t.stored()).effects!.applications.at(-1)!;
+  await t.accept(t.use("touch", { rows: [t.row(ORIN, undefined, { results: [{ result: 1, ends: [{ applicationId: stun.id, recipientId: stun.recipients[0].id, revision: stun.revision, conditions: ["stunned"] }] }] })] }), t.table);
+  expect([await t.left("breath"), await t.effects()]).toEqual([0, [{ name: "venom", on: [ORIN] }]]);
+});
+
+test("an extra goes to whom the use landed on, is not paid again, shares its Undo and ends with its effect", async () => {
+  const t = await useTable();
+  const turn = (reached: number, extras = true) => {
+    const made = t.use("turn", { rows: [t.row(CAPTAIN, "landed"), t.row(ORIN, "resisted"), ...extras ? [{ step: 1, target: t.copy(reached) }] : []], effect: { kind: "own" },
+      totals: extras ? [{ step: 1, result: 0, amount: 9 }] : [] }, { saveDc: 11, defenses: extras ? t.plain([1, CAPTAIN]) : undefined });
+    const { source } = made.intent;
+    if (source.kind !== "feature") throw new Error("Not a feature.");
+    return extras ? { ...made, intent: { ...made.intent, source: { ...source, with: [{ featureId: source.featureId, use: "sear", option: source.option }] } } } : made;
+  };
+  const stand = async () => [(await t.member(CAPTAIN)).currentHp, (await t.member(ORIN)).conditions, await t.left("breath"), await t.effects()];
+  const before = await stand();
+  expect(await t.apply(turn(ORIN), t.table)).toMatchObject({ success: false });
+  const operation = await t.accept(turn(CAPTAIN), t.table);
+  expect(await stand()).toEqual([21, [], 3, [{ name: "Turn", on: [CAPTAIN] }, { name: "Sear", on: [CAPTAIN] }]]);
+  expect((await t.entry(operation, t.gm))!.summary).toMatch(/^Turn · Sear/);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await stand()).toEqual(before);
+
+  await t.accept(turn(CAPTAIN), t.table);
+  const [{ id: applicationId, revision }] = (await t.stored()).effects!.applications;
+  await t.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  expect(await t.effects()).toEqual([]);
+  await t.accept(turn(CAPTAIN, false), t.table);
+  expect(await t.effects()).toEqual([{ name: "Turn", on: [CAPTAIN] }]);
+  // By itself it is nothing.
+  expect((await t.apply(t.use("sear", { rows: [], payment: { kind: "none" } }), t.table)).error).toBe("Sear goes with another use. Choose it there.");
+});
+
+test("what a turn allows once is free again on the next member's turn, and spent again once that turn is undone", async () => {
+  const t = await useTable();
+  const seen = async () => { const board = await t.stored(); return spendSeen(board, inThisTurn(rosterState(board), await t.member(LIN)), "Quick Strike"); };
+  const strike = (limit?: Awaited<ReturnType<typeof seen>>) => t.use("strike", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 3 }], ...(limit && { limit }) });
+  const first = await seen();
+  expect(first.count).toBe(0);
+  expect(await t.apply(strike())).toMatchObject({ success: false });
+  await t.accept(strike(first));
+  expect(await t.apply(strike(first))).toEqual({ success: false, error: expect.stringMatching(/^Quick Strike was used meanwhile/) });
+  // The warning is known, so it goes through.
+  const second = await t.accept(strike(await seen()));
+  expect((await seen()).count).toBe(2);
+  expect(await t.undo(second)).toBe(true);
+  expect((await seen()).count).toBe(1);
+
+  await t.advance();
+  const [{ operationId: turn }] = await t.entries(t.gm);
+  expect((await seen()).count).toBe(0);
+  expect(await t.apply(strike({ ...first, count: 1 }))).toMatchObject({ success: false });
+  expect(await t.undo(turn, true)).toBe(true);
+  expect((await seen()).count).toBe(1);
+});
+
+test("a later step remembers whom it met this turn, and is never refused for it", async () => {
+  const t = await useTable();
+  const { applicationId, step } = await guarding(t);
+  const met = async () => { const board = await t.stored(); return isSpent(board, inThisTurn(rosterState(board), await t.member(LIN)), metKind(applicationId, CAPTAIN)); };
+  expect(await met()).toBe(false);
+  const later = await t.accept(step(), t.table);
+  expect(await met()).toBe(true);
+  expect(await t.undo(later, true)).toBe(true);
+  expect(await met()).toBe(false);
+  await t.accept(step(), t.table);
+  await t.accept(step(), t.table);
+  await t.advance();
+  expect(await met()).toBe(false);
 });

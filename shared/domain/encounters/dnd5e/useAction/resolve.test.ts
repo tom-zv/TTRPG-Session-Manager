@@ -4,7 +4,8 @@ import { diceOf, targetLimit, type UseScale } from "./amounts.js";
 import { carryReview } from "./carry.js";
 import { isUseIntent } from "./intent.js";
 import { useNotes } from "./notes.js";
-import { appliesDirectly, playerMaySend, resolveUse } from "./resolve.js";
+import { priceOf, priceText } from "./price.js";
+import { appliesDirectly, playerMaySend, resolveUse, type WholeRules } from "./resolve.js";
 import type { UseIntent, UseMember } from "./types.js";
 
 const member = (instanceId: number): UseMember => ({ instanceId, templateId: 10 + instanceId });
@@ -188,4 +189,39 @@ test("the wire takes exactly this shape", () => {
   expect(isUseIntent(use)).toBe(true);
   for (const bad of [{ ...use, fingerprint: "x" }, { ...use, rows: [{ step: 0, target: foe, outcome: "hit" }] },
     { ...use, totals: [{ step: 0, result: 0, amount: -1 }] }, { ...use, rows: undefined }]) expect(isUseIntent(bad)).toBe(false);
+});
+
+describe("an extra and a price", () => {
+  const owner = { kind: "feature", id: 1, revision: 1, key: "sear", name: "Sear", concentration: false } as const;
+  const main: UseStep = { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] };
+  const sear: UseStep = { targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 1, sides: 8 } } }, { on: "always", kind: "effect" }] };
+  const rules: WholeRules = { steps: [main, sear], effect, extras: [{ name: "Sear", first: 1, owner, effect: { duration: { kind: "manual" } } }] };
+  const use = (reached: UseMember, applies?: boolean) => intent({ effect: { kind: "own" }, totals: [{ step: 1, result: 0, amount: 7 }], rows: [
+    { step: 0, target: friend, outcome: "resisted", ...(applies && { results: [{ result: 0, applies }] }) }, { step: 0, target: foe, outcome: "landed" }, { step: 1, target: reached }] });
+
+  test("an extra for those affected takes whom the use landed on, whoever the table says it did, and nobody else", () => {
+    const { steps } = rowsOf(rules, use(foe));
+    expect(steps[1].rows).toMatchObject([{ target: foe, damage: [{ amount: 7 }], effects: [{ kind: "own", extra: 0 }] }]);
+    expect(resolveUse(rules, use(friend)).ok).toBe(false);
+    expect(resolveUse(rules, use(friend, true)).ok).toBe(true);
+  });
+
+  test("a price counts Hit Points and each condition once on each creature, and an amount left empty is none", () => {
+    const touch: WholeRules = { paidByContent: true, steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null,
+      results: [{ on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions: ["poisoned", "blinded"] }] }] };
+    const end = (applicationId: number, ...conditions: ("poisoned" | "blinded" | "stunned")[]) => ({ applicationId, recipientId: 1, revision: 1, conditions });
+    const cost = { pool: "hands", per: { hp: 1, condition: 5 } };
+    const priced = (ends: ReturnType<typeof end>[], amount?: number) => {
+      const { steps, open } = rowsOf(touch, intent({ rows: [{ step: 0, target: friend, results: [{ result: 1, ends }] }], ...(amount !== undefined && { totals: [{ step: 0, result: 0, amount }] }) }));
+      expect(open).toEqual([]);
+      const price = priceOf(cost, steps);
+      return price.amount ? priceText(price) : null;
+    };
+    expect(priced([end(1, "poisoned")], 7)).toBe("7 HP and Poisoned: 12 points");
+    // Two effects that poison are one condition.
+    expect(priced([end(1, "poisoned", "blinded"), end(2, "poisoned")])).toBe("Poisoned and Blinded: 10 points");
+    expect(priced([], 1)).toBe("1 HP: 1 point");
+    expect(priced([], 0)).toBeNull();
+    expect(resolveUse(touch, intent({ rows: [{ step: 0, target: friend, results: [{ result: 1, ends: [end(1, "stunned")] }] }] })).ok).toBe(false);
+  });
 });

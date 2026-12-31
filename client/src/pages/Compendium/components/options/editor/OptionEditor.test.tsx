@@ -3,6 +3,7 @@ import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, test } from "vitest";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
@@ -158,6 +159,30 @@ describe("Option editor", () => {
     expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ key: "mend", name: "Mend", timing: "bonus action", cost: { pool: "breath", amount: 2 },
       steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }],
       effect: { duration: { kind: "manual" }, shows: "printed" }, note: "Once." }]);
+  });
+
+  test("a use can be priced by what it does, allowed once per turn, and reach whom the use it goes with landed on", async () => {
+    const steps: FeatureUse["steps"] = [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions: ["poisoned"] }] }];
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      kind: "classFeature", name: "Warm Hands", source: "TEST", sections: [{ text: "Touch." }], choices: [], references: [],
+      metadata: { resources: [{ key: "warmth", label: "Warmth", capacity: { kind: "fixed", amount: 9 }, recovery: [] }],
+        uses: [{ key: "touch", name: "Touch", cost: { pool: "warmth", amount: 1 }, steps }] },
+    });
+    const touch = group("Touch");
+    await user.selectOptions(touch.getByRole("combobox", { name: "Touch is priced" }), "by what it does");
+    await retype(user, touch.getByRole("textbox", { name: "Touch price for each condition ended" }), "5");
+    await user.click(touch.getByRole("button", { name: "Touch can be used once per turn" }));
+    await user.type(field("Add a use"), "Glow{Enter}");
+    const glow = group("Glow");
+    await retype(user, glow.getByRole("combobox", { name: "Glow goes with" }), "touch");
+    await user.click(glow.getByRole("button", { name: "+ healing" }));
+    const step = within(screen.getByRole("dialog"));
+    await user.selectOptions(step.getByRole("combobox", { name: "Targets" }), "Those the main use lands on");
+    await user.type(step.getByRole("combobox", { name: "Healing" }), "3");
+    await user.click(step.getByRole("button", { name: "Done" }));
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ key: "touch", name: "Touch", limit: "turn", cost: { pool: "warmth", per: { hp: 1, condition: 5 } }, steps },
+      { key: "glow", name: "Glow", with: "touch", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: { flat: { base: 3 } } }] }] }]);
   });
 
   test("renaming the preset retains its key and refuses a second copy", async () => {

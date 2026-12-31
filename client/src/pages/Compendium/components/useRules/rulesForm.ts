@@ -224,11 +224,11 @@ export function placeEffect({ steps, ...rules }: EditedRules, effect: EditedEffe
   }, "effect", validate);
 }
 
-/** Without the effect, and without what only makes sense with it. */
-export function removeEffect({ steps, effect: _, ...rules }: EditedRules): EditedRules {
+/** Without the effect, and without what only makes sense with it. An extra can still reach those of the use it goes with. */
+export function removeEffect({ steps, effect: _, ...rules }: EditedRules, extra = false): EditedRules {
   return {
     ...rules,
-    steps: steps.filter(({ targets }) => targets.who !== "affected")
+    steps: steps.filter(({ targets }) => extra || targets.who !== "affected")
       .map(step => ({ ...step, results: step.results.filter(({ kind }) => kind !== "effect") }))
       .filter(({ test, results }) => test !== null || results.length > 0),
   };

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { printedNeeds, validateFeatureUses, type FeatureUse } from "./featureUse.js";
+import { printedNeeds, termsOfUse, validateFeatureUses, type FeatureUse } from "./featureUse.js";
 import { validateSpellCast } from "./spellCast.js";
 
 const heal = { key: "mend", name: "Mend", timing: "bonus action", cost: { pool: "breath", amount: 2 }, endsConcentration: true,
@@ -44,4 +44,28 @@ test("what comes later needs an effect that the use itself leaves", () => {
   expect(paths({ ...leaves, steps: [later] })).toEqual(["uses.0.steps.0.when", "uses.0.effect.afterwards"]);
   expect(paths({ ...leaves, steps: [...leaves.steps, later] })).toEqual([]);
   expect(paths({ key: "talk", name: "Talk", steps: [], note: "Ask one question." })).toEqual([]);
+});
+
+const touch = { key: "touch", name: "Touch", cost: { pool: "breath", per: { hp: 1, condition: 5 } }, steps: [{ targets: { who: "self" }, test: null,
+  results: [{ on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions: ["poisoned"] }] }] } satisfies FeatureUse;
+
+test("a price follows from what the use has, or is one amount", () => {
+  expect(paths(touch)).toEqual([]);
+  expect(paths({ ...touch, cost: { pool: "breath", amount: 1, per: { hp: 1 } } })).toEqual(["uses.0.cost"]);
+  expect(paths({ ...touch, cost: { pool: "breath" } })).toEqual(["uses.0.cost"]);
+  expect(paths({ ...touch, cost: { pool: "breath", per: {} } })).toEqual(["uses.0.cost.per"]);
+  expect(paths({ ...heal, cost: { pool: "breath", per: { hp: 1, condition: 1 } } })).toEqual(["uses.0.cost.per.condition"]);
+});
+
+test("an extra leaves the turn, the later moments and the end to its use, and can reach whom that landed on", () => {
+  const extra = { key: "sear", name: "Sear", with: "turn", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }] }] };
+  expect(paths(extra)).toEqual([]);
+  expect(paths({ ...extra, with: undefined })).not.toEqual([]);
+  expect(paths({ ...extra, with: "sear" })).toEqual(["uses.0.with"]);
+  expect(paths({ ...extra, timing: "action", limit: "turn", cost: { pool: "breath", per: { hp: 1 } } })).toEqual(["uses.0.timing", "uses.0.limit", "uses.0.cost.per"]);
+  expect(paths({ ...leaves, with: "turn" })).toEqual(["uses.0.effect.afterwards", "uses.0.effect.losesTempHp"]);
+});
+
+test("the terms of a use are said in a few words", () => {
+  expect(termsOfUse({ ...touch, limit: "turn", replaces: "old-touch" })).toEqual(["1 for each Hit Point, 5 for each condition of breath", "once per turn", "replaces old touch"]);
 });

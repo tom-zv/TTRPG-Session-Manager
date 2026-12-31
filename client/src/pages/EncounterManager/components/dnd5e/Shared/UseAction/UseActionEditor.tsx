@@ -99,6 +99,12 @@ function ReadUse({ noun, records, pick, ...props }: ActorProps & { sheet: PcShee
   return <UseForm {...props} pick={pick} records={records} />;
 }
 
+/** Every option on the sheet that has uses, with that of this feature first. */
+function options({ featureCatalog = {} }: PcSheet, id: number | undefined) {
+  return Object.entries(featureCatalog).flatMap(([key, entry]) => entry ? [{ id: Number(key), revision: entry.revision, uses: entry.uses }] : [])
+    .filter(option => option.uses || option.id === id).toSorted((a, b) => Number(b.id === id) - Number(a.id === id));
+}
+
 function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   const { actor, targets, board } = props;
   const use = targets.draft!.use ?? newDraft();
@@ -108,8 +114,7 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   if (pick?.kind === "feature" && sheet) {
     // The sheet was read as this opened, and with it the options its features come from.
     const id = sheet.build.features.find(row => row.id === pick.featureId)?.source.catalogId;
-    const option = id === undefined ? undefined : sheet.featureCatalog?.[id];
-    return <ReadUse key={`${pick.featureId}:${pick.use}`} {...props} sheet={sheet} pick={pick} noun="feature" records={{ option: id !== undefined && option ? { id, revision: option.revision, uses: option.uses } : null }} back={back} />;
+    return <ReadUse key={`${pick.featureId}:${pick.use}`} {...props} sheet={sheet} pick={pick} noun="feature" records={{ options: options(sheet, id) }} back={back} />;
   }
   if (pick) return <UseForm key={JSON.stringify(pick)} {...props} sheet={sheet} pick={pick} records={{}} back={back} />;
   return <Notice {...props}>

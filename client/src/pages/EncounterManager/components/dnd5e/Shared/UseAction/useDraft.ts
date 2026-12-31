@@ -2,8 +2,8 @@ import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
 import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import type { AddedResult, EffectPick, UseEffect, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { gets } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import type { AddedResult, EffectPick, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { gets, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -11,7 +11,7 @@ import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
 
 /** What is used. The spell or option behind it is read when the form opens. */
-export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option"> | Exclude<UseSource, { kind: "spell" | "feature" }>;
+export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with"> | Exclude<UseSource, { kind: "spell" | "feature" }>;
 
 /** Amounts stay as typed until they are sent. */
 export interface AmountDraft { text: string; damageType?: string }
@@ -62,6 +62,8 @@ export interface ActionDraft {
   actor?: UseMember & { controllerRevision: number };
   pick?: UsePick;
   payment?: UsePayment;
+  /** The extras ticked, by feature and use. Whether one is still offered is the sheet's to say. */
+  with?: Omit<UseExtra, "option">[];
   /** What it takes of the turn, null for nothing. Absent while that follows what is printed. */
   spends?: TurnKind | null;
   /** Absent until the form has read the action. */
@@ -127,27 +129,37 @@ function rowsFor(step: number, rows: RowDraft[], ids: number[], repeats: { limit
   return ids.flatMap(id => next.filter(row => row.target === id));
 }
 
+const overruled = ({ results = {} }: RowDraft) => Object.entries(results).flatMap(([result, { applies }]) => applies === undefined ? [] : [{ result: Number(result), applies }]);
+
 /** The draft with the board's present choice in it. `steps` are those this use shows. */
-export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, steps, actorId }: {
-  rules: UseRules; scale: UseScale; steps: number[]; actorId: number;
+export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, steps, actorId, outcomeOf }: {
+  rules: WholeRules; scale: UseScale; steps: number[]; actorId: number;
+  /** What counts for a row, for the extras of those that the use landed on. */
+  outcomeOf: (row: RowDraft) => UseOutcome | undefined;
 }): ActionDraft {
-  const chosen = steps.filter(step => rules.steps[step].targets.who !== "self");
+  const chosen = steps.filter(step => rules.steps[step].targets.who !== "self" && !isDerived(rules, step));
   const places = [...chosen, ...use.added.map((_, index) => addedSlot(index))];
   const kept = use.active !== undefined && places.includes(use.active), active = kept ? use.active : places.at(0);
   // The board's choice was made for a known place. One that is first by default keeps whom it has.
   const own = kept || active === undefined ? [] : targetsOf(use, active), here = own.length ? own : ids;
   const raising = rules.steps.flatMap(({ results }, step) => results.some(result => result.kind === "life" && result.becomes === "alive") ? [step] : []);
   const filled = { ...use.filled };
-  const rows = steps.flatMap(step => {
+  const rows: RowDraft[] = [];
+  for (const step of steps) rows.push(...rowsOf(step));
+  function rowsOf(step: number): RowDraft[] {
     const { targets } = rules.steps[step];
     const own = use.rows.filter(row => row.step === step);
+    if (isDerived(rules, step)) {
+      const reached = rows.filter(row => row.step < ownSteps(rules) && landedOn(rules, { step: row.step, outcome: outcomeOf(row), results: overruled(row) }));
+      return unique(reached.map(row => row.target)).map(target => own.find(row => row.target === target) ?? { step, target });
+    }
     if (targets.who === "self") return own.length ? own : [{ step, target: actorId }];
     if (step !== active) return own;
     const limit = targets.who === "creatures" && targets.repeat ? targetLimit(rules.steps[step], scale) : null;
     const next = rowsFor(step, own, here, limit === null ? undefined : { limit, filled: use.filled[step] });
     if (limit !== null && here.length) filled[step] = limit;
     return next;
-  });
+  }
   return { ...use, active, raising, rows, filled, added: use.added.map((group, index) => addedSlot(index) === active ? { ...group, targets: here } : group) };
 }
 
@@ -263,8 +275,8 @@ type AddedAnswer = WithoutTarget<AddedResult>;
 
 const typed = (value: number | undefined) => value === undefined ? {} : { text: String(value) };
 
-/** What the use is recorded with: the pick, and the spell or option it was read from. */
-export function sourceOf(pick: UsePick, { spell, option }: UseRecords): UseSource {
+/** What the use is recorded with: the pick, and the spell or option it was read from. The first option is that of the use itself. */
+export function sourceOf(pick: UsePick, { spell, options: [option] = [] }: UseRecords): UseSource {
   if (pick.kind === "spell") return { ...pick, spell: spell ? { id: spell.id, revision: spell.revision } : null };
   return pick.kind === "feature" ? { ...pick, option: { id: option?.id ?? 0, revision: option?.revision ?? 0 } } : pick;
 }
@@ -281,6 +293,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
     pick: source.kind === "spell" ? { kind: source.kind, sourceId: source.sourceId, entryId: source.entryId }
       : source.kind === "feature" ? { kind: source.kind, featureId: source.featureId, use: source.use } : source,
+    ...(source.kind === "feature" && source.with && { with: source.with.map(({ option: _option, ...extra }) => extra) }),
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),

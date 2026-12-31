@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { heldUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { titleCase } from "../Effects/effectText.js";
 import type { UsePick } from "./useDraft.js";
 import s from "./UseAction.module.css";
@@ -17,7 +17,7 @@ export function entriesOf(actor: DnD5eEntity, sheet?: PcSheet): Entry[] {
   }
   const origin = (id: string) => sheet.build.spellSources.find(source => source.id === id)?.origin.name;
   return [
-    ...heldUses(sheet).map(({ feature, use: { key, name, timing } }) => ({ pick: { kind: "feature", featureId: feature.id, use: key } as const, name,
+    ...offeredUses(sheet).map(({ feature, use: { key, name, timing } }) => ({ pick: { kind: "feature", featureId: feature.id, use: key } as const, name,
       detail: [timing ? titleCase(timing) : "Feature", feature.name !== name && feature.name].filter(Boolean).join(" · ") })),
     ...sheet.calculated.spells.filter(castable).toSorted((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map(({ sourceId, id, name, level }) => ({
       pick: { kind: "spell", sourceId, entryId: id } as const, name, detail: [level ? `Level ${level}` : "Cantrip", origin(sourceId)].filter(Boolean).join(" · ") })),

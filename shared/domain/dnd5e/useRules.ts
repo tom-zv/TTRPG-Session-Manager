@@ -26,7 +26,7 @@ export interface UseStep {
 
 export type UseTargets =
   | { who: "self" }
-  /** Those the spell's effect is on already. */
+  /** Those the spell's effect is on already. In an extra of another use: whoever that one landed on. */
   | { who: "affected" }
   | {
     who: "creatures";
@@ -147,7 +147,7 @@ const note: Check = (value, path) => when(typeof value === "string" && value !==
 export interface OwnFields { growing: Fields; amount: Fields; effect: Fields; variantRules: Fields }
 
 /** The fields of a use's rules with the owner's own, and what has to fit between them. Every problem is named by its input path. */
-export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check } {
+export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check; fitExtra: Check } {
   const growing = (min: number, more: Fields = {}) => object({ base: whole(min), ...own.growing, ...more });
 
   const targets = variants("who", {
@@ -198,25 +198,28 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check } {
     endsWithoutTempHp: flag, losesTempHp: flag, afterwards: optional(note), ...own.effect,
   }, (value, path) => engineIssues(lyingRules(value as unknown as LastingEffect), path));
 
+  const fit = (extra: boolean): Check => (value, path) => {
+    const { steps, effect: left } = value as unknown as UseRules;
+    const nobody = steps.flatMap(({ targets: { who } }, index) =>
+      when(extra || left !== undefined || who !== "affected", at(at(at(at(path, "steps"), index), "targets"), "who"), "Without an effect nobody is under it."));
+    // Later steps and the words for the end are opened from what the first moment left.
+    const lies = steps.some(({ when: moments = ["cast"], results }) => moments.includes("cast") && results.some(({ kind }) => kind === "effect"));
+    const unreached = lies ? [] : [
+      ...steps.flatMap(({ when: moments }, index) => when(!moments?.some(moment => moment !== "cast"), at(at(at(path, "steps"), index), "when"),
+        `Step ${index + 1} comes later, so a step at the start has to leave an effect first.`)),
+      ...when(left?.afterwards === undefined, at(at(path, "effect"), "afterwards"), "This is told when the effect ends, so a step at the start has to leave the effect first."),
+    ];
+    return [...nobody, ...unreached, ...steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
+      if (found.kind !== "effect") return [];
+      const here = at(at(at(at(path, "steps"), index), "results"), place);
+      return left === undefined ? [{ path: here, message: "There is no effect to leave." }]
+        : when(found.variant === undefined || left.variants?.some(({ key }) => key === found.variant) === true, at(here, "variant"), "Unknown variant.");
+    }))];
+  };
   return {
     fields: { steps: list(step, 0, LIMITS.steps), effect: optional(effect), note: optional(note) },
-    fit: (value, path) => {
-      const { steps, effect: left } = value as unknown as UseRules;
-      const nobody = steps.flatMap(({ targets: { who } }, index) =>
-        when(left !== undefined || who !== "affected", at(at(at(at(path, "steps"), index), "targets"), "who"), "Without an effect nobody is under it."));
-      // Later steps and the words for the end are opened from what the first moment left.
-      const lies = steps.some(({ when: moments = ["cast"], results }) => moments.includes("cast") && results.some(({ kind }) => kind === "effect"));
-      const unreached = lies ? [] : [
-        ...steps.flatMap(({ when: moments }, index) => when(!moments?.some(moment => moment !== "cast"), at(at(at(path, "steps"), index), "when"),
-          `Step ${index + 1} comes later, so a step at the start has to leave an effect first.`)),
-        ...when(left?.afterwards === undefined, at(at(path, "effect"), "afterwards"), "This is told when the effect ends, so a step at the start has to leave the effect first."),
-      ];
-      return [...nobody, ...unreached, ...steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
-        if (found.kind !== "effect") return [];
-        const here = at(at(at(at(path, "steps"), index), "results"), place);
-        return left === undefined ? [{ path: here, message: "There is no effect to leave." }]
-          : when(found.variant === undefined || left.variants?.some(({ key }) => key === found.variant) === true, at(here, "variant"), "Unknown variant.");
-      }))];
-    },
+    fit: fit(false),
+    // Those under the effect are whoever the use it goes with landed on.
+    fitExtra: fit(true),
   };
 }

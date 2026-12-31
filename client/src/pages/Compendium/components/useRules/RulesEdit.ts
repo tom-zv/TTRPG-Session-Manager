@@ -18,6 +18,8 @@ export interface RulesEdit {
   id: string;
   /** Tells the editors of several uses apart: "Second Wind". */
   name?: string;
+  /** It goes with another use, so those that one lands on can be its targets. */
+  extra?: boolean;
   /** Takes the focus when a line is removed. */
   before: string;
   rules: EditedRules;

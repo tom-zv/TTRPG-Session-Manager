@@ -8,7 +8,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
-import { spendLabel, spendParts, spendStatus } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { isMetKind, spendLabel, spendParts, spendStatus } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { currentSlot, turnOccurrence, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { isStable, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -303,7 +303,10 @@ export function compareReversal({ before, after, targets, history, viewer, profi
 /** What a combatant's turn has left on both sides, also a turn that is over. A spend past what there is changes nothing
  * about that, and is told all the same. */
 function compareSpends(before: RestoredState, was: DnD5eEntityState, after: RestoredState, is: DnD5eEntityState) {
-  const keys = Object.keys({ ...before.spends, ...after.spends }).filter(key => spendParts(key).instanceId === is.instanceId);
+  const keys = Object.keys({ ...before.spends, ...after.spends }).filter(key => {
+    const { instanceId, kind } = spendParts(key);
+    return instanceId === is.instanceId && !isMetKind(kind);
+  });
   const kinds = new Set(keys.map(key => spendParts(key).kind));
   const playing = turnOccurrence(rosterState(after))?.id;
   const compare = (old: DnD5eEntityState, now: DnD5eEntityState, earlier: boolean) => [...kinds].flatMap(kind => {

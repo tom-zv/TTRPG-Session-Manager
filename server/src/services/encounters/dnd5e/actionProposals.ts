@@ -1,7 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { ProposalCommand, ProposalList } from "shared/DTO/actionProposals.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { bindLaterStep, bindUse, type Binding, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindLaterStep, bindUse, unpricedIssue, type Binding, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { carryReview } from "shared/domain/encounters/dnd5e/useAction/carry.js";
 import { playerMaySend, resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -28,9 +28,9 @@ export async function listProposals(db: SqlExecutor, run: ActionRun, viewer: PcS
     ? [{ ...row, status, ...(viewer.isGm && review && { review }) }] : []) };
 }
 
-/** Only the revision of the spell or option may have advanced since, as a use on an older one could never be applied. */
+/** Only the revision of the spell or option may have advanced since, as a use on an older one could never be applied, and the extras of a feature. */
 const lineOf = ({ source }: UseIntent) => source.kind === "spell" ? { ...source, spell: source.spell?.id ?? null }
-  : source.kind === "feature" ? { ...source, option: source.option.id } : source;
+  : source.kind === "feature" ? { ...source, option: source.option.id, with: null } : source;
 const sameUse = (a: UseIntent, b: UseIntent) => sameJson(a.actor, b.actor) && sameJson(lineOf(a), lineOf(b));
 
 function checkRequester(state: DnD5eEncounterState, { actor }: UseIntent, profile: EntityCombatProfile | undefined, userId: number, revision: number) {
@@ -52,9 +52,11 @@ async function bindLive(db: PoolConnection, state: DnD5eEncounterState, viewer: 
   return binding.use;
 }
 
-function checkFit({ rules }: BoundUse, intent: UseIntent) {
-  const result = resolveUse(rules, intent);
+function checkFit(use: BoundUse, intent: UseIntent) {
+  const result = resolveUse(use.rules, intent);
   if (!result.ok) throw new HttpError(409, result.message);
+  const unpriced = unpricedIssue(use, result.steps);
+  if (unpriced) throw new HttpError(409, unpriced);
 }
 
 async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterState, viewer: PcSheetViewer,

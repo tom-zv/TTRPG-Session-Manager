@@ -27,7 +27,7 @@ test("a request on the caster and with two added hits opens with each at its own
   const { use, ids } = openProposal({ useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: 0, name: "Ward", castLevel: 1,
     intent: { runId: "11111111-1111-4111-8111-111111111111", actor: target(9), source: { kind: "feature", featureId: "f" as never, use: "a", option: { id: 1, revision: 1 } }, payment: { kind: "none" },
       rows: [{ step: 0, target: target(9) }], totals: [], effect: { kind: "own" }, added: [damage(2), damage(2)] } }, true);
-  const settled = settleDraft(use, ids, { rules, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0], actorId: 9 });
+  const settled = settleDraft(use, ids, { rules, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0], actorId: 9, outcomeOf: row => row.outcome });
   expect(settled).toMatchObject({ active: -1, rows: [{ target: 9 }], added: [{ targets: [2] }, { targets: [2] }] });
 });
 

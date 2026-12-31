@@ -67,6 +67,8 @@ export interface EffectApplication {
   buried?: BuriedTurn[];
   /** For sourceConcentrationEnds: the concentration held on application. Zero is manual concentration. */
   boundTo?: number;
+  /** The effect of the use that this one is an extra of. It ends with that one, on each creature that has both. */
+  endsWith?: number;
   recipients: EffectRecipient[];
 }
 

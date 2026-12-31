@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { EffectOverrides, EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
 import { state } from "../testSupport.js";
 import {
-  changeEffects, expireEffects, heldConcentration, projectEffects, reconcileEffects, sameConcentration,
+  changeEffects, endsWhole, expireEffects, heldConcentration, projectEffects, reconcileEffects, sameConcentration,
 } from "./applications.js";
 import { normalizeEffects } from "./legacyConditions.js";
 import type { ActiveUse } from "./effectsState.js";
@@ -348,4 +348,30 @@ test("an agreed concentration can end before its first recipient joins the fight
   const ended = changeEffects(staged, board, end)!;
   expect(ended.applications).toEqual([]);
   expect(changeEffects(ended, board, end)).toBeNull();
+});
+
+test("ending conditions ends the effect only where nothing else is left of it", () => {
+  const on = (preset: Partial<EffectPreset>) => {
+    const [app] = changeEffects(empty, board, { type: "apply", source: 0, preset: { name: "Venom", ...preset }, targets: [target] })!.applications;
+    return endsWhole(app, app.recipients[0], ["poisoned"]);
+  };
+  const conditions: EffectPreset["conditions"] = [{ name: "poisoned" }];
+  expect(on({ conditions })).toBe(true);
+  expect(on({ conditions: [...conditions, { name: "blinded" }] })).toBe(false);
+  expect(on({ conditions, reminders: [{ context: "active", text: "Takes damage each turn." }] })).toBe(false);
+});
+
+test("an extra ends with the effect it goes with, on each creature that had both", () => {
+  const turned = changeEffects(empty, board, { type: "apply", source: 0, preset: { name: "Turn" }, targets: [{ instanceId: 1 }, { instanceId: 2 }] })!;
+  const [{ id }] = turned.applications;
+  // The third has the extra alone, so it goes once nobody is left on the main one.
+  const both = changeEffects(turned, board, { type: "apply", source: 0, preset: { name: "Sear" }, endsWith: id, targets: [1, 2, 3].map(instanceId => ({ instanceId })) })!;
+  const without = (state: typeof both, instanceId: number) => {
+    const app = state.applications.find(row => row.id === id)!;
+    return changeEffects(state, board, { type: "remove", applicationId: id, revision: app.revision, recipientId: app.recipients.find(row => row.instanceId === instanceId)!.id })!;
+  };
+  const left = ({ applications }: typeof both) => applications.map(app => [app.snapshot.name, app.recipients.map(row => row.instanceId)]);
+  const once = without(both, 1);
+  expect(left(once)).toEqual([["Turn", [2]], ["Sear", [2, 3]]]);
+  expect(left(without(once, 2))).toEqual([]);
 });

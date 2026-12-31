@@ -96,7 +96,7 @@ test("a counter without a limit pays any price, one with a limit no more than it
     build.features.push({ id: "burst" as PcFeatureId, name: "Rune Burst", category: "class", classId, source: { name: "Rune Burst", catalogId: 7 }, choices: [], paragraphs: [], poolIds: ["runes" as PcManualPoolId] });
     const next = { ...sheet, calculated: calculatePcSheetPreview(sheet) };
     return bindUse(next, intent(next, { kind: "pool", poolId: "runes" as PcManualPoolId, marked }, { source: { kind: "feature", featureId: "burst" as PcFeatureId, use: "burst", option: { id: 7, revision: 1 } } }),
-      { option: { id: 7, revision: 1, uses: [{ key: "burst", name: "Burst", timing, steps: [], cost: { pool: "runes", amount: 2 } }] } });
+      { options: [{ id: 7, revision: 1, uses: [{ key: "burst", name: "Burst", timing, steps: [], cost: { pool: "runes", amount: 2 } }] }] });
   };
   expect(priced(5)).toMatchObject({ ok: true, use: { command: { kind: "spendPool", amount: 2 }, spends: null } });
   expect(priced(5, "bonus action")).toMatchObject({ ok: true, use: { spends: "bonus" } });

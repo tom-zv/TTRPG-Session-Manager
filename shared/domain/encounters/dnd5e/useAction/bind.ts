@@ -1,6 +1,6 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastingPayment, PcFeature, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
-import { printedNeeds, type FeatureUse } from "../../../dnd5e/featureUse.js";
+import { printedNeeds, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
@@ -17,14 +17,15 @@ import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import type { UseScale } from "./amounts.js";
-import { laterMoments, stepsOf } from "./resolve.js";
-import type { UseIntent, UsePayment, UseSource } from "./types.js";
+import { priceOf } from "./price.js";
+import { laterMoments, ownSteps, partOf, resolveUse, stepsOf, type ExtraPart, type ResolvedStep, type WholeRules } from "./resolve.js";
+import type { UseExtra, UseIntent, UsePayment, UseSource } from "./types.js";
 
 /** What a use rests on: the rules to fill in, the numbers they grow with, and what it takes from the sheet. */
 export interface BoundUse extends UseScale {
   name: string;
-  /** With every number that the slot or the feature's card decides filled in. */
-  rules: UseRules;
+  /** With every number that the slot or the feature's card decides filled in, and the extras chosen with it. */
+  rules: WholeRules;
   /** Absent for a creature's action, and a sheet's copy of a spell that the Compendium does not have. */
   owner?: UseOwner;
   dc?: number;
@@ -37,6 +38,10 @@ export interface BoundUse extends UseScale {
   command: PcSheetCommand | null;
   /** What it takes of a turn, as printed. Null for a longer casting, one whose time is unknown, and one marked before. */
   spends: TurnKind | null;
+  /** The name it is remembered by where a turn allows it once. Absent for one marked before. */
+  limit?: string;
+  /** Where its price follows from what is entered. `priceOf` works it out, here and for the form. */
+  cost?: UseCost;
 }
 
 export type Binding = { ok: true; use: BoundUse } | { ok: false; message: string };
@@ -139,11 +144,37 @@ export interface HeldUse {
   option: { id: number; revision: number };
 }
 
-/** The uses of the features on a sheet, by the options they are linked to. */
-export const heldUses = ({ build, featureCatalog }: Pick<PcSheet, "build" | "featureCatalog">): HeldUse[] => build.features.flatMap(feature => {
-  const id = feature.source.catalogId, option = id === undefined ? undefined : featureCatalog?.[id];
-  return id === undefined || !option?.uses ? [] : option.uses.map(use => ({ feature, use, option: { id, revision: option.revision } }));
-});
+type HeldSheet = Pick<PcSheet, "build" | "featureCatalog">;
+/** Uses name each other by key within one class, so that those of two classes never meet. */
+const names = (field: "replaces" | "with", one: Pick<HeldUse, "feature" | "use">, other: Pick<HeldUse, "feature" | "use">) =>
+  one.use[field] === other.use.key && one.feature.classId === other.feature.classId;
+
+/** The uses of the features on a sheet, by the options they are linked to, without those that a better version replaces. */
+export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {
+  const all = build.features.flatMap((feature): HeldUse[] => {
+    const id = feature.source.catalogId, option = id === undefined ? undefined : featureCatalog?.[id];
+    return id === undefined || !option?.uses ? [] : option.uses.map(use => ({ feature, use, option: { id, revision: option.revision } }));
+  });
+  return all.filter(held => !all.some(other => names("replaces", other, held)));
+}
+
+/** What can be chosen by itself, each with the feature whose earlier version it takes the place of. */
+export function offeredUses(sheet: HeldSheet): (HeldUse & { inPlaceOf?: PcFeature })[] {
+  return heldUses(sheet).filter(({ use }) => use.with === undefined).map(held => {
+    const earlier = held.use.replaces === undefined ? undefined : sheet.build.features.find(feature => {
+      const id = feature.source.catalogId;
+      return feature.classId === held.feature.classId && id !== undefined && !!sheet.featureCatalog?.[id]?.uses?.some(({ key }) => key === held.use.replaces);
+    });
+    return earlier ? { ...held, inPlaceOf: earlier } : held;
+  });
+}
+
+/** What a better version is also known as, for the extras of the one that it replaces. */
+const keysOf = ({ key, replaces }: FeatureUse) => [key, ...replaces === undefined ? [] : [replaces]];
+const isExtraOf = (extra: Pick<HeldUse, "feature" | "use">, main: Pick<HeldUse, "feature" | "use">) =>
+  extra.use.with !== undefined && keysOf(main.use).includes(extra.use.with) && extra.feature.classId === main.feature.classId;
+/** The extras that can be chosen with a use. */
+export const extrasOf = (sheet: HeldSheet, main: Pick<HeldUse, "feature" | "use">) => heldUses(sheet).filter(held => isExtraOf(held, main));
 
 /** The die beside an effect's name: "d8", or in full "2d6+3". */
 const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) => `${count > 1 || plus ? count : ""}d${faces}${plus > 0 ? `+${plus}` : plus || ""}`;
@@ -156,38 +187,85 @@ const withPrinted = ({ steps, effect, note }: FeatureUse, dice: PcFeaturePrint["
       ? { ...result, amount: { dice: { base: dice.count, sides: dice.faces }, ...(dice.plus && { flat: { base: dice.plus } }) } } : result) })),
 });
 
-/** The counter that pays for a use. */
-export const payerOf = (sheet: PcSheet, { feature, use: { cost } }: Pick<HeldUse, "feature" | "use">) => cost && linkedPayer(sheet, feature, cost.pool);
+/** The counter that pays for a use. A better version is paid as the one that it replaces, whose feature brought the counter. */
+export function payerOf(sheet: PcSheet, { feature, use: { cost, replaces } }: Pick<HeldUse, "feature" | "use">) {
+  if (!cost) return undefined;
+  const own = linkedPayer(sheet, feature, cost.pool);
+  if (own || replaces === undefined) return own;
+  const [payer, ...others] = sheet.build.features.flatMap(other => other.classId === feature.classId && linkedPayer(sheet, other, cost.pool) || []);
+  return others.every(({ id }) => id === payer.id) ? payer : undefined;
+}
 
-function bindFeature(sheet: PcSheet, source: Source<"feature">, { payment }: UseIntent, option: UsesOption | null): Binding {
+/** A use as the sheet and the Compendium have it now, with the numbers of its card, or why it cannot be made. */
+function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<UseExtra, "variant">, options: readonly UsesOption[]) {
   const { build, calculated } = sheet;
-  const feature = build.features.find(entry => entry.id === source.featureId);
-  if (!feature || feature.source.catalogId !== source.option.id) return refuse("This feature is no longer on the sheet.");
-  const use = option?.uses?.find(entry => entry.key === source.use);
-  if (option?.id !== source.option.id || option.revision !== source.option.revision || !use) return refuse("This feature changed in the Compendium. Open it again.");
+  const feature = build.features.find(entry => entry.id === featureId);
+  if (!feature || feature.source.catalogId !== read.id) return refuse("This feature is no longer on the sheet.");
+  const use = options.find(({ id, revision }) => id === read.id && revision === read.revision)?.uses?.find(entry => entry.key === key);
+  if (!use) return refuse("This feature changed in the Compendium. Open it again.");
   const print = pcFeaturePrint(feature, build, calculated), needs = printedNeeds(use);
   if ((["dice", "dc", "attack"] as const).some(kind => needs[kind] && print[kind] === undefined)) return refuse(`The sheet shows no number for ${use.name}. Update the feature on the sheet, or choose the class it follows.`);
-  let command: PcSheetCommand | null = null;
-  if (use.cost) {
-    const { amount } = use.cost, pool = payerOf(sheet, { feature, use });
-    if (!pool) return refuse(`No counter on the sheet pays for ${use.name}.`);
-    if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose ${pool.label} to pay for this.`);
-    command = { kind: "spendPool", poolId: pool.id, amount, expected: expected(sheet) };
-    if (!payment.marked && !pool.unlimited && pool.current < amount) {
-      return refuse(pool.current ? `${use.name} takes ${amount} of ${pool.label}, and ${sheet.entity.name} has ${pool.current}.` : `${sheet.entity.name} has no use of ${pool.label} left.`);
-    }
-    const result = askSheet(sheet, command, payment.marked);
-    if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
-    if (payment.marked) command = null;
-  } else if (payment.kind !== "none") return refuse(`${use.name} costs nothing.`);
   const shown = use.effect?.shows && print.dice ? ` ${diceText(print.dice)}` : "";
+  const owner: UseOwner = { kind: "feature", ...read, key, name: `${use.name}${shown}`, concentration: false };
+  return { ok: true, feature, use, print, needs, owner, rules: withPrinted(use, print.dice) } as const;
+}
+
+function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseIntent, options: readonly UsesOption[]): Binding {
+  const { payment } = intent, { with: chosen = [] } = source;
+  const main = readUse(sheet, source, options);
+  if (!main.ok) return main;
+  const { use, print, owner } = main;
+  if (use.with !== undefined) return refuse(`${use.name} goes with another use. Choose it there.`);
+  const rules: WholeRules = { ...main.rules, ...(use.cost?.per?.hp && { paidByContent: true }) }, parts: ExtraPart[] = [];
+  const numbers = { dc: print.dc, attack: print.attack }, costs = use.cost ? [{ held: main, cost: use.cost }] : [];
+  for (const pick of chosen) {
+    const extra = readUse(sheet, pick, options);
+    if (!extra.ok) return extra;
+    if (!isExtraOf(extra, main) || parts.some(part => part.owner.id === extra.owner.id && part.name === extra.use.name)) return refuse(`${extra.use.name} does not go with ${use.name}. Open it again.`);
+    // One DC and one attack bonus are reviewed for the whole use.
+    for (const kind of ["dc", "attack"] as const) {
+      if (!extra.needs[kind]) continue;
+      if (main.needs[kind] && numbers[kind] !== extra.print[kind]) return refuse(`${extra.use.name} has another ${kind === "dc" ? "DC" : "attack bonus"} than ${use.name}. Record it on its own.`);
+      numbers[kind] = extra.print[kind];
+    }
+    parts.push({ name: extra.use.name, first: rules.steps.length, owner: extra.owner, ...(extra.rules.effect && { effect: extra.rules.effect }), ...(pick.variant !== undefined && { variant: pick.variant }) });
+    rules.steps = [...rules.steps, ...extra.rules.steps];
+    if (extra.rules.note) rules.note = [rules.note, `${extra.use.name}: ${extra.rules.note}`].filter(Boolean).join(" ");
+    if (extra.use.cost) costs.push({ held: extra, cost: extra.use.cost });
+  }
+  if (parts.length) rules.extras = parts;
+
+  const marked = "marked" in payment && !!payment.marked;
+  let command: PcSheetCommand | null = null;
+  if (costs.length) {
+    const [pool, ...others] = costs.map(({ held }) => payerOf(sheet, held));
+    if (!pool || others.includes(undefined)) return refuse(`No counter on the sheet pays for ${use.name}.`);
+    if (others.some(other => other?.id !== pool.id)) return refuse(`${use.name} and what goes with it are paid from different counters. Record them one after the other.`);
+    if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose ${pool.label} to pay for this.`);
+    const resolved = resolveUse(rules, intent), steps = resolved.ok ? resolved.steps.filter(({ step }) => step < ownSteps(rules)) : [];
+    const amount = costs.reduce((sum, { cost }) => sum + priceOf(cost, steps).amount, 0);
+    if (amount) {
+      const spend = { kind: "spendPool", poolId: pool.id, amount, expected: expected(sheet) } as const;
+      if (!marked && !pool.unlimited && pool.current < amount) {
+        return refuse(pool.current ? `${use.name} takes ${amount} of ${pool.label}, and ${sheet.entity.name} has ${pool.current}.` : `${sheet.entity.name} has no use of ${pool.label} left.`);
+      }
+      const result = askSheet(sheet, spend, marked);
+      if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
+      command = marked ? null : spend;
+    } else if (!marked && !pool.unlimited && !pool.current) return refuse(`${sheet.entity.name} has no use of ${pool.label} left.`);
+  } else if (payment.kind !== "none") return refuse(`${use.name} costs nothing.`);
   return { ok: true, use: {
-    name: use.name, rules: withPrinted(use, print.dice), command, dc: print.dc, attack: print.attack,
-    owner: { kind: "feature", ...source.option, key: use.key, name: `${use.name}${shown}`, concentration: false },
-    level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false,
-    spends: "marked" in payment && payment.marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
+    name: use.name, rules, command, ...numbers, owner,
+    level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: false,
+    spends: marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
+    ...(use.limit && !marked && { limit: use.name }), ...(use.cost?.per && { cost: use.cost }),
   } };
 }
+
+/** Why a use whose price follows from what is entered cannot be made yet. */
+export const unpricedIssue = ({ cost, rules }: BoundUse, steps: readonly ResolvedStep[]) =>
+  cost && !priceOf(cost, steps.filter(({ step }) => step < ownSteps(rules))).amount
+    ? `Enter ${[cost.per?.hp && "the Hit Points", cost.per?.condition && "a condition to end"].filter(Boolean).join(" or ")}.` : undefined;
 
 /** The dice as printed, `2d6+4`, or the flat number. */
 function printedAmount({ dice, average = 0 }: ActionDamagePart) {
@@ -221,7 +299,9 @@ export function bindCreature({ role, actions = [] }: UseCreature, { section, nam
 }
 
 /** What an effect keeps of the use that left it. Nothing where there is no more to do or to say. */
-export function activeUse({ owner, rules, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveUse | undefined {
+export function activeUse({ owner, rules: whole, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveUse | undefined {
+  // An extra says nothing about later moments.
+  const { effect, steps } = partOf(whole, -1), rules: UseRules = { steps, ...(effect && { effect }), ...(whole.note !== undefined && { note: whole.note }) };
   if (!owner || !laterMoments(rules).length && !endsWithMore(rules)) return undefined;
   return { ...structuredClone({ owner, rules }), level, castLevel, characterLevel, modifier,
     ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }) };
@@ -238,16 +318,23 @@ export function bindLaterStep(app: Pick<EffectApplication, "active" | "source"> 
 /** What the source names in the Compendium, as this viewer may read it. */
 export interface UseRecords {
   spell?: Spell | null;
-  option?: UsesOption | null;
+  /** Of the feature and of the extras chosen with it. */
+  options?: readonly UsesOption[];
 }
 
 /** The same reading on both sides. */
-export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, option = null }: UseRecords): Binding {
+export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, options = [] }: UseRecords): Binding {
   const { source } = intent;
-  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, option)
+  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, options)
     : refuse("Choose an action on the sheet.");
 }
 
-/** What the use leaves for one variant, or nothing. */
-export const effectOf = ({ owner, rules }: Pick<BoundUse, "owner" | "rules">, variant?: string): EffectPreset | undefined =>
-  owner && leftPreset({ ...owner, category: owner.kind === "spell" ? "Spell" : "Feature" }, rules.effect, variant);
+/** Who owns the effect of a use or of one of its extras, and that effect. */
+export const effectSource = ({ owner, rules }: { owner?: UseOwner; rules: WholeRules }, extra?: number): { owner?: UseOwner; effect?: UseRules["effect"] } =>
+  extra === undefined ? { owner, effect: rules.effect } : { owner: rules.extras?.[extra]?.owner, effect: rules.extras?.[extra]?.effect };
+
+/** What the use, or one of its extras, leaves for one variant, or nothing. */
+export function effectOf(use: Pick<BoundUse, "owner" | "rules">, variant?: string, extra?: number): EffectPreset | undefined {
+  const { owner, effect } = effectSource(use, extra);
+  return owner && leftPreset({ ...owner, category: owner.kind === "spell" ? "Spell" : "Feature" }, effect, variant);
+}

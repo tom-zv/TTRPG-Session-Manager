@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { FiChevronDown } from "react-icons/fi";
 import type { PcCatalogLinkedOption, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
+import { termsOfUse } from "shared/domain/dnd5e/featureUse.js";
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
@@ -71,7 +72,7 @@ export function OptionReader({ detail, catalog }: Reader) {
       {(detail.kind === "species" || detail.kind === "lineage") && <Children catalog={catalog} parent={detail} kind="lineage" title="Lineages" named={page.lineages} />}
       {mayHaveSpellList(detail) && <SpellList key={detail.id} catalog={catalog} id={detail.id} />}
       {detail.metadata.uses?.map(use => (
-        <Part key={use.key} title={use.name} mark={<span className={styles.meta}>{["Use in a fight", use.timing].filter(Boolean).join(" · ")}</span>}>
+        <Part key={use.key} title={use.name} mark={<span className={styles.meta}>{["Use in a fight", use.timing, ...termsOfUse(use)].filter(Boolean).join(" · ")}</span>}>
           <UseRulesLines rules={use} owner="feature" />
         </Part>
       ))}

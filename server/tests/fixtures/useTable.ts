@@ -56,6 +56,10 @@ const SPELLS = {
   ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: { concentration: false, conditions: [{ name: "incapacitated" }] } }] } } },
   Darkness: { level: 2, concentration: true, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } } },
+  venom: { level: 1, cast: { steps: [
+    { targets: some, test: save("wis"), results: [{ on: "landed", kind: "effect" }] },
+    { when: ["targetTurnStart"], targets: some, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["poison"], amount: { dice: { base: 1, sides: 6 } } }] },
+  ], effect: { duration: { kind: "manual" }, conditions: [{ name: "poisoned" }] } } },
   spark: { level: 0, cast: { steps: [] } },
   swift: { level: 1, castingTime: "1 bonus action", cast: { steps: [{ targets: some, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 4 } } }] }] } },
   ward: { level: 1, castingTime: "1 reaction", cast: { steps: [] } },
@@ -73,6 +77,14 @@ const USES = {
     effect: { duration: { kind: "manual" }, shows: "printed" } },
   settle: { name: "Settle", endsConcentration: true, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { printed: true } }, { on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, losesTempHp: true, afterwards: "Tired." } },
+  touch: { name: "Touch", cost: { pool: "breath", per: { hp: 1, condition: 2 } }, steps: [{ targets: some, test: null, results: [
+    { on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions: ["poisoned", "stunned"] }] }] },
+  turn: { name: "Turn", cost: { pool: "breath", amount: 1 }, steps: [{ targets: area, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, conditions: [{ name: "frightened" }] } },
+  sear: { name: "Sear", with: "turn", steps: [{ targets: { who: "affected" }, test: null, results: [
+    { on: "always", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }, { on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" } } },
+  strike: { name: "Quick Strike", limit: "turn", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] },
 } satisfies Record<string, Omit<FeatureUse, "key">>;
 export type UseName = keyof typeof USES;
 const usesOf = (names = Object.keys(USES) as UseName[]): FeatureUse[] => names.map(key => ({ key, ...USES[key] }));

@@ -5,16 +5,17 @@ import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { spendSeen, spentText } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, metKind, isSpent, spendSeen, spentText } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { bindCreature, bindLaterStep, bindUse, effectOf, heldUses, paymentOptions, payerOf, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreature, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
 import { castingFeatures, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
-import { appliesDirectly, isFriend, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
-import type { UseActionRequest, UseIntent, UseMember, UsePayment, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { appliesDirectly, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import type { UseActionRequest, UseExtra, UseIntent, UseMember, UsePayment, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
@@ -44,7 +45,11 @@ const OPEN: Record<OpenAnswer["kind"], string> = {
   outcome: "Mark how each target fared.", amount: "Enter the amount.", damageType: "Choose the damage type.", variant: "Choose the effect.",
 };
 
-function paymentsOf({ pick, sheet }: FormProps) {
+const heldOf = (pick: UsePick, sheet: PcSheet | undefined) => pick.kind === "feature" && sheet
+  ? heldUses(sheet).find(({ feature, use }) => feature.id === pick.featureId && use.key === pick.use) : undefined;
+const isSame = (a: Pick<UseExtra, "featureId" | "use">, b: Pick<UseExtra, "featureId" | "use">) => a.featureId === b.featureId && a.use === b.use;
+
+function paymentsOf({ pick, sheet }: FormProps, extras: readonly HeldUse[]) {
   const entry = pick.kind === "spell" ? sheet?.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId) : undefined;
   if (sheet && entry) {
     const options = paymentOptions(sheet, entry);
@@ -52,10 +57,14 @@ function paymentsOf({ pick, sheet }: FormProps) {
     const first = options.find(row => row.available && row.casting.kind !== "ritual") ?? options.find(row => row.casting.kind !== "ritual") ?? options.at(0);
     return { options, first: first ? { kind: "cast", casting: first.casting } as const : { kind: "none" } as const };
   }
-  const held = pick.kind === "feature" && sheet ? heldUses(sheet).find(({ feature, use }) => feature.id === pick.featureId && use.key === pick.use) : undefined;
-  const payer = sheet && held && payerOf(sheet, held);
+  const held = heldOf(pick, sheet);
+  const payer = sheet && held && [held, ...extras].map(row => payerOf(sheet, row)).find(Boolean);
   return { options: [], first: payer ? { kind: "pool", poolId: payer.id } as const : { kind: "none" } as const };
 }
+
+const withExtras = (source: UseSource, extras: readonly { held: HeldUse; featureId: UseExtra["featureId"]; use: string; chosen?: Omit<UseExtra, "option"> }[]): UseSource =>
+  source.kind !== "feature" || !extras.length ? source : { ...source, with: extras.map(({ held, featureId, use, chosen }) =>
+    ({ featureId, use, option: held.option, ...(chosen?.variant !== undefined && { variant: chosen.variant }) })) };
 
 /** What a note may say of somebody. Another's HP stays with the GM. */
 function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals" | "incapacitated"> {
@@ -80,33 +89,39 @@ export function useForm(props: FormProps) {
   const nameOf = (id: number) => { const member = memberOf(id); return member ? memberLabel(member, isGm) : "Unavailable target"; };
 
   const { pins } = stored;
-  const { options, first } = paymentsOf(props);
+  const main = heldOf(pick, sheet);
+  /** The extras this can be made with, and those chosen, in the order of the sheet. */
+  const extras = sheet && main ? extrasOf(sheet, main).map(held => {
+    const id = { featureId: held.feature.id, use: held.use.key }, chosen = stored.with?.find(row => isSame(row, id));
+    return { ...id, held, chosen };
+  }) : [];
+  const taken = extras.filter(({ chosen }) => chosen);
+  const { options, first } = paymentsOf(props, taken.map(({ held }) => held));
   const later = pick.kind === "laterStep";
   const app = later ? ownerBehind(board.effects, pick) : undefined;
   const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
-  const source: UseSource = reviewing ? proposal.intent.source : sourceOf(pick, props.records);
+  const source: UseSource = reviewing ? proposal.intent.source : withExtras(sourceOf(pick, props.records), taken);
   const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, rows: [], totals: [], added: [], effect: null };
-  const bind = (paid: UsePayment) => later ? bindLaterStep(app, unanswered) : pick.kind === "creatureAction" ? bindCreature(actor, pick)
-    : sheet ? bindUse(sheet, { ...unanswered, payment: paid }, props.records) : { ok: false, message: "Read the character sheet again." } as const;
+  const bind = (paid: UsePayment, answered = unanswered) => later ? bindLaterStep(app, unanswered) : pick.kind === "creatureAction" ? bindCreature(actor, pick)
+    : sheet ? bindUse(sheet, { ...answered, payment: paid }, props.records) : { ok: false, message: "Read the character sheet again." } as const;
   const paid = bind(payment);
   // A spent slot or counter still shows what the use would do.
   const shown = paid.ok || payment.kind === "none" ? paid : bind({ ...payment, marked: true });
   const bound = shown.ok ? shown.use : undefined;
-  const refusal = paid.ok ? undefined : paid.message;
   const rules = bound?.rules ?? { steps: [] };
-  const choice = variantsOf(rules);
+  const choice = variantsOf(partOf(rules, -1));
   const base: UseIntent = { ...unanswered, effect: rules.effect ? { kind: "own", ...(choice && stored.variant !== undefined && { variant: stored.variant }) } : null };
   const scale: BoundUse = bound ?? { name: "", rules, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: null };
   /** What it takes of the turn: as printed until somebody says otherwise. */
   const takes = stored.spends === undefined ? scale.spends : stored.spends;
 
+  const { limit } = scale, turnMember = board.roster && inThisTurn(board.roster, actor);
+
   const steps = stepsOf(rules, source);
   /** After the end of an effect, "affected" are those still on the notice of it. */
   const fits = (place: number, id: number) => !app || !("instanceIds" in app) || rules.steps[place]?.targets.who !== "affected" || app.instanceIds.includes(id);
-  const leaves = steps.flatMap(step => rules.steps[step].results.filter(result => result.kind === "effect"));
+  const leaves = steps.filter(step => step < ownSteps(rules)).flatMap(step => rules.steps[step].results.filter(result => result.kind === "effect"));
   const effect = leaves.length ? base.effect : null;
-  const use = settleDraft(stored, targets.ids, { rules, scale, steps, actorId: actor.instanceId });
-
   const hpAnswer = ({ step, target }: RowDraft) => {
     const test = rules.steps[step].test, member = memberOf(target);
     return isGm && test?.kind === "hp" && member ? member.currentHp <= test.atMost ? "landed" : "resisted" : undefined;
@@ -115,7 +130,9 @@ export function useForm(props: FormProps) {
   const hpMoved = (row: RowDraft) => !row.outcome && row.hp !== undefined && row.hp !== hpAnswer(row);
   /** What counts for a row: its mark, or what the GM can read off its HP. */
   const markOf = (row: RowDraft) => row.outcome ?? (hpMoved(row) ? undefined : hpAnswer(row));
-  const endsFor = (id: number, result: UseResult) => defaultEnds(board, id, result);
+  const use = settleDraft(stored, targets.ids, { rules, scale, steps, actorId: actor.instanceId, outcomeOf: markOf });
+  // What costs something is never chosen by itself.
+  const endsFor = (id: number, result: UseResult) => scale.cost?.per?.condition && result.kind === "end" && result.conditions ? [] : defaultEnds(board, id, result);
   const filledIn = answersOf(use, { rules, scale, steps, effect, outcomeOf: markOf, endsFor, memberOf: id => { const member = memberOf(id); return member && copyOf(member); } });
 
   const endsHeld = scale.concentration || !!scale.endsConcentration;
@@ -138,10 +155,15 @@ export function useForm(props: FormProps) {
   const preview = defenses.status === "ready" ? defenses.preview : undefined;
   const ruled = withRulings(use, filledIn, rolled.ok ? rolled.steps : [], rules.steps.length, preview);
   const { answers } = ruled;
-  const intent: UseIntent = { ...base, ...answers, ...(takes && { spends: { kind: takes, seen: spendSeen(board, actor, takes) } }), ...(replaces && { replaces }) };
+  const intent: UseIntent = { ...base, ...answers, ...(takes && { spends: { kind: takes, seen: spendSeen(board, actor, takes) } }),
+    ...(limit !== undefined && turnMember && { limit: spendSeen(board, turnMember, limit) }), ...(replaces && { replaces }) };
   const resolution = resolveUse(rules, intent);
   const resolved = resolution.ok ? resolution.steps : [];
   const open = resolution.ok ? resolution.open : [];
+  /** Worked out as the server does, from the same answers. */
+  const price = scale.cost && priceOf(scale.cost, resolved.filter(({ step }) => step < ownSteps(rules)));
+  const charged = paid.ok && price?.amount ? bind(payment, intent) : paid;
+  const refusal = charged.ok ? undefined : charged.message;
   const rowsAt = (step: number): ResolvedRow[] => resolved.find(row => row.step === step)?.rows ?? [];
   /** Attacks land one after the other. In any other step everything on one creature lands together. */
   const outcome = (rows: ResolvedRow[]): Outcome | undefined => {
@@ -160,15 +182,17 @@ export function useForm(props: FormProps) {
     return !!member && !member.identity?.disguised && isFriend({ ...member, displayName: undefined }, member);
   };
   // An area nobody was named for is the GM's to fill in.
-  const unnamed = steps.some(step => !use.rows.some(row => row.step === step) && (rules.steps[step].test || rules.steps[step].results.some(result => result.kind === "damage")));
+  const unnamed = steps.some(step => !isDerived(rules, step) && !use.rows.some(row => row.step === step) && (rules.steps[step].test || rules.steps[step].results.some(result => result.kind === "damage")));
   const sending = !isGm && (!!proposal || unnamed || !appliesDirectly(rules, resolved, friend, ({ instanceId }) => { const member = memberOf(instanceId); return !!member && controlsEntity(board.viewer, member); }));
 
+  // Its own extras are offered above, and a better version already is what this shows.
+  const related = new Set([...extras.map(({ held }) => held.feature.name), ...(main?.use.replaces === undefined || !sheet ? [] : offeredUses(sheet).flatMap(({ use: { key }, feature, inPlaceOf }) => feature.id === main.feature.id && key === main.use.key && inPlaceOf ? [inPlaceOf.name] : []))]);
   const endedHere = new Set(intent.replaces?.applications.map(({ id }) => id));
   const notes = bound && resolution.ok ? notesOn(bound, intent, resolved, people.map(member => ({
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
-    ...vitalsOf(board, member),
+    ...vitalsOf(board, member), ...(app && turnMember && isSpent(board, turnMember, metKind(app.id, member.instanceId)) && { met: true }),
     effects: unique((board.effects?.applications ?? []).filter(left => !endedHere.has(left.id) && left.recipients.some(row => row.instanceId === member.instanceId && !row.dormant))
-      .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound) : []) : [];
+      .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound).filter(name => !related.has(name)) : []) : [];
 
   const counted = steps.some(step => { const { targets: who } = rules.steps[step]; return who.who === "creatures" && who.count; });
   // The cast itself can reach nobody yet. A later step is only for somebody.
@@ -190,7 +214,8 @@ export function useForm(props: FormProps) {
   const blocked = !targets.ready || !run || !sending && !targets.actions ? "Waiting for the board." : changed ?? moved ?? refusal
     ?? (takes === "reaction" || scale.spends === "reaction" ? reactionRestriction(board.effects, actor.instanceId) : undefined)
     ?? (scale.spends === "reaction" ? reactionConditionIssue(actor.conditions) : undefined)
-    ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? "Leave out whoever it did not end on." : filledIn.problem ?? ruled.problem)
+    ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : bound ? unpricedIssue(bound, resolved) : undefined)
+    ?? (targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? "Leave out whoever it did not end on." : filledIn.problem ?? ruled.problem)
     ?? (sending ? !playerMaySend(rules, intent) ? "Leave this answer to the GM." : undefined
       : open.length ? OPEN[open[0].kind] : hurt.length && !preview ? defenses.status === "failed" ? "Could not read the defenses." : "Checking defenses…"
       : outcomes.find(row => row?.issue)?.issue);
@@ -262,7 +287,14 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, spent: takes ? spentText(board, actor, takes) : undefined, intent, notes, blocked, sending, open,
+    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, spent: [takes ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
+    extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
+    /** An extra brings steps of its own, so what was filled in for others after the use's own goes. */
+    chooseExtra: (id: Pick<UseExtra, "featureId" | "use">, next: { variant?: string | null } | undefined) => {
+      const kept = (stored.with ?? []).filter(row => !isSame(row, id)), toggled = !next || kept.length === (stored.with ?? []).length;
+      const totals = Object.fromEntries(Object.entries(use.totals).filter(([key]) => !toggled || Number(key.split(":")[0]) < ownSteps(rules)));
+      edit({ with: next ? [...kept, { ...id, ...next }] : kept, ...(toggled && { totals, rows: use.rows.filter(row => row.step < ownSteps(rules)), payment: undefined, pins: pins && { ...pins, castLevel: undefined } }) });
+    },
     pending: !!draft.pending, choice: leaves.length ? choice : undefined,
     left: effect && bound ? effectOf(bound, stored.variant ?? undefined) : undefined,
     ends: holds && (replacedHold(board, actor.instanceId)?.description

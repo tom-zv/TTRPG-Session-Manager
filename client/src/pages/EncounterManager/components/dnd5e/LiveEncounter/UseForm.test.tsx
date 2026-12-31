@@ -1,6 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -350,4 +352,63 @@ test("the GM reads that a request is from a turn that is over, and applies it to
   await user.click(form.getByRole("button", { name: "Use anyway" }));
   await waitFor(() => expect(used()).toHaveLength(1));
   expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 } });
+});
+
+const one = { who: "creatures", count: { base: 1 } } as const;
+const touch = (key: string, conditions: ("poisoned" | "blinded")[]): FeatureUse => ({ key, name: "Touch", timing: "bonus action", cost: { pool: "breath", per: { hp: 1, condition: 1 } },
+  steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions }] }] });
+
+test("a price follows from what is entered, stands in the form, and is not sent above what the counter holds", async () => {
+  table.sheet = trained([touch("touch", ["poisoned"]), { ...touch("touch-2", ["poisoned", "blinded"]), replaces: "touch" }]);
+  board(undefined, 0, { conditions: ["poisoned", "blinded"] });
+  const { user } = open("phone");
+  // The better version stands in place of the earlier one.
+  const form = await useSpell(user, "Touch");
+  await choose(user, form, "Neris");
+  expect(form.getByText("Enter the Hit Points or a condition to end.")).toBeVisible();
+  // What costs something is never chosen by itself.
+  const poisoned = form.getByRole("checkbox", { name: "End Poisoned" }), blinded = form.getByRole("checkbox", { name: "End Blinded" });
+  expect([poisoned, blinded].map(box => (box as HTMLInputElement).checked)).toEqual([false, false]);
+  await user.click(poisoned);
+  await type(user, form.getByRole("textbox", { name: "Healing" }), "1");
+  expect(form.getByText("1 HP and Poisoned: 2 points")).toBeVisible();
+  await user.click(blinded);
+  expect(form.getAllByText("Touch takes 3 of Breath, and Neris Voss has 2.")[0]).toBeVisible();
+  expect(form.getByRole("button", { name: /^(Apply|Send to GM)$/ })).toBeDisabled();
+  await user.click(blinded);
+  await user.click(form.getByRole("button", { name: /^(Apply|Send to GM)$/ }));
+  await waitFor(() => expect([...used(), ...table.commands]).toMatchObject([{ intent: { source: { use: "touch-2" }, rows: [{ results: [{ ends: [{ conditions: ["poisoned"] }] }] }], totals: [{ amount: 1 }] } }]));
+});
+
+test("an extra is ticked in the form of its use, reaches whom that landed on, and goes in the same request", async () => {
+  table.sheet = trained([
+    { key: "turn", name: "Turn", cost: { pool: "breath", amount: 1 }, steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
+      effect: { duration: { kind: "manual" }, conditions: [{ name: "frightened" }] } },
+    { key: "sear", name: "Sear", with: "turn", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }] }] }]);
+  table.sheet = { ...table.sheet, build: { ...table.sheet.build, features: table.sheet.build.features.map(feature => ({ ...feature, source: { ...feature.source,
+    applied: [...feature.source.applied ?? [], pcFeatureValueMark({ kind: "dc", abilities: ["int"] })] } })) } };
+  const { user } = open("gm");
+  const form = await useSpell(user, "Turn", "gm");
+  await choose(user, form, "Goblin", "Orc");
+  await user.click(form.getByRole("checkbox", { name: "With Sear" }));
+  await user.click(mark(form, "Goblin", "Failed"));
+  await user.click(mark(form, "Orc", "Saved"));
+  const sear = within(form.getByRole("region", { name: "Sear" }));
+  expect(sear.queryByRole("button", { name: "Choose" })).toBeNull();
+  expect([sear.queryByRole("group", { name: "Orc" }), sear.getByRole("group", { name: "Goblin" })]).toEqual([null, expect.anything()]);
+  await type(user, sear.getByRole("textbox", { name: "Radiant damage" }), "9");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { source: { use: "turn", with: [{ use: "sear" }] }, totals: [{ step: 1, amount: 9 }],
+    rows: [{ step: 0, target: copy(GOBLIN) }, { step: 0, target: copy(ORC) }, { step: 1, target: copy(GOBLIN) }] } }]));
+});
+
+test("what a turn allows once is warned of on whoever's turn it is, and still goes", async () => {
+  table.sheet = trained([{ key: "strike", name: "Quick Strike", limit: "turn", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] }]);
+  board(undefined, 0, { turn: GOBLIN, spent: { "Quick Strike": "Quick Strike" }, thisTurn: true });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Quick Strike");
+  await type(user, form.getByRole("textbox", { name: "Temporary HP" }), "3");
+  expect(form.getByText("Quick Strike already used this turn")).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Use anyway" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { limit: { count: 1 } } }]));
 });

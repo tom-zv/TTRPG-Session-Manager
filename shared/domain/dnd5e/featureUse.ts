@@ -12,12 +12,21 @@ export interface FeatureUse extends UseRules {
   key: string;
   name: string;
   timing?: Exclude<PcTiming, "other">;
-  /** Taken from the feature's own counter of this `resourceKey`. Absent: it costs nothing. */
-  cost?: { pool: string; amount: number };
+  /** Absent: it costs nothing. */
+  cost?: UseCost;
+  /** Once per turn, whoever's turn it is. */
+  limit?: "turn";
+  /** The key of another use of the same class that this one is a better version of. Whoever holds both is offered this one. */
+  replaces?: string;
+  /** The key of another use of the same class that this one is an extra of: chosen in its form and applied after it. */
+  with?: string;
   /** The concentration its user holds ends. */
   endsConcentration?: true;
   effect?: FeatureEffect;
 }
+
+/** Taken from the feature's own counter of this `resourceKey`: a fixed amount, or so much for each Hit Point it restores and each condition it ends. */
+export type UseCost = { pool: string } & ({ amount: number; per?: never } | { amount?: never; per: { hp?: number; condition?: number } });
 
 export interface FeatureEffect extends LastingEffect {
   /** The number on the feature's card stands beside the effect's name, as it was at the use: "Bardic Inspiration d8". */
@@ -26,7 +35,7 @@ export interface FeatureEffect extends LastingEffect {
 
 export const FEATURE_USE_LIMITS = { uses: 20, key: 64, name: 80, amount: 99 } as const;
 
-const { fields, fit } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
+const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
 
 const key: Check = (value, path) => when(typeof value === "string" && value.length <= FEATURE_USE_LIMITS.key && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), path, "Expected a key of lower-case words joined by hyphens.");
 const text = (max: number): Check => (value, path) => when(typeof value === "string" && value !== "" && value.length <= max && value === value.trim(), path, `Expected a trimmed text of 1 to ${max} characters.`);
@@ -36,11 +45,38 @@ const printedAlone: Check = (value, path) => (value as unknown as FeatureUse).st
   "amount" in result && typeof result.amount === "object" && result.amount.printed
     ? when(Object.keys(result.amount).length === 1, at(at(at(at(at(path, "steps"), step), "results"), place), "amount"), "The printed number stands alone.") : []));
 
+const price = whole(1, FEATURE_USE_LIMITS.amount);
+const cost = object({ pool: text(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price) })) },
+  (value, path) => when((value.amount === undefined) !== (value.per === undefined), path, "Expected one price: an amount, or so much for each thing.")
+    .concat(when(value.per === undefined || Object.keys(value.per as object).length > 0, at(path, "per"), "Say what it costs for each.")));
+
+/** A price by content needs that content, as something the table enters. */
+const pricedContent: Check = (value, path) => {
+  const { cost: paid, steps } = value as unknown as FeatureUse, results = steps.flatMap(step => step.results), here = at(at(path, "cost"), "per");
+  return [
+    ...when(!paid?.per?.hp || results.some(result => result.kind === "heal" && result.amount !== "full"), at(here, "hp"), "It heals no amount that could be paid for."),
+    ...when(!paid?.per?.condition || results.some(result => result.kind === "end" && result.conditions), at(here, "condition"), "It ends no named condition that could be paid for."),
+  ];
+};
+
+/** An extra has no turn, no later moment and no end of its own: all that is the main use's. */
+const extraAlone: Check = (value, path) => {
+  const { steps, effect, ...extra } = value as unknown as FeatureUse;
+  return [
+    ...(["timing", "limit", "endsConcentration"] as const).flatMap(field => when(extra[field] === undefined, at(path, field), "This is said by the use it goes with.")),
+    ...when(extra.cost?.per === undefined, at(at(path, "cost"), "per"), "An extra has a fixed price."),
+    ...steps.flatMap((step, index) => when(step.when === undefined, at(at(at(path, "steps"), index), "when"), "An extra happens with the use it goes with.")),
+    ...(["afterwards", "endsWithoutTempHp", "losesTempHp"] as const).flatMap(field => when(effect?.[field] === undefined, at(at(path, "effect"), field), "This is said by the use it goes with.")),
+  ];
+};
+
 const use = object({
   key, name: text(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
-  cost: optional(object({ pool: text(FEATURE_USE_LIMITS.key), amount: whole(1, FEATURE_USE_LIMITS.amount) })),
+  cost: optional(cost), limit: optional(oneOf("turn")), replaces: optional(key), with: optional(key),
   endsConcentration: optional(oneOf(true)), ...fields,
-}, (value, path) => [...fit(value, path), ...printedAlone(value, path)]);
+}, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...printedAlone(value, path), ...pricedContent(value, path),
+  ...value.with === undefined ? [] : extraAlone(value, path),
+  ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);
 
 const uses: Check = (value, path) => {
   const issues = list(use, 1, FEATURE_USE_LIMITS.uses)(value, path);
@@ -53,6 +89,14 @@ const uses: Check = (value, path) => {
 export function validateFeatureUses(input: unknown, path = ""): WriteValidation<FeatureUse[]> {
   const issues = uses(input, path);
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: input as FeatureUse[] };
+}
+
+/** What a use costs, how often it can be made and which other it belongs to, in a few words. */
+export function termsOfUse({ cost, limit, with: main, replaces }: FeatureUse): string[] {
+  const words = (key: string) => key.replaceAll("-", " ");
+  const each = [cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
+  return [...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [],
+    ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];
 }
 
 /** Whether a use rests on a number of its card: one to roll or to show, or the DC or bonus of its tests. */

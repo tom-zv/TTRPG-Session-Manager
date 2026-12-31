@@ -163,8 +163,8 @@ test("an effect that was to end and changed is asked about again, and the caster
   expect(form.getByRole("button", { name: /^(Apply|Send to GM)$/ })).toBeDisabled();
   await user.click(form.getByRole("button", { name: "Choose again" }));
   expect(form.getByText("Nothing is chosen to end.")).toBeVisible();
-  await user.click(form.getByRole("radio", { name: "End blinded" }));
-  await user.click(form.getByRole("radio", { name: "End poisoned" }));
+  await user.click(form.getByRole("radio", { name: "End Blinded" }));
+  await user.click(form.getByRole("radio", { name: "End Poisoned" }));
   await user.click(form.getByRole("button", { name: "Send to GM" }));
   await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { rows: [{ results: [{ ends: [{}] }] }] } }]));
 });
