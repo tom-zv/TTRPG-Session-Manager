@@ -56,7 +56,8 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
       }
       // `classFeature:turn undead|cleric|xphb|2|xphb`: whatever that class prints, with its counters and its other uses.
       const [, ...family] = /\|([^|]+)\|([^|]+)\|/.exec(key)!;
-      const kin = rows.filter(row => row.key === `class:${family.join("|")}` || row.key.startsWith("classFeature:") && row.key.includes(`|${family.join("|")}|`));
+      const classRows = (of: string) => rows.filter(row => row.key === `class:${of}` || row.key.startsWith("classFeature:") && row.key.includes(`|${of}|`));
+      const kin = classRows(family.join("|"));
       // The other features of its subclass, which whoever has it holds too.
       const [, subclass] = /^subclassFeature:[^|]+\|((?:[^|]+\|){4})/.exec(key) ?? [];
       const mates = subclass ? rows.filter(row => row.kind === "subclassFeature" && row.key.includes(`|${subclass}`)) : [];
@@ -68,9 +69,10 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
         ...valid.ok ? [] : [`${key}: ${JSON.stringify(valid)}`],
         ...holders.length ? [] : [`${key}: nobody holds it`],
         ...uses.flatMap(use => {
-          // Whoever has a subclass has its class.
+          // Whoever has a subclass has its class, also where another edition's class takes the subclass.
           const pays = (row: PcCatalogImportRow) => !!row.content.metadata.resources?.some(({ key: found }) => paysFor(found, use.cost!.pool));
-          const unpaid = holders.filter(holder => use.cost && !mates.some(pays) && !kin.includes(holder) && !holder.key.includes(`|${family.join("|")}|`) && ![...resources, ...counters(holder)].some(({ key: found }) => paysFor(found, use.cost!.pool)));
+          const unpaid = holders.filter(holder => use.cost && !mates.some(pays) && !kin.includes(holder) && !holder.key.includes(`|${family.join("|")}|`)
+            && !classRows(/\|([^|]+\|[^|]+)\|/.exec(holder.key)?.[1] ?? "").some(pays) && ![...resources, ...counters(holder)].some(({ key: found }) => paysFor(found, use.cost!.pool)));
           const paid = !use.cost || [...kin, ...mates].some(pays);
           const strangers = [use.with, use.replaces].filter(other => other !== undefined && !kinUses.some(({ key: found }) => found === other));
           return [...paid ? [] : [`${key}: no counter of it or its class pays`], ...strangers.map(other => `${key}: its class has no use ${other}`), ...unpaid.map(holder => `${key}: no counter of ${holder.key} pays`)];
