@@ -151,8 +151,6 @@ test("effects the text lets outlive their source stay manual", () => {
 });
 
 test("a feature's wider mode keeps the release only when its own text does", () => {
-  expect(snapshotEnding(at("features/rage"))).toEqual(["sourceIncapacitated"]);
-  expect(snapshotEnding(at("features/rage", "persistent-rage"))).toEqual([]);
   expect(snapshotEnding(at("features/invoke-duplicity", "improved-duplicity"))).toEqual(["sourceIncapacitated"]);
   // The printed rule names only the Druid's incapacity, so a gifted emanation is removed by hand.
   expect(snapshotEnding(at("features/wrath-of-the-sea"))).toEqual(["sourceIncapacitated"]);

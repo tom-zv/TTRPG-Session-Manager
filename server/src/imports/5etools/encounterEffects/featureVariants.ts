@@ -20,6 +20,7 @@ export interface Decisions {
 
 /** Why a candidate has no effect in the library, where more than one file says so. */
 export const REASONS = {
+  use: "A use of the feature, which has the effect itself.",
   moved: "Forced movement resolves immediately.",
   identity: "Identity or progression only. Apply the acquired option separately.",
   standing: "Standing benefit or action modifier without an independent effect to track.",

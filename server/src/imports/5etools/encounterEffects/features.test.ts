@@ -1,26 +1,11 @@
 import { expect, test } from "vitest";
-import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { castSpell } from "../../../../tests/fixtures/bookSpells.js";
+import { apply, pack } from "../../../../tests/fixtures/featurePresets.js";
 import { compilePacks } from "./compile.js";
 import { buildPack } from "./features.js";
 import { enumerateInventory } from "./inventory.js";
 
-const pack = buildPack([], castSpell);
-function apply(name: string, variantKey?: string, sourceDC?: number) {
-  const preset = pack.effects.find(entry => entry.preset.name === name)?.preset;
-  const result = resolveEffectSnapshot(preset, { variantKey, context: { sourceDC } });
-  if (!result.ok) throw new Error(JSON.stringify(result.issues));
-  return result.value;
-}
-
-test("Rage needs renewal next turn until Persistent Rage changes both clock and early exit", () => {
-  const rage = apply("Rage");
-  expect(rage.duration).toEqual({ kind: "nextTurn", anchor: "source", boundary: "end" });
-  expect(rage.reminders?.[0].text).toMatch(/incapacitation/i);
-  const persistent = apply("Rage", "persistent-rage");
-  expect(persistent.duration).toMatchObject({ kind: "rounds", count: 100 });
-  expect(persistent.reminders?.[0].text).toMatch(/unconscious/i);
-});
+// Of the classes without a test file of their own in `featureDecisions/`, and of the feats, species and other options.
 
 test("the Valor option shares the Bard's hour and die while rolled resource pools stay manual", () => {
   for (const variant of [undefined, "combat-inspiration"]) {
@@ -34,14 +19,6 @@ test("the Valor option shares the Bard's hour and die while rolled resource pool
   expect(apply("Psychic Whispers").reminders?.[0].text).toMatch(/die in hours/i);
 });
 
-test("Stunning Strike success replaces stun with the slower target and one advantaged attack", () => {
-  expect(apply("Stunning Strike").conditions).toEqual([{ name: "stunned" }]);
-  expect(apply("Stunning Strike", "successful-save")).toMatchObject({
-    duration: { kind: "nextTurn", anchor: "source", boundary: "start" },
-    conditions: [], implications: [], reminders: [{ text: expect.stringMatching(/speed.*next attack/i) }],
-  });
-});
-
 test("repeat saves use verified spell DCs only and release one recipient", () => {
   for (const name of ["Beguiling Magic", "Beguiling Twist"]) {
     expect(apply(name).conditions).toEqual([{ name: "charmed" }]);
@@ -50,9 +27,6 @@ test("repeat saves use verified spell DCs only and release one recipient", () =>
       conditions: [{ name: "frightened" }],
       saves: [{ ability: "wis", dc: 17, anchor: "target", boundary: "end", onSuccess: "endRecipient" }],
     });
-  }
-  for (const name of ["Rend Mind", "Intimidating Presence", "Cunning Strike Poison"]) {
-    expect(apply(name, undefined, 17).saves[0].dc).toBeNull();
   }
 });
 
@@ -71,8 +45,6 @@ test("areas and transformations do not impose recipient conditions or inherit th
   expect(apply("Wild Magic Surge", "81-84-blindness")).toMatchObject({
     conditions: [{ name: "blinded" }], duration: { kind: "nextTurn", anchor: "target", boundary: "end" },
   });
-  expect(apply("Avenging Angel")).toMatchObject({ conditions: [], duration: { count: 100 } });
-  expect(apply("Frightful Aura")).toMatchObject({ conditions: [{ name: "frightened" }], duration: { count: 10 } });
   expect(apply("Celestial Revelation", "necrotic-shroud").conditions).toEqual([]);
   expect(apply("Necrotic Shroud Fear")).toMatchObject({
     conditions: [{ name: "frightened" }], duration: { anchor: "source", boundary: "end" },
@@ -118,18 +90,6 @@ test("surge spells keep their individual durations without taking concentration"
   });
 });
 
-test("only spending Focus doubles jumps, with optional carry at heightened Focus", () => {
-  const step = apply("Step of the Wind");
-  expect(step.duration.kind).toBe("manual");
-  expect(step.reminders?.[0].text).toMatch(/1 Focus Point.*double.*jump.*end of your turn/i);
-  expect(step.reminders?.[0].text).not.toMatch(/carry/i);
-  expect(pack.reviews.find(row => row.candidateId.endsWith("|2|step%20of%20the%20wind"))?.outcomes)
-    .toContainEqual(expect.objectContaining({ excluded: expect.stringMatching(/Dash without Focus/i) }));
-  const heightened = apply("Heightened Step of the Wind");
-  expect(heightened.duration.kind).toBe("manual");
-  expect(heightened.reminders?.[0].text).toMatch(/Focus.*double.*jump.*may carry.*end of your turn/i);
-});
-
 test("Speedy's terrain waiver lasts through the turn of the Dash", () => {
   const dash = apply("Dash over Difficult Terrain");
   expect(dash.sources).toContainEqual({ candidateId: "2024|xphb|feat|speedy/entries/dash%20over%20difficult%20terrain" });
@@ -137,21 +97,12 @@ test("Speedy's terrain waiver lasts through the turn of the Dash", () => {
   expect(dash.reminders?.[0].text).toMatch(/Dash on your turn.*no extra movement.*end of your turn/i);
 });
 
-test("Mage Hand upgrades keep invisibility optional on the hand and separate range from control", () => {
-  const feat = apply("Minor Telekinesis");
-  const rogue = apply("Mage Hand Legerdemain");
-  for (const hand of [feat, rogue]) {
-    expect(hand).toMatchObject({ duration: { count: 10 }, conditions: [], concentration: false });
-    expect(hand.reminders?.[0].text).toMatch(/may make the hand invisible/i);
-  }
-  expect(feat.sources).toContainEqual({ candidateId: "2024|xphb|feat|telekinetic/entries/minor%20telekinesis" });
-  expect(feat.reminders?.[0].text).toMatch(/range.*distance.*30 feet/i);
-  expect(rogue.reminders?.[0].text).toMatch(/control.*bonus action/i);
-  expect(rogue.reminders?.[0].text).not.toMatch(/30 feet/i);
-});
-
-test("Frenzy cannot trigger again on another creature's turn", () => {
-  expect(apply("Frenzy").reminders?.[0].text).toMatch(/Reckless Attack.*first Strength-based hit on your own turn/i);
+test("Minor Telekinesis keeps invisibility optional on the hand and names its range", () => {
+  const hand = apply("Minor Telekinesis");
+  expect(hand).toMatchObject({ duration: { count: 10 }, conditions: [], concentration: false });
+  expect(hand.reminders?.[0].text).toMatch(/may make the hand invisible/i);
+  expect(hand.sources).toContainEqual({ candidateId: "2024|xphb|feat|telekinetic/entries/minor%20telekinesis" });
+  expect(hand.reminders?.[0].text).toMatch(/range.*distance.*30 feet/i);
 });
 
 test("Eldritch Hex can transfer during death saves without restarting the slot clock", () => {
@@ -166,15 +117,12 @@ test("a feature the text ends with its user's incapacity or death releases every
   const incapacity = ["sourceIncapacitated"];
   const fall = ["sourceDead", "sourceIncapacitated"];
   const rows: [string, string | undefined, string[]][] = [
-    ["Rage", undefined, incapacity], ["Starry Form", "dragon", incapacity],
-    ["Elemental Attunement", "elemental-epitome", incapacity], ["Draconic Flight", undefined, incapacity],
+    ["Draconic Flight", undefined, incapacity],
     ["Turn Undead", "sear-undead", fall], ["War God's Blessing", "spiritual-weapon", fall],
-    ["Wild Shape", "circle-forms", fall], ["Primal Companion", undefined, ["sourceDead"]],
+    ["Primal Companion", undefined, ["sourceDead"]],
     ["Pact of the Blade", undefined, ["sourceDead"]],
   ];
   for (const [name, variant, endings] of rows) expect(apply(name, variant).endsWhen).toEqual(endings);
-  // Persistent Rage ends on unconsciousness, not on every incapacitation.
-  expect(apply("Rage", "persistent-rage").endsWhen).toEqual([]);
 });
 
 test("benefits tied to a concentrated spell end with it, and only there", () => {
@@ -185,22 +133,13 @@ test("benefits tied to a concentrated spell end with it, and only there", () => 
 
 test("reminders carry the printed amounts and limits", () => {
   const rows: [string, string | undefined, RegExp][] = [
-    ["Divine Fury", undefined, /1d6 plus half Barbarian level.*Necrotic or Radiant/],
-    ["Overchannel", undefined, /Maximum damage.*turn cast.*ignoring Resistance and Immunity/],
-    ["Wild Shape", undefined, /No spellcasting/], ["Wild Shape", "circle-forms", /higher of the Beast's AC and 13 \+ Wisdom/],
-    ["Holy Nimbus", undefined, /save a Fiend or Undead forces/],
     ["Trance of Order", undefined, /Attack rolls against you cannot benefit.*9 or lower as 10/],
-    ["Arcane Ward", undefined, /after your resistances.*twice the slot level/],
   ];
   for (const [name, variant, text] of rows) expect(apply(name, variant).reminders?.[0].text).toMatch(text);
 });
 
 test("choices the text adds get their own tracking without granting a condition", () => {
-  for (const name of ["Stealth Attack", "Sculpt Spells", "Improved Illusions", "Investment of the Chain Master"]) {
-    expect(apply(name).conditions).toEqual([]);
-  }
-  expect(apply("Tactical Master").duration).toEqual({ kind: "nextTurn", anchor: "source", boundary: "start" });
-  expect(apply("Tactical Master", "slow").reminders?.[0].text).toMatch(/10 feet/);
+  expect(apply("Investment of the Chain Master").conditions).toEqual([]);
   expect(apply("Wild Magic Surge", "53-56-extra-action").reminders?.[0].text).toMatch(/extra action on this turn/);
   expect(apply("Bolstering Treats", "consumed-treat").duration.kind).toBe("manual");
 });

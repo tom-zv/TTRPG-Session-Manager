@@ -1,4 +1,4 @@
-import { end, manual, minutes, REASONS, repeat, start, track, type Decisions } from "../featureVariants.js";
+import { manual, minutes, REASONS, repeat, start, track, type Decisions } from "../featureVariants.js";
 
 export const barbarian: Decisions = {
   features: [
@@ -20,23 +20,6 @@ export const barbarian: Decisions = {
     { name: "Sundering Blow",
       sources: ["classfeature|barbarian|xphb|13|improved%20brutal%20strike/entries/sundering%20blow"],
       rules: track(start, "Another creature's next attack gains +5 once."),
-    },
-    { name: "Rage",
-      sources: [
-        "classfeature|barbarian|xphb|1|rage",
-        "classfeature|barbarian|xphb|1|rage/entries/damage%20resistance",
-        "classfeature|barbarian|xphb|1|rage/entries/duration",
-        "classfeature|barbarian|xphb|1|rage/entries/no%20concentration%20or%20spells",
-        "classfeature|barbarian|xphb|1|rage/entries/rage%20damage",
-        "classfeature|barbarian|xphb|1|rage/entries/strength%20advantage",
-      ],
-      rules: { ...track(end, "Resist Bludgeoning, Piercing and Slashing, add the listed Rage damage and use Strength advantage. No spells or concentration. Renew when attacking an enemy, forcing an enemy save or bonus action up to 10 minutes. Stop on incapacitation or heavy armor."), endsWhen: ["sourceIncapacitated"] },
-      variants: [
-        { name: "Persistent Rage",
-          sources: ["classfeature|barbarian|xphb|15|persistent%20rage"],
-          rules: { ...track(minutes(10), "No renewal. Stop on unconsciousness or heavy armor. Keep Rage damage, Strength advantage and physical resistances. No spells or concentration."), endsWhen: [] },
-        },
-      ],
     },
     { name: "Reckless Attack",
       sources: ["classfeature|barbarian|xphb|2|reckless%20attack"],
@@ -85,23 +68,6 @@ export const barbarian: Decisions = {
     { name: "Ram Knockdown",
       sources: ["subclassfeature|barbarian|xphb|wild%20heart|xphb|14|power%20of%20the%20wilds/entries/ram"],
       rules: track(manual, "Clear when upright, independently of Rage.", ["prone"]),
-    },
-    { name: "Rage of the Wilds",
-      sources: [
-        "subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds",
-        "subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds/entries/bear",
-      ],
-      rules: track(manual, "Bear resists all except Force, Necrotic, Psychic and Radiant until Rage ends."),
-      variants: [
-        { name: "Eagle",
-          sources: ["subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds/entries/eagle"],
-          rules: track(manual, "Dash and disengage on activation and by bonus action until Rage ends."),
-        },
-        { name: "Wolf",
-          sources: ["subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds/entries/wolf"],
-          rules: track(manual, "Until Rage ends allies attack your enemies within 5 feet of you with advantage."),
-        },
-      ],
     },
     { name: "Travel Along the Tree",
       sources: ["subclassfeature|barbarian|xphb|world%20tree|xphb|14|travel%20along%20the%20tree"],
@@ -162,6 +128,19 @@ export const barbarian: Decisions = {
     },
   ],
   exclusions: [
+    { reason: REASONS.use, ids: [
+      "classfeature|barbarian|xphb|1|rage",
+      "classfeature|barbarian|xphb|1|rage/entries/damage%20resistance",
+      "classfeature|barbarian|xphb|1|rage/entries/duration",
+      "classfeature|barbarian|xphb|1|rage/entries/no%20concentration%20or%20spells",
+      "classfeature|barbarian|xphb|1|rage/entries/rage%20damage",
+      "classfeature|barbarian|xphb|1|rage/entries/strength%20advantage",
+      "classfeature|barbarian|xphb|15|persistent%20rage",
+      "subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds",
+      "subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds/entries/bear",
+      "subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds/entries/eagle",
+      "subclassfeature|barbarian|xphb|wild%20heart|xphb|3|rage%20of%20the%20wilds/entries/wolf",
+    ] },
     { reason: REASONS.identity, ids: [
       "classfeature|barbarian|xphb|10|subclass%20feature",
       "classfeature|barbarian|xphb|12|ability%20score%20improvement",

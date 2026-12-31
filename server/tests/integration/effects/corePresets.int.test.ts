@@ -11,7 +11,7 @@ import { buildItemImportPlan } from "src/imports/5etools/convert/item-converter.
 import { buildPcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { compilePacks } from "src/imports/5etools/encounterEffects/compile.js";
 import { enumerateInventory } from "src/imports/5etools/encounterEffects/inventory.js";
-import { registry, unavailableGroups } from "src/imports/5etools/encounterEffects/registry.js";
+import { registry, reviewed, unavailableGroups } from "src/imports/5etools/encounterEffects/registry.js";
 import { installPacks } from "src/imports/5etools/encounterEffects/seed.js";
 import { castSpell } from "../../fixtures/bookSpells.js";
 import { itemSources } from "../../fixtures/5eToolsItems.js";
@@ -51,7 +51,7 @@ async function installCore() {
     "--tsconfig", "server/tsconfig.json", "server/src/imports/5etools/encounterEffects/seed.ts", "--install", "--strict",
   ], { env: { ...process.env, DOTENV_CONFIG_QUIET: "true" } });
   const result = JSON.parse(stdout) as Awaited<ReturnType<typeof installPacks>>;
-  expect(result.installed).toHaveLength(1949);
+  expect(result.installed).toHaveLength(Object.values(reviewed).reduce((sum, { effects }) => sum + effects, 0));
   expect(result.unavailable.filter(id => id.startsWith("legendaryGroup:"))).toEqual(unavailableGroups);
   return result;
 }
