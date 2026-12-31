@@ -35,7 +35,8 @@ export function UseRow({ form, rows, resolved, repeat, number, save }: {
   const mine = form.use.rows.filter(other => other.step === row.step);
   const firstOfTarget = attack || mine.find(other => other.target === row.target) === row;
   const told = form.outcome(resolved);
-  const steppable = repeat && mine.length > 0;
+  const same = mine.filter(other => other.target === row.target);
+  const steppable = repeat && same[0] === row;
   const adjustable = mine.length > 1 || !!test || results.some(result => result.kind === "damage");
   const dice = save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack } : undefined);
   const extra = row.extra ?? [];
@@ -57,19 +58,18 @@ export function UseRow({ form, rows, resolved, repeat, number, save }: {
         const die = rollD20(dice);
         change({ rolled: die.text, outcome: save ? die.total >= (scale.dc ?? 0) ? "resisted" : "landed" : die.natural === 20 ? "critical" : die.natural === 1 ? "resisted" : undefined });
       }} />}
+      {adjustable && <Button variant="ghost" size="sm" iconOnly icon={<FiSliders />} aria-label={`Adjust ${name}`} title="Adjust" aria-expanded={adjusting}
+        onClick={() => setAdjusting(!adjusting)} />}
       {steppable && <>
-        <Button variant="ghost" size="sm" iconOnly icon={<FiMinus />} aria-label={`One fewer on ${name}`} onClick={() => {
-          const left = use.rows.filter(other => other !== rows.at(-1));
-          if (left.some(other => other.step === row.step && other.target === row.target)) form.edit({ rows: left });
-          else form.targets.replace(form.targets.ids.filter(id => id !== row.target));
+        <Button variant="ghost" size="sm" iconOnly icon={<FiMinus />} aria-label={`One fewer on ${form.nameOf(row.target)}`} onClick={() => {
+          form.edit({ rows: use.rows.filter(other => other !== same.at(-1)) });
+          if (same.length === 1 && use.active === row.step) form.targets.replace(form.targets.ids.filter(id => id !== row.target));
         }} />
-        <Button variant="ghost" size="sm" iconOnly icon={<FiPlus />} aria-label={`One more on ${name}`} onClick={() => {
-          const at = use.rows.indexOf(rows.at(-1)!) + 1;
+        <Button variant="ghost" size="sm" iconOnly icon={<FiPlus />} aria-label={`One more on ${form.nameOf(row.target)}`} onClick={() => {
+          const at = use.rows.indexOf(same.at(-1)!) + 1;
           form.edit({ rows: use.rows.toSpliced(at, 0, { step: row.step, target: row.target }) });
         }} />
       </>}
-      {adjustable && <Button variant="ghost" size="sm" iconOnly icon={<FiSliders />} aria-label={`Adjust ${name}`} title="Adjust" aria-expanded={adjusting}
-        onClick={() => setAdjusting(!adjusting)} />}
     </div>
     {results.map((result, at) => {
       if (!counts(at)) return null;

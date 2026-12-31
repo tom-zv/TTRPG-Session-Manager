@@ -91,10 +91,12 @@
 
 .tick { min-height: 36px; font-size: var(--fs-sm); cursor: pointer; }
 .tick input { flex: none; width: 16px; height: 16px; accent-color: var(--enc-primary); }
-.step > .tick, .step > .choices, .step > .hint, .scroll > .hint, .scroll > .warn { padding: 6px 16px; }
+.step > :is(.tick, .choices, .hint), .scroll > :is(.hint, .warn) { padding: 6px 16px; }
 .choices { display: grid; }
 
-.targetLine .identity { min-width: 96px; }
+.targetLine .identity { min-width: 84px; }
+.amount .identity { min-width: 72px; }
+.amount select { flex: 0 1 130px; }
 .marks { gap: 4px; }
 
 .marks button {
@@ -179,12 +181,15 @@
   .head h2 { font-size: var(--fs-lg); }
   .head, .foot, .line, .choice, .recipient, .amount, .cost, .alert, .leaves, .bulk, .targets { padding-inline: 12px; }
   .heading { padding-left: 12px; }
+  .step > :is(.tick, .choices, .hint), .scroll > :is(.hint, .warn) { padding-inline: 12px; }
+  .surface .add { margin-inline: 4px; }
   .marks button { min-width: 42px; padding-inline: 6px; }
+  .targetLine { gap: 4px; }
+  .targetLine :global(.btn-icon) { min-width: 36px; padding-inline: 4px; }
 }
 
 @media (pointer: coarse) {
   .surface :is(select, input[type="search"]), .surface :global(.btn), .marks button, .targets button, .tick, .amount input { min-height: 44px; }
-  .surface :global(.btn-icon) { min-width: 40px; }
   .surface :is(select, textarea) { font-size: var(--fs-base); }
   .targetLine { flex-wrap: wrap; }
 }

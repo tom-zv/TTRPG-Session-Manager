@@ -136,7 +136,7 @@ test("notes name what the table should look at and refuse nothing", () => {
     { instanceId: 1, name: "Mira", effects: [] }, { instanceId: 3, name: "Ooze", creatureType: "Ooze", effects: ["Blade Ward"] }], ["Empowered Evocation"]);
   expect(notes.map(note => note.text)).toEqual([
     "May change this: Empowered Evocation.", "Ooze is Ooze, and this is for humanoid.",
-    "Ooze: Blade Ward. Count what changes this roll or damage.", "40 is outside 1d10.",
+    "May change this: Blade Ward on Ooze.", "40 is outside 1d10.",
   ]);
 });
 

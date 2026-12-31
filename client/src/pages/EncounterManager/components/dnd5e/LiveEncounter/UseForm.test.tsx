@@ -208,7 +208,7 @@ test("Cure Wounds is target, slot, healing and Apply, and an ally's healing need
   expect(form.getByText("1 of 1")).toBeVisible();
   expect(form.getByText("2d8+4")).toBeVisible();
   expect(form.getAllByRole("textbox")).toHaveLength(1);
-  expect(buttons(form)).toEqual(["Set aside", "Close action", "Choose", expect.stringMatching(/^Roll Healing/), "Add result", "Back", "Apply"]);
+  expect(buttons(form)).toEqual(["Cancel", "Choose", expect.stringMatching(/^Roll Healing/), "Add result", "Back", "Apply"]);
   await type(user, form.getByRole("textbox", { name: "Healing" }), "11{Enter}");
   expect(form.getByRole("button", { name: "Apply" })).toHaveFocus();
   await user.keyboard("{Enter}");
@@ -222,7 +222,7 @@ test("Misty Step is a slot and Apply, and a higher slot is one choice", async ()
   const { user } = open("phone");
   const form = await useSpell(user, "Misty Step");
   expect(form.queryByRole("textbox")).toBeNull();
-  expect(buttons(form)).toEqual(["Set aside", "Close action", "Add result", "Back", "Apply"]);
+  expect(buttons(form)).toEqual(["Cancel", "Add result", "Back", "Apply"]);
   await user.selectOptions(form.getByRole("combobox"), form.getByRole("option", { name: /Level 3 slot/ }));
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
@@ -303,7 +303,7 @@ test("rays go around the targets, move from one to another, and each hit takes i
   const form = await useSpell(user, "Scorching Ray");
   await choose(user, form, "Goblin");
   expect(form.getByText("3 of 3")).toBeVisible();
-  await user.click(form.getByRole("button", { name: "One fewer on Goblin 3" }));
+  await user.click(form.getByRole("button", { name: "One fewer on Goblin" }));
   await choose(user, form, "Orc");
   expect(form.getAllByRole("group", { name: /^(Goblin|Orc)( \d)?$/ }).map(row => row.getAttribute("aria-label"))).toEqual(["Goblin 1", "Goblin 2", "Orc"]);
   await user.click(mark(form, "Goblin 1", "Hit"));

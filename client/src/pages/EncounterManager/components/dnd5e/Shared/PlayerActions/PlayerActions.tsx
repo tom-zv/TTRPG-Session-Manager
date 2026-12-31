@@ -1,4 +1,5 @@
 import { UseActionEditor } from "../UseAction/UseActionEditor.js";
+import { InDrawer } from "../UseAction/Panel.js";
 import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -53,7 +54,7 @@ export function PlayerActions({ controller, board, member, titled, onAccepted, o
   const draft = targets?.draft;
   if (!targets) return null;
   if (draft?.action === "use") return <>
-    <UseActionEditor key={draft.opening} board={board} targets={targets} />
+    <InDrawer value={!!titled}><UseActionEditor key={draft.opening} board={board} targets={targets} /></InDrawer>
     <HeldDraft board={board} />
   </>;
   if (draft && (draft.action === "damage" || draft.action === "heal")) {

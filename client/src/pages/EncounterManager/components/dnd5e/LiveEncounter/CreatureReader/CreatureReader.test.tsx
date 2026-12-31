@@ -90,7 +90,7 @@ test("1613 · reading a disguised copy and jumping through attacks preserves wor
   const reader = within(host);
   await reader.findByText("Lookout 0");
   expect(host).toHaveTextContent("cold (while submerged)");
-  expect(host).toHaveTextContent(/The scout sees even in mist\..*Hook\. Melee Attack Roll: \+7, reach 5 ft\. Hit: 2d6 \+ 4\. DC 15 Strength save\./);
+  expect(host).toHaveTextContent(/The scout sees even in mist\..*Hook\.\s*Use\s*Melee Attack Roll: \+7, reach 5 ft\. Hit: 2d6 \+ 4\. DC 15 Strength save\./);
   expect(reader.getByRole("row", { name: /^Save/ }).children).toHaveLength(7);
   const actions = reader.getByRole("heading", { name: "Actions" }).closest("section")!;
   const legendary = reader.getByRole("heading", { name: "Legendary Actions" }).closest("section")!;

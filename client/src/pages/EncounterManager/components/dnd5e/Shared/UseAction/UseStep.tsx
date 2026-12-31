@@ -2,6 +2,7 @@ import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { MOMENT_NAMES, testText } from "shared/domain/dnd5e/spellCastText.js";
 import { reaches } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { Button } from "src/components/Button/Button.js";
+import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, resultLabel, TargetList, TypeSelect } from "./Fields.js";
 import { rollD20, savingThrow, signed } from "./saves.js";
 import { hasAmount, rolls, totalKey, unique } from "./useDraft.js";
@@ -24,7 +25,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const count = repeat ? rows.length : unique(rows.map(row => row.target)).length;
   const titled = steps.length > 1 || form.later;
   const title = form.later && when ? MOMENT_NAMES[when.find(moment => moment !== "cast") ?? "cast"] : self ? "On the caster" : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
-  const facts = test && [testText(test), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
+  const facts = test && [test.kind === "attack" && form.pick.kind !== "spell" ? `${titleCase(test.reach)} attack` : testText(test), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
     return member ? [{ row, ...savingThrow(member, test.ability) }] : [];

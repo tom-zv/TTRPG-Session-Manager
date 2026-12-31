@@ -67,12 +67,14 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
   const memberOf = new Map(members.map(member => [member.instanceId, member]));
   const active = (id: number, step?: number): UseNote[] => {
     const { name = "", effects = [] } = memberOf.get(id) ?? {};
-    return effects.length ? [{ ...(step !== undefined && { step }), instanceId: id, text: `${name}: ${effects.join(", ")}. Count what changes this roll or damage.` }] : [];
+    return effects.length ? [{ ...(step !== undefined && { step }), instanceId: id, text: `May change this: ${effects.join(", ")} on ${name}.` }] : [];
   };
   const contested = steps.filter(({ test, rows }) => test || rows.some(row => row.damage.length));
+  // What the caster has on counts for their own attack. A save is rolled by its target.
+  const attacks = contested.some(({ test }) => test?.kind === "attack");
   return [
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
-    ...(contested.length ? active(intent.actor.instanceId) : []),
+    ...(attacks ? active(intent.actor.instanceId) : []),
     ...steps.flatMap(({ step, rows }): UseNote[] => {
       const rule = use.cast.steps.at(step);
       const types = rule?.targets.who === "creatures" ? rule.targets.creatureTypes : undefined;
@@ -83,7 +85,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
           return member?.creatureType && !isOfType(member.creatureType, types)
             ? [{ step, instanceId: id, text: `${member.name} is ${member.creatureType}, and this is for ${types.join(" or ")}.` }] : [];
         }) : []),
-        ...(contested.some(row => row.step === step) ? targets.filter(id => id !== intent.actor.instanceId).flatMap(id => active(id, step)) : []),
+        ...(contested.some(row => row.step === step) ? targets.filter(id => !attacks || id !== intent.actor.instanceId).flatMap(id => active(id, step)) : []),
       ];
     }),
     ...amountNotes(use, intent),
