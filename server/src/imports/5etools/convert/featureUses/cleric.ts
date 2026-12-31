@@ -1,6 +1,7 @@
+import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { minutes, remind } from "../effectRules.js";
+import { manual, minutes, remind } from "../effectRules.js";
 import { effect, gives, self } from "./martial.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -12,7 +13,14 @@ const duplicity = (key: string, text: string, more: Pick<FeatureUse, "replaces" 
     ...remind(`Can cast from the illusion's space. ${text} A Bonus Action moves it up to 30 feet, within 120 feet of the Cleric. Ends when dismissed.`) },
 });
 
+const blessing = (note: string, duration: EffectDuration): FeatureUse[] => [{
+  key: "blessing", name: "Blessing of the Trickster", timing: "action", note: `${note} An earlier blessing ends.`,
+  steps: [gives(one, effect)], effect: { duration, ...remind("Advantage on Dexterity (Stealth) checks.") },
+}];
+
 export const cleric: ClassUses = {
+  "subclassFeature:blessing of the trickster|cleric|xphb|trickery|xphb|3|xphb": blessing("You or somebody willing within 30 feet. It lasts until your Long Rest.", manual),
+  "subclassFeature:blessing of the trickster|cleric|phb|trickery|phb|1|phb": blessing("Somebody else who is willing, by touch.", minutes(60)),
   "subclassFeature:invoke duplicity|cleric|xphb|trickery|xphb|3|xphb": [
     duplicity("duplicity", "Attack rolls have Advantage against a creature within 5 feet of both that sees it.", { steps: [gives(self, effect)] })],
   "subclassFeature:improved duplicity|cleric|xphb|trickery|xphb|17|xphb": [

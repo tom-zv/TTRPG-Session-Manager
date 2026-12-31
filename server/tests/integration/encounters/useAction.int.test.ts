@@ -799,3 +799,16 @@ test("what a running effect defends against counts in a use, for the whole of th
   // What it kept off rests on it as well.
   expect(await t.undo(rage, true)).toMatchObject({ ok: false, reason: "dependency" });
 });
+
+test("a feature that takes concentration ends what its user held, and is given up for the next one", async () => {
+  const t = await useTable();
+  await t.accept(t.cast("courage", { rows: [t.row(LIN)], effect: { kind: "own" } }));
+  const mantle = t.use("mantle", { rows: [t.row(LIN)], effect: { kind: "own" } });
+  expect((await t.apply(mantle)).error).toMatch(/^Concentration changed/);
+  const names = async () => (await t.stored()).effects!.applications.map(({ snapshot }) => [snapshot.name, snapshot.concentration]);
+  const operation = await t.accept({ ...mantle, intent: { ...mantle.intent, replaces: await t.held() } });
+  expect(await names()).toEqual([["Mantle", true]]);
+  await t.accept(t.cast("courage", { rows: [t.row(LIN)], effect: { kind: "own" }, replaces: await t.held() }));
+  expect(await names()).toEqual([["courage", true]]);
+  expect(operation).toBeTruthy();
+});

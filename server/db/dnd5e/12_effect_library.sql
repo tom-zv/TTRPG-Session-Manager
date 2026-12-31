@@ -1,26 +1,20 @@
--- What a table made itself. An effect belongs to who made it. One that a GM changed while the library was
--- installed has no owner. Names and source links are deliberately not unique.
+-- What a table made itself. An effect belongs to who made it. Names and source links are deliberately not unique.
 CREATE TABLE IF NOT EXISTS dnd5e.effects (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    owner_id INT NULL,
+    owner_id INT NOT NULL,
     derived_from_id INT NULL,
     revision INT UNSIGNED NOT NULL DEFAULT 1,
     -- Includes ordered source links to records of this installation.
     preset JSON NOT NULL,
-    availability ENUM('all','listed') NOT NULL DEFAULT 'all',
-    is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
     deleted_at TIMESTAMP NULL,
     FOREIGN KEY (owner_id) REFERENCES core.users (id) ON DELETE CASCADE,
-    FOREIGN KEY (derived_from_id) REFERENCES dnd5e.effects (id) ON DELETE SET NULL,
-    CHECK (owner_id IS NULL OR availability = 'listed')
+    FOREIGN KEY (derived_from_id) REFERENCES dnd5e.effects (id) ON DELETE SET NULL
 );
 
--- Without an owner: listed campaigns or overrides to the library default.
--- With one: the campaigns a GM shared it with. An empty list leaves it to its maker and the GMs.
+-- The campaigns a GM shared it with. Without any it is left to its maker and the GMs.
 CREATE TABLE IF NOT EXISTS dnd5e.effect_campaigns (
     effect_id INT NOT NULL,
     campaign_id INT NOT NULL,
-    is_hidden BOOLEAN NOT NULL,
     PRIMARY KEY (effect_id, campaign_id),
     FOREIGN KEY (effect_id) REFERENCES dnd5e.effects (id) ON DELETE CASCADE,
     FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE

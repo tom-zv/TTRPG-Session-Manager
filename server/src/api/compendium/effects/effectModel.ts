@@ -10,21 +10,16 @@ export interface EffectViewer extends CompendiumViewer {
 export interface EffectRow extends RowDataPacket {
   id: number;
   revision: number;
-  owner_id: number | null;
-  owner_name: string | null;
-  owner_is_gm: number | null;
+  owner_id: number;
+  owner_name: string;
+  owner_is_gm: number;
   derived_from_id: number | null;
   preset: EffectPreset;
-  availability: "all" | "listed";
-  is_hidden: number;
-  campaign_hidden: number | null;
-  campaign_ids: number[] | null;
+  /** Whether a GM shared it with the campaign it was read for. */
+  shared: number;
   /** Characters of the campaign's party that a GM gave the effect. */
   character_ids: number[] | null;
 }
-
-/** Homebrew a GM shared with the campaign it was read for. */
-export const isShared = (row: EffectRow) => row.owner_id !== null && row.campaign_hidden === 0;
 
 export async function hasCampaignAccess(db: PoolConnection, viewer: EffectViewer, lock: boolean) {
   const [rows] = await db.execute<RowDataPacket[]>(
@@ -45,28 +40,21 @@ export async function fetchEffects(db: PoolConnection, viewer: EffectViewer, ids
   const only = ids === undefined ? undefined : typeof ids === "number" ? [ids] : ids;
   if (only?.length === 0) return [];
   const [rows] = await db.execute<EffectRow[]>(
-    `SELECT e.*, u.username AS owner_name, u.is_gm AS owner_is_gm, ec.is_hidden AS campaign_hidden,
+    `SELECT e.*, u.username AS owner_name, u.is_gm AS owner_is_gm, ec.effect_id IS NOT NULL AS shared,
        (SELECT JSON_ARRAYAGG(g.entity_id) FROM dnd5e.effect_characters g
          JOIN core.campaign_party cp ON cp.entity_id = g.entity_id AND cp.campaign_id = ?
-         WHERE g.effect_id = e.id) AS character_ids,
-       IF(e.availability = 'listed' AND e.owner_id IS NULL,
-         (SELECT JSON_ARRAYAGG(c.campaign_id) FROM dnd5e.effect_campaigns c WHERE c.effect_id = e.id),
-         NULL) AS campaign_ids
+         WHERE g.effect_id = e.id) AS character_ids
      FROM dnd5e.effects e
      LEFT JOIN dnd5e.effect_campaigns ec ON ec.effect_id = e.id AND ec.campaign_id = ?
-     LEFT JOIN core.users u ON u.id = e.owner_id
+     JOIN core.users u ON u.id = e.owner_id
      WHERE e.deleted_at IS NULL AND (
-       e.owner_id = ?
-       OR (e.owner_id IS NOT NULL AND (? OR ec.is_hidden = 0))
-       OR (e.owner_id IS NULL AND ? AND (e.availability = 'all' OR ec.effect_id IS NOT NULL)
-         AND (? OR COALESCE(ec.is_hidden, e.is_hidden) = 0))
+       e.owner_id = ? OR ? OR ec.effect_id IS NOT NULL
        OR EXISTS (SELECT 1 FROM dnd5e.effect_characters g
          JOIN core.campaign_party cp ON cp.entity_id = g.entity_id AND cp.campaign_id = ?
          JOIN core.user_entities ue ON ue.entity_id = g.entity_id AND ue.user_id = ?
          WHERE g.effect_id = e.id)
      ) ${only ? `AND e.id IN (${only.map(() => "?").join(", ")})` : ""} ORDER BY e.id`,
-    [viewer.campaignId, viewer.campaignId, viewer.userId, viewer.isGm, viewer.isGm || viewer.campaignId !== null, viewer.isGm,
-      viewer.campaignId, viewer.userId, ...only ?? []],
+    [viewer.campaignId, viewer.campaignId, viewer.userId, viewer.isGm, viewer.campaignId, viewer.userId, ...only ?? []],
   );
   return rows;
 }
@@ -110,7 +98,7 @@ export async function insertHomebrew(
   db: PoolConnection, ownerId: number, preset: EffectPreset, derivedFrom?: number,
 ) {
   const [result] = await db.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.effects (owner_id, preset, availability, derived_from_id) VALUES (?, ?, 'listed', ?)`,
+    `INSERT INTO dnd5e.effects (owner_id, preset, derived_from_id) VALUES (?, ?, ?)`,
     [ownerId, JSON.stringify(preset), derivedFrom ?? null],
   );
   return result.insertId;
@@ -125,43 +113,14 @@ export async function savePreset(db: PoolConnection, id: number, preset: EffectP
 }
 
 /** The caller moves the revision. */
-export async function setCampaignFlag(db: PoolConnection, id: number, campaignId: number, hidden: boolean | null) {
-  if (hidden === null) {
-    await db.execute("DELETE FROM dnd5e.effect_campaigns WHERE effect_id = ? AND campaign_id = ?", [id, campaignId]);
-  } else {
-    await db.execute(
-      `INSERT INTO dnd5e.effect_campaigns (effect_id, campaign_id, is_hidden)
-       VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE is_hidden = ?`,
-      [id, campaignId, hidden, hidden],
-    );
-  }
+export async function setShared(db: PoolConnection, id: number, campaignId: number, shared: boolean) {
+  await db.execute(shared
+    ? "INSERT INTO dnd5e.effect_campaigns (effect_id, campaign_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE campaign_id = campaign_id"
+    : "DELETE FROM dnd5e.effect_campaigns WHERE effect_id = ? AND campaign_id = ?", [id, campaignId]);
 }
 
 export async function advanceRevision(db: PoolConnection, id: number) {
   await db.execute("UPDATE dnd5e.effects SET revision = revision + 1 WHERE id = ?", [id]);
-}
-
-export async function setLibraryHidden(db: PoolConnection, id: number, hidden: boolean) {
-  await db.execute("UPDATE dnd5e.effects SET is_hidden = ?, revision = revision + 1 WHERE id = ?", [hidden, id]);
-}
-
-export async function replaceCampaigns(db: PoolConnection, row: EffectRow, campaignIds: number[] | null) {
-  if (campaignIds !== null) {
-    const params = campaignIds.map(() => "?").join(", ");
-    await db.execute(
-      `DELETE FROM dnd5e.effect_campaigns WHERE effect_id = ? AND campaign_id NOT IN (${params})`,
-      [row.id, ...campaignIds],
-    );
-    // Keep existing flags when switching from every campaign to a list.
-    await db.execute(
-      `INSERT INTO dnd5e.effect_campaigns (effect_id, campaign_id, is_hidden)
-       SELECT ?, id, ? FROM core.campaigns WHERE id IN (${params})
-       ON DUPLICATE KEY UPDATE is_hidden = is_hidden`,
-      [row.id, row.is_hidden, ...campaignIds],
-    );
-  }
-  await db.execute("UPDATE dnd5e.effects SET availability = ?, revision = revision + 1 WHERE id = ?",
-    [campaignIds === null ? "all" : "listed", row.id]);
 }
 
 export interface ChoiceKey {

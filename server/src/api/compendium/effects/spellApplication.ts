@@ -4,7 +4,7 @@ import type { UseRules } from "shared/domain/dnd5e/useRules.js";
 import type { SpellRider, UseOwner } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { spellKey } from "shared/domain/dnd5e/spell.js";
-import { effectOf, spellUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { effectOf, effectSource, spellUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 
 /** What the effect engine itself works out for a spell, while nobody has edited that spell. */
 const RIDERS: ReadonlyMap<string, SpellRider> = new Map([
@@ -35,7 +35,7 @@ export function ownApplication({ owner, effect }: { owner: UseOwner; effect?: Us
 }
 
 /** The same for a spell applied by hand. */
-export function spellApplication(spell: Spell, { castLevel, variant }: { castLevel?: number; variant?: string }) {
+export function spellApplication(spell: Spell, { castLevel, variant, byCreature }: { castLevel?: number; variant?: string; byCreature?: true }) {
   const { owner, rules } = spellUse(spell, castLevel);
-  return ownApplication({ owner, effect: rules.effect }, variant);
+  return ownApplication({ owner, effect: effectSource({ owner, rules, byCreature }).effect }, variant);
 }

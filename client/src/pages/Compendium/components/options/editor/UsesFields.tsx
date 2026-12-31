@@ -147,6 +147,8 @@ function UseFields({ use }: { use: FeatureUse }) {
         ))}
       </Line>}
       <Line label="Concentration">
+        <LiveToggle id={`${id}.concentration`} label={`${name} takes concentration`} text="takes concentration" pressed={use.concentration === true}
+          onToggle={on => change(withField(use, "concentration", on || undefined))} />
         <LiveToggle id={`${id}.endsConcentration`} label={`${name} ends the user’s concentration`} text="ends the user’s concentration" pressed={use.endsConcentration === true}
           onToggle={on => change(withField(use, "endsConcentration", on || undefined))} />
       </Line>

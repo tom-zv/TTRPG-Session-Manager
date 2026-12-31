@@ -6,7 +6,7 @@ import type { EffectRules } from "shared/DTO/effects/types.js";
 import { validateActionUse } from "shared/domain/dnd5e/actionUse.js";
 import { rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { amountText, lastingText } from "shared/domain/dnd5e/useRulesText.js";
-import { bindCreature, creatureSource, dcAt, effectOf, usableRows } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse, bindCreature, creatureSource, dcAt, effectOf, usableRows } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { gets } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { dnd5eEntityWithUses } from "../../../../api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -75,7 +75,7 @@ describe.skipIf(!existsSync(join(data, "bestiary/bestiary-xmm.json")))("what the
     ["gnoll demoniac|xmm/action/Hunger of Yeenoghu (Recharge 5-6)", 2, undefined, [], []],
     ["gnoll demoniac|xmm/action/Hunger of Yeenoghu (Recharge 5-6)", 2, undefined, ["a creature just failed this save"], ["10 temporary"]],
     ["otherworldly steed|xphb/bonus action/Fell Glare (Fiend Only; Recharges after a Long Rest)", 0, "landed", [], ["Fell Glare: Until ended by hand · Frightened · Until the end of the summoner’s next turn."]],
-    ["otyugh|xmm/action/Bite", 0, "landed", [], ["2d8 + 3 piercing", "Bite: Until ended by hand · Poisoned · Poisoned on the hit with no save. CON DC 15 after each Long Rest: a success ends it, each failure lowers maximum HP by 5 (1d10) until Poisoned ends."]],
+    ["otyugh|xmm/action/Bite", 0, "landed", [], ["2d8 + 3 piercing", "Bite: Until ended by hand · Poisoned"]],
   ])("%s, step %i, %s with %j", (place, step, outcome, met, expected) => {
     const [key, section, name] = place.split("/"), creature = creatures().find(row => row.key === key)!;
     const bound = bindCreature(creature, creatureSource(creature, { section, name }));
@@ -93,6 +93,23 @@ describe.skipIf(!existsSync(join(data, "bestiary/bestiary-xmm.json")))("what the
     const unreviewed = creatures().flatMap(({ key, traits = [], ...rest }) => [...usableRows(rest), ...traits.map(row => ({ ...row, section: "trait" }))]
       .filter(({ use, description, section }) => !use && section !== "regional" && LASTS.test(description)).map(({ section, name }) => `${key} ${section}/${name}`));
     expect(unreviewed.sort()).toEqual([...LEAVES_NOTHING].sort());
+  });
+
+  test("an effect says what is true while it lasts, and what may come later is left to the later steps and the note", () => {
+    // Words for a stage that is not reached yet. The effect is read by every player.
+    const later = /\b(?:expiry|switch|failures?|transforms|rises|hatch\w*|expels?|at 0 HP\b(?!.*\bends)|on death|destroyed at|regrows?|returns? with|restore the monster)\b|at the end:/i;
+    const told = Object.entries(CREATURE_USES).flatMap(([key, uses]) => Object.entries(uses).flatMap(([place, { effect }]) =>
+      [effect, ...effect?.variants?.map(({ rules }) => rules) ?? []].flatMap(rules => rules?.reminders ?? []).filter(({ text }) => later.test(text)).map(({ text }) => `${key} ${place}: ${text}`)));
+    expect(told).toEqual([]);
+
+    const texts = (key: string, name: string, variant: string) => {
+      const creature = creatures().find(row => row.key === key)!, bound = bindCreature(creature, creatureSource(creature, { section: key.startsWith("medusa") || key.startsWith("basilisk") ? "bonus action" : "action", name }));
+      if (!bound.ok) throw new Error(bound.message);
+      return { now: effectOf(bound.use, variant)!.reminders, later: activeUse(bound.use, variant)!.rules.steps.flatMap(({ when, results }) => when ? results : []) };
+    };
+    for (const [key, name] of [["basilisk|xmm", "Petrifying Gaze (Recharge 4-6)"], ["medusa|xmm", "Petrifying Gaze (Recharge 5-6)"], ["beholder|xmm", "Eye Rays"]] as const) {
+      expect(texts(key, name, "first-failure")).toEqual({ now: undefined, later: [{ on: "always", kind: "end", own: true }, { on: "always", kind: "effect", variant: "second-failure" }] });
+    }
   });
 
   test("a grapple ends when the creature dies or is incapacitated, and what its concentration holds ends with that", () => {

@@ -33,6 +33,8 @@ export interface ResolvedEffect {
   origin: EffectRef;
   /** What it puts on the board. Absent when the spell has no such effect, variant or slot level. */
   applied?: Application;
+  /** The same of a spell as a creature leaves it, without what follows its end. */
+  byCreature?: Application;
   /** Only for a library effect. */
   row?: EffectRow;
 }
@@ -46,8 +48,9 @@ export async function resolveEffect(
     const found = await fetchSpellById(db, id, viewer);
     if (!found) return null;
     const spell = spellDbToDomain(found.spell, found.tags, viewer);
-    return { origin: { kind, id, revision: spell.revision },
-      applied: castLevel !== undefined && castLevel < spell.level ? undefined : spellApplication(spell, { castLevel, variant: variantKey }) };
+    const origin = { kind, id, revision: spell.revision }, wants = { castLevel, variant: variantKey };
+    return castLevel !== undefined && castLevel < spell.level ? { origin }
+      : { origin, applied: spellApplication(spell, wants), byCreature: spellApplication(spell, { ...wants, byCreature: true }) };
   }
   if (castLevel !== undefined) return null;
   if (lock) await lockEffect(db, id);
@@ -61,7 +64,7 @@ export async function resolveEffect(
 async function projectRow(db: PoolConnection, viewer: EffectAccess, row: EffectRow, actor?: Awaited<ReturnType<typeof readSuggestionActor>>) {
   const visible: EffectSource[] = [];
   const audience = { ...viewer, isGm: false };
-  let publicText = row.owner_id === null ? !(row.campaign_hidden ?? row.is_hidden) : row.campaign_hidden === 0;
+  let publicText = !!row.shared;
   for (const source of row.preset.sources ?? []) {
     if (!await viewer.canReadSource?.(db, viewer, source)) continue;
     visible.push(source);
@@ -93,12 +96,12 @@ async function projectRow(db: PoolConnection, viewer: EffectAccess, row: EffectR
  * Asked when a composition is saved and whenever an effect is applied, so that what was saved can also be used.
  */
 export async function effectFrom(
-  db: PoolConnection, viewer: EffectAccess, { row, applied }: ResolvedEffect, acting: number | null,
+  db: PoolConnection, viewer: EffectAccess, { row, applied: byAnybody, byCreature }: ResolvedEffect, acting: number | null,
   { targets, overrides }: { targets: readonly { overrides?: EffectOverrides }[]; overrides?: EffectOverrides },
 ) {
-  if (!applied) throw unavailable();
   const actor = acting === null ? undefined : await readSuggestionActor(db, viewer, acting);
-  if (actor === null) throw unavailable();
+  const applied = actor?.isCreature && byCreature || byAnybody;
+  if (actor === null || !applied) throw unavailable();
   const { preset, context } = row ? await projectRow(db, viewer, row, actor)
     : { preset: applied.preset, context: actor && spellContext(actor, applied.origin!.id) };
   // Anybody can hand out a spell's effect, also from someone who has no such spell. Then whoever applies it enters the DC.

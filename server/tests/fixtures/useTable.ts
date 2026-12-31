@@ -85,6 +85,7 @@ const USES = {
     effect: { duration: { kind: "manual" }, shows: "printed" } },
   settle: { name: "Settle", endsConcentration: true, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { printed: true } }, { on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, losesTempHp: true, afterwards: "Tired." } },
+  mantle: { name: "Mantle", concentration: true, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } },
   touch: { name: "Touch", cost: { pool: "breath", per: { hp: 1, condition: 2 } }, steps: [{ targets: some, test: null, results: [
     { on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions: ["poisoned", "stunned"] }] }] },
   turn: { name: "Turn", cost: { pool: "breath", amount: 1 }, steps: [{ targets: area, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],

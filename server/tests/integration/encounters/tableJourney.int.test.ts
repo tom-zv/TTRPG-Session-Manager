@@ -14,7 +14,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { SocketAck } from "shared/sockets/types.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
-import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
+import { addSharedEffect } from "../../fixtures/libraryEffects.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -135,7 +135,7 @@ test.each(["middle", "last"])("at the %s slot only a refreshed shared turn can s
     roster({ type: "initiative", instanceId: 2, initiative: 18 }),
     roster({ type: "initiative", instanceId: 5, initiative: 16 }),
   ]);
-  const presetId = await addUnownedEffect({ name: "Binding", saves: [{
+  const presetId = await addSharedEffect({ name: "Binding", saves: [{
       ability: "wis", dc: { kind: "fixed", value: 14 }, boundary: "end", anchor: "target",
       onSuccess: "endRecipient", onFailure: "continue",
     }] });

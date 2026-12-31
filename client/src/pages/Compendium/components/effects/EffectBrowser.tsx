@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { MdContentCopy, MdDelete, MdEdit, MdGroups } from "react-icons/md";
 import { isProtectedEffectField, sourceProjection, type EffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
-import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -15,8 +14,6 @@ import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
 import { RecordMenu } from "../browser/RowMenu.js";
-import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
-import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import { characterList, searchList, useCharacterEffects, type ListedEffect } from "./characterEffects.js";
 import { changedFields, type EffectDraft } from "./effectDraft.js";
 import type { EffectSession } from "./EffectsSection.js";
@@ -44,7 +41,7 @@ const renderEffect = ({ row, holders }: ListedEffect, userId: number) => {
     </span>
     <span className={browser.rowMeta}>
       {holders && <span className={styles.holders}>{holders}</span>}
-      {row.maker && <span>{makerText(row, userId)}</span>}
+      <span>{makerText(row, userId)}</span>
       {category && <span>{category}</span>}
       {conditions && <span>{conditions.map(capitalize).join(", ")}</span>}
       {saves && <span>Repeat save</span>}
@@ -60,7 +57,7 @@ type Exit = "reader" | "new" | number | null;
 type ActionWrite = Exclude<EffectWrite, { action: "create" | "edit" }>;
 
 /** A choice under review in its dialog. It outlives a failed save and the refresh after it. */
-type AccessDraft = Extract<EffectWrite, { action: "campaigns" | "share" }>;
+type AccessDraft = Extract<EffectWrite, { action: "share" }>;
 type Props = {
   viewer: ItemViewer;
   selectedId: number | null;
@@ -73,9 +70,8 @@ export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) 
   const { draft, dirty, saving, ask } = session;
   const [filters, setFilters] = useState(EMPTY_EFFECT_FILTERS);
   const [sort, setSort] = useState<EffectSort>("name");
-  const [dialog, setDialog] = useState<"delete" | "reset" | AccessDraft>();
+  const [dialog, setDialog] = useState<"delete" | AccessDraft>();
   const [character, setCharacter] = useState<number>();
-  const campaignList = useCampaignList();
   const write = useEffectWrite(viewer);
   const detailState = useBrowserDetail({ selectedId, keepOpen: !!draft });
   const list = useEffectRows(viewer);
@@ -91,7 +87,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) 
   const access = typeof dialog === "object" ? dialog : undefined;
   // A transient refresh error offers retry. A different record or revoked access ends this selection.
   if (access && (access.id !== selectedId || detail.error instanceof EffectUnavailable
-    || (loaded && !listed) || (selected && !(access.action === "share" ? selected.sharing : selected.gm)))) {
+    || (loaded && !listed) || (selected && !selected.sharing))) {
     setDialog(undefined);
   }
   const options = useMemo(() => collectEffectOptions(list.data ?? NO_ROWS), [list.data]);
@@ -236,11 +232,9 @@ export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) 
             notice={write.error && !access && write.variables?.action !== "create" && write.variables?.id === selected.id
               && <p role="alert" className={styles.notice}>{write.error.message}</p>}
             headerAction={<EffectActions effect={selected} viewer={viewer} pending={write.isPending} submit={submit} onEdit={startEdit}
-              open={action => {
+              open={next => {
                 write.reset();
-                const { id, revision, gm, sharing } = selected;
-                setDialog(action === "campaigns" ? { action, id, input: { revision, campaignIds: gm?.campaignIds ?? null } }
-                  : action === "share" ? { action, id, input: { revision, characterIds: [], ...sharing } } : action);
+                setDialog(next);
               }} />} />
           : <p role="status" className={browser.status}>Loading effect…</p>}
       />
@@ -252,36 +246,25 @@ export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) 
         }} onCancel={() => setDialog(undefined)} />}
       {selected && access && (
         selected.revision !== access.input.revision || write.error instanceof EffectConflict
-          ? <ConfirmDialog isOpen title={access.action === "share" ? "Effect changed" : "Campaign availability changed"}
-              message={<>
-                {access.action === "share" ? `Revision ${selected.revision} was saved meanwhile.`
-                  : <>Revision {selected.revision} is available in {selected.gm?.campaignIds?.map(id =>
-                    campaignList.find(campaign => campaign.id === id)?.name ?? `#${id}`).join(", ") ?? "every campaign"}.</>}
-                {" "}Reapply your selection for review before saving?
-              </>}
+          ? <ConfirmDialog isOpen title="Effect changed"
+              message={`Revision ${selected.revision} was saved meanwhile. Reapply your selection for review before saving?`}
               confirmLabel="Reapply my selection" cancelLabel="Discard selection"
               onConfirm={() => {
                 write.reset();
-                setDialog(atRevision(access, selected.revision));
+                setDialog({ ...access, input: { ...access.input, revision: selected.revision } });
               }} onCancel={() => edit()} />
-          : access.action === "share"
-            ? <ShareDialog name={selected.preset.name} initial={access.input} pending={write.isPending} error={write.error}
-                onSave={sharing => saveAccess({ ...access, input: { ...access.input, ...sharing } })} onClose={closeAccess} />
-            : <CampaignsDialog name={selected.preset.name} initial={access.input.campaignIds} pending={write.isPending} error={write.error}
-                onSave={campaignIds => saveAccess({ ...access, input: { ...access.input, campaignIds } })} onClose={closeAccess} />
+          : <ShareDialog name={selected.preset.name} initial={access.input} pending={write.isPending} error={write.error}
+              onSave={sharing => saveAccess({ ...access, input: { ...access.input, ...sharing } })} onClose={closeAccess} />
       )}
     </>
   );
 }
 
-const atRevision = (draft: AccessDraft, revision: number): AccessDraft => draft.action === "share"
-  ? { ...draft, input: { ...draft.input, revision } } : { ...draft, input: { ...draft.input, revision } };
-
-const deletionWarning = ({ preset, maker }: LibraryEffect, userId: number) => maker && maker.id !== userId
+const deletionWarning = ({ preset, maker }: LibraryEffect, userId: number) => maker.id !== userId
   ? `${preset.name} was made by ${maker.name}. It is deleted for them, and for everyone it is shared with.`
   : `${preset.name} is deleted for you, and for everyone it is shared with.`;
 
-const canEdit = ({ maker }: LibraryEffect, viewer: ItemViewer) => viewer.isGm || maker?.id === viewer.userId;
+const canEdit = ({ maker }: LibraryEffect, viewer: ItemViewer) => viewer.isGm || maker.id === viewer.userId;
 
 /** The likeliest action as a button, the rest in a menu. */
 function EffectActions({ effect, viewer, pending, submit, onEdit, open }: {
@@ -290,20 +273,16 @@ function EffectActions({ effect, viewer, pending, submit, onEdit, open }: {
   pending: boolean;
   submit: (command: ActionWrite) => void;
   onEdit: () => void;
-  open: (action: "delete" | AccessDraft["action"]) => void;
+  open: (dialog: "delete" | AccessDraft) => void;
 }) {
-  const { id, revision, sharing, gm, preset } = effect;
+  const { id, revision, sharing, preset } = effect;
   const editable = canEdit(effect, viewer);
   const copy = () => submit({ action: "duplicate", id, input: { revision } });
   const items: ActionMenuItem[] = [
     ...(editable ? [{ label: "Make a copy", icon: <MdContentCopy />, onSelect: copy }] : []),
     ...(sharing ? [{
-      label: sharing.campaign === undefined ? "Give to a character…" : "Share…", icon: <MdGroups />, onSelect: () => open("share"),
+      label: "Share…", icon: <MdGroups />, onSelect: () => open({ action: "share", id, input: { revision, ...sharing } }),
     }] : []),
-    ...(gm ? campaignVisibilityActions({
-      gm, campaignId: viewer.campaignId, onCampaigns: () => open("campaigns"),
-      change: change => submit({ action: "visibility", id, input: { revision, ...change } }),
-    }) : []),
     ...(editable ? [{ label: "Delete…", icon: <MdDelete />, danger: true, ruleBefore: true, onSelect: () => open("delete") }] : []),
   ];
   return <>

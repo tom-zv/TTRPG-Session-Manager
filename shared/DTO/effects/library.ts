@@ -1,4 +1,3 @@
-import type { CompendiumCampaignsInput, CompendiumGmState, CompendiumVisibilityInput } from "../../domain/compendiumScope.js";
 import type { SpellEffect } from "../../domain/dnd5e/spellCast.js";
 import type { EffectOverrides, EffectPreset, EffectRules, EffectSnapshot, EffectSource } from "./types.js";
 
@@ -44,14 +43,11 @@ export interface LibraryEffect extends EffectRef {
   preset: EffectPreset;
   /** Read-only destinations in projected sources order. Never part of a preset write. */
   sourceLinks?: readonly (EffectSourceRecord | null)[];
-  /** Nobody owns an effect that a GM changed while the library was installed. */
-  maker?: EffectMaker;
+  maker: EffectMaker;
   /** The effect this one was copied from, while the viewer can read that one too. */
   basedOn?: { id: number; name: string };
-  /** For a GM in a campaign. `campaign` is absent on an effect without a maker, whose visibility is in `gm`. */
-  sharing?: { campaign?: boolean; characterIds: number[] };
-  /** A GM's view of an effect without a maker. */
-  gm?: CompendiumGmState;
+  /** For a GM in a campaign. */
+  sharing?: { campaign: boolean; characterIds: number[] };
 }
 
 /** What the Compendium list filters and searches by. An absent flag is false; without `timed` the duration is manual. */
@@ -66,7 +62,7 @@ export interface EffectTracking {
 /** One line of the Compendium's effect list. The rules, sources and permissions come with the detail read. */
 export interface EffectRow extends EffectTracking, Pick<EffectPreset, "name" | "category" | "glyph" | "tint"> {
   id: number;
-  maker?: EffectMaker;
+  maker: EffectMaker;
   /** Each variant's tracking with the base rules it keeps. */
   variants?: (EffectTracking & { name: string })[];
 }
@@ -82,7 +78,7 @@ const trackingOf = ({ concentration, saves, duration, conditions }: EffectRules)
 export function toEffectRow({ id, maker, preset }: Pick<LibraryEffect, "id" | "maker" | "preset">): EffectRow {
   const { name, category, glyph, tint, variants } = preset;
   return {
-    id, ...(maker && { maker }), name, category, glyph, tint, ...trackingOf(preset),
+    id, maker, name, category, glyph, tint, ...trackingOf(preset),
     ...(variants?.length && {
       variants: variants.map(variant => ({ name: variant.name, ...trackingOf({ ...preset, ...variant.rules }) })),
     }),
@@ -143,10 +139,7 @@ export const sourceProjection = (preset: EffectPreset) =>
 export interface EffectDuplicateInput extends EffectRevision { name?: string }
 /** Replaces who a GM shares the effect with in one campaign: its players, or characters of its party. */
 export interface EffectShareInput extends EffectRevision {
-  /** Only with a maker. An effect without one is shown or hidden through its visibility. */
-  campaign?: boolean;
+  campaign: boolean;
   characterIds: number[];
 }
-export type EffectVisibilityInput = EffectRevision & CompendiumVisibilityInput;
-export type EffectCampaignsInput = EffectRevision & CompendiumCampaignsInput;
 export interface EffectChoiceInput { choice: EffectChoice | null }

@@ -31,7 +31,7 @@ async function open() {
 test("the effects linked to the spell are reviewed with their variants, and the keyboard returns to the button", async () => {
   const preset = { name: "Ward", sources: [{ candidateId: "opaque" }],
     variants: [{ name: "Strong", key: "strong", rules: { concentration: true } }] };
-  server.use(http.get(linked, () => json([{ id: 7, preset, sourceLinks: [{ kind: "spell", id: 3 }] }])));
+  server.use(http.get(linked, () => json([{ id: 7, preset, maker: { id: 1, name: "tester" }, sourceLinks: [{ kind: "spell", id: 3 }] }])));
   const { user, trigger } = await open();
   const dialog = within(await screen.findByRole("dialog"));
   expect(await dialog.findByRole("link", { name: "Ward" })).toHaveAttribute("href", "/compendium?effect=7");

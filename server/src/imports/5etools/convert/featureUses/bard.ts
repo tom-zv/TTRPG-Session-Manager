@@ -10,6 +10,13 @@ const inspiration = (minutes: number, note: string, reminder: string): FeatureUs
     reminders: [{ context: "active", text: reminder }] },
 });
 
+/** The sheet has no counter for it. Command itself is cast beside it. */
+const majesty = (again: string): FeatureUse[] => [{
+  key: "mantle-of-majesty", name: "Mantle of Majesty", timing: "bonus action", concentration: true, note: `Once until you finish a Long Rest${again}. Cast Command with it as well.`,
+  steps: [gives(self, effect)],
+  effect: { duration: minutes(1), ...remind("Can cast Command as a Bonus Action without a slot. A creature the Bard has Charmed fails its save against it.") },
+}];
+
 export const bard: ClassUses = {
   "classFeature:bardic inspiration|bard|xphb|1|xphb": [inspiration(60, "Somebody else within 60 feet who sees or hears you. One die each.",
     "Roll the die after a failed D20 Test and add it. End this once it is rolled.")],
@@ -24,9 +31,11 @@ export const bard: ClassUses = {
   }],
   "subclassFeature:mantle of inspiration|bard|xphb|glamour|xphb|3|xphb": [{
     key: "mantle", name: "Mantle of Inspiration", timing: "bonus action", cost: { pool: "bardic-inspiration", amount: 1 },
-    note: "Others within 60 feet, as many as your Charisma modifier. Twice what the Bardic Inspiration die shows. Each can then move up to its Speed as a Reaction, without Opportunity Attacks.",
+    note: "Others within 60 feet, as many as your Charisma modifier and at least one. Twice what the Bardic Inspiration die shows. Each can then move up to its Speed as a Reaction, without Opportunity Attacks.",
     steps: [gives(some, { kind: "tempHp", amount: "byHand" })],
   }],
+  "subclassFeature:mantle of majesty|bard|xphb|glamour|xphb|6|xphb": majesty(", or for a slot of level 3 or higher"),
+  "subclassFeature:mantle of majesty|bard|phb|glamour|xge|6|xge": majesty(""),
   "subclassFeature:unbreakable majesty|bard|xphb|glamour|xphb|14|xphb": [{
     key: "majesty", name: "Unbreakable Majesty", timing: "bonus action", cost: { pool: "unbreakable-majesty", amount: 1 }, steps: [gives(self, effect)],
     effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind("The first hit of each attacker on a turn misses if it fails a Charisma save against the Bard's spell save DC.") },

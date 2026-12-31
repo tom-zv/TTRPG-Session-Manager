@@ -1,6 +1,6 @@
 import { impose, manual, next, remind } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { HALF_LEVEL, one, type ClassUses } from "./shared.js";
+import { bond, HALF_LEVEL, one, type ClassUses } from "./shared.js";
 
 const STEP = "As you cast Misty Step. One Step of the Fey each time.";
 const LEFT = `${STEP} Whoever is within 5 feet of the space you left`;
@@ -39,6 +39,7 @@ export const warlock: ClassUses = {
     steps: [saves("cha", one, { kind: "damage", if: "it is no Fiend", damageTypes: ["psychic"], amount: { dice: { base: 8, sides: 10 } } }, effect)],
     effect: { duration: next("source", "end"), ...impose("incapacitated"), ...remind("Gone from the fight. Comes back to its space, or the nearest free one.") },
   }],
+  "subclassFeature:awakened mind|warlock|xphb|great old one|xphb|3|xphb": [bond("awakened-mind", "Awakened Mind", "Warlock")],
   "subclassFeature:clairvoyant combatant|warlock|xphb|great old one|xphb|6|xphb": [{
     key: "clairvoyant", name: "Clairvoyant Combatant", cost: { pool: "clairvoyant-combatant", amount: 1 }, note: "As you bond with it by Awakened Mind. A Pact Magic slot gives the use back.",
     steps: [saves("wis", one, effect)],

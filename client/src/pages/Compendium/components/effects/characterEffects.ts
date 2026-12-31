@@ -85,12 +85,12 @@ export function characterList(rows: readonly EffectRow[], characters: readonly E
   const shown = picked === undefined ? characters : characters.filter(character => character.id === picked);
   const homebrewSection = ({ id, maker }: EffectRow) => {
     if (!viewer.isGm) {
-      if (maker?.id === viewer.userId) return "Your homebrew";
+      if (maker.id === viewer.userId) return "Your homebrew";
       // Copied already, or given to another of the player's characters.
       return characters.some(({ originals, effects }) => originals.has(id) || effects.get(id) === GIVEN) ? undefined : "Shared by the GM";
     }
     // One character's page leaves out what the other players made.
-    return picked === undefined || shown.some(character => maker && character.controllerIds.includes(maker.id)) ? "Homebrew" : undefined;
+    return picked === undefined || shown.some(character => character.controllerIds.includes(maker.id)) ? "Homebrew" : undefined;
   };
   return inOrder([...HELD_SECTIONS, "Your homebrew", "Shared by the GM", "Homebrew"], rows.flatMap(row => {
     const holders = holdersOf(row.id, shown);

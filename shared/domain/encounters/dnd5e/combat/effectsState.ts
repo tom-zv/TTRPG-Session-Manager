@@ -49,6 +49,9 @@ export interface EffectRecipient {
   clock?: EffectClock | null;
 }
 
+/** Tells the effects of one use from those of any other, the same one used again included. */
+export const useOf = ({ id, useId }: Pick<EffectApplication, "id" | "useId">) => useId ?? id;
+
 export interface EffectApplication {
   readonly id: number;
   revision: number;
@@ -73,6 +76,8 @@ export interface EffectApplication {
   boundTo?: number;
   /** The effect of the use that this one is an extra of. It ends with that one, on each creature that has both. */
   endsWith?: number;
+  /** The first effect of the use that left this one too, at once or by a later step. Absent for that first one. */
+  useId?: number;
   recipients: EffectRecipient[];
 }
 

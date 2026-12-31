@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { UseRules, UseStep } from "../../../dnd5e/useRules.js";
 import { changeEffects } from "../combat/applications.js";
 import type { EffectsState } from "../combat/effectsState.js";
+import { withCommonSteps } from "../combat/followUps.js";
 import { normalizeEffects } from "../combat/legacyConditions.js";
 import { normalizeRoster } from "../combat/roster.js";
 import { state } from "../testSupport.js";
@@ -18,22 +19,36 @@ const rules: UseRules = { steps: [
   effect: { duration: { kind: "manual" }, variants: ["held", "stung"].map(key => ({ key, name: key, rules: {} })) } };
 
 /** One effect for each part, each on another creature. The first keeps what goes for the whole use. */
-function rays() {
-  const board = normalizeRoster(state(3)), use = { name: "Rays", owner, rules, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: null };
-  const leave = (effects: EffectsState, name: string, on: number, first: boolean) => changeEffects(effects, board, { type: "apply", source: SOURCE, targets: [{ instanceId: on }],
-    preset: { name }, origin: owner, active: activeUse(use, name, first) })!;
-  const effects = leave(leave(normalizeEffects(board), "held", HELD, true), "stung", STUNG, false);
-  return { effects, held: effects.applications[0], stung: effects.applications[1], leave };
+function rays(before?: EffectsState, [held, stung] = [HELD, STUNG]) {
+  const board = normalizeRoster(state(5)), use = { name: "Rays", owner, rules, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: null };
+  const leave = (effects: EffectsState, name: string, on: number, first?: number) => changeEffects(effects, board, { type: "apply", source: SOURCE, targets: [{ instanceId: on }],
+    preset: { name }, part: { key: name, name }, origin: owner, active: activeUse(use, name, first === undefined), useId: first })!;
+  const one = leave(before ?? normalizeEffects(board), "held", held), first = one.applications.at(-1)!;
+  const effects = leave(one, "stung", stung, first.id);
+  return { board, effects, held: first, stung: effects.applications.at(-1)! };
 }
 
 test("what goes for the whole use reaches whoever has any part of it, and the steps of one part only those who have that", () => {
-  const { effects, held, stung, leave } = rays();
+  const { effects, held, stung } = rays();
   expect(pointedAt(held, effects, common, "targetTurnStart", [])).toEqual([HELD, STUNG]);
   expect(pointedAt(held, effects, common, "targetTurnStart", [STUNG])).toEqual([STUNG]);
   expect(turnMoments(held, effects, ["targetTurnStart"], [STUNG])).toEqual(["targetTurnStart"]);
   expect(pointedAt(stung, effects, stage, "trigger", [])).toEqual([STUNG]);
-  // The same action used again is a use of its own.
-  expect(pointedAt(held, leave(effects, "held", SOURCE, true), common, "targetTurnStart", [])).toEqual([HELD, STUNG]);
+});
+
+test("the same action used again is a use of its own, and what goes for all of it stays with the part that is left", () => {
+  const first = rays(), again = rays(first.effects, [3, 4]), { board, effects } = again;
+  const reached = (from: EffectsState) => from.applications.flatMap(app => app.active?.rules.steps.some(({ when }) => when?.includes("targetTurnStart"))
+    ? [[app.snapshot.name, ...pointedAt(app, from, common, "targetTurnStart", [])]] : []);
+  expect(reached(effects)).toEqual([["held", HELD, STUNG], ["held", 3, 4]]);
+  const { id, revision } = first.held;
+  const ended = withCommonSteps(effects, changeEffects(effects, board, { type: "remove", applicationId: id, revision })!);
+  expect(reached(ended)).toEqual([["stung", STUNG], ["held", 3, 4]]);
+  // It keeps the steps of its own part, and with the last part the use is over.
+  const heir = ended.applications.find(app => app.id === first.stung.id)!;
+  expect(heir.active!.rules.steps).toContainEqual(stage);
+  const over = withCommonSteps(ended, changeEffects(ended, board, { type: "remove", applicationId: heir.id, revision: heir.revision })!);
+  expect(reached(over)).toEqual([["held", 3, 4]]);
 });
 
 test("a step of one part, and one after the end, take nobody else, while an area stays open", () => {

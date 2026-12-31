@@ -1,7 +1,7 @@
 import { EFFECT_RULES } from "shared/domain/dnd5e/effects/spec.js";
 import type { NextFunction, Request, Response } from "express";
 import { isProtectedEffectField, type EffectChoice, type EffectPatch, type EffectSourceKind } from "shared/DTO/effects/library.js";
-import { isCompendiumId, validateCampaignsInput, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { effectAccess } from "./effectAccess.js";
@@ -119,28 +119,10 @@ async function duplicate(req: Request, res: Response, next: NextFunction) {
 async function share(req: Request, res: Response, next: NextFunction) {
   try {
     const { revision, input: { campaign, characterIds } } = command(req, "campaign", "characterIds");
-    if (campaign !== undefined && typeof campaign !== "boolean") throw new ValidationError("Expected a sharing flag.");
+    if (typeof campaign !== "boolean") throw new ValidationError("Expected a sharing flag.");
     if (!Array.isArray(characterIds) || !characterIds.every(isCompendiumId)) throw new ValidationError("Expected character IDs.");
     res.json(await service.changeEffect(viewer(req), id(req.params.id), revision,
       { kind: "share", campaign, characterIds: [...new Set(characterIds)] }));
-  } catch (error) { next(error); }
-}
-
-async function visibility(req: Request, res: Response, next: NextFunction) {
-  try {
-    const { revision, input } = command(req, "scope", "hidden");
-    const result = validateVisibilityInput(input);
-    if (!result.ok) throw new ValidationError(result.error);
-    res.json(await service.changeEffect(viewer(req), id(req.params.id), revision, { kind: "visibility", change: result.value }));
-  } catch (error) { next(error); }
-}
-
-async function campaigns(req: Request, res: Response, next: NextFunction) {
-  try {
-    const { revision, input } = command(req, "campaignIds");
-    const result = validateCampaignsInput(input);
-    if (!result.ok) throw new ValidationError(result.error);
-    res.json(await service.setEffectCampaigns(viewer(req), id(req.params.id), revision, result.value));
   } catch (error) { next(error); }
 }
 
@@ -166,4 +148,4 @@ async function setChoice(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-export default { list, rows, linked, suggestions, detail, create, edit, duplicate, share, visibility, campaigns, remove, getChoice, setChoice };
+export default { list, rows, linked, suggestions, detail, create, edit, duplicate, share, remove, getChoice, setChoice };

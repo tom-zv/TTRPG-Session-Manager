@@ -36,7 +36,7 @@ export type EffectChange =
   | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"]; cast?: EffectApplication["cast"]; active?: EffectApplication["active"];
       /** The part of a spell that `preset` is. Its name already says so. */
       part?: EffectSnapshot["variant"]; variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
-      replaces?: HeldConcentration; endsWith?: number;
+      replaces?: HeldConcentration; endsWith?: number; useId?: number;
       targets: { instanceId: number; overrides?: EffectOverrides }[] }
   | (ApplicationEdit & { type: "edit"; source?: ApplicationSource; overrides?: EffectOverrides;
       concentration?: ConcentrationChoice; replaces?: HeldConcentration; refresh?: boolean })
@@ -464,7 +464,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
   const available = (id: number) => board.entityStates.some(row => row.instanceId === id
     && !row.inGrave && (board.phase === "setup" || !row.inReserve));
   if (change.type === "apply") {
-    const { targets, source, origin, cast, active, part, variantKey, overrides, endsWith } = change;
+    const { targets, source, origin, cast, active, part, variantKey, overrides, endsWith, useId } = change;
     if (!targets.length || new Set(targets.map(t => t.instanceId)).size !== targets.length
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
@@ -473,7 +473,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!base.value.endsWhen) delete base.value.endsWhen;
     if (part) base.value.variant = { ...part };
     const app: EffectApplication = {
-      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }), ...(active && { active }), ...(endsWith !== undefined && { endsWith }),
+      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }), ...(active && { active }), ...(endsWith !== undefined && { endsWith }), ...(useId !== undefined && { useId }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,

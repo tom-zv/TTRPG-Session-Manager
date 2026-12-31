@@ -66,7 +66,7 @@ function Matches({ viewer, source, close }: { viewer: ItemViewer; source: Source
     <EffectEmblem {...effect.preset} condition={effect.preset.conditions?.[0]?.name} />
     <span className={styles.title}>
       <Link to={`/compendium?effect=${effect.id}`} onClick={close}>{effect.preset.name}</Link>
-      {effect.maker && <span className={styles.maker}>{makerText(effect, viewer.userId)}</span>}
+      <span className={styles.maker}>{makerText(effect, viewer.userId)}</span>
     </span>
     <details>
       <summary>Preview rules and variants</summary>

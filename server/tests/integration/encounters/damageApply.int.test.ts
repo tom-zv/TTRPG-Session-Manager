@@ -2,6 +2,8 @@ import { reviewed } from "../../fixtures/lifecycle.js";
 import { describe, expect, test } from "vitest";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory, HistoryAction, RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
+import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
@@ -10,12 +12,13 @@ import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
-import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
+import { addSharedEffect } from "../../fixtures/libraryEffects.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool } from "src/db.js";
+import { featureUseGrants } from "src/imports/5etools/convert/featureUses/index.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
 import { addEntity, damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
@@ -673,7 +676,7 @@ describe("Damage a turn asked for", () => {
 
   test("applies a player's saved effect without its timing on the source's turn when no combatant is its source", async () => {
     const t = await table();
-    const presetId = await addUnownedEffect({ name: "Ember", damageTiming: { anchor: "source", boundary: "end" } });
+    const presetId = await addSharedEffect({ name: "Ember", damageTiming: { anchor: "source", boundary: "end" } });
     const versions = [];
     for (const source of ["manual", "environment", MIRA] as const) {
       expect(await t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "preset", source, effect: { kind: "library", id: presetId, revision: 1 },
@@ -845,4 +848,21 @@ test("a resistance from effects halves once, is refused when it ended after the 
   await t.settled();
   expect(await t.hp()).toEqual([40, 40, 36, 40, 40]);
   expect(t.gm.state.effects!.applications.map(app => app.snapshot.name)).toEqual(["Rage", "Stoneskin"]);
+});
+
+test("a surge of Wild Magic halves or doubles what its Sorcerer takes, and Undo gives back just that", async () => {
+  const t = await table(), metadata: PcCatalogMetadata = {};
+  featureUseGrants("subclassFeature:wild magic surge|sorcerer|xphb|wild magic|xphb|3|xphb", metadata);
+  const surge = metadata.uses!.find(({ key }) => key === "surge")!;
+  for (const [variant, damageType, taken] of [["33-36", "poison", 5], ["37-40", "poison", 20], ["93-96", "piercing", 20], ["93-96", "poison", 10]] as const) {
+    const preset = leftPreset({ name: surge.name, category: "Feature", concentration: false }, surge.effect, variant)!;
+    await t.gm.send({ type: "effect", values: { type: "apply", source: MIRA, targets: [{ instanceId: MIRA }], preset } });
+    expect(await t.submit(t.gm, t.request(await t.review(t.host, SCOUT, roll("10", { amount: 10, damageType }), { [MIRA]: {} })))).toEqual({ success: true });
+    await t.settled();
+    expect((await t.hp())[MIRA]).toBe(40 - taken);
+    await t.correct(t.gm, t.host, (await snapshots.getSnapshot(t.id))!.version);
+    expect((await t.hp())[MIRA]).toBe(40);
+    const [{ id: applicationId, revision }] = t.gm.state.effects!.applications;
+    await t.gm.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  }
 });

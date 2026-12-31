@@ -1,10 +1,7 @@
 import type { LaterMoment, UseStep } from "../../../dnd5e/useRules.js";
-import type { ActiveUse, EffectApplication, EffectsState, FollowUp } from "../combat/effectsState.js";
+import { useOf, type EffectApplication, type EffectsState, type FollowUp } from "../combat/effectsState.js";
+import { keptGoing } from "../combat/followUps.js";
 import { isConditional } from "./resolve.js";
-
-type Owner = NonNullable<EffectApplication["preset"]>;
-const keyOf = (owner: Owner) => "key" in owner ? owner.key : undefined;
-const sameOwner = (a: Owner | undefined, b: Owner) => a?.kind === b.kind && a.id === b.id && keyOf(a) === keyOf(b);
 
 const onEffect = ({ recipients }: EffectApplication) => recipients.filter(row => !row.dormant).map(row => row.instanceId);
 
@@ -12,8 +9,6 @@ const TURN: readonly LaterMoment[] = ["targetTurnStart", "targetTurnEnd"];
 
 /** A step of one part, or one that ends its own effect, is for those on that effect alone. */
 const onItAlone = ({ part, results }: UseStep) => part !== undefined || results.some(result => result.kind === "end" && result.own);
-/** One effect of a use keeps the later steps of the whole use, and any other at most those of its own part. */
-const keepsCommon = ({ rules }: ActiveUse) => rules.steps.some(({ when, part }) => part === undefined && when?.some(moment => moment !== "cast"));
 
 /**
  * Whether a later step can be used on somebody now. After the end of an effect, "affected" are those still on the notice of
@@ -27,13 +22,10 @@ export const reachesNow = (app: EffectApplication | FollowUp, step: UseStep, id:
  * only keeps it going is not one of them.
  */
 function affectedBy(app: EffectApplication, { applications }: EffectsState, step: UseStep): number[] {
-  const { active, preset, source } = app;
+  const { active, source } = app;
   if (onItAlone(step)) return onEffect(app);
-  const held = active?.rules.steps.some(({ targets, results }) => targets.who === "self" && results.some(({ kind }) => kind === "effect"));
-  const left = applications.filter(other => other.id !== app.id && !(other.active && keepsCommon(other.active)) && other.source === source &&
-    preset !== undefined && sameOwner(other.preset, preset));
-  return [...new Set([app, ...left].flatMap(onEffect))]
-    .filter(id => !held || id !== source);
+  const parts = applications.filter(other => useOf(other) === useOf(app) && other.source === source);
+  return [...new Set(parts.flatMap(onEffect))].filter(id => !(active && keptGoing(active)) || id !== source);
 }
 
 /** Whom a moment points at before anybody is chosen. `acting`: whose turn it is. */

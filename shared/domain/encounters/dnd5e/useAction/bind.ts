@@ -240,7 +240,7 @@ function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<Use
   if (classLevel === undefined && needsClassLevel(use)) return refuse(`${use.name} goes by the level of a class. Choose the class it follows on the sheet.`);
   const number: HolderNumbers["number"] = of => of === "classLevel" ? classLevel ?? 0 : of === "proficiency" ? calculated.proficiency : calculated.abilities[of].modifier;
   const shown = use.effect?.shows && print.dice ? ` ${diceText(print.dice)}` : "";
-  const owner: UseOwner = { kind: "feature", ...read, key, name: `${use.name}${shown}`, concentration: false };
+  const owner: UseOwner = { kind: "feature", ...read, key, name: `${use.name}${shown}`, concentration: !!use.concentration };
   return { ok: true, feature, use, print, needs, owner, rules: withNumbers(use, { dice: print.dice, number }) } as const;
 }
 
@@ -288,7 +288,7 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   } else if (payment.kind !== "none") return refuse(`${use.name} costs nothing.`);
   return { ok: true, use: {
     name: use.name, rules, command, ...numbers, owner,
-    level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: false,
+    level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
     spends: marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
     ...(use.limit && !marked && { limit: use.name }), ...(use.cost?.per && { cost: use.cost }),
   } };

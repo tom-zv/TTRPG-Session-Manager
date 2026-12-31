@@ -206,7 +206,7 @@ function requests(t: Table, board: DnD5eEncounterState, sheet: PcSheet, main: He
   const bound = bindUse(sheet, { runId: "", actor: t.actor, rows: [], totals: [], added: [], effect: null, ...intent }, { options });
   if (!bound.ok) throw new Error(`not opened: ${bound.message}`);
   const { use } = bound;
-  if (use.endsConcentration && (held.manual || held.applications.length)) intent.replaces = held;
+  if ((use.concentration || use.endsConcentration) && (held.manual || held.applications.length)) intent.replaces = held;
   const landed: Affected = rows => rows.filter(row => row.step < ownSteps(use.rules) && landedOn(use.rules, row)).map(row => row.target);
   const { per } = main.use.cost ?? {};
   const contents = !per ? [undefined] : [...per.hp ? [({ kind }: UseResult) => kind !== "end"] : [], ...per.condition ? [({ kind }: UseResult) => kind !== "heal"] : []];

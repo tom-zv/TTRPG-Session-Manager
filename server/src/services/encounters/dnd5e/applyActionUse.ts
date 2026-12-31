@@ -3,7 +3,8 @@ import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/da
 import type { EffectContext } from "shared/DTO/effects/types.js";
 import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { useOf, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -97,6 +98,9 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   let gave = false;
   /** The effects that the use itself has left so far. */
   const left: number[] = [];
+  /** What all of them belong to: a later step goes on with the use that it is a step of. */
+  const behind = intent.source.kind === "laterStep" ? ownerBehind(opening, intent.source) : undefined;
+  const useId = () => behind && "recipients" in behind ? useOf(behind) : left.at(0);
   const died = new Set<number>();
 
   function prepareHits(step: number, rows: readonly ResolvedRow[]): PreparedDamage[] {
@@ -186,7 +190,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     carried ||= common && !!active;
     const dc = dcAt(use, step);
     const next = now.nextId;
-    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), targets: reached, ...(endsWith !== undefined && { endsWith }),
+    const useOfThis = extra === undefined ? useId() : undefined;
+    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), targets: reached, ...(endsWith !== undefined && { endsWith }), ...(useOfThis !== undefined && { useId: useOfThis }),
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, dc === undefined ? {} : { sourceDC: dc }));

@@ -24,7 +24,7 @@ import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/co
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { BurialFacts } from "shared/domain/encounters/dnd5e/entity.js";
-import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
+import { withCommonSteps, withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { placementEffects } from "shared/domain/encounters/dnd5e/combat/graveMove.js";
 import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { SqlExecutor } from "src/db.js";
@@ -1048,9 +1048,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
-    /** With a notice for each spell that ended and asks something of the table. */
+    /** With the later steps of a use on a part of it that is left, and a notice for each use that ended and asks something of the table. */
     private followedUp(before: EffectsState, after: EffectsState) {
-        return this.state.phase === "running" ? withFollowUps(before, after, this.state.entityStates) : after;
+        return this.state.phase === "running" ? withFollowUps(before, withCommonSteps(before, after), this.state.entityStates) : after;
     }
 
     private concentrationToReplace(command: ApplicationIntent) {

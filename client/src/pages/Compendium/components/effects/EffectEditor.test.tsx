@@ -127,28 +127,11 @@ test("editing linked defaults preserves distinct sources and explicit empty and 
   } });
 });
 
-test("a player can only copy an effect without a maker", async () => {
-  open(() => ({ ...ward, maker: undefined }));
+test("a player can only copy what another made", async () => {
+  open(() => ({ ...ward, maker: { id: 9, name: "gm", isGm: true } }));
   await button("Make a copy");
   expect(screen.queryByText("Edit effect")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Options for/ })).toBeNull();
-});
-
-test("a GM losing the current campaign through availability clears the selected effect", async () => {
-  let current: LibraryEffect | null = { ...ward, maker: undefined, gm: { hidden: false } };
-  let body: unknown;
-  server.use(http.put(`${base}/7/campaigns`, async ({ request }) => {
-    body = await request.json();
-    current = null;
-    return json(null);
-  }));
-  const user = open(() => current, true, true);
-  await user.click(await button("Options for Ward"));
-  await user.click(await screen.findByText("Available in…"));
-  await user.click(await button("Save campaigns"));
-  await screen.findByText("No effects yet.");
-  await waitFor(() => expect(currentUrl()).toBe("/compendium?section=effects"));
-  expect(body).toEqual({ revision: 1, campaignIds: null });
 });
 
 test("a revoked source disappears from a failed edit without losing unrelated changes", async () => {
@@ -237,61 +220,61 @@ test("declining discard after a conflict and failed refresh keeps the draft for 
   expect(await button("Save effect")).toBeEnabled();
 });
 
-test("a failed availability change keeps the checked campaigns through a delayed refresh and conflict", async () => {
-  let current: LibraryEffect = { ...ward, maker: undefined, gm: { hidden: false } };
+test("a failed share keeps what was checked through a delayed refresh and conflict", async () => {
+  let current: LibraryEffect = { ...ward, sharing: { campaign: false, characterIds: [] } };
   const writes: unknown[] = [];
   let release!: () => void;
   const refresh = new Promise<void>(resolve => { release = resolve; });
   const user = open(() => current, true, true);
   await user.click(await button("Options for Ward"));
-  await user.click(await screen.findByText("Available in…"));
-  await user.click(screen.getByLabelText("Only some campaigns"));
+  await user.click(await screen.findByText("Share…"));
+  await user.click(screen.getByLabelText(/^Everyone in/));
   server.use(
     http.get(`${base}/7`, async () => { await refresh; return json(current); }),
-    http.put(`${base}/7/campaigns`, async ({ request }) => {
+    http.put(`${base}/7/share`, async ({ request }) => {
       writes.push(await request.json());
       if (writes.length === 1) return json({ message: "Interrupted" }, 503);
       current = { ...current, revision: 2 };
       return writes.length === 2 ? json({ message: "Changed", revision: 2 }, 409) : json(current);
     }),
   );
-  await user.click(await button("Save campaigns"));
+  await user.click(await button("Save"));
   try {
     await screen.findByText("Loading effect…");
   } finally {
     release();
   }
   expect(await screen.findByRole("alert")).toHaveTextContent("Interrupted");
-  await user.click(await button("Save campaigns"));
-  expect(writes).toEqual([1, 1].map(revision => ({ revision, campaignIds: [1] })));
+  await user.click(await button("Save"));
+  expect(writes).toEqual([1, 1].map(revision => ({ revision, campaign: true, characterIds: [] })));
   await user.click(await button("Reapply my selection"));
-  expect(screen.getByLabelText("Only some campaigns")).toBeChecked();
-  await user.click(await button("Save campaigns"));
+  expect(screen.getByLabelText(/^Everyone in/)).toBeChecked();
+  await user.click(await button("Save"));
   await button("Options for Ward");
-  expect(screen.queryByText("Save campaigns")).toBeNull();
-  expect(writes[2]).toEqual({ revision: 2, campaignIds: [1] });
+  expect(screen.queryByRole("dialog", { name: "Share Ward" })).toBeNull();
+  expect(writes[2]).toEqual({ revision: 2, campaign: true, characterIds: [] });
 });
 
-test("availability survives a failed refresh and canceled discard but closes on revocation", async () => {
-  const current: LibraryEffect = { ...ward, maker: undefined, gm: { hidden: false } };
+test("a share under review survives a failed refresh and canceled discard but closes on revocation", async () => {
+  const current: LibraryEffect = { ...ward, sharing: { campaign: false, characterIds: [] } };
   const user = open(() => current, true, true);
   await user.click(await button("Options for Ward"));
-  await user.click(await screen.findByText("Available in…"));
-  await user.click(screen.getByLabelText("Only some campaigns"));
+  await user.click(await screen.findByText("Share…"));
+  await user.click(screen.getByLabelText(/^Everyone in/));
   server.use(
-    http.put(`${base}/7/campaigns`, () => json({ message: "Interrupted" }, 503)),
+    http.put(`${base}/7/share`, () => json({ message: "Interrupted" }, 503)),
     http.get(`${base}/7`, () => json({}, 503), { once: true }),
   );
-  await user.click(await button("Save campaigns"));
+  await user.click(await button("Save"));
   await user.click(await button("Back to effects"));
   await user.click(await button("Cancel"));
   await user.click(await button("Try again"));
-  expect(await screen.findByLabelText("Only some campaigns")).toBeChecked();
+  expect(await screen.findByLabelText(/^Everyone in/)).toBeChecked();
   server.use(http.get(`${base}/7`, () => json({}, 404), { once: true }));
-  await user.click(await button("Save campaigns"));
+  await user.click(await button("Save"));
   await user.click(await button("Try again"));
   await button("Options for Ward");
-  expect(screen.queryByText("Save campaigns")).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Share Ward" })).toBeNull();
 });
 
 test("choosing another effect while editing asks before the draft is lost", async () => {

@@ -1,5 +1,5 @@
 import { manual, minutes } from "../effectRules.js";
-import { affected, always, dependent, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, save, self, shot, sourceEnd, sourceStart, targetEnd, those, under, until, use, type CreatureUses } from "./shared.js";
+import { affected, always, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, targetEnd, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersAtoC: CreatureUses = {
   "aberrant cultist|xmm": {
@@ -9,7 +9,7 @@ export const monstersAtoC: CreatureUses = {
   "aboleth|xmm": {
     "action/Dominate Mind (2/Day)": use([save("wis", landed())], until(left(manual, "Ally that obeys within 60 feet, telepathy at any distance. Ends on planar separation. Repeat Wisdom DC 16 on damage or after each 24 hours at least a mile away.", "charmed"), "sourceDead")),
     "action/Tentacle": use([hit(...onlyIf("it is Large or smaller", landed()))], left(manual, "Escape DC 14. Clear on release.", "grappled")),
-    "trait/Eldritch Restoration": use([self(always())], left(manual, "New body in 5d10 days with all HP, in the Far Realm or a place the DM chooses. Restore the monster when it returns.")),
+    "trait/Eldritch Restoration": returns("New body in 5d10 days with all HP, in the Far Realm or a place the DM chooses."),
     "trait/Mucus Cloud": use([save("con", landed())], left(manual, "Breathes air and water; regains HP only underwater. Out of water take 6 (1d12) Acid every 10 minutes unless moisture is applied first. Ends only with the curse.")),
   },
   "abominable yeti|xmm": {
@@ -17,7 +17,7 @@ export const monstersAtoC: CreatureUses = {
       Paralyzed: left(sourceStart, undefined, "paralyzed"),
       "Success immunity": left(minutes(60), "Immune to this ability of this creature."),
     }),
-    "trait/Fear of Fire": use([self(always())], left(targetEnd, "On fire damage give the monster disadvantage on attacks and checks.")),
+    "trait/Fear of Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks.")),
   },
   "adult black dragon|xmm": {
     "legendary/Cloud of Insects": use([save("dex", landed("Insects")), self(always("Reuse"))], {
@@ -32,7 +32,7 @@ export const monstersAtoC: CreatureUses = {
   },
   "adult brass dragon|xmm": {
     "action/Sleep Breath": use([save("con", landed("First failure")), later(["ends"], retried("con", landed("Second failure")))], {
-      "First failure": left(targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"),
+      "First failure": left(targetEnd, undefined, "incapacitated"),
       "Second failure": left(minutes(10), "Wake on damage or waking action.", "unconscious"),
     }),
     "legendary/Scorching Sands": use([save("dex", landed("Sands")), self(always("Reuse"))], {
@@ -55,9 +55,9 @@ export const monstersAtoC: CreatureUses = {
   "adult gold dragon|xmm": {
     "action/Weakening Breath": use([save("str", landed())], retry(left(minutes(1), "Skip creatures already affected by this breath. Disadvantage on Strength tests. Subtract 1d6 from damage."), "str")),
     "legendary/Banish": use([save("cha", landed("Exile")), self(always("Reuse"))], {
-      Exile: left(sourceStart, "Remove from play. Return to an unoccupied space of the dragon’s choice within 120 feet of the dragon.", "incapacitated"),
+      Exile: left(sourceStart, "Away from the board.", "incapacitated"),
       Reuse: left(sourceStart, "It cannot take this action again before then."),
-    }),
+    }, "It returns to an unoccupied space of the dragon’s choice within 120 feet of the dragon."),
   },
   "adult green dragon|xmm": {
     "legendary/Noxious Miasma": use([save("con", landed("Miasma")), self(always("Reuse"))], {
@@ -71,8 +71,8 @@ export const monstersAtoC: CreatureUses = {
   },
   "adult silver dragon|xmm": {
     "action/Paralyzing Breath": use([save("con", landed("First failure")), later(["ends"], retried("con", landed("Second failure")))], {
-      "First failure": left(targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"),
-      "Second failure": retry(left(minutes(1), "Repeat Constitution each turn end.", "paralyzed"), "con"),
+      "First failure": left(targetEnd, undefined, "incapacitated"),
+      "Second failure": retry(left(minutes(1), undefined, "paralyzed"), "con"),
     }),
     "legendary/Chill": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
     "legendary/Cold Gale": use([save("dex"), self(always())], left(sourceStart, "It cannot take this action again before then.")),
@@ -102,7 +102,7 @@ export const monstersAtoC: CreatureUses = {
   },
   "ancient brass dragon|xmm": {
     "action/Sleep Breath": use([save("con", landed("First failure")), later(["ends"], retried("con", landed("Second failure")))], {
-      "First failure": left(targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"),
+      "First failure": left(targetEnd, undefined, "incapacitated"),
       "Second failure": left(minutes(10), "Wake on damage or waking action.", "unconscious"),
     }),
     "legendary/Scorching Sands": use([save("dex", landed("Sands")), self(always("Reuse"))], {
@@ -125,9 +125,9 @@ export const monstersAtoC: CreatureUses = {
   "ancient gold dragon|xmm": {
     "action/Weakening Breath": use([save("str", landed())], retry(left(minutes(1), "Skip creatures already affected by this breath. Disadvantage on Strength tests. Subtract 1d10 from damage."), "str")),
     "legendary/Banish": use([save("cha", landed("Exile")), self(always("Reuse"))], {
-      Exile: left(sourceStart, "Remove from play. Return to an unoccupied space of the dragon’s choice within 120 feet of the dragon.", "incapacitated"),
+      Exile: left(sourceStart, "Away from the board.", "incapacitated"),
       Reuse: left(sourceStart, "It cannot take this action again before then."),
-    }),
+    }, "It returns to an unoccupied space of the dragon’s choice within 120 feet of the dragon."),
   },
   "ancient green dragon|xmm": {
     "legendary/Noxious Miasma": use([save("con", landed("Miasma")), self(always("Reuse"))], {
@@ -141,8 +141,8 @@ export const monstersAtoC: CreatureUses = {
   },
   "ancient silver dragon|xmm": {
     "action/Paralyzing Breath": use([save("con", landed("First failure")), later(["ends"], retried("con", landed("Second failure")))], {
-      "First failure": left(targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"),
-      "Second failure": retry(left(minutes(1), "Repeat Constitution each turn end.", "paralyzed"), "con"),
+      "First failure": left(targetEnd, undefined, "incapacitated"),
+      "Second failure": retry(left(minutes(1), undefined, "paralyzed"), "con"),
     }),
     "legendary/Chill": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
     "legendary/Cold Gale": use([save("dex"), self(always())], left(sourceStart, "It cannot take this action again before then.")),
@@ -176,18 +176,18 @@ export const monstersAtoC: CreatureUses = {
   },
   "arcanaloth|xmm": {
     "action/Banishing Claw (Requires Soul Tome)": use([save("cha", landed("Trapped")), later(["trigger"], affected(ends("own"), always("Bound")))], {
-      Trapped: retry(left(manual, "Record the space it left; on escape it returns there or to the nearest free space. After three further failed saves switch to Bound.", "incapacitated"), "cha", "manual"),
+      Trapped: retry(left(manual, "In the tome.", "incapacitated"), "cha", "manual"),
       Bound: left(manual, "No more saves. Release only when the tome drops to 0 HP.", "incapacitated"),
-    }),
+    }, "Record the space it left: on escape it returns there or to the nearest free space. Three more failed saves bind it for good."),
   },
   "arch-hag|xmm": {
     "action/Crackling Wave": use([save("dex", always())], left(sourceEnd, "Even on success, prevent reactions.")),
     "action/Spectral Claw": use([shot(...onlyIf("it is Large or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
     "legendary/Malicious Magic": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
     "trait/Spiteful Escape": use([self(always("Exile")), those(always("Curse"))], {
-      Exile: left(manual, "After escape roll 2d6 days before hag can return."),
+      Exile: left(manual, "Away from the plane."),
       Curse: left(manual, "Mark nearby victims until cured. Hag tracks them and they have disadvantage on checks and saves."),
-    }),
+    }, "The hag can return 2d6 days after the escape."),
   },
   "archpriest|xmm": {
     "action/Holy Word (Recharge 4-6)": use([save("wis", landed())], left(sourceEnd, undefined, "stunned")),
@@ -223,9 +223,9 @@ export const monstersAtoC: CreatureUses = {
       save("con", landed("First failure")),
       later(["trigger"], affected(ends("own"), always("Second failure"))),
     ], {
-      "First failure": retry(left(manual, "Include reflected gaze when applicable. Repeat if still restrained. Switch to stone on failure.", "restrained"), "con", "manual"),
+      "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification is removed.", "petrified"),
-    }),
+    }, "A reflected gaze counts too."),
   },
   "bearded devil|xmm": {
     "action/Beard": use([hit(landed())], left(sourceStart, "Block healing while poisoned.", "poisoned")),
@@ -234,9 +234,9 @@ export const monstersAtoC: CreatureUses = {
   "behir|xmm": {
     "action/Constrict": use([save("str", landed())], dependent(left(manual, "Escape DC 16. Clear on release.", "grappled", "restrained"))),
     "bonus action/Swallow": use([save("dex", ends(["grappled"], "landed"), landed("Swallowed")), later(["ends"], affected(always("Knockdown")))], {
-      Swallowed: left(manual, "End grapple. Total cover from outside. One swallowed at a time. 21 acid at each Behir turn start. If one creature inside deals 30+ damage in one turn, at turn end the Behir rolls CON DC 14. On failure expel the one victim prone within 10 feet. On Behir death remove Restrained only; Blinded stays until the victim escapes. Spend 15 feet to exit prone.", "blinded", "restrained"),
+      Swallowed: left(manual, "Total Cover from outside. 21 Acid at the start of each of the behir’s turns.", "blinded", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }),
+    }, "One at a time. 30+ damage from inside in one turn: at its end the behir makes a CON save, DC 14, or expels it Prone within 10 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 15 feet of movement and leaves the target Prone."),
   },
   "beholder zombie|xmm": {
     "action/Eye Rays": use([save("con", landed("Paralyzed")), save("wis", landed("Frightened")), save("con", landed("Poisoned"))], {
@@ -264,7 +264,7 @@ export const monstersAtoC: CreatureUses = {
       Poisoned: left(targetEnd, "Block healing while poisoned.", "poisoned"),
       Restrained: until(left(sourceStart, "End if caster incapacitated.", "restrained"), "sourceDead", "sourceIncapacitated"),
       Unconscious: left(minutes(1), "Damage or waking action ends sleep.", "unconscious"),
-      "First failure": retry(left(manual, "If still restrained repeat at next turn end. Switch to stone on failure.", "restrained"), "con", "manual"),
+      "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification ends.", "petrified"),
     }, "Do not use a ray twice in one turn: roll again. Gargantuan targets succeed against the Telekinetic Ray, Constructs and Undead against the Sleep Ray. The Telekinetic Ray also moves objects."),
     "bonus action/Antimagic Cone": use([self(always())], left(sourceStart, "Mark cone and suppress magic inside, including eye rays.")),
@@ -273,25 +273,25 @@ export const monstersAtoC: CreatureUses = {
     "action/Javelin": use([shot(landed())], left(sourceStart, "Reduce speed by five feet.")),
   },
   "black pudding|xmm": {
-    "action/Dissolving Pseudopod": use([hit(landed())], left(manual, "Worn nonmagical armor takes -1 AC and is destroyed at AC 10. Mending removes the penalty.")),
-    "trait/Corrosive Form": use([those(1, always())], left(manual, "Nonmagical weapon takes a cumulative -1 to attack rolls and is destroyed at -5; Mending removes it. Nonmagical ammunition is destroyed after dealing damage.")),
+    "action/Dissolving Pseudopod": use([hit(landed())], left(manual, "-1 AC on its worn nonmagical armor. Mending removes the penalty."), "The armor is destroyed at AC 10."),
+    "trait/Corrosive Form": use([those(1, always())], left(manual, "-1 on attack rolls with its nonmagical weapon. Mending removes the penalty."), "Each time adds up, and at -5 the weapon is destroyed. Nonmagical ammunition is destroyed after dealing damage."),
   },
   "blob of annihilation|xmm": {
-    "action/Engulf": use([save("str", landed("Engulfed")), those(always("Object")), those(always("Magical object"))], {
-      Engulfed: retry(left(manual, "Total Cover from outside, moves with the blob and suffocates. 21 (6d6) Force at the start of each of its turns. At 0 HP it dissolves into ash, ejected into the Astral Sea.", "restrained"), "str"),
-      Object: left(minutes(1), "Total Cover and moves with the blob. Destroy the engulfed nonmagical object at expiry."),
-      "Magical object": left(manual, "Total Cover and moves with the blob. A magical object is not destroyed. Clear when ejected."),
-    }),
+    "action/Engulf": use([save("str", landed("Engulfed")), those(always("Object")), those(always("Magical object")), under("Engulfed", later(["trigger"], affected(dies)))], {
+      Engulfed: retry(left(manual, "Total Cover from outside, moves with the blob and suffocates. 21 (6d6) Force at the start of each of its turns.", "restrained"), "str"),
+      Object: left(minutes(1), "Total Cover and moves with the blob."),
+      "Magical object": left(manual, "Total Cover and moves with the blob. Clear when ejected."),
+    }, "An engulfed creature at 0 HP dissolves into ash, which goes to the Astral Sea. A nonmagical object is destroyed after its minute."),
     "action/Restraining Glob": use([save("dex", landed())], left(targetEnd, undefined, "restrained")),
     "legendary/Decay": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
     "legendary/Grasping Glob": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
-    "trait/Astral Implosion": use([self(always())], left(manual, "Reconstitutes in 1d20 years on a random Material Plane world. Restore the monster when it returns.")),
+    "trait/Astral Implosion": returns("Reconstitutes in 1d20 years on a random Material Plane world."),
   },
   "blue slaad|xmm": {
     "action/Mutating Claw": use([hit(hurt({ dice: { base: 2, sides: 6 }, flat: { base: 5 } }, "slashing"), hurt({ dice: { base: 1, sides: 6 } }, "poison")), save("con", ...onlyIf("it is a Humanoid no slaad has cursed yet", landed("Mutation"))), later(["trigger"], affected(ends("own"), always("Transformed")))], {
-      Mutation: left(manual, "No HP regain. Maximum HP falls 10 (3d6) every 24 hours and a Long Rest does not restore it. At 0 maximum the curse ends and the target transforms instead of dying."),
+      Mutation: left(manual, "No HP regain, and a Long Rest does not restore maximum HP."),
       Transformed: left(manual, "Became a Red Slaad, or a Green Slaad if it can cast level 3 or higher spells. Only Wish reverses it."),
-    }),
+    }, "Maximum HP falls 10 (3d6) every 24 hours. At a maximum of 0 the target does not die: the curse ends and it transforms."),
   },
   "boar|xmm": {
     "action/Gore": use([hit(hurt({ dice: { base: 1, sides: 6 }, flat: { base: 1 } }, "piercing"), ...onlyIf("it is Medium or smaller, after a charge of 20 feet", hurt({ dice: { base: 1, sides: 6 } }, "piercing"), landed()))], left(manual, "Clear on standing.", "prone")),
@@ -304,7 +304,7 @@ export const monstersAtoC: CreatureUses = {
   },
   "brass dragon wyrmling|xmm": {
     "action/Sleep Breath": use([save("con", landed("First failure")), later(["ends"], retried("con", landed("Second failure")))], {
-      "First failure": left(targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"),
+      "First failure": left(targetEnd, undefined, "incapacitated"),
       "Second failure": left(minutes(1), "Wake on damage or waking action.", "unconscious"),
     }),
   },
@@ -337,7 +337,7 @@ export const monstersAtoC: CreatureUses = {
   },
   "centaur warden|xmm": {
     "action/Sun Ray": use([shot(landed())], left(sourceStart, undefined, "blinded")),
-    "bonus action/Entangling Trail (Recharge 5-6)": use([save("str", landed())], left(targetEnd, "Apply to each failed Strength save.", "restrained")),
+    "bonus action/Entangling Trail (Recharge 5-6)": use([save("str", landed())], left(targetEnd, undefined, "restrained")),
   },
   "chain devil|xmm": {
     "action/Chain": use([hit(...onlyIf("it is Large or smaller", landed()))], dependent(left(manual, "Escape DC 14. Clear on release.", "grappled", "restrained"))),
@@ -350,7 +350,7 @@ export const monstersAtoC: CreatureUses = {
   "chasme|xmm": {
     "action/Proboscis": use([hit(landed())], left(manual, "Reduce maximum HP by the Necrotic damage taken. Clear when restored.")),
     "bonus action/Drone": use([save("con", landed("Drone"), resisted("Success immunity"))], {
-      Drone: retry(left(minutes(10), "Ends on damage or when a creature within 5 feet spends an action emptying Holy Water on it. Track immunity after success.", "unconscious"), "con"),
+      Drone: retry(left(minutes(10), "Ends on damage or when a creature within 5 feet spends an action emptying Holy Water on it.", "unconscious"), "con"),
       "Success immunity": left(minutes(1440), "Immune to this ability of this creature."),
     }, "Demons succeed automatically."),
   },
@@ -381,7 +381,7 @@ export const monstersAtoC: CreatureUses = {
       save("con", landed("First failure")),
       later(["trigger"], affected(ends("own"), always("Second failure"))),
     ], {
-      "First failure": retry(left(manual, "If still restrained repeat at next turn end. Switch to stone on failure.", "restrained"), "con", "manual"),
+      "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification ends.", "petrified"),
     }),
   },
@@ -390,7 +390,7 @@ export const monstersAtoC: CreatureUses = {
       save("con", landed("First failure")),
       later(["trigger"], affected(ends("own"), always("Second failure"))),
     ], {
-      "First failure": retry(left(manual, "If still restrained repeat at next turn end. Switch to stone on failure.", "restrained"), "con", "manual"),
+      "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(minutes(1440), "Replace restraint until petrification ends.", "petrified"),
     }),
   },

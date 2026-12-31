@@ -1,10 +1,10 @@
 import { manual, minutes } from "../effectRules.js";
-import { affected, always, apart, concentrate, dependent, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retry, save, self, shot, sourceEnd, sourceStart, targetEnd, targetStart, those, under, until, use, type CreatureUses, halved } from "./shared.js";
+import { affected, always, apart, concentrate, dependent, dies, ends, gain, halved, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, targetEnd, targetStart, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersDtoG: CreatureUses = {
   "dao|xmm": {
     "action/Earthen Maul": use([hit(...onlyIf("it is Large or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
-    "trait/Elemental Restoration": use([self(always())], left(manual, "Only if it dies outside the Plane of Earth: new body there in 1d4 days with all HP. Restore the monster when it returns.")),
+    "trait/Elemental Restoration": returns("Only if it dies outside the Plane of Earth: new body there in 1d4 days with all HP."),
   },
   "darkmantle|xmm": {
     "action/Crush": use([hit(landed())], {
@@ -18,7 +18,7 @@ export const monstersDtoG: CreatureUses = {
     "bonus action/Spirit Wail (Recharge 5-6)": use([save("wis", landed())], left(targetEnd, undefined, "frightened")),
   },
   "death dog|xmm": {
-    "action/Bite": use([hit(hurt({ dice: { base: 1, sides: 4 }, flat: { base: 2 } }, "piercing")), save("con", landed())], left(manual, "Maximum HP does not return on a Long Rest. Repeat DC 12 Constitution every 24 hours: success ends it, each further failure lowers maximum HP by 5 (1d10).", "poisoned")),
+    "action/Bite": use([hit(hurt({ dice: { base: 1, sides: 4 }, flat: { base: 2 } }, "piercing")), save("con", landed()), later(["trigger"], retried("con", ends("own", "resisted")))], left(manual, "Maximum HP does not return on a Long Rest.", "poisoned"), "The save is repeated every 24 hours. Each further failure lowers maximum HP by 5 (1d10)."),
   },
   "death knight|xmm": {
     "legendary/Dread Authority": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
@@ -26,7 +26,7 @@ export const monstersDtoG: CreatureUses = {
       "Maximum HP": left(manual, "Reduce maximum HP by the Necrotic damage taken. Clear when restored."),
       Reuse: left(sourceStart, "It cannot take this action again before then."),
     }),
-    "trait/Undead Restoration": use([self(always())], left(manual, "Destroyed before atoning: new body in 1d10 days with all HP at a place significant to it. Restore the monster when it returns.")),
+    "trait/Undead Restoration": returns("Destroyed before atoning: new body in 1d10 days with all HP at a place significant to it."),
   },
   "death slaad|xmm": {
     "action/Chaos Blade": use([hit(hurt({ dice: { base: 1, sides: 12 }, flat: { base: 5 } }, "slashing"), hurt({ dice: { base: 3, sides: 6 } }, "necrotic"), landed())], {
@@ -56,7 +56,7 @@ export const monstersDtoG: CreatureUses = {
       Poisoned: left(targetEnd, "Block healing while poisoned.", "poisoned"),
       Restrained: until(left(sourceStart, "End if caster incapacitated.", "restrained"), "sourceDead", "sourceIncapacitated"),
       Unconscious: left(minutes(1), "Damage or waking action ends sleep.", "unconscious"),
-      "First failure": retry(left(manual, "If still restrained repeat at next turn end. Switch to stone on failure.", "restrained"), "con", "manual"),
+      "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification ends.", "petrified"),
     }, "Do not use a ray twice in one turn: roll again. Gargantuan targets succeed against the Telekinetic Ray, Constructs and Undead against the Sleep Ray. The Telekinetic Ray also moves objects."),
     "bonus action/Negative Energy Cone": use([those(always("Negative energy")), those(always("Raised zombie"))], {
@@ -74,7 +74,7 @@ export const monstersDtoG: CreatureUses = {
       Dust: left(sourceEnd, undefined, "blinded"),
       Reuse: left(sourceStart, "It cannot take this action again before then."),
     }),
-    "trait/Undead Restoration": use([self(always())], left(manual, "Reforms with all HP in 1d10 days unless Wish is cast on its remains. Restore the monster when it returns.")),
+    "trait/Undead Restoration": returns("Reforms with all HP in 1d10 days unless Wish is cast on its remains."),
   },
   "dire wolf|xmm": {
     "action/Bite": use([hit(...onlyIf("it is Large or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
@@ -92,7 +92,7 @@ export const monstersDtoG: CreatureUses = {
       Caught: apart(retry(until(left(manual, "Moves with the whirlwind. 21 (6d6) Thunder at the start of each of its turns. Release when area ends or escaped.", "restrained"), "sourceConcentrationEnds"), "str")),
     })),
     "action/Storm Bolt": use([shot(...onlyIf("it is Large or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
-    "trait/Elemental Restoration": use([self(always())], left(manual, "Only if it dies outside the Plane of Air: new body there in 1d4 days with all HP. Restore the monster when it returns.")),
+    "trait/Elemental Restoration": returns("Only if it dies outside the Plane of Air: new body there in 1d4 days with all HP."),
   },
   "doppelganger|xmm": {
     "action/Unsettling Visage (Recharge 6)": use([save("wis", landed())], retry(left(minutes(1), undefined, "frightened"), "wis")),
@@ -104,7 +104,7 @@ export const monstersDtoG: CreatureUses = {
       Fear: left(targetEnd, undefined, "frightened"),
       Reuse: left(sourceStart, "It cannot take this action again before then."),
     }),
-    "trait/Soul Gem": use([self(always())], left(manual, "With its gem on the same plane: new body in 1d20 days with all HP within 5 feet of the gem. Restore the monster when it returns.")),
+    "trait/Soul Gem": returns("With its gem on the same plane: new body in 1d20 days with all HP within 5 feet of the gem."),
   },
   "dragon turtle|xmm": {
     "action/Tail": use([hit(...onlyIf("it is Huge or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
@@ -119,7 +119,7 @@ export const monstersDtoG: CreatureUses = {
     "action/Rock Launch": use([shot(...onlyIf("it is Large or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
   },
   "efreeti|xmm": {
-    "trait/Elemental Restoration": use([self(always())], left(manual, "Only if it dies outside the Plane of Fire: new body there in 1d4 days with all HP. Restore the monster when it returns.")),
+    "trait/Elemental Restoration": returns("Only if it dies outside the Plane of Fire: new body there in 1d4 days with all HP."),
   },
   "elemental cataclysm|xmm": {
     "action/Cataclysmic Event (Recharge 4-6)": use([
@@ -134,7 +134,7 @@ export const monstersDtoG: CreatureUses = {
       Knockdown: left(manual, "Clear on standing.", "prone"),
       Frozen: left(targetEnd, "Speed 0."),
       Storm: left(minutes(1), "60-foot cloud until this ability is reused. A creature entering it first on a turn or starting there: DEX DC 23, 18 (4d8) Lightning plus 18 (4d8) Thunder, half on success."),
-      "Inside cloud": left(manual, "Block verbal spells while fully inside. Remove on leaving or cloud expiry.", "blinded", "deafened"),
+      "Inside cloud": left(manual, "Block verbal spells while fully inside. Remove on leaving, or with the cloud.", "blinded", "deafened"),
       Buried: left(manual, "Total Cover and suffocating. The creature or one within 5 feet can free it with a DC 18 Athletics action. Track prone separately.", "restrained"),
     }),
     "legendary/Rumbling Movement": use([save("con", landed("Knockdown")), self(always("Reuse"))], {
@@ -163,7 +163,7 @@ export const monstersDtoG: CreatureUses = {
     }),
   },
   "erinyes|xmm": {
-    "action/Entangling Rope (Requires Magic Rope)": use([save("str", landed())], until(left(manual, "End on release, reuse or destruction of the rope (AC 20, HP 90). It turns to dust at 0 HP, after 1 hour 5 or more feet from the Erinyes, or when the Erinyes dies.", "restrained"), "sourceDead")),
+    "action/Entangling Rope (Requires Magic Rope)": use([save("str", landed())], until(left(manual, "End on release, reuse or destruction of the rope (AC 20, HP 90).", "restrained"), "sourceDead")),
   },
   "ettercap|xmm": {
     "action/Bite": use([hit(landed())], left(sourceStart, undefined, "poisoned")),
@@ -187,14 +187,14 @@ export const monstersDtoG: CreatureUses = {
     "action/Hammer Throw": use([shot(landed())], left(targetEnd, "Disadvantage on next attack. Clear on use.")),
   },
   "flameskull|xmm": {
-    "trait/Undead Restoration": use([self(always())], left(minutes(60), "Regains all HP in 1 hour unless Holy Water or Dispel Evil and Good is used on its remains. Restore the monster when it returns.")),
+    "trait/Undead Restoration": returns("Regains all HP in 1 hour unless Holy Water or Dispel Evil and Good is used on its remains.", minutes(60)),
   },
   "flesh golem|xmm": {
-    "trait/Aversion to Fire": use([self(always())], left(targetEnd, "On fire damage give the monster disadvantage on attacks and checks.")),
+    "trait/Aversion to Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks.")),
     "trait/Berserk": use([self(always("Berserk")), later(["trigger"], self(always("Calmed")))], {
       Berserk: until(left(manual, "Attacks the nearest visible creature, or an object only if no creature is near enough to move to and attack. Ends when destroyed or no longer Bloodied."), "sourceDead"),
-      Calmed: left(sourceStart, "Creator within 60 feet and audible spends an action on DC 15 Persuasion. Not berserk until its next turn starts, then roll again if Bloodied."),
-    }),
+      Calmed: left(sourceStart, "Not berserk."),
+    }, "Its creator, within 60 feet and heard by it, can calm it with an action and a DC 15 Charisma (Persuasion) check. At the start of its next turn it rolls again if it is still Bloodied."),
   },
   "flumph|xmm": {
     "action/Stench Spray (1/Day)": use([save("dex", landed("Poisoned")), later(["enters"], those(always("Nearby")))], {
@@ -216,10 +216,10 @@ export const monstersDtoG: CreatureUses = {
   },
   "gas spore fungus|xmm": {
     "action/Tendril": use([hit(landed())], left(targetEnd, undefined, "poisoned")),
-    "trait/Death Burst": use([save("con", hurt({ dice: { base: 3, sides: 6 } }, "poison"), landed())], left(manual, "Roll 1d12 hours. Unless Poisoned is removed first, the target then dies and sprouts 2d4 Tiny fungi with 1 HP each, which become Large with 13 HP after 2d6 days.", "poisoned")),
+    "trait/Death Burst": use([save("con", hurt({ dice: { base: 3, sides: 6 } }, "poison"), landed()), later(["trigger"], affected(dies))], left(manual, undefined, "poisoned"), "Roll 1d12 hours for Poisoned. If it is not removed first, the target then dies and sprouts 2d4 Tiny fungi with 1 HP each, which become Large with 13 HP after 2d6 days."),
   },
   "gelatinous cube|xmm": {
-    "action/Engulf": use([save("dex", halved({ dice: { base: 3, sides: 6 } }, "acid"), landed())], left(manual, "Total Cover inside the cube and moves with it. Suffocating, no Verbal spells, 10 (3d6) Acid at each cube turn start. Escape with a DC 12 Athletics action, or a creature within 5 feet pulls it out the same way and takes 10 (3d6) Acid. A creature entering the space saves with Disadvantage. Holds one Large or four Medium or smaller. A success with no free space beside the cube counts as a failure.", "restrained")),
+    "action/Engulf": use([save("dex", halved({ dice: { base: 3, sides: 6 } }, "acid"), landed())], left(manual, "Total Cover inside the cube and moves with it. Suffocating, no Verbal spells, 10 (3d6) Acid at each cube turn start. Escape with a DC 12 Athletics action, or a creature within 5 feet pulls it out the same way and takes 10 (3d6) Acid.", "restrained"), "A creature entering the space saves with Disadvantage. Holds one Large or four Medium or smaller. A success with no free space beside the cube counts as a failure."),
   },
   "ghast gravecaller|xmm": {
     "action/Claw": use([hit(...onlyIf("it is not an Undead", landed()))], left(targetEnd, undefined, "paralyzed")),
@@ -242,9 +242,9 @@ export const monstersDtoG: CreatureUses = {
       "Success immunity": left(minutes(1440), "Immune to this ability of this creature."),
     }),
     "action/Possession (Recharge 6)": use([save("cha", landed("Host"), resisted("Success immunity"))], {
-      Host: left(manual, "The ghost vanishes into the host and only effects that specifically target Undead reach it. It uses the host’s Speed, Strength, Dexterity and Constitution modifiers. Ends at 0 host HP or when the ghost leaves as a Bonus Action; it reappears within 5 feet and the target is immune for 24 hours.", "incapacitated"),
+      Host: left(manual, "The ghost is in the host and only effects that specifically target Undead reach it. It uses the host’s Speed, Strength, Dexterity and Constitution modifiers. Ends at 0 host HP or when the ghost leaves as a Bonus Action.", "incapacitated"),
       "Success immunity": left(minutes(1440), "Immune to this ability of this creature."),
-    }),
+    }, "The ghost comes out within 5 feet, and the target is then immune for 24 hours."),
   },
   "ghoul|xmm": {
     "action/Claw": use([save("con", ...onlyIf("it is not an Undead or an elf", landed()))], left(targetEnd, undefined, "paralyzed")),
@@ -277,9 +277,9 @@ export const monstersDtoG: CreatureUses = {
   "giant frog|xmm": {
     "action/Bite": use([hit(...onlyIf("it is Medium or smaller", landed()))], left(manual, "Escape DC 11. Clear on release.", "grappled")),
     "action/Swallow": use([those(1, ends(["grappled"]), always("Swallowed")), later(["ends"], affected(always("Knockdown")))], {
-      Swallowed: left(sourceEnd, "End grapple. Total cover from outside. Block Bite while occupied. At expiry deal 5 acid and disgorge the survivor prone. On Giant Frog death remove Restrained only; Blinded stays until the victim escapes. Cancel the next-turn expiry then, since the survivor stays inside the corpse. Spend 5 feet to exit prone.", "blinded", "restrained"),
+      Swallowed: left(sourceEnd, "Total Cover from outside. No Bite by the frog while it holds somebody.", "blinded", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }),
+    }, "When this ends the target takes 5 Acid and, if it lives, comes out Prone. If the frog dies first, only Restrained ends and the target stays in the corpse, without that damage: the way out takes 5 feet of movement and leaves it Prone, and Blinded stays until then."),
   },
   "giant goat|xmm": {
     "action/Ram": use([hit(hurt({ dice: { base: 1, sides: 6 }, flat: { base: 3 } }, "bludgeoning"), ...onlyIf("it is Large or smaller, after a charge of 20 feet", hurt({ dice: { base: 2, sides: 4 } }, "bludgeoning"), landed()))], left(manual, "Clear on standing.", "prone")),
@@ -301,9 +301,9 @@ export const monstersDtoG: CreatureUses = {
   "giant toad|xmm": {
     "action/Bite": use([hit(...onlyIf("it is Medium or smaller", landed()))], left(manual, "Escape DC 12. Clear on release.", "grappled")),
     "action/Swallow": use([those(1, ends(["grappled"]), always("Swallowed")), later(["ends"], affected(always("Knockdown")))], {
-      Swallowed: left(manual, "End grapple. Total cover from outside. Deal 10 acid at the end of each toad turn. One swallowed creature at a time and no Bite while occupied. On Giant Toad death remove Restrained only; Blinded stays until the victim escapes. Spend 5 feet to exit prone.", "blinded", "restrained"),
+      Swallowed: left(manual, "Total Cover from outside. 10 Acid at the end of each of the toad’s turns. No Bite by the toad while it holds somebody.", "blinded", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }),
+    }, "One at a time. When the toad dies only Restrained ends: the way out takes 5 feet of movement and leaves the target Prone, and Blinded stays until then."),
   },
   "giant vulture|xmm": {
     "action/Gouge": use([hit(landed())], left(targetEnd, undefined, "poisoned")),
@@ -337,7 +337,7 @@ export const monstersDtoG: CreatureUses = {
       self(always()),
       later(["enters", "targetTurnStart"], save("dex")),
       later(["enters", "targetTurnStart"], those(1, ...onlyIf("a creature just failed this save", gain({ flat: { base: 10 } })))),
-    ], left(minutes(1), "Mark the 30-foot Cube of magical Darkness as difficult terrain. Save on turn start inside or first entry each turn. The gnoll or a creature of its choice it can see gains 10 temporary HP on each failure."))),
+    ], left(minutes(1), "A 30-foot Cube of magical Darkness, which is difficult terrain."))),
   },
   "gnoll fang of yeenoghu|xmm": {
     "action/Bite": use([hit(landed())], left(sourceStart, undefined, "poisoned")),
@@ -351,7 +351,7 @@ export const monstersDtoG: CreatureUses = {
       save("con", landed("First failure")),
       later(["trigger"], affected(ends("own"), always("Second failure"))),
     ], {
-      "First failure": retry(left(manual, "If still restrained repeat at next turn end. Switch to stone on failure.", "restrained"), "con", "manual"),
+      "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification ends.", "petrified"),
     }),
   },
@@ -361,11 +361,11 @@ export const monstersDtoG: CreatureUses = {
   "graveyard revenant|xmm": {
     "action/Haunting Glare (Recharge 5-6)": use([save("wis", landed())], retry(left(minutes(1), undefined, "paralyzed"), "wis")),
     "action/Suffocate": use([hit(...onlyIf("it is Large or smaller", landed()))], left(manual, "Escape DC 15. Suffocating until release. The revenant holds up to two targets this way.", "grappled")),
-    "trait/Undead Restoration": use([self(always())], left(minutes(1440), "Revives in 24 hours with all HP, animating other corpses elsewhere on the plane, unless Dispel Evil and Good is cast on its remains. Restore the monster when it returns.")),
+    "trait/Undead Restoration": returns("Revives in 24 hours with all HP, animating other corpses elsewhere on the plane, unless Dispel Evil and Good is cast on its remains.", minutes(1440)),
   },
   "gray ooze|xmm": {
-    "action/Pseudopod": use([hit(landed())], left(manual, "Worn nonmagical armor takes -1 AC and is destroyed at AC 10. Mending removes the penalty.")),
-    "trait/Corrosive Form": use([those(1, always())], left(manual, "Nonmagical weapon takes a cumulative -1 to attack rolls and is destroyed at -5; Mending removes it. Nonmagical ammunition is destroyed after dealing damage.")),
+    "action/Pseudopod": use([hit(landed())], left(manual, "-1 AC on its worn nonmagical armor. Mending removes the penalty."), "The armor is destroyed at AC 10."),
+    "trait/Corrosive Form": use([those(1, always())], left(manual, "-1 on attack rolls with its nonmagical weapon. Mending removes the penalty."), "Each time adds up, and at -5 the weapon is destroyed. Nonmagical ammunition is destroyed after dealing damage."),
   },
   "gray slaad|xmm": {
     "action/Chaos Claw": use([hit(hurt({ dice: { base: 1, sides: 10 }, flat: { base: 4 } }, "slashing"), hurt({ dice: { base: 2, sides: 10 } }, "necrotic"), landed())], {
@@ -403,13 +403,13 @@ export const monstersDtoG: CreatureUses = {
   },
   "guardian naga|xmm": {
     "action/Poisonous Spittle": use([save("con", landed())], left(sourceStart, undefined, "blinded")),
-    "trait/Celestial Restoration": use([self(always())], left(manual, "Roll 1d6 days. Returns with all HP unless Dispel Evil and Good is cast on its remains. Restore the monster when it returns.")),
+    "trait/Celestial Restoration": returns("Roll 1d6 days. Returns with all HP unless Dispel Evil and Good is cast on its remains."),
   },
   "gulthias blight|xmm": {
     "action/Life-Draining Root": use([save("con", landed("Grapple"), landed("Maximum HP"))], {
       Grapple: dependent(left(manual, "Escape DC 17, one of six roots. 14 (4d6) Necrotic at the start of each of its turns; maximum HP falls by that damage and the blight regains as much.", "grappled", "restrained")),
       "Maximum HP": left(manual, "Reduce maximum HP by the Necrotic damage taken. The blight regains that many HP. Clear when restored."),
     }),
-    "trait/Blight Seeds": use([self(always())], left(minutes(1440), "Each surviving seed becomes a creature under the blight’s control at expiry. Roll 1d8 for each.")),
+    "trait/Blight Seeds": use([self(always())], { ...left(minutes(1440)), afterwards: "Each surviving seed becomes a creature under the blight’s control. Roll 1d8 for each." }),
   },
 };

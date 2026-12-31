@@ -9,7 +9,6 @@ import styles from "../sheetEditor/SheetEditor.module.css";
 type Sharing = Omit<EffectShareInput, "revision">;
 type Props = {
   name: string;
-  /** `campaign` is absent for an effect without a maker, which every player already finds. */
   initial: Sharing;
   pending: boolean;
   error: Error | null;
@@ -23,16 +22,13 @@ export function ShareDialog({ name, initial, pending, error, onSave, onClose }: 
   const party = useCampaignParty(campaign?.id ?? null);
   const [value, setValue] = useState(initial);
   const { characterIds } = value;
-  const homebrew = initial.campaign !== undefined;
   return (
-    <Dialog isOpen onClose={onClose} title={`${homebrew ? "Share" : "Give"} ${name}`}>
+    <Dialog isOpen onClose={onClose} title={`Share ${name}`}>
       <div className={styles.campaignsDialog}>
-        {homebrew && (
-          <label className={styles.placementOption}>
-            <input type="checkbox" checked={value.campaign} onChange={event => setValue({ ...value, campaign: event.target.checked })} />
-            Everyone in {campaign?.name ?? "this campaign"} can find and use it
-          </label>
-        )}
+        <label className={styles.placementOption}>
+          <input type="checkbox" checked={value.campaign} onChange={event => setValue({ ...value, campaign: event.target.checked })} />
+          Everyone in {campaign?.name ?? "this campaign"} can find and use it
+        </label>
         <fieldset className={styles.shareCharacters}>
           <legend>Give it to a character</legend>
           <p className={browser.hint}>It joins that character’s effects even when nothing on the sheet grants it, such as a curse or a boon.</p>

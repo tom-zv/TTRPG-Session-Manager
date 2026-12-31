@@ -2,10 +2,10 @@ import { expect, test } from "vitest";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { removeMember } from "src/api/campaigns/campaignModel.js";
 import {
-  changeEffect, createHomebrewEffect, deleteEffect, getEffect, getEffectChoice, listEffects, setEffectChoice,
-  setEffectCampaigns, type EffectAccess,
+  changeEffect, createHomebrewEffect, getEffect, getEffectChoice, listEffects, setEffectChoice,
+  type EffectAccess,
 } from "src/api/compendium/effects/effectService.js";
-import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
+import { addSharedEffect } from "../../fixtures/libraryEffects.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 
@@ -86,48 +86,6 @@ test("redacted shared links and references survive an unrelated edit and a stale
   await expect(getEffect(limited, created.id)).rejects.toMatchObject(missing);
 });
 
-test("an effect without a maker keeps its visibility through an edit, and only a GM may delete it", async () => {
-  const [{ user: gm }, { user: player }] = await Promise.all([createGm(), createPlayer()]);
-  const campaign = await createCampaign(gm, { members: [player] });
-  const admin = { ...viewer(gm, campaign.id), canReadSource: async () => true };
-  const reader = viewer(player, campaign.id);
-  const id = await addUnownedEffect(linked);
-  const hidden = await changeEffect(admin, id, 1, { kind: "visibility", change: { scope: "library", hidden: true } });
-  await expect(getEffect(reader, id)).rejects.toMatchObject(missing);
-  const shown = await changeEffect(admin, id, hidden.revision, { kind: "visibility", change: { scope: "campaign", hidden: false } });
-  const edit = await changeEffect(admin, id, shown.revision, { kind: "edit", patch: { name: "Local", concentration: false, reference: null } });
-  const fresh = await getEffect(admin, id);
-  expect(fresh).toEqual(edit);
-  expect(fresh.preset).not.toHaveProperty("reference");
-  expect(fresh.gm).toEqual({ hidden: false, overridden: true, libraryHidden: true });
-  expect((await getEffect(reader, id)).preset.name).toBe("Local");
-  expect(await listEffects(viewer(player, null))).toEqual([]);
-  await expect(deleteEffect(reader, id, fresh.revision)).rejects.toMatchObject(missing);
-  await deleteEffect(admin, id, fresh.revision);
-  await expect(getEffect(admin, id)).rejects.toMatchObject(missing);
-});
-
-test("listing an effect without a maker limits GM and player reads and keeps its campaign flags", async () => {
-  const [{ user: gm }, { user: player }] = await Promise.all([createGm(), createPlayer()]);
-  const a = await createCampaign(gm, { members: [player] });
-  const b = await createCampaign(gm, { members: [player] });
-  const admin = viewer(gm, a.id);
-  const id = await addUnownedEffect({ name: "Ward" });
-  expect(await listEffects(viewer(player, null))).toEqual([]);
-  const hidden = await changeEffect(admin, id, 1, {
-    kind: "visibility", change: { scope: "campaign", hidden: true },
-  });
-  expect(await setEffectCampaigns(viewer(gm, b.id), id, hidden.revision, { campaignIds: [a.id] })).toBeNull();
-  await expect(getEffect(viewer(gm, b.id), id)).rejects.toMatchObject(missing);
-  await expect(getEffect(viewer(player, b.id), id)).rejects.toMatchObject(missing);
-  await expect(getEffect(viewer(player, a.id), id)).rejects.toMatchObject(missing);
-  const listed = await getEffect(admin, id);
-  expect(listed.gm).toEqual({ hidden: true, campaignIds: [a.id] });
-  await setEffectCampaigns(admin, id, listed.revision, { campaignIds: null });
-  expect((await getEffect(viewer(player, b.id), id)).preset.name).toBe("Ward");
-  await expect(getEffect(viewer(player, a.id), id)).rejects.toMatchObject(missing);
-});
-
 test("two simultaneous edits from one revision keep exactly one complete winner", async () => {
   const owner = viewer((await createPlayer()).user, null);
   const initial = await createHomebrewEffect(owner, { name: "Ward", category: "defense" });
@@ -151,7 +109,7 @@ test("character defaults keep explicit overrides separate from the master, other
   await joinParty(pc);
   await joinParty(other);
   await send("put", `/entities/${pc}/controllers`, { userIds: [player.user.id] }).expect(200);
-  const id = await addUnownedEffect(linked);
+  const id = await addSharedEffect(linked);
   const choice = { pinned: false, added: true, variantKey: "brief", overrides: { concentration: false, saves: [], reference: null } };
   await setEffectChoice(owner, pc, id, choice);
   expect(await getEffectChoice(owner, pc, id)).toEqual(choice);

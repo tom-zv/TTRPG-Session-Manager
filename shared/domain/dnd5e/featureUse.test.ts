@@ -98,3 +98,9 @@ test("only what a number of its holder is added to has a minimum, which is 1 and
   const spell = validateSpellCast({ steps: amount({ flat: { base: 5 }, atLeast: 1 }).steps });
   expect(spell.ok ? [] : spell.issues.map(issue => issue.path)).toEqual(["steps.0.results.0.amount.atLeast"]);
 });
+
+test("its effect can be held by concentration, which an extra leaves to the use it goes with", () => {
+  const held = { key: "veil", name: "Veil", steps: leaves.steps, effect: { duration: { kind: "manual" } }, concentration: true } satisfies FeatureUse;
+  expect([paths(held), termsOfUse(held)]).toEqual([[], ["Concentration"]]);
+  expect(paths({ ...held, with: "turn" })).toEqual(["uses.0.concentration"]);
+});

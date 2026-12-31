@@ -42,6 +42,10 @@ export const onlyIf = (condition: string, ...results: Results): Results => resul
 export const hurt = (amount: Amount, damageType: string): UseResult => ({ on: "landed", kind: "damage", damageTypes: [damageType], amount });
 export const halved = (amount: Amount, damageType: string): UseResult => ({ on: "landed", kind: "damage", damageTypes: [damageType], amount, half: true });
 export const stable: UseResult = { on: "landed", kind: "life", becomes: "stable" };
+export const dies: UseResult = { on: "always", kind: "life", becomes: "dead" };
+/** It rises again, as what the note says. */
+export const alive: UseResult = { on: "always", kind: "life", becomes: "alive" };
+export const back = (hp: number): UseResult => ({ on: "always", kind: "heal", amount: { flat: { base: hp } } });
 export const gain = (amount: Amount | "byHand"): UseResult => ({ on: "always", kind: "tempHp", amount });
 /** `own`: the effect that the later step belongs to, on that creature alone. */
 export const ends = (what: StandardCondition[] | "own", on: UseResult["on"] = "always"): UseResult => ({ on, kind: "end", ...(what === "own" ? { own: true } : { conditions: what }) });
@@ -52,7 +56,12 @@ export const sourceEnd = next("source", "end");
 export const targetStart = next("target", "start");
 export const targetEnd = next("target", "end");
 
-/** A grapple ends when the grappler dies or is Incapacitated. What lasts "until the grapple ends" is on the same effect. */
+/**
+ * `text` is read by everybody at the table, so it says only what is true while the effect lasts. What may come after it is
+ * said by a later step, by the note of the use or by the words for the end, which only the GM reads.
+ *
+ * A grapple ends when the grappler dies or is Incapacitated. What lasts "until the grapple ends" is on the same effect.
+ */
 export const left = (duration: EffectDuration, text?: string, ...names: EffectCondition["name"][]): LastingEffect => ({
   duration, ...(names.length > 0 && { conditions: names.map(name => ({ name })) }), ...(text !== undefined && remind(text)),
   ...(names.includes("grappled") && { endsWhen: [...grappleEndings] }),
@@ -78,4 +87,7 @@ export const use = (steps: UseStep[], effect?: LastingEffect | Record<string, Pa
   ...(effect && { effect: isEffect(effect) ? effect : { duration: manual, variants: Object.entries(effect).map(([name, rules]) => ({ key: keyOf(name), name, rules })) } }),
   ...(note !== undefined && { note }),
 });
+/** A creature that comes back after its death: how is the GM's to know, so the effect says nothing of it. */
+export const returns = (note: string, duration: EffectDuration = manual): ActionUse =>
+  use([self(always()), later(["trigger"], self(ends("own")))], { ...left(duration), afterwards: "It is back with all its HP, unless something prevented that." }, note);
 export const concentrate = (action: ActionUse): ActionUse => ({ ...action, concentration: true });

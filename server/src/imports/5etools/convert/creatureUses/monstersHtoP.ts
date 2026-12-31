@@ -1,17 +1,17 @@
 import { manual, minutes } from "../effectRules.js";
-import { affected, always, apart, concentrate, dependent, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retry, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, until, use, type CreatureUses } from "./shared.js";
+import { affected, always, apart, concentrate, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersHtoP: CreatureUses = {
   "harpy|xmm": {
     "action/Luring Song": concentrate(use([self(always("Song")), save("wis", landed("Lured"), resisted("Success immunity"))], {
       Song: left(manual, "Track on harpy while singing. Remove linked charms at concentration loss."),
-      Lured: apart(retry(until(dependent(left(manual, "Moves straight to within 5 feet, ignoring Opportunity Attacks. Repeats the save before damaging terrain and on damage from others. Ignores other harpies’ songs. Clear with song and track immunity on success.", "charmed", "incapacitated")), "sourceConcentrationEnds"), "wis")),
+      Lured: apart(retry(until(dependent(left(manual, "Moves straight to within 5 feet, ignoring Opportunity Attacks. Repeats the save before damaging terrain and on damage from others. Ignores other harpies’ songs. Clear with the song.", "charmed", "incapacitated")), "sourceConcentrationEnds"), "wis")),
       "Success immunity": apart(left(minutes(1440), "Immune to this ability of this creature.")),
     })),
   },
   "haunting revenant|xmm": {
     "action/Invitation": use([save("cha", landed())], left(manual, "Track cover inside revenant. Require planar magic to exit while revenant has HP.")),
-    "trait/Undead Restoration": use([self(always())], left(minutes(1440), "Revives in 24 hours with all HP in another Gargantuan object or structure on the plane, unless Dispel Evil and Good is cast on its remains. Restore the monster when it returns.")),
+    "trait/Undead Restoration": returns("Revives in 24 hours with all HP in another Gargantuan object or structure on the plane, unless Dispel Evil and Good is cast on its remains.", minutes(1440)),
   },
   "hezrou|xmm": {
     "trait/Stench": use([save("con", landed())], left(targetStart, undefined, "poisoned")),
@@ -35,9 +35,9 @@ export const monstersHtoP: CreatureUses = {
   },
   "hydra|xmm": {
     "trait/Multiple Heads": use([self(always())], {
-      "Lost heads": left(manual, "Starts with five heads. One dies each turn it takes 25+ damage; it dies with none left. At the end of its turn it grows two per head lost since its last turn and regains 20 HP, unless it took Fire damage since then."),
-      Burned: left(sourceEnd, "Fire damage since its last turn: no new heads at the end of this turn."),
-    }),
+      "Lost heads": left(manual, "Keep the number of its heads."),
+      Burned: left(sourceEnd, "It took Fire damage since its last turn."),
+    }, "It starts with five heads. One dies each turn it takes 25+ damage; it dies with none left. At the end of its turn it grows two per head lost since its last turn and regains 20 HP, unless it took Fire damage since then."),
   },
   "ice devil|xmm": {
     "action/Ice Spear": use([shot(landed())], left(targetEnd, "Lose ten feet of speed. Move or act. No bonus action or reaction.")),
@@ -48,14 +48,14 @@ export const monstersHtoP: CreatureUses = {
   "incubus|xmm": {
     "action/Restless Touch": use([hit(landed())], until(left(minutes(1440), "No benefit from finishing Short Rests."), "sourceDead")),
     "bonus action/Nightmare (Recharge 6)": use([save("wis", ...onlyIf("it has 20 Hit Points or fewer", landed()), ...onlyIf("it has more than 20 Hit Points", hurt({ dice: { base: 4, sides: 8 } }, "psychic")))], left(minutes(60), "Clear on damage or waking action.", "unconscious")),
-    "trait/Succubus Form": use([self(always())], left(manual, "After a long rest switch to the named stat block until changing back. Keep equipment separate.")),
+    "trait/Succubus Form": use([self(always())], left(manual), "After a Long Rest it uses the named stat block until it changes back. Its equipment stays apart."),
   },
   "intellect devourer|xmm": {
     "action/Devour Intellect": use([save("int", landed())], left(sourceEnd, undefined, "stunned")),
-    "action/Steal Body": use([save("int", landed("Host")), later(["trigger"], affected(ends("own"), always("Vacated")))], {
+    "action/Steal Body": use([save("int", landed("Host")), later(["trigger"], affected(ends("own"), always("Vacated"))), later(["ends"], affected(...onlyIf("its brain is not restored", dies)))], {
       Host: left(manual, "Total Cover from outside the host. Uses the host’s statistics and knowledge but keeps its own Intelligence, Wisdom, Charisma, Deep Speech, telepathy and Detect Intelligence. Forced out if the host body dies or Wish restores the brain. Leaves by spending 5 feet, to the nearest space within 5 feet."),
-      Vacated: left(sourceEnd, "After departure restore brain by expiry or body dies."),
-    }),
+      Vacated: left(sourceEnd, "Its brain is gone."),
+    }, "A host whose brain is not restored before this ends dies."),
   },
   "invisible stalker|xmm": {
     "action/Vortex": use([save("con", landed())], left(manual, "Escape DC 13. No Verbal spells. 7 (2d6) Thunder at the start of each stalker turn.", "grappled")),
@@ -68,14 +68,14 @@ export const monstersHtoP: CreatureUses = {
     "bonus action/Shape-Shift": use([self(always())], left(manual, "Medium human or jackal hybrid; its true form is a Small jackal. Only size changes. Equipment is not transformed.")),
   },
   "juvenile shadow dragon|xmm": {
-    "action/Shadow Breath (Recharge 5-6)": use([save("dex"), those(always())], left(manual, "On lethal hit against Humanoid track controlled Shadow after dragon until destroyed.")),
+    "action/Shadow Breath (Recharge 5-6)": use([save("dex"), those(always())], left(manual, "A Shadow rose from its corpse. It is under the dragon’s control and acts right after it.")),
   },
   "kraken|xmm": {
     "action/Fling": use([save("dex", landed())], left(manual, "Clear on standing.", "prone")),
     "action/Swallow": use([save("dex", ...onlyIf("it is Large or smaller", ends(["grappled"], "landed"), landed("Swallowed"))), later(["ends"], affected(always("Knockdown")))], {
-      Swallowed: left(manual, "End grapple. Total cover from outside. Up to four swallowed. 24 acid at each victim’s turn start. If one creature inside deals 50+ damage in one turn, at turn end the Kraken rolls CON DC 25. On failure expel all swallowed creatures prone within 10 feet. On Kraken death remove Restrained only; the rest stays until the victim escapes. Spend 15 feet to exit prone.", "restrained"),
+      Swallowed: left(manual, "Total Cover from outside. 24 Acid at the start of each of its turns.", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }),
+    }, "Up to four. 50+ damage from inside in one turn: at its end the kraken makes a CON save, DC 25, or expels everybody Prone within 10 feet. When it dies only Restrained ends: the way out takes 15 feet of movement and leaves the target Prone."),
     "action/Tentacle": use([hit(landed())], dependent(left(manual, "Escape DC 20. Clear on release.", "grappled", "restrained"))),
     "legendary/Toxic Ink": use([save("con", landed("Ink")), self(always("Reuse"))], {
       Ink: left(sourceEnd, undefined, "blinded", "poisoned"),
@@ -103,12 +103,12 @@ export const monstersHtoP: CreatureUses = {
     "action/Corrupting Touch": use([save("wis", landed())], left(minutes(60), "Remove both with curse.", "charmed", "poisoned")),
   },
   "lemure|xmm": {
-    "trait/Hellish Restoration": use([self(always())], left(manual, "Only if it dies in the Nine Hells: revives with all HP in 1d10 days unless its killer was under Bless or its remains get Holy Water. Restore the monster when it returns.")),
+    "trait/Hellish Restoration": returns("Only if it dies in the Nine Hells: revives with all HP in 1d10 days unless its killer was under Bless or its remains get Holy Water."),
   },
   "lich|xmm": {
     "action/Paralyzing Touch": use([hit(landed())], left(sourceStart, undefined, "paralyzed")),
     "legendary/Disrupt Life": use([save("con"), self(always())], left(sourceStart, "It cannot take this action again before then.")),
-    "trait/Spirit Jar": use([self(always())], left(manual, "With a spirit jar: reforms in 1d10 days with all HP in a free space in its lair. Restore the monster when it returns.")),
+    "trait/Spirit Jar": returns("With a spirit jar: reforms in 1d10 days with all HP in a free space in its lair."),
   },
   "lion|xmm": {
     "action/Roar": use([save("wis", landed())], left(sourceStart, undefined, "frightened")),
@@ -135,7 +135,7 @@ export const monstersHtoP: CreatureUses = {
   },
   "marid|xmm": {
     "action/Water Jet": use([save("dex", ...onlyIf("it is Huge or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
-    "trait/Elemental Restoration": use([self(always())], left(manual, "Only if it dies outside the Plane of Water: new body there in 1d4 days with all HP. Restore the monster when it returns.")),
+    "trait/Elemental Restoration": returns("Only if it dies outside the Plane of Water: new body there in 1d4 days with all HP."),
   },
   "marilith|xmm": {
     "action/Constrict": use([save("str", landed())], dependent(left(manual, "Escape DC 14. Clear on release.", "grappled", "restrained"))),
@@ -148,9 +148,9 @@ export const monstersHtoP: CreatureUses = {
       save("con", landed("First failure")),
       later(["trigger"], affected(ends("own"), always("Second failure"))),
     ], {
-      "First failure": retry(left(manual, "Include reflected gaze when applicable. Repeat if still restrained. Switch to stone on failure.", "restrained"), "con", "manual"),
+      "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification is removed.", "petrified"),
-    }),
+    }, "A reflected gaze counts too."),
   },
   "merfolk skirmisher|xmm": {
     "action/Ocean Spear": use([shot(landed())], left(targetEnd, "Reduce speed by ten feet.")),
@@ -191,35 +191,35 @@ export const monstersHtoP: CreatureUses = {
   },
   "mummy lord|xmm": {
     "action/Dreadful Glare": use([save("wis", landed())], left(sourceEnd, undefined, "paralyzed")),
-    "action/Rotting Fist": use([hit(hurt({ dice: { base: 2, sides: 10 }, flat: { base: 4 } }, "bludgeoning"), hurt({ dice: { base: 3, sides: 6 } }, "necrotic"), landed())], left(manual, "No HP regain and no benefit from a Long Rest. Maximum HP falls 10 (3d6) every 24 hours. Dies and turns to dust if this attack reduces it to 0 HP.")),
+    "action/Rotting Fist": use([hit(hurt({ dice: { base: 2, sides: 10 }, flat: { base: 4 } }, "bludgeoning"), hurt({ dice: { base: 3, sides: 6 } }, "necrotic"), landed())], left(manual, "No HP regain and no benefit from a Long Rest."), "Maximum HP falls 10 (3d6) every 24 hours. A creature that this attack reduces to 0 HP dies and turns to dust."),
     "legendary/Glare": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
     "reaction/Whirlwind of Sand": use([those(always())], left(sourceEnd, undefined, "blinded")),
-    "trait/Undead Restoration": use([self(always())], left(minutes(1440), "If its heart is intact (AC 17, HP 10, only Fire harms it): new body in 24 hours with all HP in its lair. Restore the monster when it returns.")),
+    "trait/Undead Restoration": returns("If its heart is intact (AC 17, HP 10, only Fire harms it): new body in 24 hours with all HP in its lair.", minutes(1440)),
   },
   "mummy|xmm": {
     "action/Dreadful Glare": use([save("wis", landed("Frightened"), resisted("Success immunity"))], {
       Frightened: left(sourceEnd, undefined, "frightened"),
       "Success immunity": left(minutes(1440), "Immune to this ability of this creature."),
     }),
-    "action/Rotting Fist": use([hit(hurt({ dice: { base: 1, sides: 10 }, flat: { base: 3 } }, "bludgeoning"), hurt({ dice: { base: 3, sides: 6 } }, "necrotic"), landed())], left(manual, "No HP regain, and a Long Rest does not restore maximum HP. Maximum HP falls 10 (3d6) every 24 hours. Dies and turns to dust if this attack reduces it to 0 HP.")),
+    "action/Rotting Fist": use([hit(hurt({ dice: { base: 1, sides: 10 }, flat: { base: 3 } }, "bludgeoning"), hurt({ dice: { base: 3, sides: 6 } }, "necrotic"), landed())], left(manual, "No HP regain, and a Long Rest does not restore maximum HP."), "Maximum HP falls 10 (3d6) every 24 hours. A creature that this attack reduces to 0 HP dies and turns to dust."),
   },
   "myconid adult|xmm": {
     "action/Pacifying Spores (1/Day)": use([save("con", landed())], retry(left(minutes(1), undefined, "stunned"), "con")),
     "action/Rapport Spores": use([those(always())], left(minutes(60), "Creatures with INT 2 or higher, not Constructs, Elementals or Undead, gain 30-foot telepathy.")),
-    "trait/Sun Sickness": use([self(always())], left(minutes(60), "Disadvantage on D20 Tests in sunlight. Dies after more than 1 hour in it.")),
+    "trait/Sun Sickness": use([self(always())], { ...left(minutes(60), "Disadvantage on D20 Tests in sunlight."), afterwards: "It dies if it was in sunlight all the time." }),
   },
   "myconid sovereign|xmm": {
     "action/Animating Spores (3/Day)": use([those(1, always("Incubation")), later(["ends"], affected(always("Servant")))], {
-      Incubation: left(minutes(1440), "Medium or Small corpse, not a Construct or Undead. It rises as a Spore Servant at expiry and cannot be animated this way again."),
-      Servant: left(manual, "Roll 1d4 + 1 weeks after rising. End on destruction. The corpse cannot be animated this way again."),
-    }),
+      Incubation: left(minutes(1440)),
+      Servant: left(manual, "It is a Spore Servant until it is destroyed."),
+    }, "A Medium or Small corpse, not a Construct or Undead. After 24 hours it rises as a Spore Servant for 1d4 + 1 weeks, and it cannot be animated this way again."),
     "action/Pacifying Spores": use([save("con", landed())], retry(left(minutes(1), undefined, "stunned"), "con")),
     "action/Rapport Spores": use([those(always())], left(minutes(60), "Creatures with INT 2 or higher, not Constructs, Elementals or Undead, gain 30-foot telepathy.")),
-    "trait/Sun Sickness": use([self(always())], left(minutes(60), "Disadvantage on D20 Tests in sunlight. Dies after more than 1 hour in it.")),
+    "trait/Sun Sickness": use([self(always())], { ...left(minutes(60), "Disadvantage on D20 Tests in sunlight."), afterwards: "It dies if it was in sunlight all the time." }),
   },
   "myconid sprout|xmm": {
     "action/Rapport Spores": use([those(always())], left(minutes(60), "Creatures with INT 2 or higher, not Constructs, Elementals or Undead, gain 30-foot telepathy.")),
-    "trait/Sun Sickness": use([self(always())], left(minutes(60), "Disadvantage on D20 Tests in sunlight. Dies after more than 1 hour in it.")),
+    "trait/Sun Sickness": use([self(always())], { ...left(minutes(60), "Disadvantage on D20 Tests in sunlight."), afterwards: "It dies if it was in sunlight all the time." }),
   },
   "nalfeshnee|xmm": {
     "bonus action/Horror Nimbus (Recharge 5-6)": use([save("wis", hurt({ dice: { base: 8, sides: 6 } }, "psychic"), landed("Horror"), resisted("Success immunity"))], {
@@ -248,7 +248,7 @@ export const monstersHtoP: CreatureUses = {
     "action/Shape-Shift": use([self(always())], left(manual, "Small or Medium Humanoid, or Large Giant. Only size changes. Equipment is not transformed.")),
   },
   "otyugh|xmm": {
-    "action/Bite": use([hit(hurt({ dice: { base: 2, sides: 8 }, flat: { base: 3 } }, "piercing"), landed())], left(manual, "Poisoned on the hit with no save. CON DC 15 after each Long Rest: a success ends it, each failure lowers maximum HP by 5 (1d10) until Poisoned ends.", "poisoned")),
+    "action/Bite": use([hit(hurt({ dice: { base: 2, sides: 8 }, flat: { base: 3 } }, "piercing"), landed()), later(["trigger"], retried("con", ends("own", "resisted")))], left(manual, undefined, "poisoned"), "Poisoned on the hit with no save. The save comes after each Long Rest. Each failure lowers maximum HP by 5 (1d10) until Poisoned ends."),
     "action/Tentacle": use([hit(...onlyIf("it is Medium or smaller", landed()))], left(manual, "Escape DC 13. Clear on release.", "grappled")),
     "action/Tentacle Slam": use([save("con", landed())], left(sourceStart, undefined, "stunned")),
   },
@@ -316,8 +316,8 @@ export const monstersHtoP: CreatureUses = {
   "purple worm|xmm": {
     "action/Bite": use([hit(...onlyIf("it is Large or smaller", landed()))], dependent(left(manual, "Escape DC 19. Clear on release.", "grappled", "restrained"))),
     "bonus action/Swallow": use([save("str", ends(["grappled"], "landed"), landed("Swallowed")), later(["ends"], affected(always("Knockdown")))], {
-      Swallowed: left(manual, "End grapple. Total cover from outside. Up to three swallowed. 17 acid at each worm turn start. If one creature inside deals 30+ damage in one turn, at turn end the Purple Worm rolls CON DC 21. On failure expel all swallowed creatures prone within 5 feet. On Purple Worm death remove Restrained only; Blinded stays until the victim escapes. Spend 20 feet to exit prone.", "blinded", "restrained"),
+      Swallowed: left(manual, "Total Cover from outside. 17 Acid at the start of each of the worm’s turns.", "blinded", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }),
+    }, "Up to three. 30+ damage from inside in one turn: at its end the worm makes a CON save, DC 21, or expels everybody Prone within 5 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 20 feet of movement and leaves the target Prone."),
   },
 };

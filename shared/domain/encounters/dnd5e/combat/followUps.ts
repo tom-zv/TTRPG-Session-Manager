@@ -1,6 +1,6 @@
 import type { DnD5eEntityState } from "../entity.js";
 import type { UseRules } from "../../../dnd5e/useRules.js";
-import type { EffectsState, FollowUp } from "./effectsState.js";
+import { useOf, type ActiveUse, type EffectsState, type FollowUp } from "./effectsState.js";
 
 /** Whether the table has something to do once this effect has ended on a creature. */
 const follows = ({ steps, effect }: UseRules, tempHp: number) => !!effect?.afterwards || (!!effect?.losesTempHp && tempHp > 0) ||
@@ -12,6 +12,25 @@ export const outlastsHolder = ({ steps, effect }: UseRules) => !!effect?.afterwa
 
 /** Whether an effect has to keep its use for that, beside what it does while it lasts. */
 export const endsWithMore = ({ effect }: UseRules) => !!(effect?.afterwards || effect?.losesTempHp || effect?.endsWithoutTempHp);
+
+/** Whether its user holds an effect that only keeps the use going, as an area around them does. */
+export const keptGoing = ({ rules }: ActiveUse) => rules.steps.some(({ targets, results }) => targets.who === "self" && results.some(({ kind }) => kind === "effect"));
+/** Whether an effect keeps the later steps of its whole use, which one of them does. */
+const keepsCommon = ({ rules }: ActiveUse) => rules.steps.some(({ when, part }) => part === undefined && when?.some(moment => moment !== "cast"));
+
+/** The later steps of a whole use go on with another part of it once the part that kept them is gone. */
+export function withCommonSteps(before: EffectsState, after: EffectsState): EffectsState {
+  let { applications } = after;
+  for (const { id, active, source, snapshot, useId } of before.applications) {
+    if (!active || !snapshot.variant || !keepsCommon(active) || keptGoing(active) || applications.some(app => app.id === id && app.active)) continue;
+    const use = applications.filter(app => useOf(app) === useOf({ id, useId }) && app.source === source && app.snapshot.variant);
+    const [heir] = use;
+    if (!heir || use.some(app => app.active && keepsCommon(app.active))) continue;
+    const steps = [...active.rules.steps.filter(({ part }) => part === undefined), ...(heir.active?.rules.steps ?? []).filter(({ part }) => part !== undefined)];
+    applications = applications.map(app => app === heir ? { ...app, active: { ...active, rules: { ...active.rules, steps } } } : app);
+  }
+  return applications === after.applications ? after : { ...after, applications };
+}
 
 /**
  * Adds a notice for every creature that an effect ended on, however it ended, when its use says that something follows.

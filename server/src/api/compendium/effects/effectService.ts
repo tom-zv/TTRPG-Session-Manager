@@ -5,14 +5,12 @@ import {
   type EffectChoice, type EffectEditInput, type EffectOffer, type EffectShareInput, type EffectSourceKind, type EffectSuggestion,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
-import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import { effectContext, spellContext } from "shared/domain/dnd5e/effects/suggestions.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
-import { checkCampaigns } from "../compendiumScope.js";
 import { fetchSpellEffects } from "../spells/spellModel.js";
 import * as model from "./effectModel.js";
 import { matchSources, readSuggestionActor } from "./effectSuggestions.js";
@@ -66,7 +64,7 @@ async function requireEffect(db: PoolConnection, viewer: EffectAccess, id: numbe
 }
 
 /** A player's homebrew that no GM shared: a GM can read it, but it is not offered beside the table's own effects. */
-const isPlayersOwn = (row: model.EffectRow) => row.owner_id !== null && !row.owner_is_gm && !model.isShared(row);
+const isPlayersOwn = (row: model.EffectRow) => !row.owner_is_gm && !row.shared;
 
 /** What the viewer's spells leave. A player reads no Compendium before they select a campaign. */
 async function spellOffers(db: PoolConnection, viewer: EffectAccess, ids?: readonly number[]) {
@@ -120,7 +118,7 @@ export function suggestEffects(viewer: EffectAccess, entityId: number) {
     if (!actor) return [];
     const choices = actor.isCreature && !isGm ? undefined : await model.readActorChoices(db, { userId, campaignId, entityId });
     const controllers = actor.isCreature ? undefined : await model.readControllers(db, entityId);
-    const belongs = (row: model.EffectRow) => row.owner_id === null || model.isShared(row)
+    const belongs = (row: model.EffectRow) => row.shared
       || (controllers ? controllers.has(row.owner_id) : !!row.owner_is_gm || row.owner_id === userId);
     const candidates: { row: model.EffectRow; choice: EffectChoice | undefined; given: boolean; manual: boolean }[] = [];
     for (const row of await model.fetchEffects(db, viewer)) {
@@ -189,8 +187,7 @@ export function createHomebrewEffect(viewer: EffectAccess, input: unknown) {
 
 type EffectChange =
   | ({ kind: "edit" } & Omit<EffectEditInput, "revision">)
-  | { kind: "share" } & Omit<EffectShareInput, "revision">
-  | { kind: "visibility"; change: CompendiumVisibilityInput };
+  | { kind: "share" } & Omit<EffectShareInput, "revision">;
 
 async function edit(db: PoolConnection, viewer: EffectAccess, row: model.EffectRow,
   { patch, sourceProjection: opened }: Extract<EffectChange, { kind: "edit" }>) {
@@ -250,25 +247,9 @@ export function deleteEffect(viewer: EffectAccess, id: number, revision: number)
   }, "READ COMMITTED");
 }
 
-export function setEffectCampaigns(viewer: EffectAccess, id: number, revision: number, input: CompendiumCampaignsInput) {
-  return withTransaction(dnd5ePool, async db => {
-    const row = await lockForEdit(db, viewer, id, revision);
-    if (row.owner_id !== null) throw missing();
-    const result = validateCampaignsInput(input);
-    if (!result.ok) throw new ValidationError(result.error);
-    const { campaignIds } = result.value;
-    if (campaignIds) await checkCampaigns(db, campaignIds);
-    await model.replaceCampaigns(db, row, campaignIds);
-    const [updated] = await model.fetchEffects(db, viewer, id);
-    return updated ? present(db, viewer, updated) : null;
-  }, "READ COMMITTED");
-}
-
 export function changeEffect(viewer: EffectAccess, id: number, revision: number, change: EffectChange) {
   return withTransaction(dnd5ePool, async db => {
     const row = await lockForEdit(db, viewer, id, revision);
-    const homebrew = row.owner_id !== null;
-
     switch (change.kind) {
       case "edit":
         await edit(db, viewer, row, change);
@@ -276,27 +257,13 @@ export function changeEffect(viewer: EffectAccess, id: number, revision: number,
       case "share": {
         if (!viewer.isGm) throw missing();
         if (viewer.campaignId === null) throw new ValidationError("Select a campaign.");
-        if (homebrew !== (change.campaign !== undefined)) throw new ValidationError("Only homebrew is shared with a campaign.");
         const party = await model.readPartyCharacters(db, viewer.campaignId);
         if (change.characterIds.some(entityId => !party.includes(entityId))) {
           throw new ValidationError("Choose characters in this campaign's party.");
         }
-        if (homebrew) await model.setCampaignFlag(db, id, viewer.campaignId, change.campaign ? false : null);
+        await model.setShared(db, id, viewer.campaignId, change.campaign);
         await model.replaceCharacters(db, id, party, change.characterIds);
         await model.advanceRevision(db, id);
-        break;
-      }
-      case "visibility": {
-        if (homebrew) throw missing();
-        const { scope, hidden } = change.change;
-        if (row.availability === "listed" && (scope === "library" || hidden === null)) {
-          throw new ValidationError("Listed effects require campaign visibility.");
-        }
-        if (scope === "library") await model.setLibraryHidden(db, id, hidden);
-        else if (viewer.campaignId !== null) {
-          await model.setCampaignFlag(db, id, viewer.campaignId, hidden);
-          await model.advanceRevision(db, id);
-        } else throw new ValidationError("A campaign is required.");
         break;
       }
     }

@@ -6,7 +6,7 @@ import type { EffectSource } from "shared/DTO/effects/types.js";
 import { effectAccess } from "src/api/compendium/effects/effectAccess.js";
 import { listEffects } from "src/api/compendium/effects/effectService.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
-import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
+import { addSharedEffect } from "../../fixtures/libraryEffects.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createPlayer } from "../../support/factories.js";
 
@@ -31,7 +31,7 @@ async function sources() {
 let installed = 0;
 async function install(ids: Record<EffectSourceKind, number>, count: number) {
   for (let index = 0; index < count; index++, installed++) {
-    await addUnownedEffect({ name: `Linked ${installed}`, sources: (["spell", "item", "option", "entity"] as const).map(kind => ({ candidateId: localEffectCandidate(kind, ids[kind]) })) });
+    await addSharedEffect({ name: `Linked ${installed}`, sources: (["spell", "item", "option", "entity"] as const).map(kind => ({ candidateId: localEffectCandidate(kind, ids[kind]) })) });
   }
 }
 

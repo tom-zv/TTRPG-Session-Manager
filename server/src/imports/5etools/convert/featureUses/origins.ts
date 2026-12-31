@@ -29,7 +29,7 @@ export const origins: ClassUses = {
     key: "merge", name: "Merge with Shadows", timing: "bonus action", note: "In Dim Light or Darkness.",
     steps: [gives(self, effect)], effect: { duration: manual, ...impose("invisible"), ...remind("Ends right after an action, a Bonus Action or a Reaction.") },
   }],
-  "feat:chef|xphb": [{ key: "treat", name: "Bolstering Treat", timing: "bonus action", note: "Whoever eats one of your treats.", steps: [gives(one, { kind: "tempHp", amount: PROFICIENCY })] }],
+  "feat:chef|xphb": [{ key: "treat", name: "Bolstering Treat", note: "Whoever eats one of your treats, as its own Bonus Action.", steps: [gives(one, { kind: "tempHp", amount: PROFICIENCY })] }],
   "feat:crusher|xphb": [onHit("critical", "Crusher: Critical Hit", "On a Critical Hit with Bludgeoning damage.", "Attack rolls against it have Advantage.")],
   "feat:defensive duelist|xphb": [{
     key: "parry", name: "Parry", timing: "reaction", note: "With a Finesse weapon in hand, as a melee attack hits you.",
@@ -44,7 +44,7 @@ export const origins: ClassUses = {
     steps: [gives({ who: "creatures", count: { base: 6 } }, { kind: "tempHp", amount: "byHand" })],
   }],
   "feat:poisoner|xphb": [{
-    key: "poison", name: "Brew Poison", note: "A creature that took damage from the poisoned item. The dose is used up then, or after 1 minute.",
+    key: "poison", name: "Brew Poison", note: "A creature that took damage from the poisoned item. The dose is used up then, or after 1 minute. The poison ignores Resistance.",
     steps: [saves("con", one, { kind: "damage", damageTypes: ["poison"], amount: { dice: { base: 2, sides: 8 } } }, effect)],
     effect: { duration: next("source", "end"), ...impose("poisoned") },
   }],

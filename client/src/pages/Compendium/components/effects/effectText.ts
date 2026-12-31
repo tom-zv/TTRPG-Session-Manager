@@ -4,19 +4,19 @@ import { durationLength } from "shared/domain/dnd5e/effects/words.js";
 
 /** Who made an effect, in a list row. */
 export const makerText = ({ maker }: Pick<LibraryEffect, "maker">, userId: number) =>
-  maker && (maker.id === userId ? "Yours" : `by ${maker.name}`);
+  maker.id === userId ? "Yours" : `by ${maker.name}`;
 
 const listNames = new Intl.ListFormat("en", { type: "conjunction" });
 
 /** Where an effect comes from, and for a GM who has it here. `nameOf` names a character of the party. */
 export function originNote({ maker, sharing }: LibraryEffect, viewer: { id: number; isGm: boolean }, nameOf: (id: number) => string): string {
-  const mine = maker?.id === viewer.id;
+  const mine = maker.id === viewer.id;
   const from = mine ? "Made by you."
-    : maker?.isGm && !viewer.isGm ? "Shared by the GM."
-    : maker ? `Made by ${maker.name}.` : "Made in the app.";
+    : maker.isGm && !viewer.isGm ? "Shared by the GM."
+    : `Made by ${maker.name}.`;
   if (!sharing) return mine && !viewer.isGm ? `${from} The GM can see it too.` : from;
   const given = sharing.characterIds.length > 0 && `Given to ${listNames.format(sharing.characterIds.map(nameOf))}.`;
-  const shared = sharing.campaign ? "Everyone in this campaign can use it." : sharing.campaign === false && !given ? "Not shared in this campaign." : "";
+  const shared = sharing.campaign ? "Everyone in this campaign can use it." : given ? "" : "Not shared in this campaign.";
   return [from, shared, given].filter(Boolean).join(" ");
 }
 

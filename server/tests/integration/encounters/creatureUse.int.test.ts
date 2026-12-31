@@ -68,3 +68,31 @@ test("an action that was changed since the form was filled in is refused, whatev
   expect(await t.left()).toEqual([]);
   expect(await t.apply(now, t.table)).toEqual({ success: true });
 });
+
+test("what goes for a whole action stays with a part of it that is left, apart from the same action used again, and Undo puts it back", async () => {
+  const t = await rays();
+  const shaken: ActionUse = { ...RAYS, steps: [...RAYS.steps, { when: ["targetTurnStart"], targets: { who: "affected" }, test: wis, results: [{ on: "landed", kind: "effect", variant: "stone" }] }] };
+  await t.edit(shaken);
+  const both = () => t.pressed(shaken, [t.row(LIN, "landed"), t.row(ORIN, "landed", { step: 1 })]);
+  await t.accept(both(), t.table);
+  await t.accept(both(), t.table);
+  const common = async () => (await t.stored()).effects!.applications.map(app => !!app.active?.rules.steps.some(({ when }) => when?.includes("targetTurnStart")));
+  expect(await common()).toEqual([true, false, true, false]);
+  const [{ id: applicationId, revision }, { id: stiff }] = (await t.stored()).effects!.applications;
+  await t.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  const [{ operationId: ended }] = await t.entries(t.gm);
+  expect(await common()).toEqual([true, true, false]);
+  // The part that is left does it, and what it leaves belongs to the first use.
+  const step = (await t.stored()).effects!.applications[0].active!.rules.steps.findIndex(({ when }) => when?.includes("targetTurnStart"));
+  const later = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "laterStep", applicationId: stiff, moment: "targetTurnStart" }, payment: { kind: "none" },
+    rows: [t.row(ORIN, "landed", { step })], effect: { kind: "own" } }), t.table);
+  expect((await t.stored()).effects!.applications.map(({ useId }) => useId)).toEqual([applicationId, undefined, expect.any(Number), applicationId]);
+  expect([await t.undo(later, true), await t.undo(ended, true), await common()]).toEqual([true, true, [true, false, true, false]]);
+});
+
+test("a spell applied by hand from a creature says nothing of what follows its end, and from a character it does", async () => {
+  const t = await useTable();
+  const { spell } = t.cast("rush").intent.source as { spell: { id: number; revision: number } };
+  for (const from of [CAPTAIN, LIN]) await t.send({ type: "effect", values: { type: "preset", source: from, effect: { kind: "spell", ...spell }, targets: [{ instanceId: ORIN }] } });
+  expect((await t.stored()).effects!.applications.map(({ source: by, snapshot }) => [by, (snapshot.reminders ?? []).map(({ text: said }) => said)])).toEqual([[CAPTAIN, []], [LIN, ["At the end: Weary."]]]);
+});

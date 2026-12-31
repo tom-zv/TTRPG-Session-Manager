@@ -123,3 +123,13 @@ test("Focused Strike leaves its Disadvantage on a target that cannot be Stunned,
   expect(left("landed", [{ name: "Stunned" }])).toEqual([disadvantage]);
   expect(left("resisted")).toEqual([disadvantage, ["Half Speed. The next attack roll against it has Advantage."]]);
 });
+
+test("whoever eats a treat pays for it and not its cook, brewed poison ignores Resistance, and Mantle of Inspiration reaches somebody", () => {
+  const [treat, poison, mantle] = ["feat:chef|xphb", "feat:poisoner|xphb", "subclassFeature:mantle of inspiration|bard|xphb|glamour|xphb|3|xphb"].map(key => {
+    const metadata: PcCatalogMetadata = {};
+    featureUseGrants(key, metadata);
+    return metadata.uses![0];
+  });
+  expect(treat.timing).toBeUndefined();
+  expect([treat.note, poison.note, mantle.note]).toEqual([expect.stringContaining("its own Bonus Action"), expect.stringContaining("ignores Resistance"), expect.stringContaining("at least one")]);
+});

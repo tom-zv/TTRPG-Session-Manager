@@ -4,7 +4,7 @@ import type { EffectSourceKind, LibraryEffect } from "shared/DTO/effects/library
 import type { EffectRules } from "shared/DTO/effects/types.js";
 import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
-import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
+import { useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
@@ -12,7 +12,6 @@ import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { capitalize } from "src/utils/text.js";
-import { itemScopeLine } from "../items/itemFormat.js";
 import { EffectEmblem } from "./EffectIcon.js";
 import {
   dcText, durationText, ENDINGS, originNote, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS,
@@ -129,12 +128,9 @@ export function EffectReader({ effect, onNavigate, compact = false, headerAction
 }
 
 function Header({ effect, action }: { effect: LibraryEffect; action: React.ReactNode }) {
-  const { preset, gm, basedOn, sharing } = effect;
+  const { preset, basedOn, sharing } = effect;
   const user = useAuth().currentUser;
   const party = useCampaignParty(useSelectedCampaign()?.id ?? null, { enabled: !!sharing?.characterIds.length }).data;
-  const campaigns = useCampaignList();
-  const scopeLine = gm && itemScopeLine({ ...gm, hiddenByFamily: false },
-    id => campaigns.find(campaign => campaign.id === id)?.name ?? `campaign ${id}`);
   return (
     <header className={styles.header}>
       <EffectEmblem {...preset} condition={preset.conditions?.[0]?.name} large />
@@ -143,7 +139,6 @@ function Header({ effect, action }: { effect: LibraryEffect; action: React.React
         {preset.category && <p className={styles.subtitle}>{preset.category} effect</p>}
         {user && <p className={styles.origin}>{originNote(effect, user, id => party?.find(member => member.entityId === id)?.name ?? "a character")}</p>}
         {basedOn && <p className={styles.origin}>Based on <Link to={`/compendium?effect=${basedOn.id}`}>{basedOn.name}</Link></p>}
-        {scopeLine && <p className={styles.scope} role="status">{scopeLine}</p>}
       </div>
       {action && <div className={styles.headerAction}>{action}</div>}
     </header>

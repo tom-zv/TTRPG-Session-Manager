@@ -1,6 +1,6 @@
 import type {
-  EffectCampaignsInput, EffectChoice, EffectChoiceInput, EffectDuplicateInput, EffectEditInput, EffectOffer, EffectRevision,
-  EffectRow, EffectShareInput, EffectSourceKind, EffectSuggestion, EffectVisibilityInput, LibraryEffect,
+  EffectChoice, EffectChoiceInput, EffectDuplicateInput, EffectEditInput, EffectOffer, EffectRevision,
+  EffectRow, EffectShareInput, EffectSourceKind, EffectSuggestion, LibraryEffect,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { inCampaign, readFailure, requestJson } from "src/api/request.js";
@@ -31,8 +31,6 @@ export type EffectWrite =
   | { action: "edit"; id: number; input: EffectEditInput }
   | { action: "duplicate"; id: number; input: EffectDuplicateInput }
   | { action: "share"; id: number; input: EffectShareInput }
-  | { action: "visibility"; id: number; input: EffectVisibilityInput }
-  | { action: "campaigns"; id: number; input: EffectCampaignsInput }
   | { action: "delete"; id: number; input: EffectRevision };
 
 export function writeEffect(campaignId: number | null, command: EffectWrite) {

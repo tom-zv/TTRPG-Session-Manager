@@ -20,7 +20,9 @@ export interface FeatureUse extends UseRules {
   replaces?: string;
   /** The key of another use of the same class that this one is an extra of: chosen in its form and applied after it. */
   with?: string;
-  /** The concentration its user holds ends. */
+  /** Its effect is held by concentration. */
+  concentration?: true;
+  /** The concentration its user holds ends, and nothing takes its place. */
   endsConcentration?: true;
   effect?: FeatureEffect;
 }
@@ -77,7 +79,7 @@ const pricedContent: Check = (value, path) => {
 const extraAlone: Check = (value, path) => {
   const { steps, effect, ...extra } = value as unknown as FeatureUse;
   return [
-    ...(["timing", "cost", "limit", "endsConcentration"] as const).flatMap(field => when(extra[field] === undefined, at(path, field), "This is said by the use it goes with.")),
+    ...(["timing", "cost", "limit", "concentration", "endsConcentration"] as const).flatMap(field => when(extra[field] === undefined, at(path, field), "This is said by the use it goes with.")),
     ...steps.flatMap((step, index) => when(step.when === undefined, at(at(at(path, "steps"), index), "when"), "An extra happens with the use it goes with.")),
     ...(["afterwards", "endsWithoutTempHp", "losesTempHp"] as const).flatMap(field => when(effect?.[field] === undefined, at(at(path, "effect"), field), "This is said by the use it goes with.")),
   ];
@@ -86,7 +88,7 @@ const extraAlone: Check = (value, path) => {
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
   cost: optional(cost), limit: optional(oneOf("turn")), replaces: optional(useKey), with: optional(useKey),
-  endsConcentration: optional(oneOf(true)), ...fields,
+  concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
   ...value.with === undefined ? [] : extraAlone(value, path),
   ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);
@@ -105,10 +107,10 @@ export function validateFeatureUses(input: unknown, path = ""): WriteValidation<
 }
 
 /** What a use costs, how often it can be made and which other it belongs to, in a few words. */
-export function termsOfUse({ cost, limit, with: main, replaces }: FeatureUse): string[] {
+export function termsOfUse({ cost, limit, concentration, with: main, replaces }: FeatureUse): string[] {
   const words = (key: string) => key.replaceAll("-", " ");
   const each = [cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
-  return [...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [],
+  return [...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [],
     ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];
 }
 

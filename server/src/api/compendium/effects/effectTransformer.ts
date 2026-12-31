@@ -4,7 +4,7 @@ import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { spellEffectPreset } from "shared/domain/dnd5e/spellEffect.js";
 import type { SpellEffectRow } from "../spells/spellModel.js";
 import { spellOrigin } from "../spells/spellTransformer.js";
-import { isShared, type EffectRow, type EffectViewer } from "./effectModel.js";
+import type { EffectRow, EffectViewer } from "./effectModel.js";
 
 /** Descriptions and references may describe any linked source. Only expose them
  * when the viewer can read every link, including those on shared homebrew. */
@@ -18,34 +18,20 @@ export function projectPreset(preset: EffectPreset, visible: EffectSource[]): Ef
   return projected;
 }
 
-/** Who made it, unless nobody owns it. */
-export const effectMaker = ({ owner_id: id, owner_name: name, owner_is_gm }: EffectRow): EffectMaker | undefined =>
-  id === null || name === null ? undefined : { id, name, ...(owner_is_gm && { isGm: true as const }) };
+export const effectMaker = ({ owner_id: id, owner_name: name, owner_is_gm }: EffectRow): EffectMaker =>
+  ({ id, name, ...(owner_is_gm && { isGm: true as const }) });
 
 export function toLibraryEffect(
   row: EffectRow, viewer: EffectViewer, preset: EffectPreset, basedOn?: LibraryEffect["basedOn"],
 ): LibraryEffect {
   // Only resolve the already authorized projection, never row.preset.sources.
   const sourceLinks = preset.sources?.map(effectSourceRecord);
-  const maker = effectMaker(row);
-  const homebrew = row.owner_id !== null;
   return {
-    kind: "library", id: row.id, revision: row.revision, preset, ...(maker && { maker }),
+    kind: "library", id: row.id, revision: row.revision, preset, maker: effectMaker(row),
     ...(sourceLinks?.length && { sourceLinks }),
     ...(basedOn && { basedOn }),
     ...(viewer.isGm && viewer.campaignId !== null && {
-      sharing: {
-        ...(homebrew && { campaign: isShared(row) }),
-        characterIds: [...row.character_ids ?? []].sort((a, b) => a - b),
-      },
-    }),
-    ...(viewer.isGm && !homebrew && {
-      gm: {
-        hidden: Boolean(row.campaign_hidden ?? row.is_hidden),
-        ...(row.availability === "listed"
-          ? { campaignIds: (row.campaign_ids ?? []).sort((a, b) => a - b) }
-          : { libraryHidden: Boolean(row.is_hidden), ...(row.campaign_hidden !== null && { overridden: true }) }),
-      },
+      sharing: { campaign: !!row.shared, characterIds: [...row.character_ids ?? []].sort((a, b) => a - b) },
     }),
   };
 }
