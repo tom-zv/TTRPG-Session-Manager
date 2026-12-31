@@ -1,5 +1,7 @@
 import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
+import type { RosterState } from "./rosterTypes.js";
+import { turnOccurrence } from "./turnSlots.js";
 
 /** The three that a turn gives and that can be marked by hand. */
 export const TURN_KINDS = ["action", "bonus", "reaction"] as const;
@@ -18,7 +20,8 @@ export interface Spend {
   on?: string;
 }
 
-/** What was spent, by `member:start:kind:number`. It is filed under the turn that gave it, so a new turn clears nothing. */
+/** What was spent, by `member:start:kind:number`. It is filed under the turn that gave it, or for a limit of
+ * once per turn the one being played, so a new turn clears nothing. */
 export type Spends = Record<string, Spend>;
 
 /** What a sender saw. A new turn or another spend makes it out of date. */
@@ -41,6 +44,12 @@ export function turnAllowance(_state: Board, _member: Member, _kind: string): nu
   return 1;
 }
 
+/**
+ * A combatant as the turn being played counts for them, whoever takes it: for what is limited to once per turn. Every function
+ * here takes it in place of the member, with any kind, such as the name of a use.
+ */
+export const inThisTurn = (state: RosterState, { instanceId }: Pick<Member, "instanceId">): Member => ({ instanceId, lastStart: turnOccurrence(state)?.id ?? 0 });
+
 export interface SpendStatus extends SpendSeen {
   allowance: number;
   spent: boolean;
@@ -48,16 +57,17 @@ export interface SpendStatus extends SpendSeen {
 
 const keyOf = ({ instanceId, lastStart }: Member, kind: string, number: number) => `${instanceId}:${lastStart}:${kind}:${number}`;
 
+/** The kind can be a name with a colon of its own. */
 export function spendParts(key: string) {
-  const [instanceId, start, kind] = key.split(":");
-  return { instanceId: Number(instanceId), start: Number(start), kind };
+  const [, instanceId, start, kind, number] = /^(\d+):(\d+):(.*):(\d+)$/s.exec(key)!;
+  return { instanceId: Number(instanceId), start: Number(start), kind, number: Number(number) };
 }
 
 /** The numbers taken, lowest first. An undone one leaves a gap. */
-const taken = ({ spends = {} }: Board, member: Member, kind: string) => {
-  const prefix = keyOf(member, kind, 0).slice(0, -1);
-  return Object.keys(spends).flatMap(key => key.startsWith(prefix) ? [Number(key.slice(prefix.length))] : []).sort((a, b) => a - b);
-};
+const taken = ({ spends = {} }: Board, { instanceId, lastStart }: Member, kind: string) => Object.keys(spends).flatMap(key => {
+  const parts = spendParts(key);
+  return parts.instanceId === instanceId && parts.start === lastStart && parts.kind === kind ? [parts.number] : [];
+}).sort((a, b) => a - b);
 
 export function spendStatus(state: Board, member: Member, kind: string, allowance = turnAllowance(state, member, kind)): SpendStatus {
   const { length: count } = taken(state, member, kind);
@@ -75,8 +85,9 @@ export function spendSeen(state: Board, member: Member, kind: string): SpendSeen
 /** "Bonus action already used: Healing Word". Nothing while there is one left. A mark by hand has no name. */
 export function spentText(state: Board, member: Member, kind: string): string | undefined {
   if (!isSpent(state, member, kind)) return undefined;
-  const names = new Set(taken(state, member, kind).flatMap(number => state.spends?.[keyOf(member, kind, number)].on ?? []));
-  return `${spendLabel(kind)} already used${names.size ? `: ${[...names].join(", ")}` : ""}`;
+  const label = spendLabel(kind), names = new Set(taken(state, member, kind).flatMap(number => state.spends?.[keyOf(member, kind, number)].on ?? []));
+  names.delete(label);
+  return `${label} already used${names.size ? `: ${[...names].join(", ")}` : ""}`;
 }
 
 /** Takes the lowest free number, also past the allowance, so every spend is a record of its own. */

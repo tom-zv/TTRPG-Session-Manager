@@ -2,13 +2,13 @@ import { PartialEntityHandlerMap } from "../types.js";
 import { replayRosterChange, rosterState } from "../../combat/rosterReplay.js";
 import { normalizeEffects, seedEffectCarry } from "../../combat/legacyConditions.js";
 import { projectBoard } from "../../combat/applicationEvents.js";
-import { spend, unspend } from "../../combat/turnSpends.js";
+import { inThisTurn, spend, unspend } from "../../combat/turnSpends.js";
 import { effectClock } from "../../combat/timing.js";
 
 export const statHandlers = {
   setSpend(state, entity, event): void {
-    const { kind, used, on } = event.values;
-    state.spends = used ? spend(state, entity, kind, on) : unspend(state, entity, kind);
+    const { kind, used, on, thisTurn } = event.values, holder = thisTurn ? inThisTurn(rosterState(state), entity) : entity;
+    state.spends = used ? spend(state, holder, kind, on) : unspend(state, holder, kind);
   },
   namedReaction(state, entity, event): void {
     state.spends = spend(state, entity, "reaction", event.values.use?.name);

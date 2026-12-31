@@ -65,8 +65,10 @@ export type DnD5eEncounterEvent =
   /** Replay only. A resolved cast or the third actual success stops further saves. */
   | TargetedEventBase<'stabilize'>
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
-  /** Spends or clears one action, bonus action or reaction. */
+  /** Spends or clears one action, bonus action or reaction, or marks what a turn allows once. */
   | TargetedEventBase<'setSpend', { kind: string; used: boolean;
+      /** The server alone writes it: filed under the turn being played, not the combatant's own. */
+      thisTurn?: true;
       /** Every request says what its sender saw. Absent on what the server adds to another request. */
       seen?: SpendSeen;
       /** The server alone writes it. */

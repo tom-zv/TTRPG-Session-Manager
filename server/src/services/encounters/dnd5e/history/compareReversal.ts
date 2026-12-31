@@ -305,6 +305,7 @@ export function compareReversal({ before, after, targets, history, viewer, profi
 function compareSpends(before: RestoredState, was: DnD5eEntityState, after: RestoredState, is: DnD5eEntityState) {
   const keys = Object.keys({ ...before.spends, ...after.spends }).filter(key => spendParts(key).instanceId === is.instanceId);
   const kinds = new Set(keys.map(key => spendParts(key).kind));
+  const playing = turnOccurrence(rosterState(after))?.id;
   const compare = (old: DnD5eEntityState, now: DnD5eEntityState, earlier: boolean) => [...kinds].flatMap(kind => {
     const a = spendStatus(before, old, kind), b = spendStatus(after, now, kind);
     return a.count === b.count ? [] : [{ kind, before: a.spent, after: b.spent, earlier }];
@@ -312,7 +313,7 @@ function compareSpends(before: RestoredState, was: DnD5eEntityState, after: Rest
   const current = compare(was, is, false);
   if (was.lastStart !== is.lastStart) return current;
   const past = new Set(keys.map(key => spendParts(key).start).filter(start => start !== is.lastStart));
-  return [...current, ...[...past].flatMap(lastStart => compare({ ...was, lastStart }, { ...is, lastStart }, true))];
+  return [...current, ...[...past].flatMap(lastStart => compare({ ...was, lastStart }, { ...is, lastStart }, lastStart !== playing))];
 }
 
 interface EffectRow { id: number; recipientId?: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }

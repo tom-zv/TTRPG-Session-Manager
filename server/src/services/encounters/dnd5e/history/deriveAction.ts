@@ -704,9 +704,9 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // A spend rests on the turn it is filed under. A turn that begins looks at no spend, so none is in its way.
     const spends = spendDelta(before, state);
     for (const key of Object.keys({ ...spends?.before, ...spends?.after })) {
-      const { instanceId, start } = spendParts(key);
+      const { start } = spendParts(key);
       write.add(`spend:${key}`);
-      if (start) read.add(`began:${instanceId}:${start}`);
+      if (start) for (const row of state.entityStates) if (row.lastStart === start) read.add(`began:${row.instanceId}:${start}`);
     }
     if (before.phase === "running") observeEndings(event, before, rosterState(state), read);
     if (placement) {

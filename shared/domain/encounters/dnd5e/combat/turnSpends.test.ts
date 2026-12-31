@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { entity, state } from "../testSupport.js";
-import { spend, spendStatus, spentText, unspend } from "./turnSpends.js";
+import { rosterState } from "./rosterReplay.js";
+import { inThisTurn, spend, spendParts, spendStatus, spentText, unspend } from "./turnSpends.js";
 
 const member = entity({ instanceId: 4, lastStart: 6 });
 
@@ -36,4 +37,15 @@ test("the warning names everything it went on, once each, and says nothing while
   for (const name of ["Lay on Hands", "Healing Word", "Lay on Hands"]) board.spends = spend(board, member, "bonus", name);
   expect(spentText(board, member, "bonus")).toBe("Bonus action already used: Lay on Hands, Healing Word");
   expect(spentText(board, member, "action")).toBeUndefined();
+});
+
+test("what a turn allows once counts on anybody's turn, and is free again on the next one without the member's own beginning", () => {
+  const board = rosterState(state(2));
+  const during = (id: number | null) => ({ ...board, roster: { ...board.roster, schedule: { ...board.roster.schedule, occurrence: id === null ? undefined : { id, position: "member:1", reached: 10 } } } }) as typeof board;
+  const [now, next] = [during(8), during(9)];
+  const spends = spend({}, inThisTurn(now, member), "Blow: hard", "Blow: hard");
+  expect(Object.keys(spends).map(spendParts)).toEqual([{ instanceId: 4, start: 8, kind: "Blow: hard", number: 1 }]);
+  expect(spentText({ spends }, inThisTurn(now, member), "Blow: hard")).toBe("Blow: hard already used");
+  expect([inThisTurn(next, member), inThisTurn(now, { instanceId: 5 }), member].map(who => spendStatus({ spends }, who, "Blow: hard").count)).toEqual([0, 0, 0]);
+  expect(spendStatus({ spends }, inThisTurn(now, member), "Blow").count).toBe(0);
 });
