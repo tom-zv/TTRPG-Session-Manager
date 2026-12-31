@@ -216,13 +216,18 @@ export const SpellTagRows: React.FC = () => {
   const edit = useActiveSpellEdit();
   const liveAt = useSpellLiveRegion();
   const { attacks, ...derived } = castTags(edit.draft.cast);
+  // A tag that was added as well shows once, as the one that can be removed.
+  const fromSteps = (spec: SpellTokens) => {
+    const added = spec.read(edit.draft).map(tag => tag.toLowerCase());
+    return (derived[spec.id as keyof typeof derived] ?? []).filter(tag => !added.includes(tag));
+  };
   const attack = ATTACK_FIELD.options?.find(option => option.value === edit.draft.attack)?.label ?? edit.draft.attack;
   return (
     <dl className={styles.tagRows}>
       {SPELL_TAG_LISTS.map(spec => (
         <div key={spec.id}>
           <dt>{spec.label}</dt>
-          <dd><FromSteps tags={derived[spec.id as keyof typeof derived] ?? []} /><TagListValue spec={spec} /></dd>
+          <dd><FromSteps tags={fromSteps(spec)} /><TagListValue spec={spec} /></dd>
         </div>
       ))}
       <div>

@@ -34,6 +34,10 @@ describe("a step in its form", () => {
     expect(placeStep(cast, index, stepToForm(steps[index]), "")).toEqual({ ok: true, cast });
   });
 
+  test("is refused when it never happens", () => {
+    expect(placeStep(cast, 0, { ...stepToForm(steps[0]), when: [] }, "")).toMatchObject({ ok: false, issues: [{ path: "when", message: "Choose at least one." }] });
+  });
+
   test.each<[string, Partial<typeof STEP_SHAPES.save.results[0]>, string]>([
     ["no roll", {}, "results.0.amount"],
     ["a roll nobody can read", { amount: "8d" }, "results.0.amount"],

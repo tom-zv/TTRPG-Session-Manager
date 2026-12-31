@@ -277,7 +277,7 @@ export const ItemEffectsField: React.FC = () => {
               </EditTarget>
               <RemoveLiveEntry
                 label={`Remove effect ${text}`}
-                onRemove={() => edit.commit({ effects: effects.filter((_, other) => other !== index) })}
+                onRemove={() => edit.commit(latest => ({ effects: latest.effects?.filter((_, other) => other !== index) }))}
                 focusId="effects"
               />
             </span>

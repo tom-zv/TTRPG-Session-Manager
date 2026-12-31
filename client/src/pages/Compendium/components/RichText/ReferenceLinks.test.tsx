@@ -15,7 +15,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ReferenceVisit } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
-import { SheetEditContext, type SheetEditApi } from "../sheetEditor/SheetEditContext.js";
+import { patchFor, SheetEditContext, type SheetEditApi } from "../sheetEditor/SheetEditContext.js";
 import { LiveSourceText } from "../sheetEditor/live/LiveSourceText.js";
 import { OptionPreview } from "../pcSheet/features/OptionLibrary.js";
 import { PlayerDetails } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.js";
@@ -403,7 +403,7 @@ const SourceField = () => {
     activeId: null, narrow: false, presentation: "live", viewer, commitRef, focusOpenRef, editorFocusId: null, pendingLive: [], carriedId: null,
     open: () => true, close: () => undefined, closeTo: () => undefined, switchTo: () => undefined, takeFocus: () => false,
     claim: () => true, registerLive: () => () => undefined, requestLiveFocus: () => undefined,
-    draft, modes: {}, commit: patch => { setDraft(current => ({ ...current, ...patch })); return undefined; },
+    draft, modes: {}, commit: patch => { setDraft(current => ({ ...current, ...patchFor(patch, current) })); return undefined; },
   };
   return (
     <SheetEditContext.Provider value={edit}>

@@ -50,6 +50,13 @@
   opacity: 0.35;
 }
 
+@media (pointer: coarse) {
+  .tool {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .add {
   display: flex;
   flex-wrap: wrap;

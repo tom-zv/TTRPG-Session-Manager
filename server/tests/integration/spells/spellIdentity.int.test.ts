@@ -754,6 +754,14 @@ describe('official versions, copies and usage', () => {
     expect(edited).toMatchObject({ damageTypes: ['cold'], saves: ['constitution', 'wisdom'], conditions: ['restrained'] });
     expect(addedSpellTags(edited)).toEqual({ damageTypes: [], saves: ['wisdom'], conditions: [] });
     expect((await list())[0]).toMatchObject({ damageTypes: ['cold'], saves: ['constitution', 'wisdom'] });
+    // An added attack counts until a step attacks, whoever writes it.
+    const attacks = async (steps: SpellCast['steps']) => {
+      await put(id, { ...asInput(edited), attack: 'melee', cast: { ...cast, steps } }).expect(200);
+      const [rows] = await dnd5ePool.query<RowDataPacket[]>("SELECT tag FROM spell_tags WHERE spell_id = ? AND tag_type = 'attack'", [id]);
+      return [(await read(id)).attack, ...rows.map(({ tag }) => tag)];
+    };
+    expect(await attacks(cast.steps)).toEqual(['melee', 'melee']);
+    expect(await attacks([{ ...cast.steps[0], test: { kind: 'attack', reach: 'ranged' } }])).toEqual(['ranged', 'ranged']);
     await post(`/${id}/reset`).expect(200);
     expect(await read(id)).toMatchObject({ damageTypes: ['fire'], saves: ['dexterity', 'wisdom'], conditions: [] });
   });

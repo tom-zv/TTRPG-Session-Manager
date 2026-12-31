@@ -13,7 +13,7 @@ import {
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { NARROW_BROWSER_QUERY } from "../browser/BrowserLayout.js";
-import type { EditorBuffer, SheetEditApi } from "./SheetEditContext.js";
+import { patchFor, type EditorBuffer, type SheetEditApi } from "./SheetEditContext.js";
 import { handleSheetEditorKeyDown, useSheetHistory, type SheetHistory } from "./SheetEditorToolbar.js";
 import { firstIssueJump, type IssueJump, type PlacedIssue } from "./issues.js";
 import type { SheetDraftAction, SheetDraftState } from "./sheetDraft.js";
@@ -206,8 +206,8 @@ export const useRecordEditor = <Draft extends { name?: string }, Modes, State ex
 
   useImperativeHandle(ref, () => ({ settle }), [settle]);
   const commit = useCallback<SheetEditApi<Draft, Modes>["commit"]>(
-    (patch, modes) => (saving ? savingMessage : dispatch({ type: "commit", patch, modes })),
-    [dispatch, saving, savingMessage],
+    (patch, modes) => (saving ? savingMessage : dispatch({ type: "commit", patch: patchFor(patch, draftOf(latestRef.current)), modes })),
+    [dispatch, draftOf, saving, savingMessage],
   );
   // Input left open when this editor unmounts (Back, a breakpoint) stays in `buffer` for the next
   // mount. Controlled navigation settles it first, and an invalid value keeps that navigation in place.

@@ -36,12 +36,29 @@ test.each<[string, CastStep, number]>([
     ...blast, when: ["enters", "targetTurnEnd"], test: { kind: "save", ability: "con" },
     results: [{ on: "landed", kind: "damage", damageTypes: ["poison"], amount: { flat: { base: 5 } }, half: true }, { on: "landed", kind: "effect" }],
   }, 3],
+  ["When something sets it off · Each target · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level", { ...blast, when: ["trigger"] }, 3],
 ])("a step reads as one line: %s", (line, step, level) => {
   expect(castStepText(step, { level, effect: held })).toBe(line);
 });
 
+const left = { on: "always", kind: "effect" } as const;
+const ends: CastStep["results"][number] = { on: "always", kind: "end", conditions: ["poisoned"] };
+const named = (...keys: string[]): SpellEffect => ({ duration: { kind: "manual" }, variants: keys.map(key => ({ key, name: `Part ${key}`, rules: {} })) });
+
+test.each<[string, CastStep["results"], SpellEffect]>([
+  ["Self · Its effect", [left], named("a")],
+  ["Self · One of its effects", [left], named("a", "b")],
+  ["Self · Ends Poisoned and leaves its effect", [ends, left], named("a")],
+  ["Self · Ends Poisoned and leaves Part a", [ends, { ...left, variant: "a" }], named("a")],
+  ["Self · Leaves its effect and gives temporary Hit Points entered by hand", [left, { on: "always", kind: "tempHp", amount: "byHand" }], named("a")],
+  ["Self · 2 fire and Paralyzed", [{ on: "always", kind: "damage", damageTypes: ["fire"], amount: { flat: { base: 2 } } }, left], held],
+])("an effect is never what the step ends or heals: %s", (line, results, effect) => {
+  expect(castStepText({ targets: { who: "self" }, test: null, results }, { level: 1, effect })).toBe(line);
+});
+
 test("an effect reads as one line, with what a higher slot changes", () => {
   expect(spellEffectText(held)).toBe("1 hour · Paralyzed · Wisdom save at the end of the target’s turn ends it · 8 hours from slot level 5");
+  expect(spellEffectText({ duration: { kind: "manual" }, bySlot: [{ from: 5 }] })).toBe(spellEffectText({ duration: { kind: "manual" } }));
 });
 
 test("tags come from the steps and the effect, and the rest were added by a person", () => {

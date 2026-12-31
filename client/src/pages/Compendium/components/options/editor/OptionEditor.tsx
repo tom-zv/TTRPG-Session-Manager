@@ -18,7 +18,7 @@ import { AddToList } from "../../sheetEditor/AddToList.js";
 import { placeIssues } from "../../sheetEditor/issues.js";
 import { LiveSelect, LiveSpecField, LiveTokenList } from "../../sheetEditor/live/LiveField.js";
 import { PlacementFields } from "../../sheetEditor/PlacementFields.js";
-import { hasOpenInput, SheetEditContext } from "../../sheetEditor/SheetEditContext.js";
+import { hasOpenInput, patchFor, SheetEditContext } from "../../sheetEditor/SheetEditContext.js";
 import { SheetEditorToolbar, handleSheetEditorKeyDown, useSheetHistory } from "../../sheetEditor/SheetEditorToolbar.js";
 import { createSheetDraftReducer, type SheetDraftAction } from "../../sheetEditor/sheetDraft.js";
 import { useOpenEditor } from "../../sheetEditor/useOpenEditor.js";
@@ -142,9 +142,9 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
   }, [latest, pruneLive, serial]);
   const commit = useCallback<OptionEditApi["commit"]>((patch, modes) => {
     if (saving) return "The option is being saved.";
-    dispatch({ type: "commit", patch, modes });
+    dispatch({ type: "commit", patch: patchFor(patch, latest().draft), modes });
     return undefined;
-  }, [dispatch, saving]);
+  }, [dispatch, latest, saving]);
   const setProgress = (save: OptionSaveProgress) => updateOptionSlot(serial, () => ({ save }));
 
   const api = useMemo<OptionEditApi>(() => ({

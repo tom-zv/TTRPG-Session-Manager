@@ -3,7 +3,7 @@ import { FiTrash2, FiX } from "react-icons/fi";
 import { isStandardCondition, STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { CAST_ABILITIES, MOMENTS, type CastTest, type SpellEffect } from "shared/domain/dnd5e/spellCast.js";
-import { growthNote, LIFE_NAMES, MOMENT_NAMES, OUTCOME_NAMES } from "shared/domain/dnd5e/spellCastText.js";
+import { growthNote, LIFE_NAMES, MOMENT_NAMES, OUTCOME_NAMES, uncountedText } from "shared/domain/dnd5e/spellCastText.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { Button } from "src/components/Button/Button.js";
 import { capitalize } from "src/utils/text.js";
@@ -195,25 +195,24 @@ export const CastStepEditor: React.FC<{ index: number; start?: StepForm }> = ({ 
     return false;
   };
   useEffect(() => {
-    if (issues.length > 0) focusOpenRef.current?.(null);
+    if (issues.length > 0) focusOpenRef.current?.(fieldOf(issues[0].path));
   }, [issues, focusOpenRef]);
 
   const problems: Problems = field => {
     const found = issues.find(issue => fieldOf(issue.path) === field);
     return found && { id: `${errorId}-${field}`, message: found.message };
   };
-  const shown = /^(targets\.(count|growth|creatureTypes)|test\.atMost|results\.\d+\.(amount|growth|damageTypes|conditions))$/;
+  const shown = /^(when|targets\.(count|growth|creatureTypes)|test\.atMost|results\.\d+\.(amount|growth|damageTypes|conditions))$/;
   const elsewhere = issues.find(issue => !shown.test(fieldOf(issue.path)));
 
   const { who, test, when, results } = form;
-  const later = !when.includes("cast") && !when.includes("enters");
   const limit = problems("test.atMost");
   return (
     <PopoverForm onApply={apply} error={elsewhere?.message}>
       <Field label="Targets">
         {id => <Select id={id} value={who} onChange={value => set({ who: value as StepForm["who"] })} choices={[
           { value: "creatures", label: "A number of creatures" },
-          { value: "area", label: later ? "The creature it happens to" : "Everyone in the area" },
+          { value: "area", label: uncountedText(when) },
           { value: "self", label: "Self" },
           ...(cast.effect || who === "affected" ? [{ value: "affected", label: "Those under the effect" }] : []),
         ]} />}
@@ -251,8 +250,8 @@ export const CastStepEditor: React.FC<{ index: number; start?: StepForm }> = ({ 
         </details>
       )}
       <details className={styles.more} open={opened.when || undefined}>
-        <summary>When it happens</summary>
-        <div role="group" aria-label="When it happens" className={styles.moments}>
+        <summary data-sheet-field-id="when">When it happens</summary>
+        <div role="group" aria-label="When it happens" aria-describedby={problems("when")?.id} className={styles.moments}>
           {MOMENTS.map(moment => (
             <Check key={moment} checked={when.includes(moment)}
               onChange={checked => set({ when: checked ? MOMENTS.filter(other => other === moment || when.includes(other)) : when.filter(other => other !== moment) })}>
@@ -261,6 +260,7 @@ export const CastStepEditor: React.FC<{ index: number; start?: StepForm }> = ({ 
           ))}
         </div>
       </details>
+      <Problem of={problems("when")} />
     </PopoverForm>
   );
 };

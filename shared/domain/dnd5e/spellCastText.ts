@@ -44,26 +44,31 @@ export function amountText({ dice, flat, modifier }: Amount, key: keyof Growing 
 export const testText = (test: CastTest): string => test.kind === "attack" ? `${capitalize(test.reach)} spell attack`
   : test.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : `${test.atMost} Hit Points or fewer`;
 
-function targetsText(targets: CastTargets, when: readonly Moment[] = ["cast"]): string {
+/** Those a step reaches without a count. Later it may be an area or one creature, and the format does not say which. */
+export const uncountedText = (when: readonly Moment[] = ["cast"]) => when.includes("cast") || when.includes("enters") ? "Area" : "Each target";
+
+function targetsText(targets: CastTargets, when?: readonly Moment[]): string {
   if (targets.who === "self") return "Self";
   if (targets.who === "affected") return "Those under the effect";
   const { count, repeat, creatureTypes } = targets;
   const kinds = creatureTypes && any.format(names(creatureTypes));
   if (count === null) {
-    const place = when.includes("cast") || when.includes("enters") ? "Area" : "The creature";
+    const place = uncountedText(when);
     return kinds ? `${place}, only ${kinds}` : place;
   }
   const noun = kinds ?? `${repeat ? "target" : "creature"}${count.base === 1 ? "" : "s"}`;
   return `${count.base} ${noun}${repeat ? ", repeats allowed" : ""}`;
 }
 
-function leftText(effect: SpellEffect | undefined, key: string | undefined): string {
-  if (key !== undefined) return effect?.variants?.find(variant => variant.key === key)?.name ?? key;
-  if (effect?.conditions?.length) return all.format(names(effect.conditions.map(({ name }) => name)));
-  return effect?.variants ? "one of its effects" : "its effect";
+/** `beside`: the other results in the same phrase. "Leaves" keeps the effect from reading as what they heal or end. */
+function leftText(effect: SpellEffect | undefined, key: string | undefined, beside: readonly CastResult[]): string {
+  const name = key !== undefined ? effect?.variants?.find(variant => variant.key === key)?.name ?? key
+    : effect?.conditions?.length ? all.format(names(effect.conditions.map(condition => condition.name))) : undefined;
+  const leaves = beside.some(({ kind }) => name === undefined || ["heal", "tempHp", "end"].includes(kind)) ? "leaves " : "";
+  return leaves + (name ?? ((effect?.variants?.length ?? 0) > 1 ? "one of its effects" : "its effect"));
 }
 
-function resultText(result: CastResult, effect: SpellEffect | undefined): string {
+function resultText(result: CastResult, effect: SpellEffect | undefined, beside: readonly CastResult[]): string {
   switch (result.kind) {
     case "damage": return `${amountText(result.amount)} ${any.format(result.damageTypes)}`;
     case "heal":
@@ -72,7 +77,7 @@ function resultText(result: CastResult, effect: SpellEffect | undefined): string
       const points = `${result.shared ? "shared " : ""}${result.kind === "heal" ? "" : "temporary "}Hit ${amount === "1" ? "Point" : "Points"}`;
       return `${result.kind === "heal" ? "heals" : "gives"} ${amount === "full" ? `all ${points}` : amount === "byHand" ? `${points} entered by hand` : `${amount} ${points}`}`;
     }
-    case "effect": return leftText(effect, result.variant);
+    case "effect": return leftText(effect, result.variant, beside);
     case "end": return result.conditions ? `ends ${(result.one ? any : all).format(names(result.conditions))}` : "ends an effect";
     case "life": return LIFE_NAMES[result.becomes];
   }
@@ -103,20 +108,19 @@ function growthTexts({ targets, results }: CastStep, level: number): string[] {
 export function castStepText(step: CastStep, { level, effect }: { level: number; effect?: SpellEffect }): string {
   const { when, targets, test, results } = step;
   const moments = when?.map(moment => MOMENT_NAMES[moment]).map(name => name.charAt(0).toLowerCase() + name.slice(1));
-  const outcomes: { on: string; texts: string[] }[] = [];
+  const outcomes: { on: string; together: CastResult[] }[] = [];
   for (const result of results) {
     const on = outcomeText(result, test);
-    const text = resultText(result, effect);
-    if (outcomes.at(-1)?.on === on) outcomes.at(-1)!.texts.push(text);
-    else outcomes.push({ on, texts: [text] });
+    if (outcomes.at(-1)?.on === on) outcomes.at(-1)!.together.push(result);
+    else outcomes.push({ on, together: [result] });
   }
   return [
     ...(moments ? [capitalize(any.format(moments))] : []),
     targetsText(targets, when),
     ...(test ? [testText(test)] : []),
-    ...outcomes.map(({ on, texts }) => all.format(texts) + on),
+    ...outcomes.map(({ on, together }) => all.format(together.map(result => resultText(result, effect, together.filter(other => other !== result)))) + on),
     ...growthTexts(step, level),
-  ].map((part, index) => index === 0 ? part : part.replace(/^(heals|gives|ends|its|one)\b/, capitalize)).join(" · ");
+  ].map((part, index) => index === 0 ? part : part.replace(/^(heals|gives|ends|leaves|its|one)\b/, capitalize)).join(" · ");
 }
 
 const turnText = ({ anchor, boundary }: EffectTiming) =>
@@ -124,14 +128,15 @@ const turnText = ({ anchor, boundary }: EffectTiming) =>
 
 /** One line for what the spell leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
 export function spellEffectText({ duration, conditions = [], saves = [], variants, bySlot = [] }: SpellEffect): string {
-  const bands = bySlot.map(({ from, duration: longer, concentration }) =>
+  const changes = bySlot.filter(({ duration: longer, concentration }) => longer || concentration === false);
+  const bands = changes.map(({ from, duration: longer, concentration }) =>
     `${[longer && durationLength(longer, "caster"), concentration === false && "no concentration"].filter(Boolean).join(", ")} from slot level ${from}`);
   return [
     durationLength(duration, "caster"),
     ...(conditions.length > 0 ? [all.format(names(conditions.map(({ name }) => name)))] : []),
     ...saves.map(save => `${ABILITY_NAMES[save.ability]} save at ${turnText(save)}${save.onSuccess === "manual" ? "" : " ends it"}`),
     ...(variants ? [any.format(variants.map(({ name }) => name))] : []),
-    ...(bands.length > 2 ? [`Longer from slot level ${bySlot[0].from}`] : bands),
+    ...(bands.length > 2 ? [`Longer from slot level ${changes[0].from}`] : bands),
   ].join(" · ");
 }
 

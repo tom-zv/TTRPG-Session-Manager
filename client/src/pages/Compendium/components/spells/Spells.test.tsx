@@ -5,7 +5,7 @@ import { StrictMode } from "react";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
-import type { CastStep } from "shared/domain/dnd5e/spellCast.js";
+import type { CastStep, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
@@ -222,7 +222,7 @@ describe("GM editing on the spell sheet", () => {
     const fields = await startEditing("Fireball");
     await user.click(fields.getByRole("button", { name: "+ save" }));
     const editor = popover("Edit save");
-    expect(editor.getByRole("combobox", { name: "Targets" })).toHaveDisplayValue("Everyone in the area");
+    expect(editor.getByRole("combobox", { name: "Targets" })).toHaveDisplayValue("Area");
     expect(editor.getByRole("combobox", { name: "Roll" })).toHaveDisplayValue("Dexterity save");
     expect(editor.getByRole("checkbox", { name: "Half damage on a success" })).toBeChecked();
     await user.selectOptions(editor.getByRole("combobox", { name: "damage type" }), "Fire");
@@ -283,6 +283,64 @@ describe("GM editing on the spell sheet", () => {
         effect: { duration: { kind: "manual" }, conditions: [{ name: "restrained" }, { name: "prone" }] },
       },
     });
+  });
+
+  test("slot levels of an effect can be edited, added and removed", async () => {
+    const user = userEvent.setup();
+    const lasts = (count: number) => ({ kind: "minutes", count, anchor: "source", boundary: "start" }) as const;
+    const effect: SpellEffect = {
+      duration: lasts(60), variants: [{ key: "mark", name: "Mark", rules: {} }], bySlot: [{ from: 5, duration: lasts(480) }, { from: 7, duration: lasts(1440) }],
+    };
+    const library = serveSpells([{ ...fireball, cast: { steps: [], effect } }]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const fields = await startEditing("Fireball");
+    await user.click(fields.getByRole("button", { name: /^Edit Effect/ }));
+    const editor = within(screen.getByRole("dialog"));
+    const slots = () => editor.getAllByRole("spinbutton", { name: "From slot level" });
+    await user.clear(slots()[1]);
+    await user.type(slots()[1], "5");
+    // The problem is with the base, wherever Done was pressed.
+    await user.click(editor.getByRole("button", { name: "Mark" }));
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    expect(editor.getAllByText("Expected rising slot levels up to 9.")[0]).toBeVisible();
+    await user.clear(slots()[1]);
+    await user.type(slots()[1], "8");
+    const add = editor.getByRole("button", { name: "Add slot level" });
+    await user.click(add);
+    expect(slots().map(input => (input as HTMLInputElement).value)).toEqual(["5", "8", "9"]);
+    expect(add).toBeDisabled();
+    await user.click(editor.getAllByRole("checkbox", { name: "Needs no concentration" })[2]);
+    await user.click(editor.getAllByRole("button", { name: "Remove slot level" })[0]);
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    expect(fields.getByRole("button", { name: "Edit Effect, 1 hour · Mark · 1 day from slot level 8 · no concentration from slot level 9" })).toBeVisible();
+    await user.click(saveButton());
+    await waitFor(() => expect(library.writes).toHaveLength(1));
+    expect(library.writes[0].body.cast.effect).toEqual({ ...effect, bySlot: [{ from: 8, duration: lasts(1440) }, { from: 9, concentration: false }] });
+  });
+
+  test("Move, Remove and removing the effect keep what an open editor holds", async () => {
+    const user = userEvent.setup();
+    const strike = (type: string): CastStep => ({
+      targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "damage", damageTypes: [type], amount: { flat: { base: 5 } } }],
+    });
+    const library = serveSpells([{ ...fireball, cast: { steps: [strike("fire"), strike("cold"), strike("acid")], effect: { duration: { kind: "manual" } } } }]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const fields = await startEditing("Fireball");
+    // By keyboard, so no press outside commits the editor first.
+    const editThen = async (step: number, amount: string, button: string) => {
+      await user.click(fields.getByRole("button", { name: new RegExp(`^Edit Step ${step},`) }));
+      await retype(user, within(screen.getByRole("dialog")).getByRole("textbox", { name: "Damage" }), amount);
+      act(() => fields.getByRole("button", { name: button }).focus());
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+    await editThen(1, "6", "Move step 2 up");
+    await editThen(1, "7", "Remove step 3");
+    await editThen(2, "8", "Remove the effect");
+    await user.click(saveButton());
+    await waitFor(() => expect(library.writes).toHaveLength(1));
+    const hits = (type: string, base: number) => ({ ...strike(type), results: [{ ...strike(type).results[0], amount: { flat: { base } } }] });
+    expect(library.writes[0].body.cast).toEqual({ steps: [hits("cold", 7), hits("fire", 8)] });
   });
 
   test.each(["fine", "coarse"] as const)(

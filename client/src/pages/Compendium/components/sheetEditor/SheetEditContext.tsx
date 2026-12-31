@@ -116,13 +116,20 @@ export type SheetEditControls = {
   carriedId: string | null;
 };
 
+export type DraftPatch<Draft> = Partial<Draft> | ((latest: Draft) => Partial<Draft>);
+export const patchFor = <Draft extends object>(patch: DraftPatch<Draft>, latest: Draft): Partial<Draft> =>
+  typeof patch === "function" ? patch(latest) : patch;
+
 export type SheetEditApi<Draft, Modes> = SheetEditControls & {
   /** The draft as the sheet renders it. */
   draft: Draft;
   /** Per-field modes kept beside the draft (for example how a value is derived). */
   modes: Modes;
-  /** Applies the patch, or returns a validation message without changing the draft. */
-  commit: (patch: Partial<Draft>, modes?: Partial<Modes>) => string | undefined;
+  /**
+   * Applies the patch, or returns a validation message without changing the draft. A change to part of a value takes
+   * a function of the latest draft: `claim` may have just committed another editor's change to the same value.
+   */
+  commit: (patch: DraftPatch<Draft>, modes?: Partial<Modes>) => string | undefined;
 };
 
 /**

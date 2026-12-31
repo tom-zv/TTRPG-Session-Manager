@@ -116,7 +116,10 @@ export function spellDbToInput(spell: SpellWriteDB, tags: SpellTagDB[]): SpellIn
 
 type TagLists = Record<"classes" | "damageTypes" | "saves" | "conditions" | "attacks" | "aliases", readonly string[]>;
 
-/** The spell's tag rows: the given lists, and what its cast says. One of each, ignoring case. */
+/**
+ * The spell's tag rows: the given lists, and what its cast says. One of each, ignoring case. A given attack
+ * counts only while no step attacks, because a spell shows one (`addedSpellTags` reads it the same way).
+ */
 export function spellTagRows(lists: TagLists, cast: SpellCast): SpellTagDB[] {
   const own = castTags(cast);
   const lower = (...values: (readonly string[])[]) => values.flat().map(value => value.toLowerCase());
@@ -126,7 +129,7 @@ export function spellTagRows(lists: TagLists, cast: SpellCast): SpellTagDB[] {
     ["damage", lower(own.damageTypes, lists.damageTypes)],
     ["save", lower(own.saves, lists.saves)],
     ["condition", lower(own.conditions, lists.conditions)],
-    ["attack", [...own.attacks, ...lists.attacks]],
+    ["attack", own.attacks.length > 0 ? own.attacks : lists.attacks],
     ["alias", lists.aliases],
   ] as const).flatMap(([tagType, values]) => values.map(value => ({ tag_type: tagType, tag: value.trim() }))).filter(tag => {
     const key = `${tag.tag_type}|${tag.tag.toLowerCase()}`;

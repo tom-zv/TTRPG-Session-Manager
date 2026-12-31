@@ -18,6 +18,7 @@ type Bands = NonNullable<SpellEffect["bySlot"]>;
 /** How a higher slot changes the clock, from its level up to the next line. */
 const SlotBands: React.FC<{ effect: SpellEffect; level: number; error?: string; change: (bands?: Bands) => void }> = ({ effect, level, error, change }) => {
   const { bySlot: bands = [] } = effect;
+  const last = Math.max(level, bands.at(-1)?.from ?? 1);
   const set = (index: number, patch: Partial<Bands[number]>) => change(replaceAt(bands, index, { ...bands[index], ...patch }));
   return (
     <section className={effectStyles.rule}>
@@ -45,7 +46,7 @@ const SlotBands: React.FC<{ effect: SpellEffect; level: number; error?: string; 
           ))}
         </ul>
       )}
-      <Button size="sm" onClick={() => change([...bands, { from: Math.max(level, bands.at(-1)?.from ?? 1) + 1 }])}>Add slot level</Button>
+      <Button size="sm" disabled={last >= 9} onClick={() => change([...bands, { from: last + 1 }])}>Add slot level</Button>
     </section>
   );
 };
@@ -64,16 +65,19 @@ export const SpellEffectEditor: React.FC = () => {
     setIssue(null);
   };
   const apply = () => {
-    const found = findIssue({ name: "Effect", ...effect });
+    const { bySlot, ...rules } = effect;
+    const found = findIssue({ name: "Effect", ...rules });
     if (found) {
       setShownKey(found.key);
       setIssue(found);
       return false;
     }
-    const placed = placeEffect(draft.cast, effect);
+    const placed = placeEffect(draft.cast, bySlot?.length ? { ...rules, bySlot } : rules);
     if (placed.ok) return commit({ cast: placed.cast }) === undefined;
+    // Only the slot levels are left to refuse, and they are beside the base's rules.
     const [{ path, message }] = placed.issues;
-    setIssue({ field: path.split(".")[0], message });
+    setShownKey("");
+    setIssue({ field: path.split(".")[0], message: path.endsWith(".duration") ? "Higher slots: enter how long it lasts, as a whole number." : message });
     return false;
   };
   return (
@@ -81,7 +85,7 @@ export const SpellEffectEditor: React.FC = () => {
       <div className={effectStyles.editor}>
         <section className={effectStyles.card}>
           <VariantRules spell rules={effect} change={patch => change(patch as Partial<SpellEffect>)} shownKey={shownKey} show={setShownKey} issue={issue ?? undefined} />
-          {shownKey === "" && Number(draft.level) > 0 && (
+          {shownKey === "" && (Number(draft.level) > 0 || effect.bySlot) && (
             <SlotBands effect={effect} level={Number(draft.level)} error={issue?.field === "bySlot" ? issue.message : undefined}
               change={bySlot => change({ bySlot })} />
           )}

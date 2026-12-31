@@ -166,7 +166,7 @@ function formToTest(test: TestChoice, atMost: string): CastTest | null {
 export function formToStep({ when, who, count, growth, repeat, creatureTypes, test, atMost, results }: StepForm): CastStep {
   return {
     // The cast alone goes without saying.
-    ...(when.some(moment => moment !== "cast") && { when }),
+    ...(!(when.length === 1 && when[0] === "cast") && { when }),
     targets: who === "self" || who === "affected" ? { who } : {
       who: "creatures",
       count: who === "area" ? null : growing(count, growth),

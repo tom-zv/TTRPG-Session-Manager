@@ -1,5 +1,6 @@
 import React from "react";
 import { FiArrowDown, FiArrowUp } from "react-icons/fi";
+import type { CastStep } from "shared/domain/dnd5e/spellCast.js";
 import { castStepText, spellEffectText } from "shared/domain/dnd5e/spellCastText.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
 import { RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
@@ -21,8 +22,9 @@ export const SpellCastFields: React.FC = () => {
   const { cast, level } = edit.draft;
   const { steps, effect } = cast;
   const text = (index: number) => castStepText(steps[index], { level: Number(level), effect });
+  const changeSteps = (change: (latest: CastStep[]) => CastStep[]) => edit.commit(latest => ({ cast: { ...latest.cast, steps: change(latest.cast.steps) } }));
   const move = (index: number, to: number) => {
-    if (edit.claim()) edit.commit({ cast: { ...cast, steps: steps.toSpliced(index, 1).toSpliced(to, 0, steps[index]) } });
+    if (edit.claim()) changeSteps(latest => latest.toSpliced(index, 1).toSpliced(to, 0, latest[index]));
   };
   return (
     <dl className={cardStyles.cast}>
@@ -45,7 +47,7 @@ export const SpellCastFields: React.FC = () => {
                     </>
                   )}
                   <RemoveLiveEntry label={`Remove step ${index + 1}`} focusId="castingTime"
-                    onRemove={() => edit.commit({ cast: { ...cast, steps: steps.toSpliced(index, 1) } })} />
+                    onRemove={() => changeSteps(latest => latest.toSpliced(index, 1))} />
                 </li>
               ))}
             </ol>
@@ -63,7 +65,7 @@ export const SpellCastFields: React.FC = () => {
           {effect ? (
             <>
               <EditTarget id="cast.effect" label={`Effect, ${spellEffectText(effect)}`} size="wide" editor={<SpellEffectEditor />}><span className={styles.value}>{spellEffectText(effect)}</span></EditTarget>
-              <RemoveLiveEntry label="Remove the effect" focusId="castingTime" onRemove={() => edit.commit({ cast: removeEffect(cast) })} />
+              <RemoveLiveEntry label="Remove the effect" focusId="castingTime" onRemove={() => edit.commit(latest => ({ cast: removeEffect(latest.cast) }))} />
             </>
           ) : <EditTarget id="cast.effect" label="what it leaves" placeholder size="wide" editor={<SpellEffectEditor />} />}
         </dd>
