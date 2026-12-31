@@ -496,7 +496,8 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
             ) : <p className={styles.muted}>Nothing to recover.</p>
           ) : <p className={styles.issue} role="alert">{preview.message}</p>}
         </section>
-        {preview.ok && <StaysSpent pools={preview.stays} kind={kind} offers={pool => openChoices(sheet, kind, draft, pool)} />}
+        {/* Stays mounted while a half-entered choice has no preview, so an opened list comes back open. */}
+        <StaysSpent pools={preview.ok ? preview.stays : []} kind={kind} offers={pool => openChoices(sheet, kind, draft, pool)} />
         <CommandNote command={command} />
         <div className={styles.actions}>
           <Button variant="primary" type="submit" disabled={!preview.ok || command.locked || beastOpen} loading={command.pending}>

@@ -43,8 +43,9 @@ export function StaysSpent({ pools, kind, offers }: { pools: PcPoolView[]; kind:
   if (pools.length === 0) return null;
   const charges = sheet.inventory.items.some(({ copy }) => copy?.charges && copy.charges.current < copy.charges.max);
   return (
-    <details className={`${styles.preview} ${styles.stays}`} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Stays spent · {pools.length}</summary>
+    <details className={`${styles.preview} ${styles.stays}`} open={open}>
+      {/* Not `onToggle`: it arrives later, and the list can be away by then. */}
+      <summary onClick={event => { event.preventDefault(); setOpen(!open); }}>Stays spent · {pools.length}</summary>
       {open && <>
         <ul className={styles.changes} aria-label="Stays spent">
           {pools.map(pool => (

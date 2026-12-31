@@ -211,7 +211,7 @@
   }
 
   .stays > summary {
-    padding-block: var(--spacing-sm);
+    line-height: var(--control-h-lg);
   }
 
   .rollChip button {

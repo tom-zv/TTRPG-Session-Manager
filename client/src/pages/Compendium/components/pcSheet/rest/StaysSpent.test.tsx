@@ -93,6 +93,13 @@ describe("Stays spent", () => {
     ], { ward: 3 }), "Short rest");
     await user.click(summary(dialog)!);
     expect(row(dialog, "Ward")).toBe("Available above: Choose recoveries (in sunlight) · Refill to 3 at combat start 1 / 4");
+
+    // An amount without its condition has no preview. The list comes back open once the choice is complete.
+    await user.type(within(dialog).getByLabelText(/Ward/), "2");
+    expect(summary(dialog)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("checkbox", { name: "in sunlight" }));
+    expect(row(dialog, "Ward")).toBeUndefined();
+    expect(row(dialog, "Magical Cunning")).toBe("All on long rest 0 / 1");
   });
 
   test("a long rest lists what waits for dawn, a short rest or the player", async () => {
