@@ -51,12 +51,11 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
       const { uses = [], resources = [] } = content.metadata;
       const valid = validatePcCatalogOption({ kind, name, description: "Rules.", level, metadata: { uses } } as never);
       if (kind === "optionalFeature") {
-        // Whoever has a list it stands on can take it, and pays with its own counter or the one of that subclass which its cost names.
+        // Whoever has a list it stands on can take it, and pays with its own counter or one of that subclass or its class.
         const lists = rows.filter(row => row.kind === "subclassFeature" && row.references.some(({ target }) => target.key === key));
-        const pools = content.metadata.consumes?.map(({ resourceKey }) => resourceKey) ?? [];
         const unpaid = lists.flatMap(({ key: list }) => {
-          const [, subclass] = /^subclassFeature:[^|]+\|((?:[^|]+\|){4})/.exec(list)!;
-          const counted = rows.filter(row => row.kind === "subclassFeature" && row.key.includes(`|${subclass}`)).flatMap(row => row.content.metadata.resources ?? []).filter(({ key: found }) => pools.includes(found));
+          const [, subclass, klass] = /^subclassFeature:[^|]+\|(([^|]+\|[^|]+)\|(?:[^|]+\|){2})/.exec(list)!;
+          const counted = rows.filter(row => row.key === `class:${klass}` || row.kind === "subclassFeature" && row.key.includes(`|${subclass}`)).flatMap(row => row.content.metadata.resources ?? []);
           return uses.filter(({ cost }) => cost && ![...resources, ...counted].some(({ key: found }) => paysFor(found, cost.pool))).map(use => `${key}: ${list} has no counter for ${use.key}`);
         });
         return [...valid.ok ? [] : [`${key}: ${JSON.stringify(valid)}`], ...lists.length ? [] : [`${key}: nobody holds it`], ...unpaid, ...unshown(key, content.metadata)];

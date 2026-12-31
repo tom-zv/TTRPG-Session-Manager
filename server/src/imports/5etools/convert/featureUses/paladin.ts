@@ -1,8 +1,8 @@
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import type { UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
+import type { Amount, UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
 import { allBut, defend, grappleEndings, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
-import { channel, one, type ClassUses } from "./shared.js";
+import { channel, HALF_LEVEL, one, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -23,6 +23,8 @@ const save = (targets: UseTargets, ability: UseAbility, ...results: UseResult[])
 /** Channel Divinity where the feature takes no action of its own, and where it takes a Bonus Action. */
 const { cost } = channel;
 const swiftly = { timing: "bonus action", cost } as const;
+/** What the 2024 forms of level 20 deal or heal. */
+const GLORY: Amount = { plus: [{ of: "cha" }, { of: "proficiency" }] };
 const own = (pool: string, timing: "action" | "bonus action") => ({ timing, cost: { pool, amount: 1 } }) as const;
 
 const whileAble: Pick<Effect, "endsWhen"> = { endsWhen: ["sourceIncapacitated"] };
@@ -83,7 +85,8 @@ export const paladin: ClassUses = {
   "subclassFeature:smite of protection|paladin|xphb|devotion|xphb|15|xphb": [{ key: "shelter", name: "Smite of Protection", note: afterSmite, steps: [onSelf],
     effect: { duration: next("source", "start"), ...remind("You and your allies have Half Cover in your Aura of Protection.") } }],
   "subclassFeature:holy nimbus|paladin|xphb|devotion|xphb|20|xphb": [form("holy-nimbus", "Holy Nimbus", 10,
-    "Your aura is sunlight. An enemy that starts its turn there takes Radiant damage: your Charisma modifier + Proficiency Bonus. Advantage on saves that a Fiend or an Undead forces on you.")],
+    "Your aura is sunlight. An enemy that starts its turn there takes the damage. Advantage on saves that a Fiend or an Undead forces on you.",
+    { steps: [{ ...always(area, { on: "always", kind: "damage", damageTypes: ["radiant"], amount: GLORY }), when: ["targetTurnStart"] }] })],
   "subclassFeature:holy nimbus|paladin|phb|devotion|phb|20|phb": [olderForm("holy-nimbus", "Holy Nimbus", 1,
     "Bright light for 30 feet and dim light for 30 more. Advantage on saves against spells of fiends and undead.",
     { note: "The damage: only enemies that start their turn within 30 feet, in the bright light.", steps: [{ ...always(area, { on: "always", kind: "damage", damageTypes: ["radiant"], amount: { flat: { base: 10 } } }), when: ["targetTurnStart"] }] })],
@@ -139,8 +142,8 @@ export const paladin: ClassUses = {
   "subclassFeature:beacon of light|paladin|xphb|holy|wow|3|wow": [{ key: "beacon", name: "Beacon of Light", ...channel, note: "An ally within 60 feet.", steps: [always(one, leaves)],
     effect: { duration: minutes(1), ...remind("Whenever the Paladin heals somebody else with a spell or Lay on Hands, this one regains half as much.") } }],
   "subclassFeature:holy deliverance|paladin|xphb|holy|wow|20|wow": [form("holy-deliverance", "Holy Deliverance", 10,
-    "Your aura is sunlight. A Bloodied ally that starts its turn there regains your Charisma modifier + Proficiency Bonus.",
-    { steps: [{ ...always(area, { on: "always", kind: "heal", amount: "byHand" }), when: ["targetTurnStart"] }] })],
+    "Your aura is sunlight. A Bloodied ally that starts its turn there is healed.",
+    { steps: [{ ...always(area, { on: "always", kind: "heal", amount: GLORY }), when: ["targetTurnStart"] }] })],
 
   "subclassFeature:champion challenge|paladin|phb|crown|scag|3|scag": [{ key: "challenge", name: "Champion Challenge", ...swiftly, note: "Those you choose and see within 30 feet.",
     steps: [save(area, "wis", falls)], effect: { duration: manual, endsWhen: ["sourceIncapacitated", "sourceDead"], ...remind("It cannot willingly move more than 30 feet away from the Paladin. Ends once it is farther away.") } }],
@@ -166,11 +169,21 @@ export const paladin: ClassUses = {
 
   "subclassFeature:conquering presence|paladin|phb|conquest|xge|3|xge": [{ key: "presence", name: "Conquering Presence", ...channel, note: "Those you choose and see within 30 feet.",
     steps: [save(area, "wis", falls)], effect: { duration: minutes(1), ...impose("frightened"), ...repeat("wis") } }],
+  "subclassFeature:aura of conquest|paladin|phb|conquest|xge|7|xge": [{ key: "conquest", name: "Aura of Conquest: damage",
+    note: "A creature frightened of you that starts its turn within 10 feet, from Paladin level 18 within 30, not behind total cover. Not while you are Incapacitated.",
+    steps: [always(one, { on: "always", kind: "damage", damageTypes: ["psychic"], amount: HALF_LEVEL })] }],
+  "subclassFeature:scornful rebuke|paladin|phb|conquest|xge|15|xge": [{ key: "scorn", name: "Scornful Rebuke",
+    note: "Whenever a creature hits you with an attack. Not while you are Incapacitated.",
+    steps: [always(one, { on: "always", kind: "damage", damageTypes: ["psychic"], amount: { plus: [{ of: "cha" }] } })] }],
   "subclassFeature:invincible conqueror|paladin|phb|conquest|xge|20|xge": [olderForm("invincible-conqueror", "Invincible Conqueror", 1,
     "One more attack with the Attack action on your turn. Melee weapon attacks are critical on 19 and 20.", { effect: defend({ resist: allBut() }) })],
 
   "subclassFeature:emissary of peace|paladin|phb|redemption|xge|3|xge": [{ key: "peace", name: "Emissary of Peace", ...swiftly, steps: [onSelf],
     effect: { duration: minutes(10), ...remind("Persuasion checks: +5.") } }],
+
+  "subclassFeature:protective spirit|paladin|phb|redemption|xge|15|xge": [{ key: "spirit", name: "Protective Spirit", limit: "turn",
+    note: "At the end of your turn in a fight, with fewer than half your Hit Points. Not while you are Incapacitated.",
+    steps: [always({ who: "self" }, { on: "always", kind: "heal", amount: { dice: { base: 1, sides: 6 }, ...HALF_LEVEL } })] }],
 
   "subclassFeature:control undead|paladin|phb|oathbreaker|dmg|3|dmg": [{ key: "control", name: "Control Undead", ...channel,
     note: "One you see within 30 feet. A Challenge Rating of your level or higher makes it immune.", steps: [save({ who: "creatures", count: { base: 1 }, creatureTypes: ["undead"] }, "wis", falls)],

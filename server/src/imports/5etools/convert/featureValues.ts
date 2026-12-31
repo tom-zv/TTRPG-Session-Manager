@@ -209,6 +209,8 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:group recovery|fighter|xphb|banneret|frhof|3|frhof": [byClass(4, [[3, 1]], { plus: "classLevel" })],
   "subclassFeature:fighting spirit|fighter|phb|samurai|xge|3|xge": [numberByClass("Temporary Hit Points", [[3, 5], [10, 10], [15, 15]])],
   "subclassFeature:reclaim potential|fighter|phb|echo knight|egw|15|egw": [byClass(6, [[15, 2]], { plus: "con" })],
+  "optionalFeature:unbroken air|phb": [dc(["wis"])],
+  "optionalFeature:water whip|phb": [dc(["wis"])],
   "optionalFeature:trip attack|xphb": [maneuverDc],
   "optionalFeature:trip attack|phb": [maneuverDc],
   "optionalFeature:menacing attack|xphb": [maneuverDc],

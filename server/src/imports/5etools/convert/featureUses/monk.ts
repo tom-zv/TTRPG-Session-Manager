@@ -96,6 +96,11 @@ const breath = (key: string, name: string, cost: FeatureUse["cost"]): FeatureUse
   key, name, cost, note: "In place of one attack: a 20-foot cone or a 30-foot line.",
   steps: [save(area, "dex", { on: "landed", kind: "damage", damageTypes: BREATHS, amount: printed, half: true })],
 });
+/** The two disciplines that are no spell. */
+const discipline = (key: string, name: string, ability: "str" | "dex", note: string): FeatureUse => ({
+  key, name, timing: "action", ...ki(2), note: `A creature within 30 feet. ${note} Each further ki deals 1d10 more: roll it too and mark that ki on the sheet.`,
+  steps: [save(one, ability, { on: "landed", kind: "damage", damageTypes: ["bludgeoning"], amount: { dice: { base: 3, sides: 10 } }, half: true }, falls)], effect: prone,
+});
 const wyrm = { timing: "bonus action", cost: { pool: "aspect-of-the-wyrm", amount: 1 } } as const;
 const AGAIN = "Once it is used, 3 ki make it again: mark them on the sheet and choose Already marked.";
 const fury = (key: string, main: string): FeatureUse => ({ key, name: "Explosive Fury", with: main, note: "Those you choose in the aura.",
@@ -171,7 +176,7 @@ export const monk: ClassUses = {
   "subclassFeature:wholeness of body|monk|xphb|open hand|xphb|6|xphb": [{ key: "whole", name: "Wholeness of Body", timing: "bonus action",
     cost: { pool: "wholeness-of-body", amount: 1 }, note: "At least 1.", steps: [always({ who: "self" }, heals)] }],
   "subclassFeature:wholeness of body|monk|phb|open hand|phb|6|phb": [{ key: "whole", name: "Wholeness of Body", timing: "action",
-    cost: { pool: "wholeness-of-body", amount: 1 }, note: "Three times your Monk level.", steps: [always({ who: "self" }, { on: "always", kind: "heal", amount: "byHand" })] }],
+    cost: { pool: "wholeness-of-body", amount: 1 }, steps: [always({ who: "self" }, { on: "always", kind: "heal", amount: { plus: [{ of: "classLevel", times: 3 }] } })] }],
   "subclassFeature:quivering palm|monk|xphb|open hand|xphb|17|xphb": [quiveringPalm(focus(4),
     { on: "landed", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 10, sides: 12 } }, half: true },
     "After a hit with an Unarmed Strike. Later an action, or one attack of the Attack action, sets it off.")],
@@ -180,7 +185,7 @@ export const monk: ClassUses = {
     "After a hit with an unarmed strike. Later an action sets it off. A failed save then leaves the target at 0 HP: the GM sets that.")],
 
   "subclassFeature:touch of death|monk|phb|long death|scag|3|scag": [{ key: "touch", name: "Touch of Death",
-    note: "When you take a creature within 5 feet to 0 HP. Wisdom modifier + Monk level, at least 1.", steps: [always({ who: "self" }, { on: "always", kind: "tempHp", amount: "byHand" })] }],
+    note: "When you take a creature within 5 feet to 0 HP.", steps: [always({ who: "self" }, { on: "always", kind: "tempHp", amount: { plus: [{ of: "wis" }, { of: "classLevel" }] } })] }],
   "subclassFeature:hour of reaping|monk|phb|long death|scag|6|scag": [{ key: "reaping", name: "Hour of Reaping", timing: "action",
     note: "Everyone within 30 feet who sees you, friends too.", steps: [save(area, "wis", falls)], effect: { duration: next("source", "end"), ...impose("frightened") } }],
   "subclassFeature:touch of the long death|monk|phb|long death|scag|17|scag": [{ key: "long-death", name: "Touch of the Long Death", timing: "action", ...ki(1),
@@ -208,6 +213,13 @@ export const monk: ClassUses = {
   "subclassFeature:searing sunburst|monk|phb|sun soul|xge|11|xge": [{ key: "sunburst", name: "Searing Sunburst", timing: "action",
     note: "Within 20 feet of a point up to 150 feet away. Up to 3 ki, marked on the sheet, add 2d6 each. No save is needed behind opaque total cover.",
     steps: [save(area, "con", { on: "landed", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 2, sides: 6 } } })] }],
+
+  "subclassFeature:sun shield|monk|phb|sun soul|xge|17|xge": [{ key: "sun-shield", name: "Sun Shield", timing: "reaction",
+    note: "When a creature hits you with a melee attack while your light shines.",
+    steps: [always(one, { on: "always", kind: "damage", damageTypes: ["radiant"], amount: { flat: { base: 5 }, plus: [{ of: "wis" }] } })] }],
+
+  "optionalFeature:unbroken air|phb": [discipline("air", "Unbroken Air", "str", "On a failed save you can also push it up to 20 feet away.")],
+  "optionalFeature:water whip|phb": [discipline("whip", "Water Whip", "dex", "You see it. On a failed save you can pull it up to 25 feet closer instead of knocking it Prone: then end the effect.")],
 
   "subclassFeature:breath of the dragon|monk|phb|ascendant dragon|ftd|3|ftd": [
     breath("breath", "Breath of the Dragon", { pool: "breath-of-the-dragon", amount: 1 }),

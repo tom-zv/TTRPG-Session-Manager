@@ -36,15 +36,15 @@ const cached = existsSync(join(pinnedData, "class/index.json"));
 
 interface OptionRecord { name: string; source: string; featureType: string[]; prerequisite?: { level?: { level: number } }[] }
 const optionRecords = cached ? (JSON.parse(readFileSync(join(pinnedData, "optionalfeatures.json"), "utf8")) as { optionalfeature: OptionRecord[] }).optionalfeature : [];
-/** The subclass that takes options of a family, by the book of the option. */
+/** The class and subclass that take options of a family, by the book of the option. */
 const TAKERS: { [family: string]: { [book: string]: string } } = {
-  "MV:B": { phb: "phb|battle master|phb", tce: "phb|battle master|phb", xphb: "xphb|battle master|xphb", wow: "xphb|battle master|xphb" },
-  RN: { tce: "phb|rune knight|tce" }, AS: { xge: "phb|arcane archer|xge", au: "xphb|arcane archer|au" },
+  "MV:B": { phb: "fighter|phb|battle master|phb", tce: "fighter|phb|battle master|phb", xphb: "fighter|xphb|battle master|xphb", wow: "fighter|xphb|battle master|xphb" },
+  RN: { tce: "fighter|phb|rune knight|tce" }, AS: { xge: "fighter|phb|arcane archer|xge", au: "fighter|xphb|arcane archer|au" }, ED: { phb: "monk|phb|four elements|phb" },
 };
 
 /**
  * What an import key says of its owner: `subclassFeature:name|class|book|subclass|its book|level|book`, a class feature without the subclass.
- * An option (`optionalFeature:name|book`) names none: a Fighter takes it at the first level it can be had.
+ * An option (`optionalFeature:name|book`) names none: whoever `TAKERS` names takes it at the first level it can be had.
  */
 interface Wanted { key: string; klass: string; book: string; subclass?: string; level: number }
 /** A class whose subclass is fixed, so that it starts at that level, and the class whose features it has besides its own. */
@@ -58,8 +58,8 @@ function wanted(key: string): Wanted {
     const record = optionRecords.find(row => row.name.toLowerCase() === rest[0] && row.source.toLowerCase() === rest[1]);
     const taker = record?.featureType.map(family => TAKERS[family]?.[rest[1]]).find(found => found);
     if (cached && !taker) throw new Error(`${key}: this test knows nobody who takes it.`);
-    const [book, ...subclass] = (taker ?? "").split("|");
-    return { key, klass: "fighter", book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? 3 };
+    const [klass, book, ...subclass] = (taker ?? "||").split("|");
+    return { key, klass, book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? 3 };
   }
   if (kind !== "classFeature" && kind !== "subclassFeature") throw new Error(`${key}: this test makes no character that holds a ${kind}.`);
   const [, klass, book, ...more] = rest;

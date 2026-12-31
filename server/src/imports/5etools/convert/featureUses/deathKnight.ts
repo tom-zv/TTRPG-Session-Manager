@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import type { UseTargets } from "shared/domain/dnd5e/useRules.js";
+import type { UseResult, UseTargets } from "shared/domain/dnd5e/useRules.js";
 import { minutes, next, remind } from "../../encounterEffects/spellVariants.js";
-import { channel, one, type ClassUses } from "./shared.js";
+import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
 const area: UseTargets = { who: "creatures", count: null };
 /** A price of one die. More dice are rolled and marked by hand. */
@@ -11,11 +11,13 @@ const MORE = "Somebody you see within 60 feet. At least one die, up to your Char
 /** What Runeforging does to this damage. The table enters the final amount. */
 const ignores = (rune: "Frost" | "Unholy", type: "Cold" | "Necrotic") => ` While you wield the weapon with the ${rune} rune, ignore Resistance to ${type}.`;
 
-const deathCoil = (suffix: string, extra: { harm: string; heal: string }, replaces: boolean): FeatureUse[] => [
-  { key: `coil${suffix}`, name: "Death Coil: harm", ...coil, ...(replaces && { replaces: "coil" }), note: `${MORE}${extra.harm}${ignores("Unholy", "Necrotic")}`,
-    steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 1, sides: 8 } }, half: true }] }] },
-  { key: `coil-heal${suffix}`, name: "Death Coil: heal an Undead", ...coil, ...(replaces && { replaces: "coil-heal" }), note: `${MORE}${extra.heal}`,
-    steps: [{ targets: { who: "creatures", count: { base: 1 }, creatureTypes: ["undead"] }, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 8 } } }] }] },
+/** The improved one adds to both, whatever the save. */
+const deathCoil = (improved: boolean, suffix = improved ? "-14" : ""): FeatureUse[] => [
+  { key: `coil${suffix}`, name: "Death Coil: harm", ...coil, ...(improved && { replaces: "coil" }), note: `${MORE}${ignores("Unholy", "Necrotic")}`,
+    steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 1, sides: 8 } }, half: true },
+      ...improved ? [{ on: "always", kind: "damage", damageTypes: ["necrotic"], amount: { plus: [{ of: "cha" }] } } satisfies UseResult] : []] }] },
+  { key: `coil-heal${suffix}`, name: "Death Coil: heal an Undead", ...coil, ...(improved && { replaces: "coil-heal" }), note: MORE,
+    steps: [{ targets: { who: "creatures", count: { base: 1 }, creatureTypes: ["undead"] }, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 8 }, ...improved && LEVEL } }] }] },
 ];
 
 /** Paid by Channel Divinity, right after the Rune Strike spell. */
@@ -23,14 +25,13 @@ const { cost } = channel;
 const RUNE = "After Rune Strike.";
 
 export const deathKnight: ClassUses = {
-  "classFeature:death coil|death knight|wow|1|wow": deathCoil("", { harm: "", heal: "" }, false),
-  "classFeature:improved death coil|death knight|wow|14|wow": deathCoil("-14", {
-    harm: " Add your Charisma modifier, at least 1, saved or not.", heal: " Add your level." }, true),
+  "classFeature:death coil|death knight|wow|1|wow": deathCoil(false),
+  "classFeature:improved death coil|death knight|wow|14|wow": deathCoil(true),
 
   // The rune on the weapon decides which of these it can be. From level 20 any.
   "subclassFeature:runeforging|death knight|wow|ebon blade|wow|3|wow": [{ key: "blood-rune", name: "Blood Rune",
-    note: "When you reduce an enemy to 0 HP with the inscribed weapon in hand. Charisma modifier + level.",
-    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] }],
+    note: "When you reduce an enemy to 0 HP with the inscribed weapon in hand.",
+    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { plus: [{ of: "cha" }, { of: "classLevel" }] } }] }] }],
   "subclassFeature:runic power|death knight|wow|ebon blade|wow|3|wow": [
     { key: "power-blood", name: "Runic Power: Blood", cost, note: `${RUNE} As much as its Necrotic damage.`,
       steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }] }] },
