@@ -130,9 +130,12 @@ function recoveryIn(text: string): (CastResult & { on: "always" })[] {
 
 const conditionNames = (text: string) => unique(Array.from(text.matchAll(/<(\w+)>/g), match => match[1])).filter(isStandardCondition);
 
-/** Conditions a sentence gives, not the ones it mentions, cures or protects from. */
-function conditionsGiven(text: string): StandardCondition[] {
-  const given = new RegExp(`(?:\\b(?:have|has|you gain|falls?)(?: also)?(?: the)? )(${CONDITIONS})(?! (?:creature|target)s?\\b)`, "gi");
+/**
+ * Conditions a sentence gives, not the ones it mentions, cures or protects from. `tested`: they follow from a test,
+ * where older books say that a target "becomes", "is" or "is knocked" so.
+ */
+function conditionsGiven(text: string, tested: boolean): StandardCondition[] {
+  const given = new RegExp(`(?:\\b(?:have|has|you gain|falls?${tested ? "|becomes?|is|knocked" : ""})(?: also)?(?: the)? )(${CONDITIONS})(?! (?:creature|target)s?\\b)`, "gi");
   return unique(Array.from(text.matchAll(given)).filter(match =>
     !/\b(?:if|while|when|that|who|which|already|immun\w*|avoid|ends?|can't|nor)\b[^,.]*$/i.test(text.slice(0, match.index + match[0].indexOf("<"))))
     .flatMap(match => conditionNames(match[1])));
@@ -191,7 +194,7 @@ function laterTimes(sentence: string): Moment[] {
 }
 
 /** A sentence that asks for the cast's own test or damage again. */
-const SAME_SAVE = /\b(?:that|this|the|the same) save\b(?! DC)|\battack again\b|\brepeat the attack\b|\bmake the attack\b|\bway again\b|\btarget another creature\b/i;
+const SAME_SAVE = /\b(?:that|this|the|the same) sav(?:e|ing throw)\b(?! DC)|\battack again\b|\brepeat the attack\b|\bmake the attack\b|\bway again\b|\btarget another creature\b/i;
 const SAME_DAMAGE = /\b(?:this|the same) damage\b|\bdamage again\b/i;
 /** The save an affected target repeats, which is the effect's unless it hurts. */
 const REPEATED = /\brepeats? the sav|\banother \w+ saving throw|^(?:At the (?:end|start) of each of its turns|For the duration), [^.]*\bsaving throw|\bsaving throw at the (?:end|start) of each of its turns/i;
@@ -310,10 +313,10 @@ function readSentence(draft: Draft, sentence: string, types: string[]): ReadLate
   // A sentence names one outcome for what stays: the first it speaks of after the test.
   const outcome = !step.test ? "always" : LANDED.test(rest) ? "landed" : RESISTED.test(rest) && !/\botherwise\b/i.test(rest) ? "resisted" : found ? "landed" : draft.on;
   const [first, other] = rest.split(/\bOtherwise\b/i);
-  const conditions = conditionsGiven(first);
+  const conditions = conditionsGiven(first, step.test !== null);
   if (conditions.length > 0) addEffect(step, outcome, conditions);
   else if (step.test && (found || marked) && other === undefined && STAYS.test(rest) && !HARMLESS.test(rest.replace(/,? or half as much[^,.]*|\bhalf as much damage\b/gi, ""))) addEffect(step, outcome);
-  if (other !== undefined && step.test && STAYS.test(other)) addEffect(step, "resisted", conditionsGiven(other));
+  if (other !== undefined && step.test && STAYS.test(other)) addEffect(step, "resisted", conditionsGiven(other, true));
   return delayed;
 }
 
@@ -333,13 +336,14 @@ function growFlat(rolls: Roll[], count: number) {
 }
 
 /** Adds what each slot level or cantrip tier gives to the amounts. */
-function scaleAmounts(steps: ReadStep[], higher: string) {
-  const rolls = steps.flatMap(step => step.results).flatMap(result =>
+function scaleAmounts(steps: ReadStep[], later: ReadStep[], higher: string) {
+  const rollsOf = (some: ReadStep[]) => some.flatMap(step => step.results).flatMap(result =>
     "amount" in result && typeof result.amount === "object" ? [{ result, amount: result.amount }] : []);
   for (const sentence of higher.split(/(?<=\.)\s+/)) {
     const tags = Array.from(sentence.matchAll(/\[scale ([^/\]]*)\/([^/\]]*)\/(\d+)(?:d(\d+))?\]/g));
     const named = words(DAMAGE, sentence);
     const recovers = /healing|\bheal\b|Hit Points/i.test(sentence);
+    const rolls = rollsOf(/\binitial (?:\w+ )?damage\b/i.test(sentence) ? steps : [...steps, ...later]);
     const fits = rolls.filter(({ result }) => result.kind === "damage"
       ? named.length > 0 ? result.damageTypes.some(type => named.includes(type)) : !recovers || /damage/i.test(sentence)
       : recovers);
@@ -359,15 +363,15 @@ function scaleAmounts(steps: ReadStep[], higher: string) {
   }
 }
 
-const UNITS = "(?:dart|ray|beam|bolt|mote|meteor|missile)s?";
+const UNITS = "(?:dart|ray|beam|bolt|mote|meteor|missile|shard|blast)s?";
 
 function scaleTargets(steps: ReadStep[], text: string, higher: string) {
   const targets = steps.map(step => step.targets).find(entry => entry.who === "creatures");
   if (targets?.who !== "creatures") return;
-  const units = new RegExp(`\\b(${NUMBER}) (?:more|additional) ${UNITS} for each|\\btwo ${UNITS} at level 5`, "i").exec(higher);
+  const units = new RegExp(`\\b(an|${NUMBER}) (?:more|additional) ${UNITS}(?: of \\w+|, and [^.]*)? for each|\\btwo ${UNITS} at level 5`, "i").exec(higher);
   if (units) {
     const several = new RegExp(`\\b(${NUMBER}) (?:\\w+ ){0,2}${UNITS}\\b`, "i").exec(text);
-    targets.count = { base: several ? toNumber(several[1]) : 1, perLevel: units[1] ? toNumber(units[1]) : 1 };
+    targets.count = { base: several ? toNumber(several[1]) : 1, perLevel: units[1] && units[1].toLowerCase() !== "an" ? toNumber(units[1]) : 1 };
     targets.repeat = true;
     return;
   }
@@ -546,7 +550,7 @@ export function deriveSpellCast(spell: Record<string, unknown>, known?: SpellEff
     }
     if (moment.length > 0 && !test && !hurts && !current?.when) {
       pending = times;
-      if (conditionsGiven(sentence).length === 0 || times.some(time => time !== "action" && time !== "bonusAction")) continue;
+      if (conditionsGiven(sentence, false).length === 0 || times.some(time => time !== "action" && time !== "bonusAction")) continue;
     }
     const conditional = CONDITIONAL.test(sentence) && !AT_CAST.test(sentence);
     if (conditional && (test ? test.kind !== "hp" && last?.step.test : hurts && !current?.when)) continue;
@@ -571,9 +575,9 @@ export function deriveSpellCast(spell: Record<string, unknown>, known?: SpellEff
     else step.targets = named ?? targetsIn(about) ?? { who: "creatures", count: { base: 1 } };
   }
 
-  // The tag has every type where the sentence names one, or says it differently ("if it isn't Humanoid").
+  // The tag has every type where the sentence names one, or says it differently ("if it isn't Humanoid", "undead aren't affected").
   const affected = asArray(spell.affectsCreatureType).flatMap(type => asString(type)?.toLowerCase() ?? []);
-  const typed = /\bif it isn't (?:an? )?humanoid|\bmust be either an?\b/i.test(text.join(" "));
+  const typed = /\bif it isn't (?:an? )?humanoid|\bmust be either an?\b|\bundead (?:aren't affected|is immune to this effect)\b|\bcan't heal constructs or undead\b/i.test(text.join(" "));
   for (const { step: { targets } } of drafts) {
     if (targets.who === "creatures" && (targets.creatureTypes ? targets.creatureTypes.every(type => affected.includes(type)) : typed) && affected.length > 0) targets.creatureTypes = affected;
   }
@@ -613,7 +617,7 @@ export function deriveSpellCast(spell: Record<string, unknown>, known?: SpellEff
     }
   }
   scaleTargets(steps, text.join(" "), higher);
-  scaleAmounts([...steps, ...later], higher);
+  scaleAmounts(steps, later, higher);
 
   const effect = known === undefined ? readEffect(spell, text.join(" "), [...steps, ...later], saves) : known ?? undefined;
   nameParts([...steps, ...later], effect);

@@ -1,57 +1,72 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { deriveSpellCast } from "./spell-cast.js";
 import { needsConcentration } from "./spell-converter.js";
-import { effectOf, SPELL_RULES, spellCastOf } from "./spellRules.js";
+import { effectOf, RULES_BY_SOURCE, spellCastOf } from "./spellRules.js";
 import { spellRecords } from "../../../../tests/fixtures/bookSpells.js";
+import { importedSpells, type SpellRecord } from "../../../../tests/fixtures/importedSpells.js";
 
 // The written rules against the pinned 5etools records themselves, so a row that no longer matches its spell fails. It
 // needs the importer's cache (CATALOG_CACHE, or server/.cache/5etools) and is skipped without it.
 
-const file = join(process.env.CATALOG_CACHE || fileURLToPath(new URL("../../../../.cache/5etools", import.meta.url)),
-  "01b77a4f43acd1de2822250d1046f1a4d83334ec", "data", "spells", "spells-xphb.json");
-const cached = existsSync(file);
+const spells = importedSpells();
 
-describe.skipIf(!cached)("SPELL_RULES", () => {
-  type Record5e = { name: string; page: number; duration: { concentration?: true }[] } & Record<string, unknown>;
-  const spells = new Map(!cached ? [] : (JSON.parse(readFileSync(file, "utf8")) as { spell: Record5e[] }).spell.map(spell => [spell.name, spell]));
-  const failing = (wrong: (spell: Record5e, name: string) => boolean) =>
-    Object.keys(SPELL_RULES).filter(name => { const spell = spells.get(name); return !spell || wrong(spell, name); });
+describe.skipIf(spells.length === 0)("the rules of every imported spell", () => {
+  const keyOf = (source: string, name: string) => `${name}|${source}`;
+  const printed = new Map(spells.map(spell => [keyOf(spell.source, spell.name), spell]));
+  const wrong = (is: (spell: SpellRecord) => boolean) => spells.filter(is).map(({ source, name }) => keyOf(source, name));
 
-  test("each correction still finds the steps it corrects", () => {
-    expect(failing((spell, name) => {
-      const { steps, ...rule } = SPELL_RULES[name];
-      return steps !== undefined && !(spell.page === steps.page && isDeepStrictEqual(deriveSpellCast(spell, effectOf(rule) ?? null).steps, steps.from));
-    })).toEqual([]);
+  test("each row has its spell, and each correction still finds the steps it corrects", () => {
+    expect(Object.entries(RULES_BY_SOURCE).flatMap(([source, rules]) => Object.entries(rules).flatMap(([name, { steps, ...rule }]) => {
+      const spell = printed.get(keyOf(source, name));
+      const found = spell && (!steps || spell.page === steps.page && isDeepStrictEqual(deriveSpellCast(spell, effectOf(rule) ?? null).steps, steps.from)
+        && isDeepStrictEqual(spellCastOf(spell).steps, steps.to));
+      return found ? [] : [keyOf(source, name)];
+    }))).toEqual([]);
   });
 
-  test("every spell of the book has a valid cast", () => {
-    expect(spells.size).toBe(391);
-    expect([...spells.values()].filter(spell => !validateSpellCast(spellCastOf(spell)).ok).map(({ name }) => name)).toEqual([]);
+  test("every imported spell has a valid cast", () => {
+    expect([spells.length, spells.filter(({ source }) => source === "XPHB").length]).toEqual([649, 391]);
+    expect(wrong(spell => !validateSpellCast(spellCastOf(spell)).ok)).toEqual([]);
   });
 
   // Its later steps are opened from that effect.
   test("a cast with later steps leaves an effect at once", () => {
-    expect([...spells.values()].filter(spell => {
+    expect(wrong(spell => {
       const { steps } = spellCastOf(spell);
       return steps.some(({ when }) => when?.some(moment => moment !== "cast")) &&
         !steps.some(({ when, results }) => (!when || when.includes("cast")) && results.some(({ kind }) => kind === "effect"));
-    }).map(({ name }) => name)).toEqual([]);
+    })).toEqual([]);
+  });
+
+  // Message is heard and answered at once.
+  test("a spell that lasts leaves an effect with something to say", () => {
+    expect(wrong(spell => {
+      const { effect } = spellCastOf(spell);
+      const lasts = spell.duration.some(({ type }) => type !== "instant");
+      return effect ? spell.source !== "XPHB" && ![effect, ...effect.variants?.map(({ rules }) => rules) ?? []].some(rules => rules.conditions?.length || rules.reminders?.length || rules.saves?.length)
+        : lasts;
+    })).toEqual(["Message|XPHB"]);
   });
 
   test("a correction covers its spell, and none whose text prints another amount", () => {
-    const aid = spells.get("Aid")!;
+    const aid = printed.get("Aid|XPHB")!;
     const heals = (spell: Record<string, unknown>) => spellCastOf(spell).steps[0].results.some(({ kind }) => kind === "heal");
     expect(heals(aid)).toBe(true);
     expect(heals({ ...aid, entries: JSON.parse(JSON.stringify(aid.entries).replaceAll(/\b5\b/g, "7")) as unknown })).toBe(false);
   });
 
+  test("two books can have a spell of the same name", () => {
+    const targets = (source: string) => spellCastOf(printed.get(`Mass Polymorph|${source}`)!).steps[0].targets;
+    expect([targets("XGE"), targets("WoW")]).toEqual([
+      { who: "creatures", count: { base: 10 } },
+      { who: "creatures", count: null, creatureTypes: ["beast", "giant", "humanoid", "monstrosity"] },
+    ]);
+  });
+
   test("the stand-ins of other tests need concentration and leave an effect where the book's spells do", () => {
     const facts = (spell: Record<string, unknown>) => ({ name: spell.name, concentration: needsConcentration(spell), effect: spellCastOf(spell).effect });
-    expect(spellRecords.map(facts)).toEqual(spellRecords.map(({ name }) => facts(spells.get(name)!)));
+    expect(spellRecords.map(facts)).toEqual(spellRecords.map(({ name }) => facts(printed.get(`${name}|XPHB`)!)));
   });
 });

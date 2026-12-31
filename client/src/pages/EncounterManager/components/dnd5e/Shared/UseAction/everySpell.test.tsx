@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -22,11 +21,10 @@ import type { Board } from "../Effects/useEffectPicker.js";
 import { newDraft, type UsePick } from "./useDraft.js";
 import { UseForm } from "./UseForm.js";
 
-// Every spell of the pinned revised book through the real form. It is answered by what is on the screen alone, so a
+// Every imported spell, as the pinned records have it, through the real form. It is answered by what is on the screen alone, so a
 // question that the form does not show leaves its button closed and fails here. Needs the importer's cache, as spellRules.test.ts.
 
 const root = join(import.meta.dirname, "../../../../../../../..");
-const file = join(process.env.CATALOG_CACHE || join(root, "server/.cache/5etools"), "01b77a4f43acd1de2822250d1046f1a4d83334ec", "data", "spells", "spells-xphb.json");
 
 let sent: ProposalCommand[] = [];
 vi.mock("../../../../api/dnd5e/encounters/query/useProposals.js", () => ({
@@ -62,18 +60,14 @@ function Form({ gm, spell, pick, effects, sheet, apply }: { gm: boolean; spell: 
   return <UseForm board={board} targets={targets} actor={members[0]} pick={pick} sheet={sheet} spell={spell} />;
 }
 
-const cached = existsSync(file);
-const spells: Spell[] = [];
-if (cached) {
-  // Not a static path, so that the client's type check does not take in the server.
-  const converter = join(root, "server/src/imports/5etools/convert/spellRules.ts");
-  const { spellCastOf } = await import(/* @vite-ignore */ converter) as { spellCastOf: (record: object) => SpellCast };
-  type Printed = { name: string; level: number; duration: { concentration?: true }[] };
-  spells.push(...(JSON.parse(readFileSync(file, "utf8")) as { spell: Printed[] }).spell.map((record, index): Spell => ({
-    id: index + 1, name: record.name, source: "XPHB", level: record.level, school: "evocation", ritual: false, concentration: record.duration.some(row => row.concentration),
-    castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], range: "", materialConsumed: false,
-    duration: "", description: "", conditions: [], cast: spellCastOf(record), revision: 1, locallyEdited: false })));
-}
+// Not static paths, so that the client's type check does not take in the server.
+const { importedSpells } = await import(/* @vite-ignore */ join(root, "server/tests/fixtures/importedSpells.ts")) as {
+  importedSpells: () => { name: string; source: string; level: number; duration: { concentration?: true }[] }[] };
+const { spellCastOf } = await import(/* @vite-ignore */ join(root, "server/src/imports/5etools/convert/spellRules.ts")) as { spellCastOf: (record: object) => SpellCast };
+const spells = importedSpells().map((record, index): Spell => ({
+  id: index + 1, name: record.name, source: record.source, level: record.level, school: "evocation", ritual: false, concentration: record.duration.some(row => row.concentration),
+  castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], range: "", materialConsumed: false,
+  duration: "", description: "", conditions: [], cast: spellCastOf(record), revision: 1, locallyEdited: false }));
 const pickOf = ({ name }: Spell) => ({ kind: "spell", sourceId: "book" as never, entryId: name as never }) as const;
 /** The effect that a cast of this spell left on the ally. */
 function castBefore(spell: Spell, sheet: PcSheet) {
@@ -162,15 +156,15 @@ async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise
   } finally { cleanup(); }
 }
 
-describe.skipIf(!cached)("every revised spell can be cast from what its form shows", () => {
+describe.skipIf(spells.length === 0)("every imported spell can be cast from what its form shows", () => {
   test.each([["the GM", true, false], ["a player", false, false], ["the GM later on", true, true]] as const)("by %s", async (_, gm, later) => {
     const failed: Record<string, string> = {};
     for (const spell of spells) for (const moment of later ? laterMoments(spell.cast) : [undefined]) {
       const wrong = await attempt(spell, gm, moment);
-      if (wrong) failed[[spell.name, moment].join(" ")] = wrong;
+      if (wrong) failed[[spell.name, spell.source, moment].join(" ")] = wrong;
     }
     expect(failed).toEqual({});
   }, 60_000);
 
-  test("the book is whole", () => { expect(spells).toHaveLength(391); });
+  test("no spell is missing", () => { expect(spells).toHaveLength(649); });
 });

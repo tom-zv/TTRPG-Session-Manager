@@ -1,57 +1,19 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Amount, CastAbility, CastResult, CastStep, CastTargets, Moment, SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { CastStep, SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import { impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../encounterEffects/spellVariants.js";
+import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
-
-/**
- * Everything special about one revised spell: the effect it leaves, written out from its rules text, and the steps the
- * derivation reads wrong. Dice, saves and slot rules that a step already says stay out of the reminders.
- */
-export interface SpellRule {
-  effect?: Omit<SpellEffect, "variants" | "bySlot">;
-  /** The key of each comes from its name. */
-  variants?: { name: string; rules: NonNullable<SpellEffect["variants"]>[number]["rules"] }[];
-  bySlot?: SpellEffect["bySlot"];
-  steps?: Correction;
-}
-
-interface Correction {
-  page: number;
-  /** What the import derives from the pinned record. Anything else means that the text or the reading changed, and stays. */
-  from: CastStep[];
-  to: CastStep[];
-}
-
-type Creatures = Extract<CastTargets, { who: "creatures" }>;
-
-const creatures = (count: number | null, perLevel?: number): Creatures =>
-  ({ who: "creatures", count: count === null ? null : { base: count, ...(perLevel ? { perLevel } : {}) } });
-const only = (targets: Creatures, ...creatureTypes: string[]): Creatures => ({ ...targets, creatureTypes });
-const humanoids = (count: number | null) => only(creatures(count), "humanoid");
-const OUTSIDERS = ["celestial", "elemental", "fey", "fiend", "undead"];
-const area = creatures(null);
-const dice = (base: number, sides: number, perLevel?: number): Amount => ({ dice: { base, sides, ...(perLevel ? { perLevel } : {}) } });
-const always = (targets: CastTargets, ...results: CastResult[]): CastStep => ({ targets, test: null, results });
-const save = (targets: CastTargets, ability: CastAbility, ...results: CastResult[]): CastStep => ({ targets, test: { kind: "save", ability }, results });
-const attack = (reach: "melee" | "ranged", ...results: CastResult[]): CastStep => ({ targets: creatures(1), test: { kind: "attack", reach }, results });
-const damage = (on: CastResult["on"], amount: Amount, ...damageTypes: string[]): CastResult => ({ on, kind: "damage", damageTypes, amount });
-const halved = (amount: Amount, ...damageTypes: string[]): CastResult => ({ on: "landed", kind: "damage", damageTypes, amount, half: true });
-const effect = (on: CastResult["on"], variant?: string): CastResult => ({ on, kind: "effect", ...(variant ? { variant } : {}) });
-const on = (when: Moment[], step: CastStep): CastStep => ({ when, ...step });
-/** The caster keeps the spell going. */
-const held = always({ who: "self" }, effect("always"));
-const affected: CastTargets = { who: "affected" };
-/** A later save that ends it. */
-const released: CastResult = { on: "resisted", kind: "end" };
+import {
+  affected, always, area, attack, creatures, damage, dice, effect, halved, held, humanoids, on, only, OUTSIDERS, released, save, SKILLS,
+  type Correction, type SpellRule,
+} from "./spellRule.js";
 
 /** What the caster chooses at the cast. A variant replaces the reminder, so each one says everything. */
 const ABILITIES = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
-const SKILLS = ["Acrobatics", "Animal Handling", "Arcana", "Athletics", "Deception", "History", "Insight", "Intimidation", "Investigation",
-  "Medicine", "Nature", "Perception", "Performance", "Persuasion", "Religion", "Sleight of Hand", "Stealth", "Survival"];
 const hexed = (ability: string) => `Your attack hits on the target add 1d6 Necrotic; it has Disadvantage on checks with ${ability}. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.`;
 
-/** By printed name. A spell without a row leaves only what its text says. */
+/** The revised book by printed name. A spell without a row leaves only what its text says. */
 export const SPELL_RULES: Record<string, SpellRule> = {
   "Aid": {
     steps: {
@@ -1884,11 +1846,18 @@ function printsAdded({ from, to }: Correction, spell: Record<string, unknown>): 
   return amountsOf(to).every(amount => read.has(amount) || printed.has(amount));
 }
 
-/** What casting an imported spell does: derived from its record, with what SPELL_RULES says about a revised one. */
+/** Rows by source and printed name, since two books can have a spell of the same name. */
+export const RULES_BY_SOURCE: Record<string, Record<string, SpellRule>> = { XPHB: SPELL_RULES, ...OTHER_SPELL_RULES };
+
+function ruleOf(source: string, name: string): SpellRule | undefined {
+  const rules = Object.hasOwn(RULES_BY_SOURCE, source) ? RULES_BY_SOURCE[source] : {};
+  return Object.hasOwn(rules, name) ? rules[name] : undefined;
+}
+
+/** What casting an imported spell does: derived from its record, with what the rules say about it. */
 export function spellCastOf(spell: Record<string, unknown>): SpellCast {
-  const name = asString(spell.name)?.trim() ?? "";
-  if (spell.source !== "XPHB" || !Object.hasOwn(SPELL_RULES, name)) return deriveSpellCast(spell);
-  const rule = SPELL_RULES[name];
+  const rule = ruleOf(asString(spell.source) ?? "", asString(spell.name)?.trim() ?? "");
+  if (!rule) return deriveSpellCast(spell);
   const derived = deriveSpellCast(spell, effectOf(rule) ?? null);
   const { steps: correction } = rule;
   return correction && spell.page === correction.page && isDeepStrictEqual(derived.steps, correction.from) && printsAdded(correction, spell)
