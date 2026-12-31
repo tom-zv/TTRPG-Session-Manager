@@ -18,11 +18,12 @@ import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PreparedDamage } from "../damageRequest.js";
+import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
 import type { CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { beastParts } from "./beastHistory.js";
-import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, deadKey, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -723,6 +724,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     for (const row of state.entityStates) {
       const old = before.entityStates.find(member => member.instanceId === row.instanceId);
       if (old && (old.currentHp <= 0) !== (row.currentHp <= 0)) write.add(`zeroHp:${row.instanceId}`);
+      if (old && !isDeepStrictEqual(deathCauses(before, old), deathCauses(rosterState(state), row))) write.add(deadKey(row.instanceId));
       if (old?.reactionUsed !== row.reactionUsed) {
         write.add(`reaction:${row.instanceId}`);
       }

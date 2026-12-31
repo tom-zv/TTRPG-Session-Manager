@@ -7,7 +7,6 @@ import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsSt
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -15,6 +14,7 @@ import type { TypedAmount, UseActionRequest, UseEffect } from "shared/domain/enc
 import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
+import { isDead } from "./death.js";
 import type { NewAction } from "./history/actionRecord.js";
 import { isDeathWard } from "./history/dependencyKeys.js";
 import type { SurvivalPayment } from "./monkMastery.js";
@@ -87,9 +87,6 @@ function batchesOf(hits: readonly Hit[]): Hit[][] {
   return batches;
 }
 
-const isDead = (state: DnD5eEncounterState, target: DnD5eEntityState) => (target.currentHp === 0 && target.deathSaveFailures >= 3) ||
-  (target.exhaustion ?? 0) >= 6 || projectEffects(normalizeEffects(rosterState(state)), target.instanceId).badges.has("dead");
-
 /** Runs a use on the locked board and fills in what the record keeps of each step. Any refusal takes the whole use back. */
 export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEvent[] {
   const { request, use, record } = plan;
@@ -152,11 +149,11 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     }
     if (target.inGrave) return;
     if (life === "dead") return die(targetId);
-    if (life === "stable" && target.currentHp === 0 && plan.makesDeathSaves(target.templateId) && !isDead(board.state, target)) {
+    if (life === "stable" && target.currentHp === 0 && plan.makesDeathSaves(target.templateId) && !isDead(rosterState(board.state), target)) {
       run(board.step({ type: "stabilize", values: { targetId } }));
     }
     if (heal !== undefined) {
-      if (isDead(board.state, target)) throw new ConflictError(`Healing does not reach the dead. Leave ${plan.nameOf(targetId)} out.`);
+      if (isDead(rosterState(board.state), target)) throw new ConflictError(`Healing does not reach the dead. Leave ${plan.nameOf(targetId)} out.`);
       if (spellRiders(board.state.effects, targetId, "chillTouch").length) {
         throw new ConflictError(`${plan.nameOf(targetId)} cannot regain HP right now. Leave them out, or end the effect that stops it first.`);
       }

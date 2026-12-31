@@ -35,6 +35,9 @@ export const anchorKeys = {
 export const isDeathWard = ({ cast, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
   /(?:^|—\s*)death ward$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|death%20ward");
 
+/** Whether a creature is dead. Written only by what changes that, so nothing else about its state stands in a heal's way. */
+export const deadKey = (target: number) => `dead:${target}`;
+
 /** Whether a Death Ward is on a creature. */
 export const deathWardKey = (target: number) => `linkEdit:deathWard:${target}`;
 

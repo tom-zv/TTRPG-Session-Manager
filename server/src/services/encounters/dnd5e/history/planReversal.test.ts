@@ -29,6 +29,11 @@ import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionReco
 import { prepareDamageRequest, type PreparedDamage } from "../damageRequest.js";
 import { effectDelta, effectReplay, isPlacement, opensTurn } from "../dnd5eRequestExecutor.js";
 import { deriveAction } from "./deriveAction.js";
+import { useObservations } from "./useObservations.js";
+import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import type { BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { DruidStand } from "./druidHistory.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
 
@@ -1115,6 +1120,69 @@ test("A player takes back what they did for a friend while both are still that, 
   commit(preview("undo", first));
   expect(context.state.entityStates[1].currentHp).toBe(4);
 });
+
+/** A heal of 3 on the ogre, with what the use itself says it rested on. */
+function healing() {
+  const game = table();
+  const { context, journal, record } = game;
+  const target = { instanceId: 1, templateId: 101 };
+  const cast: SpellCast = { steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "heal", amount: {} }] }] };
+  const intent: UseIntent = { runId: context.runId, actor: { instanceId: 0, templateId: 100 }, source: { kind: "feature", featureId: "mend" as PcFeatureId },
+    payment: { kind: "none" }, rows: [{ step: 0, target }], totals: [{ step: 0, result: 0, amount: 3 }], effect: null, added: [] };
+  const heal = () => {
+    const resolved = resolveUse(cast, intent);
+    if (!resolved.ok) throw new Error(resolved.message);
+    const use: BoundUse = { name: "Mend", cast, level: 0, castLevel: 0, characterLevel: 1, modifier: 0, concentration: false, command: null };
+    return journal([{ type: "heal", values: { targetId: 1, amount: 3 } }], undefined, { label: "Mend", targets: [1], steps: [],
+      ...useObservations(use, resolved.steps, intent, true), request: { useId: crypto.randomUUID(), controllerRevision: 0, intent } }).row;
+  };
+  const conditions = (exhaustion: number, ...names: string[]) => record({ type: "setConditions", values: { targetId: 1, exhaustion,
+    conditions: names.map(name => ({ name, duration: null, startedOnRound: null })) } });
+  const blocker = (kind: "undo" | "redo", action: ActionRecord) => {
+    const result = previewReversal(context, kind, action.operationId);
+    return result.ok ? undefined : result.reason === "dependency" ? result.blockerId : result.reason;
+  };
+  return { ...game, heal, conditions, blocker };
+}
+
+test.each<[string, number, string[], number, string[]]>([
+  ["exhaustion 6 to 5", 6, [], 5, []], ["a Dead badge taken off", 0, ["Dead"], 0, []],
+])("a heal rests on its target being alive: %s", (_, was, had, is, has) => {
+  const { context, preview, commit, heal, conditions, blocker } = healing();
+  context.state.entityStates[1].currentHp = 4;
+  conditions(was, ...had);
+  const revived = conditions(is, ...has);
+  const healed = heal();
+  expect(blocker("undo", revived)).toBe(healed.operationId);
+  commit(preview("undo", healed));
+  commit(preview("undo", revived));
+  expect(blocker("redo", healed)).toBe(revived.operationId);
+  commit(preview("redo", revived));
+  commit(preview("redo", healed));
+  expect(context.state.entityStates[1].currentHp).toBe(7);
+});
+
+test("one of two reasons to be dead cannot come back under a heal", () => {
+  const { context, record, heal, conditions, blocker } = healing();
+  context.state.entityStates[1].currentHp = 4;
+  conditions(6, "Dead");
+  const uncovered = conditions(6);
+  record({ type: "effectChange", values: { kind: "exhaustion", affectedIds: [1], references: [], level: 5 } });
+  heal();
+  expect(blocker("undo", uncovered)).toBeDefined();
+});
+
+test.each<[string, number, string[]]>([["Stunned", 1, ["Stunned"]], ["exhaustion 1 to 2", 2, []]])(
+  "a heal does not stand in the way of what leaves its target alive: %s", (_, level, names) => {
+    const { context, preview, commit, heal, conditions } = healing();
+    Object.assign(context.state.entityStates[1], { currentHp: 4, exhaustion: 1 });
+    const changed = conditions(level, ...names);
+    heal();
+    commit(preview("undo", changed));
+    expect(context.state.entityStates[1]).toMatchObject({ currentHp: 7, exhaustion: 1, conditions: [] });
+    commit(preview("redo", changed));
+    expect(context.state.entityStates[1]).toMatchObject({ currentHp: 7, exhaustion: level, conditions: names.map(name => ({ name })) });
+  });
 
 test("Undo and redo restore the interrupted schedule and invalidate each previous grant exactly once", () => {
   const { context, record, preview, commit } = table();

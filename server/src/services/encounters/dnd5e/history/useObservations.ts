@@ -3,7 +3,7 @@ import type { BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js"
 import type { ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { NewAction } from "./actionRecord.js";
-import { deathWardKey } from "./dependencyKeys.js";
+import { deadKey, deathWardKey } from "./dependencyKeys.js";
 
 const riderKey = (name: SpellRider, id: number) => `linkEdit:${name}:${id}`;
 
@@ -26,8 +26,8 @@ export function useObservations({ cast, concentration }: BoundUse, steps: readon
     if (test?.kind === "attack") read.add(riderKey("viciousMockery", actor));
     for (const { target: { instanceId: id }, damage, heal, tempHp, life } of rows) {
       if (hurts || damage.length || heal !== undefined || tempHp || life) read.add(`vitals:${id}`);
-      // Neither reaches the dead, which exhaustion and a condition can say as well.
-      if (kinds.has("heal") || kinds.has("life") || heal !== undefined || life) read.add(`exhaustion:${id}`).add(`conditions:${id}`);
+      // Neither reaches the dead.
+      if (kinds.has("heal") || kinds.has("life") || heal !== undefined || life) read.add(deadKey(id));
       if (kinds.has("tempHp") || tempHp) {
         write.add(`vitals:${id}`);
         grantsTempHp.add(id);
