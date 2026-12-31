@@ -494,6 +494,8 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         if (typeof source === "number" && source !== change.source && !formerSources.includes(source)) {
           app.formerSources = [...formerSources, source];
         }
+        // The cast belongs to whoever made it. Nobody takes over its later steps by an edit.
+        if (source !== change.source) delete app.active;
         app.source = change.source;
       }
       dropSourceTiming(app, change.overrides);

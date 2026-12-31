@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
-import type { EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
+import type { EffectOverrides, EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
 import { state } from "../testSupport.js";
 import {
   changeEffects, expireEffects, heldConcentration, projectEffects, reconcileEffects, sameConcentration,
 } from "./applications.js";
 import { normalizeEffects } from "./legacyConditions.js";
+import type { ActiveCast } from "./effectsState.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
 import { scheduledBoundaries } from "./timing.js";
 
@@ -218,6 +219,20 @@ test("changing the source or editing reminders keeps elapsed rounds and individu
   const next = scheduledBoundaries(current, { type: "advance" })[1].board;
   const ticked = scheduledBoundaries(next, { type: "advance" }).reduce(expireEffects, reassigned);
   expect([1, 2, 3].map(id => projectEffects(ticked, id).effects[0].remaining)).toEqual([8, null, 1]);
+});
+
+test("a cast stays with whoever made it when its effect is given another source, also by way of nobody", () => {
+  const active: ActiveCast = { castLevel: 3, characterLevel: 5, modifier: 4, dc: 15,
+    spell: { id: 1, revision: 1, name: "Ward", source: "XPHB", origin: "imported", level: 1, school: "abjuration", concentration: false, cast: { steps: [] } } };
+  let effects = changeEffects(empty, board, { ...cast, preset: { name: "Ward", duration: { kind: "manual" } }, active, targets: [target] })!;
+  const edit = (values: { source?: number | "manual"; overrides?: EffectOverrides }) => {
+    const [{ id, revision }] = effects.applications;
+    effects = changeEffects(effects, board, { type: "edit", applicationId: id, revision, ...values })!;
+    return effects.applications[0].active;
+  };
+  expect(edit({ source: cast.source, overrides: { reminders: [{ context: "active", text: "Stay close" }] } })).toEqual(active);
+  expect(edit({ source: "manual" })).toBeUndefined();
+  expect(edit({ source: 2 })).toBeUndefined();
 });
 
 test("parking the current target freezes its end clock and dismissal removes only its pending saves", () => {

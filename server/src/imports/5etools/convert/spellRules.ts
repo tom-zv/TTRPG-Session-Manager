@@ -683,12 +683,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1440), ...remind("While on the same plane you know the distance and direction to the destination and the most direct path at each choice.") },
   },
   "Finger of Death": {
-    // A Humanoid it kills, named once the damage is known.
-    steps: {
-      page: 273,
-      from: [save(creatures(1), "con", halved({ ...dice(7, 8), flat: { base: 30 } }, "necrotic"))],
-      to: [save(creatures(1), "con", halved({ ...dice(7, 8), flat: { base: 30 } }, "necrotic")), always(humanoids(1), effect("always"))],
-    },
+    // Whoever it kills can be buried at once, and a reminder on them with them. The table adds it, on the caster.
     effect: { duration: next("source", "start"), ...remind("Only a Humanoid killed by this spell rises, at the start of your next turn, as a Zombie that follows your verbal orders.") },
   },
   "Fire Shield": {

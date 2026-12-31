@@ -237,7 +237,7 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, spell, use, stored, isGm, reviewing, proposal, bound, refusal, scale, cast, steps, later, payment, options, intent, notes, blocked, sending, open,
+    ...props, spell, use, stored, isGm, reviewing, proposal, bound, refusal, scale, cast, steps, payment, options, intent, notes, blocked, sending, open,
     pending: !!draft.pending, choice: leaves.length ? choice : undefined,
     left: effect && bound ? effectOf(bound, stored.variant ?? undefined) : undefined,
     ends: holds && (replacedHold(board, actor.instanceId)?.description

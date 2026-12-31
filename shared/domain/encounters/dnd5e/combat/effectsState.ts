@@ -45,8 +45,8 @@ export interface EffectApplication {
   /** The verified cast that put it here, set by the server alone. An edit keeps it. */
   readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };
-  /** On the one effect that keeps a spell with later steps going. */
-  readonly active?: ActiveCast;
+  /** On the one effect that keeps a spell with later steps going. It goes when the effect is given another source. */
+  active?: ActiveCast;
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
   /** Frozen on application. Older entries always included the standard implications. */
