@@ -1,9 +1,10 @@
 import { useMemo } from "react";
+import type { PcCatalogFeatureValue } from "shared/DTO/pcCatalog/types.js";
 import { FEATURE_USE_LIMITS as LIMITS, printedNeeds, resultsAtOnce, validateFeatureUses, type FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { LiveInput, LiveSelect, LiveSpecField, LiveToggle, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { RulesEditContext, type RulesEdit } from "../../useRules/RulesEdit.js";
 import { UseRulesFields } from "../../useRules/UseRulesFields.js";
-import { Group, Line } from "./EditorParts.js";
+import { AbilityToggles, Group, Line } from "./EditorParts.js";
 import { entryLens, lensField, newEntryKey, parseWhole, ruleFields, textField, withField } from "./model/optionFields.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 import { useOptionEdit } from "./OptionEditContext.js";
@@ -26,9 +27,41 @@ function missingNumbers(draft: OptionDraft, use: FeatureUse): string[] {
   return [
     ...(needs.dice && !draft.featureDice?.length && !prints("dice")
       ? [`The card prints no dice. ${ruleFields(draft).includes("featureDice") ? "Enter them under Feature dice" : "Write the amount in the step instead"}.`] : []),
-    ...(needs.dc && !prints("dc") ? ["The feature prints no DC."] : []),
-    ...(needs.attack && !prints("attack") ? ["The feature prints no attack bonus."] : []),
+    ...(needs.dc && !prints("dc") ? ["The card prints no DC. Choose its ability under Save DC."] : []),
+    ...(needs.attack && !prints("attack") ? ["The card prints no attack bonus. Choose its ability under Attack bonus."] : []),
   ];
+}
+
+type Bonus = Extract<PcCatalogFeatureValue, { kind: "dc" | "attack" }>;
+const BONUS = { dc: { label: "Save DC", sum: "8 + Proficiency +" }, attack: { label: "Attack bonus", sum: "Proficiency +" } };
+
+/** The save DC or the attack bonus that the feature's card prints and its uses rest on. It is there as long as it has an ability. */
+function CardNumber({ kind }: { kind: Bonus["kind"] }) {
+  const { draft: { uses, featureValues = [] }, commit } = useOptionEdit();
+  const { label, sum } = BONUS[kind];
+  const stored = featureValues.filter((value): value is Bonus => value.kind === kind);
+  if (!stored.length && !uses?.length) return null;
+  const rows: Bonus[] = stored.length ? stored : [{ kind, abilities: [] }];
+  return rows.map((row, index) => {
+    const id = `featureValues.${kind}.${index}`, name = row.label ? `${row.label} ${label}` : label;
+    const change = (next: Bonus) => {
+      const left = featureValues.flatMap(value => value !== row ? [value] : next.abilities.length ? [next] : []);
+      if (!stored.length) left.push(next);
+      return commit({ featureValues: left.length ? left : undefined });
+    };
+    return (
+      <Line key={id} label={name}>
+        <span className={styles.pair}>{sum}</span>
+        <AbilityToggles id={id} noun={name} pressed={ability => row.abilities.includes(ability)}
+          onToggle={(ability, on) => change({ ...row, abilities: on ? [...row.abilities, ability] : row.abilities.filter(entry => entry !== ability) })} />
+        {row.kind === "dc" && row.abilities.length > 0 && (
+          <LiveToggle id={`${id}.spell`} label={`${name} is the class’s spell save DC`} text="the class’s spell save DC" pressed={row.spell === true}
+            onToggle={on => change(withField(row, "spell", on || undefined))} />
+        )}
+        {row.abilities.length > 1 && <span className={styles.hint}>The highest counts.</span>}
+      </Line>
+    );
+  });
 }
 
 /** What the feature lets its holder do. Each use is edited with the parts of a spell's cast. */
@@ -36,6 +69,8 @@ export function UsesFields() {
   const { draft: { uses = [] } } = useOptionEdit();
   return (
     <Group legend="Uses in a fight">
+      <CardNumber kind="dc" />
+      <CardNumber kind="attack" />
       {uses.map(use => <UseFields key={use.key} use={use} />)}
       <LiveInput<OptionDraft, OptionModes>
         id="uses"

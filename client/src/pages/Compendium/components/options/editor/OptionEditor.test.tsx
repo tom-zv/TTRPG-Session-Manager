@@ -185,6 +185,24 @@ describe("Option editor", () => {
       { key: "glow", name: "Glow", with: "touch", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: { flat: { base: 3 } } }] }] }]);
   });
 
+  test("a use with a save lacks its DC until the feature has an ability for it, and the card's other numbers stay", async () => {
+    const steps: FeatureUse["steps"] = [{ targets: { who: "creatures", count: { base: 1 } }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", amount: { flat: { base: 5 } }, damageTypes: ["psychic"] }] }];
+    const number = { kind: "number" as const, by: "classLevel" as const, steps: [{ level: 1, value: 2 }] };
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      kind: "classFeature", name: "Dread Word", source: "TEST", sections: [{ text: "Speak." }], choices: [], references: [],
+      metadata: { featureValues: [number], uses: [{ key: "word", name: "Word", steps }] },
+    });
+    expect(group("Word").getByRole("note")).toHaveTextContent(/no DC/);
+    await user.click(screen.getByRole("button", { name: "Wisdom Save DC" }));
+    expect(group("Word").queryByRole("note")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save DC is the class’s spell save DC" }));
+    await user.click(screen.getByRole("button", { name: "Strength Attack bonus" }));
+    await user.click(screen.getByRole("button", { name: "Dexterity Attack bonus" }));
+    await user.click(screen.getByRole("button", { name: "Strength Attack bonus" }));
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata?.featureValues).toEqual([number, { kind: "dc", spell: true, abilities: ["wis"] }, { kind: "attack", abilities: ["dex"] }]);
+  });
+
   test("renaming the preset retains its key and refuses a second copy", async () => {
     const { user, catalog } = await open("/compendium?option=new");
     await user.type(field("Name"), "Tactics");
