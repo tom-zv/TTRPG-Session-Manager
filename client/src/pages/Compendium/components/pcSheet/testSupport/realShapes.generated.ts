@@ -2760,6 +2760,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -2861,6 +2904,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -2962,6 +3048,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -3063,6 +3192,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -3164,6 +3336,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -3265,6 +3480,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -3366,6 +3624,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -3467,6 +3768,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -3568,6 +3912,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -3669,6 +4056,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -4190,6 +4620,49 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "flight",
+     "cost": {
+      "pool": "draconic-flight",
+      "amount": 1
+     },
+     "name": "Draconic Flight",
+     "note": "From character level 5.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "minutes",
+       "count": 10,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "sizes": [
     "medium"
    ],
@@ -6807,7 +7280,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "page": 187,
       "applied": [
        "effect.value={\"by\":\"characterLevel\",\"kind\":\"dice\",\"label\":\"Breath Weapon\",\"steps\":[{\"count\":1,\"faces\":10,\"level\":1},{\"count\":2,\"faces\":10,\"level\":5},{\"count\":3,\"faces\":10,\"level\":11},{\"count\":4,\"faces\":10,\"level\":17}]}",
-       "effect.value={\"kind\":\"dc\",\"label\":\"Breath Weapon\",\"abilities\":[\"con\"]}"
+       "effect.value={\"kind\":\"dc\",\"label\":\"Breath Weapon\",\"abilities\":[\"con\"]}",
+       "consumes.draconic-flight"
       ],
       "catalogId": 9033,
       "catalogRevision": 1
@@ -6904,12 +7378,98 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "9033": {
     "kind": "lineage",
     "origin": "imported",
-    "revision": 1
+    "revision": 1,
+    "uses": [
+     {
+      "key": "flight",
+      "cost": {
+       "pool": "draconic-flight",
+       "amount": 1
+      },
+      "name": "Draconic Flight",
+      "note": "From character level 5.",
+      "steps": [
+       {
+        "test": null,
+        "results": [
+         {
+          "on": "always",
+          "kind": "effect"
+         }
+        ],
+        "targets": {
+         "who": "self"
+        }
+       }
+      ],
+      "effect": {
+       "duration": {
+        "kind": "minutes",
+        "count": 10,
+        "anchor": "source",
+        "boundary": "start"
+       },
+       "endsWhen": [
+        "sourceIncapacitated"
+       ],
+       "reminders": [
+        {
+         "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+         "context": "active"
+        }
+       ]
+      },
+      "timing": "bonus action"
+     }
+    ]
    },
    "9039": {
     "kind": "species",
     "origin": "imported",
-    "revision": 1
+    "revision": 1,
+    "uses": [
+     {
+      "key": "flight",
+      "cost": {
+       "pool": "draconic-flight",
+       "amount": 1
+      },
+      "name": "Draconic Flight",
+      "note": "From character level 5.",
+      "steps": [
+       {
+        "test": null,
+        "results": [
+         {
+          "on": "always",
+          "kind": "effect"
+         }
+        ],
+        "targets": {
+         "who": "self"
+        }
+       }
+      ],
+      "effect": {
+       "duration": {
+        "kind": "minutes",
+        "count": 10,
+        "anchor": "source",
+        "boundary": "start"
+       },
+       "endsWhen": [
+        "sourceIncapacitated"
+       ],
+       "reminders": [
+        {
+         "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+         "context": "active"
+        }
+       ]
+      },
+      "timing": "bonus action"
+     }
+    ]
    }
   },
   "catalogStates": {
