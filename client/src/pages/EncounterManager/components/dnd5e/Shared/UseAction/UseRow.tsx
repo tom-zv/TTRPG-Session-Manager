@@ -1,20 +1,24 @@
 import { useState } from "react";
 import { FiMinus, FiPlus, FiSliders } from "react-icons/fi";
 import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
-import { reaches, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { gets, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
 import { AmountLine, MARKS, resultLabel, TypeSelect } from "./Fields.js";
-import { endOptions } from "./outcomes.js";
+import { endOptions, type Outcome } from "./outcomes.js";
 import { rollD20, type D20 } from "./saves.js";
-import { hasAmount, rolls, type RowDraft } from "./useDraft.js";
+import { hasAmount, rolls, takesExtra, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
 type Own = NonNullable<RowDraft["results"]>[number];
 
-/** One target of a step, or one of several attacks on it. Darts without a test share one line, whose changes count for each. */
-export function UseRow({ form, rows, resolved, repeat, number, save }: {
-  form: Form; rows: RowDraft[]; resolved: ResolvedRow[]; repeat?: boolean; number?: number; save?: { detail: string; dice?: D20 };
+/**
+ * One target of a step, or one of several attacks on it. Darts without a test share a line, whose changes count for each.
+ * `first` of its target, a line also tells what everything on that target does together.
+ */
+export function UseRow({ form, rows, resolved, told, repeat, first, number, save }: {
+  form: Form; rows: RowDraft[]; resolved?: ResolvedRow; told?: Outcome; repeat?: boolean; first: boolean; number?: number; save?: { detail: string; dice?: D20 };
 }) {
   const { cast, use, scale, isGm } = form;
   const [row] = rows;
@@ -22,7 +26,7 @@ export function UseRow({ form, rows, resolved, repeat, number, save }: {
   const [adjusting, setAdjusting] = useState(false);
   const attack = test?.kind === "attack";
   const name = `${form.nameOf(row.target)}${number ? ` ${number}` : ""}`;
-  const outcome = row.outcome ?? form.hpAnswer(row);
+  const outcome = form.markOf(row);
   const change = (patch: Partial<RowDraft>) => form.edit({ rows: use.rows.map(entry => rows.includes(entry) ? { ...entry, ...patch } : entry) });
   const own = (at: number, patch: Own) => {
     const next = { ...row.results?.[at], ...patch };
@@ -30,21 +34,26 @@ export function UseRow({ form, rows, resolved, repeat, number, save }: {
     if (Object.values(next).every(value => value === undefined || value === "")) delete all[at];
     change({ results: Object.keys(all).length ? all : undefined });
   };
-  const counts = (at: number) => row.results?.[at]?.applies ?? (reaches(results[at], outcome) || (results[at].kind === "damage" && !!results[at].half && outcome === "resisted"));
+  const counts = (at: number) => gets(results[at], outcome, row.results?.[at]?.applies);
   const perRow = (at: number) => attack || ("shared" in results[at] && !!results[at].shared);
+  /** Has an amount of its own in place of the common one, or with `any` could have. */
+  const hasOwn = (at: number, any = false) => counts(at) && hasAmount(results[at]) && !perRow(at) && (any || !!row.results?.[at]?.text);
   const mine = form.use.rows.filter(other => other.step === row.step);
-  const firstOfTarget = attack || mine.find(other => other.target === row.target) === row;
-  const told = form.outcome(resolved);
   const same = mine.filter(other => other.target === row.target);
-  const steppable = repeat && same[0] === row;
-  const adjustable = mine.length > 1 || !!test || results.some(result => result.kind === "damage");
+  // Each line of darts has its own count. Attacks are told apart by their marks, so one count is enough.
+  const steppable = repeat && (!test || first), counted = test ? same : rows, countName = test ? form.nameOf(row.target) : name;
+  const overruled = Object.values(row.results ?? {}).some(({ applies }) => applies !== undefined);
+  const adjustable = mine.length > 1 || !!test || overruled || results.some(result => result.kind === "damage");
+  // Darts and other rows of one step are one hit on their target, so they have one ruling.
+  const ruled = attack ? rows : same;
   const dice = save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack } : undefined);
-  const extra = row.extra ?? [];
-  const notes = firstOfTarget ? form.notes.filter(note => note.step === row.step && note.instanceId === row.target) : [];
-  const refused = firstOfTarget && form.refusedAt === row.target ? form.stored.refused : undefined;
+  const extra = takesExtra(cast.steps[row.step], outcome) ? row.extra ?? [] : [];
+  const extraName = (at: number, what = "") => `Extra damage${what}${extra.length > 1 ? ` ${at + 1}` : ""} for ${name}`;
+  const notes = first ? form.notes.filter(note => note.step === row.step && note.instanceId === row.target) : [];
+  const refused = first && form.refusedAt === row.target ? form.stored.refused : undefined;
   const member = form.memberOf(row.target);
   const held = member && form.board.hpDisplay(member) === "exact" ? member.tempHp : 0;
-  const replaceable = resolved.at(0)?.tempHp;
+  const replaceable = resolved?.tempHp, ruling = form.rulingOf(row);
 
   return <div className={s.recipient} role="group" aria-label={name}>
     <div className={s.targetLine}>
@@ -61,13 +70,13 @@ export function UseRow({ form, rows, resolved, repeat, number, save }: {
       {adjustable && <Button variant="ghost" size="sm" iconOnly icon={<FiSliders />} aria-label={`Adjust ${name}`} title="Adjust" aria-expanded={adjusting}
         onClick={() => setAdjusting(!adjusting)} />}
       {steppable && <>
-        <Button variant="ghost" size="sm" iconOnly icon={<FiMinus />} aria-label={`One fewer on ${form.nameOf(row.target)}`} onClick={() => {
-          form.edit({ rows: use.rows.filter(other => other !== same.at(-1)) });
+        <Button variant="ghost" size="sm" iconOnly icon={<FiMinus />} aria-label={`One fewer on ${countName}`} onClick={() => {
+          form.edit({ rows: use.rows.filter(other => other !== counted.at(-1)) });
           if (same.length === 1 && use.active === row.step) form.targets.replace(form.targets.ids.filter(id => id !== row.target));
         }} />
-        <Button variant="ghost" size="sm" iconOnly icon={<FiPlus />} aria-label={`One more on ${form.nameOf(row.target)}`} onClick={() => {
-          const at = use.rows.indexOf(same.at(-1)!) + 1;
-          form.edit({ rows: use.rows.toSpliced(at, 0, { step: row.step, target: row.target }) });
+        <Button variant="ghost" size="sm" iconOnly icon={<FiPlus />} aria-label={`One more on ${countName}`} onClick={() => {
+          const at = use.rows.indexOf(counted.at(-1)!) + 1;
+          form.edit({ rows: use.rows.toSpliced(at, 0, { step: row.step, target: row.target, ...(!test && { results: row.results, extra: row.extra }) }) });
         }} />
       </>}
     </div>
@@ -81,34 +90,39 @@ export function UseRow({ form, rows, resolved, repeat, number, save }: {
       }
       if (result.kind !== "end") return null;
       const options = endOptions(form.board, row.target, result);
-      const picked = resolved.at(0)?.ends ?? [];
-      return options.length === 1 && picked.length ? null : <div key={at} className={s.choices}>
+      // What changed since it was picked is not picked any more.
+      const picked = (resolved?.ends ?? []).filter(end => options.some(({ pick }) => sameJson(pick, end)));
+      const moved = form.endsMoved(row);
+      return options.length === 1 && picked.length && !moved ? null : <div key={at} className={s.choices}>
+        {moved && <p className={s.warn} role="alert">What this was to end has changed. <Button size="sm" variant="ghost" onClick={() => own(at, { ends: [] })}>Choose again</Button></p>}
         {!options.length && <span className={s.hint}>Nothing on it to end.</span>}
         {options.map(({ pick, name: effect }) => {
-          const checked = picked.some(end => end.applicationId === pick.applicationId && end.recipientId === pick.recipientId);
-          return <label key={`${pick.applicationId}:${pick.recipientId}`} className={s.tick}><input type="checkbox" checked={checked} onChange={() =>
-            own(at, { ends: checked ? picked.filter(end => end.applicationId !== pick.applicationId || end.recipientId !== pick.recipientId) : [...picked, pick] })} />End {effect}</label>;
+          const checked = picked.some(end => sameJson(pick, end));
+          return <label key={`${pick.applicationId}:${pick.recipientId}`} className={s.tick}><input type={result.one ? "radio" : "checkbox"} checked={checked} onChange={() =>
+            own(at, { ends: result.one ? [pick] : checked ? picked.filter(end => !sameJson(pick, end)) : [...picked, pick] })} />End {effect}</label>;
         })}
+        {options.length > 0 && !picked.length && <span className={s.hint}>Nothing is chosen to end.</span>}
       </div>;
     })}
-    {(told?.ruling || adjusting && isGm && resolved.some(entry => entry.damage.length)) && <AmountLine label="Final damage" name={`Final damage for ${name}`} note="after your ruling"
-      value={row.finalDamage ?? ""} change={text => form.edit({ rows: use.rows.map(entry => rows.includes(entry) ? { ...entry, finalDamage: text && (entry === row ? text : "0") || undefined } : entry) })} />}
+    {form.hpMoved(row) && <p className={s.warn} role="alert">Its Hit Points changed since this was filled in. Mark it again.</p>}
+    {first && (told?.ruling || ruling || adjusting && isGm && !!resolved?.damage.length) && <AmountLine label="Final damage" name={`Final damage for ${name}`} note="after your ruling"
+      value={ruling} change={text => form.edit({ rows: use.rows.map(entry => ruled.includes(entry) ? { ...entry, ruling: text ? { text: entry === row ? text : "0" } : undefined } : entry) })} />}
     {replaceable && held >= replaceable.amount && held > 0 && <label className={s.tick}><input type="checkbox" checked={replaceable.replace} onChange={event =>
       own(results.findIndex(result => result.kind === "tempHp"), { replace: event.target.checked || undefined })} />Replace the {held} they have</label>}
-    {adjusting && <div className={s.adjust}>
+    {(adjusting || extra.length > 0 || results.some((_, at) => hasOwn(at))) && <div className={s.adjust}>
       {results.map((result, at) => <div key={at}>
-        {counts(at) && hasAmount(result) && !perRow(at) && <AmountLine label={`Own ${resultLabel(result).toLowerCase()}`} name={`Own ${resultLabel(result).toLowerCase()} for ${name}`}
+        {(adjusting || !!row.results?.[at]?.text) && hasOwn(at, true) && <AmountLine label={`Own ${resultLabel(result).toLowerCase()}`} name={`Own ${resultLabel(result).toLowerCase()} for ${name}`}
           value={row.results?.[at]?.text ?? ""} change={text => own(at, { text })} />}
-        {form.mayOverrule(row, at) && <label className={s.tick}><input type="checkbox" checked={counts(at)} onChange={event => own(at, { applies: event.target.checked })} />{resultLabel(result)} applies</label>}
+        {adjusting && form.mayOverrule(row, at) && <label className={s.tick}><input type="checkbox" checked={counts(at)} onChange={event => own(at, { applies: event.target.checked })} />{resultLabel(result)} applies</label>}
       </div>)}
-      {extra.map((part, at) => <AmountLine key={at} label="Extra damage" name={`Extra damage for ${name}`} value={part.text}
+      {extra.map((part, at) => <AmountLine key={at} label="Extra damage" name={extraName(at)} value={part.text}
         change={text => change({ extra: extra.map((entry, place) => place === at ? { ...entry, text } : entry) })}>
-        <TypeSelect name="Extra damage type" value={part.damageType} none="No type" change={damageType => change({ extra: extra.map((entry, place) => place === at ? { ...entry, damageType } : entry) })} />
+        <TypeSelect name={extraName(at, " type")} value={part.damageType} none="No type" change={damageType => change({ extra: extra.map((entry, place) => place === at ? { ...entry, damageType } : entry) })} />
       </AmountLine>)}
-      <Button variant="ghost" size="sm" icon={<FiPlus />} onClick={() => change({ extra: [...extra, { text: "" }] })}>Extra damage</Button>
+      {adjusting && takesExtra(cast.steps[row.step], outcome) && <Button variant="ghost" size="sm" icon={<FiPlus />} onClick={() => change({ extra: [...extra, { text: "" }] })}>Extra damage</Button>}
     </div>}
-    {told?.text && firstOfTarget && <p className={s.result}>{told.text}</p>}
-    {(refused ?? told?.issue) && <p className={s.warn} role="alert">{refused ?? told?.issue}</p>}
+    {told?.text && <p className={s.result}>{told.text}</p>}
+    {(refused ?? told?.issue) && <p className={s.warn} role="alert" {...refused && { "data-refused": true, tabIndex: -1 }}>{refused ?? told?.issue}</p>}
     {notes.map(note => <p key={note.text} className={s.hint}>{note.text}</p>)}
   </div>;
 }

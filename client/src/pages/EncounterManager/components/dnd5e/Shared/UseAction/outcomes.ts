@@ -25,6 +25,12 @@ export function endOptions({ effects, viewer, members, impliedConditions }: Boar
   }));
 }
 
+/** Something that was to end is gone from the creature or not what it was. */
+export const changedEnds = (board: Board, target: number, ends: readonly EffectPick[]) => {
+  const now = endOptions(board, target);
+  return ends.some(end => !now.some(({ pick }) => pick.applicationId === end.applicationId && pick.recipientId === end.recipientId && pick.revision === end.revision));
+};
+
 /** What ends while nobody chose: everything that fits, unless the caster ends only one of several. */
 export const defaultEnds = (board: Board, target: number, result: CastResult): EffectPick[] => {
   const options = endOptions(board, target, result);
@@ -47,25 +53,30 @@ function damageOutcome(rows: readonly ResolvedRow[], member: DnD5eEntity, previe
   const recipient = preview?.recipients.find(row => row.recipient.instanceId === member.instanceId && row.recipient.templateId === member.templateId);
   const facts = recipient?.facts;
   if (facts?.status !== "known") return { text: "", ...(preview && { issue: "Its defenses are not known here. Leave its damage out and use Damage." }) };
-  // Merged as the server does, so that halves round once.
-  const merged = unique(portions.map(part => part.damageType)).map(damageType => ({ damageType, amount: sumOf(portions.filter(part => part.damageType === damageType)) }));
+  // Merged as the server does, so that halves round once. What has a ruling is a hit of its own.
   const finals = rows.flatMap(row => row.finalDamage ?? []);
-  const finalAmount = finals.length ? finals.reduce((sum, amount) => sum + amount, 0) : undefined;
-  const input = { mode: "rolled", targetId: member.instanceId, portions: merged, share: "full", defenses: facts.defenses, ...(finalAmount !== undefined && { finalAmount }) } as const;
-  const hit = resolveDamage(input);
-  if (hit.status === "pending") {
-    const types = [...damageRulingChoices(input).keys()];
-    return { text: "", ruling: true, issue: `Its ${types.length ? `${list.format(types)} ` : ""}defense needs a ruling. Enter the final damage.` };
+  const others = rows.filter(row => row.finalDamage === undefined).flatMap(row => row.damage);
+  let amount = finals.reduce((sum, final) => sum + final, 0);
+  if (others.length) {
+    const input = { mode: "rolled", targetId: member.instanceId, share: "full", defenses: facts.defenses,
+      portions: unique(others.map(part => part.damageType)).map(damageType => ({ damageType, amount: sumOf(others.filter(part => part.damageType === damageType)) })) } as const;
+    const hit = resolveDamage(input);
+    if (hit.status === "pending") {
+      const types = [...damageRulingChoices(input).keys()];
+      return { text: "", ruling: true, issue: `Its ${types.length ? `${list.format(types)} ` : ""}defense needs a ruling. Enter the final damage.` };
+    }
+    amount += hit.status === "zero" ? 0 : hit.amount;
   }
-  const amount = hit.status === "zero" ? 0 : hit.amount, before = sumOf(merged);
+  const before = sumOf(portions);
   const offer = recipient?.masteryOffer;
   return {
-    text: `${amount} damage${amount !== before ? ` · ${finalAmount === undefined ? `${before} before defenses` : "final"}` : ""}`,
+    text: `${amount} damage${amount !== before ? ` · ${finals.length ? "final" : `${before} before defenses`}` : ""}`,
     ...(offer && preventsZero({ ...offer, threshold: member.currentHp + member.tempHp }, amount)
       && { issue: "This player can choose to stay above 0 HP. Leave its damage out and use Damage." }),
   };
 }
 
+/** `exact`: the viewer reads its HP, and nothing before this changes them. */
 function healOutcome(heal: number | "full", member: DnD5eEntity, exact: boolean): string {
   if (!exact) return heal === "full" ? "Regains all HP" : `+${heal} HP`;
   const missing = Math.max(0, member.maxHp - member.currentHp);
@@ -73,12 +84,19 @@ function healOutcome(heal: number | "full", member: DnD5eEntity, exact: boolean)
   return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${heal !== "full" && gain < heal ? " (full)" : ""}`;
 }
 
-/** What one creature gets from a step, in the viewer's words. A player reads no defenses and no hidden HP. */
-export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { board, use, preview }: {
-  board: Board; use: BoundUse; preview: DamagePreview | undefined;
+const changes = ({ damage, heal, tempHp, life, effects, ends }: ResolvedRow) => damage.length > 0 || heal !== undefined || !!tempHp || !!life || effects.length > 0 || ends.length > 0;
+
+/**
+ * What one creature gets from a step, in the viewer's words. A player reads no defenses and no hidden HP. `earlier`: what it
+ * gets from the steps before, after which nothing is certain. `hits`: the same with the attacks before this one.
+ */
+export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { board, use, preview, earlier, hits }: {
+  board: Board; use: BoundUse; preview: DamagePreview | undefined; earlier: readonly ResolvedRow[]; hits: readonly ResolvedRow[];
 }): Outcome {
   const { isGm } = board.viewer;
-  const exact = board.hpDisplay(member) === "exact";
+  const readable = board.hpDisplay(member) === "exact";
+  const depends = earlier.some(changes) || readable && hits.length > 0 && sumOf(hits.flatMap(row => row.damage)) >= member.currentHp + member.tempHp;
+  const exact = readable && !depends && !rows.some(row => row.damage.length);
   const parts: string[] = [];
   let issue: string | undefined, ruling: true | undefined;
   if (rows.some(row => row.damage.length)) {
@@ -106,5 +124,7 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
     const names = endOptions(board, member.instanceId).filter(({ pick }) => ends.some(end => end.applicationId === pick.applicationId && end.recipientId === pick.recipientId));
     if (names.length) parts.push(`Ends ${list.format(names.map(({ name }) => name))}`);
   }
-  return { text: unique(parts.filter(Boolean)).join(" · "), ...(issue && { issue }), ...(ruling && { ruling }) };
+  const told = unique(parts.filter(Boolean));
+  if (depends && told.length) told.push("depends on what comes first");
+  return { text: told.join(" · "), ...(issue && { issue }), ...(ruling && { ruling }) };
 }

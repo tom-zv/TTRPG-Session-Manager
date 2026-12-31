@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { GiDiceSixFacesFive } from "react-icons/gi";
 import type { CastResult, CastStep } from "shared/domain/dnd5e/spellCast.js";
 import type { Dice } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
@@ -56,14 +57,20 @@ export const MARKS: Record<NonNullable<CastStep["test"]>["kind"], { outcome: "la
 
 /** Everyone who can be chosen, for where the board is out of reach. A press on the board does the same. It stays open until
  * Done, or until as many are chosen as the spell reaches. */
-export function TargetList({ form: { targets, board, edit }, limit = null }: { form: Form; limit?: number | null }) {
-  const press = (id: number) => {
-    const full = !targets.ids.includes(id) && targets.ids.length + 1 === limit;
-    edit({ picking: !full });
-    targets.toggle(id);
-  };
-  return <div className={s.targets} role="group" aria-label="Choose targets">
-    {targets.members.map(member => <button key={member.instanceId} type="button" role="checkbox" aria-checked={targets.ids.includes(member.instanceId)}
-      disabled={!targets.allows(member.instanceId)} onClick={() => press(member.instanceId)}>{memberLabel(member, board.viewer.isGm)}</button>)}
+export function TargetList({ form: { targets, board, edit, raises }, place, limit = null }: { form: Form; place: number; limit?: number | null }) {
+  const list = useRef<HTMLDivElement>(null);
+  // Whoever chose the last one here goes on from the button that opened the list.
+  useLayoutEffect(() => {
+    const { current } = list, step = current?.closest("section");
+    return () => { if (current?.contains(document.activeElement)) step?.querySelector<HTMLElement>("[data-choose]")?.focus(); };
+  }, []);
+  const choose = (id: number, toggle: (id: number) => void, name: string, disabled?: boolean) => <button key={id} type="button" role="checkbox"
+    aria-checked={targets.ids.includes(id)} disabled={disabled} onClick={() => {
+      edit({ picking: targets.ids.includes(id) || targets.ids.length + 1 !== limit });
+      toggle(id);
+    }}>{name}</button>;
+  return <div className={s.targets} ref={list} role="group" aria-label="Choose targets">
+    {targets.members.map(member => choose(member.instanceId, targets.toggle, memberLabel(member, board.viewer.isGm), !targets.allows(member.instanceId)))}
+    {raises(place) && targets.buried.map(member => choose(member.instanceId, targets.toggleBuried, `${memberLabel(member, true)} · Grave`))}
   </div>;
 }

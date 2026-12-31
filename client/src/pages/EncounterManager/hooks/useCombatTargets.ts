@@ -21,8 +21,9 @@ import {
 
 export { withoutSuggestion, type Before, type HitLink, type Reopened } from "./combatDraft.js";
 
-/** `unconfirmed`: it was sent before a reload, and its answer never came. */
-export type UseOpening = { use: Partial<ActionDraft>; ids: number[]; source?: CombatEventSource; unconfirmed?: boolean };
+export type UseOpening = { use: Partial<ActionDraft>; ids: number[]; source?: CombatEventSource };
+/** A use as this tab keeps it through a reload, open or set aside. */
+export type KeptUse = Pick<Draft, "ids" | "left" | "source" | "dirty" | "failed" | "unconfirmed" | "sentTo"> & { use: ActionDraft; held?: boolean };
 
 /** `selecting`: a press on a row chooses it instead of opening it. Only a player's board has this mode. */
 type BoardSelection = Selection & { selecting?: boolean };
@@ -40,6 +41,8 @@ type Options = {
     options: SourceOption[];
     /** The dead, who are still credited for what an effect of theirs does. */
     graves: SourceOption[];
+    /** The same people as targets, for a use that brings them back. */
+    buried?: DnD5eEntity[];
     /** Undefined while there is no board to ask. */
     linked: (link: DamageLink) => LinkStatus | undefined;
     nameOf: (instanceId: number) => string;
@@ -116,6 +119,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const [previous, setPrevious] = useState({ scope, phase, turn });
   const trigger = useRef<HTMLElement | null>(null);
   const eligible = new Map(members?.map(member => [member.instanceId, member]));
+  const buried = gm?.buried ?? [];
+  /** On the board, or in the Grave and chosen from there. */
+  const present = (use: ActionDraft | undefined, id: number) => eligible.has(id) || !!use?.buried?.includes(id) && buried.some(member => member.instanceId === id);
   const selected = board.ids.filter(id => eligible.has(id));
   // A new template set can temporarily hide the phase and roster of the same board.
   const replaced = previous.scope !== scope || (phase !== undefined && previous.phase !== phase);
@@ -138,9 +144,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
 
   const hpNow = () => new Map(members?.map(member => [member.instanceId, vitalsOf(member)]));
   /** In play, and for a hit of an effect still owed it. An effect that is gone asks for nobody, so its hit stays as it was entered. */
-  const mayHit = ({ link }: Pick<Draft, "link">, id: number) => {
+  const mayHit = ({ link, use }: Pick<Draft, "link" | "use">, id: number) => {
     const now = link && gm?.linked(link)?.now;
-    return eligible.has(id) && (!now || now.open.some(recipient => recipient.instanceId === id));
+    return present(use, id) && (!now || now.open.some(recipient => recipient.instanceId === id));
   };
   /** The hit goes on being credited to whoever its effect comes from, unless the GM chose somebody. */
   const credited = (value: Draft | undefined): Draft | undefined => {
@@ -154,7 +160,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const departing = (value: Draft | undefined): Draft | undefined => {
     if (!members || !value || value.pending) return value;
     // What answered for them can be this very hit, so one without a reply keeps everyone until it is reviewed.
-    const away = (id: number) => value.unconfirmed ? !eligible.has(id) : !mayHit(value, id);
+    const away = (id: number) => value.unconfirmed ? !present(value.use, id) : !mayHit(value, id);
     return withoutDeparted(value, away, !!gm);
   };
   // A choice about one recipient's balance ends when that balance changes, also while its draft is held.
@@ -219,7 +225,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const current = draft ?? board;
   const ids = current.ids;
   // Without a list of members nobody is known to have left: the board is being read again, or a sheet covers it.
-  const missing = [...new Set([...draft?.left ?? [], ...members ? ids.filter(id => !eligible.has(id)) : []])];
+  const missing = [...new Set([...draft?.left ?? [], ...members ? ids.filter(id => !present(draft?.use, id)) : []])];
   const replace = (next: number[], anchor = next.at(-1)) => {
     if (draft?.pending) return;
     // A player removes the slot of someone who left before choosing them again.
@@ -310,7 +316,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
    * Opens a use from somewhere else than the board's Use: a stat block, a request that waits or one that came back.
    * A queued next source stays queued and an open draft is set aside. Answers false when there is no room for that.
    */
-  function beginUse({ use, ids: chosen, source: credit, unconfirmed }: UseOpening, effect?: Editor): boolean {
+  function beginUse({ use, ids: chosen, source: credit }: UseOpening, effect?: Editor): boolean {
     if (draft?.pending || reserved) return false;
     const same = (value?: Draft) => !!use.proposal && value?.use?.proposal?.useId === use.proposal.useId
       && value.use.proposal.revision === use.proposal.revision;
@@ -329,8 +335,26 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     const here = chosen.filter(id => eligible.has(id));
     const left = chosen.filter(id => !eligible.has(id));
     setDraft({ opening: ++openings.current, action: "use", use: { ...newDraft(), ...use }, input: "", turn, turnName: gm?.turnName, people: eligible, hp: hpNow(), typed: hpNow(),
-      source: credit, seen, ids: here, ...(left.length && { left }), ...(unconfirmed && { failed: true, unconfirmed, sentTo: here, since: readStates.current }), anchor: here.at(-1) });
+      source: credit, seen, ids: here, ...(left.length && { left }), anchor: here.at(-1) });
     return true;
+  }
+
+  /** Puts back what this tab kept, each where it was. Beside a draft that is open already there is room for one, and one without an answer goes first. */
+  function restoreUses(kept: readonly KeptUse[]) {
+    const drafts = kept.map(({ held: aside, ...work }): [boolean, Draft] => [!!aside, { opening: ++openings.current, action: "use", input: "", turn, turnName: gm?.turnName,
+      people: eligible, hp: hpNow(), typed: hpNow(), seen, anchor: work.ids.at(-1), ...work, ...(work.unconfirmed && { since: readStates.current }) }]);
+    if (draft) {
+      const [first] = drafts.map(([, value]) => value).sort((a, b) => Number(!!b.unconfirmed) - Number(!!a.unconfirmed));
+      if (!held && first) setHeld(first);
+      return;
+    }
+    const opened = drafts.find(([aside]) => !aside)?.[1], aside = drafts.find(([set]) => set)?.[1];
+    if (opened) {
+      trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      arriving.current = true;
+      setDraft(opened);
+    }
+    if (aside && !held) setHeld(aside);
   }
 
   /** A request that goes to the GM or back. The board takes nothing from it, so a failure leaves the draft as it was. */
@@ -546,7 +570,13 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     /** The missing recipients, as they were when the targets were last chosen. */
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
     version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
-    toggle, replace, begin, beginPrinted, beginUse, submit, handOff,
+    toggle, replace, begin, beginPrinted, beginUse, restoreUses, submit, handOff, buried,
+    /** Chooses somebody in the Grave or lets go of them, for a use that brings them back. */
+    toggleBuried: (id: number) => change(latest => latest.use && buried.some(member => member.instanceId === id)
+      ? withTargets({ ...latest, use: { ...latest.use, buried: [...new Set([...latest.use.buried ?? [], id])] } },
+        { ids: latest.ids.includes(id) ? latest.ids.filter(other => other !== id) : [...latest.ids, id], anchor: id }, eligible, !!gm) : undefined),
+    /** What the draft was filled in on, unless it has changed since. */
+    pinUse: (from: ActionDraft, use: ActionDraft) => change(latest => latest.use === from ? { use } : undefined, "all"),
     editUse: (use: ActionDraft) => change(() => ({ use, dirty: true, blocked: false }), "all"),
     /** A new amount starts over: only a recipient who was left out stays out. */
     enter: (input: string) => change(({ choices = {}, ids, left = [] }) => ({

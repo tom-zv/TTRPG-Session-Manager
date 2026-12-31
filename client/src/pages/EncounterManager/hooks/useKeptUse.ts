@@ -1,32 +1,45 @@
 import { useEffect, useRef } from "react";
-import type { CombatTargets, UseOpening } from "./useCombatTargets.js";
+import type { CombatTargets, KeptUse } from "./useCombatTargets.js";
+
+type Drafts = Pick<CombatTargets, "draft" | "held">;
+
+/** Both places for a draft, whole. One on its way when the page goes is one without an answer. */
+function keep({ draft, held }: Drafts): KeptUse[] {
+  return [draft, held].flatMap((value, place) => {
+    if (!value?.use?.pick && !value?.use?.submitted) return [];
+    const { use, ids, left, source, dirty, sentTo, pending } = value;
+    const unconfirmed = value.unconfirmed || !!pending && !!use.submitted;
+    return [{ use, ids, left, source, dirty, sentTo: sentTo ?? (unconfirmed ? ids : undefined), failed: value.failed || unconfirmed, unconfirmed, held: place === 1 }];
+  });
+}
 
 /** Reads what this tab kept. Anything unreadable is nothing. */
-function read(key: string): Pick<UseOpening, "ids"> & { use: NonNullable<UseOpening["use"]> } | undefined {
+function read(key: string): KeptUse[] {
   try {
-    return JSON.parse(sessionStorage.getItem(key) ?? "null") ?? undefined;
-  } catch { return undefined; }
+    const kept: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    return Array.isArray(kept) ? kept as KeptUse[] : [];
+  } catch { return []; }
 }
 
 /**
- * Keeps an open use through a reload of this tab, so that a roll is not typed twice and one already sent can be
+ * Keeps uses through a reload of this tab, so that a roll is not typed twice and one already sent can be
  * checked. `key` names the viewer and the fight, and is absent while they are not known.
  */
 export function useKeptUse(key: string | undefined, targets: CombatTargets | undefined) {
   const restored = useRef<string>(undefined);
-  const work = [targets?.draft, targets?.held].find(draft => draft?.use?.pick);
-  const kept = work && JSON.stringify({ use: work.use, ids: work.ids });
-  const { beginUse, draft, ready } = targets ?? {};
+  const work = targets ? keep(targets) : [];
+  const kept = work.length ? JSON.stringify(work) : undefined;
+  const { restoreUses, ready } = targets ?? {};
   useEffect(() => {
-    if (!key || !beginUse || !ready) return;
+    if (!key || !restoreUses || !ready) return;
     if (restored.current !== key) {
       restored.current = key;
-      const last = draft ? undefined : read(key);
-      if (last && beginUse({ ...last, source: last.use.actor && { kind: "combatant", instanceId: last.use.actor.instanceId }, unconfirmed: !!last.use.submitted })) return;
+      const last = read(key);
+      if (last.length) return restoreUses(last);
     }
     try {
       if (kept) sessionStorage.setItem(key, kept);
       else sessionStorage.removeItem(key);
     } catch { /* A full or blocked store only costs the draft. */ }
-  }, [key, kept, beginUse, draft, ready]);
+  }, [key, kept, restoreUses, ready]);
 }

@@ -1,0 +1,225 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, beforeEach, expect } from "vitest";
+import type { ActionProposal, ProposalCommand } from "shared/DTO/actionProposals.js";
+import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import type { Spell } from "shared/domain/dnd5e/spell.js";
+import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import type { EncounterRequest } from "shared/sockets/encounters/types.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { ALL_PC_COMMANDS, nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { PlayerEncounter } from "../../PlayerEncounter.js";
+import { LiveEncounter } from "./LiveEncounterView.js";
+
+/** The page of the GM or a player around one PC, a Goblin and an Orc, for the tests of the Use form. Each mocks the socket itself. */
+export const RUN = "11111111-1111-4111-8111-111111111111";
+export const campaign = testCampaign();
+export const player = testUser({ id: 2, isGm: false });
+const encounter: CurrentEncounterDTO = {
+  id: 7, system: "dnd5e", campaignId: campaign.id, name: "Ford", description: "", location: "", difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
+};
+export const PC = 3, GOBLIN = 4, ORC = 5;
+
+const creatures = (base: number, perLevel?: number) => ({ who: "creatures", count: { base, ...(perLevel && { perLevel }) } }) as const;
+/** One spell for each shape a cast can have. The last has no data in the Compendium. */
+const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellCast }> = {
+  "Cure Wounds": { level: 1, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 8, perLevel: 2 }, modifier: true } }] }] } },
+  "Misty Step": { level: 2, cast: { steps: [] } },
+  Fireball: { level: 3, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
+    results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], half: true, amount: { dice: { base: 8, sides: 6, perLevel: 1 } } }] }] } },
+  "Scorching Ray": { level: 2, cast: { steps: [{ targets: { ...creatures(3, 1), repeat: true }, test: { kind: "attack", reach: "ranged" },
+    results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }] }] } },
+  Bless: { level: 1, concentration: true, cast: { steps: [{ targets: creatures(3, 1), test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" } } } },
+  Armor: { level: 1, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 5 } } }] }] } },
+  Moonfire: { level: 2, concentration: true, cast: { steps: [
+    { targets: creatures(1), test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["targetTurnStart"], targets: creatures(1), test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 2, sides: 10 } } }] },
+  ], effect: { duration: { kind: "manual" } } } },
+  Frost: { level: 1, cast: { steps: [
+    { targets: creatures(1), test: { kind: "attack", reach: "ranged" }, results: [{ on: "landed", kind: "damage", damageTypes: ["piercing"], amount: { dice: { base: 1, sides: 10 } } }] },
+    { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 6, perLevel: 1 } } }] },
+  ] } },
+  Slumber: { level: 1, concentration: true, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, conditions: [{ name: "incapacitated" }], variants: [{ key: "asleep", name: "Asleep", rules: { conditions: [{ name: "unconscious" }] } }] } } },
+  Mending: { level: 2, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "end", conditions: ["blinded", "poisoned"], one: true }] }] } },
+  Darts: { level: 1, cast: { steps: [{ targets: { ...creatures(3, 1), repeat: true }, test: null,
+    results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 1, sides: 4 } } }] }] } },
+  Recall: { level: 3, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "life", becomes: "alive" }] }] } },
+  Oddity: { level: 1 },
+};
+const NAMES = Object.keys(CASTS);
+const idOf = (name: string) => NAMES.indexOf(name) + 1;
+const spellOf = (name: string): Spell => {
+  const { level, concentration = false, cast = { steps: [] } } = CASTS[name];
+  return { id: idOf(name), name, source: "TEST", level, school: "evocation", ritual: false, concentration, castingTime: "1 action", castingUnit: "action",
+    components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], range: "60 feet", materialConsumed: false,
+    duration: "Instantaneous", description: "Text.", conditions: [], cast, revision: table.revision, locallyEdited: false };
+};
+
+const wizard = nerisVoss.build.classes[0];
+/** A level 7 wizard with every spell above and one level 1 slot spent. */
+export const sheet: PcSheet = reprojectSheet(nerisVoss, {
+  build: { ...nerisVoss.build, features: [], pools: [], attacks: [], startingClassId: wizard.id,
+    levels: [1, 2, 3, 4, 5, 6, 7].map(level => ({ level, classId: wizard.id, spells: [] })), classes: [{ ...wizard, level: 7, spellcasting: "full" }],
+    spellSources: [{ id: "book" as never, origin: { name: "Wizard" }, classId: wizard.id, ability: "int",
+      spells: NAMES.map(name => ({ id: name as never, name, level: CASTS[name].level, availability: "alwaysPrepared", ...(CASTS[name].cast && { spellId: idOf(name) }) })) }] },
+  play: { ...nerisVoss.play, preparedSpellIds: [], spent: { "slot:1": 1 } },
+  currentHp: undefined,
+  context: { campaignId: campaign.id, authority: { kind: "live", encounterId: 7, instanceId: PC, operationVersion: 41,
+    vitals: { currentHp: 33, maxHp: 40, tempHp: 0, exhaustion: 0, conditions: [] },
+    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false } },
+  capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } },
+});
+export const pc = { ...sheet.entity, controllerRevision: 2, controllerUserIds: [player.id] };
+const goblin = { ...pc, templateId: 202, name: "Goblin", role: "creature", controllerUserIds: [],
+  actions: [{ name: "Longsword", actionType: "action", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." }] };
+const orc = { ...goblin, templateId: 203, name: "Orc" };
+const blocks = [pc, goblin, orc];
+export const copy = (instanceId: number) => ({ instanceId, templateId: blocks[instanceId - PC].templateId });
+
+export const socket = () => fakeSocket("/encounter");
+/** The same sheet with other slots spent. */
+export const spending = (spent: Record<string, number>) => reprojectSheet(sheet, { play: { ...sheet.play, spent } });
+/** What the server holds and was told in one test. A page opened later reads it anew. */
+export const table = {
+  proposals: [] as ActionProposal[], commands: [] as ProposalCommand[], resistant: [] as number[], ruled: [] as number[], sheet, revision: 1,
+};
+
+/** Fireball as its player sent it: 29 rolled on the Goblin with the level 3 slot, and the saves left to the GM. */
+export function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<UseIntent> = {}): ActionProposal {
+  return { useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: 2, name: "Fireball", dc: 15, castLevel: 3,
+    intent: { runId: RUN, actor: copy(PC), source: { kind: "spell", sourceId: "book" as never, entryId: "Fireball" as never, spell: { id: idOf("Fireball"), revision: 1 } },
+      payment: { kind: "cast", casting: { kind: "slot", poolId: "slot:3" as never } }, rows: [{ step: 0, target: copy(GOBLIN) }],
+      totals: [{ step: 0, result: 0, amount: 29 }], effect: null, added: [], ...intent }, ...changes };
+}
+
+/** The board they join. With `held`, Neris already concentrates on that spell for the Orc. She has every condition of `conditions`. */
+export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId }: { conditions?: StandardCondition[]; buried?: number[]; nextId?: number } = {}) {
+  const encounterState = state(3, { id: 7, version: 41, currentTurn: 0, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
+    entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
+      entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
+  if (held) {
+    const roster = rosterState(encounterState);
+    encounterState.effects = changeEffects(normalizeEffects(roster), roster, {
+      type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true } })!;
+  }
+  for (const name of conditions) {
+    const roster = rosterState(encounterState);
+    const effects = normalizeEffects(roster);
+    encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, { type: "apply", source: ORC, targets: [{ instanceId: PC }], preset: { name, conditions: [{ name }] } })!;
+  }
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState }));
+}
+
+beforeEach(() => {
+  installLayoutApis();
+  sessionStorage.removeItem(`openUse.1.7.${RUN}`);
+  sessionStorage.removeItem(`openUse.2.7.${RUN}`);
+  Object.assign(table, { proposals: [], commands: [], resistant: [], ruled: [], sheet, revision: 1 });
+  const history = "/api/dnd5e/encounters/7/history";
+  server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
+    http.get("/api/dnd5e/encounters/7", () => json({ encounter })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.get(history, () => json({ encounterId: 7, version: 41, phase: "running", runId: RUN, entries: [], nextCursor: null })),
+    http.get(`${history}/:runId/uses/:useId`, () => json({ saved: false })),
+    http.get(`${history}/:runId/proposals`, () => json({ proposals: table.proposals })),
+    http.post(`${history}/:runId/proposals`, async ({ request }) => {
+      const command = await request.json() as ProposalCommand;
+      table.commands.push(command);
+      table.proposals = command.kind === "withdraw" ? []
+        : [fireball({ useId: command.useId, revision: command.revision + 1, status: command.kind === "send" ? "pending" : "returned",
+          ...(command.kind === "send" && { intent: command.intent }) })];
+      return json({ proposals: table.proposals });
+    }),
+    http.get("/api/dnd5e/encounters/7/damage-preview", ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      return json({ encounterId: 7, version: 41, runId: RUN, source: copy(Number(query.get("sourceId"))),
+        recipients: query.get("targetIds")!.split(",").map(Number).map(targetId => ({ recipient: copy(targetId), facts: { targetId, status: "known",
+          defenses: table.resistant.includes(targetId) ? [{ kind: "resistance", damageType: "fire", source: "base" }]
+            : table.ruled.includes(targetId) ? [{ kind: "resistance", damageType: "fire", conditionNote: "in dim light", source: "base" }] : [] } })) });
+    }),
+    http.get("/api/dnd5e/encounters/7/reactions", () => json({ characters: [] })),
+    http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
+    http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
+    http.get("/api/campaigns/1/members", () => json({ members: [] })),
+    http.get("/api/campaigns/1/party", () => json({ party: [] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: blocks })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(table.sheet)),
+    http.get("/api/dnd5e/effects", () => json([])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([])),
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get("/api/dnd5e/spells/:id", ({ params }) => json({ spell: spellOf(NAMES[Number(params.id) - 1]) })),
+  );
+  board();
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+  socket().autoAck("encounter:request", () => ({ success: true }));
+});
+afterEach(() => resetFakeSockets());
+
+export type User = ReturnType<typeof userEvent.setup>;
+export type Region = ReturnType<typeof within>;
+export const requests = () => socket().emitsOf("encounter:request").map(([request]) => request as EncounterRequest<DnD5eEncounterEvent>);
+export const used = () => requests().flatMap(({ requestedEvents }) => requestedEvents).map(event => {
+  if (event.type !== "useAction") throw new Error(event.type);
+  return event.values;
+});
+
+export function open(seat: "gm" | "desktop" | "phone", sheetOpen = true) {
+  installMatchMedia(seat === "phone" ? 390 : 1440, { pointer: seat === "phone" ? "coarse" : "fine" });
+  const gm = seat === "gm";
+  const view = renderWithProviders(<KeyboardShortcutsProvider>
+    {gm ? <LiveEncounter campaignId={campaign.id} encounterId={7} system="dnd5e" isGm /> : <PlayerEncounter />}
+  </KeyboardShortcutsProvider>, { user: gm ? testUser() : player, campaigns: [campaign],
+    route: `/encounter-manager/${campaign.id}${gm ? "/7" : sheetOpen ? `?sheet=${PC}` : ""}` });
+  return { user: userEvent.setup(), view };
+}
+
+export const formOf = async (name: string) => within(await screen.findByRole("region", { name }));
+// jsdom puts every input at (0, 0), so a field takes its focus by keyboard.
+export async function type(user: User, field: HTMLElement, text: string) {
+  field.focus();
+  await user.keyboard(text);
+}
+/** From the sheet's Use, on either seat of the player or beside the GM's board. */
+export async function useSpell(user: User, name: string, host: "phone" | "desktop" | "gm" = "phone") {
+  const view = within(host === "desktop" ? await screen.findByRole("dialog", { name: pc.name })
+    : await screen.findByRole("region", { name: host === "gm" ? "Sheet reader" : "My Sheet" }));
+  const use = await view.findByRole("button", { name: "Use" });
+  await waitFor(() => expect(use).toBeEnabled());
+  await user.click(use);
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+  return formOf(name);
+}
+export async function choose(user: User, form: Region, ...names: string[]) {
+  if (!form.queryByRole("group", { name: "Choose targets" })) await user.click(form.getByRole("button", { name: "Choose" }));
+  for (const name of names) await user.click(form.getByRole("checkbox", { name: new RegExp(name) }));
+  // The list closes by itself once the spell reaches nobody more.
+  const done = form.queryByRole("button", { name: "Done" });
+  if (done) await user.click(done);
+}
+export async function review(user: User) {
+  await user.click(await screen.findByRole("button", { name: /pending/i }));
+  await user.click(await screen.findByRole("button", { name: /Review · .*Fireball/ }));
+  return formOf("Fireball");
+}
+export const mark = (form: Region, target: string, label: string) => within(form.getByRole("group", { name: `Result for ${target}` })).getByRole("button", { name: label });
+export const buttons = (form: Region) => form.getAllByRole("button").map((button: HTMLElement) => button.getAttribute("aria-label") ?? button.textContent);
+

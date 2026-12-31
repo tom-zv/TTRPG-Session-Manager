@@ -1,14 +1,23 @@
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
-import { MOMENT_NAMES, testText } from "shared/domain/dnd5e/spellCastText.js";
-import { reaches } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { MOMENT_NAMES, stepName, testText } from "shared/domain/dnd5e/spellCastText.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, resultLabel, TargetList, TypeSelect } from "./Fields.js";
 import { rollD20, savingThrow, signed } from "./saves.js";
-import { hasAmount, rolls, totalKey, unique } from "./useDraft.js";
+import { asksTotal, hasAmount, rolls, totalKey, unique, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import { UseRow } from "./UseRow.js";
 import s from "./UseAction.module.css";
+
+/** Darts without a test share a line for as long as they are answered alike. */
+function linesOf(rows: RowDraft[]): RowDraft[][] {
+  const lines = new Map<string, RowDraft[]>();
+  for (const row of rows) {
+    const { target, results, extra } = row, key = JSON.stringify([target, results, extra]);
+    lines.set(key, [...lines.get(key) ?? [], row]);
+  }
+  return [...lines.values()];
+}
 
 /** One step of the cast. It draws a part only where the step has it: targets, one roll for all, a test, and what each target gets. */
 export function UseStep({ form, step: index }: { form: Form; step: number }) {
@@ -21,10 +30,11 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const active = use.active === index;
   const picking = active && (use.picking ?? (!rows.length && !form.isGm));
   const resolved = form.rowsAt(index);
-  const outcomeOf = (row: typeof rows[number]) => row.outcome ?? form.hpAnswer(row);
+  const lines = repeat && !test ? linesOf(rows) : rows.map(row => [row]);
   const count = repeat ? rows.length : unique(rows.map(row => row.target)).length;
+  const name = stepName(cast.steps[index]);
   const titled = steps.length > 1 || form.later;
-  const title = form.later && when ? MOMENT_NAMES[when.find(moment => moment !== "cast") ?? "cast"] : self ? "On the caster" : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
+  const title = form.later && when ? MOMENT_NAMES[when.find(moment => moment !== "cast") ?? "cast"] : self ? "On the caster" : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
   const facts = test && [test.kind === "attack" && form.pick.kind !== "spell" ? `${titleCase(test.reach)} attack` : testText(test), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
@@ -37,9 +47,9 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
     {(!self || titled) && <div className={s.heading}>
       <h3>{title} {!self && <span data-over={limit !== null && count > limit || undefined}>{limit === null ? count : `${count} of ${limit}`}</span>}</h3>
       {facts && <span>{facts}</span>}
-      {!self && <Button variant="ghost" size="sm" aria-expanded={picking} onClick={() => active ? form.edit({ picking: !picking }) : form.activate(index, { picking: true })}>{picking ? "Done" : "Choose"}</Button>}
+      {!self && <Button variant="ghost" size="sm" data-choose aria-expanded={picking} onClick={() => active ? form.edit({ picking: !picking }) : form.activate(index, { picking: true })}>{picking ? "Done" : "Choose"}</Button>}
     </div>}
-    {picking && <TargetList form={form} limit={repeat ? null : limit} />}
+    {picking && <TargetList form={form} place={index} limit={repeat ? null : limit} />}
     {results.map((result, at) => {
       if (!hasAmount(result)) return null;
       const dice = rolls(result, scale), key = totalKey(index, at), total = use.totals[key];
@@ -52,12 +62,11 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
           : type ? <div key={at} className={s.amount}><strong className={s.identity}>Damage type</strong>{type}</div> : null;
       }
       const half = result.kind === "damage" && !!result.half;
-      // Once everybody is marked, a roll nobody takes is not asked for.
-      if (test && rows.length && rows.every(row => { const outcome = outcomeOf(row); return outcome && !reaches(result, outcome) && !(half && outcome === "resisted") && !row.results?.[at]?.applies; })) return null;
+      if (!asksTotal(cast.steps[index], at, rows, form.markOf)) return null;
       if (dice && !dice.count) return type ? <div key={at} className={s.amount}><strong className={s.identity}>{dice.text} damage</strong>{type}</div> : null;
       if ("amount" in result && result.amount === "full") return null;
       return <AmountLine key={at} label={resultLabel(result)} dice={dice} value={total?.text ?? ""}
-        note={[repeat && "each", half && "half on a success", !half && result.on === "resisted" && (test?.kind === "hp" ? "above the limit" : "on a success")].filter(Boolean).join(" · ") || undefined}
+        note={[repeat && "each", "amount" in result && result.amount === "byHand" && "entered by hand", half && "half on a success", !half && result.on === "resisted" && (test?.kind === "hp" ? "above the limit" : "on a success")].filter(Boolean).join(" · ") || undefined}
         change={text => form.edit({ totals: { ...use.totals, [key]: { ...total, text } } })}>{type}</AmountLine>;
     })}
     {test?.kind === "save" && (form.isGm ? rows.length > 1 && <div className={s.bulk} data-open={rows.some(row => !row.outcome) || undefined} role="group" aria-label="All targets">
@@ -72,11 +81,13 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
       }}>Roll {ABILITY_NAMES[test.ability]} for the rest</Button>}
     </div> : <p className={s.line}>The GM records the saves.</p>)}
     {test?.kind === "hp" && !form.isGm && <p className={s.line}>The GM checks the Hit Points.</p>}
-    {repeat && !test ? unique(rows.map(row => row.target)).map(id => <UseRow key={id} form={form} rows={rows.filter(row => row.target === id)}
-      resolved={resolved.filter(row => row.target.instanceId === id)} repeat />)
-      : rows.map((row, at) => <UseRow key={`${row.target}:${rows.slice(0, at).filter(other => other.target === row.target).length}`} form={form} rows={[row]} resolved={resolved.slice(at, at + 1)} repeat={repeat}
-        number={rows.filter(other => other.target === row.target).length > 1 ? rows.slice(0, at + 1).filter(other => other.target === row.target).length : undefined}
-        save={savers.find(entry => entry.row === row)} />)}
+    {lines.map((line, at) => {
+      const { target } = line[0], mine = lines.filter(([row]) => row.target === target), number = mine.indexOf(line);
+      const all = resolved.filter(row => row.target.instanceId === target);
+      return <UseRow key={`${target}:${number}`} form={form} rows={line} repeat={repeat} first={number === 0} number={mine.length > 1 ? number + 1 : undefined}
+        resolved={resolved[rows.indexOf(line[0])]} told={each ? form.outcome(resolved.slice(at, at + 1)) : number === 0 ? form.outcome(all) : undefined}
+        save={savers.find(entry => entry.row === line[0])} />;
+    })}
     {form.notes.filter(note => note.step === index && note.instanceId === undefined).map(note => <p key={note.text} className={s.hint}>{note.text}</p>)}
   </section>;
 }

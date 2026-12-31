@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { useSpell } from "src/pages/Compendium/api/query/useSpellQueries.js";
 import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
@@ -76,6 +77,11 @@ function SpellUse({ sheet, pick, back, ...props }: ActorProps & { sheet: PcSheet
   useEffect(() => { if (linked && !isFetchedAfterMount) void refetch(); }, [linked, isFetchedAfterMount, refetch]);
   if (linked && isError && !isFetching) return <Failed {...props} retry={() => void refetch()}>Could not read the spell.</Failed>;
   if (linked && !isFetchedAfterMount) return <Notice {...props}><p role="status" className={s.line}>Reading the spell…</p></Notice>;
+  const { targets, board } = props, use = targets.draft!.use!;
+  // Amounts and marks belong to the steps they were given for. A request under review is refused by its own source.
+  const changed = use.pins && !(board.viewer.isGm && use.proposal) && !sameJson(use.pins.spell, data ? { id: data.id, revision: data.revision } : null);
+  if (changed) return <Notice {...props}><p role="alert" className={s.line}>This spell changed since this was filled in.</p><div className={s.line}>
+    <Button onClick={() => targets.editUse({ ...newDraft(), useId: use.useId, retried: use.retried, proposal: use.proposal, actor: use.actor, pick })}>Start again</Button></div></Notice>;
   return <UseForm {...props} sheet={sheet} pick={pick} spell={data ?? null} back={back} />;
 }
 
@@ -120,7 +126,7 @@ export function UseActionEditor(props: EditorProps) {
   const { proposal } = use ?? {};
   // A request keeps its actor whoever runs it now. The server checks the submitter.
   const actor = actors.find(member => member.instanceId === chosen && (!use?.actor || use.actor.templateId === member.templateId &&
-    (!!proposal || use.actor.controllerRevision === (member.controllerRevision ?? 0)))) ?? (actors.length === 1 && !proposal ? actors[0] : undefined);
+    (!!proposal || use.actor.controllerRevision === (member.controllerRevision ?? 0)))) ?? (actors.length === 1 && !use?.actor && !proposal ? actors[0] : undefined);
   const watched = !!proposal || !!use?.pick && !isGm;
   const open = useProposals({ campaignId: board.viewer.campaignId, encounterId: board.encounterId, runId: watched ? board.reads.run : undefined });
   const now = use && open.proposals.find(row => row.useId === use.useId);
@@ -130,15 +136,18 @@ export function UseActionEditor(props: EditorProps) {
   const sent = settled && !proposal && !!now;
   const lost = targets.missing.length > 0;
   useLayoutEffect(() => {
-    if (!draft.pending) root.current?.focus({ preventScroll: true });
-  }, [use?.pick, use?.returning, actor?.instanceId, draft.pending, lost]);
+    if (draft.pending) return;
+    // A refusal is read where it is said.
+    (root.current?.querySelector<HTMLElement>("[data-refused]") ?? root.current)?.focus({ preventScroll: true });
+    if (use?.refused) document.activeElement?.scrollIntoView?.({ block: "nearest" });
+  }, [use?.pick, use?.refused, use?.returning, actor?.instanceId, draft.pending, lost]);
   let body: ReactNode;
   if (draft.unconfirmed && use?.submitted) body = <Recover {...props} />;
   else if (sent) body = <Notice {...props} closed><p role="status" className={s.line}>This is with the GM already.</p></Notice>;
   else if (superseded) body = <Notice {...props} closed><p role="status" className={s.line}>{now ? "This request has changed. Open it again." : "This request is no longer open."}</p></Notice>;
   else if (lost) body = <Notice {...props}><p role="status" className={s.line}>A target left play.</p><div className={s.line}><Button onClick={targets.review}>Go on without them</Button></div></Notice>;
   else if (!actor) body = <Notice {...props}>
-    <p className={s.line} role={proposal ? "status" : undefined}>{proposal ? "The actor is not available." : actors.length ? "Who is acting?" : "No available combatants."}</p>
+    <p className={s.line} role={proposal ? "status" : undefined}>{proposal ? "The actor is not available." : use?.pick ? "Whoever this was filled in for cannot act now. Start again with somebody else, or set this aside." : actors.length ? "Who is acting?" : "No available combatants."}</p>
     {!proposal && actors.map(member => <button key={member.instanceId} className={s.choice} type="button" onClick={() => targets.editUse({ ...newDraft(),
       actor: { instanceId: member.instanceId, templateId: member.templateId, controllerRevision: member.controllerRevision ?? 0 } })}>{memberLabel(member, isGm)}</button>)}
   </Notice>;

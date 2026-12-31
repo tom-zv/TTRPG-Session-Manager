@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { entity } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { newDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
 import { useCombatTargets } from "./useCombatTargets.js";
 
 const members = [{ ...entity({ instanceId: 0, templateId: 1 }) }] as never;
@@ -129,6 +130,20 @@ test.each(["before opening", "while editing"])("whoever left %s takes along what
   expect(target().missing).toEqual([1]);
   act(() => target().review());
   expect(target().draft).toMatchObject({ ids: [2], use: { rows: [{ target: 2, outcome: "resisted" }], totals: { "0:0": { text: "12" } } } });
+});
+
+test("a use put back after a reload still waits for the look at the board that whoever left asked for", async () => {
+  const { target } = trio();
+  const use = { ...newDraft(), pick: { kind: "feature", featureId: "f" as never } as const, rows: [{ step: 0, target: 2 }] };
+  act(() => target().restoreUses([{ use, ids: [2], left: [1], dirty: true }, { use: { ...use, useId: "other" }, ids: [0], dirty: true, held: true }]));
+  expect(target()).toMatchObject({ ids: [2], missing: [1], held: { ids: [0], dirty: true } });
+  let sent = 0;
+  const send = async () => { sent++; return true; };
+  await act(() => target().submit(send));
+  expect(sent).toBe(0);
+  act(() => target().review());
+  await act(() => target().submit(send));
+  expect(sent).toBe(1);
 });
 
 test("who was buried while a draft waited stays out after a return, until the GM reviews it", async () => {
