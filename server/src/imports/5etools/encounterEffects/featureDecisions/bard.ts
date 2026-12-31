@@ -2,24 +2,6 @@ import { manual, minutes, REASONS, repeat, track, type Decisions } from "../feat
 
 export const bard: Decisions = {
   features: [
-    { name: "Bardic Inspiration",
-      sources: [
-        "classfeature|bard|xphb|1|bardic%20inspiration",
-        "classfeature|bard|xphb|1|bardic%20inspiration/entries/at%20higher%20levels",
-        "classfeature|bard|xphb|1|bardic%20inspiration/entries/using%20bardic%20inspiration",
-      ],
-      rules: track(minutes(60), "One die per recipient. Enter d6, d8, d10 or d12 at Bard levels 1, 5, 10 or 15. Spend when rolled after a failed D20 Test."),
-      variants: [
-        { name: "Combat Inspiration",
-          sources: [
-            "subclassfeature|bard|xphb|valor|xphb|3|combat%20inspiration",
-            "subclassfeature|bard|xphb|valor|xphb|3|combat%20inspiration/entries/defense",
-            "subclassfeature|bard|xphb|valor|xphb|3|combat%20inspiration/entries/offense",
-          ],
-          rules: track(minutes(60), "Keep one Bard die (d6, d8, d10 or d12) at its current size and remaining time. Spend on a failed test, damage after a hit or reaction AC against a hit."),
-        },
-      ],
-    },
     { name: "Unbreakable Majesty",
       sources: ["subclassfeature|bard|xphb|glamour|xphb|14|unbreakable%20majesty"],
       rules: { ...track(minutes(1), "On each attacker's first hit per turn it makes a Charisma save against your spell save DC. On a failure the attack misses. Stop on incapacitation."), endsWhen: ["sourceIncapacitated"] },
@@ -44,6 +26,11 @@ export const bard: Decisions = {
     },
   ],
   exclusions: [
+    { reason: REASONS.use, ids: [
+      "classfeature|bard|xphb|1|bardic%20inspiration",
+      "classfeature|bard|xphb|1|bardic%20inspiration/entries/at%20higher%20levels",
+      "classfeature|bard|xphb|1|bardic%20inspiration/entries/using%20bardic%20inspiration",
+    ] },
     { reason: REASONS.identity, ids: [
       "classfeature|bard|xphb|12|ability%20score%20improvement",
       "classfeature|bard|xphb|14|subclass%20feature",
@@ -65,6 +52,9 @@ export const bard: Decisions = {
       "subclass|bard|xphb|college%20of%20valor",
     ] },
     { reason: REASONS.standing, ids: [
+      "subclassfeature|bard|xphb|valor|xphb|3|combat%20inspiration",
+      "subclassfeature|bard|xphb|valor|xphb|3|combat%20inspiration/entries/defense",
+      "subclassfeature|bard|xphb|valor|xphb|3|combat%20inspiration/entries/offense",
       "classfeature|bard|xphb|18|superior%20inspiration",
       "classfeature|bard|xphb|1|spellcasting/entries/cantrips",
       "classfeature|bard|xphb|2|expertise",

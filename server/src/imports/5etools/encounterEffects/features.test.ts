@@ -7,12 +7,7 @@ import { enumerateInventory } from "./inventory.js";
 
 // Of the classes without a test file of their own in `featureDecisions/`, and of the feats, species and other options.
 
-test("the Valor option shares the Bard's hour and die while rolled resource pools stay manual", () => {
-  for (const variant of [undefined, "combat-inspiration"]) {
-    const inspiration = apply("Bardic Inspiration", variant);
-    expect(inspiration.duration).toMatchObject({ count: 600 });
-    expect(inspiration.reminders?.[0].text).toMatch(/d6.*d12/);
-  }
+test("rolled resource pools stay manual", () => {
   expect(apply("Bastion of Law")).toMatchObject({
     duration: { kind: "manual" }, reminders: [{ text: expect.stringMatching(/d8.*points/i) }],
   });
