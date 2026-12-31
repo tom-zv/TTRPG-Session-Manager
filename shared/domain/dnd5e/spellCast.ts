@@ -1,5 +1,6 @@
 import type { EffectDuration, EffectRules } from "../../DTO/effects/types.js";
-import type { WriteIssue, WriteValidation } from "../writeValidation.js";
+import { at, isRecord, list, nullable, object, oneOf, optional, variants, when, whole, type Check } from "../shapeChecks.js";
+import type { WriteValidation } from "../writeValidation.js";
 import { isStandardCondition, type StandardCondition } from "./effects/conditionRules.js";
 import { validateEffectPreset } from "./effects/spec.js";
 
@@ -94,42 +95,7 @@ export const MOMENTS = [
 ] as const;
 export type Moment = typeof MOMENTS[number];
 
-const LIMITS = { steps: 10, list: 20, name: 64, number: 9999 } as const;
-
-type Check = (value: unknown, path: string) => WriteIssue[];
-type Fields = Record<string, unknown>;
-const isRecord = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
-const at = (path: string, key: string | number) => path ? `${path}.${key}` : String(key);
-const when = (ok: boolean, path: string, message: string): WriteIssue[] => ok ? [] : [{ path, message }];
-
-const optional = (check: Check): Check => (value, path) => value === undefined ? [] : check(value, path);
-const nullable = (check: Check): Check => (value, path) => value === null ? [] : check(value, path);
-const oneOf = (...values: readonly unknown[]): Check => (value, path) =>
-  when(values.includes(value), path, `Expected one of: ${values.join(", ")}.`);
-const whole = (min: number): Check => (value, path) =>
-  when(typeof value === "number" && Number.isInteger(value) && value >= min && value <= LIMITS.number, path,
-    `Expected a whole number from ${min} to ${LIMITS.number}.`);
-const list = (check: Check, min: number, max: number = LIMITS.list): Check => (value, path) =>
-  !Array.isArray(value) || value.length < min || value.length > max
-    ? [{ path, message: Array.isArray(value) && value.length < min ? "Choose at least one." : `Expected ${min} to ${max} entries.` }]
-    : Array.from(value as unknown[], (entry, index) => check(entry, at(path, index))).flat();
-/** Every field is named, and a field that is not named is refused. */
-const object = (fields: Record<string, Check>, rule?: (value: Fields, path: string) => WriteIssue[]): Check => (value, path) => {
-  if (!isRecord(value)) return [{ path, message: "Expected an object." }];
-  const issues = [
-    ...Object.keys(value).filter(key => !Object.hasOwn(fields, key)).map(key => ({ path: at(path, key), message: "Unknown field." })),
-    ...Object.entries(fields).flatMap(([key, check]) => check(value[key], at(path, key))),
-  ];
-  return issues.length > 0 ? issues : rule?.(value, path) ?? [];
-};
-/** The fields that go with each value of `key`. */
-const variants = (key: string, shapes: Record<string, Check>): Check => (value, path) => {
-  if (!isRecord(value)) return [{ path, message: "Expected an object." }];
-  const name = value[key];
-  return typeof name === "string" && Object.hasOwn(shapes, name)
-    ? shapes[name](value, path)
-    : [{ path: at(path, key), message: `Expected one of: ${Object.keys(shapes).join(", ")}.` }];
-};
+const LIMITS = { steps: 10, name: 64 } as const;
 
 const flag = optional(oneOf(true));
 const names = list((value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.name && value === value.trim().toLowerCase(),

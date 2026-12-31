@@ -91,7 +91,7 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'history', HistoryPreview>
   // Request only. Its private answers stay on the server; the hits it causes replay as `damage`.
   | GlobalEventBase<'reviewDamage', DamageRequest>
-  | GlobalEventBase<'useAction', import('../useActionRequest.js').UseActionRequest>
+  | GlobalEventBase<'useAction', import('../useAction/types.js').UseActionRequest>
   | GlobalEventBase<'roster', { expectedVersion: number; command: RosterRequest }>
   // Replay only. Resolved applications include server-assigned identities and cascades.
   | GlobalEventBase<'effectChange', ApplicationReplay>

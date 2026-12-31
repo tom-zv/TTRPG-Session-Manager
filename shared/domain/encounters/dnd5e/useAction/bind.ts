@@ -1,0 +1,176 @@
+import type { EffectPreset } from "../../../../DTO/effects/types.js";
+import type { PcCastingPayment, PcPoolView, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { Spell } from "../../../dnd5e/spell.js";
+import type { CastResult, SpellCast } from "../../../dnd5e/spellCast.js";
+import { spellEffectPreset } from "../../../dnd5e/spellEffect.js";
+import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
+import { castingTools } from "../artificer/casting.js";
+import type { DnD5eEntityDetails } from "../entity.js";
+import { castCandidates } from "../pcCastCandidates.js";
+import { companionTurn } from "../pcOwnerTurn.js";
+import { setPoolSpent } from "../pcPoolCounts.js";
+import { liveCompanion, withCompanionTurn } from "../pcRangerBeast.js";
+import { previewPcSheetCommand } from "../pcResources.js";
+import type { CastScale } from "./amounts.js";
+import type { UseIntent, UsePayment, UseSource } from "./types.js";
+
+/** What a use rests on: the cast to fill in, the numbers it grows with, and what it takes from the sheet. */
+export interface BoundUse extends CastScale {
+  name: string;
+  cast: SpellCast;
+  /** Absent for a feature, a creature's action, and a sheet's copy of a spell that the Compendium does not have. */
+  spell?: Spell;
+  dc?: number;
+  attack?: number;
+  /** Whether this use starts concentration. A later step of an earlier cast never does. */
+  concentration: boolean;
+  /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
+  command: PcSheetCommand | null;
+}
+
+export type Binding = { ok: true; use: BoundUse } | { ok: false; message: string };
+type Source<K extends UseSource["kind"]> = Extract<UseSource, { kind: K }>;
+
+const refuse = (message: string) => ({ ok: false, message }) as const;
+const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+
+/** Asks the sheet itself. One marked before is asked with its counter and its casting action free again. Nothing is written. */
+function askSheet(sheet: PcSheet, command: PcSheetCommand, pool: PcPoolView | undefined, marked = false) {
+  if (!marked) return previewPcSheetCommand(sheet, command);
+  let play = { ...sheet.play, spent: { ...sheet.play.spent } };
+  if (pool?.spent && pool.capacity) setPoolSpent(play.spent, pool, Math.min(pool.spent, pool.capacity) - 1);
+  const companion = liveCompanion(sheet);
+  const { bonus: _bonus, action: _action, attacks: _attacks, ...turn } = companionTurn(play) ?? {};
+  if (companion && companionTurn(play)) play = withCompanionTurn(play, companion, turn);
+  if (play.paladin?.turn) {
+    const { action: _spent, "bonus action": _bonusSpent, ...rest } = play.paladin.turn;
+    play.paladin = { ...play.paladin, turn: rest, slotCast: false };
+  }
+  return previewPcSheetCommand({ ...sheet, play }, command);
+}
+
+const poolOf = (sheet: PcSheet, payment: PcCastingPayment) =>
+  "poolId" in payment ? sheet.calculated.pools.find(pool => pool.id === payment.poolId) : undefined;
+const castCommand = (sheet: PcSheet, { sourceId, id }: PcSpellView, casting: PcCastingPayment) =>
+  ({ kind: "cast", sourceId, spellId: id, payment: casting, expected: expected(sheet) }) as const;
+
+export interface PaymentOption {
+  casting: PcCastingPayment;
+  label: string;
+  castLevel: number;
+  /** False when only an earlier use can have been paid this way. */
+  available: boolean;
+  current?: number;
+  capacity?: number;
+}
+
+/** What the sheet's own Cast offers for this spell, spent counters included. */
+export function paymentOptions(sheet: PcSheet, spell: PcSpellView): PaymentOption[] {
+  return castCandidates(sheet, spell).flatMap(({ payment: casting, label }): PaymentOption[] => {
+    const pool = poolOf(sheet, casting);
+    const now = askSheet(sheet, castCommand(sheet, spell, casting), pool);
+    const result = now.ok ? now : askSheet(sheet, castCommand(sheet, spell, casting), pool, true);
+    if (!result.ok || !result.cast) return [];
+    return [{ casting, label, castLevel: result.cast.castLevel, available: now.ok && !castingTools(sheet, spell)?.artificer,
+      ...(pool && { current: pool.current, capacity: pool.capacity }) }];
+  });
+}
+
+/** What the payment takes from the sheet and the level it casts at. The sheet's own command decides both. */
+function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
+  if (payment.kind === "continues") {
+    return payment.castLevel < spell.level ? refuse("Choose the level this was cast at.") : { ok: true, castLevel: payment.castLevel, command: null } as const;
+  }
+  if (payment.kind !== "cast") return refuse("Choose what pays for this spell.");
+  const { casting, hitDice, marked } = payment;
+  if (!marked && castingTools(sheet, spell)?.artificer) {
+    return refuse("Cast on the sheet with your Artificer focus first. Then choose that it is already marked.");
+  }
+  const pool = poolOf(sheet, casting);
+  const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }) };
+  const result = askSheet(sheet, command, pool, marked);
+  if (result.ok && result.cast) return { ok: true, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
+  const issue = result.ok ? undefined : result.issue.kind === "conflict" ? result.issue.message : result.issue.issues[0]?.message;
+  return refuse(issue ?? "The sheet refuses this cast.");
+}
+
+function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment, effect }: UseIntent, spell: Spell | null): Binding {
+  const [copy, other] = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.entryId);
+  if (!copy || other) return refuse("This spell is no longer on the sheet.");
+  if (source.spell && (copy.spellId !== source.spell.id || spell?.id !== source.spell.id || spell.revision !== source.spell.revision)) {
+    return refuse("This spell changed in the Compendium. Open it again.");
+  }
+  const paid = pay(sheet, copy, payment);
+  if (!paid.ok) return paid;
+  const { castLevel, command } = paid;
+  const known = source.spell ? spell ?? undefined : undefined;
+  const preset = known && effect?.kind === "spell" ? spellEffectPreset(known, { castLevel, variant: effect.variant }) : undefined;
+  return { ok: true, use: {
+    name: copy.name, cast: known?.cast ?? { steps: [] }, ...(known && { spell: known }), command,
+    level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
+    concentration: payment.kind !== "continues" && !!(preset ?? known ?? copy.details)?.concentration,
+  } };
+}
+
+/** Features that heal from a counter of their own, by that counter's key. */
+const FEATURES: Record<string, (classLevel: number) => SpellCast> = {
+  "second-wind": level => ({ steps: [{ targets: { who: "self" }, test: null, results: [
+    { on: "always", kind: "heal", amount: { dice: { base: 1, sides: 10 }, flat: { base: level } } }] }] }),
+};
+
+function bindFeature(sheet: PcSheet, { featureId }: Source<"feature">, { payment }: UseIntent): Binding {
+  const { build, calculated } = sheet;
+  const feature = build.features.find(entry => entry.id === featureId);
+  const owner = build.classes.find(entry => entry.id === feature?.classId);
+  const row = build.pools.find(pool => pool.resourceKey !== undefined && pool.resourceKey in FEATURES && feature?.poolIds?.includes(pool.id));
+  const pool = calculated.pools.find(entry => entry.id === row?.id);
+  if (!feature || !owner || !row?.resourceKey || !pool) return refuse("This feature is used from the sheet.");
+  if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose a use of ${pool.label}.`);
+  const command: PcSheetCommand = { kind: "spendPool", poolId: pool.id, amount: 1, expected: expected(sheet) };
+  const result = askSheet(sheet, command, pool, payment.marked);
+  if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
+  return { ok: true, use: { name: feature.name, cast: FEATURES[row.resourceKey](owner.level), command: payment.marked ? null : command,
+    level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false } };
+}
+
+/** The dice as printed, `2d6+4`, or the flat number. */
+function printedAmount({ dice, average = 0 }: ActionDamagePart) {
+  const [, count, sides, flat = "0"] = /^(\d+)d(\d+)([+-]\d+)?$/.exec(dice ?? "") ?? [];
+  if (!count) return { flat: { base: average } };
+  return { dice: { base: Number(count), sides: Number(sides) }, ...(Number(flat) > 0 && { flat: { base: Number(flat) } }) };
+}
+
+export type UseCreature = Pick<DnD5eEntityDetails, "name" | "role" | "actions">;
+
+/** The attack and damage a stat block prints. Whatever else the action does is an added result. */
+export function creatureCast(action: { name: string; description: string }): Pick<BoundUse, "cast" | "dc" | "attack"> {
+  const { attack, hit, saves } = readActionFacts({ name: action.name, text: action.description });
+  const damage = (parts: readonly ActionDamagePart[], half?: true) => parts.map((part): CastResult =>
+    ({ on: "landed", kind: "damage", damageTypes: [part.type], amount: printedAmount(part), ...(half && { half }) }));
+  return {
+    attack: attack?.bonus, dc: saves[0]?.dc,
+    cast: { steps: [
+      ...(attack ? [{ targets: { who: "creatures", count: { base: 1 } } as const, test: { kind: "attack", reach: /\branged\b/i.test(action.description) ? "ranged" : "melee" } as const, results: damage(hit?.parts ?? []) }] : []),
+      // One DC is reviewed for the whole use, so a save against another one stays with the table.
+      ...saves.filter(save => save.dc === saves[0].dc).map(save => ({ targets: { who: "creatures", count: null } as const,
+        test: { kind: "save", ability: save.ability } as const, results: damage(save.damage.parts, save.onSuccess === "half" ? true : undefined) })),
+    ] },
+  };
+}
+
+export function bindCreature({ role, actions = [] }: UseCreature, { section, name }: Source<"creatureAction">): Binding {
+  const [action, other] = actions.filter(row => row.actionType === section && row.name === name);
+  if (role === "pc" || !action || other) return refuse("This action is no longer on the stat block.");
+  return { ok: true, use: { name, ...creatureCast(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null } };
+}
+
+/** The same reading on both sides. `spell` is the Compendium spell the source names, as this viewer may read it. */
+export function bindUse(sheet: PcSheet, intent: UseIntent, spell: Spell | null): Binding {
+  const { source } = intent;
+  if (source.kind === "creatureAction") return refuse("Choose an action on the sheet.");
+  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : bindFeature(sheet, source, intent);
+}
+
+/** What the cast leaves for one variant, or nothing. */
+export const effectOf = ({ spell, castLevel }: BoundUse, variant?: string): EffectPreset | undefined =>
+  spell && spellEffectPreset(spell, { castLevel, variant });
