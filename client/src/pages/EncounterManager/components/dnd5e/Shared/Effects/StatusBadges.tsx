@@ -52,7 +52,7 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
     const shown = app && board ? shownEffectName(board.viewer, board.members, app, snapshot.name) : snapshot.name;
     const source = app && board && (typeof app.source === "number" ? describe(board, app.source)
       : app.source === "environment" ? "Environment" : "Manual");
-    const detail = [snapshot.variant?.name, remaining !== null && `${spanText(remaining)} left`,
+    const detail = [snapshot.variant && !shown.endsWith(snapshot.variant.name) && snapshot.variant.name, remaining !== null && `${spanText(remaining)} left`,
       ...snapshot.reminders?.map(r => r.text) ?? [], snapshot.reference].filter(Boolean).join(" · ");
     const code = snapshot.name.toLowerCase();
     const active = projection?.badges.get(code)?.some(c => c !== "fall" && "recipientId" in c && c.recipientId === recipientId);

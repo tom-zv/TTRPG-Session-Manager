@@ -34,6 +34,15 @@ describe.skipIf(!cached)("SPELL_RULES", () => {
     expect([...spells.values()].filter(spell => !validateSpellCast(spellCastOf(spell)).ok).map(({ name }) => name)).toEqual([]);
   });
 
+  // Its later steps are opened from that effect.
+  test("a cast with later steps leaves an effect at once", () => {
+    expect([...spells.values()].filter(spell => {
+      const { steps } = spellCastOf(spell);
+      return steps.some(({ when }) => when?.some(moment => moment !== "cast")) &&
+        !steps.some(({ when, results }) => (!when || when.includes("cast")) && results.some(({ kind }) => kind === "effect"));
+    }).map(({ name }) => name)).toEqual([]);
+  });
+
   test("a correction covers its spell, and none whose text prints another amount", () => {
     const aid = spells.get("Aid")!;
     const heals = (spell: Record<string, unknown>) => spellCastOf(spell).steps[0].results.some(({ kind }) => kind === "heal");

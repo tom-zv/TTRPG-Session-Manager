@@ -91,22 +91,16 @@ test("a slot spent elsewhere is said where it is paid, and no other one takes it
   await waitFor(() => expect(used()).toMatchObject([{ intent: { payment: slot(2), totals: [{ amount: 11 }] } }]));
 });
 
-test("a lost earlier cast is followed by another one only when that one is named and confirmed", async () => {
-  board("Moonfire");
-  const first = open("phone");
-  const before = await useSpell(first.user, "Moonfire");
-  // Nothing is typed. What is shown counts from here on.
-  await first.user.selectOptions(before.getByRole("combobox", { name: "Pay with" }), "Continue an earlier cast");
+test("a later step whose spell ended is not taken by a new cast of the same spell", async () => {
+  board("Moonfire", 0, { turn: ORC });
+  const first = open("phone", false);
+  await first.user.click(await screen.findByRole("button", { name: "Start of its turn" }));
+  await type(first.user, (await formOf("Moonfire")).getByRole("textbox", { name: "Radiant damage" }), "12");
   first.view.unmount();
-  board("Moonfire", 0, { nextId: 5 });
-  const { user } = open("phone", false);
-  const form = await formOf("Moonfire");
-  await choose(user, form, "Orc");
-  await type(user, form.getByRole("textbox", { name: "Radiant damage" }), "12");
-  expect(form.getByRole("button", { name: "Send to GM" })).toBeDisabled();
-  await user.click(form.getByRole("button", { name: "Go on with Moonfire on Orc" }));
-  await user.click(form.getByRole("button", { name: "Send to GM" }));
-  await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { payment: { kind: "continues", applicationId: 5 } } }]));
+  board("Moonfire", 0, { turn: ORC, nextId: 5 });
+  open("phone", false);
+  expect(await screen.findByText("This spell is no longer active.")).toBeVisible();
+  for (const send of screen.queryAllByRole("button", { name: "Send to GM" })) expect(send).toBeDisabled();
 });
 
 test("a use sent here from a sheet keeps its slot without a keystroke", async () => {

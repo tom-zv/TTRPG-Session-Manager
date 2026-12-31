@@ -1,7 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { ProposalCommand, ProposalList } from "shared/DTO/actionProposals.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { bindUse, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindLaterStep, bindUse, type Binding, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { carryReview } from "shared/domain/encounters/dnd5e/useAction/carry.js";
 import { playerMaySend, resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -17,7 +17,7 @@ import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readScopedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { SqlExecutor } from "src/db.js";
 import type { ActionRun } from "./history/actionRecord.js";
-import { readUseSpell } from "./prepareActionUse.js";
+import { activeEffect, readUseSpell } from "./prepareActionUse.js";
 
 const changed = () => new HttpError(409, "This request changed. Check Pending.");
 const unavailable = () => new HttpError(409, "Review the character and its current sheet.");
@@ -38,11 +38,15 @@ function checkRequester(state: DnD5eEncounterState, { actor }: UseIntent, profil
       !profile.controllerUserIds.includes(userId)) throw unavailable();
 }
 
-/** The spell as the requester's own live sheet has it, with the payment they chose. */
+/** The spell as the requester's own live sheet has it, with the payment they chose. A later step is the active effect's. */
 async function bindLive(db: PoolConnection, state: DnD5eEncounterState, viewer: PcSheetViewer, intent: UseIntent): Promise<BoundUse> {
-  const sheet = await readScopedSheet(db, intent.actor.templateId, viewer);
-  if (!sheet || sheet.context.authority.kind !== "live" || sheet.context.authority.encounterId !== state.id) throw unavailable();
-  const binding = bindUse(sheet, intent, await readUseSpell(db, viewer, intent));
+  let binding: Binding;
+  if (intent.source.kind === "laterStep") binding = bindLaterStep(activeEffect(state, intent), intent);
+  else {
+    const sheet = await readScopedSheet(db, intent.actor.templateId, viewer);
+    if (!sheet || sheet.context.authority.kind !== "live" || sheet.context.authority.encounterId !== state.id) throw unavailable();
+    binding = bindUse(sheet, intent, await readUseSpell(db, viewer, intent));
+  }
   if (!binding.ok) throw new HttpError(409, binding.message);
   return binding.use;
 }

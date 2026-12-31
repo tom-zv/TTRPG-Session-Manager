@@ -86,13 +86,13 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
   const contested = steps.filter(({ test, rows }) => test || rows.some(row => row.damage.length));
   // What the caster has on counts for their own attack. A save is rolled by its target.
   const attacks = contested.some(({ test }) => test?.kind === "attack");
-  const open = stepsOf(use.cast, intent.payment).filter(step => use.cast.steps[step].targets.who !== "self");
+  const open = stepsOf(use.cast, intent.source).filter(step => use.cast.steps[step].targets.who !== "self");
   const missing = open.filter(step => !intent.rows.some(row => row.step === step));
   const untargeted = missing.length === open.length
     // A form asks for the counted targets of a cast that has none yet.
     ? missing.filter(step => { const { targets } = use.cast.steps[step]; return targets.who !== "creatures" || !targets.count; })
     // Of several later steps, one at a time comes back.
-    : intent.payment.kind === "continues" ? [] : missing;
+    : intent.source.kind === "laterStep" ? [] : missing;
   return [
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
     ...(attacks ? active(intent.actor.instanceId) : []),

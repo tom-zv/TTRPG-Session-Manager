@@ -45,6 +45,12 @@ const affected: CastTargets = { who: "affected" };
 /** A later save that ends it. */
 const released: CastResult = { on: "resisted", kind: "end" };
 
+/** What the caster chooses at the cast. A variant replaces the reminder, so each one says everything. */
+const ABILITIES = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
+const SKILLS = ["Acrobatics", "Animal Handling", "Arcana", "Athletics", "Deception", "History", "Insight", "Intimidation", "Investigation",
+  "Medicine", "Nature", "Perception", "Performance", "Persuasion", "Religion", "Sleight of Hand", "Stealth", "Survival"];
+const hexed = (ability: string) => `Your attack hits on the target add 1d6 Necrotic; it has Disadvantage on checks with ${ability}. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.`;
+
 /** By printed name. A spell without a row leaves only what its text says. */
 export const SPELL_RULES: Record<string, SpellRule> = {
   "Aid": {
@@ -677,11 +683,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1440), ...remind("While on the same plane you know the distance and direction to the destination and the most direct path at each choice.") },
   },
   "Finger of Death": {
-    // A Humanoid it kills.
+    // A Humanoid it kills, named once the damage is known.
     steps: {
       page: 273,
       from: [save(creatures(1), "con", halved({ ...dice(7, 8), flat: { base: 30 } }, "necrotic"))],
-      to: [save(creatures(1), "con", halved({ ...dice(7, 8), flat: { base: 30 } }, "necrotic")), on(["trigger"], always(humanoids(1), effect("always")))],
+      to: [save(creatures(1), "con", halved({ ...dice(7, 8), flat: { base: 30 } }, "necrotic")), always(humanoids(1), effect("always"))],
     },
     effect: { duration: next("source", "start"), ...remind("Only a Humanoid killed by this spell rises, at the start of your next turn, as a Zombie that follows your verbal orders.") },
   },
@@ -861,6 +867,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Guidance": {
     effect: { duration: minutes(1), ...remind("Add 1d4 to ability checks using the chosen skill.") },
+    variants: SKILLS.map(name => ({ name, rules: remind(`Add 1d4 to ability checks using ${name}.`) })),
   },
   "Guiding Bolt": {
     effect: { duration: next("source", "end"), ...remind("Spend advantage on the next attack against this target.") },
@@ -940,7 +947,8 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Immune to Frightened.") },
   },
   "Hex": {
-    effect: { duration: minutes(60), ...remind("Your attack hits on the target add 1d6 Necrotic; it has Disadvantage on checks with the chosen ability. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.") },
+    effect: { duration: minutes(60), ...remind(hexed("the chosen ability")) },
+    variants: ABILITIES.map(name => ({ name, rules: remind(hexed(name)) })),
     bySlot: [{ from: 2, duration: minutes(240) }, { from: 3, duration: minutes(480) }, { from: 5, duration: minutes(1440) }],
   },
   "Hold Monster": {
@@ -1200,15 +1208,13 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       page: 302,
       from: [save(area, "con", halved(dice(10, 6, 1), "cold"))],
       to: [
+        held,
         on(["cast", "trigger"], save(area, "con", halved(dice(10, 6, 1), "cold"))),
-        on(["trigger"], always({ who: "self" }, effect("always", "frozen-surface"))),
         on(["trigger"], always(area, effect("always", "trapped-swimmer"))),
       ],
     },
-    effect: { duration: minutes(1), ...remind("Track an unthrown globe separately from ice and trapped swimmers.") },
+    effect: { duration: minutes(1), ...remind("A held globe explodes on impact or after 1 minute. Water it freezes stays ice for that long. Record which of the two applies.") },
     variants: [
-      { name: "Delayed globe", rules: { ...remind("Explodes as on casting, on impact or after 1 minute.") } },
-      { name: "Frozen surface", rules: { ...remind("Track melting and trapped swimmers.") } },
       { name: "Trapped swimmer", rules: { ...impose("restrained"), ...remind("An action and Athletics against the spell save DC breaks free.") } },
     ],
   },
@@ -1439,11 +1445,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(480) },
   },
   "Sending": {
-    // The effect is only for somebody who blocks the sender.
+    // The effect is only for somebody who blocks the sender, so the table adds it.
     steps: {
       page: 314,
       from: [held],
-      to: [on(["trigger"], always(creatures(1), effect("always")))],
+      to: [],
     },
     effect: { duration: minutes(480), ...remind("Apply only if the recipient blocks this sender. Further attempts by that sender fail.") },
   },

@@ -25,8 +25,8 @@ function isConnection(db: SqlExecutor): db is PoolConnection {
 
 const unavailable = () => new ValidationError("Effect unavailable. Review the preset and source and try again.");
 
-/** How a request or a stored composition wants an effect. `castLevel` is for a spell, its own when omitted. */
-export interface EffectWanted { effect: EffectRef; castLevel?: number; variantKey?: string }
+/** How a request or a stored composition wants an effect. `castLevel` is for a spell, its own when omitted. `variantKey` null: the effect itself. */
+export interface EffectWanted { effect: EffectRef; castLevel?: number; variantKey?: string | null }
 
 export interface ResolvedEffect {
   /** With the present revision, which can differ from the one asked for. */
@@ -39,8 +39,9 @@ export interface ResolvedEffect {
 
 /** The one reading of a reference, as this viewer may read it. Null when they cannot. */
 export async function resolveEffect(
-  db: PoolConnection, viewer: EffectViewer, { effect: { kind, id }, castLevel, variantKey }: EffectWanted, lock = true,
+  db: PoolConnection, viewer: EffectViewer, { effect: { kind, id }, castLevel, variantKey: wanted }: EffectWanted, lock = true,
 ): Promise<ResolvedEffect | null> {
+  const variantKey = wanted ?? undefined;
   if (kind === "spell") {
     const found = await fetchSpellById(db, id, viewer);
     if (!found) return null;
@@ -113,7 +114,7 @@ export async function effectFrom(
 /** The caller has locked the campaign, templates and sheets and checked control of the acting instance. */
 export async function resolvePreset(
   db: SqlExecutor, encounterId: number, user: UserDB,
-  intent: Extract<ApplicationIntent, { type: "preset" }>, templateId?: number,
+  intent: Omit<Extract<ApplicationIntent, { type: "preset" }>, "variantKey"> & Pick<EffectWanted, "variantKey">, templateId?: number,
 ): Promise<{ change: Extract<EffectChange, { type: "apply" }>; context?: EffectContext }> {
   if (!isConnection(db)) throw unavailable();
   const encounter = await getEncounterDetailsById(encounterId, db);

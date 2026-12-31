@@ -1,8 +1,9 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
+import { MOMENT_NAMES } from "shared/domain/dnd5e/spellCastText.js";
 import { unique } from "./useDraft.js";
 
 /** "3 targets · 29 rolled · Slot already marked": what was sent, in one line. */
-export function proposalLine({ intent: { rows, totals, added, payment, replaces } }: ActionProposal) {
+export function proposalLine({ intent: { source, rows, totals, added, payment, replaces } }: ActionProposal) {
   const targets = unique([...rows, ...added].map(row => row.target.instanceId)).length;
   const amounts = [...totals.map(row => row.amount), ...rows.flatMap(row => [...row.results ?? [], ...row.extra ?? []].map(part => part.amount ?? 0)),
     ...added.map(row => "amount" in row && row.amount !== "full" ? row.amount : 0)];
@@ -13,7 +14,7 @@ export function proposalLine({ intent: { rows, totals, added, payment, replaces 
     ...[["landed", "hit"], ["critical", "critical"], ["resisted", "missed"]].flatMap(([outcome, word]) => count(outcome) ? [`${count(outcome)} ${word}`] : []),
     sum > 0 && `${sum} rolled`,
     "marked" in payment && payment.marked && "Already marked on the sheet",
-    payment.kind === "continues" && "Continues an earlier cast",
+    source.kind === "laterStep" && MOMENT_NAMES[source.moment],
     replaces && "Ends concentration",
   ].filter(Boolean).join(" · ");
 }

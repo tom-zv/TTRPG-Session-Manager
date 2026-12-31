@@ -41,9 +41,9 @@ const SPELLS = {
     { targets: area, test: save("dex"), results: [{ on: "landed", kind: "effect", variant: "caught" }] },
   ], effect: { duration: { kind: "manual" }, variants: [{ key: "caught", name: "Caught",
     rules: { concentration: false, conditions: [{ name: "restrained" }], endsWhen: ["sourceConcentrationEnds"] } }] } } },
-  guard: { level: 3, concentration: true, cast: { steps: [
+  guard: { level: 2, concentration: true, cast: { steps: [
     { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] },
-    { when: ["enters"], targets: area, test: save("wis"), results: [{ on: "landed", kind: "damage", damageTypes: ["radiant"], half: true, amount: { dice: { base: 3, sides: 8 } } }] },
+    { when: ["enters"], targets: area, test: save("wis"), results: [{ on: "landed", kind: "damage", damageTypes: ["radiant"], half: true, amount: { dice: { base: 3, sides: 8, perLevel: 1 } } }] },
   ], effect: { duration: { kind: "manual" } } } },
   bane: { level: 1, cast: { steps: [{ targets: some, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, variants: [{ key: "slow", name: "Slow", rules: {} }, { key: "weak", name: "Weak", rules: {} }] } } },
@@ -58,12 +58,14 @@ export async function useTable() {
   const author = await createGm();
   const placement = { campaignIds: null, hidden: false };
   const known = new Map<string, Spell>();
-  for (const [name, { cast, level, ...row }] of Object.entries(SPELLS)) {
-    const answer = await asToken(http.post("/api/dnd5e/spells"), author.token).send({
-      name, source: "IRONVALE", level, school: "evocation", ritual: false, concentration: "concentration" in row, castingTime: "1 action",
+  const inputOf = (name: SpellName) => {
+    const { cast, level, ...row } = SPELLS[name];
+    return { name, source: "IRONVALE", level, school: "evocation", ritual: false, concentration: "concentration" in row, castingTime: "1 action",
       castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false }, materialConsumed: false, duration: "Instantaneous",
-      description: "Text.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], cast, placement,
-    });
+      description: "Text.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], cast };
+  };
+  for (const name of Object.keys(SPELLS) as SpellName[]) {
+    const answer = await asToken(http.post("/api/dnd5e/spells"), author.token).send({ ...inputOf(name), placement });
     expect(answer.status, answer.text).toBe(201);
     known.set(name, (answer.body as { spell: Spell }).spell);
   }
@@ -99,6 +101,10 @@ export async function useTable() {
       payment: { kind: "cast", casting: { kind: "slot", poolId: `slot:${level}` as PcPoolId } }, ...intent,
     }, rest);
   };
+  /** The GM changes the spell in the Compendium. */
+  const editSpell = async (name: SpellName, changes: Partial<Spell>) => {
+    await asToken(http.put(`/api/dnd5e/spells/${known.get(name)!.id}`), author.token).send({ ...inputOf(name), ...changes }).expect(200);
+  };
   const plain = (...targets: [step: number, target: number][]): UseActionRequest["defenses"] =>
     targets.map(([step, targetId]) => ({ step, facts: { targetId, status: "known", defenses: [] } }));
   const apply = async (values: UseActionRequest, client: typeof player | typeof t.table = player) => await emitWithAck(client.socket, "encounter:request",
@@ -126,6 +132,6 @@ export async function useTable() {
   const left = async (id: string) => (await t.sheet()).calculated.pools.find(pool => pool.id === id)!.current;
   const effects = async () => ((await t.stored()).effects?.applications ?? []).map(app => ({ name: app.snapshot.name, on: app.recipients.map(entry => entry.instanceId) }));
   const held = async () => heldConcentration((await t.stored()).effects!, LIN);
-  return { ...t, player, copy, row, request, cast, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
+  return { ...t, player, copy, row, request, cast, editSpell, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
 }
 export { CAPTAIN, LIN, ORIN };

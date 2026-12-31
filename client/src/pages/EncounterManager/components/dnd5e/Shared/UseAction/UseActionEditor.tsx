@@ -158,6 +158,8 @@ export function UseActionEditor(props: EditorProps) {
     {!proposal && actors.map(member => <button key={member.instanceId} className={s.choice} type="button" onClick={() => targets.editUse({ ...newDraft(),
       actor: { instanceId: member.instanceId, templateId: member.templateId, controllerRevision: member.controllerRevision ?? 0 } })}>{memberLabel(member, isGm)}</button>)}
   </Notice>;
+  // The effect has all that a later step needs, also when the sheet or the spell cannot be read.
+  else if (use?.pick?.kind === "laterStep") body = <UseForm key={JSON.stringify(use.pick)} {...props} actor={actor} pick={use.pick} spell={null} />;
   else if (actor.role === "pc") body = <SheetChoices key={actor.instanceId} {...props} actor={actor} />;
   else body = <Choices key={actor.instanceId} {...props} actor={actor} />;
   return <div className={s.editor} tabIndex={-1} ref={root} inert={!!draft.pending} aria-busy={!!draft.pending}>{body}</div>;

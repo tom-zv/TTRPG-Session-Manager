@@ -5,12 +5,14 @@ import type { CastResult, SpellCast } from "../../../dnd5e/spellCast.js";
 import { spellEffectPreset } from "../../../dnd5e/spellEffect.js";
 import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import { castingTools } from "../artificer/casting.js";
+import type { ActiveCast, CastSpell, EffectApplication } from "../combat/effectsState.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { companionTurn } from "../pcOwnerTurn.js";
 import { liveCompanion, withCompanionTurn } from "../pcRangerBeast.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import type { CastScale } from "./amounts.js";
+import { laterMoments, stepsOf } from "./resolve.js";
 import type { UseIntent, UsePayment, UseSource } from "./types.js";
 
 /** What a use rests on: the cast to fill in, the numbers it grows with, and what it takes from the sheet. */
@@ -18,10 +20,10 @@ export interface BoundUse extends CastScale {
   name: string;
   cast: SpellCast;
   /** Absent for a feature, a creature's action, and a sheet's copy of a spell that the Compendium does not have. */
-  spell?: Spell;
+  spell?: CastSpell;
   dc?: number;
   attack?: number;
-  /** Whether this use starts concentration. A later step of an earlier cast never does. */
+  /** Whether this use starts concentration. A later step never does. */
   concentration: boolean;
   /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
   command: PcSheetCommand | null;
@@ -76,9 +78,6 @@ export function paymentOptions(sheet: PcSheet, spell: PcSpellView): PaymentOptio
 
 /** What the payment takes from the sheet and the level it casts at. The sheet's own command decides both. */
 function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
-  if (payment.kind === "continues") {
-    return payment.castLevel < spell.level ? refuse("Choose the level this was cast at.") : { ok: true, castLevel: payment.castLevel, command: null } as const;
-  }
   if (payment.kind !== "cast") return refuse("Choose what pays for this spell.");
   const { casting, hitDice, marked } = payment;
   if (!marked && castingTools(sheet, spell)?.artificer) {
@@ -106,7 +105,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   return { ok: true, use: {
     name: copy.name, cast: known?.cast ?? { steps: [] }, ...(known && { spell: known }), command,
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
-    concentration: payment.kind !== "continues" && !!(preset ?? known ?? copy.details)?.concentration,
+    concentration: !!(preset ?? known ?? copy.details)?.concentration,
   } };
 }
 
@@ -171,11 +170,28 @@ export function bindCreature({ role, actions = [] }: UseCreature, { section, nam
   return { ok: true, use: { name, ...creatureCast(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null } };
 }
 
+/** What an effect keeps of the cast that left it. Nothing for a spell that is over once it is cast. */
+export function activeCast({ spell, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveCast | undefined {
+  if (!spell || !laterMoments(spell.cast).length) return undefined;
+  const { id, revision, name, source, origin, level, school, concentration, cast } = spell;
+  return { spell: structuredClone({ id, revision, name, source, origin, level, school, concentration, cast }), castLevel, characterLevel, modifier,
+    ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }) };
+}
+
+/** A later step. The effect says all of it, so neither the sheet nor the spell is read again. */
+export function bindLaterStep(app: EffectApplication | undefined, { actor, source, payment }: UseIntent): Binding {
+  const { active } = app ?? {};
+  if (!active || app?.source !== actor.instanceId) return refuse("This spell is no longer active.");
+  if (payment.kind !== "none" || !stepsOf(active.spell.cast, source).length) return refuse("The spell does not do this. Open it again.");
+  const { spell, ...numbers } = active;
+  return { ok: true, use: { ...numbers, name: spell.name, spell, cast: spell.cast, level: spell.level, concentration: false, command: null } };
+}
+
 /** The same reading on both sides. `spell` is the Compendium spell the source names, as this viewer may read it. */
 export function bindUse(sheet: PcSheet, intent: UseIntent, spell: Spell | null): Binding {
   const { source } = intent;
-  if (source.kind === "creatureAction") return refuse("Choose an action on the sheet.");
-  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : bindFeature(sheet, source, intent);
+  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent)
+    : refuse("Choose an action on the sheet.");
 }
 
 /** What the cast leaves for one variant, or nothing. */

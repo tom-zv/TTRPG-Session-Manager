@@ -10,9 +10,12 @@ import { TrackingFields } from "src/pages/Compendium/components/effects/Tracking
 import type { LibraryWrite } from "src/pages/EncounterManager/api/dnd5e/encounters/libraryApi.js";
 import { timeText } from "../../LiveEncounter/Console/scheduleText.js";
 import { CastLevel } from "../Effects/CastLevel.js";
-import { findOffer, useEntryCheck, validateEffects } from "./CompositionLibraryCheck.js";
+import { choiceOf, findOffer, useEntryCheck, validateEffects } from "./CompositionLibraryCheck.js";
 import { labelsOf, OmissionReview, useOmissionAnswers } from "./CompositionLibraryEntry.js";
 import styles from "./CompositionLibrary.module.css";
+
+/** The option for the effect without a variant. No key is empty. */
+const ITSELF = "itself:";
 
 interface Member { key: string; label: string }
 
@@ -192,6 +195,7 @@ export function EffectEditor({ effect, members, presets, readonly, change, remov
   const offer = findOffer(presets, effect);
   const preset = offer && offeredPreset(offer, effect.type === "preset" ? effect.castLevel : undefined);
   const variant = effect.type === "preset" ? preset?.variants?.find(v => v.key === effect.variantKey) : undefined;
+  const { choice, unchosen } = choiceOf(effect, preset);
   const base = { ...preset, ...variant?.rules };
   const { source, targets, overrides } = effect;
   const memberName = (key: string) => members.find(m => m.key === key)?.label ?? "Excluded member";
@@ -217,8 +221,10 @@ export function EffectEditor({ effect, members, presets, readonly, change, remov
         {offer && effect.effect.revision !== offer.revision && <Button onClick={() => change({ ...effect, effect: refOf(offer), castLevel: slotOf(offer, effect.castLevel) })}>
           Accept revision {offer.revision} (was {effect.effect.revision})
         </Button>}
-        <label>Variant<select value={effect.variantKey ?? ""} onChange={e => change({ ...effect, variantKey: e.target.value || undefined })}>
-          <option value="">Default</option>
+        <label>{choice ? "Effect" : "Variant"}<select value={unchosen ? "" : effect.variantKey ?? ITSELF} onChange={e =>
+          change({ ...effect, variantKey: e.target.value === ITSELF ? choice ? null : undefined : e.target.value })}>
+          {unchosen && <option value="" disabled>Choose…</option>}
+          <option value={ITSELF}>{choice ? preset!.name : "Default"}</option>
           {effect.variantKey && !variant && <option disabled value={effect.variantKey}>Unavailable</option>}
           {preset?.variants?.map(v => <option key={v.key} value={v.key}>{v.name}</option>)}
         </select></label>

@@ -5,20 +5,21 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
-import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import type { LaterMoment, SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { bindUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeCast, bindLaterStep, bindUse, paymentOptions } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { isUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
-import { playerMaySend, resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { laterMoments, playerMaySend, resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { ALL_PC_COMMANDS, nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { useCombatTargets } from "../../../../hooks/useCombatTargets.js";
 import type { Board } from "../Effects/useEffectPicker.js";
-import { newDraft } from "./useDraft.js";
+import { newDraft, type UsePick } from "./useDraft.js";
 import { UseForm } from "./UseForm.js";
 
 // Every spell of the pinned revised book through the real form. It is answered by what is on the screen alone, so a
@@ -49,7 +50,7 @@ const roster = rosterState(encounter);
 const effects = ["poisoned", "blinded"].reduce((now, name) => changeEffects(now, roster, { type: "apply", source: 3, targets: [{ instanceId: ALLY }],
   preset: { name, conditions: [{ name: name as "poisoned" }] } })!, normalizeEffects(roster));
 
-function Form({ gm, spell, sheet, apply }: { gm: boolean; spell: Spell; sheet: PcSheet; apply: (request: UseActionRequest) => void }) {
+function Form({ gm, spell, pick, effects, sheet, apply }: { gm: boolean; spell: Spell; pick: UsePick; effects: EffectsState; sheet: PcSheet; apply: (request: UseActionRequest) => void }) {
   const targets = useCombatTargets({
     ...(gm ? { gm: { campaignId: 1, encounterId: 7, runId: RUN, options: [], sidePanelElement: null, turnName: "", advancing: false, partyRevision: 0, retryRun: () => {}, graves: [], linked: () => undefined, nameOf: String } }
       : { player: { turnName: "" } }),
@@ -57,8 +58,8 @@ function Form({ gm, spell, sheet, apply }: { gm: boolean; spell: Spell; sheet: P
     actions: { combat: { useAction: async (request: UseActionRequest) => { apply(request); } } } as never,
   });
   const board = { viewer: { userId: 1, isGm: gm, campaignId: 1 }, encounterId: 7, reads: { run: RUN }, members, effects, impliedConditions: true, hpDisplay: () => "exact" } as unknown as Board;
-  if (!targets.draft) return <button onClick={() => targets.beginUse({ ids: [], use: { ...newDraft(), pick: pickOf(spell), actor: { instanceId: CASTER, templateId: CASTER, controllerRevision: 0 } } })}>Open</button>;
-  return <UseForm board={board} targets={targets} actor={members[0]} pick={pickOf(spell)} sheet={sheet} spell={spell} />;
+  if (!targets.draft) return <button onClick={() => targets.beginUse({ ids: [], use: { ...newDraft(), pick, actor: { instanceId: CASTER, templateId: CASTER, controllerRevision: 0 } } })}>Open</button>;
+  return <UseForm board={board} targets={targets} actor={members[0]} pick={pick} sheet={sheet} spell={spell} />;
 }
 
 const cached = existsSync(file);
@@ -74,6 +75,16 @@ if (cached) {
     duration: "", description: "", conditions: [], cast: spellCastOf(record), revision: 1, locallyEdited: false })));
 }
 const pickOf = ({ name }: Spell) => ({ kind: "spell", sourceId: "book" as never, entryId: name as never }) as const;
+/** The effect that a cast of this spell left on the ally. */
+function castBefore(spell: Spell, sheet: PcSheet) {
+  const [{ casting }] = paymentOptions(sheet, sheet.calculated.spells[0]);
+  const bound = bindUse(sheet, { runId: RUN, actor: { instanceId: CASTER, templateId: CASTER }, source: { ...pickOf(spell), spell: { id: spell.id, revision: 1 } },
+    payment: { kind: "cast", casting }, rows: [], totals: [], effect: null, added: [] }, spell);
+  if (!bound.ok) throw new Error(bound.message);
+  const state = changeEffects(effects, roster, { type: "apply", source: CASTER, targets: [{ instanceId: ALLY }], preset: { name: spell.name },
+    origin: { kind: "spell", id: spell.id, revision: 1 }, active: activeCast(bound.use) })!;
+  return { state, app: state.applications.at(-1)! };
+}
 const wizard = nerisVoss.build.classes[0];
 /** A level 20 wizard with that one spell. A sheet with the whole book is slow to work out. */
 const sheetWith = ({ name, level, id }: Spell) => reprojectSheet(nerisVoss, {
@@ -97,8 +108,7 @@ const all = <T extends HTMLElement>(within: ParentNode, selector: string) => [..
 const label = (element: Element) => element.getAttribute("aria-label") ?? element.textContent;
 
 /** Answers what the form shows until there is nothing left to answer: the right people, half of them resisting, and the first of every choice. */
-function answer(form: HTMLElement, continued: boolean) {
-  if (continued) fireEvent.change(form.querySelector("[aria-label='Pay with']")!, { target: { value: "later" } });
+function answer(form: HTMLElement) {
   const lists = () => all(form, "[data-choose]");
   for (const index of lists().keys()) {
     const open = () => lists()[index].getAttribute("aria-expanded") === "true";
@@ -124,14 +134,15 @@ function answer(form: HTMLElement, continued: boolean) {
 afterEach(() => { cleanup(); sent = []; });
 
 /** What is wrong with one spell, or nothing. */
-async function attempt(spell: Spell, gm: boolean, continued: boolean): Promise<string | undefined> {
+async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise<string | undefined> {
   const sheet = sheetWith(spell);
+  const before = moment && castBefore(spell, sheet);
   let request: UseActionRequest | undefined;
   sent = [];
-  const { container: form } = render(<Form gm={gm} spell={spell} sheet={sheet} apply={value => { request = value; }} />);
+  const { container: form } = render(<Form gm={gm} spell={spell} pick={before ? { kind: "laterStep", applicationId: before.app.id, moment: moment! } : pickOf(spell)} effects={before?.state ?? effects} sheet={sheet} apply={value => { request = value; }} />);
   fireEvent.click(form.querySelector("button")!);
   try {
-    answer(form, continued);
+    answer(form);
     const button = form.querySelector<HTMLButtonElement>("[data-submit]")!;
     if (button.disabled) return `closed: ${all(form, "[role=status], [role=alert]").map(row => row.textContent).join(" | ")}`;
     fireEvent.click(button);
@@ -140,7 +151,7 @@ async function attempt(spell: Spell, gm: boolean, continued: boolean): Promise<s
     const intent: UseIntent | undefined = request?.intent ?? (command?.kind === "send" ? command.intent : undefined);
     if (!intent) return "nothing was sent";
     if (!isUseIntent(intent)) return "the wrong shape was sent";
-    const bound = bindUse(sheet, intent, spell);
+    const bound = before ? bindLaterStep(before.app, intent) : bindUse(sheet, intent, spell);
     if (!bound.ok) return bound.message;
     const result = resolveUse(bound.use.cast, intent);
     if (!result.ok) return result.message;
@@ -152,12 +163,11 @@ async function attempt(spell: Spell, gm: boolean, continued: boolean): Promise<s
 }
 
 describe.skipIf(!cached)("every revised spell can be cast from what its form shows", () => {
-  test.each([["the GM", true, false], ["a player", false, false], ["the GM later on", true, true]] as const)("by %s", async (_, gm, continued) => {
+  test.each([["the GM", true, false], ["a player", false, false], ["the GM later on", true, true]] as const)("by %s", async (_, gm, later) => {
     const failed: Record<string, string> = {};
-    for (const spell of spells) {
-      if (continued && !spell.cast.steps.some(({ when }) => when)) continue;
-      const wrong = await attempt(spell, gm, continued);
-      if (wrong) failed[spell.name] = wrong;
+    for (const spell of spells) for (const moment of later ? laterMoments(spell.cast) : [undefined]) {
+      const wrong = await attempt(spell, gm, moment);
+      if (wrong) failed[[spell.name, moment].join(" ")] = wrong;
     }
     expect(failed).toEqual({});
   }, 60_000);

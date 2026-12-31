@@ -8,7 +8,7 @@ import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyCo
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import type { BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeCast, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { LeftEffect, ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { spellApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
@@ -91,6 +91,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   const effectsNow = () => normalizeEffects(rosterState(board.state));
   /** The application that this use concentrates on. */
   let started: number | undefined;
+  const active = intent.source.kind === "laterStep" ? undefined : activeCast(use);
+  let carried = false;
   const died = new Set<number>();
 
   function prepareHits(step: number, rows: readonly ResolvedRow[]): PreparedDamage[] {
@@ -181,9 +183,12 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     // One use holds one concentration. What it leaves beyond the first, or on a later step, follows that one.
     const follows = !!preset.concentration && (!use.concentration || started !== undefined);
     const held = heldConcentration(now, caster);
-    const named = intent.payment.kind === "continues" ? intent.payment.applicationId : started;
+    const named = intent.source.kind === "laterStep" ? intent.source.applicationId : started;
     const holds = named === undefined ? held.manual || held.applications.length > 0 : held.applications.some(({ id }) => id === named);
-    run(board.effect({ type: "apply", source: caster, ...applied, targets,
+    // One effect keeps the later steps: the one that is concentrated on, or else the first.
+    const keeps = !!active && !carried && (!use.concentration || !!preset.concentration);
+    carried ||= keeps;
+    run(board.effect({ type: "apply", source: caster, ...applied, ...(keeps && { active }), targets,
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, use.dc === undefined ? {} : { sourceDC: use.dc }));

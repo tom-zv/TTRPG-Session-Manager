@@ -58,7 +58,7 @@ function ReconnectLine({ controller }: ViewProps) {
   );
 }
 
-function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: HTMLElement | null; sheetOpen?: boolean }) {
+function TurnStrip({ controller, effectBoard, endSlot, sheetOpen }: ViewProps & { effectBoard: Board; endSlot?: HTMLElement | null; sheetOpen?: boolean }) {
   const {
     encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef,
     canEndTurn, endTurnHeld, handleNextTurn, nextTurnDisabled, retryTurn, nextEntityName,
@@ -95,7 +95,7 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
             retry={retryTurn}
             canMutate={false}
           />
-          <TurnReminders controller={controller} />
+          <TurnReminders controller={controller} effectBoard={effectBoard} />
         </>
       )}
     </header>
@@ -389,7 +389,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
   // Nothing of the board, the actor, a recent result, a sheet or Activity outlives a refused admission.
   if (controller.unavailable) {
     return <div className={styles.workspace}>
-      <TurnStrip controller={controller} />
+      <TurnStrip effectBoard={effectBoard} controller={controller} />
       <p role="alert">This encounter is no longer available to you. Checking your access…</p>
       {controller.reconnect && <Button onClick={controller.reconnect}>Reconnect</Button>}
     </div>;
@@ -400,7 +400,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
      <PlayerActionNoticeProvider epoch={controller.syncs}>
       <CauseDialog board={effectBoard} />
       <div className={styles.workspace}>
-        <TurnStrip controller={controller} endSlot={panel ? endSlot : null} sheetOpen={!!panel} />
+        <TurnStrip effectBoard={effectBoard} controller={controller} endSlot={panel ? endSlot : null} sheetOpen={!!panel} />
         {controller.phase === "ended" && !encounterEnded && <PlayerEndedStrip controller={controller} />}
         <BoardHoldNotice />
         <PlayerSaves controller={controller} board={effectBoard} />

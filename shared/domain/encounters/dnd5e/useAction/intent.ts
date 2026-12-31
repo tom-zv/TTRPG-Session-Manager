@@ -1,4 +1,5 @@
 import { STANDARD_CONDITIONS } from "../../../dnd5e/effects/conditionRules.js";
+import { LATER_MOMENTS } from "../../../dnd5e/spellCast.js";
 import { isRecord, list, nullable, object, oneOf, optional, variants, when, whole, type Check } from "../../../shapeChecks.js";
 import { knownDefenseFacts } from "../combat/damageRequest.js";
 import type { UseActionRequest, UseIntent } from "./types.js";
@@ -21,6 +22,7 @@ const source = variants("kind", {
   spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
   feature: object({ kind: oneOf("feature"), featureId: text(200) }),
   creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255) }),
+  laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
 });
 
 const pooled = (kind: string) => object({ kind: oneOf(kind), poolId: text(200) });
@@ -31,7 +33,6 @@ const casting = variants("kind", {
 const payment = variants("kind", {
   cast: object({ kind: oneOf("cast"), casting, hitDice: optional(list(object({ poolId: text(200), count: whole(1, 20) }), 1)), marked: flag }),
   pool: object({ kind: oneOf("pool"), poolId: text(200), marked: flag }),
-  continues: object({ kind: oneOf("continues"), castLevel: whole(0, 9), applicationId: optional(id) }),
   none: free("none"),
 });
 

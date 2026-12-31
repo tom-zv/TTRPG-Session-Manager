@@ -24,6 +24,7 @@ import {
 import { DueTag, EffectDamage } from "./EffectDamage.js";
 import { spanText, titleCase } from "./effectText.js";
 import { saveTexts, type SaveText } from "../../LiveEncounter/Console/saveRows.js";
+import { LaterSteps, offeredMoments } from "../UseAction/LaterSteps.js";
 import { TrackingForm } from "./TrackingForm.js";
 import { shownEffectName, warnings, type Board } from "./useEffectPicker.js";
 import { useEscapeStep } from "./useEscapeStep.js";
@@ -377,6 +378,8 @@ export function StatusDetails({ board: current, member, first, app: opened, star
           : whole && <Act className={styles.red} onClick={() => end(app, undefined)}>End effect</Act>}
         <button type="button" className={styles.more} aria-label={`More for ${name}`} aria-expanded={part === "more"} onClick={() => toggle("more")}><FiMoreHorizontal aria-hidden="true" /></button>
       </div>
+      <LaterSteps board={board} app={app} moments={offeredMoments(board, app)} className={`${styles.line} ${styles.later}`} opened={done => done ? close()
+        : setDone({ text: "Finish or cancel an open action before starting another." })} />
       {immune.length > 0 && <p className={styles.warning}>Possible immunity · {immune.join(", ")}</p>}
       {part === "targets" && <div className={styles.details}>
         <b>{name} · {sourceName(board, app)}</b>
@@ -527,7 +530,7 @@ function Rules({ board, app, recipient, effect }: { board: Board; app: EffectApp
   const { variant, conditions, implications, saves, reminders, reference } = effect;
   const implied = recipient ? recipientEffect(app, recipient).implications : implications;
   return <>
-    {variant && <p>{variant.name}</p>}
+    {variant && !effect.name.endsWith(variant.name) && <p>{variant.name}</p>}
     {conditions.filter(c => c.dependsOn).map(c => <p key={c.name}>{titleCase(c.name)} depends on {c.dependsOn}</p>)}
     {implied.map(({ parent, child }) => <p key={parent + child}>{titleCase(parent)} implies {child}</p>)}
     {saves.map((save, index) => <p key={index}>{savesText(board, app, recipient, { ...effect, saves: [save] })[0]} · success {

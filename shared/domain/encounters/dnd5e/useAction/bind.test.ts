@@ -54,6 +54,4 @@ test("the spell and its slot say whether it takes concentration, not the part a 
     return bound.use.concentration;
   };
   expect(concentrates({ kind: "cast", casting: paymentOptions(sheet, row)[0].casting })).toBe(true);
-  // A later part of an earlier cast starts nothing.
-  expect(concentrates({ kind: "continues", castLevel: 2 })).toBe(false);
 });

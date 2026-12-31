@@ -3,7 +3,7 @@ import type { EffectOffer, EffectSuggestion } from "shared/DTO/effects/library.j
 import type { EffectDuration, EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { activeConditions, changeEffects, type EffectChange, heldConcentration, recipientEffect, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { ApplicationSource, EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { boardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -72,6 +72,12 @@ export function shownEffectName(viewer: EncounterViewer, members: DnD5eEntity[],
   return effectNameFor(viewer, { ...app, snapshot: { name } }, id => members.find(m => m.instanceId === id));
 }
 
+/** The same where only the spell matters and not which part of it is on somebody. */
+export function shownSpellName(viewer: EncounterViewer, members: DnD5eEntity[], app: EffectApplication) {
+  const { name, variant } = app.snapshot, part = variant && `: ${variant.name}`;
+  return shownEffectName(viewer, members, app, part && name.endsWith(part) ? name.slice(0, -part.length) : name);
+}
+
 export function warnings(members: DnD5eEntity[], conditions: string[], gm: boolean) {
   if (!gm) return [];
   return members.flatMap(member => (member.conditionImmunities ?? [])
@@ -108,7 +114,7 @@ export function replacedHold({ effects, viewer, members, basis }: Board, source:
   };
   const ends = held.applications.map(({ id, recipients }) => {
     const app = effects.applications.find(candidate => candidate.id === id)!;
-    return `${app.snapshot.name} on ${app.recipients.filter(r => recipients.includes(r.id)).map(r => name(r.instanceId)).join(", ")}`;
+    return `${shownSpellName(viewer, members, app)} on ${app.recipients.filter(r => recipients.includes(r.id)).map(r => name(r.instanceId)).join(", ")}`;
   });
   const description = [...(held.manual ? ["manual concentration"] : []), ...ends].join(" and ");
   return { held, description, ends: `Replacing ends ${description}.` };
@@ -291,6 +297,8 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     /** The effects after a command, by the server's own rules on the board shown. Null when they refuse it. */
     dryRun: (command: EffectChange) => encounter?.effects
       ? changeEffects(encounter.effects, rosterState({ ...encounter, entityStates: encounter.entities }), command) : null,
+    /** Whose turn it is. */
+    acting: controller.activeMembers.map(({ instanceId }) => instanceId),
     undoOf: controller.undoOf, turnOwner: controller.turnOwner,
     targets, editor, setEditor, open, start, lastSendUnconfirmed,
     /** A player leaves the open draft: work is set aside, anything untouched closes. Answers whether it left the screen. */

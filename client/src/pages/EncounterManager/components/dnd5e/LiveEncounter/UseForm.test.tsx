@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { RUN, PC, GOBLIN, ORC, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, table, type, used, useSpell } from "./useFormHarness.js";
+import { RUN, PC, GOBLIN, ORC, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, type, used, useSpell } from "./useFormHarness.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -156,17 +156,22 @@ test("fewer temporary HP keep what is there, unless the player replaces their ow
   await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ target: copy(PC), results: [{ result: 0, replace: true }] }] } }]));
 });
 
-test("a later step is hidden at the cast, and continuing asks for it alone, pays nothing and names the effect", async () => {
-  board("Moonfire");
-  const { user } = open("phone");
-  const form = await useSpell(user, "Moonfire");
-  expect(form.queryByRole("textbox")).toBeNull();
-  await user.selectOptions(form.getByRole("combobox", { name: "Pay with" }), "Continue an earlier cast");
-  await choose(user, form, "Orc");
+test("the turn of a target offers the spell's later step, which opens on them at the level it was cast and pays nothing", async () => {
+  board("Moonfire", 0, { turn: ORC });
+  // The level 4 slot is gone since. Nothing is read from the sheet.
+  table.sheet = spending({ "slot:4": 1 });
+  const { user } = open("phone", false);
+  const steps = within(await screen.findByRole("group", { name: "Later steps of Moonfire" }));
+  await user.click(steps.getByRole("button", { name: "Start of its turn" }));
+  const form = await formOf("Moonfire");
+  expect(form.getByText(/4d10/)).toBeVisible();
+  expect(form.queryByRole("combobox", { name: "Pay with" })).toBeNull();
   expect(form.queryByText(/^Concentration/)).toBeNull();
+  expect(used()).toEqual([]);
   await type(user, form.getByRole("textbox", { name: "Radiant damage" }), "12");
   await user.click(form.getByRole("button", { name: "Send to GM" }));
-  await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { payment: { kind: "continues", castLevel: 2, applicationId: expect.any(Number) },
+  await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { payment: { kind: "none" },
+    source: { kind: "laterStep", applicationId: expect.any(Number), moment: "targetTurnStart" },
     effect: null, rows: [{ step: 1, target: copy(ORC) }], totals: [{ step: 1, result: 0, amount: 12 }] } }]));
   expect(table.commands[0]).not.toHaveProperty("intent.replaces");
 });

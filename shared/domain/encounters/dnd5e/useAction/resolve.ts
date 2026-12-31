@@ -1,8 +1,9 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
-import type { CastResult, CastStep, CastTest, SpellCast } from "../../../dnd5e/spellCast.js";
+import type { CastResult, CastStep, CastTest, LaterMoment, SpellCast } from "../../../dnd5e/spellCast.js";
+import { LATER_MOMENTS } from "../../../dnd5e/spellCast.js";
 import type { DnD5eEntityState } from "../entity.js";
 import { publicIdentityOf, type IdentityProfile } from "../publicIdentity.js";
-import type { AddedResult, EffectPick, TypedAmount, UseEffect, UseIntent, UseMember, UseOutcome, UsePayment, UseRow } from "./types.js";
+import type { AddedResult, EffectPick, TypedAmount, UseEffect, UseIntent, UseMember, UseOutcome, UseRow, UseSource } from "./types.js";
 
 /** An effect as it is left: a variant of the spell's, or without one the effect itself. */
 export type LeftEffect = { kind: "spell"; variant?: string } | Exclude<UseEffect, { kind: "spell" }>;
@@ -56,8 +57,9 @@ const fitsEffect = ({ effect: left }: SpellCast, effect: UseEffect | null) => ef
   (!!left && (effect.variant == null || !!left.variants?.some(({ key }) => key === effect.variant)));
 
 function fits(cast: SpellCast, intent: UseIntent) {
-  const { rows, totals, effect, added } = intent;
-  return rows.every(row => fitsRow(cast, intent, row)) && unique(totals.map(({ step, result }) => `${step}:${result}`)) &&
+  const { rows, totals, effect, added, source } = intent;
+  const steps = stepsOf(cast, source);
+  return rows.every(({ step }) => steps.includes(step)) && rows.every(row => fitsRow(cast, intent, row)) && unique(totals.map(({ step, result }) => `${step}:${result}`)) &&
     totals.every(({ step, result, damageType }) => {
       const found = cast.steps.at(step)?.results.at(result);
       return !!found && takesAmount(found) && (damageType === undefined || found.kind === "damage");
@@ -73,9 +75,13 @@ const halves = (result: CastResult, outcome?: UseOutcome) => result.kind === "da
 /** Whether a target gets the result. `own` is the table's word over the outcome's. */
 export const gets = (result: CastResult, outcome?: UseOutcome, own?: boolean) => own ?? (reaches(result, outcome) || halves(result, outcome));
 
-/** The steps a use fills in. A later step of an earlier cast is never part of a new one, and the other way round. */
-export const stepsOf = ({ steps }: SpellCast, { kind }: UsePayment) =>
-  steps.flatMap(({ when }, index) => (kind === "continues" ? !!when : !when || when.includes("cast")) ? [index] : []);
+/** The steps a use fills in: those of the cast, or those of one later moment. */
+export const stepsOf = ({ steps }: SpellCast, source: UseSource) =>
+  steps.flatMap(({ when = ["cast"] }, index) => when.includes(source.kind === "laterStep" ? source.moment : "cast") ? [index] : []);
+
+/** The later moments at which a spell does something, in the order of the table. */
+export const laterMoments = ({ steps }: SpellCast): LaterMoment[] =>
+  LATER_MOMENTS.filter(moment => steps.some(({ when }) => when?.includes(moment)));
 
 /**
  * The variants the table chooses from beside the effect itself. None where the results name their own parts.

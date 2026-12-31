@@ -42,3 +42,37 @@
     min-height: var(--control-h);
   }
 }
+
+/* The later steps of active spells. The list scrolls before it takes the board's room. */
+.offers {
+  flex: none;
+  max-height: 8rem;
+  overflow: auto;
+  padding: 0 clamp(8px, 2cqi, 14px);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--spacing-sm);
+  padding: 4px 0;
+}
+
+.offer strong {
+  color: var(--text-primary);
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+@media (pointer: coarse) {
+  .steps button {
+    min-height: var(--control-h-lg);
+  }
+}

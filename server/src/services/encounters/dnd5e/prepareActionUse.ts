@@ -1,6 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
+import { MOMENT_NAMES } from "shared/domain/dnd5e/spellCastText.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -8,7 +9,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { bindCreature, bindUse, effectOf, type Binding, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreature, bindLaterStep, bindUse, effectOf, type Binding, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { ConflictError } from "src/api/HttpErrors.js";
@@ -35,6 +36,10 @@ export async function readUseSpell(db: PoolConnection, viewer: PcSheetViewer, { 
   const row = source.kind === "spell" && source.spell && await fetchSpellById(db, source.spell.id, viewer);
   return row ? spellDbToDomain(row.spell, row.tags, viewer) : null;
 }
+
+/** The effect on this board whose later step an intent takes. */
+export const activeEffect = (state: DnD5eEncounterState, { source }: UseIntent) => source.kind === "laterStep"
+  ? normalizeEffects(rosterState(state)).applications.find(app => app.id === source.applicationId) : undefined;
 
 const OPEN: Record<OpenAnswer["kind"], string> = {
   outcome: "Say how each target fared.", amount: "Enter every amount that applies.", damageType: "Choose the damage type.", variant: "Choose which form the effect takes.",
@@ -67,10 +72,10 @@ function checkBoard(state: DnD5eEncounterState, profiles: ReadonlyMap<number, En
   return { member, profile };
 }
 
-function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], use: BoundUse, { actor, payment, replaces }: UseIntent) {
+function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], use: BoundUse, { actor, replaces }: UseIntent) {
   const effects = normalizeEffects(rosterState(state));
-  const part = (applicationId: number, recipientId?: number) => effects.applications.find(app => app.id === applicationId &&
-    (recipientId === undefined || app.recipients.some(row => row.id === recipientId)));
+  const part = (applicationId: number, recipientId: number) => effects.applications.find(app => app.id === applicationId &&
+    app.recipients.some(row => row.id === recipientId));
   for (const { target, life, ends } of steps.flatMap(step => step.rows)) {
     const { inGrave } = state.entityStates.find(row => row.instanceId === target.instanceId)!;
     if (inGrave && life !== "alive") throw refuse("A target is in the grave. Review the targets.");
@@ -80,9 +85,6 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
         throw refuse("The effect to end has changed. Choose it again.");
       }
     }
-  }
-  if (payment.kind === "continues" && payment.applicationId !== undefined && part(payment.applicationId)?.source !== actor.instanceId) {
-    throw refuse("The earlier cast is no longer active.");
   }
   // The caster agreed to end one particular concentration, so it is named exactly.
   const held = heldConcentration(effects, actor.instanceId);
@@ -106,10 +108,11 @@ async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, vi
 /** Whom a request names. */
 const namedTargets = ({ rows, added }: UseIntent) => [...new Set([...rows, ...added].map(row => row.target.instanceId))];
 
-function labelOf({ name, spell, castLevel, level }: BoundUse, { effect, payment }: UseIntent) {
+function labelOf({ name, spell, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {
   const variant = effect?.kind === "spell" ? spell?.cast.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
-  const slot = castLevel > 0 && (castLevel > level || (payment.kind === "cast" && payment.casting.kind === "slot"));
-  return [name, variant, slot && `level ${castLevel}`, payment.kind === "continues" && "continued"].filter(Boolean).join(" · ");
+  const later = source.kind === "laterStep" && MOMENT_NAMES[source.moment];
+  const slot = castLevel > 0 && (castLevel > level || later || (payment.kind === "cast" && payment.casting.kind === "slot"));
+  return [name, variant, slot && `level ${castLevel}`, later].filter(Boolean).join(" · ");
 }
 
 /**
@@ -147,6 +150,11 @@ export async function prepareActionUse(
       },
     };
   };
+
+  if (intent.source.kind === "laterStep") {
+    if (!viewer.isGm && profile.role !== "pc") throw refuse("The GM uses a creature's actions.");
+    return { plan: await planOf(check(bindLaterStep(activeEffect(state, intent), intent))) };
+  }
 
   if (profile.role !== "pc") {
     if (!viewer.isGm || intent.source.kind !== "creatureAction" || intent.payment.kind !== "none") throw refuse("The GM uses a creature's actions.");

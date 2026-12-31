@@ -3,11 +3,14 @@ import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effects
 import { conditionLabel } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolveSaves } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { turnMoments } from "shared/domain/encounters/dnd5e/useAction/later.js";
 import { conditionCode, CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import styles from "../../LiveEncounter/TurnDock.module.css";
-import { memberLabel, shownEffectName } from "./useEffectPicker.js";
+import { LaterSteps, offeredMoments } from "../UseAction/LaterSteps.js";
+import { describe } from "./causes.js";
+import { memberLabel, shownEffectName, shownSpellName, type Board } from "./useEffectPicker.js";
 import own from "./TurnReminders.module.css";
 
 type Reminder = { summary: string; detail?: string };
@@ -51,7 +54,7 @@ function feedback(controller: LiveEncounterController, before: EffectsState, aft
   return lines;
 }
 
-export function TurnReminders({ controller }: { controller: LiveEncounterController }) {
+export function TurnReminders({ controller, effectBoard }: { controller: LiveEncounterController; effectBoard?: Board }) {
   const { board, saves, activeMembers, isGm, lastOperation } = controller;
   const [seen, setSeen] = useState(board);
   const [recent, setRecent] = useState<Reminder[]>([]);
@@ -101,7 +104,24 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
     const who = names.size === actors.length && actors.length > 1 ? "All " + actors.length : [...names].join(", ");
     lines.push({ summary: `${who} · ${hint}`, detail });
   }
-  return lines.length ? <ReminderList key={controller.sourceScope} lines={lines} player={!controller.isGm} /> : null;
+  return <>
+    {lines.length > 0 && <ReminderList key={controller.sourceScope} lines={lines} player={!isGm} />}
+    {effectBoard && <TurnOffers board={effectBoard} />}
+  </>;
+}
+
+/** What the active spells do on this turn, each one press away. Nothing here applies by itself. */
+function TurnOffers({ board }: { board: Board }) {
+  const { effects, viewer, members, acting } = board;
+  if (!effects) return null;
+  const offers = effects.applications.flatMap(app => {
+    const moments = turnMoments(app, effects, offeredMoments(board, app), acting);
+    return moments.length ? [{ app, moments }] : [];
+  });
+  return offers.length > 0 && <div className={own.offers}>{offers.map(({ app, moments }) => <div key={app.id} className={own.offer}>
+    <span><strong>{shownSpellName(viewer, members, app)}</strong>{viewer.isGm && typeof app.source === "number" && ` · ${describe(board, app.source)}`}</span>
+    <LaterSteps board={board} app={app} moments={moments} className={own.steps} />
+  </div>)}</div>;
 }
 
 function ReminderList({ lines, player }: { lines: Reminder[]; player: boolean }) {

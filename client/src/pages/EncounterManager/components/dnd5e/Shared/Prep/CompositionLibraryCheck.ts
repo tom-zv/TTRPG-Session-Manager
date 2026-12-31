@@ -1,15 +1,23 @@
 import type { CompositionGroup, CompositionMember, StartingEffect } from "shared/DTO/encounterLibrary.js";
 import { effectKey, type EffectOffer } from "shared/DTO/effects/library.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { rollNpcInitiative, rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
+import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { useEffects } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
 
 /** What a starting effect names, among what is offered now. */
 export const findOffer = (presets: readonly EffectOffer[] | undefined, effect: StartingEffect) =>
   effect.type === "preset" ? presets?.find(offer => effectKey(offer) === effectKey(effect.effect)) : undefined;
+
+/** What the table chooses for a starting spell effect, as its form asks. `unchosen`: it still has to. */
+export function choiceOf(effect: StartingEffect, preset: EffectPreset | undefined) {
+  const choice = effect.type === "preset" && effect.effect.kind === "spell" ? variantsOf({ steps: [], effect: preset }) : undefined;
+  return { choice, unchosen: !!choice?.asked && effect.type === "preset" && effect.variantKey === undefined };
+}
 
 /** Compares an entry with the creatures and presets as they are now. Every write waits for it. */
 export function useEntryCheck({ campaignId, userId, destination, members, groups, effects, picking = false }: {
@@ -69,7 +77,8 @@ export function validateEffects(effects: readonly StartingEffect[], keys: Readon
     }
     const offer = findOffer(presets, effect);
     const preset = effect.type === "manual" ? { name: effect.name } : offer && offeredPreset(offer, effect.castLevel);
-    const variantKey = effect.type === "preset" ? effect.variantKey : undefined;
+    if (choiceOf(effect, preset).unchosen) return `Choose the effect of ${preset!.name}.`;
+    const variantKey = effect.type === "preset" ? effect.variantKey ?? undefined : undefined;
     let linked = false;
     // The shared clock exists even when every target replaces its duration.
     for (const target of [undefined, ...effect.targets]) {

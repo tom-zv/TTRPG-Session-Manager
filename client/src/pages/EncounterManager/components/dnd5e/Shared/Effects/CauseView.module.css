@@ -46,8 +46,13 @@
   font-size: var(--fs-sm);
 }
 
-.entry > .warning {
+.entry > .warning,
+.entry > .later {
   grid-column: 1 / -1;
+}
+
+.later {
+  margin-inline-start: 27px;
 }
 
 .panel {

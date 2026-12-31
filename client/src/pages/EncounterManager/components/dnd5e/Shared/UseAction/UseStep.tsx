@@ -1,5 +1,5 @@
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
-import { MOMENT_NAMES, stepName, testText } from "shared/domain/dnd5e/spellCastText.js";
+import { stepName, testText } from "shared/domain/dnd5e/spellCastText.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, resultLabel, TargetList, TypeSelect } from "./Fields.js";
@@ -22,7 +22,7 @@ function linesOf(rows: RowDraft[]): RowDraft[][] {
 /** One step of the cast. It draws a part only where the step has it: targets, one roll for all, a test, and what each target gets. */
 export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const { cast, use, scale, steps } = form;
-  const { targets: who, test, results, when } = cast.steps[index];
+  const { targets: who, test, results } = cast.steps[index];
   const rows = use.rows.filter(row => row.step === index);
   const self = who.who === "self", limit = form.limitOf(index);
   const repeat = who.who === "creatures" && !!who.repeat;
@@ -33,8 +33,8 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const lines = repeat && !test ? linesOf(rows) : rows.map(row => [row]);
   const count = repeat ? rows.length : unique(rows.map(row => row.target)).length;
   const name = stepName(cast.steps[index]);
-  const titled = steps.length > 1 || form.later;
-  const title = form.later && when ? MOMENT_NAMES[when.find(moment => moment !== "cast") ?? "cast"] : self ? "On the caster" : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
+  const titled = steps.length > 1;
+  const title = self ? "On the caster" : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
   const facts = test && [test.kind === "attack" && form.pick.kind !== "spell" ? `${titleCase(test.reach)} attack` : testText(test), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);

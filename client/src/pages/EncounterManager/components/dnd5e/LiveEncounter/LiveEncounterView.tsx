@@ -262,7 +262,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
           }
           : undefined}
       />
-      <TurnReminders key={encounterId} controller={controller} />
+      <TurnReminders key={encounterId} controller={controller} effectBoard={effectBoard} />
     </>
   );
 

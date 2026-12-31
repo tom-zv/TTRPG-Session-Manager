@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { AddedResult, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { rebuild } from "../../support/markedHunt.js";
 import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
 import { asToken } from "../../support/http.js";
 
@@ -86,7 +87,7 @@ test("a request waits for the GM, comes back without their answers, and is appli
 
   const approve = { useId, controllerRevision, proposalRevision: 3, saveDc: 11, intent: { ...again, rows: review.rows } };
   // The payment stays the player's own, and nobody else can use the ID.
-  expect(await t.apply({ ...approve, defenses: t.plain([0, CAPTAIN], [0, ORIN]), intent: { ...approve.intent, payment: { kind: "continues", castLevel: 3 } } }, t.table)).toMatchObject({ success: false });
+  expect(await t.apply({ ...approve, defenses: t.plain([0, CAPTAIN], [0, ORIN]), intent: { ...approve.intent, payment: { kind: "none" } } }, t.table)).toMatchObject({ success: false });
   expect((await t.pending(t.gm))[0].status).toBe("pending");
   const operation = await t.accept({ ...approve, defenses: t.plain([0, CAPTAIN], [0, ORIN]) }, t.table);
   expect([(await t.member(CAPTAIN)).currentHp, (await t.member(ORIN)).currentHp, await t.left("slot:3")]).toEqual([20, 0, 1]);
@@ -186,12 +187,50 @@ test("a spell that leaves one thing on its caster and another on its targets end
   expect(await t.effects()).toEqual([{ name: "courage", on: [ORIN] }]);
 });
 
-test("a later part of a cast stands or falls with the cast it names", async () => {
-  const t = await useTable();
-  const first = await t.accept(t.cast("guard", { rows: [t.row(LIN)], effect: { kind: "spell" } }));
+/** The level 2 spell cast with the level 3 slot, and its later step on the captain. */
+async function guarding(t: Awaited<ReturnType<typeof useTable>>) {
+  const first = await t.accept(t.cast("guard", { payment: { kind: "cast", casting: { kind: "slot", poolId: "slot:3" as never } }, rows: [t.row(LIN)], effect: { kind: "spell" } }));
   const [{ id: applicationId }] = (await t.stored()).effects!.applications;
-  const later = await t.accept(t.cast("guard", { payment: { kind: "continues", castLevel: 3, applicationId },
-    rows: [t.row(CAPTAIN, "landed", { step: 1 })], totals: [{ step: 1, result: 0, amount: 12 }] }, { saveDc: 11, defenses: t.plain([1, CAPTAIN]) }), t.table);
+  const step = (patch: Partial<UseActionRequest["intent"]> = {}) => t.request({ source: { kind: "laterStep", applicationId, moment: "enters" }, payment: { kind: "none" },
+    rows: [t.row(CAPTAIN, "landed", { step: 1 })], totals: [{ step: 1, result: 0, amount: 12 }], ...patch }, { saveDc: 11, defenses: t.plain([1, CAPTAIN]) });
+  return { first, applicationId, step };
+}
+
+test("a later step keeps the level, the DC and the steps of its cast after the spell and the sheet changed", async () => {
+  const t = await useTable();
+  const { step } = await guarding(t);
+  await t.editSpell("guard", { level: 4, cast: { steps: [] } });
+  await rebuild(t.lin, build => { build.spellSources = []; });
+  const before = await t.held();
+  const later = await t.accept(step(), t.table);
+  expect((await t.entry(later, t.gm))!.summary).toMatch(/^guard · level 3 · On entering the area, Failed, Damage 12/);
+  // It pays nothing and leaves the concentration as it is.
+  expect([(await t.member(CAPTAIN)).currentHp, await t.held()]).toEqual([18, before]);
+  // The steps of the cast itself, and another DC, are not what was frozen.
+  expect(await t.apply(step({ rows: [t.row(LIN)], totals: [], effect: { kind: "spell" } }), t.table)).toMatchObject({ success: false });
+  expect(await t.apply({ ...step(), saveDc: 12 }, t.table)).toMatchObject({ success: false });
+});
+
+test("a player's harmful later step goes to the GM, and is void once the spell has ended", async () => {
+  const t = await useTable();
+  const { applicationId, step } = await guarding(t);
+  const { useId, controllerRevision, intent } = step({ rows: [t.row(CAPTAIN, undefined, { step: 1 })] });
+  expect(await t.apply(step())).toEqual({ success: false, error: "The GM resolves this action." });
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  expect(await t.pending(t.gm)).toMatchObject([{ useId, name: "guard", dc: 11, castLevel: 3, intent: { source: { applicationId } } }]);
+  const decision = { ...step(), useId, proposalRevision: 1 };
+  const { version } = await t.stored();
+  const [{ revision }] = (await t.stored()).effects!.applications;
+  await t.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  expect(await t.apply(decision, t.table)).toEqual({ success: false, error: "This spell is no longer active." });
+  expect((await t.stored()).version).toBe(version + 1);
+  expect(await t.pending(t.gm)).toHaveLength(1);
+});
+
+test("a later step stands or falls with the cast it belongs to", async () => {
+  const t = await useTable();
+  const { first, step } = await guarding(t);
+  const later = await t.accept(step(), t.table);
   const stand = async () => [(await t.member(CAPTAIN)).currentHp, (await t.effects()).length, await t.left("slot:3")];
   expect(await stand()).toEqual([18, 1, 1]);
   expect(await t.undo(first, true)).toMatchObject({ ok: false, reason: "dependency", blockerId: later });

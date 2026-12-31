@@ -32,8 +32,9 @@ export interface HeldConcentration {
 }
 
 export type EffectChange =
-  | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"]; cast?: EffectApplication["cast"];
-      variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
+  | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"]; cast?: EffectApplication["cast"]; active?: EffectApplication["active"];
+      /** The part of a spell that `preset` is. Its name already says so. */
+      part?: EffectSnapshot["variant"]; variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
       replaces?: HeldConcentration;
       targets: { instanceId: number; overrides?: EffectOverrides }[] }
   | (ApplicationEdit & { type: "edit"; source?: ApplicationSource; overrides?: EffectOverrides;
@@ -439,15 +440,16 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
   const available = (id: number) => board.entityStates.some(row => row.instanceId === id
     && !row.inGrave && (board.phase === "setup" || !row.inReserve));
   if (change.type === "apply") {
-    const { targets, source, origin, cast, variantKey, overrides } = change;
+    const { targets, source, origin, cast, active, part, variantKey, overrides } = change;
     if (!targets.length || new Set(targets.map(t => t.instanceId)).size !== targets.length
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
     if (!base.ok || base.value.conditions.some(condition => condition.name === "exhaustion")) return null;
     if (origin?.kind !== "library" && typeof source === "number") base.value.endsWhen ??= conditionEndings(base.value.conditions);
     if (!base.value.endsWhen) delete base.value.endsWhen;
+    if (part) base.value.variant = { ...part };
     const app: EffectApplication = {
-      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }),
+      id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }), ...(active && { active }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,

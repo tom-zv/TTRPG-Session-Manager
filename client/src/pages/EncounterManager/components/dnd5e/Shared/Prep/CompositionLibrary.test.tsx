@@ -360,6 +360,28 @@ test("accepting a changed spell drops a slot that it has no use for any more", a
   await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { effects: [{ ...rest, effect: { kind: "spell", id: 9, revision: 2 } }] } }]));
 });
 
+test("a starting spell effect asks which part is meant, and keeps the effect itself as an answer", async () => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  const effect = { type: "preset", effect: { kind: "spell", id: 9, revision: 1 }, source: "manual", targets: [{ key: "a" }] };
+  server.use(http.get(api, () => json([{ ...row, effects: [effect] }])),
+    http.get("/api/dnd5e/effects", () => json([{ kind: "spell", id: 9, revision: 1, level: 1, source: "TEST", bySlot: [],
+      preset: { name: "Omen", variants: [{ key: "luck", name: "Luck", rules: {} }] } }])),
+    http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
+  renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  await user.click(await button("Squads"));
+  await user.click(await button("Edit"));
+  const choice = await screen.findByLabelText("Effect");
+  await waitFor(() => expect(choice).toHaveDisplayValue("Choose…"));
+  await user.type(screen.getByLabelText(/^Library name/), " two");
+  await user.click(await button("Save library entry"));
+  expect(await screen.findByText("Choose the effect of Omen.")).toBeVisible();
+  expect(writes).toEqual([]);
+  await user.selectOptions(choice, "Omen");
+  await user.click(await button("Save library entry"));
+  await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { name: "Patrol two", effects: [{ ...effect, variantKey: null }] } }]));
+});
+
 test("a destination changed during a slow read offers only that destination's presets and keeps the draft", async () => {
   const user = userEvent.setup();
   const slow = Promise.withResolvers<void>();

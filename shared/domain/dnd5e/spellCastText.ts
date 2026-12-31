@@ -1,6 +1,6 @@
 import type { EffectTiming } from "../../DTO/effects/types.js";
 import type { SpellAttackKind } from "./spell.js";
-import type { Amount, CastAbility, CastResult, CastStep, CastTargets, CastTest, Growing, Moment, SpellCast, SpellEffect } from "./spellCast.js";
+import type { Amount, CastAbility, CastResult, CastStep, CastTargets, CastTest, Growing, LaterMoment, Moment, SpellCast, SpellEffect } from "./spellCast.js";
 import { ABILITY_NAMES, durationLength } from "./effects/words.js";
 
 /** A spell's cast in the words of the table, for the Compendium and any form that casts it. */
@@ -16,6 +16,19 @@ export const MOMENT_NAMES: Record<Moment, string> = {
   bonusAction: "With a Bonus Action",
   reaction: "With a Reaction",
   trigger: "When something sets it off",
+};
+
+/** A later moment on a button, seen from the creature it happens to. */
+export const LATER_NAMES: Record<LaterMoment, string> = {
+  enters: "Enters the area",
+  targetTurnStart: "Start of its turn",
+  targetTurnEnd: "End of its turn",
+  casterTurnStart: "Start of the caster’s turn",
+  casterTurnEnd: "End of the caster’s turn",
+  action: "Action",
+  bonusAction: "Bonus Action",
+  reaction: "Reaction",
+  trigger: "When triggered",
 };
 
 /** What each outcome is called, by the test it depends on. */

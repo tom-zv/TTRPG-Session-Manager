@@ -1,6 +1,7 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { EffectRef } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectSnapshot } from "shared/DTO/effects/types.js";
+import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { SlotId } from "./rosterTypes.js";
 import type { BuriedTurn, EffectClock } from "./timing.js";
@@ -8,6 +9,19 @@ import type { BuriedTurn, EffectClock } from "./timing.js";
 export type ApplicationSource = number | "manual" | "environment";
 export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar"
   | "hex" | "deathWard";
+
+/** What a use needs of a spell. */
+export type CastSpell = Pick<Spell, "id" | "revision" | "name" | "source" | "origin" | "level" | "school" | "concentration" | "cast">;
+
+/** A cast as it was made, for its later steps. An edit of the spell or the sheet never reaches it. */
+export interface ActiveCast {
+  spell: CastSpell;
+  castLevel: number;
+  characterLevel: number;
+  modifier: number;
+  dc?: number;
+  attack?: number;
+}
 
 export interface EffectRecipient {
   readonly id: number;
@@ -31,6 +45,8 @@ export interface EffectApplication {
   /** The verified cast that put it here, set by the server alone. An edit keeps it. */
   readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };
+  /** On the one effect that keeps a spell with later steps going. */
+  readonly active?: ActiveCast;
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
   /** Frozen on application. Older entries always included the standard implications. */

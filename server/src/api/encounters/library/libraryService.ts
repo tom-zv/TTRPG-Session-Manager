@@ -9,6 +9,7 @@ import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/application
 import { leaveOut, rosterParts } from "shared/domain/encounters/dnd5e/combat/composition.js";
 import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -45,7 +46,7 @@ function validEffect(value: unknown, members: Set<string>): value is StartingEff
   if (type === "manual") {
     if (!label(name) || effect !== undefined || castLevel !== undefined || variantKey !== undefined) return false;
   } else if (type !== "preset" || name !== undefined || !isEffectRef(effect) || !validCastLevel({ effect, castLevel }) ||
-    (variantKey !== undefined && !label(variantKey))) return false;
+    (variantKey !== undefined && variantKey !== null && !label(variantKey))) return false;
   if (source !== "manual" && source !== "environment" &&
     !(fields(source, "key") && label(source.key) && members.has(source.key))) return false;
   const seen = new Set<string>();
@@ -170,8 +171,10 @@ async function dependencies(db: PoolConnection, user: User, campaignId: number |
       const bindings = row!.metadata.sourceBindings?.filter(binding => matches(source, binding)) ?? [];
       if (bindings.length > 1 || !await viewer.canReadSource?.(db, viewer, source, bindings[0])) return "missing";
     }
+    // The GM says which part of a spell is meant, as in its form.
+    const unchosen = !row && effect.variantKey === undefined && !!variantsOf({ steps: [], effect: found.applied?.preset })?.asked;
     if (effect.effect.revision !== found.origin.revision) changed = true;
-    else if (!found.applied) {
+    else if (!found.applied || unchosen) {
       if (validate) throw invalid();
       changed = true;
     } else if (validate) {

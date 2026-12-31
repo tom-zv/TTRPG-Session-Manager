@@ -8,7 +8,7 @@ import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { durationText, saveText, spanText, titleCase, type TurnOwners } from "./effectText.js";
-import { memberLabel, shownEffectName, type Board } from "./useEffectPicker.js";
+import { memberLabel, shownEffectName, shownSpellName, type Board } from "./useEffectPicker.js";
 
 /** Whom one viewer may name. */
 export type Reader = { members: DnD5eEntity[]; viewer: EncounterViewer; basis?: Board["basis"] };
@@ -152,7 +152,7 @@ export function endedBy(board: Board, next: EffectsState): Ending {
   const gone = effects.applications.flatMap(app => {
     const kept = next.applications.find(({ id }) => id === app.id);
     const from = shownRecipients(board, app).filter(r => !kept?.recipients.some(({ id }) => id === r.id)).map(r => describe(board, r.instanceId));
-    return from.length ? [{ id: app.id, name: shownEffectName(viewer, members, app), from }] : [];
+    return from.length ? [{ id: app.id, name: shownSpellName(viewer, members, app), from }] : [];
   });
   const holding = (state: EffectsState, id: number) => projectEffects(state, id).isConcentrating;
   // A concentration that only hidden targets show is not this viewer's to know.

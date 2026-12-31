@@ -21,7 +21,8 @@ export interface CompositionGroup {
 
 /** Only source and target clocks are portable. Never persist live instance anchors. */
 export type StartingEffect = (
-  | { type: "preset"; effect: EffectRef; castLevel?: number; variantKey?: string }
+  /** `variantKey` null: the GM chose the effect itself, where a spell asks for it or a part of it. */
+  | { type: "preset"; effect: EffectRef; castLevel?: number; variantKey?: string | null }
   | { type: "manual"; name: string }
 ) & {
   source: "manual" | "environment" | { key: string };

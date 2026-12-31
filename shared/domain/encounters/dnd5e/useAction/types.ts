@@ -1,4 +1,5 @@
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
+import type { LaterMoment } from "../../../dnd5e/spellCast.js";
 import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { RecipientDefenses } from "../combat/damageDefenses.js";
@@ -36,15 +37,15 @@ export type UseSource =
   /** The grant on the sheet, and the Compendium spell as it was read. Null when the sheet's copy has no such spell. */
   | { kind: "spell"; sourceId: PcSpellSourceId; entryId: PcSpellId; spell: { id: number; revision: number } | null }
   | { kind: "feature"; featureId: PcFeatureId }
-  | { kind: "creatureAction"; section: string; name: string };
+  | { kind: "creatureAction"; section: string; name: string }
+  /** What an active spell does at a later moment, by what its effect froze at the cast. It costs nothing. */
+  | { kind: "laterStep"; applicationId: number; moment: LaterMoment };
 
 /** `marked`: the sheet already shows it as spent. Nothing is taken, and an Undo gives nothing back. */
 export type UsePayment =
   | { kind: "cast"; casting: PcCastingPayment; hitDice?: PcHitDiceSpend[]; marked?: true }
   | { kind: "pool"; poolId: PcPoolId; marked?: true }
-  /** A later step or a repeat of an earlier cast, at that cast's level. */
-  | { kind: "continues"; castLevel: number; applicationId?: number }
-  /** A creature's action. */
+  /** A creature's action, or a later step of a spell. */
   | { kind: "none" };
 
 /** `landed`: a hit, a failed save, or HP at or under the limit. */

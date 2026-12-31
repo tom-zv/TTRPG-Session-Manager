@@ -94,6 +94,9 @@ export const MOMENTS = [
   "action", "bonusAction", "reaction", "trigger",
 ] as const;
 export type Moment = typeof MOMENTS[number];
+/** While the spell lasts. Its steps then are opened from the active effect that the cast left. */
+export type LaterMoment = Exclude<Moment, "cast">;
+export const LATER_MOMENTS = MOMENTS.filter((moment): moment is LaterMoment => moment !== "cast");
 
 const LIMITS = { steps: 10, name: 64 } as const;
 
