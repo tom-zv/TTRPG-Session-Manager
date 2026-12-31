@@ -3,6 +3,7 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { offeredUses, payerOf, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { listedSpell, listedSpells, listLabel, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { titleCase } from "../Effects/effectText.js";
 import type { UsePick } from "./useDraft.js";
 import s from "./UseAction.module.css";
@@ -18,8 +19,12 @@ function costOf(sheet: PcSheet, held: HeldUse): string | undefined {
 export function entriesOf(actor: DnD5eEntity, sheet?: PcSheet): Entry[] {
   if (!sheet) {
     const actions = actor.actions ?? [];
-    return actions.filter(row => actions.filter(other => other.name === row.name && other.actionType === row.actionType).length === 1)
-      .map(({ name, actionType }) => ({ pick: { kind: "creatureAction", section: actionType, name }, name, detail: titleCase(actionType.replaceAll("_", " ")) }));
+    const spells = listedSpells(actor);
+    return [...actions.filter(row => actions.filter(other => other.name === row.name && other.actionType === row.actionType).length === 1)
+      .map(({ name, actionType }) => ({ pick: { kind: "creatureAction", section: actionType, name }, name, detail: titleCase(actionType.replaceAll("_", " ")) } as const)),
+      // One that stands twice in the same list cannot be told apart.
+      ...spells.filter(row => listedSpell(actor, sourceNames(row))).map(row => ({ pick: { kind: "creatureSpell", ...sourceNames(row) } as const, name: row.entry.name,
+        detail: [row.block.name, listLabel(row)].join(" · ") }))];
   }
   const origin = (id: string) => sheet.build.spellSources.find(source => source.id === id)?.origin.name;
   return [

@@ -147,12 +147,16 @@ const DecorateText = createContext<TextDecorator | undefined>(undefined);
  * Null leaves the action to the sections' own decorator.
  */
 export type ActionAnnotator = (name: string, description: string, index: number) => { text: string; decorate?: TextDecorator; control?: React.ReactNode } | null;
+/** Stands beside the name of a spellcasting block. */
+type SpellcastingControl = (spellcasting: EntitySpellcasting) => React.ReactNode;
+const ControlSpellcasting = createContext<SpellcastingControl | undefined>(undefined);
 const AnnotateAction = createContext<ActionAnnotator | undefined>(undefined);
 
-export function EntrySections({ entity, sections, decorate, annotate }: EntitySectionProps & {
+export function EntrySections({ entity, sections, decorate, annotate, spellcastingControl }: EntitySectionProps & {
   sections: EntityCardSection[];
   decorate?: TextDecorator;
   annotate?: ActionAnnotator;
+  spellcastingControl?: SpellcastingControl;
 }) {
   const texts = sectionTexts(entity, sections);
   const renderItem = useItemLinks(texts);
@@ -163,9 +167,11 @@ export function EntrySections({ entity, sections, decorate, annotate }: EntitySe
       <ReferenceLinks.Provider value={renderReference}>
         <DecorateText.Provider value={decorate}>
           <AnnotateAction.Provider value={annotate}>
-            {sections.map((section) => (
-              <EntrySection key={section.key} section={section} entity={entity} />
-            ))}
+            <ControlSpellcasting.Provider value={spellcastingControl}>
+              {sections.map((section) => (
+                <EntrySection key={section.key} section={section} entity={entity} />
+              ))}
+            </ControlSpellcasting.Provider>
           </AnnotateAction.Provider>
         </DecorateText.Provider>
       </ReferenceLinks.Provider>
@@ -331,6 +337,7 @@ type SpellcastingEntryProps = {
 
 const SpellcastingEntry: React.FC<SpellcastingEntryProps> = ({ spellcasting, renderName }) => {
   const decorate = useContext(DecorateText);
+  const control = useContext(ControlSpellcasting)?.(spellcasting);
   const meta = formatSpellcastingMeta(spellcasting);
   const descriptions = spellcasting.descriptions ?? [];
   // A hidden list is already named in the descriptions ("The mage casts Misty Step...").
@@ -345,6 +352,7 @@ const SpellcastingEntry: React.FC<SpellcastingEntryProps> = ({ spellcasting, ren
         <strong className={styles.entryName}>
           {renderName ? renderName(formatEntryName(spellcasting.name)) : formatEntryName(spellcasting.name)}
         </strong>
+        {control && <> {control}</>}
         {descriptions.length > 0 && (
           <>
             {" "}

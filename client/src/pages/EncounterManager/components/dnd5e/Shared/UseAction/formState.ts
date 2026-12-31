@@ -5,17 +5,18 @@ import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { inThisTurn, metKind, isSpent, spendChoice, spendSeen, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, metKind, isSpent, spendChoice, spendSeen, spendStatus, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { bindCreature, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type PaymentOption, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
 import { castingFeatures, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
 import { appliesDirectly, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
-import type { UseActionRequest, UseExtra, UseIntent, UseMember, UsePayment, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { GIVEN_RANGES, type GivenNumbers, type UseActionRequest, type UseExtra, type UseIntent, type UseMember, type UsePayment, type UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
@@ -48,16 +49,42 @@ const OPEN: Record<OpenAnswer["kind"], string> = {
 const heldOf = (pick: UsePick, sheet: PcSheet | undefined) => pick.kind === "feature" && sheet
   ? heldUses(sheet).find(({ feature, use }) => feature.id === pick.featureId && use.key === pick.use) : undefined;
 
-function paymentsOf({ pick, sheet }: FormProps, held: HeldUse | undefined) {
+/** A ritual takes ten minutes more, so nobody means it by default, also not once the slots are gone. */
+function firstOf(options: readonly PaymentOption[]): UsePayment {
+  const first = options.find(row => row.available && row.casting.kind !== "ritual") ?? options.find(row => row.casting.kind !== "ritual") ?? options.at(0);
+  return first ? { kind: "cast", casting: first.casting } : { kind: "none" };
+}
+
+function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: HeldUse | undefined): { options: PaymentOption[]; first: UsePayment } {
+  if (pick.kind === "creatureSpell") {
+    const options = paymentsFor(actor, pick, records.spell).map(({ casting, label, castLevel, counter }): PaymentOption => {
+      if (!counter) return { casting, label, castLevel, available: true };
+      const current = Math.max(0, counter.capacity - spendStatus(board, actor, counter.kind, counter.capacity).count);
+      return { casting, label, castLevel, available: current > 0, current, capacity: counter.capacity };
+    });
+    return { options, first: firstOf(options) };
+  }
   const entry = pick.kind === "spell" ? sheet?.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId) : undefined;
   if (sheet && entry) {
     const options = paymentOptions(sheet, entry);
-    // A ritual takes ten minutes more, so nobody means it by default, also not once the slots are gone.
-    const first = options.find(row => row.available && row.casting.kind !== "ritual") ?? options.find(row => row.casting.kind !== "ritual") ?? options.at(0);
-    return { options, first: first ? { kind: "cast", casting: first.casting } as const : { kind: "none" } as const };
+    return { options, first: firstOf(options) };
   }
   const payer = sheet && held && payerOf(sheet, held);
-  return { options: [], first: payer ? { kind: "pool", poolId: payer.id } as const : { kind: "none" } as const };
+  return { options: [], first: payer ? { kind: "pool", poolId: payer.id } : { kind: "none" } };
+}
+
+/** What was typed for the numbers that a stat block leaves out. A field that cannot be read gives nothing and is named. */
+function givenOf(typed: ActionDraft["given"] = {}) {
+  const given: GivenNumbers = {};
+  let unread: string | undefined;
+  for (const [name, text] of Object.entries(typed)) {
+    const key = name as keyof GivenNumbers;
+    if (!text.trim()) continue;
+    const value = /^\s*[+-]?\d{1,3}\s*$/.test(text) ? Number(text) : NaN, [least, most] = GIVEN_RANGES[key];
+    if (value >= least && value <= most) given[key] = value;
+    else unread ??= `The ${NUMBER_NAMES[key]} is a whole number from ${least} to ${most}.`;
+  }
+  return { given: Object.keys(given).length ? given : undefined, unread };
 }
 
 /** What a note may say of somebody. Another's HP stays with the GM. */
@@ -95,8 +122,9 @@ export function useForm(props: FormProps) {
   const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
   const read = sourceOf(pick, props.records);
   const source: UseSource = reviewing ? proposal.intent.source : read.kind === "feature" && stored.with?.length ? { ...read, with: stored.with } : read;
-  const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, rows: [], totals: [], added: [], effect: null };
-  const bind = (paid: UsePayment, answered = unanswered) => later ? bindLaterStep(app, unanswered) : pick.kind === "creatureAction" ? bindCreature(actor, pick)
+  const { given, unread } = givenOf(stored.given);
+  const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, ...(given && { given }), rows: [], totals: [], added: [], effect: null };
+  const bind = (paid: UsePayment, answered = unanswered) => later ? bindLaterStep(app, unanswered) : pick.kind === "creatureAction" || pick.kind === "creatureSpell" ? bindCreatureUse(actor, { ...answered, payment: paid }, props.records)
     : sheet ? bindUse(sheet, { ...answered, payment: paid }, props.records) : { ok: false, message: "Read the character sheet again." } as const;
   const paid = bind(payment);
   // A spent slot or counter still shows what the use would do.
@@ -208,12 +236,15 @@ export function useForm(props: FormProps) {
   const blocked = !targets.ready || !run || !sending && !targets.actions ? "Waiting for the board." : changed ?? moved ?? refusal
     ?? (takes === "reaction" || scale.spends === "reaction" ? reactionRestriction(board.effects, actor.instanceId) : undefined)
     ?? (scale.spends === "reaction" ? reactionConditionIssue(actor.conditions) : undefined)
-    ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : bound ? unpricedIssue(bound, resolved) : undefined)
+    ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : bound ? unread ?? ungivenIssue(bound, intent) ?? unpricedIssue(bound, resolved) : undefined)
     ?? (targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? "Leave out whoever it did not end on." : filledIn.problem ?? ruled.problem)
     ?? (sending ? !playerMaySend(rules, intent) ? "Leave this answer to the GM." : undefined
       : open.length ? OPEN[open[0].kind] : hurt.length && !preview ? defenses.status === "failed" ? "Could not read the defenses." : "Checking defenses…"
       : outcomes.find(row => row?.issue)?.issue);
 
+  const { counter } = scale;
+  const empty = counter && spendStatus(board, actor, counter.kind, counter.capacity).spent
+    ? `${options.find(row => sameJson(row.casting, payment.kind === "cast" && payment.casting))?.label ?? "This"}: none left` : undefined;
   /** Only what is told. It is applied on the present turn or goes back. */
   const turn = board.roster && turnOccurrence(board.roster)?.id, sent = reviewing ? proposal.turn : undefined;
   const late = sent && sent.id !== turn ? [
@@ -281,7 +312,7 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, spent: [takes ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
+    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, spent: [empty, takes ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
     extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
     /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
     chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {

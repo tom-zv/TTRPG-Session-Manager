@@ -9,7 +9,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
-import { EXTRA_ACTION, isMetKind, spendLabel, spendParts, spendStatus, type SpendMember } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { EXTRA_ACTION, isCounter, isMetKind, spendLabel, spendParts, spendStatus, type SpendMember } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { currentSlot, turnOccurrence, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { isStable, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -310,9 +310,16 @@ export function compareReversal({ before, after, targets, history, viewer, profi
  * about that, and is told all the same. So is an action that was given or taken back. */
 function compareSpends(before: RestoredState, was: DnD5eEntityState, after: RestoredState, is: DnD5eEntityState,
   { role, settings }: Pick<SpendMember, "role" | "settings"> = {}) {
-  const keys = Object.keys({ ...before.spends, ...after.spends }).filter(key => {
+  const own = Object.keys({ ...before.spends, ...after.spends }).filter(key => {
     const { instanceId, kind } = spendParts(key);
     return instanceId === is.instanceId && !isMetKind(kind);
+  });
+  const keys = own.filter(key => !isCounter(spendParts(key).kind));
+  // How many of a counter there are stands on the stat block, so what was used is told as a number.
+  const usedOf = ({ spends = {} }: RestoredState, kind: string) => own.filter(key => key in spends && spendParts(key).kind === kind).length;
+  const counters = [...new Set(own.map(key => spendParts(key).kind))].filter(isCounter).flatMap(kind => {
+    const a = usedOf(before, kind), b = usedOf(after, kind);
+    return a === b ? [] : [{ kind, before: a, after: b, earlier: false }];
   });
   const kinds = new Set(keys.map(key => spendParts(key).kind).map(kind => kind === EXTRA_ACTION ? "action" : kind));
   const playing = turnOccurrence(rosterState(after))?.id;
@@ -322,10 +329,10 @@ function compareSpends(before: RestoredState, was: DnD5eEntityState, after: Rest
     return a.count === b.count && a.allowance === b.allowance ? [] : [{ kind, before: a.spent, after: b.spent, earlier }];
   });
   const current = compare(was, is, false);
-  if (was.lastStart !== is.lastStart) return current;
+  if (was.lastStart !== is.lastStart) return [...counters, ...current];
   // Nobody knows which effects ran back then, so an earlier turn is told by its marks and what was given on it.
   const past = new Set(keys.map(key => spendParts(key).start).filter(start => start !== is.lastStart));
-  return [...current, ...[...past].flatMap(lastStart => compare({ ...was, lastStart }, { ...is, lastStart }, lastStart !== playing, false))];
+  return [...counters, ...current, ...[...past].flatMap(lastStart => compare({ ...was, lastStart }, { ...is, lastStart }, lastStart !== playing, false))];
 }
 
 interface EffectRow { id: number; recipientId?: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }

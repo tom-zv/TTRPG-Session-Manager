@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { listedSpell } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { useSpell } from "src/pages/Compendium/api/query/useSpellQueries.js";
@@ -74,8 +75,7 @@ function Failed({ retry, children, ...props }: EditorProps & { retry: () => void
   return <Notice {...props}><p role="alert" className={s.line}>{children}</p><div className={s.line}><Button onClick={retry}>Retry</Button></div></Notice>;
 }
 
-function SpellUse({ sheet, pick, back, ...props }: ActorProps & { sheet: PcSheet; pick: Extract<UsePick, { kind: "spell" }>; back?: () => void }) {
-  const { spellId } = sheet.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId) ?? {};
+function SpellUse({ sheet, pick, spellId, back, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; spellId: number | undefined; back?: () => void }) {
   const { data, isError, isFetching, isFetchedAfterMount, refetch } = useSpell(spellId ?? null);
   // A cached spell can be older than the one the server checks the cast against.
   const linked = spellId !== undefined;
@@ -86,7 +86,7 @@ function SpellUse({ sheet, pick, back, ...props }: ActorProps & { sheet: PcSheet
 }
 
 /** The form on the spell or option as it is now, unless the draft was filled in on something else. */
-function ReadUse({ noun, records, pick, ...props }: ActorProps & { sheet: PcSheet; pick: UsePick; noun: string; records: UseRecords; back?: () => void }) {
+function ReadUse({ noun, records, pick, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; noun: string; records: UseRecords; back?: () => void }) {
   const { targets, board } = props, use = targets.draft!.use!;
   const now = recordOf(sourceOf(pick, records));
   // Amounts and marks belong to the steps they were given for. A request under review is refused by its own source.
@@ -110,7 +110,9 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   const use = targets.draft!.use ?? newDraft();
   const { pick } = use;
   const back = use.proposal ? undefined : () => targets.editUse({ ...newDraft(), actor: use.actor });
-  if (pick?.kind === "spell" && sheet) return <SpellUse key={`${pick.sourceId}:${pick.entryId}`} {...props} sheet={sheet} pick={pick} back={back} />;
+  if (pick?.kind === "spell" && sheet) return <SpellUse key={`${pick.sourceId}:${pick.entryId}`} {...props} sheet={sheet} pick={pick} back={back}
+    spellId={sheet.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId)?.spellId} />;
+  if (pick?.kind === "creatureSpell") return <SpellUse key={JSON.stringify(pick)} {...props} pick={pick} back={back} spellId={listedSpell(actor, pick)?.entry.spellId} />;
   if (pick?.kind === "feature" && sheet) {
     // The sheet was read as this opened, and with it the options its features come from.
     const id = sheet.build.features.find(row => row.id === pick.featureId)?.source.catalogId;

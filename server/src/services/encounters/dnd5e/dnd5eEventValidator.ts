@@ -7,7 +7,7 @@ import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/
 import { isUseActionRequest } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { isCounter, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
@@ -204,6 +204,9 @@ function validResolutions(value: unknown) {
     value.every((item: unknown) => validResolution(item));
 }
 
+/** By hand the GM also corrects what a creature has used. */
+const validMark = (value: unknown) => record(value) && (typeof value.kind === "string" && isCounter(value.kind) && value.kind.length <= 250
+  ? validSpend({ ...value, kind: "action" }) : validSpend(value));
 const validSpend = (value: unknown) => record(value) && Object.keys(value).length === 2 && TURN_KINDS.some(kind => kind === value.kind)
   && record(value.seen) && Object.keys(value.seen).length === 2 && rosterId(value.seen.start) && rosterId(value.seen.count);
 /** What a use takes also says how many its sender had. */
@@ -363,7 +366,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
     case "setSpend": {
       const { targetId, used, ...spend } = values;
-      return Object.keys(e).length === 2 && id(targetId) && typeof used === "boolean" && validSpend(spend);
+      return Object.keys(e).length === 2 && id(targetId) && typeof used === "boolean" && validMark(spend);
     }
     case "useReaction": return validReactionUse(values);
     case "useWizard": {

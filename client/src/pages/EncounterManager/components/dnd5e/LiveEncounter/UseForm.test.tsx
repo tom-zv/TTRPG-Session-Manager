@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import { counterKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
@@ -251,6 +252,55 @@ test("targets picked on the board first are those of the creature's action", asy
   await type(user, form.getByRole("textbox", { name: "Slashing damage for Orc" }), "7");
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toMatchObject([{ intent: { actor: copy(GOBLIN), payment: { kind: "none" }, rows: [{ target: copy(ORC), outcome: "landed" }] } }]));
+});
+
+test("the creature whose stat block is open casts, off its turn, from the list of its spells", async () => {
+  board(undefined, 0, { drained: [counterKind("Spellcasting · Level 3 slot"), counterKind("Spellcasting · Level 3 slot")] });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  await user.click(await screen.findByRole("button", { name: "Use Spellcasting" }));
+  await user.click(await screen.findByRole("button", { name: /^Fireball.*Spellcasting · Level 3/ }));
+  const form = await formOf("Fireball");
+  expect(form.getByText("Orc · Level 3")).toBeVisible();
+  // Nothing is left of it, which is said and stops nobody.
+  expect(form.getByText("Level 3 slot · 0 left")).toBeVisible();
+  expect(form.getByText("Level 3 slot: none left")).toBeVisible();
+  await choose(user, form, "Goblin");
+  await user.click(mark(form, "Goblin", "Failed"));
+  await type(user, form.getByRole("textbox", { name: /Fire damage/i }), "29");
+  await user.click(form.getByRole("button", { name: "Use anyway" }));
+  await waitFor(() => expect(used()).toMatchObject([{ saveDc: 13, intent: { actor: copy(ORC), source: { kind: "creatureSpell", block: "Spellcasting", list: "level:3", name: "Fireball", spell: { revision: 1 } },
+    payment: { kind: "cast", casting: { kind: "slot", poolId: counterKind("Spellcasting · Level 3 slot") } }, spends: { kind: "action" } } }]));
+});
+
+test("a stat block without a save DC asks the GM for it, and its note gives the level", async () => {
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  await user.click(await screen.findByRole("button", { name: "Use Fireball" }));
+  const form = await formOf("Fireball");
+  expect(form.getByText("Orc · Level 5")).toBeVisible();
+  expect(form.getByText("Stat block: level 5 version")).toBeVisible();
+  await choose(user, form, "Goblin");
+  await user.click(mark(form, "Goblin", "Failed"));
+  await type(user, form.getByRole("textbox", { name: /Fire damage/i }), "29");
+  expect(form.getByText("Enter the save DC. The stat block has none.")).toBeVisible();
+  await type(user, form.getByRole("textbox", { name: "Save DC" }), "15");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ saveDc: 15, intent: { given: { dc: 15 } } }]));
+});
+
+test("one tap gives back what the creature used, and the board's Use starts from the open stat block", async () => {
+  board(undefined, 0, { drained: [counterKind("Old Staff · 1/day")] });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  await user.click(await screen.findByRole("button", { name: "Give back Old Staff · 1/day, 1 used" }));
+  await waitFor(() => expect(requests().flatMap(row => row.requestedEvents)).toMatchObject([{ type: "setSpend", values: { targetId: ORC, kind: counterKind("Old Staff · 1/day"), used: false, seen: { start: 0, count: 1 } } }]));
+  // Neris is on turn, and the Orc is read.
+  await user.keyboard("{Control>}");
+  await user.click(screen.getByRole("button", { name: "Goblin" }));
+  await user.keyboard("{/Control}");
+  await user.click(within(await screen.findByRole("group", { name: "Board selection" })).getByRole("button", { name: /^Use/ }));
+  expect(await screen.findByRole("button", { name: /^Bless/ })).toBeVisible();
 });
 
 test("a draft outlives a reload, and one sent without a reply is checked before it can go again", async () => {

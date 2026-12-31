@@ -17,6 +17,7 @@ import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
+import { bindCreatureSpell, type AskedNumber, type SpellCreature, type UseCounter } from "./creatureSpells.js";
 import { priceOf } from "./price.js";
 import { laterMoments, ownSteps, partOf, resolveUse, stepsOf, type ExtraPart, type ResolvedStep, type WholeRules } from "./resolve.js";
 import type { UseExtra, UseIntent, UsePayment, UseSource } from "./types.js";
@@ -42,6 +43,12 @@ export interface BoundUse extends UseScale {
   limit?: string;
   /** The cast spends a spell slot, of which the character's rules allow one a turn. */
   turnSlot?: true;
+  /** What a creature's spell marks as used on the board. Absent for one that costs nothing, or that was marked before. */
+  counter?: UseCounter;
+  /** The numbers that the stat block leaves out, to be typed. */
+  asks?: AskedNumber[];
+  /** What the stat block adds to the spell, as words. */
+  remark?: string;
   /** Where its price follows from what is entered. `priceOf` works it out, here and for the form. */
   cost?: UseCost;
 }
@@ -299,6 +306,12 @@ export function bindCreature({ role, actions = [] }: UseCreature, { section, nam
   const [action, other] = actions.filter(row => row.actionType === section && row.name === name);
   if (role === "pc" || !action || other) return refuse("This action is no longer on the stat block.");
   return { ok: true, use: { name, ...creatureRules(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: timingSpends(section) } };
+}
+
+/** Whatever a stat block offers. The same reading on both sides. */
+export function bindCreatureUse(creature: UseCreature & SpellCreature, { source, ...intent }: UseIntent, { spell = null }: UseRecords): Binding {
+  return source.kind === "creatureSpell" ? bindCreatureSpell(creature, source, intent, spell) : source.kind === "creatureAction" ? bindCreature(creature, source)
+    : refuse("Choose something on the stat block.");
 }
 
 /** What an effect keeps of the use that left it. Nothing where there is no more to do or to say. */

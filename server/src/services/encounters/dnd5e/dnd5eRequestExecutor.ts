@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from "node:util";
 import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { changeSchedule, dueReminders, passedReminders, samePlan, scheduleClock, scheduleOf, scheduleRefusalText, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
-import { inThisTurn, isSpent, slotMark, spendLabel, spendStatus, turnAllowance, type SpendChoice, type SpendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, isCounter, isSpent, slotMark, spendLabel, spendStatus, turnAllowance, type SpendChoice, type SpendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
@@ -298,6 +298,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const mark = events.find(event => event.type === "setSpend");
         if (mark) {
             const { targetId, kind, used, seen } = mark.values;
+            // Before anything is said about how much was used.
+            if (isCounter(kind) && !user.is_gm) throw new EncounterAuthorizationError("Not authorized to perform event: setSpend");
             if (events.length !== 1) throw new Error("Mark one thing at a time");
             if (this.state.phase !== "running") throw new Error("Combat is not running");
             // One sent before a turn began must not spend what that turn gave, nor two devices the same thing.
@@ -480,7 +482,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (action) {
             this.authorizeEvent(action, user);
             if (!this.transaction || !this.campaign?.active || !this.pcAuthority) throw new Error("No active encounter.");
-            if (action.values.intent.source.kind === "creatureAction" &&
+            if ((action.values.intent.source.kind === "creatureAction" || action.values.intent.source.kind === "creatureSpell") &&
                 (!this.isGm || !await this.canUseTemplates?.(new Set([action.values.intent.actor.templateId])))) {
                 throw new Error("Choose an available creature action.");
             }

@@ -248,6 +248,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   if (intent.spends) {
     run(board.step({ type: "setSpend", values: { targetId: caster, kind: intent.spends.kind, used: true, ...(!find(caster).hidden && { on: use.name }) } }));
   }
+  if (use.counter) run(board.step({ type: "setSpend", values: { targetId: caster, kind: use.counter.kind, used: true } }));
   if (use.turnSlot) run(board.step(slotMark(find(caster), use.name)));
   if (use.limit !== undefined) run(board.step({ type: "setSpend", values: { targetId: caster, kind: use.limit, used: true, thisTurn: true } }));
   // The earlier concentration ends with the use itself, whatever anyone's save says.

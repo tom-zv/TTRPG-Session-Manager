@@ -10,7 +10,8 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { bindCreature, bindLaterStep, bindUse, effectOf, unpricedIssue, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreatureUse, bindLaterStep, bindUse, effectOf, unpricedIssue, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -39,7 +40,7 @@ export async function readUseRecords(db: PoolConnection, viewer: PcSheetViewer, 
     const { rows } = await readPcCatalogLinks(db, [...new Set([source, ...source.with ?? []].map(({ option }) => option.id))], viewer);
     return { options: rows.map(({ id, revision, uses }) => ({ id, revision, uses: uses ?? undefined })) };
   }
-  const row = source.kind === "spell" && source.spell && await fetchSpellById(db, source.spell.id, viewer);
+  const row = (source.kind === "spell" || source.kind === "creatureSpell") && source.spell && await fetchSpellById(db, source.spell.id, viewer);
   return { spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null };
 }
 
@@ -55,6 +56,8 @@ const OPEN: Record<OpenAnswer["kind"], string> = {
 function resolve(binding: Binding, { intent, saveDc }: UseActionRequest) {
   if (!binding.ok) throw refuse(binding.message);
   const { use } = binding;
+  const ungiven = ungivenIssue(use, intent);
+  if (ungiven) throw refuse(ungiven);
   const result = resolveUse(use.rules, intent);
   if (!result.ok) throw refuse(result.message);
   if (result.open.length) throw refuse(OPEN[result.open[0].kind]);
@@ -178,10 +181,10 @@ export async function prepareActionUse(
   }
 
   if (profile.role !== "pc") {
-    if (!viewer.isGm || intent.source.kind !== "creatureAction" || intent.payment.kind !== "none") throw refuse("The GM uses a creature's actions.");
+    if (!viewer.isGm || (intent.source.kind === "creatureAction" && intent.payment.kind !== "none")) throw refuse("The GM uses a creature's actions.");
     const row = await readEntity(db, member.templateId);
     if (!row) throw refuse("This stat block is no longer available.");
-    return { plan: await planOf(check(bindCreature(dnd5eEntityDbToDomain(row), intent.source))) };
+    return { plan: await planOf(check(bindCreatureUse(dnd5eEntityDbToDomain(row), intent, await readUseRecords(db, viewer, intent)))) };
   }
 
   if (!authority.isBound(member.templateId, member.instanceId)) throw refuse("Use the character's active, bound copy.");

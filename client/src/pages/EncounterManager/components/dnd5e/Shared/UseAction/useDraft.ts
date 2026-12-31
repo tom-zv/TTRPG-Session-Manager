@@ -2,7 +2,7 @@ import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
 import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { HeldUse, UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import type { AddedResult, EffectPick, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { AddedResult, EffectPick, GivenNumbers, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { gets, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -11,7 +11,7 @@ import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
 
 /** What is used. The spell or option behind it is read when the form opens. */
-export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with"> | Exclude<UseSource, { kind: "spell" | "feature" }>;
+export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with"> | Omit<Extract<UseSource, { kind: "creatureSpell" }>, "spell"> | Exclude<UseSource, { kind: "spell" | "feature" | "creatureSpell" }>;
 
 /** Amounts stay as typed until they are sent. */
 export interface AmountDraft { text: string; damageType?: string }
@@ -62,6 +62,8 @@ export interface ActionDraft {
   actor?: UseMember & { controllerRevision: number };
   pick?: UsePick;
   payment?: UsePayment;
+  /** The numbers a stat block leaves out, as typed. */
+  given?: Partial<Record<keyof GivenNumbers, string>>;
   /** The extras ticked, in the order of their steps, each as it was read. */
   with?: UseExtra[];
   /** One of them is gone or changed, and what was filled in for it went too. Said until the next edit. */
@@ -311,12 +313,12 @@ const typed = (value: number | undefined) => value === undefined ? {} : { text: 
 
 /** What the use is recorded with: the pick, and the spell or option it was read from. The first option is that of the use itself. */
 export function sourceOf(pick: UsePick, { spell, options: [option] = [] }: UseRecords): UseSource {
-  if (pick.kind === "spell") return { ...pick, spell: spell ? { id: spell.id, revision: spell.revision } : null };
+  if (pick.kind === "spell" || pick.kind === "creatureSpell") return { ...pick, spell: spell ? { id: spell.id, revision: spell.revision } : null };
   return pick.kind === "feature" ? { ...pick, option: { id: option?.id ?? 0, revision: option?.revision ?? 0 } } : pick;
 }
 
 /** The spell or option a source was read from. */
-export const recordOf = (source: UseSource) => source.kind === "spell" ? source.spell : source.kind === "feature" ? source.option : null;
+export const recordOf = (source: UseSource) => source.kind === "spell" || source.kind === "creatureSpell" ? source.spell : source.kind === "feature" ? source.option : null;
 
 /** A request opened again: by its player as they sent it, by the GM with the answers they had given. */
 export function openProposal(proposal: ActionProposal, gm: boolean, controllerRevision = proposal.controllerRevision) {

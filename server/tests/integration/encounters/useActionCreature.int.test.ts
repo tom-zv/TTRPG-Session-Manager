@@ -1,0 +1,99 @@
+import { expect, test } from "vitest";
+import { spendLabel, usedCounters } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
+import { emitWithAck } from "../../support/socket.js";
+
+type Table = Awaited<ReturnType<typeof useTable>>;
+/** What the Captain has used, as the GM reads it. */
+const used = async (t: Table) => Object.fromEntries(usedCounters(await t.stored(), await t.member(CAPTAIN)).map(({ kind, count }) => [spendLabel(kind), count]));
+const SLOT = "Spellcasting · Level 3 slot", DAILY = "Spellcasting · 1/day";
+const burst = (t: Table, block?: string, given?: UseIntent["given"]) => t.creatureCast("burst", { rows: [t.row(ORIN, "landed")], totals: [{ step: 0, result: 0, amount: 6 }], ...(given && { given }) },
+  { saveDc: given?.dc ?? 13, defenses: t.plain([0, ORIN]) }, block);
+
+test("a creature's spell pays from its stat block on the board, casts past an empty counter, and Undo gives each one back", async () => {
+  const t = await useTable();
+  const first = await t.accept(burst(t), t.table), second = await t.accept(burst(t), t.table);
+  expect([await used(t), (await t.member(ORIN)).currentHp]).toEqual([{ [SLOT]: 2 }, 8]);
+  expect((await t.entry(second, t.gm))!.summary).toMatch(/^burst · level 3/);
+  const correction = (await t.entry(second, t.gm))!.correction;
+  expect(JSON.stringify(correction)).toContain(SLOT);
+  expect([await t.undo(second, true), await used(t)]).toEqual([true, { [SLOT]: 1 }]);
+  expect([await t.undo(first, true), await used(t), (await t.member(ORIN)).currentHp]).toEqual([true, {}, 20]);
+});
+
+test("uses per day are shared by their list or each spell's own, and what was used outlives the fight in memory and its turns", async () => {
+  const t = await useTable();
+  await t.accept(t.creatureCast("bane", { rows: [t.row(ORIN, "resisted")], effect: { kind: "own" } }, { saveDc: 13 }), t.table);
+  await t.accept(t.creatureCast("guard", { rows: [t.row(CAPTAIN)], effect: { kind: "own" } }), t.table);
+  await t.accept(t.creatureCast("shell", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 8 }] }), t.table);
+  await t.accept(t.creatureCast("ward"), t.table);
+  const all = { [DAILY]: 2, "Spellcasting · 1/day each · shell": 1, "Spellcasting · 1/day each · ward": 1 };
+  expect(await used(t)).toEqual(all);
+  await t.advance();
+  encounterEngineManager.discardEngine(t.encounterId);
+  expect(await used(t)).toEqual(all);
+});
+
+test("a later step of a creature's spell runs from its effect once its turn is over, and costs nothing", async () => {
+  const t = await useTable();
+  await t.accept(t.creatureCast("guard", { rows: [t.row(CAPTAIN)], effect: { kind: "own" } }), t.table);
+  await t.advance();
+  const [{ id: applicationId }] = (await t.stored()).effects!.applications, before = await used(t);
+  const later = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "laterStep", applicationId, moment: "enters" }, payment: { kind: "none" },
+    rows: [t.row(ORIN, "landed", { step: 1 })], totals: [{ step: 1, result: 0, amount: 9 }] }, { saveDc: 13, defenses: t.plain([1, ORIN]) }), t.table);
+  expect([(await t.member(ORIN)).currentHp, await used(t)]).toEqual([11, before]);
+  expect([await t.undo(later, true), (await t.member(ORIN)).currentHp]).toEqual([true, 20]);
+});
+
+test("a missing number is refused until the GM gives it, and the stat block's own is not overruled", async () => {
+  const t = await useTable();
+  expect(await t.apply(burst(t, "Relic"), t.table)).toEqual({ success: false, error: "Enter the save DC. The stat block has none." });
+  await t.accept(burst(t, "Relic", { dc: 16 }), t.table);
+  expect(await used(t)).toEqual({ "Relic · 1/day": 1 });
+  expect(await t.apply(burst(t, undefined, { dc: 16 }), t.table)).toMatchObject({ success: false });
+});
+
+test("only the GM casts from a stat block and marks what it used", async () => {
+  const t = await useTable();
+  expect(await t.apply(burst(t))).toMatchObject({ success: false });
+  await t.accept(burst(t), t.table);
+  const [{ kind }] = usedCounters(await t.stored(), await t.member(CAPTAIN));
+  const mark = (count: number) => ({ type: "setSpend", values: { targetId: CAPTAIN, kind, used: false, seen: { start: 0, count } } }) as const;
+  // The refusal is the same whatever the player guesses.
+  const { version } = await t.stored();
+  const answers = [];
+  for (const count of [0, 1]) answers.push(await emitWithAck(t.player.socket, "encounter:request",
+    { requestId: crypto.randomUUID(), encounterId: t.encounterId, baseVersion: version, events: [mark(count)] }));
+  expect(answers[0]).toMatchObject({ success: false });
+  expect(answers[1]).toEqual(answers[0]);
+  await t.send(mark(1));
+  expect(await used(t)).toEqual({});
+});
+
+test("a player receives neither a counter nor the list it comes from, in the board, an operation, an Undo or the history", async () => {
+  const t = await useTable();
+  const operation = await t.accept(burst(t), t.table);
+  const joined = async (client: Table["table"] | Table["player"]) =>
+    ((await emitWithAck(client.socket, "encounter:join", { encounterId: t.encounterId })) as { encounterState: DnD5eEncounterState }).encounterState;
+  const secret = /fight:|turn:|Level 3 slot|\/day/;
+  expect(JSON.stringify(await joined(t.table))).toMatch(secret);
+  const board = await joined(t.player);
+  expect(JSON.stringify(board)).not.toMatch(secret);
+  // The rest of it is whole.
+  expect(board.version).toBe((await t.stored()).version);
+  await t.undo(operation, true);
+  const [{ kind }] = [{ kind: "fight:Spellcasting · Level 3 slot" }];
+  await t.send({ type: "setSpend", values: { targetId: CAPTAIN, kind, used: true, seen: { start: 0, count: 0 } } });
+  await t.table.waitForVersion((await t.stored()).version);
+  await t.player.waitForVersion((await t.stored()).version);
+  expect(JSON.stringify(t.table.operations)).toMatch(secret);
+  expect(JSON.stringify(t.player.operations)).not.toMatch(secret);
+  expect(t.player.operations.map(row => row.version)).toEqual(t.table.operations.slice(-t.player.operations.length).map(row => row.version));
+  for (const account of [t.mira, t.sam]) expect(await t.historyText(account, { mine: 0, undone: "show" })).not.toMatch(secret);
+  expect(await t.historyText(t.gm, { undone: "show" })).toMatch(secret);
+  // The player's own turn of the board still works on what they were sent.
+  await t.accept(t.cast("shell", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 8 }] }));
+});

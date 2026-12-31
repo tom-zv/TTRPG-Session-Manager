@@ -15,6 +15,8 @@ export interface UseIntent {
   actor: UseMember;
   source: UseSource;
   payment: UsePayment;
+  /** The numbers that a creature's spell rests on and its stat block does not print, as the GM typed them. */
+  given?: GivenNumbers;
   /** What it takes of the actor's turn, as its sender chose. Absent: nothing. */
   spends?: SpendChoice;
   /** What its sender saw of a use that is limited to once per turn. Required for one. */
@@ -33,6 +35,10 @@ export interface UseIntent {
   added: AddedResult[];
 }
 
+/** `casterLevel` is for a cantrip, which grows with it. */
+export type GivenNumbers = Partial<Record<"dc" | "attack" | "modifier" | "casterLevel", number>>;
+export const GIVEN_RANGES: Record<keyof GivenNumbers, readonly [least: number, most: number]> = { dc: [0, 100], attack: [-20, 100], modifier: [-5, 30], casterLevel: [1, 30] };
+
 export interface UseMember {
   instanceId: number;
   templateId: number;
@@ -46,6 +52,8 @@ export type UseSource =
     /** The extras chosen with it, in the order they are applied. */
     with?: UseExtra[] }
   | { kind: "creatureAction"; section: string; name: string }
+  /** A spell as the stat block lists it: in which block, in which of its lists (`listedSpells`), and the Compendium spell as it was read. */
+  | { kind: "creatureSpell"; block: string; list: string; name: string; spell: { id: number; revision: number } | null }
   /** What a use does at a later moment, by what its effect froze when it was made. It costs nothing. */
   | { kind: "laterStep"; applicationId: number; moment: LaterMoment };
 

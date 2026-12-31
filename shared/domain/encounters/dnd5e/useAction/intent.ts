@@ -4,7 +4,7 @@ import { isRecord, list, nullable, object, oneOf, optional, variants, when, whol
 import { knownDefenseFacts } from "../combat/damageRequest.js";
 import { TURN_KINDS } from "../combat/turnSpends.js";
 import type { ProposalCommand } from "../../../../DTO/actionProposals.js";
-import type { UseActionRequest, UseIntent } from "./types.js";
+import { GIVEN_RANGES, type UseActionRequest, type UseIntent } from "./types.js";
 
 /** A crowded area, or a spell with many darts. */
 const MAX_USE_ROWS = 200;
@@ -25,6 +25,7 @@ const source = variants("kind", {
   spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
   feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option, with: optional(list(object({ featureId: text(200), use: text(64), option, variant: optional(nullable(text(64))) }), 1, 20)) }),
   creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255) }),
+  creatureSpell: object({ kind: oneOf("creatureSpell"), block: text(64), list: text(64), name: text(64), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
   laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
 });
 
@@ -75,7 +76,8 @@ const answers = {
   rows: list(row, 0, MAX_USE_ROWS), totals: list(object({ step, result: step, amount, damageType: optional(damageType) }), 0, 100),
   effect: nullable(effect), added: list(addedResult, 0, MAX_USE_ROWS),
 };
-const intent = object({ runId: uuid, actor: member, source, payment, spends: optional(spends), limit: optional(seen), replaces: optional(held), ...answers });
+const given = object(Object.fromEntries(Object.entries(GIVEN_RANGES).map(([key, range]) => [key, optional(whole(...range))])));
+const intent = object({ runId: uuid, actor: member, source, payment, given: optional(given), spends: optional(spends), limit: optional(seen), replaces: optional(held), ...answers });
 
 const defense: Check = object({ step, facts: (value, path) => when(isRecord(value) && typeof value.targetId === "number" && knownDefenseFacts(value, value.targetId), path, "Expected known defenses.") });
 const request = object({

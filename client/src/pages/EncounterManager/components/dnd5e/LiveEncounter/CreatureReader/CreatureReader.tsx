@@ -1,8 +1,9 @@
 import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalog.js";
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntity, DnD5eEntityDetails, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
 import { creatureRules } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { listedSpell, listedSpells, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import type { UsePick } from "../../Shared/UseAction/useDraft.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
@@ -30,10 +31,10 @@ const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency B
 
 /**
  * `onOpenDamage` turns the numbers of the creature's actions into controls, and `onUse` gives each action that can be
- * worked out its Use by the name. Only the GM's running board passes them.
+ * worked out, and each block of spells, its Use by the name. A block of several spells leaves the choice to the picker. Only the GM's running board passes them.
  */
 export function CreatureReader({ entity, turnMarks, onOpenDamage, onUse }: {
-  entity: DnD5eEntity; turnMarks?: ReactNode; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick: UsePick) => void;
+  entity: DnD5eEntity; turnMarks?: ReactNode; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick?: UsePick) => void;
 }) {
   const pc = entity.role === "pc";
   const roles = chosen(entity.catalog?.roles);
@@ -102,7 +103,7 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
 
 function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUse, onRoll }: {
   entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean;
-  onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick: UsePick) => void; onRoll?: (action: string, bonus: number) => void;
+  onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick?: UsePick) => void; onRoll?: (action: string, bonus: number) => void;
 }) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
@@ -127,6 +128,13 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
       aria-label={`Use ${action.name}`} onClick={event => { if (event.detail < 2) onUse({ kind: "creatureAction", section: action.actionType, name: action.name }); }}>Use</button> };
   });
 
+  const spells = onUse && listedSpells(entity).filter(row => listedSpell(entity, sourceNames(row)));
+  const useSpells = spells && (({ name }: EntitySpellcasting) => {
+    const [first, ...others] = spells.filter(({ block }) => block.name === name);
+    return first && <button type="button" className={styles.use} aria-label={`Use ${others.length ? name : first.entry.name}`}
+      onClick={event => { if (event.detail < 2) onUse(others.length ? undefined : { kind: "creatureSpell", ...sourceNames(first) }); }}>Use</button>;
+  });
+
   return (
     <>
       {jumps && <Jumps sections={[...ordered, { key: "details", title: "Details" }]} revealing={revealing} />}
@@ -142,7 +150,7 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
       </table>}
       {info(false)}
       <SpellLookupStatus />
-      <EntrySections entity={entity} sections={ordered} decorate={emphasize} annotate={annotate} />
+      <EntrySections entity={entity} sections={ordered} decorate={emphasize} annotate={annotate} spellcastingControl={useSpells} />
       <section data-entry="details">
         <h4 className={cardStyles.sectionTitle}>Details</h4>
         {entity.printedDetails?.hp && <div><b>Hit Points:</b> {formatHp(entity)}</div>}

@@ -9,6 +9,7 @@ import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
+import { listedSpells, paymentsFor, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import type { UseActionRequest, UseIntent, UseRow } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -119,9 +120,17 @@ export async function useTable() {
   const training = { kind: "feat", name: "Field Training", description: "Text.", placement: "global" };
   const { body } = await asToken(http.post("/api/dnd5e/pc-options"), author.token).send({ ...training, metadata: { uses: usesOf() } }).expect(201);
   const option = body as PcCatalogOptionDetail;
-  const captain = ((await asToken(http.post("/api/dnd5e/entities"), author.token).send({ placement, data: { role: "creature", name: "Captain", hp: 30,
+  const listed = (name: SpellName) => ({ name, source: "IRONVALE", spellId: known.get(name)!.id });
+  const captainEntity = ((await asToken(http.post("/api/dnd5e/entities"), author.token).send({ placement, data: { role: "creature", name: "Captain", hp: 30,
+    // Its lists, one for each way a stat block counts. The second block has no numbers of its own.
+    spellcasting: [
+      { name: "Spellcasting", ability: "wis", saveDc: 13, spellAttackBonus: 5, descriptions: [], levels: [{ level: 1, slots: 2, spells: [listed("mend")] }, { level: 3, slots: 1, spells: [listed("burst")] }],
+        frequencyGroups: [{ frequency: "daily", count: 1, spells: [listed("guard"), listed("bane")] }, { frequency: "daily", count: 1, each: true, spells: [listed("shell"), listed("ward")] }] },
+      { name: "Relic", descriptions: [], frequencyGroups: [{ frequency: "daily", count: 1, spells: [listed("burst")] }] },
+    ],
     actions: [{ name: "Blade", actionType: "action", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." }] },
-  }).expect(201)).body as { entity: DnD5eEntityDetails }).entity.templateId;
+  }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+  const captain = captainEntity.templateId;
   const t = await reactionTable({ captain, character: ({ build, revisions }: PcSheet) => ({ expectedRevision: revisions.build, build: { ...build,
     startingClassId: "cleric", levels: [1, 2, 3, 4, 5].map(level => ({ level, classId: "cleric", spells: [] })),
     classes: [{ id: "cleric", origin: { name: "Cleric" }, level: 5, hitDie: 8, spellcasting: "full" }],
@@ -154,6 +163,13 @@ export async function useTable() {
       source: { kind: "spell", sourceId: "cleric", entryId: name, spell: { id, revision } } as UseIntent["source"],
       payment: { kind: "cast", casting: { kind: "slot", poolId: `slot:${level}` as PcPoolId } }, ...intent,
     }, rest);
+  };
+  /** A spell of the Captain's stat block, paid by its first way. */
+  const creatureCast = (name: SpellName, intent: Partial<UseIntent> = {}, rest: Partial<UseActionRequest> = {}, block = "Spellcasting") => {
+    const { spellcasting } = captainEntity, spell = known.get(name)!;
+    const names = sourceNames(listedSpells({ spellcasting }).find(row => row.block.name === block && row.entry.name === name)!);
+    return request({ actor: copy(CAPTAIN), source: { kind: "creatureSpell", ...names, spell: { id: spell.id, revision: spell.revision } },
+      payment: { kind: "cast", casting: paymentsFor({ spellcasting }, names, spell)[0].casting }, ...intent }, rest);
   };
   /** A use of the feature, with what the table filled in. */
   const use = (name: UseName, intent: Partial<UseIntent> = {}, rest: Partial<UseActionRequest> = {}) => request({
@@ -195,6 +211,6 @@ export async function useTable() {
   const left = async (id: string) => (await t.sheet()).calculated.pools.find(pool => pool.id === id)!.current;
   const effects = async () => ((await t.stored()).effects?.applications ?? []).map(app => ({ name: app.snapshot.name, on: app.recipients.map(entry => entry.instanceId) }));
   const held = async () => heldConcentration((await t.stored()).effects!, LIN);
-  return { ...t, /** A named reaction. */ react: t.use, player, copy, row, request, cast, use, editSpell, editUses, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
+  return { ...t, /** A named reaction. */ react: t.use, player, copy, row, request, cast, creatureCast, use, editSpell, editUses, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
 }
 export { CAPTAIN, LIN, ORIN };

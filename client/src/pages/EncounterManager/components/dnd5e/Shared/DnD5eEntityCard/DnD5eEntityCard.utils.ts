@@ -7,8 +7,6 @@ import type {
   EntitySpellcasting,
   EntityTrait,
   SpellcastingLevel,
-  SpellFrequency,
-  SpellFrequencyGroup,
 } from "shared/domain/encounters/dnd5e/entity.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import {
@@ -212,38 +210,7 @@ export const formatSpellLevelLabel = (level: SpellcastingLevel): string => {
   return `${levels} (${level.slots} slot${level.slots === 1 ? "" : "s"})`;
 };
 
-const FREQUENCY_PERIODS: Partial<Record<SpellFrequency, string>> = {
-  rest: "rest",
-  restLong: "long rest",
-  daily: "day",
-  weekly: "week",
-  monthly: "month",
-  yearly: "year",
-};
-
-// "At will", "2/day each", "1/long rest", "Recharge 5–6", "3 charges each", "Ritual"
-export const formatSpellFrequencyGroup = ({ frequency, count, each }: SpellFrequencyGroup): string => {
-  const eachSuffix = each ? " each" : "";
-  const period = FREQUENCY_PERIODS[frequency];
-  if (period) return count != null ? `${count}/${period}${eachSuffix}` : `Per ${period}`;
-
-  switch (frequency) {
-    case "will":
-      return "At will";
-    case "constant":
-      return "Constant";
-    case "ritual":
-      return "Ritual";
-    case "recharge":
-      return count == null || count >= 6 ? "Recharge 6" : `Recharge ${count}–6`;
-    case "charges":
-      return count != null ? `${count} charge${count === 1 ? "" : "s"}${eachSuffix}` : "Charges";
-    case "legendary":
-      return "Legendary action";
-    default:
-      return titleCase(frequency);
-  }
-};
+export { frequencyText as formatSpellFrequencyGroup } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 
 /** What the entry sections are built from: an entity, or an editor's draft of its lists. */
 export type EntitySectionSource = Pick<DnD5eEntityDetails, "traits" | "actions" | "spellcasting" | "legendaryHeader" | "legendaryActionCount">;
