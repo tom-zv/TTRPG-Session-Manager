@@ -32,7 +32,7 @@ import {
   applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, reviewedCost, vitalGrants, withPrintedClassPool,
 } from "./resourceGrants.js";
 import { ROLL_BONUSES } from "./rollBonuses.js";
-import { featureUseGrants } from "./featureUses.js";
+import { featureUseGrants } from "./featureUses/index.js";
 import { featureValueGrants } from "./featureValues.js";
 import { paladinGrants, paladinSpellGroups } from "./paladin.js";
 import { warcraftRules } from "./warcraftRules.js";

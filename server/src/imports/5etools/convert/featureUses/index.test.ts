@@ -5,14 +5,14 @@ import { describe, expect, test } from "vitest";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { paysFor } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { printedNeeds } from "shared/domain/dnd5e/featureUse.js";
-import { FEATURE_USE_KEYS } from "./featureUses.js";
-import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
-import { createSourceFilter } from "./source-filter.js";
+import { FEATURE_USE_KEYS } from "./index.js";
+import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "../pc-catalog-converter.js";
+import { createSourceFilter } from "../source-filter.js";
 
 // The reviewed uses against the pinned 5etools records. It needs the importer's cache (CATALOG_CACHE, or
 // server/.cache/5etools) and is skipped without it.
 
-const data = join(process.env.CATALOG_CACHE || fileURLToPath(new URL("../../../../.cache/5etools", import.meta.url)),
+const data = join(process.env.CATALOG_CACHE || fileURLToPath(new URL("../../../../../.cache/5etools", import.meta.url)),
   "01b77a4f43acd1de2822250d1046f1a4d83334ec", "data");
 
 function pinnedRows(): PcCatalogImportRow[] {
