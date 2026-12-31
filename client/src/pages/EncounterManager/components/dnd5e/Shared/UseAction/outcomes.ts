@@ -1,12 +1,10 @@
 import type { CastResult } from "shared/domain/dnd5e/spellCast.js";
-import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/spellCastText.js";
-import { activeConditions, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { activeConditions, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { preventsZero, type DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
-import { conditionOutcome } from "shared/domain/encounters/dnd5e/useAction/conditionOutcome.js";
 import type { ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { EffectPick, TypedAmount } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { shownEffectName, type Board } from "../Effects/useEffectPicker.js";
@@ -99,11 +97,11 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
     if (life) parts.push(LIFE_NAMES[life]);
     for (const { forced, ...effect } of effects) {
       const preset = effect.kind === "spell" ? effectOf(use, effect.variant) : undefined;
-      const conditions = effect.kind === "conditions" ? effect.conditions : (preset?.conditions ?? []).map(row => row.name);
-      const { active } = conditionOutcome(conditions as StandardCondition[], isGm && !forced
-        ? (member.conditionImmunities ?? []).map(rule => ({ value: rule.conditionName, note: rule.conditionNote })) : []);
-      const label = conditions.length ? list.format(conditions.map(titleCase)) : preset?.name ?? use.name;
-      parts.push(conditions.length && !active.length ? `Immune to ${label}` : active.length ? list.format(active.map(titleCase)) : label);
+      const conditions = effect.kind === "conditions" ? effect.conditions.map(name => ({ name })) : preset?.conditions ?? [];
+      const { suppress, immune } = keptOff(conditions, isGm && !forced
+        ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : []);
+      const left = conditions.map(row => row.name).filter(name => immune || !suppress.includes(name));
+      parts.push(`${immune ? "Immune to " : ""}${left.length ? list.format(left.map(titleCase)) : preset?.name ?? use.name}`);
     }
     const names = endOptions(board, member.instanceId).filter(({ pick }) => ends.some(end => end.applicationId === pick.applicationId && end.recipientId === pick.recipientId));
     if (names.length) parts.push(`Ends ${list.format(names.map(({ name }) => name))}`);

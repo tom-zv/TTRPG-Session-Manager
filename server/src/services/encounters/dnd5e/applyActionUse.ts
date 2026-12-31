@@ -2,7 +2,7 @@ import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damage
 import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { preventsZero } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { EffectContext, EffectPreset } from "shared/DTO/effects/types.js";
-import { activeConditions, heldConcentration, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -174,10 +174,9 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     if (!preset) throw new ConflictError("This spell leaves no such effect.");
     const { conditions = [] } = preset;
     const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, effects }) => {
-      // One that depends on a circumstance is the table's to judge, and its word also goes over an immunity.
-      const immunities = effects.some(row => row.forced) ? [] : (plan.immunities.get(instanceId) ?? []).filter(rule => !rule.note?.trim());
-      const suppress = conditions.map(row => row.name).filter(name => immunities.some(rule => rule.value.toLowerCase() === name));
-      const immune = suppress.length > 0 && !activeConditions({ conditions, suppress, implications: [] }, false).size;
+      // The table's word goes over an immunity.
+      const { suppress, immune } = keptOff(conditions, effects.some(row => row.forced) ? []
+        : (plan.immunities.get(instanceId) ?? []).map(({ value: name, note }) => ({ name, note })));
       return immune || died.has(instanceId) || find(instanceId).inGrave ? [] : [{ instanceId, ...(suppress.length && { overrides: { suppress } }) }];
     });
     if (!targets.length) return;

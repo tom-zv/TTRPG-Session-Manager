@@ -17,7 +17,7 @@ export interface RowDraft {
   target: number;
   outcome?: UseOutcome;
   /** By index in the step's results. */
-  results?: Record<number, Partial<AmountDraft> & { applies?: boolean; ends?: EffectPick[] }>;
+  results?: Record<number, Partial<AmountDraft> & { applies?: boolean; replace?: true; ends?: EffectPick[] }>;
   extra?: AmountDraft[];
   finalDamage?: string;
   /** The die this mark or attack was rolled with here. */
@@ -159,12 +159,12 @@ export function answersOf(use: ActionDraft, { cast, scale, steps, effect, member
     if (!target) return [];
     const { results: found, test } = cast.steps[row.step];
     const results = found.flatMap((entry, result) => {
-      const { text, applies, damageType: own, ends } = row.results?.[result] ?? {};
+      const { text, applies, replace, damageType: own, ends } = row.results?.[result] ?? {};
       const value = amount(text);
       // Without a total the chosen type has no other place to travel in.
       const damageType = own ?? (totals.some(total => total.step === row.step && total.result === result) ? undefined : use.totals[totalKey(row.step, result)]?.damageType);
       const picks = entry.kind === "end" ? ends ?? endsFor(row.target, entry) : undefined;
-      const answer = { ...(value !== undefined && { amount: value }), ...(damageType && { damageType }), ...(applies !== undefined && { applies }), ...(picks && { ends: picks }) };
+      const answer = { ...(value !== undefined && { amount: value }), ...(damageType && { damageType }), ...(applies !== undefined && { applies }), ...(replace && { replace }), ...(picks && { ends: picks }) };
       return Object.keys(answer).length ? [{ result, ...answer }] : [];
     });
     const extra = row.extra?.flatMap(part => {
@@ -212,7 +212,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "spell" && { variant: effect.variant }),
     rows: rows.map(({ step, target, outcome, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome,
-      ...(results && { results: Object.fromEntries(results.map(({ result, amount, damageType, applies, ends }) => [result, { ...typed(amount), damageType, applies, ends }])) }),
+      ...(results && { results: Object.fromEntries(results.map(({ result, amount, damageType, applies, replace, ends }) => [result, { ...typed(amount), damageType, applies, replace, ends }])) }),
       ...(extra && { extra: extra.map(part => ({ text: String(part.amount), damageType: part.damageType ?? undefined })) }),
       ...(finalDamage !== undefined && { finalDamage: String(finalDamage) }) })),
     added: [],

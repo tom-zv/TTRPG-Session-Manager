@@ -4,10 +4,11 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { bindCreature, bindUse, effectOf, paymentOptions, usableFeatures, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { castingFeatures, useNotes as notesOn } from "shared/domain/encounters/dnd5e/useAction/notes.js";
-import { appliesDirectly, isFriend, playerMaySend, resolveUse, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { appliesDirectly, isFriend, namesParts, playerMaySend, resolveUse, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember, UsePayment, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
@@ -60,12 +61,19 @@ export function useForm(props: FormProps) {
   const nameOf = (id: number) => { const member = memberOf(id); return member ? memberLabel(member, isGm) : "Unavailable target"; };
 
   const { options, first } = paymentsOf(props);
-  const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
+  // A later step belongs to what the spell left. Two of the same spell leave open which one is meant.
+  const parts = [spell?.name, ...(spell?.cast.effect?.variants ?? []).map(row => row.name)];
+  const earlier = (board.effects?.applications ?? []).filter(({ source: by, snapshot }) =>
+    by === actor.instanceId && parts.includes(snapshot.name));
+  const chosen = stored.payment ?? first;
+  const payment: UsePayment = reviewing ? proposal.intent.payment
+    : chosen.kind === "continues" ? { kind: chosen.kind, castLevel: chosen.castLevel, ...(earlier.length === 1 && { applicationId: earlier[0].id }) } : chosen;
   const source: UseSource = proposal ? proposal.intent.source
     : pick.kind === "spell" ? { ...pick, spell: spell && { id: spell.id, revision: spell.revision } } : pick;
-  const variants = spell?.cast.effect?.variants;
+  // Where results name their parts, nobody chooses one.
+  const variants = spell && !namesParts(spell.cast) ? spell.cast.effect?.variants : undefined;
   const base: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, rows: [], totals: [], added: [],
-    effect: spell?.cast.effect ? { kind: "spell", ...(stored.variant && { variant: stored.variant }) } : null };
+    effect: spell?.cast.effect ? { kind: "spell", ...(variants && stored.variant && { variant: stored.variant }) } : null };
   const bind = (paid: UsePayment) => pick.kind === "creatureAction" ? bindCreature(actor, pick)
     : sheet ? bindUse(sheet, { ...base, payment: paid }, spell) : { ok: false, message: "Read the character sheet again." } as const;
   const paid = bind(payment);
@@ -125,7 +133,7 @@ export function useForm(props: FormProps) {
   };
   // An area nobody was named for is the GM's to fill in.
   const unnamed = steps.some(step => !use.rows.some(row => row.step === step) && (cast.steps[step].test || cast.steps[step].results.some(result => result.kind === "damage")));
-  const sending = !isGm && (!!proposal || unnamed || !appliesDirectly(resolved, friend));
+  const sending = !isGm && (!!proposal || unnamed || !appliesDirectly(cast, resolved, friend, ({ instanceId }) => { const member = memberOf(instanceId); return !!member && controlsEntity(board.viewer, member); }));
 
   const notes = bound && resolution.ok ? notesOn(bound, intent, resolved, targets.members.map(member => ({
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
@@ -155,6 +163,12 @@ export function useForm(props: FormProps) {
     targets.replace(own.length ? own : use.active === undefined ? targets.ids : targetsOf(use, use.active));
   };
 
+  /** Whom the server's refusal names, by the name every player reads. The longest one, as Goblin is also in Goblin 2. */
+  const refusedAt = unique(use.rows.map(row => row.target)).flatMap(id => {
+    const member = memberOf(id), name = member && memberLabel(member, false);
+    return name && stored.refused?.includes(name) ? [{ id, name }] : [];
+  }).toSorted((a, b) => b.name.length - a.name.length).at(0)?.id;
+
   const finish = async (command: ProposalCommand) => {
     setProblem(undefined);
     await targets.handOff(async () => {
@@ -177,13 +191,13 @@ export function useForm(props: FormProps) {
   };
   return {
     ...props, use, stored, isGm, reviewing, proposal, bound, scale, cast, steps, later, payment, options, intent, notes, blocked, sending, open,
-    pending: !!draft.pending, variants: variants && leaves.length && leaves.every(result => result.kind !== "effect" || result.variant === undefined) ? variants : undefined,
+    pending: !!draft.pending, variants: leaves.length ? variants : undefined,
     left: effect && bound ? effectOf(bound, stored.variant) : undefined,
     ends: holds && (replacedHold(board, actor.instanceId)?.description
       ?? ([...holds.applications.flatMap(({ id }) => board.effects!.applications.filter(app => app.id === id).map(app => shownEffectName(board.viewer, board.members, app))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
     laterSteps: pick.kind === "spell" && (!spell || cast.steps.some(({ when }) => when)), addedIndex: addedStep(cast),
-    problem: problem ?? stored.refused, memberOf, nameOf, rowsAt, outcome, hpAnswer, limitOf: (step: number) => targetLimit(cast.steps[step], scale),
+    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, hpAnswer, limitOf: (step: number) => targetLimit(cast.steps[step], scale),
     mayMark: (row: RowDraft) => isGm || playerMaySend(cast, { ...intent, rows: [{ step: row.step, target: copyOf(actor), outcome: "landed" }] }),
     mayOverrule: (row: RowDraft, result: number) => isGm || playerMaySend(cast, { ...intent, rows: [{ step: row.step, target: copyOf(actor), results: [{ result, applies: true }] }] }),
     edit, editRows, activate,

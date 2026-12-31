@@ -93,7 +93,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
   </Panel>;
   const general = form.notes.filter(note => note.step === undefined);
   // A refusal that names a target is told at that target.
-  const problem = form.problem && !(form.problem === form.stored.refused && targets.ids.some(id => form.problem!.includes(form.nameOf(id)))) ? form.problem : undefined;
+  const { problem } = form;
   return <div className={s.editor} onKeyDown={nextAmount}>
     <Panel title={name} above={above} close={targets.cancel} aside={aside} footer={<>
       {(problem ?? blocked) && <p role={problem ? "alert" : "status"} className={problem ? s.warn : undefined}>{problem ?? blocked}</p>}

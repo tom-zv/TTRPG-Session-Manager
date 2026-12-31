@@ -65,7 +65,7 @@ const landed = (outcome?: UseOutcome) => outcome === "landed" || outcome === "cr
 export const reaches = ({ on }: CastResult, outcome?: UseOutcome) => on === "always" || (on === "landed" ? landed(outcome) : outcome === "resisted");
 
 /** Whether the cast says which results leave which part. Then a result without one leaves the effect itself. */
-const namesParts = ({ steps }: SpellCast) => steps.some(({ results }) => results.some(row => row.kind === "effect" && row.variant !== undefined));
+export const namesParts = ({ steps }: SpellCast) => steps.some(({ results }) => results.some(row => row.kind === "effect" && row.variant !== undefined));
 
 const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effects: [], ends: [] });
 

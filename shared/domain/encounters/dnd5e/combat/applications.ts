@@ -94,6 +94,12 @@ export function activeConditions(snapshot: Pick<EffectSnapshot, "conditions" | "
   return active;
 }
 
+/** What an immunity keeps off a creature, and whether nothing is left. One that depends on a circumstance is the table's to judge. */
+export function keptOff(conditions: EffectSnapshot["conditions"], immunities: readonly { name: string; note?: string }[]) {
+  const suppress = conditions.map(row => row.name).filter(name => immunities.some(rule => !rule.note?.trim() && rule.name.toLowerCase() === name));
+  return { suppress, immune: suppress.length > 0 && !activeConditions({ conditions, suppress, implications: [] }, false).size };
+}
+
 type Cause = { applicationId: number; recipientId: number } | { legacyId: number } | "fall";
 
 /** Preserve individual causes for inspection while collapsing the visible condition badges. */
