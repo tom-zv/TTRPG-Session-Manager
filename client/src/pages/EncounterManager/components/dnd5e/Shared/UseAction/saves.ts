@@ -28,6 +28,9 @@ export function savingThrow(member: DnD5eEntity, ability: UseAbility, spell: boo
   return { dice: { bonus, keep }, detail: [`Save ${signed(bonus)}`, rule].filter(Boolean).join(" · ") };
 }
 
+/** How a rolled save went. Without a DC nobody knows yet. */
+export const saveOutcome = (total: number, dc: number | undefined) => dc === undefined ? undefined : total >= dc ? "resisted" : "landed";
+
 export function rollD20({ bonus, keep }: D20, die: Die = rollDie) {
   const first = die(20), second = keep && die(20);
   const natural = second ? (keep === "lower" ? Math.min : Math.max)(first, second) : first;

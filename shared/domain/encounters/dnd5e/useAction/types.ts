@@ -52,8 +52,9 @@ export type UseSource =
     /** The extras chosen with it, in the order they are applied. */
     with?: UseExtra[] }
   | { kind: "creatureAction"; section: string; name: string }
-  /** A spell as the stat block lists it: in which block, in which of its lists (`listedSpells`), and the Compendium spell as it was read. */
-  | { kind: "creatureSpell"; block: string; list: string; name: string; spell: { id: number; revision: number } | null }
+  /** A spell as the stat block lists it: in which block, in which of its lists (`listedSpells`), the Compendium spell as it was read, and the
+   * level that the payment casts it at. */
+  | { kind: "creatureSpell"; block: string; list: string; name: string; castLevel: number; spell: { id: number; revision: number } | null }
   /** What a use does at a later moment, by what its effect froze when it was made. It costs nothing. */
   | { kind: "laterStep"; applicationId: number; moment: LaterMoment };
 

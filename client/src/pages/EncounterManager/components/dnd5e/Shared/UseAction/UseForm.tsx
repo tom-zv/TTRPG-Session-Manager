@@ -49,11 +49,11 @@ function Payment({ form }: { form: Form }) {
 }
 
 /** The numbers that the rolls rest on and the stat block does not print. */
-function Given({ form: { scale: { asks }, use: { given }, edit } }: { form: Form }) {
+function Given({ form: { scale: { asks }, use: { given }, give } }: { form: Form }) {
   return asks && <div className={s.cost} role="group" aria-label="Not on the stat block">
     {asks.map(({ key, required }) => <label key={key}>{NUMBER_NAMES[key][0].toUpperCase() + NUMBER_NAMES[key].slice(1)}
       <input inputMode="numeric" size={4} data-amount placeholder={required ? "Needed" : "Optional"} value={given?.[key] ?? ""}
-        onChange={event => edit({ given: { ...given, [key]: event.target.value } })} /></label>)}
+        onChange={event => give(key, event.target.value)} /></label>)}
     <span className={s.hint}>Not on the stat block</span>
   </div>;
 }

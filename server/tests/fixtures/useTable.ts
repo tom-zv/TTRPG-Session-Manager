@@ -6,7 +6,7 @@ import type { PcFeatureId, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.j
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { listedSpells, paymentsFor, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
@@ -167,15 +167,22 @@ export async function useTable() {
   /** A spell of the Captain's stat block, paid by its first way. */
   const creatureCast = (name: SpellName, intent: Partial<UseIntent> = {}, rest: Partial<UseActionRequest> = {}, block = "Spellcasting") => {
     const { spellcasting } = captainEntity, spell = known.get(name)!;
-    const names = sourceNames(listedSpells({ spellcasting }).find(row => row.block.name === block && row.entry.name === name)!);
-    return request({ actor: copy(CAPTAIN), source: { kind: "creatureSpell", ...names, spell: { id: spell.id, revision: spell.revision } },
-      payment: { kind: "cast", casting: paymentsFor({ spellcasting }, names, spell)[0].casting }, ...intent }, rest);
+    const names = sourceNames(listedSpells({ spellcasting }).find(row => row.blockName === block && row.entry.name === name)!);
+    const [{ casting, castLevel }] = paymentsFor({ spellcasting }, names, spell);
+    return request({ actor: copy(CAPTAIN), source: { kind: "creatureSpell", ...names, castLevel, spell: { id: spell.id, revision: spell.revision } },
+      payment: { kind: "cast", casting }, ...intent }, rest);
   };
   /** A use of the feature, with what the table filled in. */
   const use = (name: UseName, intent: Partial<UseIntent> = {}, rest: Partial<UseActionRequest> = {}) => request({
     source: { kind: "feature", featureId: "training" as PcFeatureId, use: name, option: { id: option.id, revision: option.revision! } },
     payment: "cost" in USES[name] ? { kind: "pool", poolId: "breath" as PcPoolId } : { kind: "none" }, ...intent,
   }, rest);
+  /** The GM changes the Captain's lists. What is cast after it reads them as they are then. */
+  const editCaptain = async (change: (blocks: EntitySpellcasting[]) => EntitySpellcasting[]) => {
+    const spellcasting = change(structuredClone(captainEntity.spellcasting!));
+    await asToken(http.put(`/api/dnd5e/entities/${captain}`), author.token).send({ data: { spellcasting } }).expect(200);
+    captainEntity.spellcasting = spellcasting;
+  };
   /** The GM leaves the feature only these uses in the Compendium. */
   const editUses = async (...names: UseName[]) => {
     await asToken(http.put(`/api/dnd5e/pc-options/${option.id}`), author.token).send({ kind: training.kind, name: training.name, description: training.description, expectedRevision: option.revision, metadata: { uses: usesOf(names) } }).expect(200);
@@ -211,6 +218,6 @@ export async function useTable() {
   const left = async (id: string) => (await t.sheet()).calculated.pools.find(pool => pool.id === id)!.current;
   const effects = async () => ((await t.stored()).effects?.applications ?? []).map(app => ({ name: app.snapshot.name, on: app.recipients.map(entry => entry.instanceId) }));
   const held = async () => heldConcentration((await t.stored()).effects!, LIN);
-  return { ...t, /** A named reaction. */ react: t.use, player, copy, row, request, cast, creatureCast, use, editSpell, editUses, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
+  return { ...t, /** A named reaction. */ react: t.use, player, copy, row, request, cast, creatureCast, editCaptain, use, editSpell, editUses, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
 }
 export { CAPTAIN, LIN, ORIN };

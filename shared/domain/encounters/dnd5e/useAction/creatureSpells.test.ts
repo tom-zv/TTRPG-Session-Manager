@@ -21,7 +21,7 @@ function cast(mage: ReturnType<typeof creature>, read: Spell, label?: string, re
   const [row] = listedSpells(mage), names = sourceNames(row);
   const options = paymentsFor(mage, names, read), paid = label === undefined ? options[0] : options.find(option => option.label === label)!;
   const actor = { instanceId: 1, templateId: 7 };
-  const bound = bindCreatureUse(mage, { runId: "", actor, source: { kind: "creatureSpell", ...names, spell: { id: read.id, revision: read.revision } },
+  const bound = bindCreatureUse(mage, { runId: "", actor, source: { kind: "creatureSpell", ...names, castLevel: paid.castLevel, spell: { id: read.id, revision: read.revision } },
     payment: { kind: "cast", casting: paid.casting }, rows: [], totals: [], effect: null, added: [], ...rest }, { spell: read });
   if (!bound.ok) throw new Error(bound.message);
   return { options, use: bound.use };
@@ -51,6 +51,28 @@ test("uses per day are counted together, and with each for every spell by itself
   expect(shared).toMatchObject({ capacity: 2 });
   expect(own!.kind).not.toBe(other!.kind);
   expect(spendLabel(other!.kind)).toBe("Spellcasting · 2/day each · Fly");
+});
+
+test("a second block of the same name counts by its place", () => {
+  const twin = block({ levels: [{ level: 1, slots: 1, spells: [entry] }] }), mage = creature(twin, twin, block({ ...twin, name: "Spellcasting (2)" }));
+  const rows = listedSpells(mage);
+  expect(rows.map(row => spendLabel(paymentsFor(mage, sourceNames(row), undefined)[0].counter!.kind)))
+    .toEqual(["Spellcasting · Level 1 slot", "Spellcasting (2) · Level 1 slot", "Spellcasting (2) (2) · Level 1 slot"]);
+});
+
+test("each legendary spell comes back by itself, and a shared list together", () => {
+  const kinds = (each?: true) => {
+    const mage = creature(block({ frequencyGroups: [{ frequency: "legendary", count: 1, ...(each && { each }), spells: [entry, { name: "Fly" }] }] }));
+    return new Set(listedSpells(mage).map(row => paymentsFor(mage, sourceNames(row), undefined)[0].counter!.kind));
+  };
+  expect([kinds(true).size, kinds().size]).toEqual([2, 1]);
+});
+
+test("no slots left is an empty pool beside the higher ones, and no number is at will", () => {
+  const labels = (slots?: number) => cast(creature(block({ levels: [{ level: 1, ...(slots !== undefined && { slots }), spells: [entry] }, { level: 2, slots: 3, spells: [] }] })), spell(1, blast))
+    .options.map(({ label, counter }) => [label, counter?.capacity]);
+  expect(labels(0)).toEqual([["Level 1 slot", 0], ["Level 2 slot", 3]]);
+  expect(labels()).toEqual([["At will", undefined], ["Level 2 slot", 3]]);
 });
 
 test.each([
@@ -88,6 +110,15 @@ test("a block that names another one for its spellcasting ability has that one's
   expect(of("The mage casts it.").asks).toEqual([{ key: "dc", required: true }]);
 });
 
+test("a name with brackets is borrowed from by the whole of it, and a shorter one only if it fits a single block", () => {
+  const dcOf = (named: string, ...others: string[]) => cast(creature(block({ name: "Gift", ability: undefined, saveDc: undefined, spellAttackBonus: undefined,
+    descriptions: [`It uses the same spellcasting ability as ${named}.`], frequencyGroups: [{ frequency: "will", spells: [entry] }] }),
+    ...others.map((name, at) => block({ name, saveDc: 11 + at }))), spell(3, blast)).use.dc;
+  expect(dcOf("Spellcasting (B)", "Spellcasting (A)", "Spellcasting (B)")).toBe(12);
+  expect(dcOf("Spellcasting", "Spellcasting (A)", "Spellcasting")).toBe(12);
+  expect(dcOf("Spellcasting", "Spellcasting (A)", "Spellcasting (B)")).toBeUndefined();
+});
+
 test("a cantrip grows with the caster level of the note or the block's text, and it is asked for otherwise", () => {
   const cantrip = spell(0, { steps: [{ ...bolt.steps[0], results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 1, sides: 10, perLevel: 1 } } }] }] });
   const of = (rest: Partial<EntitySpellcasting>, note?: string) => cast(creature(block({ ...rest, frequencyGroups: [{ frequency: "will", spells: [{ ...entry, ...(note && { note }) }] }] })), cantrip).use;
@@ -104,12 +135,16 @@ test("a block among the actions takes one, elsewhere the spell takes its own tim
 
 test("a spell without a link is its name and its price, and one that is gone, changed or doubled is refused", () => {
   const list = (...spells: { name: string; spellId?: number }[]) => creature(block({ frequencyGroups: [{ frequency: "daily", count: 1, spells }] }));
-  const bind = (mage: ReturnType<typeof creature>, spell: { id: number; revision: number } | null, read: Spell | null) => bindCreatureUse(mage, { runId: "", actor: { instanceId: 1, templateId: 7 },
-    source: { kind: "creatureSpell", block: "Spellcasting", list: "daily:1", name: "Spell", spell }, payment: { kind: "cast", casting: paymentsFor(list(entry), { block: "Spellcasting", list: "daily:1", name: "Spell" }, null)[0].casting },
+  const bind = (mage: ReturnType<typeof creature>, spell: { id: number; revision: number } | null, read: Spell | null, castLevel = 0) => bindCreatureUse(mage, { runId: "", actor: { instanceId: 1, templateId: 7 },
+    source: { kind: "creatureSpell", block: "Spellcasting", list: "daily:1", name: "Spell", castLevel, spell }, payment: { kind: "cast", casting: paymentsFor(list(entry), { block: "Spellcasting", list: "daily:1", name: "Spell" }, null)[0].casting },
     rows: [], totals: [], effect: null, added: [] }, { spell: read });
   expect(bind(list({ name: "Spell" }), null, null)).toMatchObject({ ok: true, use: { name: "Spell", rules: { steps: [] }, counter: { capacity: 1 } } });
   expect(bind(list({ name: "Other" }), null, null)).toMatchObject({ ok: false });
   expect(bind(list(entry, entry), null, null)).toMatchObject({ ok: false });
+  expect(bind(list(entry), null, null)).toMatchObject({ ok: false });
+  expect(bind(list({ name: "Spell" }), { id: 9, revision: 2 }, spell(3, blast), 3)).toMatchObject({ ok: false });
+  expect(bind(list(entry), { id: 9, revision: 2 }, spell(3, blast), 3)).toMatchObject({ ok: true });
+  expect(bind(list(entry), { id: 9, revision: 2 }, spell(3, blast), 5)).toMatchObject({ ok: false, message: "This casts at level 3 now. It was filled in for level 5." });
   expect(bind(list(entry), { id: 9, revision: 1 }, spell(3, blast))).toMatchObject({ ok: false, message: "This spell changed in the Compendium. Open it again." });
 });
 

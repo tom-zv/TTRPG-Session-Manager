@@ -27,6 +27,7 @@ import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js";
 import { pinned } from "./pins.js";
 import { withRulings } from "./rulings.js";
+import { saveOutcome } from "./saves.js";
 import { addedSlot, answersOf, raisesAt, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, unique, withoutExtra, type ActionDraft, type RowDraft, type UsePick } from "./useDraft.js";
 
 /** Who acts and with what. The sheet or the stat block is read before the form opens. */
@@ -120,7 +121,7 @@ export function useForm(props: FormProps) {
   const later = pick.kind === "laterStep";
   const app = later ? ownerBehind(board.effects, pick) : undefined;
   const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
-  const read = sourceOf(pick, props.records);
+  const read = sourceOf(pick, props.records, payment.kind === "cast" ? options.find(row => sameJson(row.casting, payment.casting))?.castLevel : undefined);
   const source: UseSource = reviewing ? proposal.intent.source : read.kind === "feature" && stored.with?.length ? { ...read, with: stored.with } : read;
   const { given, unread } = givenOf(stored.given);
   const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, ...(given && { given }), rows: [], totals: [], added: [], effect: null };
@@ -131,6 +132,8 @@ export function useForm(props: FormProps) {
   const shown = paid.ok || payment.kind === "none" ? paid : bind({ ...payment, marked: true });
   const bound = shown.ok ? shown.use : undefined;
   const rules = bound?.rules ?? { steps: [] };
+  /** Nothing is rolled here while a number is missing that the stat block leaves out. */
+  const waits = !!bound && !!ungivenIssue(bound, unanswered);
   const choice = variantsOf(partOf(rules, -1));
   const base: UseIntent = { ...unanswered, effect: rules.effect ? { kind: "own", ...(choice && stored.variant !== undefined && { variant: stored.variant }) } : null };
   const scale: BoundUse = bound ?? { name: "", rules, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: null };
@@ -254,6 +257,11 @@ export function useForm(props: FormProps) {
 
   const edit = (patch: Partial<ActionDraft>) => { setProblem(undefined); targets.editUse({ ...use, refused: undefined, lost: undefined, ...patch }); };
   const editRows = (patch: (row: RowDraft) => Partial<RowDraft> | undefined) => edit({ rows: use.rows.map(row => ({ ...row, ...patch(row) })) });
+  /** A number the stat block leaves out. The saves rolled here are judged by the DC as it is now. */
+  const give = (key: keyof GivenNumbers, text: string) => {
+    const given = { ...use.given, [key]: text }, { dc } = givenOf(given).given ?? {};
+    edit({ given, ...(key === "dc" && { rows: use.rows.map(row => row.rolled && rules.steps[row.step].test?.kind === "save" ? { ...row, outcome: saveOutcome(row.rolled.total, dc) } : row) }) });
+  };
   /** A place whose result brings back to life. Only there the GM can choose from the Grave. */
   const raises = (place: number) => isGm && raisesAt(use, place);
   /** Gives the board's choice to another place, which keeps its own targets. */
@@ -334,7 +342,7 @@ export function useForm(props: FormProps) {
       const index = filledIn.addedFrom.findIndex(entry => entry.group === group && entry.target === target);
       return index < 0 ? undefined : { ruling: ruled.addedRuling(index) };
     },
-    edit, editRows, activate, pay, removeAdded,
+    waits, give, edit, editRows, activate, pay, removeAdded,
     confirmHold: () => edit({ pins: pins && { ...pins, replaces: undefined } }),
     submit: () => {
       if (draft.pending || blocked) return;

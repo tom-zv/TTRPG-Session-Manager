@@ -316,10 +316,15 @@ function compareSpends(before: RestoredState, was: DnD5eEntityState, after: Rest
   });
   const keys = own.filter(key => !isCounter(spendParts(key).kind));
   // How many of a counter there are stands on the stat block, so what was used is told as a number.
-  const usedOf = ({ spends = {} }: RestoredState, kind: string) => own.filter(key => key in spends && spendParts(key).kind === kind).length;
+  // One that comes back each turn is counted for that turn alone.
   const counters = [...new Set(own.map(key => spendParts(key).kind))].filter(isCounter).flatMap(kind => {
-    const a = usedOf(before, kind), b = usedOf(after, kind);
-    return a === b ? [] : [{ kind, before: a, after: b, earlier: false }];
+    const usedAt = ({ spends }: RestoredState, lastStart: number) => spendStatus({ spends }, { ...is, lastStart }, kind);
+    const told = (from: number, to: number, earlier: boolean) => {
+      const a = usedAt(before, from).count, b = usedAt(after, to).count;
+      return a === b ? [] : [{ kind, before: a, after: b, earlier }];
+    };
+    const { start } = usedAt(after, is.lastStart), past = was.lastStart === is.lastStart ? new Set(own.map(spendParts).filter(row => row.kind === kind && row.start !== start).map(row => row.start)) : [];
+    return [...told(was.lastStart, is.lastStart, false), ...[...past].flatMap(turn => told(turn, turn, true))];
   });
   const kinds = new Set(keys.map(key => spendParts(key).kind).map(kind => kind === EXTRA_ACTION ? "action" : kind));
   const playing = turnOccurrence(rosterState(after))?.id;

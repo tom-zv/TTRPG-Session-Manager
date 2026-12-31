@@ -5,7 +5,7 @@ import { stepName, testText } from "shared/domain/dnd5e/useRulesText.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, resultLabel, TargetList, TypeSelect } from "./Fields.js";
-import { rollD20, savingThrow, signed } from "./saves.js";
+import { rollD20, saveOutcome, savingThrow, signed } from "./saves.js";
 import { asksTotal, hasAmount, rolls, totalKey, unique, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import { UseRow } from "./UseRow.js";
@@ -55,7 +55,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
     return <TypeSelect types={types} value={all.map(key => use.totals[key]?.damageType).find(Boolean)} change={damageType => form.edit({ totals: { ...use.totals,
       ...Object.fromEntries(all.map(key => [key, { text: use.totals[key]?.text ?? "", damageType }])) } })} />;
   };
-  const rollable = savers.filter(({ row, dice }) => dice && !row.outcome);
+  const rollable = form.waits ? [] : savers.filter(({ row, dice }) => dice && !row.outcome);
 
   return <section className={s.step} aria-label={titled ? title : "Targets"}>
     {(!self || titled) && <div className={s.heading}>
@@ -79,7 +79,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
       if (!asksTotal(rules.steps[index], at, rows, form.markOf)) return null;
       if (dice && !dice.count) return type ? <div key={at} className={s.amount}><strong className={s.identity}>{dice.text} damage</strong>{type}</div> : null;
       if ("amount" in result && result.amount === "full") return null;
-      return <AmountLine key={at} label={resultLabel(result)} dice={dice} value={total?.text ?? ""}
+      return <AmountLine key={at} label={resultLabel(result)} dice={form.waits ? undefined : dice} value={total?.text ?? ""}
         note={[repeat && "each", "amount" in result && result.amount === "byHand" && "entered by hand", half && "half on a success", !half && result.on === "resisted" && (test?.kind === "hp" ? "above the limit" : "on a success")].filter(Boolean).join(" · ") || undefined}
         change={text => form.edit({ totals: { ...use.totals, [key]: { ...total, text } } })}>{type}</AmountLine>;
     })}
@@ -90,7 +90,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
         const rolled = new Map(rollable.map(({ row, dice }) => [row.target, rollD20(dice!)]));
         form.editRows(row => {
           const die = row.step === index && !row.outcome ? rolled.get(row.target) : undefined;
-          return die && { outcome: die.total >= (scale.dc ?? 0) ? "resisted" : "landed", rolled: die.text };
+          return die && { outcome: saveOutcome(die.total, scale.dc), rolled: die };
         });
       }}>Roll {ABILITY_NAMES[test.ability]} for the rest</Button>}
     </div> : <p className={s.line}>The GM records the saves.</p>)}

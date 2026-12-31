@@ -24,7 +24,7 @@ export function entriesOf(actor: DnD5eEntity, sheet?: PcSheet): Entry[] {
       .map(({ name, actionType }) => ({ pick: { kind: "creatureAction", section: actionType, name }, name, detail: titleCase(actionType.replaceAll("_", " ")) } as const)),
       // One that stands twice in the same list cannot be told apart.
       ...spells.filter(row => listedSpell(actor, sourceNames(row))).map(row => ({ pick: { kind: "creatureSpell", ...sourceNames(row) } as const, name: row.entry.name,
-        detail: [row.block.name, listLabel(row)].join(" · ") }))];
+        detail: [row.blockName, listLabel(row)].join(" · ") }))];
   }
   const origin = (id: string) => sheet.build.spellSources.find(source => source.id === id)?.origin.name;
   return [

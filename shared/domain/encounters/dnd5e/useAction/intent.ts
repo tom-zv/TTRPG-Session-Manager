@@ -25,7 +25,7 @@ const source = variants("kind", {
   spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
   feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option, with: optional(list(object({ featureId: text(200), use: text(64), option, variant: optional(nullable(text(64))) }), 1, 20)) }),
   creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255) }),
-  creatureSpell: object({ kind: oneOf("creatureSpell"), block: text(64), list: text(64), name: text(64), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
+  creatureSpell: object({ kind: oneOf("creatureSpell"), block: text(80), list: text(64), name: text(64), castLevel: whole(0, 9), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
   laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
 });
 

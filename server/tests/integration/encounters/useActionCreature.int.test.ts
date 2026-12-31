@@ -37,6 +37,43 @@ test("uses per day are shared by their list or each spell's own, and what was us
   expect(await used(t)).toEqual(all);
 });
 
+test("blocks of one name, each legendary spell and an empty list count by themselves, and Undo gives back only its own", async () => {
+  const t = await useTable();
+  await t.editCaptain(([{ levels, frequencyGroups, ...block }]) => {
+    const [, { spells: blast }] = levels!, [, { spells: own }] = frequencyGroups!;
+    return [{ ...block, levels: [{ level: 1, slots: 1, spells: [own[0]] }, { level: 3, slots: 0, spells: blast }] }, { ...block, levels: [{ level: 1, slots: 1, spells: [own[1]] }] },
+      { ...block, name: "Magic", frequencyGroups: [{ frequency: "legendary", count: 1, each: true, spells: own }] }];
+  });
+  const shell = (block?: string) => t.creatureCast("shell", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 8 }] }, {}, block);
+  const casts = [["Spellcasting · Level 1 slot", shell()], ["Spellcasting (2) · Level 1 slot", t.creatureCast("ward", {}, {}, "Spellcasting (2)")],
+    ["Magic · Legendary action · shell", shell("Magic")], ["Magic · Legendary action · ward", t.creatureCast("ward", {}, {}, "Magic")], [SLOT, burst(t)]] as const;
+  const operations = [];
+  for (const [, cast] of casts) operations.push(await t.accept(cast, t.table));
+  const all = Object.fromEntries(casts.map(([label]) => [label, 1]));
+  expect(await used(t)).toEqual(all);
+  for (const at of [1, 3, 4]) {
+    expect(await t.undo(operations[at], true)).toBe(true);
+    delete all[casts[at][0]];
+    expect(await used(t)).toEqual(all);
+  }
+});
+
+test("a cast filled in for another level or without the link that is there now is refused and takes nothing", async () => {
+  const t = await useTable();
+  const guard = () => t.creatureCast("guard", { rows: [t.row(CAPTAIN)], effect: { kind: "own" } });
+  const filled = guard(), unlinked = guard();
+  Object.assign(unlinked.intent.source, { spell: null });
+  expect(await t.apply(unlinked, t.table)).toEqual({ success: false, error: "This spell changed in the Compendium. Open it again." });
+  await t.editCaptain(([block, relic]) => {
+    block.frequencyGroups![0].spells[0].note = "level 5 version";
+    return [block, relic];
+  });
+  expect(await t.apply(filled, t.table)).toEqual({ success: false, error: expect.stringMatching(/^This casts at level 5 now\./) });
+  expect([await used(t), await t.effects()]).toEqual([{}, []]);
+  await t.accept(guard(), t.table);
+  expect(await used(t)).toEqual({ [DAILY]: 1 });
+});
+
 test("a later step of a creature's spell runs from its effect once its turn is over, and costs nothing", async () => {
   const t = await useTable();
   await t.accept(t.creatureCast("guard", { rows: [t.row(CAPTAIN)], effect: { kind: "own" } }), t.table);

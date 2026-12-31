@@ -7,7 +7,7 @@ import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, MARKS, resultLabel, TypeSelect } from "./Fields.js";
 import { conditionOptions, conditionPicks, endOptions, type Outcome } from "./outcomes.js";
-import { rollD20, type D20 } from "./saves.js";
+import { rollD20, saveOutcome, type D20 } from "./saves.js";
 import { hasAmount, rolls, takesExtra, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
@@ -47,7 +47,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const adjustable = mine.length > 1 || !!test || overruled || results.some(result => result.kind === "damage");
   // Darts and other rows of one step are one hit on their target, so they have one ruling.
   const ruled = attack ? rows : same;
-  const dice = save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack } : undefined);
+  const dice = form.waits ? undefined : save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack } : undefined);
   const extra = takesExtra(rules.steps[row.step], outcome) ? row.extra ?? [] : [];
   const extraName = (at: number, what = "") => `Extra damage${what}${extra.length > 1 ? ` ${at + 1}` : ""} for ${name}`;
   const notes = first ? form.notes.filter(note => note.step === row.step && note.instanceId === row.target) : [];
@@ -59,14 +59,14 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   return <div className={s.recipient} role="group" aria-label={name}>
     <div className={s.targetLine}>
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
-        {(row.rolled ?? save?.detail) && <span>{row.rolled ?? save?.detail}</span>}</div>
+        {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}</div>
       {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>
         {MARKS[test.kind].map(mark => <button key={mark.outcome} type="button" data-mark={mark.outcome} aria-pressed={outcome === mark.outcome}
           onClick={() => change({ outcome: row.outcome === mark.outcome ? undefined : mark.outcome, rolled: undefined })}>{mark.label}</button>)}
       </div>}
       {dice && form.mayMark(row) && <Button variant="ghost" size="sm" iconOnly icon={<GiDiceTwentyFacesTwenty />} aria-label={`Roll d20 for ${name}`} title="Roll d20" onClick={() => {
         const die = rollD20(dice);
-        change({ rolled: die.text, outcome: save ? die.total >= (scale.dc ?? 0) ? "resisted" : "landed" : die.natural === 20 ? "critical" : die.natural === 1 ? "resisted" : undefined });
+        change({ rolled: die, outcome: save ? saveOutcome(die.total, scale.dc) : die.natural === 20 ? "critical" : die.natural === 1 ? "resisted" : undefined });
       }} />}
       {adjustable && <Button variant="ghost" size="sm" iconOnly icon={<FiSliders />} aria-label={`Adjust ${name}`} title="Adjust" aria-expanded={adjusting}
         onClick={() => setAdjusting(!adjusting)} />}
@@ -84,7 +84,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       if (hasAmount(result) && perRow(at)) {
         const die = rolls(result, scale, outcome === "critical");
         const fixed = attack && die && !die.count || "amount" in result && result.amount === "full";
-        return fixed ? null : <AmountLine key={at} label={resultLabel(result)} name={`${resultLabel(result)} for ${name}`} dice={attack ? die : undefined}
+        return fixed ? null : <AmountLine key={at} label={resultLabel(result)} name={`${resultLabel(result)} for ${name}`} dice={attack && !form.waits ? die : undefined}
           value={row.results?.[at]?.text ?? ""} change={text => own(at, { text })} />;
       }
       if (result.kind !== "end") return null;

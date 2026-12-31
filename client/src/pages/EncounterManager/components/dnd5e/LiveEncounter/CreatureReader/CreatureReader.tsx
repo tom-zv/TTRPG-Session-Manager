@@ -129,9 +129,9 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
   });
 
   const spells = onUse && listedSpells(entity).filter(row => listedSpell(entity, sourceNames(row)));
-  const useSpells = spells && (({ name }: EntitySpellcasting) => {
-    const [first, ...others] = spells.filter(({ block }) => block.name === name);
-    return first && <button type="button" className={styles.use} aria-label={`Use ${others.length ? name : first.entry.name}`}
+  const useSpells = spells && ((read: EntitySpellcasting) => {
+    const [first, ...others] = spells.filter(({ block }) => block === read);
+    return first && <button type="button" className={styles.use} aria-label={`Use ${others.length ? first.blockName : first.entry.name}`}
       onClick={event => { if (event.detail < 2) onUse(others.length ? undefined : { kind: "creatureSpell", ...sourceNames(first) }); }}>Use</button>;
   });
 

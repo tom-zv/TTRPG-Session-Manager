@@ -11,7 +11,7 @@ import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
 
 /** What is used. The spell or option behind it is read when the form opens. */
-export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with"> | Omit<Extract<UseSource, { kind: "creatureSpell" }>, "spell"> | Exclude<UseSource, { kind: "spell" | "feature" | "creatureSpell" }>;
+export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with"> | Omit<Extract<UseSource, { kind: "creatureSpell" }>, "spell" | "castLevel"> | Exclude<UseSource, { kind: "spell" | "feature" | "creatureSpell" }>;
 
 /** Amounts stay as typed until they are sent. */
 export interface AmountDraft { text: string; damageType?: string }
@@ -30,7 +30,7 @@ export interface RowDraft {
   /** What the target's own HP answered when this was filled in. */
   hp?: UseOutcome;
   /** The die this mark or attack was rolled with here. */
-  rolled?: string;
+  rolled?: { text: string; total: number };
 }
 
 /** One added result for several targets. */
@@ -312,8 +312,10 @@ type AddedAnswer = WithoutTarget<AddedResult>;
 const typed = (value: number | undefined) => value === undefined ? {} : { text: String(value) };
 
 /** What the use is recorded with: the pick, and the spell or option it was read from. The first option is that of the use itself. */
-export function sourceOf(pick: UsePick, { spell, options: [option] = [] }: UseRecords): UseSource {
-  if (pick.kind === "spell" || pick.kind === "creatureSpell") return { ...pick, spell: spell ? { id: spell.id, revision: spell.revision } : null };
+export function sourceOf(pick: UsePick, { spell, options: [option] = [] }: UseRecords, castLevel = 0): UseSource {
+  const read = spell ? { id: spell.id, revision: spell.revision } : null;
+  if (pick.kind === "spell") return { ...pick, spell: read };
+  if (pick.kind === "creatureSpell") return { ...pick, castLevel, spell: read };
   return pick.kind === "feature" ? { ...pick, option: { id: option?.id ?? 0, revision: option?.revision ?? 0 } } : pick;
 }
 

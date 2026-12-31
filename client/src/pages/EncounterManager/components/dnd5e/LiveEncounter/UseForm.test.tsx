@@ -289,6 +289,23 @@ test("a stat block without a save DC asks the GM for it, and its note gives the 
   await waitFor(() => expect(used()).toMatchObject([{ saveDc: 15, intent: { given: { dc: 15 } } }]));
 });
 
+test("nothing is rolled before the save DC is there, and another DC judges the rolled saves again", async () => {
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  await user.click(await screen.findByRole("button", { name: "Use Fireball" }));
+  const form = await formOf("Fireball"), dc = form.getByRole("textbox", { name: "Save DC" });
+  await choose(user, form, "Goblin");
+  expect(form.queryByRole("button", { name: /^Roll/ })).toBeNull();
+  await type(user, dc, "0");
+  expect(form.getByRole("button", { name: /^Roll Fire damage/ })).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Roll d20 for Goblin" }));
+  expect(mark(form, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "true");
+  await user.clear(dc);
+  expect(mark(form, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "false");
+  await type(user, dc, "60");
+  expect(mark(form, "Goblin", "Failed")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("one tap gives back what the creature used, and the board's Use starts from the open stat block", async () => {
   board(undefined, 0, { drained: [counterKind("Old Staff · 1/day")] });
   const { user } = open("gm");

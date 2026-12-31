@@ -15,6 +15,8 @@ export type SpellCreature = Pick<DnD5eEntityDetails, "role" | "abilityScores" | 
 /** A spell with the block and the list it stands in. A list is one of slots or of uses. */
 export interface ListedSpell {
   block: EntitySpellcasting;
+  /** Tells the block from the others: its name, and its place after another of the same name. */
+  blockName: string;
   /** Names the list within its block. */
   list: string;
   entry: SpellEntry;
@@ -35,23 +37,35 @@ export function frequencyText({ frequency, count, each }: SpellFrequencyGroup): 
 
 const byLevel = ({ levels = [] }: EntitySpellcasting) => [...levels].sort((a, b) => a.level - b.level);
 
+/** "Spellcasting", "Spellcasting (2)" */
+function blockNames(blocks: readonly EntitySpellcasting[]): string[] {
+  const names = new Set<string>();
+  for (const { name } of blocks) {
+    let own = name;
+    for (let place = 2; names.has(own); place++) own = `${name} (${place})`;
+    names.add(own);
+  }
+  return [...names];
+}
+
 /** Every spell of a stat block, in its order. */
 export function listedSpells({ spellcasting = [] }: Pick<SpellCreature, "spellcasting">): ListedSpell[] {
-  return spellcasting.flatMap(block => [
-    ...byLevel(block).flatMap(level => level.spells.map(entry => ({ block, list: `level:${level.level}`, entry, level }))),
-    ...(block.frequencyGroups ?? []).flatMap(group => group.spells.map(entry => ({ block, list: `${group.frequency}:${group.count ?? ""}${group.each ? "e" : ""}`, entry, group }))),
+  const names = blockNames(spellcasting);
+  return spellcasting.flatMap((block, at) => [
+    ...byLevel(block).flatMap(level => level.spells.map(entry => ({ block, blockName: names[at], list: `level:${level.level}`, entry, level }))),
+    ...(block.frequencyGroups ?? []).flatMap(group => group.spells.map(entry => ({ block, blockName: names[at], list: `${group.frequency}:${group.count ?? ""}${group.each ? "e" : ""}`, entry, group }))),
   ]);
 }
 
 /** What a source names a listed spell by. */
-export const sourceNames = ({ block, list, entry }: ListedSpell) => ({ block: block.name, list, name: entry.name });
+export const sourceNames = ({ blockName, list, entry }: ListedSpell) => ({ block: blockName, list, name: entry.name });
 /** "Level 3", "Cantrip", "2/day each" */
 export const listLabel = ({ level, group }: ListedSpell) => group ? frequencyText(group) : level?.level ? `Level ${level.level}` : "Cantrip";
 
 type SpellSource = Extract<UseSource, { kind: "creatureSpell" }>;
 /** The one spell a source names, or nothing when it is gone or stands there twice. */
 export function listedSpell(creature: Pick<SpellCreature, "spellcasting">, { block, list, name }: Pick<SpellSource, "block" | "list" | "name">) {
-  const [found, other] = listedSpells(creature).filter(row => row.block.name === block && row.list === list && row.entry.name === name);
+  const [found, other] = listedSpells(creature).filter(row => row.blockName === block && row.list === list && row.entry.name === name);
   return other ? undefined : found;
 }
 
@@ -80,23 +94,29 @@ const casterLevelOf = ({ descriptions }: EntitySpellcasting) => {
   return level ? Number(level) : undefined;
 };
 
-/** The numbers of a block. One that says it uses "the same spellcasting ability as Spellcasting" has those of that block beside its own. */
+/**
+ * The numbers of a block. One that says it uses "the same spellcasting ability as Spellcasting" has those of that block beside its own.
+ * The full name counts first, then the name without what stands in brackets. If several blocks fit, none does.
+ */
 function numbersOf({ spellcasting = [] }: Pick<SpellCreature, "spellcasting">, block: EntitySpellcasting) {
-  const [, named] = /\bsame spellcasting ability as (?:its |the )?([^.,;(]+)/i.exec(block.descriptions.join(" ")) ?? [];
-  const other = named === undefined ? undefined : spellcasting.find(({ name }) => name.replace(/\s*\(.*\)/, "").toLowerCase() === named.trim().toLowerCase());
+  const [, named] = /\bsame spellcasting ability as (?:its |the )?([^.,;(]+(?:\([^)]*\))?)/i.exec(block.descriptions.join(" ")) ?? [];
+  const full = (name: string) => name.trim().toLowerCase(), short = (name: string) => full(name.replace(/\s*\(.*\)/, ""));
+  const fitting = (read: typeof full) => named === undefined ? [] : spellcasting.filter(row => row !== block && read(row.name) === read(named));
+  const exact = fitting(full), found = exact.length ? exact : fitting(short), other = found.length === 1 ? found[0] : undefined;
   return { ability: block.ability ?? other?.ability, dc: block.saveDc ?? other?.saveDc, attack: block.spellAttackBonus ?? other?.spellAttackBonus };
 }
 
 /** The ways the block has to pay for a spell. The ID of the counter is the kind it is kept under, so a payment names it. */
-export function creaturePayments({ block, entry, level, group }: ListedSpell, own: number): CreaturePayment[] {
+export function creaturePayments({ block, blockName, entry, level, group }: ListedSpell, own: number): CreaturePayment[] {
   const counted = (kind: "slot" | "freeUse", label: string, castLevel: number, capacity: number, { each = false, eachTurn = false } = {}): CreaturePayment => {
-    const counter = { kind: counterKind([block.name, label, ...each ? [entry.name] : []].join(" · "), eachTurn), capacity };
+    const counter = { kind: counterKind([blockName, label, ...each ? [entry.name] : []].join(" · "), eachTurn), capacity };
     return { casting: { kind, poolId: counter.kind as PcManualPoolId }, label, castLevel, counter };
   };
   if (level) {
+    // A list without a number is cast at will. With none left it is an empty pool.
     const slots = own === 0 ? [] : byLevel(block)
-      .flatMap(row => row.slots && row.level >= own ? [counted("slot", `Level ${row.level} slot`, row.level, row.slots)] : []);
-    return level.slots && slots.length ? slots : [{ casting: { kind: "atWill" }, label: "At will", castLevel: Math.max(own, level.level) }, ...slots];
+      .flatMap(row => row.slots !== undefined && row.level >= own ? [counted("slot", `Level ${row.level} slot`, row.level, row.slots)] : []);
+    return level.slots !== undefined && slots.length ? slots : [{ casting: { kind: "atWill" }, label: "At will", castLevel: Math.max(own, level.level) }, ...slots];
   }
   if (!group) return [];
   const { frequency, count, each } = group, label = frequencyText(group), noted = notedLevel(entry);
@@ -104,7 +124,7 @@ export function creaturePayments({ block, entry, level, group }: ListedSpell, ow
   const castLevel = own > 0 && noted !== undefined && noted >= own && noted <= 9 ? noted : own;
   if (frequency === "recharge") return [counted("freeUse", label, castLevel, 1)];
   // It cannot be chosen again until the creature's next turn starts.
-  if (frequency === "legendary") return [counted("freeUse", label, castLevel, 1, { eachTurn: true })];
+  if (frequency === "legendary") return [counted("freeUse", label, castLevel, 1, { each, eachTurn: true })];
   if (PERIODS[frequency] && count) return [counted("freeUse", label, castLevel, count, { each })];
   return [{ casting: { kind: frequency === "ritual" ? "ritual" : "atWill" }, label, castLevel }];
 }
@@ -134,13 +154,14 @@ export function bindCreatureSpell(creature: SpellCreature, source: SpellSource, 
   const listed = listedSpell(creature, source);
   if (creature.role === "pc" || !listed) return refuse("This spell is no longer on the stat block.");
   const { block, entry } = listed;
-  if (source.spell && (entry.spellId !== source.spell.id || spell?.id !== source.spell.id || spell.revision !== source.spell.revision)) {
+  if (entry.spellId !== source.spell?.id || source.spell && (spell?.id !== source.spell.id || spell.revision !== source.spell.revision)) {
     return refuse("This spell changed in the Compendium. Open it again.");
   }
   const printed = source.spell && spell ? spell : undefined, level = ownLevel(listed, printed);
   const paid = payment.kind === "cast" ? creaturePayments(listed, level).find(({ casting }) =>
     casting.kind === payment.casting.kind && (!("poolId" in casting) || "poolId" in payment.casting && casting.poolId === payment.casting.poolId)) : undefined;
   if (!paid || payment.kind !== "cast") return refuse("Choose what pays for this spell.");
+  if (paid.castLevel !== source.castLevel) return refuse(`This casts at level ${paid.castLevel} now. It was filled in for level ${source.castLevel}.`);
   const { castLevel, casting } = paid, marked = !!payment.marked;
   const known = printed && spellUse(printed, castLevel), rules = known?.rules ?? { steps: [] };
   const { ability, dc, attack } = numbersOf(creature, block);

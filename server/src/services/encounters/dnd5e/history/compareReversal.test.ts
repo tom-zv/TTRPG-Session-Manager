@@ -5,7 +5,7 @@ import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e
 import { settleDamage, linkedRecipients } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
-import { EXTRA_ACTION } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { counterKind, EXTRA_ACTION } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pendingForTurn, afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -193,6 +193,16 @@ test("one of two spends of an earlier turn leaves that turn's reaction spent", (
   expect(read(game.compare("undo", first)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → true"]);
   game.commit("undo", first);
   expect(read(game.compare("undo", second)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → false"]);
+});
+
+test("what comes back each turn is counted for its own turn", () => {
+  const game = fight();
+  const mark: DnD5eEncounterEvent = { type: "setSpend", values: { targetId: 1, kind: counterKind("Veil", true), used: true } };
+  const first = game.act(mark);
+  for (let turn = 0; turn < 4; turn++) game.nextTurn();
+  const second = game.act(mark);
+  expect(read(game.compare("undo", second)).lines).toEqual(["spend · Orin · Veil · 1 → 0"]);
+  expect(read(game.compare("undo", first)).lines).toEqual(["spend · Orin · Veil (earlier turn) · 1 → 0"]);
 });
 
 test("an effect gained today says nothing about an earlier turn, and what was given on that turn does", () => {
