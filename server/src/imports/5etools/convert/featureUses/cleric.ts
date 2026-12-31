@@ -1,16 +1,124 @@
 import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { manual, minutes, remind } from "../effectRules.js";
-import { effect, gives, self } from "./martial.js";
+import { allBut, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
+import { effect, gives, saves, self, some } from "./martial.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
+type Effect = NonNullable<FeatureUse["effect"]>;
+
 const undead: UseTargets = { who: "creatures", count: null, creatureTypes: ["undead"] };
+const DAMAGE_ENDS = { context: "damage", text: "Any damage ends this." } as const;
+/** What the older turnings make a creature do. */
+const TURNED = "Flees and stays more than 30 feet away. No Reactions. Its action is Dash, breaking free, or Dodge where it cannot flee.";
+const whileAble: Pick<Effect, "endsWhen"> = { endsWhen: ["sourceIncapacitated", "sourceDead"] };
+
+/** A feature that keeps its own counter. */
+const own = (pool: string, timing: "action" | "bonus action" | "reaction") => ({ timing, cost: { pool, amount: 1 } }) as const;
+/** Something that only lies on its user. */
+const onSelf = (key: string, name: string, price: Pick<FeatureUse, "timing" | "cost">, lasts: EffectDuration, text: string,
+  more: { note?: string; effect?: Partial<Effect> } = {}): FeatureUse => ({
+  key, name, ...price, ...(more.note && { note: more.note }), steps: [gives(self, effect)], effect: { duration: lasts, ...remind(text), ...more.effect },
+});
+
+// ─── Channel Divinity ─────────────────────────────────────────────────────────
 
 const duplicity = (key: string, text: string, more: Pick<FeatureUse, "replaces" | "steps">): FeatureUse => ({
   key, name: "Invoke Duplicity", ...channel, timing: "bonus action", note: "An illusion of you in a free space you see within 30 feet.", ...more,
   effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"],
     ...remind(`Can cast from the illusion's space. ${text} A Bonus Action moves it up to 30 feet, within 120 feet of the Cleric. Ends when dismissed.`) },
+});
+
+/** The older one is an action and is held by concentration. */
+const oldDuplicity = (): FeatureUse[] => [{
+  key: "duplicity", name: "Invoke Duplicity", ...channel, concentration: true, note: "An illusion of you in a free space you see within 30 feet.",
+  steps: [gives(self, effect)],
+  effect: { duration: minutes(1), ...remind("Can cast from the illusion's space. Advantage on attack rolls against a creature within 5 feet of both that sees it. A Bonus Action moves it up to 30 feet, within 120 feet of the Cleric.") },
+}];
+const fourDuplicates = (): FeatureUse[] => [{
+  key: "duplicity-17", name: "Invoke Duplicity", ...channel, concentration: true, replaces: "duplicity", note: "Up to four illusions of you in free spaces you see within 30 feet.",
+  steps: [gives(self, effect)],
+  effect: { duration: minutes(1), ...remind("Can cast from an illusion's space. Advantage on attack rolls against a creature within 5 feet of the Cleric and an illusion it sees. A Bonus Action moves any of them up to 30 feet, within 120 feet of the Cleric.") },
+}];
+
+const shadows = (): FeatureUse[] => [{
+  key: "cloak", name: "Cloak of Shadows", ...channel, steps: [gives(self, effect)],
+  effect: { duration: next("source", "end"), ...impose("invisible"), ...remind("Ends early once you attack or cast a spell.") },
+}];
+
+const preserveLife = (note: string): FeatureUse[] => [{
+  key: "preserve", name: "Preserve Life", ...channel, note,
+  steps: [gives(some, { kind: "heal", shared: true, amount: { plus: [{ of: "classLevel", times: 5 }] } })],
+}];
+const OLD_PRESERVE = "Those you choose within 30 feet, you too. Nobody above half their Hit Point maximum. Not Undead or Constructs.";
+
+const radiance = (note: string): FeatureUse[] => [{
+  key: "radiance", name: "Radiance of the Dawn", ...channel, note,
+  steps: [saves("con", some, { kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 2, sides: 10 }, plus: [{ of: "classLevel" }] }, half: true })],
+}];
+const OLD_RADIANCE = "Every hostile creature within 30 feet, unless behind total cover. Magical Darkness there is dispelled.";
+
+const charm = (): FeatureUse[] => [{
+  key: "charm", name: "Charm Animals and Plants", ...channel, note: "Every Beast and Plant within 30 feet that sees you.",
+  steps: [saves("wis", { who: "creatures", count: null, creatureTypes: ["beast", "plant"] }, effect)],
+  effect: { duration: minutes(1), ...impose("charmed"), reminders: [
+    { context: "active", text: "Friendly to the Cleric and to those the Cleric names." }, DAMAGE_ENDS] },
+}];
+
+const demand = (): FeatureUse[] => [{
+  key: "demand", name: "Order's Demand", ...channel, note: "Those you choose within 30 feet that see or hear you. You can also make those who fail drop what they hold.",
+  steps: [saves("wis", some, effect)], effect: { duration: next("source", "end"), ...impose("charmed"), reminders: [DAMAGE_ENDS] },
+}];
+
+const abjuration = (): FeatureUse[] => [{
+  key: "abjure", name: "Arcane Abjuration", ...channel,
+  note: "A Celestial, Elemental, Fey or Fiend within 30 feet that sees or hears you. From level 5, one of low Challenge Rating away from its plane is banished for a minute instead: set that up by hand.",
+  steps: [saves("wis", { who: "creatures", count: { base: 1 }, creatureTypes: ["celestial", "elemental", "fey", "fiend"] }, effect)],
+  effect: { duration: minutes(1), reminders: [{ context: "active", text: TURNED }, DAMAGE_ENDS] },
+}];
+
+const touchOfDeath = (): FeatureUse[] => [{
+  key: "touch", name: "Touch of Death", cost: channel.cost, note: "On a melee attack that hits.",
+  steps: [gives(one, { kind: "damage", damageTypes: ["necrotic"], amount: { flat: { base: 5 }, plus: [{ of: "classLevel", times: 2 }] } })],
+}];
+
+const balm = (): FeatureUse[] => [{
+  key: "balm", name: "Balm of Peace", ...channel, note: "You move up to your Speed. Each other creature you pass within 5 feet of, once.",
+  steps: [gives(some, { kind: "heal", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }], atLeast: 1 } })],
+}];
+
+/** `more`: what Twilight Shroud adds to it. */
+const sanctuary = (key: string, more = "", extra: Pick<FeatureUse, "replaces"> = {}): FeatureUse => ({
+  key, name: "Twilight Sanctuary", ...channel, ...extra, note: "A creature that ends its turn in the sphere gets one of the two later steps.",
+  steps: [
+    gives(self, effect),
+    { ...gives(one, { kind: "tempHp", amount: { dice: { base: 1, sides: 6 }, plus: [{ of: "classLevel" }] } }), when: ["targetTurnEnd"] },
+    { ...gives(one, { kind: "end", conditions: ["charmed", "frightened"], one: true }), when: ["trigger"] },
+  ],
+  effect: { duration: minutes(1), ...whileAble, ...remind(`Dim light 30 feet around you.${more}`) },
+});
+
+const knowledge = (): FeatureUse[] => [onSelf("knowledge", "Knowledge of the Ages", channel, minutes(10), "Proficiency with the skill or tool you chose.")];
+
+const thoughts = (): FeatureUse[] => [{
+  key: "thoughts", name: "Read Thoughts", ...channel,
+  note: "Somebody you see within 60 feet. One who saves cannot be read again until your Long Rest.",
+  steps: [saves("wis", one, effect)],
+  effect: { duration: minutes(1), ...remind("The Cleric reads its surface thoughts within 60 feet. An action ends this and casts Suggestion on it without a slot, and it fails the save.") },
+}];
+
+const oldPathToGrave = (): FeatureUse[] => [{
+  key: "path", name: "Path to the Grave", ...channel, note: "A creature you see within 30 feet.", steps: [gives(one, effect)],
+  effect: { duration: next("source", "end"), ...remind("The next hit of the Cleric or an ally: the damage of that attack is doubled (Vulnerability). Then end this.") },
+}];
+
+// ─── The rest ─────────────────────────────────────────────────────────────────
+
+const bond = (key: string, range: number, more: Pick<FeatureUse, "replaces"> = {}): FeatureUse => ({
+  key, name: "Emboldening Bond", ...own("emboldening-bond", "action"), ...more,
+  note: "Willing creatures within 30 feet, you too, as many as your Proficiency Bonus. An earlier bond ends.",
+  steps: [gives(some, effect)],
+  effect: { duration: minutes(10), ...remind(`Once a turn, adds 1d4 to an attack roll, check or save while another of the bond is within ${range} feet.`) },
 });
 
 const blessing = (note: string, duration: EffectDuration): FeatureUse[] => [{
@@ -19,6 +127,63 @@ const blessing = (note: string, duration: EffectDuration): FeatureUse[] => [{
 }];
 
 export const cleric: ClassUses = {
+  "classFeature:divine spark|cleric|xphb|2|xphb": [
+    { key: "spark-heal", name: "Divine Spark: heal", ...channel, note: "Somebody else within 30 feet whom you see.",
+      steps: [gives(one, { kind: "heal", amount: { printed: true } })] },
+    { key: "spark-harm", name: "Divine Spark: harm", ...channel, note: "Somebody else within 30 feet whom you see.",
+      steps: [saves("con", one, { kind: "damage", damageTypes: ["necrotic", "radiant"], amount: { printed: true }, half: true })] },
+  ],
+  "classFeature:turn undead|cleric|xphb|2|xphb": [{
+    key: "turn", name: "Turn Undead", ...channel, note: "Those you choose within 30 feet.",
+    steps: [saves("wis", undead, effect)],
+    effect: { duration: minutes(1), ...impose("frightened", "incapacitated"), ...whileAble, reminders: [
+      { context: "active", text: "Moves as far from the Cleric as it can on its turns." },
+      { context: "damage", text: "Any later damage ends this on it. Sear Undead does not." }] },
+  }],
+  "classFeature:sear undead|cleric|xphb|5|xphb": [{
+    key: "sear", name: "Sear Undead", with: "turn",
+    steps: [gives({ who: "affected" }, { kind: "damage", damageTypes: ["radiant"], amount: { printed: true } })],
+  }],
+  "classFeature:improved blessed strikes|cleric|xphb|14|xphb": [{
+    key: "vitality", name: "Improved Potent Spellcasting", note: "If you chose Potent Spellcasting. As a Cleric cantrip deals damage: you or somebody within 60 feet.",
+    steps: [gives(one, { kind: "tempHp", amount: { plus: [{ of: "wis", times: 2 }] } })],
+  }],
+  // The older one imposes no condition. What Destroy Undead kills depends on the Challenge Rating, which stays with the table.
+  "classFeature:channel divinity: turn undead|cleric|phb|2|phb": [{
+    key: "turn", name: "Turn Undead", ...channel, note: "Every Undead within 30 feet that sees or hears you.",
+    steps: [saves("wis", undead, effect)],
+    effect: { duration: minutes(1), reminders: [{ context: "active", text: TURNED }, DAMAGE_ENDS] },
+  }],
+
+  // ─── Life ───
+  "subclassFeature:preserve life|cleric|xphb|life|xphb|3|xphb": preserveLife("Bloodied creatures within 30 feet, you too. Nobody above half their Hit Point maximum."),
+  "subclassFeature:channel divinity: preserve life|cleric|phb|life|phb|2|phb": preserveLife(OLD_PRESERVE),
+  "subclassFeature:channel divinity: preserve life|cleric|xphb|life|phb|3|phb": preserveLife(OLD_PRESERVE),
+  "subclassFeature:channel divinity: preserve life|cleric|phb|solidarity (psa)|psa|2|psa": preserveLife(OLD_PRESERVE),
+  "subclassFeature:channel divinity: preserve life|cleric|xphb|solidarity (psa)|psa|3|psa": preserveLife(OLD_PRESERVE),
+
+  // ─── Light ───
+  "subclassFeature:radiance of the dawn|cleric|xphb|light|xphb|3|xphb": radiance("Those you choose within 30 feet. Magical Darkness there is dispelled."),
+  "subclassFeature:channel divinity: radiance of the dawn|cleric|phb|light|phb|2|phb": radiance(OLD_RADIANCE),
+  "subclassFeature:channel divinity: radiance of the dawn|cleric|xphb|light|phb|3|phb": radiance(OLD_RADIANCE),
+  "subclassFeature:improved warding flare|cleric|xphb|light|xphb|6|xphb": [{
+    key: "flare", name: "Improved Warding Flare", note: "With Warding Flare. Whoever was attacked.",
+    steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
+  }],
+  "subclassFeature:corona of light|cleric|xphb|light|xphb|17|xphb": [onSelf("corona", "Corona of Light", own("corona-of-light", "action"), minutes(1),
+    "Bright Light for 60 feet. Enemies in it have Disadvantage on saves against Radiance of the Dawn and spells that deal Fire or Radiant damage. Ends when dismissed.")],
+  "subclassFeature:corona of light|cleric|phb|light|phb|17|phb": [onSelf("corona", "Corona of Light", { timing: "action" }, minutes(1),
+    "Bright light for 60 feet. Enemies in it have Disadvantage on saves against spells that deal Fire or Radiant damage. Ends when dismissed.")],
+
+  // ─── Nature, Tempest, War ───
+  "subclassFeature:channel divinity: charm animals and plants|cleric|phb|nature|phb|2|phb": charm(),
+  "subclassFeature:channel divinity: charm animals and plants|cleric|xphb|nature|phb|3|phb": charm(),
+  "subclassFeature:wrath of the storm|cleric|phb|tempest|phb|1|phb": [{
+    key: "wrath", name: "Wrath of the Storm", ...own("wrath-of-the-storm", "reaction"), note: "Somebody within 5 feet whom you see, as it hits you.",
+    steps: [saves("dex", one, { kind: "damage", damageTypes: ["lightning", "thunder"], amount: { dice: { base: 2, sides: 8 } }, half: true })],
+  }],
+
+  // ─── Trickery and Ambition ───
   "subclassFeature:blessing of the trickster|cleric|xphb|trickery|xphb|3|xphb": blessing("You or somebody willing within 30 feet. It lasts until your Long Rest.", manual),
   "subclassFeature:blessing of the trickster|cleric|phb|trickery|phb|1|phb": blessing("Somebody else who is willing, by touch.", minutes(60)),
   "subclassFeature:invoke duplicity|cleric|xphb|trickery|xphb|3|xphb": [
@@ -26,43 +191,124 @@ export const cleric: ClassUses = {
   "subclassFeature:improved duplicity|cleric|xphb|trickery|xphb|17|xphb": [
     duplicity("duplicity-17", "The Cleric's and allies' attack rolls have Advantage against a creature within 5 feet of it.", { replaces: "duplicity", steps: [gives(self, effect),
       { when: ["ends"], targets: one, test: null, results: [{ on: "always", kind: "heal", amount: LEVEL }] }] })],
-  "subclassFeature:improved warding flare|cleric|xphb|light|xphb|6|xphb": [{
-    key: "flare", name: "Improved Warding Flare", note: "With Warding Flare. Whoever was attacked.",
-    steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
+  "subclassFeature:channel divinity: invoke duplicity|cleric|phb|trickery|phb|2|phb": oldDuplicity(),
+  "subclassFeature:channel divinity: invoke duplicity|cleric|xphb|trickery|phb|3|phb": oldDuplicity(),
+  "subclassFeature:channel divinity: invoke duplicity|cleric|phb|ambition (psa)|psa|2|psa": oldDuplicity(),
+  "subclassFeature:channel divinity: invoke duplicity|cleric|xphb|ambition (psa)|psa|3|psa": oldDuplicity(),
+  "subclassFeature:channel divinity: cloak of shadows|cleric|phb|trickery|phb|6|phb": shadows(),
+  "subclassFeature:channel divinity: cloak of shadows|cleric|phb|ambition (psa)|psa|6|psa": shadows(),
+  "subclassFeature:improved duplicity|cleric|phb|trickery|phb|17|phb": fourDuplicates(),
+  "subclassFeature:improved duplicity|cleric|phb|ambition (psa)|psa|17|psa": fourDuplicates(),
+
+  // ─── Death, Arcana ───
+  "subclassFeature:channel divinity: touch of death|cleric|phb|death|dmg|2|dmg": touchOfDeath(),
+  "subclassFeature:channel divinity: touch of death|cleric|xphb|death|dmg|3|dmg": touchOfDeath(),
+  "subclassFeature:channel divinity: arcane abjuration|cleric|phb|arcana|scag|2|scag": abjuration(),
+  "subclassFeature:channel divinity: arcane abjuration|cleric|xphb|arcana|scag|3|scag": abjuration(),
+  "subclassFeature:fortifying spell|cleric|xphb|arcana|au|3|au": [{
+    key: "fortify", name: "Fortifying Spell", cost: channel.cost, note: "As you cast a spell: one of its targets.",
+    steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 2, sides: 8 }, plus: [{ of: "classLevel" }] } })],
   }],
-  "subclassFeature:corona of light|cleric|xphb|light|xphb|17|xphb": [{
-    key: "corona", name: "Corona of Light", timing: "action", cost: { pool: "corona-of-light", amount: 1 }, steps: [gives(self, effect)],
-    effect: { duration: minutes(1), ...remind("Bright Light for 60 feet. Enemies in it have Disadvantage on saves against Radiance of the Dawn and spells that deal Fire or Radiant damage. Ends when dismissed.") },
+
+  // ─── Forge ───
+  "subclassFeature:blessing of the forge|cleric|phb|forge|xge|1|xge": [{
+    key: "forge", name: "Blessing of the Forge", cost: { pool: "blessing-of-the-forge", amount: 1 },
+    note: "As a Long Rest ends: a nonmagical suit of armor or a Simple or Martial weapon. It lasts until your next Long Rest or your death.",
+    steps: [gives(one, effect)],
+    effect: { duration: manual, endsWhen: ["sourceDead"], variants: [
+      { key: "armor", name: "Armor", rules: remind("Wearing that armor: +1 to AC.") },
+      { key: "weapon", name: "Weapon", rules: remind("With that weapon: +1 to attack and damage rolls.") },
+    ] },
   }],
-  "classFeature:improved blessed strikes|cleric|xphb|14|xphb": [{
-    key: "vitality", name: "Improved Potent Spellcasting", note: "If you chose Potent Spellcasting. As a Cleric cantrip deals damage: you or somebody within 60 feet.",
-    steps: [gives(one, { kind: "tempHp", amount: { plus: [{ of: "wis", times: 2 }] } })],
+
+  // ─── Grave ───
+  "subclassFeature:eyes of the grave|cleric|phb|grave|xge|1|xge": [onSelf("eyes", "Eyes of the Grave", own("eyes-of-the-grave", "action"), next("source", "end"),
+    "Knows where Undead are within 60 feet, unless behind total cover or warded from divination.")],
+  "subclassFeature:channel divinity: path to the grave|cleric|phb|grave|xge|2|xge": oldPathToGrave(),
+  "subclassFeature:channel divinity: path to the grave|cleric|xphb|grave|xge|3|xge": oldPathToGrave(),
+  "subclassFeature:keeper of souls|cleric|phb|grave|xge|17|xge": [{
+    key: "keeper", name: "Keeper of Souls", limit: "turn",
+    note: "When an enemy you see dies within 60 feet: you or somebody within 60 feet, as many Hit Points as its Hit Dice. Not while Incapacitated.",
+    steps: [gives(one, { kind: "heal", amount: "byHand" })],
   }],
-  "classFeature:divine spark|cleric|xphb|2|xphb": [
-    { key: "spark-heal", name: "Divine Spark: heal", ...channel, note: "Somebody else within 30 feet whom you see.",
-      steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },
-    { key: "spark-harm", name: "Divine Spark: harm", ...channel, note: "Somebody else within 30 feet whom you see.",
-      steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [
-        { on: "landed", kind: "damage", damageTypes: ["necrotic", "radiant"], amount: { printed: true }, half: true }] }] },
-  ],
-  "classFeature:turn undead|cleric|xphb|2|xphb": [{
-    key: "turn", name: "Turn Undead", ...channel, note: "Those you choose within 30 feet.",
-    steps: [{ targets: undead, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
-    effect: { duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" }, conditions: [{ name: "frightened" }, { name: "incapacitated" }],
-      endsWhen: ["sourceIncapacitated", "sourceDead"], reminders: [
-        { context: "active", text: "Moves as far from the Cleric as it can on its turns." },
-        { context: "damage", text: "Any later damage ends this on it. Sear Undead does not." }] },
+  "subclassFeature:path to the grave|cleric|xphb|grave|rhw|3|rhw": [{
+    key: "path", name: "Path to the Grave", timing: "bonus action", cost: channel.cost, note: "A creature you see within 30 feet.",
+    steps: [gives(one, effect), { when: ["trigger"], targets: { who: "affected" }, test: null, results: [
+      { on: "always", kind: "damage", damageTypes: ["necrotic", "radiant"], amount: LEVEL }, { on: "always", kind: "end", own: true }] }],
+    effect: { duration: next("source", "start"), ...remind("Disadvantage on attack rolls and saves. A hit of the Cleric or an ally can end it for extra damage: the later step.") },
   }],
-  "classFeature:sear undead|cleric|xphb|5|xphb": [{
-    key: "sear", name: "Sear Undead", with: "turn",
-    steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }] }],
+  "subclassFeature:divine reaper|cleric|xphb|grave|rhw|17|rhw": [{
+    key: "keeper", name: "Keeper of Souls", cost: { pool: "keeper-of-souls", amount: 1 },
+    note: "When an enemy dies within 60 feet: you or somebody you see within 60 feet. Not while Incapacitated. A slot of level 6 or higher gives it back.",
+    steps: [gives(one, { kind: "heal", amount: { plus: [{ of: "classLevel", times: 2 }] } })],
   }],
-  // The older one imposes no condition. What Destroy Undead kills depends on the Challenge Rating, which stays with the table.
-  "classFeature:channel divinity: turn undead|cleric|phb|2|phb": [{
-    key: "turn", name: "Turn Undead", ...channel, note: "Every Undead within 30 feet that sees or hears you.",
-    steps: [{ targets: undead, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
-    effect: { duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" }, reminders: [
-      { context: "active", text: "Flees and stays more than 30 feet away. No Reactions. Its action is Dash, breaking free, or Dodge where it cannot flee." },
-      { context: "damage", text: "Any damage ends this on it." }] },
+
+  // ─── Knowledge ───
+  "subclassFeature:channel divinity: knowledge of the ages|cleric|phb|knowledge|phb|2|phb": knowledge(),
+  "subclassFeature:channel divinity: knowledge of the ages|cleric|xphb|knowledge|phb|3|phb": knowledge(),
+  "subclassFeature:channel divinity: read thoughts|cleric|phb|knowledge|phb|6|phb": thoughts(),
+  "subclassFeature:divine foreknowledge|cleric|xphb|knowledge|frhof|17|frhof": [onSelf("foreknowledge", "Divine Foreknowledge",
+    own("divine-foreknowledge", "bonus action"), minutes(60), "Advantage on D20 Tests.", { note: "A slot of level 6 or higher gives the use back: mark it on the sheet." })],
+
+  // ─── Order, Peace, Twilight ───
+  "subclassFeature:channel divinity: order's demand|cleric|phb|order|tce|2|tce": demand(),
+  "subclassFeature:channel divinity: order's demand|cleric|xphb|order|tce|3|tce": demand(),
+  "subclassFeature:order's wrath|cleric|phb|order|tce|17|tce": [{
+    key: "wrath", name: "Order's Wrath", limit: "turn", note: "As your Divine Strike damages a creature on your turn.",
+    steps: [gives(one, effect), { when: ["trigger"], targets: { who: "affected" }, test: null, results: [
+      { on: "always", kind: "damage", damageTypes: ["psychic"], amount: { dice: { base: 2, sides: 8 } } }, { on: "always", kind: "end", own: true }] }],
+    effect: { duration: next("source", "start"), ...remind("The next hit of an ally deals the later step's damage and ends this.") },
+  }],
+  "subclassFeature:emboldening bond|cleric|phb|peace|tce|1|tce": [bond("bond", 30)],
+  "subclassFeature:expansive bond|cleric|phb|peace|tce|17|tce": [bond("bond-17", 60, { replaces: "bond" })],
+  "subclassFeature:channel divinity: balm of peace|cleric|phb|peace|tce|2|tce": balm(),
+  "subclassFeature:channel divinity: balm of peace|cleric|xphb|peace|tce|3|tce": balm(),
+  "subclassFeature:eyes of night|cleric|phb|twilight|tce|1|tce": [{
+    key: "night", name: "Eyes of Night", ...own("eyes-of-night", "action"),
+    note: "Willing creatures you see within 10 feet, as many as your Wisdom modifier and at least one. A spell slot gives the use back: mark it on the sheet.",
+    steps: [gives(some, effect)], effect: { duration: minutes(60), ...remind("Darkvision 300 feet, shared from the Cleric.") },
+  }],
+  "subclassFeature:channel divinity: twilight sanctuary|cleric|phb|twilight|tce|2|tce": [sanctuary("sanctuary")],
+  "subclassFeature:channel divinity: twilight sanctuary|cleric|xphb|twilight|tce|3|tce": [sanctuary("sanctuary")],
+  "subclassFeature:steps of night|cleric|phb|twilight|tce|6|tce": [onSelf("steps", "Steps of Night", own("steps-of-night", "bonus action"), minutes(1),
+    "A Fly Speed equal to your walking Speed.", { note: "In Dim Light or Darkness." })],
+  "subclassFeature:twilight shroud|cleric|phb|twilight|tce|17|tce": [
+    sanctuary("sanctuary-17", " The Cleric and allies have Half Cover in it: +2 to AC and Dexterity saves.", { replaces: "sanctuary" })],
+
+  // ─── Discipline ───
+  "subclassFeature:atonement|cleric|xphb|discipline|wow|3|wow": [{
+    key: "atonement", name: "Atonement", note: "As a level 1+ spell of yours restores Hit Points: everybody it healed.",
+    steps: [gives(some, effect), { when: ["trigger"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }] }],
+    effect: { duration: next("source", "end"), ...remind("Blessed. When the Cleric deals damage with a spell from a slot, it regains the slot's level in Hit Points.") },
+  }],
+  "subclassFeature:holy bolt|cleric|xphb|discipline|wow|3|wow": [{
+    key: "bolt", name: "Holy Bolt", timing: "bonus action", cost: channel.cost, note: "A creature within 60 feet. On a hit you can heal somebody you see within 60 feet.",
+    steps: [
+      { targets: one, test: { kind: "attack", reach: "ranged" }, results: [{ on: "landed", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 2, sides: 10 }, plus: [{ of: "wis" }] } }] },
+      gives(one, { kind: "heal", if: "the bolt hit", amount: { dice: { base: 1, sides: 10 }, plus: [{ of: "wis" }] } }),
+    ],
+  }],
+  "subclassFeature:luminous barrier|cleric|xphb|discipline|wow|6|wow": [{
+    key: "barrier", name: "Luminous Barrier", timing: "bonus action", cost: channel.cost, note: "Every creature blessed by your Atonement.",
+    steps: [gives(some, { kind: "tempHp", amount: { plus: [{ of: "classLevel" }, { of: "wis" }] } }, effect)],
+    effect: { duration: manual, endsWithoutTempHp: true, ...defend({ resist: allBut() }) },
+  }],
+
+  // ─── Shadow ───
+  "subclassFeature:devouring plague|cleric|xphb|shadow|wow|3|wow": [{
+    key: "plague", name: "Devouring Plague", cost: { pool: "devouring-plague", amount: 1 }, note: "A creature you see within 30 feet that fails a save.",
+    steps: [gives(one, { kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 1, sides: 10 } } }), gives(self, { kind: "heal", amount: "byHand" })],
+  }],
+  "subclassFeature:shadowform|cleric|xphb|shadow|wow|3|wow": [onSelf("shadowform", "Shadowform", { timing: "bonus action", cost: channel.cost }, minutes(1),
+    "Hide as a Bonus Action in Dim Light or Darkness. +1d6 on one damage roll of a spell from a slot that deals Psychic or Necrotic damage. Ends when you deal Radiant damage with a spell.",
+    { effect: { endsWhen: ["sourceIncapacitated"] } })],
+  "subclassFeature:dispersion|cleric|xphb|shadow|wow|6|wow": [{
+    key: "disperse", name: "Dispersion", ...own("dispersion", "reaction"), note: "As an attack roll hits you. Apply it before the damage.", steps: [gives(self, effect)],
+    effect: { duration: next("source", "end"), ...defend({ resist: allBut() }), ...remind("No action, Bonus Action or Reaction. Fly Speed 40 feet."),
+      afterwards: "May spend up to half of all Hit Point Dice, as after a Short Rest." },
+  }],
+  "subclassFeature:vampiric embrace|cleric|xphb|shadow|wow|17|wow": [{
+    key: "embrace", name: "Vampiric Embrace", note: "While in Shadowform, as you roll the extra d6: somebody within 30 feet regains that many.",
+    steps: [gives(one, { kind: "heal", amount: "byHand" })],
   }],
 };
