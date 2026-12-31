@@ -20,7 +20,6 @@ export class DnD5eEventProcessor {
     }
     if (event.type === "useWizard") throw new Error("A Wizard action must be resolved by the server");
     if (event.type === "moveMark") throw new Error("Moving a mark must be resolved by the server");
-    if (event.type === "useBeast") throw new Error("Only the server can resolve a companion action");
     if (event.type === "useMark") throw new Error("A marking cast must be paid for by the server");
     if (event.type === "useReaction") throw new Error("A named reaction must be paid for by the server");
     if (event.type === "useArtificer") throw new Error("An Artificer action must be resolved by the server");

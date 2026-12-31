@@ -31,7 +31,7 @@ import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PoolConnection } from "mysql2/promise";
 import { holdsMark, movableMark, moveMark, recordMarkDrop, withoutLostMarks } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { readRelentlessHunters } from "./rangerFocus.js";
-import { payForBeast, payForMark } from "src/api/pcSheets/pcRangerUse.js";
+import { payForMark } from "src/api/pcSheets/pcRangerUse.js";
 import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
 import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
@@ -371,7 +371,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.pcAuthority = result.pcAuthority;
             return;
         }
-        const sheetUse = events.find(event => event.type === "useBeast" || event.type === "useWizard" || event.type === "useMark" || event.type === "useDruid" || event.type === "useArtificer");
+        const sheetUse = events.find(event => event.type === "useWizard" || event.type === "useMark" || event.type === "useDruid" || event.type === "useArtificer");
         if (sheetUse && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
             throw new Error("Review the current board and submit this sheet action separately.");
         }
@@ -426,7 +426,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "useReaction" || event.type === "moveMark") instanceIds.add(event.values.targetId);
-            if (event.type === "useBeast" || event.type === "useWizard" || event.type === "useMark" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
+            if (event.type === "useWizard" || event.type === "useMark" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "reviewDamage") {
                 const { source, recipients } = event.values;
@@ -503,9 +503,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (!apart && quarryId === undefined && !holdsMark(effects, held)) throw new Error("There is no mark to replace.");
             }
             const before = this.pcAuthority.commandRow(member);
-            const paid = sheetUse.type === "useBeast"
-                ? await payForBeast(this.transaction as PoolConnection, viewer, member, sheetUse.values, before, rosterState(this.state))
-                : sheetUse.type === "useDruid"
+            const paid = sheetUse.type === "useDruid"
                 ? await payForDruid(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : sheetUse.type === "useWizard"
                 ? await payForWizard(this.transaction as PoolConnection, viewer, member, sheetUse.values, before,
@@ -525,7 +523,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (move) {
             this.authorizeEvent(move, user);
             this.effect = this.resolveMarkMove(move.values, user);
-            this.pcAuthority?.moveBeastMark(this.findEntity(move.values.targetId));
         }
         if (use) {
             this.authorizeEvent(use, user);
@@ -723,7 +720,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             // After the Druid pass, whose expiry can itself clear the temporary HP a Defensive Field gave.
             this.pcAuthority?.updateArtificers(this.state, applied);
             if (before) this.pcAuthority?.updatePaladins(this.state, applied, before);
-            if (before) this.pcAuthority?.updateBeasts(this.state, applied, before);
+            if (before) this.pcAuthority?.updateBeasts(this.state);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
             const answers = requested.type === "advanceTurn" ? this.reminderAnswers(requested.values) : [];
             if (passed.length) {
@@ -793,10 +790,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
-        if (requested.type === "useBeast") {
-            if (!this.pcAuthority?.beastChanges.some(row => row.pools)) throw new Error("Missing companion payment");
-            return [];
-        }
         if (requested.type === "useWizard" || requested.type === "useMark" || requested.type === "useDruid" || requested.type === "useArtificer") {
             if (!this.sheetEvents?.length) throw new Error("Missing live sheet payment");
             const applied = this.sheetEvents.flatMap(event => this.applyRequested(event));

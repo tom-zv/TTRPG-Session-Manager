@@ -4,8 +4,7 @@ import type { PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import {
   activeSpecialization, BEASTS, BEAST_ELSEWHERE, beastMastery, beastMax, petFamily, primalBeastCasting, primalBeastStats, primalCompanion, revivalSlots,
 } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { ownerTurn, rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
-import { BeastActions } from "./BeastActions.js";
+import { rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastBody.js";
 import { PET_FAMILIES } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -55,7 +54,7 @@ export function PrimalCompanion({ onOpenInFeatures }: { onOpenInFeatures?: OpenF
   </>;
 }
 
-/** Sends the orders for the present beast and shows how the last one went. */
+/** Sends what is asked of the present beast and shows how the last one went. */
 export function useBeastDesk() {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
@@ -154,7 +153,6 @@ function Body({ desk, grant, beast, level, openFeature }: BodyProps) {
         : beast.returning ? <Returning desk={desk} beast={beast} name={stats.name} /> : <Fallen desk={desk} beast={beast} grant={grant} />}
       {sheet.vitals.currentHp < 1 && <OwnerDown desk={desk} beast={beast} />}
     </Entry>
-    {!!hp && <BeastActions desk={desk} beast={beast} grant={grant} />}
     {older ? <OlderStrike stats={stats} beast={beast} fury={fury} /> : <Strike stats={stats} beast={beast} training={training} fury={fury} />}
     <Specialization grant={grant} beast={beast} level={level} wis={casting.wis} locked={desk.locked} run={desk.run} />
     <Entry title="In combat">
@@ -233,18 +231,16 @@ export function Health({ desk, beast, hp, stats }: {
 }
 
 function Fallen({ desk, beast, grant }: { desk: BeastDesk; beast: PrimalBeast; grant: PrimalBeastGrant }) {
-  const { sheet, context, beastBoard } = usePcSheetAdapter();
-  const board = beastBoard;
+  const { sheet } = usePcSheetAdapter();
   const older = !!grant.printing;
-  const blocked = board && (board.locked || !board.own || rangerUnable(sheet) || !ownerTurn(sheet, beast.turn).action);
+  const blocked = rangerUnable(sheet);
   const [poolId, choose] = useState<PcPoolId>();
   const [within, confirm] = useState(false);
   const slots = revivalSlots(sheet.calculated.pools).filter(pool => pool.current > 0);
   const slot = slots.find(pool => pool.id === poolId);
-  if (isBound(context) && !board) return <p>The beast has fallen. Revive it on your sheet after this encounter, within an hour of its death.</p>;
   return <>
     <p>The beast has fallen. Take {older ? "an" : "a Magic"} action to touch it within an hour of its death and spend any spell slot. It returns after 1 minute with full HP.</p>
-    {blocked && <p>Wait until you can take {older ? "an" : "a Magic"} action on your turn.</p>}
+    {blocked && <p>You can’t take an action right now.</p>}
     <Check checked={within} change={confirm}>I can touch it, and it died within the last hour</Check>
     <Pick<PcPoolId> label="Spend a spell slot" value={poolId} change={choose}
       choices={slots.map(pool => [pool.id, `${pool.kind === "pact" ? "Pact " : ""}Level ${pool.slotLevel} · ${pool.current} of ${pool.capacity} left`])} />
@@ -258,17 +254,10 @@ function Fallen({ desk, beast, grant }: { desk: BeastDesk; beast: PrimalBeast; g
 }
 
 function Returning({ desk, beast, name }: { desk: BeastDesk; beast: PrimalBeast; name: string }) {
-  const { context, beastBoard } = usePcSheetAdapter();
-  const board = beastBoard;
-  const bound = isBound(context) && !board;
-  const waiting = board && beast.returnRound !== undefined &&
-    (board.round < beast.returnRound || board.round === beast.returnRound && !board.own);
   return <>
     <p>The slot is spent. The beast returns with full HP 1 minute after your touch.</p>
-    {waiting && <p>Ready on your turn in round {beast.returnRound}.</p>}
-    {bound && <p className={styles.hint}>Bring it back on your sheet after this encounter.</p>}
     <div className={styles.line}>
-      <Button variant="primary" disabled={desk.locked || bound || waiting || !!(board && board.locked)}
+      <Button variant="primary" disabled={desk.locked}
         onClick={() => void desk.run({ type: "return", stamp: beast.stamp, minutePassed: true }, `${name} has returned with full HP.`)}>1 minute has passed</Button>
     </div>
   </>;

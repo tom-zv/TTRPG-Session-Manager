@@ -114,7 +114,7 @@ export async function prepareReversal(
 
   // Together with the marks, in this transaction. Nothing may be refused after this. Once per character: a second write
   // would start from the locked counts again and take back the first.
-  const { keptArtificer, keptArtificerFields, keptFields, turns, repairs, suspendedRepairs } = plan;
+  const { keptArtificer, keptArtificerFields, keptFields, repairs, suspendedRepairs } = plan;
   const redo = plan.preview.kind === "redo";
   const sequence = redo ? plan.targets : [...plan.targets].reverse();
   for (const entityId of new Set([...plan.pools.keys(), ...plan.paladins.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), ...plan.monks.keys(),
@@ -130,19 +130,19 @@ export async function prepareReversal(
     const fields = plan.artificerFields.get(entityId) ?? [];
     const paladin = plan.paladins.get(entityId);
     const druid = plan.druids.get(entityId);
-    const beast = plan.beasts.get(entityId);
+    const companionHidden = plan.beasts.get(entityId);
     // Null removes the Monk state, so only an absent entry means no change.
     const monk = plan.monks.get(entityId);
     const casts = plan.casts.get(entityId);
     const state = plan.wizards.get(entityId);
-    if (!beast && !casts && !state && !stands && !reactions.length && !fields.length && !druid && monk === undefined && paladin === undefined) continue;
+    if (companionHidden === undefined && !casts && !state && !stands && !reactions.length && !fields.length && !druid && monk === undefined && paladin === undefined) continue;
     pcAuthority.restorePools(entityId, stands ?? new Map(), {
       redo,
       ...((reactions.length || fields.length) && { artificer: { reactions, fields } }),
       ...((casts || state) && { wizard: { casts, state } }),
       ...(druid && { druid }),
       ...(paladin !== undefined && { paladin }),
-      ...(beast && { beast }),
+      ...(companionHidden !== undefined && { companionHidden }),
       ...(monk !== undefined && { monk }),
     });
   }
@@ -169,8 +169,7 @@ export async function prepareReversal(
         ...(keptArtificerFields.length && { keptArtificerFields }),
         ...(repairs.length && { repairs }),
         ...(suspendedRepairs.length && { suspendedRepairs }),
-        ...(keptFields.length && { keptFields }),
-        ...(turns.length && { turns }) },
+        ...(keptFields.length && { keptFields }) },
       pcAuthority: bindings.filter(binding => involved.has(binding.instanceId)),
       changes: [], readKeys: [], writeKeys: [],
     }, transaction);

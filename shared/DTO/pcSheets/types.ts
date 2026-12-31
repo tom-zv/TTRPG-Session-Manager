@@ -7,7 +7,7 @@ import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./war
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
-import type { BeastMastery, BondedBeast, CompanionBeastChoice, Drake, DrakeGrant, DrakeTurn, PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
+import type { BeastMastery, BondedBeast, CompanionBeastChoice, Drake, DrakeGrant, PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
 import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
@@ -618,8 +618,6 @@ export interface PcPlayState {
   /** The 2014 Beast Master's companion. Never beside a `primalBeast`. */
   bondedBeast?: BondedBeast;
   drake?: Drake;
-  /** Only on a bound Drakewarden. */
-  drakeTurn?: DrakeTurn;
   /** As `beastOnReset`. */
   drakeOnReset?: Drake;
   /** Only while the corresponding FTD counter is absent after a build change. */

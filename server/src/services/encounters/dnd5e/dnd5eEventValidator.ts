@@ -1,4 +1,3 @@
-import { beastBoardAction } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
 import type { EffectRules } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
@@ -361,11 +360,6 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "useWizard": {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId) && checked.ok && wizardBoardCommand(checked.value);
-    }
-    case "useBeast": {
-      const checked = validatePcSheetCommand(values.command);
-      return Object.keys(e).length === 2 && Object.keys(values).length === 2 && rosterId(values.targetId)
-        && checked.ok && checked.value.kind === "primalBeast" && beastBoardAction(checked.value.action);
     }
     case "useMark": {
       const checked = validatePcSheetCommand(values.command);

@@ -6,7 +6,6 @@ import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
-export type BeastRequest = Extract<DnD5eEncounterEvent, { type: "useBeast" }>["values"]["command"];
 export type MarkRequest = Omit<Extract<DnD5eEncounterEvent, { type: "useMark" }>["values"], "targetId">;
 export type MarkMoveRequest = Omit<Extract<DnD5eEncounterEvent, { type: "moveMark" }>["values"], "targetId">;
 
@@ -29,9 +28,6 @@ export class DnD5eCombatActions {
   /** Pays for a named reaction, marks it and records it, or does none of it. `openingVersion` is the board the user saw. Rejects with the reason. */
   useWizard = (targetId: number, command: WizardLiveCommand, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useWizard", values: { targetId, command } }, openingVersion);
-
-  useBeast = (targetId: number, command: BeastRequest, openingVersion: number): Promise<void> =>
-    this.sendFrom({ type: "useBeast", values: { targetId, command } }, openingVersion);
 
   /** Casts Hunter's Mark on a quarry, or a spell that takes the place of the caster's mark. */
   useMark = (targetId: number, mark: MarkRequest, openingVersion: number): Promise<void> =>

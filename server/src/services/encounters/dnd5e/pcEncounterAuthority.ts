@@ -3,11 +3,8 @@ import { ConflictError } from "src/api/HttpErrors.js";
 import type { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
-import { beastChange, putBeast, vanishDrake, type BeastChange } from "./history/beastHistory.js";
-import { liveCompanion, mayKeepCompanionTurn, rangerDiedOnBoard, withCompanionTurn, type CompanionTurn, type LiveCompanion } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { passDrakeTurn } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
-import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
-import { companionTurn, paladinCosts } from "shared/domain/encounters/dnd5e/pcOwnerTurn.js";
+import { hideCompanion, presentCompanion, releaseCompanion, showCompanion, type BeastChange } from "./history/beastHistory.js";
+import { rangerDiedOnBoard } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { enterPaladinRound } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
 import { bloodReserve, carryPaladinHp, privatePaladinHp } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
@@ -22,7 +19,7 @@ import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
-  readRangerPrintings, lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
+  lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
 import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
@@ -52,14 +49,6 @@ import { druidChange, restoreDruidState, type DruidChange } from "./history/drui
 import { bindGuardian, bindSymbiosis, druidBoardArmor, druidBoardEffects } from "./druidBoard.js";
 import { enterDruidRound } from "shared/domain/encounters/dnd5e/pcDruid/timing.js";
 import { pcDruid } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
-
-/** What only the turn it happened on can use. */
-function withoutOffer(turn: CompanionTurn | undefined) {
-  const next = { ...turn };
-  delete next.markedHit;
-  delete next.spell;
-  return next;
-}
 
 interface LivePc {
   campaignId: number;
@@ -144,7 +133,7 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
     return { authority: { kind: "other-scope" }, liveActions: false };
   }
   const authority = livePcAuthority(snapshot, instance, row.play);
-  if (mayKeepCompanionTurn(row.build, row.play) || row.build && paladinOf(row.build)) authority.combat.ownTurn = boundTurn(snapshot, instance.instanceId);
+  if (row.build && paladinOf(row.build)) authority.combat.ownTurn = boundTurn(snapshot, instance.instanceId);
   return {
     authority: {
       ...authority,
@@ -171,7 +160,6 @@ interface LockedPc {
   carriedHpChanged: boolean;
   maxHpChanged: boolean;
   playChanged: boolean;
-  companion?: LiveCompanion;
   bindingChanged?: boolean;
   restoredStamps?: Map<PcPoolId, number | null>;
   scores: DnD5eEntityDetails["abilityScores"];
@@ -219,24 +207,9 @@ interface BindingTransition {
 function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: BindingTransition) {
   const { reset, round } = options;
   if (!binding && pc.row.play) {
-    const play = pc.row.play;
-    const body = play.primalBeast ?? (reset ? play.beastOnReset : undefined);
-    if (play.beastOnReset || play.drakeOnReset || play.drakeTurn || play.bondedBeast?.turn || body?.turn || body?.returnRound) {
-      const next = { ...play };
-      if (reset && play.drakeOnReset) next.drake ??= play.drakeOnReset;
-      delete next.drakeOnReset;
-      delete next.drakeTurn;
-      if (next.bondedBeast) {
-        next.bondedBeast = { ...next.bondedBeast };
-        delete next.bondedBeast.turn;
-      }
-      delete next.beastOnReset;
-      if (body) {
-        next.primalBeast = { ...body };
-        delete next.primalBeast.turn;
-        delete next.primalBeast.returnRound;
-      }
-      pc.row.play = next;
+    const play = releaseCompanion(pc.row.play, reset);
+    if (play !== pc.row.play) {
+      pc.row.play = play;
       pc.playChanged = true;
     }
   }
@@ -342,7 +315,8 @@ export interface PcEncounterChanges {
 
 /** What a reversal puts back beside the pool counts. Each class has its own named field. */
 export interface RestorePoolExtras {
-  beast?: BeastChange["after"];
+  /** Whether its Ranger's death hides the companion. */
+  companionHidden?: boolean;
   redo: boolean;
   artificer?: { reactions?: ArtificerReaction[]; fields?: ArtificerFieldChange[] };
   druid?: DruidChange["after"];
@@ -386,19 +360,16 @@ export class PcEncounterAuthority {
    * character, continue the class passes from the paid sheet. */
   stageCommand(
     { templateId: entityId, instanceId }: DnD5eEntityState, before: PcSheetRow, after: PcSheetRow,
-    use: { kind: "druid" | "wizard" | "mark" | "beast"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
+    use: { kind: "druid" | "wizard" | "mark"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
     { boardConsequences = false } = {},
   ) {
     const pc = this.pcs.get(entityId);
     if (!pc || !this.isBound(entityId, instanceId)) throw new Error("Missing bound character");
-    const beast = after.play && beastChange(entityId, instanceId, before, after.play, use.kind === "beast" ? use.pools : undefined, use.kind !== "beast");
-    if (beast) this.beastChanges.push(beast);
-    const sibling = use.kind === "beast" ? undefined : use.kind;
-    const change = druidChange(entityId, instanceId, before, after, use.kind === "druid" ? use.pools : [], sibling);
+    const change = druidChange(entityId, instanceId, before, after, use.kind === "druid" ? use.pools : [], use.kind);
     if (change) this.druidChanges.push(change);
-    const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" || use.kind === "mark" ? use.pools : [], sibling);
+    const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" || use.kind === "mark" ? use.pools : [], use.kind);
     if (wizard) this.wizardChanges.push(wizard);
-    const paladin = after.play && paladinChange(entityId, instanceId, before, after.play, sibling);
+    const paladin = after.play && paladinChange(entityId, instanceId, before, after.play, use.kind);
     if (paladin) this.paladinChanges.push(paladin);
     const field = before.play && artificerFieldChange(entityId, instanceId, before.play, after.play ?? undefined,
       before.buildRevision, use.kind === "field");
@@ -411,55 +382,18 @@ export class PcEncounterAuthority {
     if (!boardConsequences) this.written.add(entityId);
   }
 
-  private changeBeast(pc: LockedPc, id: number, play: PcPlayState, pools?: PoolFact[]) {
-    const change = beastChange(pc.entityId, id, pc.row, play, pools);
-    if (!change) return;
-    this.beastChanges.push(change);
-    pc.row.play = play;
-    if (pc.row.playRevision === pc.original.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
-    pc.playChanged = true;
-  }
-
-  moveBeastMark({ templateId, instanceId }: DnD5eEntityState) {
-    const pc = this.pcs.get(templateId);
-    const play = pc?.row.play;
-    if (!pc?.companion || !play || !this.isBound(templateId, instanceId)) return;
-    const turn = companionTurn(play);
-    if (turn?.bonus || paladinCosts(play.paladin).bonus) throw new Error("Your Bonus Action is spent.");
-    this.changeBeast(pc, instanceId, withCompanionTurn(play, pc.companion, { ...turn, bonus: true }), []);
-  }
-
-  updateBeasts(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: RosterState) {
+  /** Only its Ranger's death touches a companion here. A 2014 companion outlives its Ranger. */
+  updateBeasts(state: DnD5eEncounterState) {
     if (state.phase !== "running" || this.selection !== state.id) return;
-    const turn = classTurn(before, rosterState(state), applied);
-    const ended = turn && currentSlot(before)?.memberIds;
     for (const member of state.entityStates) {
-      const { templateId, instanceId } = member;
-      const pc = this.pcs.get(templateId);
-      const play = pc?.row.play;
-      const { companion } = pc ?? {};
-      if (!pc || !play || !companion || !this.isBound(templateId, instanceId)) continue;
-      let next = play;
-      // A 2014 companion outlives its Ranger.
-      if (rangerDiedOnBoard(member, this.now)) {
-        if (play.primalBeast) next = putBeast(play, { beast: play.primalBeast, vanished: true });
-        else if (play.drake) next = vanishDrake(play, play.drake);
-      }
-      if (turn) {
-        const started = turn.memberIds.includes(instanceId);
-        const clock = (held: CompanionTurn | undefined) => {
-          const left = started ? {} : withoutOffer(held);
-          return Object.keys(left).length ? left : undefined;
-        };
-        // A body that its Ranger's death hides keeps its clock, for a correction of that death.
-        const { beastOnReset: hidden } = next;
-        if (hidden?.turn) next = putBeast(next, { beast: { ...hidden, turn: clock(hidden.turn) }, vanished: true });
-        else if (companion.kind === "drake") {
-          next = withCompanionTurn(next, companion,
-            passDrakeTurn(next.drakeTurn, !!(next.drake ?? next.drakeOnReset), { ended: !!ended?.includes(instanceId), started }));
-        } else if (companionTurn(next)) next = withCompanionTurn(next, companion, clock(companionTurn(next)));
-      }
-      this.changeBeast(pc, instanceId, next);
+      const { templateId: entityId, instanceId } = member;
+      const pc = this.pcs.get(entityId);
+      const companion = pc?.row.play && presentCompanion(pc.row.play);
+      if (!pc?.row.play || !companion || !this.isBound(entityId, instanceId) || !rangerDiedOnBoard(member, this.now)) continue;
+      this.beastChanges.push({ entityId, instanceId, stamp: companion.stamp });
+      pc.row.play = hideCompanion(pc.row.play);
+      if (pc.row.playRevision === pc.original.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
+      pc.playChanged = true;
     }
   }
 
@@ -640,7 +574,7 @@ export class PcEncounterAuthority {
     play = restoreWizardState(play, wizard?.state);
     play = restoreDruidState(play, druid);
     play = restorePaladinState(play, extras?.paladin);
-    if (extras?.beast) play = putBeast(play, extras.beast);
+    if (extras?.companionHidden !== undefined) play = extras.companionHidden ? hideCompanion(play) : showCompanion(play);
     if (!stands.size && play === current && !druid && monk === undefined) return;
     const spent = { ...play.spent };
     for (const [poolId, stand] of stands) setSpentCount(spent, poolId, stand.spent);
@@ -682,16 +616,6 @@ export class PcEncounterAuthority {
     previous: DnD5eEncounterState, additions: Iterable<number>, mayStart: boolean,
   ) {
     const authority = await PcEncounterAuthority.load(db, campaign, previous, additions, mayStart, true);
-    let printed;
-    for (const pc of authority.pcs.values()) {
-      const { build, play } = pc.row;
-      if (!build || !mayKeepCompanionTurn(build, play)) continue;
-      printed ??= await readRangerPrintings(db);
-      const held = play ?? initialPcPlayState();
-      // A body that its Ranger's death hides still says whose turn is counted.
-      const drake = held.drake ?? held.drakeOnReset;
-      pc.companion = liveCompanion({ build, play: { ...held, drake, primalBeast: held.primalBeast ?? held.beastOnReset }, ranger: pcRangerGrants(build, printed, drake) });
-    }
     if (!mayStart) return authority;
     for (const pc of authority.pcs.values()) {
       // An allowance can depend on equipment even though it only recharges on a long rest.
@@ -1066,7 +990,7 @@ export class PcEncounterAuthority {
         if (!instance) continue;
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
           instance.inReserve !== previous.inReserve ? "sheet" :
-          !(row.build && (pc.companion || pcDruid(row.build) || paladinOf(row.build)) && boundTurn(next, instance.instanceId) !== boundTurn(pc.live.snapshot, instance.instanceId)) &&
+          !(row.build && (pcDruid(row.build) || paladinOf(row.build)) && boundTurn(next, instance.instanceId) !== boundTurn(pc.live.snapshot, instance.instanceId)) &&
           sameJson(combatProjection(next, instance), combatProjection(pc.live.snapshot, previous)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";

@@ -91,8 +91,7 @@ test("an unbound duplicate cannot change drake HP or use its Breath", async () =
   const { user } = await open(reprojectSheet(present(), { context: { ...context, capabilities: { ...context.capabilities, commands: ["spendPool"] } } }));
   await user.type(screen.getByRole("spinbutton", { name: "Amount" }), "4");
   expect(button("Damage")).toBeDisabled();
-  expect(screen.queryByRole("button", { name: /Use Breath/ })).toBeNull();
-  expect(screen.getByText(/Use Drake’s Breath from My Sheet/)).toBeVisible();
+  expect(button(/Use Breath/)).toBeDisabled();
   expect(screen.getByText(/This copy doesn’t hold/)).toBeVisible();
 });
 

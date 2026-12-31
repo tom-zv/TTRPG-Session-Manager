@@ -83,9 +83,6 @@ describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's 
     const hit = await app.read();
     expect(hit.play.primalBeast?.hp).toBe(beast.hp);
     await app.command({ kind: "primalBeast", action: { type: "damage", stamp: beast.stamp, amount: 3 }, expected: hit.revisions }).expect(200);
-    await t.refused(async () => t.send([{ type: "useBeast", values: { targetId: captain, command: {
-      kind: "primalBeast", action: { type: "reaction", stamp: beast.stamp }, expected: (await app.read()).revisions,
-    } } }], undefined, true));
     await t.correct(true);
     expect((await app.read()).play.primalBeast?.hp).toBe(beast.hp - 3);
     expect(await t.checks()).toHaveLength(due);

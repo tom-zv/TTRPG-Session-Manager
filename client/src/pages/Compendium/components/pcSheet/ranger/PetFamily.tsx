@@ -4,7 +4,7 @@ import { needsMasteryAnswer } from "shared/domain/encounters/dnd5e/pcBeastMaster
 import { PET_FAMILIES, PET_FAMILY_IDS, SPECIALIZATIONS, type PetFamily } from "shared/domain/encounters/dnd5e/pcPetFamilies.js";
 import { BEASTS, beastMastery, petFamily } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { Button } from "src/components/Button/Button.js";
-import { isBound, usePcSheetAdapter } from "../adapter.js";
+import { usePcSheetAdapter } from "../adapter.js";
 import { Check, Entry, Pick } from "../artificer/Controls.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import styles from "../artificer/Workshop.module.css";
@@ -81,37 +81,28 @@ export function MasteryNote() {
     : `The beast’s ${property} waits until the Weapon Mastery that pays for it is chosen again in Build.`}</p>;
 }
 
-/** Beast Mastery's specialization. Distance, hits and the Ranger's own numbers stay with the table. */
+/** Beast Mastery's specialization. Hits and the Ranger's own numbers stay with the table. */
 export function Specialization({ grant, beast, level, wis, locked, run }: {
   grant: PrimalBeastGrant; beast: PrimalBeast; level: number; wis: number; locked: boolean;
   run(action: PrimalBeastAction, describe: string): Promise<boolean>;
 }) {
-  const { sheet, context, beastBoard } = usePcSheetAdapter();
+  const { sheet } = usePcSheetAdapter();
   const pet = petFamily(grant, beast);
   if (!pet || !grant.warcraft?.specialized) return null;
-  const { stamp, apart } = beast;
   const { name, spell, range, concentration } = SPECIALIZATIONS[pet.specialization];
   const spent = !!sheet.play.beastSpellSpent;
-  const bound = isBound(context);
-  return <Entry title={`${name} · Pet Specialization`} meta={apart ? "Out of range" : "Within 60 ft."}>
-    <Check checked={!apart} disabled={locked}
-      change={within => void run({ type: "distance", stamp, within }, within ? `The beast is within 60 ft. ${name} works.` : `The beast is out of range. ${name} stops.`)}>
-      The beast is within 60 ft. of me
-    </Check>
-    {apart ? <p className={styles.hint}>{name} and {spell} wait until it is.</p> : <>
-      {pet.specialization === "cunning" && <p>Your Speed and all of the beast’s speeds are 10 ft. higher. The beast’s are counted above. Add yours at the table.</p>}
-      {pet.specialization === "ferocity" && <p>When the beast is Bloodied and its Strike hits, you and the beast each regain HP equal to your Wisdom modifier ({formatModifier(wis)}).</p>}
-      {pet.specialization === "tenacity" && <p>Both HP maximums are {level} higher. The beast’s is counted above. Yours is {ownMaximum(sheet, level)}: keep it at the table.</p>}
-      <p>{spell} · The beast can cast it as its action without components, on itself and on you if you are {range === "touch" ? "within its touch." : `within ${range}`} Once per Long Rest, whichever beast you have.
-        {concentration && " It concentrates on the spell itself, so your own concentration stays."}</p>
-    </>}
-    {bound ? (spent || !apart && !!beast.hp) && <p className={styles.hint}>{spent ? "Beast’s spell used" : beastBoard ? "Choose the spell as the beast’s action in Companion turn." : "Use My Sheet on the bound copy to have it cast."}</p>
-      : <div className={styles.line}>
-        <Button size="sm" disabled={locked || spent || !!apart || !beast.hp}
-          onClick={() => void run({ type: "spell", stamp }, `The beast cast ${spell}. It can cast again after your next Long Rest.`)}>
-          {spent ? "Beast’s spell used" : `Beast casts ${spell}`}
-        </Button>
-      </div>}
+  return <Entry title={`${name} · Pet Specialization`} meta="Within 60 ft.">
+    {pet.specialization === "cunning" && <p>Your Speed and all of the beast’s speeds are 10 ft. higher. The beast’s are counted above. Add yours at the table.</p>}
+    {pet.specialization === "ferocity" && <p>When the beast is Bloodied and its Strike hits, you and the beast each regain HP equal to your Wisdom modifier ({formatModifier(wis)}).</p>}
+    {pet.specialization === "tenacity" && <p>Both HP maximums are {level} higher. The beast’s is counted above. Yours is {ownMaximum(sheet, level)}: keep it at the table.</p>}
+    <p>{spell} · The beast can cast it as its action without components, on itself and on you if you are {range === "touch" ? "within its touch." : `within ${range}`} Once per Long Rest, whichever beast you have.
+      {concentration && " It concentrates on the spell itself, so your own concentration stays."}</p>
+    <div className={styles.line}>
+      <Button size="sm" disabled={locked || spent || !beast.hp}
+        onClick={() => void run({ type: "spell", stamp: beast.stamp }, `The beast cast ${spell}. It can cast again after your next Long Rest.`)}>
+        {spent ? "Beast’s spell used" : `Beast casts ${spell}`}
+      </Button>
+    </div>
   </Entry>;
 }
 const ownMaximum = ({ vitals: { maxHp } }: PcSheet, level: number) => `${maxHp + level} in place of ${maxHp}`;

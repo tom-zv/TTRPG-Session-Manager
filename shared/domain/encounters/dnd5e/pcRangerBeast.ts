@@ -1,17 +1,14 @@
 import type { DnD5eEntityState } from "./entity.js";
-import { beastOrder, commandBeast, ownerTurn, planBeastOrder, rangerUnable, type BeastBoard } from "./pcBeastTurn.js";
-import type { BeastDamage, BeastFamilyChoice, BeastForm, BeastTurn, DrakeTurn, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
+import type { BeastDamage, BeastFamilyChoice, BeastForm, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { hasFoeSlayer } from "./pcRangerFocus.js";
 import { beastBranch, beastFeature, olderCompanion, type BeastPrintings } from "./pcBeastAwards.js";
 import {
-  BEAST_GONE, changeBeastHp, refuseBeast, restBeastFully, spendBeastDice, type BeastFailure, type BeastPlan,
+  BEAST_GONE, changeBeastHp, rangerUnable, refuseBeast, restBeastFully, spendBeastDice, type BeastFailure, type BeastPlan,
 } from "./pcBeastBody.js";
 import { answerMastery, followBeastMastery, masteryState, needsMasteryAnswer, settleBeastMastery, spentMastery } from "./pcBeastMastery.js";
 import { linkedBeastPools, withOneBeastSpell } from "./pcBeastSpell.js";
 import { bondedMax, planBondedBeast, restBondedBeast, type BondOptions } from "./pcBondedBeast.js";
 import { pcSpellItemBonuses } from "./pcCastingItems.js";
-import { pcIncapacitated } from "./pcConditions.js";
 import { drakeCompanion, planDrake, restDrake, settleDrake } from "./pcDrakewarden.js";
 import { pcHeldMasteries } from "./pcMastery.js";
 import { PET_FAMILIES, sameFamily, SPECIALIZATIONS, type BeastSpecialization } from "./pcPetFamilies.js";
@@ -78,11 +75,7 @@ export function primalBeastGrants(build: PcBuild, printed: BeastPrintings): Prim
       ...(earned(15, older ? printed.olderShare : printed.share) && { share: true as const }),
     };
     if (older) return [{ classId: id, featureId: feature.id, printing: older.printing, ...awards, ...(form && { form }) }];
-    const revised = {
-      ...awards,
-      ...(printed.classes && hasFoeSlayer(build, { ...printed, classes: printed.classes }) && { markDie: "1d10" as const }),
-    };
-    return [{ classId: id, featureId: feature.id, ...revised, ...(form && { form }), ...(warcraft && { warcraft: {
+    return [{ classId: id, featureId: feature.id, ...awards, ...(form && { form }), ...(warcraft && { warcraft: {
       ...(specialized && { specialized: true as const }), masteries: pcHeldMasteries(build),
     } }) }];
   });
@@ -121,49 +114,12 @@ export function bondedCompanion(sheet: Pick<PcSheet, "ranger" | "play" | "build"
   return { grant, level, beast };
 }
 
-/** The one companion of the character with the part of the sheet that holds it. A Drakewarden has a turn even with no drake. */
-export function liveCompanion(sheet: Pick<PcSheet, "ranger" | "play" | "build">) {
-  const drake = drakeCompanion(sheet);
-  if (drake) return { kind: "drake" as const, ...drake };
-  const bonded = bondedCompanion(sheet);
-  if (bonded) return { kind: "bonded" as const, ...bonded };
-  const primal = primalCompanion(sheet);
-  return primal && { kind: "primal" as const, ...primal };
-}
-
-/** Whether a bound sheet could keep a companion's turn, before its grants are read. */
-export const mayKeepCompanionTurn = (build: PcBuild | null, play: PcPlayState | null) =>
-  !!(play?.primalBeast ?? play?.beastOnReset ?? play?.bondedBeast ?? play?.drake ?? play?.drakeTurn ?? play?.drakeOnReset)
-  || !!build?.pools.some(pool => pool.resourceKey === "drake-s-breath");
-
-export type LiveCompanion = NonNullable<ReturnType<typeof liveCompanion>>;
-export type CompanionTurn = BeastTurn & Pick<DrakeTurn, "due">;
-
-/** `turn` as the new record of that companion. A drake's is kept beside its body. */
-export function withCompanionTurn(play: PcPlayState, { kind, grant: { classId, featureId } }: Pick<LiveCompanion, "kind"> & { grant: Pick<PrimalBeastGrant, "classId" | "featureId"> }, turn: CompanionTurn | undefined): PcPlayState {
-  const next = { ...play };
-  const kept = !!turn && Object.values(turn).some(value => value !== undefined);
-  const put = <T extends { turn?: BeastTurn }>(beast: T): T => {
-    const body = { ...beast };
-    if (kept) body.turn = turn;
-    else delete body.turn;
-    return body;
-  };
-  if (kind === "primal" && next.primalBeast) next.primalBeast = put(next.primalBeast);
-  if (kind === "bonded" && next.bondedBeast) next.bondedBeast = put(next.bondedBeast);
-  if (kind === "drake") {
-    if (kept) next.drakeTurn = { ...turn, classId, featureId };
-    else delete next.drakeTurn;
-  }
-  return next;
-}
-
 /** The family of a Hunter's present beast. */
 export const petFamily = (grant: PrimalBeastGrant, beast?: PrimalBeast) => grant.warcraft && beast?.family ? PET_FAMILIES[beast.family] : undefined;
 
-/** The specialization that works now: Beast Mastery at level 6, with a family beast within 60 feet. */
+/** The specialization that works now: Beast Mastery at level 6, with a family beast. */
 export const activeSpecialization = (grant: PrimalBeastGrant, beast?: PrimalBeast): BeastSpecialization | undefined =>
-  grant.warcraft?.specialized && !beast?.apart ? petFamily(grant, beast)?.specialization : undefined;
+  grant.warcraft?.specialized ? petFamily(grant, beast)?.specialization : undefined;
 
 /** The mastery a Hunter gave up, the weapon that pays for it now, the property of the family it was given up for, and
  * whether the present beast is of that family and gains it. */
@@ -235,7 +191,7 @@ export function rangerDiedOnBoard(member: DnD5eEntityState, now: number) {
 }
 
 export const primalBeastMax = (form: BeastForm, level: number) => BEASTS[form].hp * (level + 1);
-/** The maximum of the body as it is now. Tenacity adds the Ranger level while both are within 60 feet. */
+/** The maximum of the body as it is now. Tenacity adds the Ranger level. */
 export const beastMax = (grant: PrimalBeastGrant, beast: PrimalBeast, level: number) =>
   primalBeastMax(beast.form, level) + (activeSpecialization(grant, beast) === "tenacity" ? level : 0);
 const modifier = (score: number) => Math.floor((score - 10) / 2);
@@ -275,9 +231,7 @@ export const revivalSlots = (pools: readonly PcPoolView[]) =>
 
 /** A quick sheet of a copy that does not hold the character's sheet. */
 export const BEAST_ELSEWHERE = "This copy doesn’t hold the character’s sheet. Use the copy that does, or the full sheet.";
-export const BEAST_IN_COMBAT = "Your Primal Companion can’t be summoned, replaced or revived from the sheet during an encounter.";
-
-export const BEAST_SPELL_IN_COMBAT = "Record the beast’s spell in Companion turn on My Sheet of the running encounter.";
+const BEAST_IN_COMBAT = "Your Primal Companion can’t be summoned during an encounter.";
 
 /** The Strike's damage as asked: a revised beast's type is chosen, TCE prints its own. */
 function damageOf({ printing }: PrimalBeastGrant, form: BeastForm, damage: BeastDamage | true | undefined): { damage?: BeastDamage } | BeastFailure {
@@ -300,9 +254,9 @@ function body(sheet: PcSheet, grant: PrimalBeastGrant, level: number, damage: Be
   return { ...next, hp: beastMax(grant, next, level) };
 }
 
-export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend: (poolId: PcPoolId) => BeastPlan, options: BondOptions & { beastLive?: BeastBoard } = {}): BeastPlan {
+export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend: (poolId: PcPoolId) => BeastPlan, options: BondOptions = {}): BeastPlan {
   const drake = drakeCompanion(sheet);
-  if (drake) return planDrake(sheet, drake, action, spend, options.beastLive);
+  if (drake) return planDrake(sheet, drake, action, spend);
   if (action.type === "summonDrake" || action.type === "breath") return refuseBeast("Only a Drakewarden can do that.");
   const bonded = bondedCompanion(sheet);
   if (bonded) return planBondedBeast(sheet, bonded, action, options);
@@ -310,18 +264,10 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
   if (!companion) return refuseBeast("Primal Companion comes from the Beast Master at Ranger level 3.");
   const { grant, level, beast } = companion;
   if (action.type === "bond") return refuseBeast("A Primal Companion is summoned. Only the 2014 Ranger’s Companion is an existing beast.");
-  const persistent = sheet.context.authority.kind === "persistent";
-  const board = sheet.context.authority.kind === "live" ? options.beastLive : undefined;
-  if (beastOrder(action)) {
-    if (!board) return refuseBeast("Use My Sheet on the running board.", "liveAuthority");
-    if (!beast || beast.stamp !== action.stamp) return refuseBeast(BEAST_GONE, "stale");
-    const turn = planBeastOrder(sheet, grant, beast, action, board);
-    return "ok" in turn ? turn : { change: { play: { ...sheet.play, primalBeast: { ...beast, turn } } } };
-  }
-  if (!persistent && !board && (action.type === "summon" || action.type === "revive" || action.type === "return")) return refuseBeast(BEAST_IN_COMBAT, "liveAuthority");
   const store = (next: PrimalBeast, play = sheet.play): BeastPlan => ({ change: { play: { ...play, primalBeast: next } } });
 
   if (action.type === "summon") {
+    if (sheet.context.authority.kind !== "persistent") return refuseBeast(BEAST_IN_COMBAT, "liveAuthority");
     if (beast) return refuseBeast("You already have a beast. Replace it when you finish a Long Rest.");
     if (sheet.vitals.currentHp < 1 || rangerDied(sheet.vitals)) return refuseBeast("Recover first. You can’t summon a beast at 0 HP.");
     if (action.mastery && grant.warcraft && !masteryState(sheet.play, grant).open) return refuseBeast("You can change this mastery when you finish a Long Rest.");
@@ -341,45 +287,22 @@ export function planPrimalBeast(sheet: PcSheet, action: PrimalBeastAction, spend
       return { change: { play: withoutPrimalBeast(sheet.play) } };
     case "revive": {
       if (hp || beast.returning) return refuseBeast(hp ? "The beast has not fallen." : "The slot is already spent. The beast returns after 1 minute.");
-      if (board ? !board.own || rangerUnable(sheet) : pcIncapacitated(sheet.vitals)) return refuseBeast(`You can’t take ${grant.printing ? "an" : "a Magic"} action right now.`);
+      if (rangerUnable(sheet)) return refuseBeast(`You can’t take ${grant.printing ? "an" : "a Magic"} action right now.`);
       if (!revivalSlots(sheet.calculated.pools).some(pool => pool.id === action.poolId)) return refuseBeast("Choose a spell slot.", "resource");
-      if (board && !ownerTurn(sheet, beast.turn).action) return refuseBeast("The Magic action needs your action.");
       const paid = spend(action.poolId);
-      return "ok" in paid ? paid : store({ ...beast, returning: true, ...(board && {
-        returnRound: board.round + 10, turn: { ...beast.turn, action: "magic" as const },
-      }) }, paid.change.play);
+      return "ok" in paid ? paid : store({ ...beast, returning: true }, paid.change.play);
     }
     case "return": {
       if (!beast.returning) return refuseBeast("Touch the fallen beast and spend a spell slot first.");
       const next = { ...beast };
-      if (board && beast.returnRound !== undefined && (board.round < beast.returnRound || board.round === beast.returnRound && !board.own)) {
-        return refuseBeast("Wait for a full minute after the touch.");
-      }
-      delete next.returnRound;
       delete next.returning;
-      // The Ranger touched it, so it returns beside them.
-      delete next.apart;
       return store({ ...next, hp: beastMax(grant, next, level) });
-    }
-    case "distance": {
-      if (!grant.warcraft?.specialized || !pet) return refuseBeast("Only Beast Mastery’s specialization depends on this distance.");
-      const next = { ...beast };
-      delete next.apart;
-      if (!action.within) next.apart = true;
-      // HP above a lowered maximum are gone, and coming back restores only the maximum.
-      return store({ ...next, hp: Math.min(beast.hp, beastMax(grant, next, level)) });
     }
     case "spell": {
       if (!grant.warcraft?.specialized || !pet) return refuseBeast("The beast’s spell comes from Beast Mastery at Hunter level 6.");
-      if (persistent && (action.cost || action.maneuver)) return refuseBeast("An order needs a running encounter.");
-      if (!persistent && (!board || !action.cost)) return refuseBeast(BEAST_SPELL_IN_COMBAT, "liveAuthority");
       if (!hp) return refuseBeast("The beast has fallen.");
-      if (beast.apart) return refuseBeast("The beast must be within 60 feet of you.");
       if (sheet.play.beastSpellSpent) return refuseBeast(`The beast can cast ${SPECIALIZATIONS[pet.specialization].spell} again when you finish a Long Rest.`, "resource");
-      const play = withOneBeastSpell({ ...sheet.play, beastSpellSpent: true }, sheet.ranger?.beastSpellPools);
-      if (!board || !action.cost) return { change: { play } };
-      const turn = { ...beast.turn };
-      return commandBeast(sheet, grant, turn, { order: "spell", cost: action.cost, maneuver: action.maneuver }, board) ?? store({ ...beast, turn }, play);
+      return { change: { play: withOneBeastSpell({ ...sheet.play, beastSpellSpent: true }, sheet.ranger?.beastSpellPools) } };
     }
   }
   if (!hp) return refuseBeast("The beast has fallen. Revive it, or replace it when you finish a Long Rest.");

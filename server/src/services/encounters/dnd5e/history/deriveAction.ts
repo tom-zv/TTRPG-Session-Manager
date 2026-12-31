@@ -22,8 +22,6 @@ import type { PreparedDamage } from "../damageRequest.js";
 import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
-import type { CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { beastParts } from "./beastHistory.js";
 import { anchorKeys, boundaryKeys, deadKey, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
@@ -640,39 +638,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (sheetUse && operation.appliedEvents.some(event => event.type === "namedReaction")) {
     for (const { poolId } of sheetUse.pools) write.add(`counter:${sheetUse.entityId}:${poolId}`);
   }
-  for (const change of context.beasts ?? []) {
-    const { instanceId, entityId, pools, cast, before, after } = change;
-    const parts = beastParts(change);
-    for (const part of parts) {
-      // Confirming a share uses the cast. Expiring the offer spends nothing.
-      if (part === "spell" && !after.beast.turn?.spell) continue;
-      const key = part === "spell" ? `spell:${after.beast.turn?.spell?.at}` : part;
-      write.add(`beast:${entityId}:${key}`);
-    }
-    if (!pools && !cast) continue;
-    // A Drakewarden pays for Breath, an attack or a cast with no drake at all. A command, a Reaction and a Breath that starts at the
-    // drake need the body.
-    const turn: CompanionTurn | undefined = after.beast.turn;
-    if (after.kind !== "drake" || turn?.action === "drakeBreath" && parts.includes("action") || parts.some(part => part === "order" || part === "reaction" || part === "due")) {
-      read.add(`beast:${entityId}:vanished`);
-      read.add(`beast:${entityId}:health`);
-    }
-    observe(find(instanceId));
-    read.add("turn");
-    // Giving an order, attacking or casting checks incapacity, not the amount of HP.
-    // A free Dodge and the beast's independent benefits do not require an able Ranger. A drake that acts with no order
-    // on any other choice needs its Ranger to be Incapacitated.
-    const alone = parts.includes("due") && turn?.due?.acted && !turn.due.order ? turn.due.acted : undefined;
-    if (parts.includes("action") || parts.includes("bonus") || (parts.includes("order") && turn?.order !== "dodge") || alone && alone !== "dodge") {
-      for (const key of ["zeroHp", "conditions", "exhaustion", "linkEdit:canAct"]) read.add(`${key}:${instanceId}`);
-    }
-    if (after.beast.turn?.markedHit && !before.beast.turn?.markedHit) {
-      read.add(`concentration:${instanceId}`);
-      for (const app of previous.effects?.applications ?? []) {
-        if (app.cast && app.source === instanceId) read.add(`application:${app.id}`);
-      }
-    }
-  }
+  for (const { entityId } of context.beasts ?? []) write.add(`beast:${entityId}:vanished`);
   for (const event of operation.appliedEvents) {
     dependencies(event, state, read, write);
     const target = isEntityEvent(event) ? find(event.values.targetId) : undefined;
@@ -791,7 +757,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   const end = operation.appliedEvents.some(event => event.type === "endCombat");
   const action: Omit<NewAction, "runId" | "pcAuthority"> = {
     ...operation, schemaVersion: 1, actorUserId: recordedBy.userId, source: recordedBy.isGm ? "gm" : "player",
-    kind: start ? "startCombat" : end ? "endCombat" : actionUse ? "useAction" : damage ? "damage" : operation.appliedEvents[0]?.type ?? "useBeast",
+    kind: start ? "startCombat" : end ? "endCombat" : actionUse ? "useAction" : damage ? "damage" : operation.appliedEvents[0]?.type ?? "none",
     round: start ? 1 : previous.currentRound, turnIndex: start ? 0 : previous.currentTurn,
     ...(occurrence?.id != null && { occurrence: { id: occurrence.id, slotId: occurrence.slot.id } }),
     visibility, participants: [...participants.values()], changes, readKeys: [...read], writeKeys: [...write],

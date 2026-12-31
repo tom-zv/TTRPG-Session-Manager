@@ -78,17 +78,10 @@ test("a closed mastery choice is not offered again with the next summon", async 
   expect(button("Summon")).toBeEnabled();
 });
 
-test("Beast Mastery casts the family's spell once, and only within range", async () => {
-  const { user, recorder } = await open(hunter({ beast: {} }));
-  const near = screen.getByRole("checkbox", { name: /within 60 ft/ });
-  await user.click(near);
-  expect(await screen.findByText("Out of range")).toBeVisible();
-  expect(button("Beast casts Haste")).toBeDisabled();
-  await user.click(near);
+test("Beast Mastery casts the family's spell once, also in an encounter", async () => {
+  const { user, recorder } = await open(hunter({ bound: true, beast: {} }));
   await user.click(button("Beast casts Haste"));
-  expect(recorder.runs).toMatchObject([
-    { action: { type: "distance", stamp: 5, within: false } }, { action: { type: "distance", stamp: 5, within: true } }, { action: { type: "spell", stamp: 5 } },
-  ]);
+  expect(recorder.runs).toMatchObject([{ action: { type: "spell", stamp: 5 } }]);
   expect(await screen.findByRole("button", { name: "Beast’s spell used" })).toBeDisabled();
 });
 
@@ -106,16 +99,10 @@ test("Tenacity shows the Ranger's own higher maximum as a table note", async () 
   expect(screen.getByText(/Yours is 26 in place of 20/)).toBeVisible();
 });
 
-test("Survival has families but no specialization, and an encounter holds the spell back", async () => {
+test("Survival has families but no specialization", async () => {
   await open(hunter({ survival: true, beast: {} }));
   expect(screen.getByRole("heading", { name: "Wolf · Beast of the Land" })).toBeVisible();
   expect(screen.queryByText(/Pet Specialization/)).toBeNull();
-});
-
-test("a bound sheet away from the board sends the beast's spell to My Sheet", async () => {
-  await open(hunter({ bound: true, beast: {} }));
-  expect(screen.queryByRole("button", { name: /casts Haste/ })).toBeNull();
-  expect(screen.getByText(/Use My Sheet on the bound copy to have it cast/)).toBeVisible();
 });
 
 test("a mastery whose property the present family lacks says why it is idle", async () => {
@@ -231,15 +218,6 @@ test("a Primal Companion that was given anew stops a summon prepared for the ear
   expect(button("Summon")).toBeDisabled();
   expect(recorder.runs).toHaveLength(0);
 });
-
-test.each([["bear", /Both HP maximums are/], ["wolf", /regain HP equal to/], ["fox", /speeds are 10 ft. higher/]] as const)(
-  "a %s out of range shows no active benefit", async (family, text) => {
-    const { user } = await open(hunter({ beast: { family } }));
-    expect(screen.getByText(text)).toBeVisible();
-    await user.click(screen.getByRole("checkbox", { name: /within 60 ft/ }));
-    expect(await screen.findByText("Out of range")).toBeVisible();
-    expect(screen.queryByText(text)).toBeNull();
-  });
 
 test("a mastery chosen for another body stops the Long Rest until it is reviewed", async () => {
   const user = userEvent.setup();

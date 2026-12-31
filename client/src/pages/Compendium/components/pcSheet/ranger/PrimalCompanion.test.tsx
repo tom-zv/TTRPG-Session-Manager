@@ -101,13 +101,12 @@ test("a downed Ranger keeps the beast until the player confirms the death", asyn
   expect(recorder.runs).toMatchObject([{ action: { type: "ownerDied", stamp: 5 } }]);
 });
 
-test("during an encounter HP stay editable while summoning and revival wait", async () => {
+test("during an encounter HP stay editable and a fallen beast can be revived", async () => {
   const { user, recorder } = await open(ranger({ beast: { hp: 1 }, bound: true }));
   await user.type(amount(), "1");
   await user.click(button("Damage"));
   expect(recorder.runs).toHaveLength(1);
-  expect(await screen.findByText(/Revive it on your sheet after this encounter/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Spend the slot" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "Spend the slot" })).toBeVisible();
 });
 
 test("a free summon waits for the encounter to end", async () => {

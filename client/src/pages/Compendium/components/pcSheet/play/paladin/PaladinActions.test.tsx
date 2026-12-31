@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcClassId, PcFeatureId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { druidFixture, use as useDruid } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { armed, auraKnight, healer, inscribed, knight, restorer, step, warcraft, wearingAmulet } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -14,22 +14,6 @@ import { PaladinActions } from "./PaladinActions.js";
 beforeEach(() => {
   installMatchMedia(390);
   installLayoutApis();
-});
-
-describe("A tracked turn beside a companion", () => {
-  test("counts the Bonus Action and the attack the companion took", async () => {
-    const user = userEvent.setup();
-    const base = step(armed(knight(6), "Longsword"), { kind: "turn", step: "start" });
-    const sheet = reprojectSheet(base, { play: { ...base.play, primalBeast: { classId: "hunter" as PcClassId, featureId: "pet" as PcFeatureId,
-      form: "land", hp: 20, stamp: 1, turn: { bonus: true, attacks: 1 } } } });
-    renderSheet(<PaladinActions />, { sheet });
-    await user.click(screen.getByRole("button", { name: "Turn" }));
-    expect(await screen.findByText("bonus action · Used with your companion")).toBeVisible();
-    expect(screen.getByText("action · Used with your companion")).toBeVisible();
-    await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Attack" }));
-    expect(await screen.findByText("1 of 2 attacks left")).toBeVisible();
-  });
 });
 
 describe("Paladin Play", () => {

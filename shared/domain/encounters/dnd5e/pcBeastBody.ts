@@ -1,4 +1,5 @@
-import type { PcConflictReason, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcConflictReason, PcPlayState, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcIncapacitated } from "./pcConditions.js";
 import type { PcCommandResult } from "./pcResources.js";
 
 // What every Ranger companion's body shares, summoned or bonded: its own HP, temporary HP and Hit Dice.
@@ -10,6 +11,11 @@ interface Body { hp: number; tempHp?: number; hitDiceSpent?: number }
 export const refuseBeast = (message: string, reason: PcConflictReason = "eligibility"): BeastFailure =>
   ({ ok: false, issue: { kind: "conflict", reason, message, domain: "play" } });
 export const BEAST_GONE = "This beast is no longer the one at your side. Check the current one.";
+
+/** Whether the Ranger can take no action now, by the board's own conditions too. */
+export function rangerUnable({ context: { authority }, vitals }: Pick<PcSheet, "context" | "vitals">) {
+  return pcIncapacitated(vitals, authority.kind === "live" ? authority.combat.conditions ?? [] : []);
+}
 
 /** Temporary HP end with the body they protect. */
 export function withBeastTemp<T extends Body>(beast: T, amount: number): T {

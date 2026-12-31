@@ -10,7 +10,6 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { PaidReaction } from "src/api/pcSheets/pcReactionUse.js";
 import type { PreparedDamage } from "../damageRequest.js";
 import type { KeptField } from "./fieldReplay.js";
-import type { OwnerTurn } from "./ownerTurnReplay.js";
 
 export interface ActionRun {
   encounterId: number;
@@ -67,8 +66,6 @@ export interface ActionReversal {
   keptArtificerFields?: number[];
   /** Server-only class fields preserved across the whole range. */
   keptFields?: KeptField[];
-  /** Server-only. Both turn records of a companion's owner as this correction left them. Absent on older records. */
-  turns?: OwnerTurn[];
   /** Public board corrections made after applying the originals. */
   repairs?: { operationId: string; step: number }[];
   /** An earlier Undo can cross a later, still-undone writer's correction. Remember
@@ -138,7 +135,7 @@ export interface NewAction extends ActionRun, EncounterOperation {
   artificerFields?: import("./artificerField.js").ArtificerFieldChange[];
   /** Private sheet costs and status changes. Never replayed to clients. */
   druid?: import("./druidHistory.js").DruidChange[];
-  /** Automatic duration and condition changes on bound sheets. Never sent on the board. */
+  /** Companions that their Ranger's death took with them. Never sent on the board. */
   beasts?: import("./beastHistory.js").BeastChange[];
   monk?: import("./monkHistory.js").MonkBoardChange[];
   /** Private reversible PC facts. Never included in an encounter operation. */

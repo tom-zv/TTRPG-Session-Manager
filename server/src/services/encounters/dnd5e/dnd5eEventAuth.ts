@@ -228,7 +228,6 @@ const DND5E_EVENT_AUTH_RULES = {
   setDeathSaves: setsHpValues,
   setSpend: marksReaction,
   useReaction: marksReaction,
-  useBeast: marksReaction,
   useDruid: marksReaction,
   useArtificer: marksReaction,
   useWizard: marksReaction,

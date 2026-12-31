@@ -10,7 +10,6 @@ import type { EffectApplication, EffectsState } from "shared/domain/encounters/d
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
-import type { PrimalBeast } from "shared/DTO/pcSheets/ranger.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -18,8 +17,7 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
-import { PALADIN_ID } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
-import { beastMaster, companion, drakewarden, petHunter, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
+import { beastMaster, companion, drakewarden, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -1393,14 +1391,6 @@ function beastSheet(hp: number, bound = true): PcSheet {
     play: { ...base.play, primalBeast: { classId: base.build.classes[0].id, featureId: companion, form: "land", damage: "slashing", hp, stamp: 2 } },
   });
 }
-/** Neris as a level 7 Beast Mastery Hunter with a wolf. */
-function petSheet(play: Partial<PcSheet["play"]> = {}, body: Partial<PrimalBeast> = {}): PcSheet {
-  const base = petHunter(7);
-  return reprojectSheet(base, {
-    entity: neris, revisions: { build: 1, play: 4, inventory: 1 }, context: liveContext(),
-    play: { ...base.play, ...play, primalBeast: { classId: base.build.classes[0].id, featureId: companion, form: "land", damage: "slashing", family: "wolf", hp: 30, stamp: 2, ...body } },
-  });
-}
 const twoCopies = () => fight([{ ...entity({ instanceId: 3, templateId: NERIS, maxHp: 40, currentHp: 18 }), displayName: "Neris Voss" }]);
 function drakeSheet(level = 3): PcSheet {
   const base = drakewarden(level);
@@ -1421,141 +1411,7 @@ const recordCommands = () => server.use(http.post("/api/dnd5e/entities/:id/pc-sh
 }));
 
 describe("a Ranger companion on a quick sheet", () => {
-  test.each([320, 1440])("an order sends the board version and current body once at %i px", async width => {
-    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
-    served = beastSheet(12);
-    joinState.currentTurn = 0;
-    recordCommands();
-    const user = userEvent.setup();
-    socket().autoAck("encounter:request", () => ({ success: true }));
-    await openPlayerBoard(undefined, undefined, turnLabel("Your turn", "Neris Voss"));
-    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
-    await user.click(await screen.findByRole("button", { name: /^Primal Companion ·/ }));
-    const sheet = within(screen.getByRole("dialog", { name: "Primal Companion" }));
-    await user.click(await sheet.findByRole("button", { name: "Command · Bonus Action" }));
-    await waitFor(() => expect(asked()).toHaveLength(1));
-    expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [{ type: "useBeast", values: {
-      targetId: 0, command: { kind: "primalBeast", expected: { build: 1, play: 4 }, action: { type: "order", stamp: 2, cost: "bonus", order: "strike" } },
-    } }] });
-    expect(commands).toEqual([]);
-  });
-
-  test.each([320, 1440])("a Hunter's beast casts its spell as its action once at %i px, and then no more", async width => {
-    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
-    served = petSheet();
-    joinState.currentTurn = 0;
-    recordCommands();
-    const user = userEvent.setup();
-    socket().autoAck("encounter:request", () => {
-      served = petSheet({ beastSpellSpent: true }, { turn: { order: "spell", cost: "bonus", maneuver: "dash", bonus: true } });
-      served.revisions.play++;
-      return undefined;
-    });
-    await openPlayerBoard(undefined, undefined, turnLabel("Your turn", "Neris Voss"));
-    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
-    await user.click(await screen.findByRole("button", { name: /^Primal Companion ·/ }));
-    const sheet = within(screen.getByRole("dialog", { name: "Primal Companion" }));
-    await user.selectOptions(await sheet.findByRole("combobox", { name: "Beast action" }), "Cast Haste");
-    await user.selectOptions(sheet.getByRole("combobox", { name: /Extra maneuver/ }), "Dash");
-    await user.click(sheet.getByRole("button", { name: "Command · Bonus Action" }));
-    expect(await sheet.findByText("Cast Haste + Dash · Bonus Action spent")).toBeVisible();
-    expect(sheet.getByText("Beast’s spell used")).toBeVisible();
-    expect(asked()).toHaveLength(1);
-    expect(asked()[0][0]).toMatchObject({ requestedEvents: [{ type: "useBeast", values: { targetId: 0, command: { kind: "primalBeast",
-      expected: { build: 1, play: 4 }, action: { type: "spell", stamp: 2, cost: "bonus", maneuver: "dash" } } } }] });
-    expect(commands).toEqual([]);
-  });
-
-  test("a picked spell that is gone asks for another action instead of ordering a Strike", async () => {
-    served = petSheet();
-    joinState.currentTurn = 0;
-    const user = userEvent.setup();
-    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
-    const sheet = await beastWindow(user);
-    await user.selectOptions(await sheet.findByRole("combobox", { name: "Beast action" }), "Cast Haste");
-    served = petSheet({}, { apart: true });
-    served.revisions.play++;
-    await sheetSignal("sheet");
-    expect(await sheet.findByText("Out of range")).toBeVisible();
-    expect(sheet.getByRole("combobox", { name: "Beast action" })).toHaveDisplayValue("Choose one");
-    expect(sheet.getByRole("button", { name: "Command · Bonus Action" })).toBeDisabled();
-    await user.selectOptions(sheet.getByRole("combobox", { name: "Beast action" }), "Help");
-    expect(sheet.getByRole("button", { name: "Command · Bonus Action" })).toBeEnabled();
-  });
-
-  test("the companion panel counts what a tracked Paladin turn spent", async () => {
-    served = petSheet({ paladin: { owner: PALADIN_ID, turn: { "bonus action": "Lay on Hands", action: "Longsword" }, attacks: { count: 1 } } });
-    joinState.currentTurn = 0;
-    const user = userEvent.setup();
-    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
-    const sheet = await beastWindow(user);
-    expect(await sheet.findByText("Bonus Action spent · 0 Ranger attacks left")).toBeVisible();
-    expect(sheet.getByRole("button", { name: "Command · Bonus Action" })).toBeDisabled();
-    expect(sheet.getByRole("button", { name: "Trade one attack for Strike" })).toBeDisabled();
-    expect(sheet.getByRole("button", { name: "Dodge for free" })).toBeEnabled();
-  });
-
-  test("the spell hint waits for a standing beast within range", async () => {
-    served = petSheet({}, { hp: 0 });
-    joinState.currentTurn = 0;
-    const user = userEvent.setup();
-    const hint = "Choose the spell as the beast’s action in Companion turn.";
-    const change = async (body: Partial<PrimalBeast>) => {
-      const { play } = served.revisions;
-      served = petSheet({}, body);
-      served.revisions.play = play + 1;
-      await sheetSignal("sheet");
-    };
-    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
-    const sheet = await beastWindow(user);
-    expect(await sheet.findByRole("heading", { name: /Pet Specialization/ })).toBeVisible();
-    expect(sheet.queryByText(hint)).toBeNull();
-    await change({ apart: true });
-    expect(await sheet.findByText("Out of range")).toBeVisible();
-    expect(sheet.queryByText(hint)).toBeNull();
-    await change({});
-    expect(await sheet.findByText(hint)).toBeVisible();
-  });
-
-  test("a missing revival answer rereads the paid body without spending again", async () => {
-    served = beastSheet(0);
-    joinState.currentTurn = 0;
-    recordCommands();
-    const user = userEvent.setup();
-    socket().autoAck("encounter:request", () => {
-      served = beastSheet(0);
-      served.play.primalBeast!.returning = true;
-      served.play.primalBeast!.returnRound = 11;
-      served.revisions.play++;
-      return undefined;
-    });
-    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
-    const sheet = await beastWindow(user);
-    await user.selectOptions(sheet.getByRole("combobox", { name: "Spend a spell slot" }), "slot:1");
-    await user.click(sheet.getByRole("checkbox"));
-    await user.click(sheet.getByRole("button", { name: "Spend the slot" }));
-    expect(await screen.findByText(/No answer came for the companion action/)).toBeVisible();
-    expect(await screen.findByText(/Ready on your turn in round 11/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "1 minute has passed" })).toBeDisabled();
-    expect(asked()).toHaveLength(1);
-    expect(commands).toEqual([]);
-  });
-
-  test("a beast can react on another turn while the Ranger’s own reaction is spent", async () => {
-    served = beastSheet(12);
-    const user = userEvent.setup();
-    socket().autoAck("encounter:request", () => ({ success: true }));
-    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`);
-    const sheet = await beastWindow(user);
-    expect(sheet.queryByRole("button", { name: "Command · Bonus Action" })).toBeNull();
-    await user.click(await sheet.findByRole("button", { name: "Use beast reaction" }));
-    await waitFor(() => expect(asked()).toHaveLength(1));
-    expect(asked()[0][0]).toMatchObject({ requestedEvents: [{ type: "useBeast", values: {
-      targetId: 0, command: { action: { type: "reaction", stamp: 2 } },
-    } }] });
-  });
-
-  test("a drake's order and Breath go to the board, and Reflexive Resistance asks about its Ranger's own reaction", async () => {
+  test("Breath is a change of the sheet, and Reflexive Resistance asks about its Ranger's own reaction", async () => {
     served = drakeSheet(15);
     joinState.currentTurn = 0;
     recordCommands();
@@ -1563,26 +1419,20 @@ describe("a Ranger companion on a quick sheet", () => {
     socket().autoAck("encounter:request", () => ({ success: true }));
     await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`, undefined, turnLabel("Your turn", "Neris Voss"));
     const sheet = await beastWindow(user, "Drake Companion");
-    await user.click(await sheet.findByRole("button", { name: "Command · Bonus Action" }));
-    await waitFor(() => expect(asked()).toHaveLength(1));
-    await user.click(sheet.getByRole("checkbox", { name: "The cone starts at the drake" }));
-    await user.selectOptions(sheet.getByRole("combobox", { name: "Breath damage" }), "Acid");
+    await user.selectOptions(await sheet.findByRole("combobox", { name: "Breath damage" }), "Acid");
     await waitFor(() => expect(sheet.getByRole("button", { name: "Use Breath · free" })).toBeEnabled());
     await user.click(sheet.getByRole("button", { name: "Use Breath · free" }));
-    await waitFor(() => expect(asked()).toHaveLength(2));
+    await waitFor(() => expect(commands).toMatchObject([{ kind: "primalBeast", action: { type: "breath", damage: "acid" } }]));
+    expect(asked()).toEqual([]);
     const use = sheet.getByRole("button", { name: /^Use Reflexive Resistance · .*Reaction$/ });
     await waitFor(() => expect(use).not.toHaveAttribute("aria-disabled"));
     await user.click(use);
-    // This Ranger's own reaction is spent already. The drake's order and Breath took none of it.
+    // This Ranger's own reaction is spent already.
     await user.click(await sheet.findByRole("button", { name: "Use anyway" }));
-    await waitFor(() => expect(asked()).toHaveLength(3));
-    const events = asked().map(([request]) => (request as { requestedEvents: unknown[] }).requestedEvents[0]);
-    expect(events).toMatchObject([
-      { type: "useBeast", values: { targetId: 0, command: { action: { type: "order", stamp: 2, cost: "bonus", order: "strike" } } } },
-      { type: "useBeast", values: { targetId: 0, command: { action: { type: "breath", stamp: 2, damage: "acid" } } } },
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({ requestedEvents: [
       { type: "useReaction", values: { targetId: 0, payment: { kind: "pool", poolId: "reflexive-resistance" }, override: true } },
-    ]);
-    expect(commands).toEqual([]);
+    ] });
   });
 
   test("only the copy that holds the sheet changes the beast, and a second copy cannot after a switch or a refresh", async () => {

@@ -162,7 +162,6 @@ const OUTCOMES: Record<string, Partial<Record<UseOutcome, string>>> = {
 // Never format a payload, custom label, or dependency key. Even a single operation
 // can include several intentions and replay-only consequences.
 function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule, own: boolean): string | null {
-  if (action.kind === "useBeast") return "Companion action";
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
   const { actionUse } = action;
@@ -312,11 +311,6 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     targets.every(({ operationId }) => visible.has(operationId) || unsaid.has(operationId));
   const byId = new Map(history.map(action => [action.operationId, action]));
   for (const action of history) {
-    if (action.kind === "useBeast" && !viewer.isGm && (action.actorUserId !== viewer.userId ||
-      !action.beasts?.every(change => sheets.has(change.entityId)))) {
-      unsaid.add(action.operationId);
-      continue;
-    }
     if (!viewer.isGm && action.reversal && !isTold(action.reversal.targets)) continue;
     // An answered request is judged by those it named, and so is its correction. A missing row would tell of somebody else.
     const secret = !viewer.isGm && isAnswered(action);

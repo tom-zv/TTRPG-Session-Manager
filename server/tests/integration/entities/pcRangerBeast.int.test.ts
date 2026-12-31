@@ -1,4 +1,3 @@
-import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import type { PcAcquireRequest, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -88,44 +87,6 @@ async function world({ level = 3, form = "land" as Form | null } = {}) {
 }
 
 describe.skipIf(!existsSync(pinnedData))("Primal Companion on a saved player sheet", () => {
-  test("only the bound copy can order its beast and undo the private payment", async () => {
-    const app = await world();
-    const stamp = stampOf(await app.act({ type: "summon", damage: "slashing" }));
-    const table = await wizardEncounter(app, true);
-    const expected = (await app.read()).revisions;
-    const command = { kind: "primalBeast", expected, action: { type: "order", stamp, cost: "bonus", order: "strike" } } as const;
-    const order = (targetId: number, gm = false) => table.send([{ type: "useBeast", values: { targetId, command } }], undefined, gm);
-    await app.command(command).expect(409);
-    expect(await order(1, true)).toMatchObject({ success: false });
-    expect(await order(0)).toEqual({ success: true });
-    expect(await order(0)).toMatchObject({ success: false });
-    expect(beast(await app.read())?.turn).toMatchObject({ bonus: true, order: "strike" });
-    await table.correct();
-    expect(beast(await app.read())?.turn).toBeUndefined();
-  }, 60_000);
-
-  test("a release and replacement break the old command and its correction even for the GM", async () => {
-    const app = await world();
-    const stamp = stampOf(await app.act({ type: "summon", damage: "slashing" }));
-    const first = await wizardEncounter(app);
-    const order = { type: "order", stamp, cost: "bonus", order: "strike" } as const;
-    const command = { kind: "primalBeast", expected: (await app.read()).revisions, action: order } as const;
-    expect(await first.send([{ type: "useBeast", values: { targetId: 0, command } }])).toEqual({ success: true });
-    const url = `/api/dnd5e/encounters/${first.encounterId}/history`;
-    const history = async () => (await asToken(app.http.get(url), app.gm.token).query({ mine: 0 }).expect(200)).body as EncounterHistory;
-    const action = (await history()).entries[0];
-    expect(action.correction).toMatchObject({ ok: true });
-    await first.board.send(removeEntity(0));
-    const replaced = await app.run({ kind: "rest", rest: { kind: "long", completed: true, beast: { stamp, replace: "piercing" } } });
-    const next = await wizardEncounter(app);
-    const before = await app.read();
-    expect(stampOf(before)).toBe(stampOf(replaced));
-    expect(stampOf(before)).not.toBe(stamp);
-    expect((await history()).entries.find(row => row.operationId === action.operationId)?.correction).toMatchObject({ ok: false });
-    expect(await next.send([{ type: "useBeast", values: { targetId: 0, command: { ...command, expected: before.revisions } } }], undefined, true)).toMatchObject({ success: false });
-    expect(await app.read()).toEqual(before);
-  }, 60_000);
-
   test("the beast is summoned, falls, is paid for once and returns, and survives reloads and both rests", async () => {
     const app = await world({ level: 2 });
     const { act, refuseAct, refuse } = app;
@@ -314,7 +275,7 @@ describe.skipIf(!existsSync(pinnedData))("Primal Companion on a saved player she
     expect(await app.read()).toEqual(after);
   }, 60_000);
 
-  test("an encounter keeps HP bookkeeping, refuses new or returning bodies, and ends the beast only with a dead Ranger", async () => {
+  test("an encounter keeps HP bookkeeping and a revival, refuses a new body, and ends the beast only with a dead Ranger", async () => {
     const app = await world();
     const { act, refuse, refuseAct } = app;
     const free = await app.read();
@@ -329,7 +290,9 @@ describe.skipIf(!existsSync(pinnedData))("Primal Companion on a saved player she
     expect(beast(await act({ type: "damage", stamp, amount: 8 }))?.hp).toBe(12);
     expect(beast(await act({ type: "heal", stamp, amount: 3 }))?.hp).toBe(15);
     expect(beast(await act({ type: "damage", stamp, amount: 15 }))?.hp).toBe(0);
-    expect((await refuseAct({ type: "revive", stamp, poolId: slot, withinHour: true })).message).toContain("during an encounter");
+    await act({ type: "revive", stamp, poolId: slot, withinHour: true });
+    expect(beast(await act({ type: "return", stamp }))?.hp).toBe(20);
+    expect(beast(await act({ type: "damage", stamp, amount: 20 }))?.hp).toBe(0);
     await refuse({ kind: "rest", rest: { kind: "long", completed: true, beast: { stamp, replace: "slashing" } } });
     expect((await fight.stored()).version).toBe(version);
     // Down with one failure is not dead.

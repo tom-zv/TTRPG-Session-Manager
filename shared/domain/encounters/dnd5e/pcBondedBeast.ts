@@ -5,7 +5,6 @@ import type { EntityAction } from "./entity.js";
 import {
   BEAST_GONE, changeBeastHp, refuseBeast, restBeastFully, spendBeastDice, type BeastFailure, type BeastPlan,
 } from "./pcBeastBody.js";
-import { beastOrder, planBeastOrder, type BeastBoard } from "./pcBeastTurn.js";
 import { rangerDied } from "./pcRangerBeast.js";
 
 // The 2014 Ranger's Companion (PHB 93–94 with its errata): an existing Beast, kept as it was at the bond. It has no slot
@@ -31,7 +30,7 @@ const raised = (values: Record<string, string> | undefined, bonus: number) => Ob
 });
 
 /** Its own printed action. Bestial Fury never adds one. */
-export const hasMultiattack = ({ beast }: Pick<BondedBeast, "beast">) => !!beast.actions?.some(({ name }) => /^multiattack\b/i.test(name));
+const hasMultiattack = ({ beast }: Pick<BondedBeast, "beast">) => !!beast.actions?.some(({ name }) => /^multiattack\b/i.test(name));
 
 /** The creature with the Ranger's Proficiency Bonus where the feature adds it. */
 export function bondedStats({ beast }: Pick<BondedBeast, "beast">, level: number, proficiency: number) {
@@ -61,7 +60,7 @@ export function bondedAttack({ name, description }: EntityAction, proficiency: n
   return { bonus: signed(attack.bonus + proficiency), damage: damage.join(" and ") };
 }
 
-export function planBondedBeast(sheet: PcSheet, { grant, level, beast }: Companion, action: PrimalBeastAction, { companionBeasts, beastLive }: BondOptions & { beastLive?: BeastBoard }): BeastPlan {
+export function planBondedBeast(sheet: PcSheet, { grant, level, beast }: Companion, action: PrimalBeastAction, { companionBeasts }: BondOptions): BeastPlan {
   const store = (next: BondedBeast): BeastPlan => ({ change: { play: { ...sheet.play, bondedBeast: next } } });
   if (action.type === "bond") {
     if (sheet.context.authority.kind !== "persistent") return refuseBeast(BOND_IN_COMBAT, "liveAuthority");
@@ -73,12 +72,6 @@ export function planBondedBeast(sheet: PcSheet, { grant, level, beast }: Compani
     if (!chosen) return refuseBeast("This beast is no longer available. Choose another one.");
     const { classId, featureId } = grant;
     return store({ classId, featureId, beast: chosen, hp: bondedMax({ beast: chosen }, level), stamp: sheet.revisions.play + 1 });
-  }
-  if (beastOrder(action)) {
-    if (sheet.context.authority.kind !== "live" || !beastLive) return refuseBeast("Use My Sheet on the running board.", "liveAuthority");
-    if (!beast || beast.stamp !== action.stamp) return refuseBeast(BEAST_GONE, "stale");
-    const turn = planBeastOrder(sheet, grant, beast, action, beastLive, hasMultiattack(beast));
-    return "ok" in turn ? turn : store({ ...beast, turn });
   }
   if (action.type !== "damage" && action.type !== "heal" && action.type !== "tempHp") {
     return refuseBeast("The Ranger’s Companion is an existing beast. It can’t be summoned or revived with a spell slot.");

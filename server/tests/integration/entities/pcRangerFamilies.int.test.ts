@@ -194,15 +194,10 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     expect((await app.read()).play.beastSpellSpent).toBe(direct ? true : undefined);
   }, 60_000);
 
-  test("Beast Mastery's range moves the maximum, and its spell is used once per Long Rest across bodies, levels and lost replies", async () => {
+  test("the beast's spell is used once per Long Rest across bodies, levels and lost replies", async () => {
     const app = await world({ wider: false, level: 6 });
     const stamp = stampOf(await app.act({ type: "summon", damage: "slashing", family: "bear" }));
-    const parted = await app.act({ type: "distance", stamp, within: false });
-    expect(beast(parted)?.hp).toBe(35);
-    await app.refuseAct({ type: "spell", stamp });
-    const near = await app.act({ type: "distance", stamp, within: true });
-    expect({ hp: beast(near)?.hp, max: strength(near).max }).toEqual({ hp: 35, max: 41 });
-    const cast = { kind: "primalBeast", action: { type: "spell", stamp }, expected: near.revisions };
+    const cast = { kind: "primalBeast", action: { type: "spell", stamp }, expected: (await app.read()).revisions };
     await app.command(cast).expect(200); // The reply is lost, and the same request goes out again.
     await app.command(cast).expect(409);
     await app.refuseAct(cast.action);
@@ -315,7 +310,7 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     expect(rested.play.beastMastery).toBeUndefined();
   }, 60_000);
 
-  test("a second copy of the feature gives no second beast, and an encounter keeps the spell and the summon off the sheet", async () => {
+  test("a second copy of the feature gives no second beast, and an encounter keeps the summon off the sheet but not the spell", async () => {
     const app = await world({ level: 6 });
     await app.rebuild(build => {
       const held = build.features.find(row => row.source.catalogId === app.companion.id)!;
@@ -325,7 +320,8 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     await app.refuseAct({ type: "summon", damage: "slashing", family: "fox" });
     await wizardEncounter(app);
     expect((await app.read()).context.authority.kind).toBe("live");
-    expect(await app.refuseAct({ type: "spell", stamp })).toMatch(/encounter/);
+    expect((await app.act({ type: "spell", stamp })).play.beastSpellSpent).toBe(true);
+    await app.refuseAct({ type: "spell", stamp });
     await app.refuseRest({ ...long, beast: { stamp, replace: "slashing", family: "wolf" } });
     expect(beast(await app.act({ type: "damage", stamp, amount: 4 }))).toMatchObject({ family: "fox", hp: 31 });
   }, 60_000);
@@ -365,9 +361,10 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     expect(again.calculated.pools.find(row => row.id === back.id)?.current).toBe(0);
     await app.refuseAct(cast);
     await app.rest(long);
-    // Bound to an encounter, neither record is spent from the sheet.
+    // Bound to an encounter, the two records are still one.
     await wizardEncounter(app);
-    expect(await app.refuse({ ...spend, poolId: back.id })).toMatch(/encounter/);
+    expect((await app.run({ ...spend, poolId: back.id })).play.beastSpellSpent).toBe(true);
+    await app.refuseAct(cast);
   }, 90_000);
 
   test.each([false, true])("a new Hunter is not asked for a specialization and gets no counter (wider %s)", async wider => {
@@ -496,7 +493,7 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
   const unaward = (feature: PcFeature) => { feature.source.applied = feature.source.applied?.filter(mark => !mark.startsWith("award.")); };
   const PATHS = [["Hunter", "WoW"], ["Hunter", "XPHB"], ["Ranger", "XPHB"]] as const;
 
-  test("the older counter keeps the beast's spell apart from the encounter and through Undo while Primal Companion is gone", async () => {
+  test("the older counter keeps the beast's spell in an encounter and through Undo while Primal Companion is gone", async () => {
     const app = await world({ level: 5, earlier: true });
     await app.advance(6, { of: "Pet Specialization", choice: picks("branch.pet-specialization", ["cunning", "Cunning"]) });
     const alone = await app.rebuild(build => {
@@ -521,8 +518,8 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
     })).ranger?.beasts).toBeUndefined();
     await wizardEncounter(app);
     const bound = (await app.read()).build.pools.find(row => row.resourceKey === "beast-cunning")!;
-    expect(await app.refuse({ ...spend, poolId: bound.id })).toMatch(/encounter/);
     expect((await app.run({ ...spend, poolId: "mine" })).play.beastSpellSpent).toBeUndefined();
+    expect((await app.run({ ...spend, poolId: bound.id })).play.beastSpellSpent).toBe(true);
   }, 90_000);
 
   test("an Update of the new import keeps the older answer without an effect, and its spent use", async () => {

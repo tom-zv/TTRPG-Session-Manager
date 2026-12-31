@@ -8,8 +8,6 @@ import { castingTools } from "../artificer/casting.js";
 import type { ActiveCast, CastSpell, EffectApplication } from "../combat/effectsState.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
-import { companionTurn } from "../pcOwnerTurn.js";
-import { liveCompanion, withCompanionTurn } from "../pcRangerBeast.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import type { CastScale } from "./amounts.js";
 import { laterMoments, stepsOf } from "./resolve.js";
@@ -41,10 +39,7 @@ const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
  */
 function askSheet(sheet: PcSheet, command: PcSheetCommand, marked = false) {
   if (!marked) return previewPcSheetCommand(sheet, command);
-  let play: PcSheet["play"] = { ...sheet.play, spent: {} };
-  const companion = liveCompanion(sheet);
-  const turn = companionTurn(play);
-  if (companion && turn) play = withCompanionTurn(play, companion, { ...turn, bonus: undefined, action: undefined, attacks: undefined });
+  const play: PcSheet["play"] = { ...sheet.play, spent: {} };
   if (play.paladin?.turn) play.paladin = { ...play.paladin, turn: { ...play.paladin.turn, action: undefined, "bonus action": undefined }, slotCast: false };
   return previewPcSheetCommand({ ...sheet, play }, command);
 }

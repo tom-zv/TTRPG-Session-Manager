@@ -9,7 +9,6 @@ import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { Check, Entry, Pick } from "../artificer/Controls.js";
 import { movement, rating } from "../druid/BeastChoices.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
-import { BondActions } from "./BeastActions.js";
 import { Health, OlderTraining, useBeastDesk, type BeastDesk } from "./PrimalCompanion.js";
 import styles from "../artificer/Workshop.module.css";
 import play from "./PrimalCompanion.module.css";
@@ -102,7 +101,6 @@ function Body({ desk, grant, beast: bonded, level }: { desk: BeastDesk; grant: C
       <Health desk={desk} beast={bonded} hp={hp} stats={stats} />
     </Entry>
     {!hp && <Bond desk={desk} dead={bonded} />}
-    {!!hp && <BondActions desk={desk} grant={grant} beast={bonded} multiattack={stats.multiattack} />}
     <Entry title="Attacks and actions">
       {beast.actions?.map((action, i) => {
         const attack = bondedAttack(action, proficiency);
