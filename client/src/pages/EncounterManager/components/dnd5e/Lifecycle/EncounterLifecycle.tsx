@@ -6,6 +6,7 @@ import { EncounterSettingsPanel } from "../LiveEncounter/EncounterSettingsPanel.
 import type { SettingsProps } from "../LiveEncounter/useEncounterSettingsDrafts.js";
 import type { LiveEncounterController } from "../LiveEncounter/useLiveEncounterController.js";
 import { RowTrayHeader } from "../Shared/RowTray/RowTray.js";
+import { useProposals } from "../../../api/dnd5e/encounters/query/useProposals.js";
 import { LifecycleDialog } from "./LifecycleDialog.js";
 import styles from "./EncounterMenu.module.css";
 
@@ -30,6 +31,7 @@ export function EncounterLifecycle({ controller, name, settings }: {
   const { campaignId, encounterId, isRunning, confirmLifecycle, run, phase, canReset } = controller;
   const campaign = useCampaignSelection().allCampaigns?.find(({ id }) => id === campaignId)?.name;
   const [action, setAction] = useState<"endCombat" | "resetEncounter">();
+  const { proposals } = useProposals({ campaignId, encounterId, runId: action === "endCombat" && isRunning ? run?.runId : undefined });
   const [showSettings, setShowSettings] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <div data-encounter-lifecycle>
@@ -42,7 +44,7 @@ export function EncounterLifecycle({ controller, name, settings }: {
     {settings && <EncounterSettingsPanel {...settings} encounterName={name}
       menu={{ open: showSettings, close: () => setShowSettings(false), returnTo: trigger }} />}
     {action && <LifecycleDialog name={name} action={action} campaignId={campaignId} encounterId={encounterId}
-      round={controller.encounter?.currentRound} campaign={campaign} phase={phase} runId={isRunning ? run?.runId : undefined}
+      waiting={proposals.filter(({ status }) => status === "pending").length} round={controller.encounter?.currentRound} campaign={campaign} phase={phase} runId={isRunning ? run?.runId : undefined}
       checking={controller.checkingRun || controller.lifecycleRead === "reading" || controller.lifecycleRead === "failed"}
       close={() => setAction(undefined)} commit={review => confirmLifecycle(action, review)} />}
   </div>;

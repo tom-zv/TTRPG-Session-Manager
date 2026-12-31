@@ -18,6 +18,8 @@ interface Props {
   name: string;
   /** The round and the campaign are not in the review. Whoever asks knows them. */
   round?: number;
+  /** Requests of players that the GM has not answered. */
+  waiting?: number;
   campaign?: string;
   close: () => void;
   commit: (review: string) => Promise<"accepted" | "refused" | "unknown">;
@@ -26,7 +28,7 @@ interface Props {
 }
 
 /** One mounted question per board visit and action. Only a fresh server read can enable another attempt. */
-export function LifecycleDialog({ action, phase, runId, campaignId, encounterId, name, round, campaign, close, commit, checking }: Props) {
+export function LifecycleDialog({ action, phase, runId, campaignId, encounterId, name, round, waiting, campaign, close, commit, checking }: Props) {
   const { sessionToken } = useAuth();
   const held = useBoardHeld();
   const [session] = useState(sessionToken);
@@ -83,7 +85,7 @@ export function LifecycleDialog({ action, phase, runId, campaignId, encounterId,
   const status = checking ? "Checking the current run…" : facts || failure || problem ? undefined : "Checking consequences…";
   return <Dialog isOpen hideHeader initialFocusRef={cancel} className={styles.dialog} onClose={() => { if (!sending) close(); }}
     title={lifecycleTitle(action, facts?.name ?? name)}>
-    <LifecycleQuestion action={action} name={facts?.name ?? name} facts={facts} round={round} campaign={campaign}
+    <LifecycleQuestion action={action} name={facts?.name ?? name} facts={facts} waiting={waiting} round={round} campaign={campaign}
       replaced={replaced} problem={problem} failure={failure} status={status} sending={sending} cancelRef={cancel}
       blocked={checking || held || session !== sessionToken}
       onCancel={close} onConfirm={() => void confirm()} onRetry={() => {

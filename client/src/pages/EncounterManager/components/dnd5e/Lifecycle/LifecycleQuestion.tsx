@@ -85,9 +85,12 @@ function Lost({ facts: { action, phase } }: { facts: LifecycleReview }) {
   </span></p>;
 }
 
-function Consequences({ facts }: { facts: LifecycleReview }) {
+function Consequences({ facts, waiting = 0 }: { facts: LifecycleReview; waiting?: number }) {
   const { action, phase } = facts;
   return <>
+    {waiting > 0 && <Fact icon={<FiAlertTriangle aria-hidden />} title={waiting === 1 ? "1 request from a player still waits." : `${waiting} requests from players still wait.`}>
+      {waiting === 1 ? "It is" : "They are"} dropped with the end of the fight, and nothing is applied.
+    </Fact>}
     <Players facts={facts} />
     <Sheets facts={facts} />
     {action === "resetEncounter" && <div className={styles.fact}>
@@ -111,12 +114,14 @@ export const lifecycleTitle = (action: LifecycleAction, name: string) => actions
 
 /** What ending, resetting or deleting a fight does, from the server's review. Goes inside the shared Dialog with its header hidden. */
 export function LifecycleQuestion({
-  action, name, facts, round, campaign, replaced, problem, failure, status, sending, blocked, cancelRef, onCancel, onConfirm, onRetry,
+  action, name, facts, waiting, round, campaign, replaced, problem, failure, status, sending, blocked, cancelRef, onCancel, onConfirm, onRetry,
 }: {
   action: LifecycleAction;
   name: string;
   /** Absent while the review is being read, or when it could not be. */
   facts?: LifecycleReview;
+  /** Requests of players that the GM has not answered. */
+  waiting?: number;
   round?: number;
   campaign?: string;
   /** The board behind the question shows another phase or run, so nothing can be confirmed here. */
@@ -154,7 +159,7 @@ export function LifecycleQuestion({
       : failure ? "No reply. Check again to see what happened." : "No reply. Checking what happened."}</p>}
     {failure && <p role="alert" className={styles.problem} data-problem="refused">{failure}</p>}
     {status && <p role="status" className={styles.status}>{status}</p>}
-    {facts && <Consequences facts={facts} />}
+    {facts && <Consequences facts={facts} waiting={waiting} />}
     <div className={styles.actions}>
       <Button ref={cancelRef} variant="ghost" disabled={sending} onClick={onCancel}>Cancel</Button>
       {failure ? <Button onClick={onRetry}>Check again</Button>
