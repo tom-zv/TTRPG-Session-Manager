@@ -37,8 +37,11 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
       // `classFeature:turn undead|cleric|xphb|2|xphb`: whatever that class prints, with its counters and its other uses.
       const [, ...family] = /\|([^|]+)\|([^|]+)\|/.exec(key)!;
       const kin = rows.filter(row => row.key === `class:${family.join("|")}` || row.key.startsWith("classFeature:") && row.key.includes(`|${family.join("|")}|`));
+      // The other features of its subclass, which whoever has it holds too.
+      const [, subclass] = /^subclassFeature:[^|]+\|((?:[^|]+\|){4})/.exec(key) ?? [];
+      const mates = subclass ? rows.filter(row => row.kind === "subclassFeature" && row.key.includes(`|${subclass}`)) : [];
       const counters = (row: PcCatalogImportRow) => [row, ...row.references.map(({ target }) => byKey.get(target.key))].flatMap(found => found?.content.metadata.resources ?? []);
-      const kinUses = kin.flatMap(row => row.content.metadata.uses ?? []);
+      const kinUses = [...kin, ...mates].flatMap(row => row.content.metadata.uses ?? []);
       // A feature of another class that names this one in its text does not give it.
       const holders = rows.filter(owner => (owner.kind !== "classFeature" || kin.includes(owner)) && owner.references.some(({ target }) => target.key === key));
       const shown = { dice: featureDice ? 1 : 0, dc: 0, attack: 0 };
@@ -49,8 +52,9 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
         ...uses.flatMap(use => {
           const needs = printedNeeds(use);
           // Whoever has a subclass has its class.
-          const unpaid = holders.filter(holder => use.cost && !kin.includes(holder) && !holder.key.includes(`|${family.join("|")}|`) && ![...resources, ...counters(holder)].some(({ key: found }) => paysFor(found, use.cost!.pool)));
-          const paid = !use.cost || [byKey.get(key)!, ...kin].some(row => row.content.metadata.resources?.some(({ key: found }) => paysFor(found, use.cost!.pool)));
+          const pays = (row: PcCatalogImportRow) => !!row.content.metadata.resources?.some(({ key: found }) => paysFor(found, use.cost!.pool));
+          const unpaid = holders.filter(holder => use.cost && !mates.some(pays) && !kin.includes(holder) && !holder.key.includes(`|${family.join("|")}|`) && ![...resources, ...counters(holder)].some(({ key: found }) => paysFor(found, use.cost!.pool)));
+          const paid = !use.cost || [...kin, ...mates].some(pays);
           const strangers = [use.with, use.replaces].filter(other => other !== undefined && !kinUses.some(({ key: found }) => found === other));
           return [...paid ? [] : [`${key}: no counter of it or its class pays`], ...strangers.map(other => `${key}: its class has no use ${other}`), ...unpaid.map(holder => `${key}: no counter of ${holder.key} pays`),
             ...(["dice", "dc", "attack"] as const).filter(number => needs[number] && shown[number] !== 1).map(number => `${key}: its card shows ${shown[number]} of ${number}`)];

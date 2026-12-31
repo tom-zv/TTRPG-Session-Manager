@@ -65,6 +65,9 @@ const DICE_TABLES: Readonly<Record<string, PcCatalogDice[]>> = {
   "subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au": table([3, 1, 6], [10, 1, 8], [15, 1, 10], [18, 1, 12]),
   "subclassFeature:wails from the grave|rogue|xphb|phantom|rhw|3|rhw": WAILS,
   "subclassFeature:wails from the grave|rogue|phb|phantom|tce|3|tce": WAILS,
+  // The same dice, for both creatures.
+  "subclassFeature:death's friend|rogue|xphb|phantom|rhw|17|rhw": table([17, 5, 6]),
+  "subclassFeature:death's friend|rogue|phb|phantom|tce|17|tce": table([17, 5, 6]),
   "classFeature:inspiring help|expert sidekick|tce|11|tce": table([11, 1, 6], [20, 2, 6]),
 };
 
@@ -173,6 +176,15 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:tranquility|monk|phb|open hand|phb|11|phb": [dc(["wis"])],
   "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow": [dc(["wis"])],
   "classFeature:cunning strike|rogue|xphb|5|xphb": [dc(["dex"])],
+  // Each effect of a Cunning Strike has its own record, and saves against the DC of that feature.
+  "classFeature:poison (cost: 1d6)|rogue|xphb|5|xphb": [dc(["dex"])],
+  "classFeature:daze (cost: 2d6)|rogue|xphb|14|xphb": [dc(["dex"])],
+  "classFeature:knock out (cost: 6d6)|rogue|xphb|14|xphb": [dc(["dex"])],
+  "classFeature:obscure (cost: 3d6)|rogue|xphb|14|xphb": [dc(["dex"])],
+  "subclassFeature:envenom weapons|rogue|xphb|assassin|xphb|13|xphb": [dc(["dex"])],
+  "subclassFeature:strike fear|rogue|xphb|scion of the three|frhof|9|frhof": [dc(["dex"])],
+  "subclassFeature:panache|rogue|xphb|swashbuckler|wow|9|wow": [dc(["dex"])],
+  "subclassFeature:spell thief|rogue|xphb|arcane trickster|xphb|17|xphb": [spellDc("int")],
   "subclassFeature:death strike|rogue|xphb|assassin|xphb|17|xphb": [dc(["dex"])],
   "subclassFeature:death strike|rogue|phb|assassin|phb|17|phb": [dc(["dex"])],
   "subclassFeature:rend mind|rogue|xphb|soulknife|xphb|17|xphb": [dc(["dex"])],
