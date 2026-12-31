@@ -273,6 +273,22 @@ test("a lost connection gives an unsent use back as it was, and sends nothing", 
   await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ target: copy(PC) }], totals: [{ amount: 11 }] } }]));
 });
 
+test("a lost connection gives back a use that was set aside, and names the other action it canceled", async () => {
+  const { user } = open("phone");
+  const form = await useSpell(user, "Cure Wounds");
+  await type(user, form.getByRole("textbox", { name: "Healing" }), "11");
+  await user.click(screen.getByRole("button", { name: /^Close/ }));
+  await user.click(await screen.findByRole("checkbox", { name: "Select Orc" }));
+  await user.click(await screen.findByRole("button", { name: /^Heal/ }));
+  act(() => socket().serverDisconnect());
+  expect(await screen.findByText(/Your unsent action comes back/)).toBeInTheDocument();
+  act(() => socket().serverConnect());
+  expect(await screen.findByText("Your other unsent action was canceled when the connection was lost.")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: /^Resume Use/ }));
+  expect((await formOf("Cure Wounds")).getByRole("textbox", { name: "Healing" })).toHaveDisplayValue("11");
+  expect(used()).toEqual([]);
+});
+
 test("a lost connection gives nothing back to a player who no longer controls the caster", async () => {
   const { user } = open("phone");
   const form = await useSpell(user, "Cure Wounds");

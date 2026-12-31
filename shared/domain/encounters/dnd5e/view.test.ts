@@ -1,4 +1,6 @@
 import { changeEffects } from './combat/applications.js';
+import type { ActiveCast, EffectsState } from './combat/effectsState.js';
+import { withFollowUps } from './combat/followUps.js';
 import { expect, test } from 'vitest';
 import { normalizeDnD5eEncounterState } from './normalizeEncounterState.js';
 import { applyRosterChange } from './combat/roster.js';
@@ -196,6 +198,26 @@ test("Reminders, reference and variant of an effect name its creature only while
     expect(read(source)).toMatchObject(neutral);
   }
   expect(read({ identity: { disguised: false } })).toEqual(effects.applications[0].snapshot);
+});
+
+test("What a spell says of its end is cleaned of an unknown caster while it lasts and in the notice that it ended", () => {
+  const board = normalizeDnD5eEncounterState(state(2));
+  const active = { spell: { id: 1, name: "Fly", level: 3, cast: { steps: [], effect: { afterwards: "Veshra returns to her tower." } } }, castLevel: 3, characterLevel: 5, modifier: 3 } as unknown as ActiveCast;
+  const before = changeEffects(board.effects!, board, { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name: "Fly" }, active })!;
+  const [{ id: applicationId, revision }] = before.applications;
+  const ended = withFollowUps(before, changeEffects(before, board, { type: "remove", applicationId, revision })!, board.entityStates);
+  const read = (effects: EffectsState, hidden: boolean) => {
+    const { applications, followUps = [] } = effectsForPlayer(effects, () => ({ hidden, name: "Veshra", identity: { disguised: false } }), () => "Veshra");
+    return [...applications, ...followUps].map(row => row.active!.spell.cast.effect!.afterwards);
+  };
+  for (const effects of [before, ended]) {
+    expect(read(effects, true)).toEqual(["Creature returns to her tower."]);
+    expect(read(effects, false)).toEqual(["Veshra returns to her tower."]);
+  }
+  // A source from before a correction is as unknown as the present one.
+  const former = { ...ended, followUps: ended.followUps!.map(row => ({ ...row, source: 0, formerSources: [1] })) };
+  const { followUps } = effectsForPlayer(former, id => ({ hidden: id === 1, name: "Someone", identity: { disguised: false } }), id => id === 1 ? "Veshra" : "Neris");
+  expect(followUps![0].active.spell.cast.effect!.afterwards).toBe("Creature returns to her tower.");
 });
 
 test("Every source an effect ever had protects its text, whatever tracks it now, until each of them is known", () => {

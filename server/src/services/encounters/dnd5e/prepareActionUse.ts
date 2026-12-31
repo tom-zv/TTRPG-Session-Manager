@@ -72,10 +72,15 @@ function checkBoard(state: DnD5eEncounterState, profiles: ReadonlyMap<number, En
   return { member, profile };
 }
 
-function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], use: BoundUse, { actor, replaces }: UseIntent) {
+function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], use: BoundUse, { actor, replaces, source }: UseIntent) {
   const effects = normalizeEffects(rosterState(state));
   const part = (applicationId: number, recipientId: number) => effects.applications.find(app => app.id === applicationId &&
     app.recipients.some(row => row.id === recipientId));
+  const waiting = source.kind === "laterStep" && source.moment === "ends" ? castBehind(effects, source) : undefined;
+  if (waiting && "instanceIds" in waiting && steps.some(({ step, rows }) => use.cast.steps[step]?.targets.who === "affected" &&
+      rows.some(({ target }) => !waiting.instanceIds.includes(target.instanceId)))) {
+    throw refuse("The spell did not end on every target, or that was settled already. Review the targets.");
+  }
   for (const { target, life, ends } of steps.flatMap(step => step.rows)) {
     const { inGrave } = state.entityStates.find(row => row.instanceId === target.instanceId)!;
     if (inGrave && life !== "alive") throw refuse("A target is in the grave. Review the targets.");

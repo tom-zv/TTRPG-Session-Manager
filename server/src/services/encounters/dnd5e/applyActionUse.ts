@@ -181,10 +181,11 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     if (preset.concentration && !follows) started = heldConcentration(effectsNow(), caster).applications.at(0)?.id ?? -1;
   }
 
-  function settle(step: ResolvedStep, rows: readonly ResolvedRow[], kept: typeof record.steps[number]) {
+  function settle(step: ResolvedStep, rows: readonly ResolvedRow[], kept: typeof record.steps[number], attack?: typeof kept.rows[number]) {
     // Whoever an earlier step buried is past being hurt.
     const hits = prepareHits(step.step, rows.filter(row => !find(row.target.instanceId).inGrave));
     for (const hit of hits) {
+      if (attack) attack.hit = kept.damage.length;
       kept.damage.push({ command: hit.history, outcomes: hit.results });
       run(board.damage(hit));
     }
@@ -214,18 +215,20 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       rows: rows.map(({ target, outcome }) => ({ targetId: target.instanceId, ...(outcome && { outcome }) })) };
     record.steps.push(kept);
     if (test?.kind !== "attack") settle(step, rows, kept);
-    else for (const row of rows) {
+    else for (const [at, row] of rows.entries()) {
       spend("viciousMockery", caster);
       spend("guidingBolt", row.target.instanceId);
-      settle(step, [row], kept);
+      settle(step, [row], kept, kept.rows[at]);
     }
   }
-  // What the end of the spell asked for is done for these. It asked whoever the notice named.
+  // What the end of the spell asked for is done: for these, or for everybody where it struck an area.
   if (intent.source.kind === "laterStep" && intent.source.moment === "ends") {
     const { applicationId } = intent.source;
-    const waiting = board.state.effects?.followUps?.find(row => row.id === applicationId)?.instanceIds;
-    const done = waiting?.filter(id => record.steps.some(({ rows }) => rows.some(row => row.targetId === id)));
-    if (done) run(board.effect({ type: "followed", followUpId: applicationId, ...(done.length && { instanceIds: done }) }));
+    const waiting = board.state.effects?.followUps?.find(row => row.id === applicationId)?.instanceIds ?? [];
+    const own = plan.steps.filter(({ step }) => use.cast.steps[step]?.targets.who === "affected");
+    const done = plan.steps.some(({ step }) => !own.some(row => row.step === step) && step < use.cast.steps.length) ? waiting
+      : waiting.filter(id => own.some(({ rows }) => rows.some(row => row.target.instanceId === id)));
+    if (done.length) run(board.effect({ type: "followed", followUpId: applicationId, instanceIds: done }));
   }
   return applied;
 }

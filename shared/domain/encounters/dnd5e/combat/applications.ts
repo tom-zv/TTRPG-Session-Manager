@@ -3,7 +3,7 @@ import { conditionEndings, type StandardCondition } from "shared/domain/dnd5e/ef
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState, SpellRider } from "./effectsState.js";
-import { settleFollowUp } from "./followUps.js";
+import { outlastsHolder, settleFollowUp } from "./followUps.js";
 import { linkedDamage, settleDamage } from "./linkedDamage.js";
 import type { RosterState } from "./rosterTypes.js";
 import { isExtraTurn } from "./turnSlots.js";
@@ -572,7 +572,8 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
   draft.fallenProne = draft.fallenProne.filter(id => members.has(id));
   draft.legacy = draft.legacy.filter(fact => members.has(fact.instanceId));
   const gone = after.entityStates.filter(row => row.inGrave).map(row => row.instanceId);
-  for (const { id, instanceIds } of draft.followUps ?? []) {
+  for (const { id, active: { spell }, instanceIds } of draft.followUps ?? []) {
+    if (outlastsHolder(spell.cast)) continue;
     const over = instanceIds.filter(member => !members.has(member) || gone.includes(member));
     if (over.length) settleFollowUp(draft, id, over);
   }

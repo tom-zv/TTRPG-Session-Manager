@@ -9,6 +9,7 @@ import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRul
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -66,6 +67,10 @@ const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellC
     { on: "landed", kind: "damage", damageTypes: ["acid", "cold"], amount: { dice: { base: 1, sides: 6, perLevel: 1 } } }] }] } },
   Recall: { level: 3, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "life", becomes: "alive" }] }] } },
   Oddity: { level: 1 },
+  Rush: { level: 3, concentration: true, cast: { steps: [
+    { targets: creatures(1), test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
+  ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: {} }] } } },
 };
 const NAMES = Object.keys(CASTS);
 const idOf = (name: string) => NAMES.indexOf(name) + 1;
@@ -113,8 +118,8 @@ export function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<
       totals: [{ step: 0, result: 0, amount: 29 }], effect: null, added: [], ...intent }, ...changes };
 }
 
-/** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4. `turn`: whose it is. She has every condition of `conditions`. */
-export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC }: { conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
+/** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`. */
+export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false }: { ended?: boolean; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
   const encounterState = state(3, { id: 7, version: 41, currentTurn: turn - PC, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
     entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
       entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
@@ -125,6 +130,10 @@ export function board(held?: string, tempHp = 0, { conditions = [], buried = [],
       type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true },
       ...(held in CASTS && { active: activeCast({ name: held, spell: spellOf(held), cast: spellOf(held).cast, level: CASTS[held].level, castLevel: 4, characterLevel: 7,
         modifier: 4, dc: 15, concentration: true, command: null }) }) })!;
+  }
+  if (ended) {
+    const roster = rosterState(encounterState), before = encounterState.effects!, [{ id: applicationId, revision }] = before.applications;
+    encounterState.effects = withFollowUps(before, changeEffects(before, roster, { type: "remove", applicationId, revision })!, encounterState.entityStates);
   }
   for (const name of conditions) {
     const roster = rosterState(encounterState);

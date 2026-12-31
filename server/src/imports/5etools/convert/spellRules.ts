@@ -21,7 +21,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(3), effect("always"))],
       to: [always(creatures(3), { on: "always", kind: "heal", amount: { flat: { base: 5, perLevel: 5 } } }, effect("always"))],
     },
-    effect: { duration: minutes(480), afterwards: "Its Hit Point maximum goes back by what Aid added.", ...remind("Raises the Hit Point maximum by the same amount.") },
+    effect: { duration: minutes(480), afterwards: "What Aid added goes from both its current Hit Points and its maximum, unless that was put right already.", ...remind("Raises the Hit Point maximum by the same amount.") },
   },
   "Alarm": {
     effect: { duration: minutes(480), ...remind("Record the perimeter, exempt creatures and alert method.") },
@@ -53,7 +53,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1440), ...remind("Raise one servant, or renew control of up to four before their 24 hours end, plus two per slot level above 3. A Bonus Action commands them within 60 feet. Without orders they Dodge.") },
   },
   "Animate Objects": {
-    effect: { duration: minutes(1), ...remind("A Bonus Action commands the objects within 500 feet. At 0 HP an object reverts and takes the excess damage. Slam damage rises per slot level above 5 by 1d4 (Medium or smaller), 1d6 (Large) or 1d12 (Huge).") },
+    effect: { duration: minutes(1), afterwards: "The objects are inanimate again. Take them off the board.", ...remind("A Bonus Action commands the objects within 500 feet. At 0 HP an object reverts and takes the excess damage. Slam damage rises per slot level above 5 by 1d4 (Medium or smaller), 1d6 (Large) or 1d12 (Huge).") },
   },
   "Antilife Shell": {
     effect: { duration: minutes(60), ...remind("A 10-foot Emanation: creatures other than Constructs and Undead can't pass or reach through, though spells and Ranged or Reach weapons can. The spell ends if your movement forces an affected creature through.") },
@@ -200,7 +200,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Blink": {
-    effect: { duration: minutes(1), ...remind("Roll 1d6 at the end of each turn. On 4-6 the caster is in the Ethereal Plane until the start of their next turn or the spell ends, then returns within 10 feet of the space left.") },
+    effect: { duration: minutes(1), afterwards: "A caster still in the Ethereal Plane is back, in a free space within 10 feet of the one left.", ...remind("Roll 1d6 at the end of each turn. On 4-6 the caster is in the Ethereal Plane until the start of their next turn, then returns within 10 feet of the space left.") },
   },
   "Blur": {
     effect: { duration: minutes(1), ...remind("Check attacker senses before applying disadvantage.") },
@@ -417,7 +417,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [held],
       to: [held, on(["ends"], save(area, "dex", halved(dice(12, 6, 1), "fire")))],
     },
-    effect: { duration: minutes(1), reminders: [
+    effect: { duration: minutes(1), afterwards: "Add 1d6 to the roll by hand for each turn the caster ended while the bead waited.", reminders: [
       { context: "end", text: "The damage rises by 1d6 at the end of each of your turns while the bead waits." },
       { context: "active", text: "The spell ends as the bead detonates, so end it then. A creature touching the bead makes a Dexterity save: failure detonates it; success lets it throw the bead 40 feet, detonating on a creature's space or a solid object. The blast has a 20-foot radius; unworn, uncarried flammables burn." },
     ] },
@@ -427,7 +427,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     steps: {
       page: 261,
       from: [held],
-      to: [held, on(["trigger"], always(area, effect("always", "knocked-prone")))],
+      to: [held, on(["ends"], always(area, effect("always", "knocked-prone")))],
     },
     effect: { duration: minutes(60), ...remind("When the door vanishes, creatures inside stay unless they take the chance to be shunted out, landing Prone beside the doorway.") },
     variants: [
@@ -617,7 +617,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("-10 to Wisdom (Perception) checks and Passive Perception.") },
   },
   "Etherealness": {
-    effect: { duration: minutes(480), ...remind("From slot 8, up to three willing creatures including you per slot level above 7, all within 10 feet. Check occupied spaces on return.") },
+    effect: { duration: minutes(480), afterwards: "The travelers return where they are. In an occupied space, move one to the nearest free space: it takes Force damage equal to twice the feet moved.", ...remind("From slot 8, up to three willing creatures including you per slot level above 7, all within 10 feet.") },
   },
   "Evard's Black Tentacles": {
     effect: { duration: minutes(1), ...remind("Difficult Terrain. A creature is tested at most once per turn.") },
@@ -1084,7 +1084,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [held, save(humanoids(null), "cha"), on(["action"], save(area, "cha"))],
       to: [held, on(["action"], save(humanoids(1), "cha", effect("landed", "trapped-soul"), effect("resisted", "resisted-possession")))],
     },
-    effect: { duration: manual, ...remind("In the container: no movement or Reactions, only projecting up to 100 feet. In a host: use its HP, Hit Dice, Str, Dex, Con, Speed and senses. If the host dies, Charisma save against your own DC: success returns you to a container within 100 feet, else you die. When it ends, you die if your body is more than 100 feet away or dead.") },
+    effect: { duration: manual, afterwards: "The container is destroyed. A soul in it or in a host returns to its own body, and dies if that body is dead or more than 100 feet away.", ...remind("In the container: no movement or Reactions, only projecting up to 100 feet. In a host: use its HP, Hit Dice, Str, Dex, Con, Speed and senses. If the host dies, Charisma save against your own DC: success returns you to a container within 100 feet, else you die.") },
     variants: [
       { name: "Trapped soul", rules: { ...impose("incapacitated"), ...remind("The soul can't move. The host body still acts under the caster.") } },
       { name: "Resisted possession", rules: { duration: minutes(1440), ...remind("Block another attempt against this target.") } },
@@ -1229,7 +1229,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...repeat("wis"), ...remind("Disadvantage on ability checks and attack rolls. A failed repeat deals the damage again.") },
   },
   "Phantom Steed": {
-    effect: { duration: minutes(60), ...remind("A Riding Horse with Speed 100 feet. Ends early if it takes any damage. The rider has 1 minute to dismount when it fades.") },
+    effect: { duration: minutes(60), afterwards: "The steed fades: its rider has 1 minute to dismount.", ...remind("A Riding Horse with Speed 100 feet. Ends early if it takes any damage.") },
   },
   "Planar Ally": {
     effect: { duration: manual, ...remind("Record service terms and agreed end.") },
@@ -1821,7 +1821,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(11), effect("always"))],
       to: [held, always(creatures(10), effect("always")), on(["trigger"], always(affected, effect("always", "transformation")))],
     },
-    effect: { duration: minutes(480), ...remind("You and up to ten: Fly Speed 300 feet, hover, immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler."), afterwards: "Whoever still flies as a cloud descends: add Descent to them." },
+    effect: { duration: minutes(480), ...remind("You and up to ten: Fly Speed 300 feet, hover, immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler."), afterwards: "Every traveler who still flies as a cloud descends, companions too: add Descent to each." },
     variants: [
       { name: "Transformation", rules: { duration: minutes(1), ...impose("stunned"), ...remind("Reverting from cloud takes this minute Stunned. Returning to cloud also takes a Magic action and a minute, with no stun. The spell's own expiry is unchanged.") } },
       { name: "Descent", rules: { duration: minutes(1), ...remind("It descends 60 feet a round and lands safely; still aloft after 1 minute, it falls.") } },

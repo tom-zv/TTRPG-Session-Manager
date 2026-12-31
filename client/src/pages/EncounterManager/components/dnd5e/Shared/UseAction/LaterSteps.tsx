@@ -9,7 +9,7 @@ import { useBoardHeld } from "../BoardHold.js";
 import type { Board } from "../Effects/useEffectPicker.js";
 
 /** Whoever keeps the spell going, if this viewer may act for them now. */
-function casterOf({ targets, viewer }: Board, { source }: Pick<EffectApplication, "source">) {
+export function casterOf({ targets, viewer }: Board, { source }: Pick<EffectApplication, "source">) {
   if (!targets?.actions || targets.phase !== "running") return undefined;
   return targets.members.find(member => member.instanceId === source && !member.inGrave && !member.inReserve &&
     (viewer.isGm || member.role === "pc" && !member.hidden && controlsEntity(viewer, member)));

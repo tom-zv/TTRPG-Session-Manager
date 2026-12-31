@@ -97,6 +97,8 @@ export function useForm(props: FormProps) {
   const scale: BoundUse = bound ?? { name: "", cast, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null };
 
   const steps = stepsOf(cast, source);
+  /** After the end of a spell, "affected" are those still on the notice of it. */
+  const fits = (place: number, id: number) => !app || !("instanceIds" in app) || cast.steps[place]?.targets.who !== "affected" || app.instanceIds.includes(id);
   const leaves = steps.flatMap(step => cast.steps[step].results.filter(result => result.kind === "effect"));
   const effect = leaves.length ? base.effect : null;
   const use = settleDraft(stored, targets.ids, { cast, scale, steps, actorId: actor.instanceId });
@@ -181,7 +183,7 @@ export function useForm(props: FormProps) {
   const moved = paymentIssue ?? (holdMoved ? "Concentration changed. Confirm what this ends." : use.rows.some(endsMoved)
     || use.added.some(group => group.ends?.some(end => changedEnds(board, end.target, [end]))) ? "Choose the effect to end again." : undefined);
   const blocked = !targets.ready || !run || !sending && !targets.actions ? "Waiting for the board." : changed ?? moved ?? refusal
-    ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : filledIn.problem ?? ruled.problem)
+    ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? "Leave out whoever the spell did not end on." : filledIn.problem ?? ruled.problem)
     ?? (sending ? !playerMaySend(cast, intent) ? "Leave this answer to the GM." : undefined
       : open.length ? OPEN[open[0].kind] : hurt.length && !preview ? defenses.status === "failed" ? "Could not read the defenses." : "Checking defenses…"
       : outcomes.find(row => row?.issue)?.issue);
@@ -253,7 +255,7 @@ export function useForm(props: FormProps) {
       ?? ([...unique(holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held)))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
     addedIndex: addedStep(cast),
-    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, hpMoved, endsMoved, paymentIssue, holdMoved, raises, limitOf: (step: number) => targetLimit(cast.steps[step], scale),
+    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, hpMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(cast.steps[step], scale),
     mayMark: (row: RowDraft) => isGm || playerMaySend(cast, { ...intent, rows: [{ step: row.step, target: copyOf(actor), outcome: "landed" }] }),
     mayOverrule: (row: RowDraft, result: number) => isGm || playerMaySend(cast, { ...intent, rows: [{ step: row.step, target: copyOf(actor), results: [{ result, applies: true }] }] }),
     rulingOf: (row: RowDraft) => ruled.rowRuling(filledIn.rowDrafts.indexOf(row)),

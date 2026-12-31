@@ -124,8 +124,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
     grantsTempHp?: number[];
     /** What it rested on beyond what its events write. */
     observed: { read: string[]; write: string[] };
-    /** In order, with the reviewed damage of each. */
-    steps: { step: number; test: CastTest["kind"] | null; rows: { targetId: number; outcome?: UseOutcome }[]; damage: ReviewedDamage[] }[];
+    /** In order, with the reviewed damage of each. `hit`: which of those an attack dealt. Absent where it dealt none, and on older records. */
+    steps: { step: number; test: CastTest["kind"] | null; rows: { targetId: number; outcome?: UseOutcome; hit?: number }[]; damage: ReviewedDamage[] }[];
   };
   /** Exact sheet counters changed by a reaction or action. */
   sheetUse?: SheetUse;

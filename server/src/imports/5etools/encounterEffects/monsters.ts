@@ -22,7 +22,7 @@ function countsAtLevel(text: string, level?: number) {
   return text
     // Only the Dracolich casts above level 6, at level 8.
     .replace(/3 Ghouls \(slot 7:[^)]*\)/, level === 8 ? "5 Ghouls, or 2 Ghasts or Wights" : "3 Ghouls")
-    .replace(/From slot 8, up to three willing creatures including you per slot level above 7, all within 10 feet\. /, "")
+    .replace(/From slot 8, up to three willing creatures including you per slot level above 7, all within 10 feet\. ?/, "")
     .replace(/, plus two per slot level above \d+/g, "")
     .replace(/(?:The Cube grows|The area radius grows|Add twenty feet of radius per extra slot level)[^.]*\./g, "");
 }

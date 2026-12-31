@@ -191,6 +191,19 @@ test("the turn of a target offers the spell's later step, which opens on them at
   expect(table.commands[0]).not.toHaveProperty("intent.replaces");
 });
 
+test("what follows the end of a spell is offered for whoever it ended on, and for nobody else", async () => {
+  board("Rush", 0, { ended: true });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Apply Tired" }));
+  const form = await formOf("Rush");
+  await user.click(form.getByRole("button", { name: "Choose" }));
+  expect(form.getAllByRole("checkbox").map(box => box.textContent)).toEqual(["Orc"]);
+  // The board itself still takes a press on anybody.
+  await user.click(screen.getByRole("checkbox", { name: /Goblin/ }));
+  expect(form.getByText("Leave out whoever the spell did not end on.")).toBeVisible();
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
 test("a spell without data asks nothing, and Add result records what it did", async () => {
   const { user } = open("phone");
   const form = await useSpell(user, "Oddity");

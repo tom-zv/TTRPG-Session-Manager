@@ -61,7 +61,7 @@ export const MARKS: Record<NonNullable<CastStep["test"]>["kind"], { outcome: "la
 
 /** Everyone who can be chosen, for where the board is out of reach. A press on the board does the same. It stays open until
  * Done, or until as many are chosen as the spell reaches. */
-export function TargetList({ form: { targets, board, edit, raises }, place, limit = null }: { form: Form; place: number; limit?: number | null }) {
+export function TargetList({ form: { targets, board, edit, raises, fits }, place, limit = null }: { form: Form; place: number; limit?: number | null }) {
   const list = useRef<HTMLDivElement>(null);
   // Whoever chose the last one here goes on from the button that opened the list.
   useLayoutEffect(() => {
@@ -74,7 +74,7 @@ export function TargetList({ form: { targets, board, edit, raises }, place, limi
       toggle(id);
     }}>{name}</button>;
   return <div className={s.targets} ref={list} role="group" aria-label="Choose targets">
-    {targets.members.map(member => choose(member.instanceId, targets.toggle, memberLabel(member, board.viewer.isGm), !targets.allows(member.instanceId)))}
+    {targets.members.filter(({ instanceId }) => fits(place, instanceId) || targets.ids.includes(instanceId)).map(member => choose(member.instanceId, targets.toggle, memberLabel(member, board.viewer.isGm), !targets.allows(member.instanceId)))}
     {raises(place) && targets.buried.map(member => choose(member.instanceId, targets.toggle, `${memberLabel(member, true)} · Grave`))}
   </div>;
 }

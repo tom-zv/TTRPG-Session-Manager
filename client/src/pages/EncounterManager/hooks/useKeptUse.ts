@@ -21,9 +21,11 @@ function read(key: string): KeptUse[] {
   } catch { return []; }
 }
 
-/** Whether everything here that was not sent is a use, which comes back. */
-export const keepsAll = ({ draft, held }: Drafts) =>
-  [draft, held].every(value => !value || value.pending || value.unconfirmed || !!value.use?.pick);
+/** What was not sent, by whether it comes back: a use does, any other action does not. */
+export function sortUnsent({ draft, held }: Drafts) {
+  const unsent = [draft, held].filter(value => value && !value.pending && !value.unconfirmed);
+  return { returns: unsent.some(value => value?.use?.pick), drops: unsent.some(value => !value?.use?.pick) };
+}
 
 /**
  * Keeps uses through a reload of this tab and through a lost connection, so that a roll is not typed twice and one already

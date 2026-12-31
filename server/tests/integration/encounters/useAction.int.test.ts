@@ -311,6 +311,28 @@ test("a spell that ended leaves a notice until its last step is done, and Undo t
   expect(await notices()).toEqual([]);
 });
 
+test("the last step of a spell reaches each creature on its notice once, and nobody else", async () => {
+  const t = await useTable();
+  await t.accept(t.cast("rush", { rows: [t.row(ORIN), t.row(LIN)], effect: { kind: "spell" } }));
+  const [{ id: applicationId, revision }] = (await t.stored()).effects!.applications;
+  await t.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  const [{ id }] = (await t.stored()).effects!.followUps!;
+  const tire = (...targets: number[]) => t.request({ source: { kind: "laterStep", applicationId: id, moment: "ends" }, payment: { kind: "none" },
+    rows: targets.map(target => t.row(target, undefined, { step: 1 })), effect: { kind: "spell" } });
+  const waiting = async () => (await t.stored()).effects?.followUps?.map(row => row.instanceIds);
+  await t.accept(tire(ORIN));
+  expect([await t.effects(), await waiting()]).toEqual([[{ name: "rush: Tired", on: [ORIN] }], [[LIN]]]);
+  for (const targets of [[ORIN], [LIN, ORIN]]) expect((await t.apply(tire(...targets))).error).toMatch(/did not end on every target/);
+  expect([await t.effects(), await waiting()]).toEqual([[{ name: "rush: Tired", on: [ORIN] }], [[LIN]]]);
+});
+
+test("a hit whose damage was ruled out leaves the next attack its own number", async () => {
+  const t = await useTable();
+  const rays = await t.accept(t.cast("rays", { rows: [t.row(CAPTAIN, "landed", { results: [{ result: 0, applies: false }] }),
+    t.row(CAPTAIN, "landed", { results: [{ result: 0, amount: 7 }] })] }, { defenses: t.plain([0, CAPTAIN]) }), t.table);
+  expect((await t.entry(rays, t.gm))!.summary).toBe("rays · level 1, Captain: Hit · Captain: Hit, 7");
+});
+
 test("a spell that ends with its caster's concentration leaves the same notice", async () => {
   const t = await useTable();
   await t.accept(t.cast("rush", { rows: [t.row(ORIN)], effect: { kind: "spell" } }));

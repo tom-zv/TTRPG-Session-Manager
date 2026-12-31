@@ -205,7 +205,7 @@ test.each([
   ["Dracolich — Spellcasting — Create Undead", /24 hours, 5 Ghouls, or 2 Ghasts or Wights\. A Bonus Action/],
   ["Ancient Black Dragon — Spellcasting — Create Undead", /24 hours, 3 Ghouls\. A Bonus Action/],
   ["Lich — Spellcasting — Animate Dead", /up to four before their 24 hours end\. A Bonus Action/],
-  ["Ghost — Etherealness — Etherealness", /^Check occupied spaces on return\.$/],
+  ["Ghost — Etherealness — Etherealness", /^At the end: The travelers return where they are\./],
   ["Djinni — Spellcasting — Creation", /adamantine or mithral 1 minute\.$/],
   ["Glabrezu — Spellcasting — Confusion", /act freely\.$/],
 ])("%s settles the spell's scaling at its casting level", (name, expected) => {

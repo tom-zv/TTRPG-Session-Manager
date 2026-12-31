@@ -165,11 +165,12 @@ function resultsByTarget({ steps }: NonNullable<ActionRecord["actionUse"]>, name
     /** Whether an attack that missed still hurt this creature. */
     const hurtByMiss = (id: number) => taken.filter(hit => hit.targetId === id).length > rows.filter(row => row.targetId === id && row.outcome !== "resisted").length;
     const missed = new Set(single ? rows.map(row => row.targetId).filter(hurtByMiss) : []);
-    const lines = rows.flatMap(({ targetId, outcome }, at) => {
+    const linked = rows.some(({ hit }) => hit !== undefined);
+    const lines = rows.flatMap(({ targetId, outcome, hit: own }, at) => {
       // Everything a step without attacks does to one creature lands together.
       if (!single && rows.findIndex(row => row.targetId === targetId) !== at) return [];
-      const next = single ? taken.findIndex(hit => hit.targetId === targetId && (outcome !== "resisted" || missed.has(targetId))) : -1;
-      const hits = !single ? taken.filter(hit => hit.targetId === targetId) : next < 0 ? [] : taken.splice(next, 1);
+      const next = single && !linked ? taken.findIndex(hit => hit.targetId === targetId && (outcome !== "resisted" || missed.has(targetId))) : -1;
+      const hits = !single ? taken.filter(hit => hit.targetId === targetId) : linked ? taken.slice(own ?? taken.length).slice(0, 1) : next < 0 ? [] : taken.splice(next, 1);
       const parts = [test && outcome && OUTCOMES[test][outcome], ...hits.map(({ amount }) => String(amount))].filter(Boolean);
       return parts.length ? [`${nameOf(targetId)}: ${parts.join(", ")}`] : [];
     });

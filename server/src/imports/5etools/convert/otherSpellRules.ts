@@ -119,7 +119,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(60), ...remind("Seven motes, plus two per slot level above 7. A Bonus Action spends one, hit or miss, within 120 feet; the last one ends the spell. Bright Light 30 feet and Dim 30 more with four or more left, otherwise Dim 30.") },
     },
     "Danse Macabre": {
-      effect: { duration: minutes(60), ...remind("Up to five Small or Medium corpses, plus two per slot level above 5, as Zombies or Skeletons that add your spellcasting modifier to attack and damage. A Bonus Action commands those within 60 feet. Without orders they only defend themselves.") },
+      effect: { duration: minutes(60), afterwards: "The undead are lifeless again. Take them off the board.", ...remind("Up to five Small or Medium corpses, plus two per slot level above 5, as Zombies or Skeletons that add your spellcasting modifier to attack and damage. A Bonus Action commands those within 60 feet. Without orders they only defend themselves.") },
     },
     "Dawn": {
       effect: { duration: minutes(1), ...remind("Sunlight in a 30-foot radius. From within 60 feet of it, a Bonus Action moves it up to 60 feet.") },
@@ -463,17 +463,16 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Tenser's Transformation": {
-      // The save comes after the spell, against DC 15.
+      // The save after the spell has a DC of its own, so it stays words.
       steps: {
         page: 168,
         from: [save(creatures(1), "con", effect("landed"))],
-        to: [always(self, tempHp({ flat: { base: 50 } }), effect("always")), on(["ends"], save(self, "con"))],
+        to: [always(self, tempHp({ flat: { base: 50 } }), effect("always"))],
       },
-      effect: { duration: minutes(10), losesTempHp: true, ...remind("No spellcasting. Advantage with simple and martial weapons, and hits add 2d12 Force. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack. Proficiency with armor, shields, those weapons, and Strength and Constitution saves. At the end, a Constitution save against DC 15 or 1 Exhaustion level.") },
-      note: "The save after the spell is against DC 15. A failure gives 1 Exhaustion level.",
+      effect: { duration: minutes(10), losesTempHp: true, afterwards: "The caster makes a Constitution save against DC 15, not the spell save DC. A failure gives 1 Exhaustion level.", ...remind("No spellcasting. Advantage with simple and martial weapons, and hits add 2d12 Force. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack. Proficiency with armor, shields, those weapons, and Strength and Constitution saves.") },
     },
     "Tiny Servant": {
-      effect: { duration: minutes(480), ...remind("One object, plus two per slot level above 3. A Bonus Action commands those within 120 feet; without orders they only defend themselves. At 0 HP it is an object again and takes the excess damage.") },
+      effect: { duration: minutes(480), afterwards: "The servants are plain objects again. Take them off the board.", ...remind("One object, plus two per slot level above 3. A Bonus Action commands those within 120 feet; without orders they only defend themselves. At 0 HP it is an object again and takes the excess damage.") },
     },
     "Transmute Rock": {
       // Whoever stands in new mud, whom mud from a ceiling hits, and whom hardening mud catches.
@@ -547,7 +546,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held, save(area, "str", effect("landed", "engulfed"))],
         to: [held, on(["cast", "enters", "action"], save(area, "str", effect("landed", "engulfed")))],
       },
-      effect: { duration: minutes(1), ...remind("Holds one Large creature or four smaller ones; beyond that a random one falls out Prone. An action moves it 30 feet."), afterwards: "Those inside fall Prone." },
+      effect: { duration: minutes(1), ...remind("Holds one Large creature or four smaller ones; beyond that a random one falls out Prone. An action moves it 30 feet."), afterwards: "Those inside fall Prone. Normal flames within 30 feet go out." },
       variants: [
         { name: "Engulfed", rules: { ...whileHeld, ...impose("restrained"), ...repeat("str"), ...remind("Moves with the sphere.") } },
       ],
@@ -736,7 +735,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [save(creatures(1), "con", effect("landed"))],
         to: [save(creatures(2), "con", effect("landed"))],
       },
-      effect: { duration: minutes(60), ...remind("Damage and healing of one also go to the other. Ends for both when either drops to 0 HP or loses it.") },
+      effect: { duration: minutes(60), afterwards: "It ends for both: end it on the other creature too.", ...remind("Damage and healing of one also go to the other. Ends for both when either drops to 0 HP or loses it.") },
       note: "Disadvantage within 30 feet of each other. Only if both fail is either affected.",
     },
     "Time Ravage": {
@@ -1260,7 +1259,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           on(["bonusAction"], always(creatures(1), effect("always", "warded"))),
         ],
       },
-      effect: { duration: minutes(10), ...remind("Dim Light 60 feet. An enemy that dies in it leaves a soul fragment; hold as many as your spellcasting modifier. A Bonus Action spends one within 60 feet: drain a creature, repair an Undead or ward an ally.") },
+      effect: { duration: minutes(10), afterwards: "The soul fragments that are left are lost.", ...remind("Dim Light 60 feet. An enemy that dies in it leaves a soul fragment; hold as many as your spellcasting modifier. A Bonus Action spends one within 60 feet: drain a creature, repair an Undead or ward an ally.") },
       variants: [
         { name: "Warded", rules: { duration: next("source", "start"), ...remind("Others have Disadvantage on attack rolls against it.") } },
       ],

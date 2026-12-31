@@ -49,7 +49,7 @@ const SPELLS = {
     effect: { duration: { kind: "manual" }, variants: [{ key: "slow", name: "Slow", rules: {} }, { key: "weak", name: "Weak", rules: {} }] } } },
   rush: { level: 3, concentration: true, cast: { steps: [
     { targets: some, test: null, results: [{ on: "always", kind: "effect" }] },
-    { when: ["ends"], targets: some, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
+    { when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
   ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: { concentration: false, conditions: [{ name: "incapacitated" }] } }] } } },
   Darkness: { level: 2, concentration: true, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } } },

@@ -1,6 +1,6 @@
 import type { EffectDuration, EffectRules, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ApplicationReplay, GraphReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { linked } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { linked, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -158,6 +158,14 @@ const namesVisibleCaster = (context: DnD5eAuthContext, { values }: Extract<DnD5e
   values.type !== "endConcentration" ||
   context.state.entityStates.some(member => member.instanceId === values.instanceId && isInPlay(member));
 
+/** Doing what the end of a spell asks for: for whoever controls the caster, or else every creature the command takes off the notice. */
+const settlesFollowUp = (context: DnD5eAuthContext, { followUpId, instanceIds }: Extract<EffectChange, { type: "followed" }>) => {
+  const row = context.state.effects?.followUps?.find(({ id }) => id === followUpId);
+  if (!row || context.state.phase !== "running") return false;
+  return typeof row.source === "number" && context.controls(row.source) ||
+    row.instanceIds.filter(id => !instanceIds || instanceIds.includes(id)).every(context.controls);
+};
+
 /** When an effect asks for damage is between the GM and the server. A player's own preset may bring a timing along,
  * but a player never names one, and never settles one. */
 const namesDamage = ({ values }: Extract<DnD5eEncounterEvent, { type: "effect" }>) => values.type === "noDamage" ||
@@ -181,7 +189,7 @@ export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationR
 
 const DND5E_EVENT_AUTH_RULES = {
   effect: (context, event) => !!context.effect && (context.isGm ||
-    (!namesDamage(event) && namesVisibleCaster(context, event) && mayChangeEffects(context, context.effect))),
+    (event.values.type === "followed" ? settlesFollowUp(context, event.values) : !namesDamage(event) && namesVisibleCaster(context, event) && mayChangeEffects(context, context.effect))),
   effectChange: () => false,
   roster: gmOnly,
   rosterChange: () => false,

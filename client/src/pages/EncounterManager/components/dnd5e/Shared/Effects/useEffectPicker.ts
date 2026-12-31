@@ -12,7 +12,7 @@ import { SheetActionContext, type SheetAction } from "src/app/contexts/SheetActi
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
-import { keepsAll, useKeptUse } from "../../../../hooks/useKeptUse.js";
+import { sortUnsent, useKeptUse } from "../../../../hooks/useKeptUse.js";
 import { useCombatTargets, withoutSuggestion, type HitLink, type UseOpening } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import type { UsePick } from "../UseAction/useDraft.js";
@@ -154,24 +154,25 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
   // A send without an answer stays: it may have applied, and its draft still has to be checked.
   const controlLost = isPlayerBoard && !!encounter && !isHistory && !isBootstrapping && !controller.checkingRun && hideHpActions;
   const retiring = !gone && playerTargets.retirable && (isPlayerBoard && !isHistory && connectionLost ? "connection" : controlLost ? "control" : undefined);
-  const { unsent } = playerTargets, returns = retiring === "connection" && unsent && keepsAll(playerTargets);
-  const [away, setAway] = useState(false);
+  const { unsent } = playerTargets, sorted = sortUnsent(playerTargets), returns = retiring === "connection" && sorted.returns, drops = returns && sorted.drops;
+  /** With `drops`, something else was canceled then. */
+  const [away, setAway] = useState<{ drops: boolean }>();
   const noteRetired = controller.noteRetired;
   useEffect(() => {
     if (!retiring) return;
     retire();
     setEditor(withoutSuggestion);
     if (!unsent) return;
-    if (returns) setAway(true);
-    noteRetired(retiring === "control" ? CONTROL_LOST : returns ? "Connection lost. Your unsent action comes back once you are connected again."
+    if (returns) setAway({ drops });
+    noteRetired(retiring === "control" ? CONTROL_LOST : returns ? `Connection lost. Your unsent action comes back once you are connected again.${drops ? " Your other unsent action was canceled." : ""}`
       : "Connection lost. Your unsent action was canceled.", returns);
     if (retiring === "control") headingRef.current?.focus();
-  }, [retiring, unsent, returns, retire, noteRetired, headingRef]);
+  }, [retiring, unsent, returns, drops, retire, noteRetired, headingRef]);
   // It has nowhere to come back to.
-  const stays = away && (gone || controlLost);
+  const stays = !!away && (gone || controlLost);
   useEffect(() => {
     if (!stays) return;
-    setAway(false);
+    setAway(undefined);
     noteRetired(controlLost ? CONTROL_LOST : undefined);
   }, [stays, controlLost, noteRetired]);
   // What cannot be reached any more is set aside, never canceled. With another action already waiting it stays open.
@@ -215,9 +216,9 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     if (!opened) noteRetired("Finish or cancel an open action before starting another.");
   }, [fromSheet, transfer, covered, controller, selection, campaignId, noteRetired, editor]);
   const { runId } = controller.run ?? {};
-  useKeptUse(runId && selection?.phase === "running" && !covered && controller.sheetRoute.boardActive ? `openUse.${userId}.${controller.encounterId}.${runId}` : undefined, selection, away, found => {
-    setAway(false);
-    noteRetired(found ? undefined : "The fight changed. Your unsent action was canceled.");
+  useKeptUse(runId && selection?.phase === "running" && !covered && controller.sheetRoute.boardActive ? `openUse.${userId}.${controller.encounterId}.${runId}` : undefined, selection, !!away, found => {
+    setAway(undefined);
+    noteRetired(found ? away?.drops ? "Your other unsent action was canceled when the connection was lost." : undefined : "The fight changed. Your unsent action was canceled.");
   });
   // A request opened while a sheet covers a phone's board waits for the board to come back.
   const [waiting, setWaiting] = useState<{ scope: string; opening: UseOpening }>();

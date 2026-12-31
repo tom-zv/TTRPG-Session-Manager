@@ -133,11 +133,18 @@ export function withoutCreature(text: string, creatures: readonly string[]): str
  */
 export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId: number) => NamedCombatant | undefined,
   templateNameOf: (instanceId: number) => string | undefined): EffectsState {
+  const unknown = (row: Sourced) => hasUnknownSource({ userId: undefined, isGm: false }, row, combatantOf);
+  const namesOf = (row: Sourced) => sourcesOf(row).map(templateNameOf).filter(name => name !== undefined);
+  /** What the spell says of its end, in the effect that keeps it and in the notice that it ended. */
+  const projectCast = <T extends NonNullable<EffectApplication["active"]>>(active: T, neutral: (text: string) => string): T => {
+    const { spell, spell: { cast, cast: { effect } } } = active;
+    return effect?.afterwards ? { ...active, spell: { ...spell, cast: { ...cast, effect: { ...effect, afterwards: neutral(effect.afterwards) } } } } : active;
+  };
   const applications = effects.applications.map((app): EffectApplication => {
     const { snapshot } = app;
-    if (!hasUnknownSource({ userId: undefined, isGm: false }, app, combatantOf)) return app;
+    if (!unknown(app)) return app;
     const cut = snapshot.name.indexOf(PRESET_SEPARATOR);
-    const creatures = [cut >= 0 ? snapshot.name.slice(0, cut) : undefined, ...sourcesOf(app).map(templateNameOf)].filter(name => name !== undefined);
+    const creatures = [...(cut >= 0 ? [snapshot.name.slice(0, cut)] : []), ...namesOf(app)];
     const neutral = (text: string) => withoutCreature(cut >= 0 && text.startsWith(snapshot.name.slice(0, cut + PRESET_SEPARATOR.length))
       ? text.slice(cut + PRESET_SEPARATOR.length) : text, creatures);
     const project = <T extends Pick<EffectOverrides, "reminders" | "reference">>(rules: T): T => ({
@@ -147,13 +154,15 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
     });
     return {
       ...app,
+      ...(app.active && { active: projectCast(app.active, neutral) }),
       snapshot: { ...project(snapshot),
         ...(snapshot.description && { description: neutral(snapshot.description) }),
         ...(snapshot.variant && { variant: { ...snapshot.variant, name: neutral(snapshot.variant.name) } }) },
       recipients: app.recipients.map(recipient => ({ ...recipient, overrides: project(recipient.overrides) })),
     };
   });
-  return { ...effects, applications };
+  const followUps = effects.followUps?.map(row => unknown(row) ? { ...row, active: projectCast(row.active, text => withoutCreature(text, namesOf(row))) } : row);
+  return { ...effects, applications, ...(followUps && { followUps }) };
 }
 
 /**

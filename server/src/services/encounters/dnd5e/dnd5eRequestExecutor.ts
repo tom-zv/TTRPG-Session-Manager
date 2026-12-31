@@ -150,8 +150,10 @@ export function effectReplay(previous: EffectsState, next: EffectsState, command
         for (const drop of side.markDrops ?? []) {
             for (const row of previous.applications.find(app => app.id === drop.id)?.recipients ?? []) affected.add(row.instanceId);
         }
-        for (const { instanceIds, source } of side.followUps ?? []) {
-            for (const id of instanceIds) affected.add(id);
+        for (const { id: noticeId, instanceIds, source } of side.followUps ?? []) {
+            // Whoever stays on a notice is not touched by what others do about it.
+            const peer = (side === before ? after : before).followUps?.find(row => row.id === noticeId);
+            for (const id of instanceIds) if (!peer?.instanceIds.includes(id)) affected.add(id);
             if (typeof source === "number") references.add(source);
         }
         for (const app of side.applications) {
