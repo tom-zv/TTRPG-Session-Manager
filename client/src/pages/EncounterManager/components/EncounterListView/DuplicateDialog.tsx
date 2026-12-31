@@ -32,7 +32,7 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
   const [session] = useState(sessionToken);
   const send = useDuplicateDnD5eEncounter();
   const nameRef = useRef<HTMLInputElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
+  const notice = useRef<HTMLParagraphElement>(null);
   const active = useRef(false);
   useLayoutEffect(() => {
     active.current = true;
@@ -65,9 +65,9 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
     return () => abort.abort();
   }, [campaignId, source.id, session, attempt, recovering]);
 
-  // A held Enter must not confirm the next lineup unread.
+  // A held Enter must neither confirm the next lineup unread nor cancel the draft.
   useEffect(() => {
-    if (changed && !sending) cancel.current?.focus();
+    if (changed && !sending) notice.current?.focus();
   }, [changed, sending]);
 
   function readAgain() {
@@ -123,7 +123,7 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
     {recovering ? <Recovery campaignId={campaignId} duplicate={duplicate} onOpen={id => { close(); onOpen(id); }} close={close} />
       : <form className={form.form} onSubmit={event => void submit(event)} noValidate>
         <NameField ref={nameRef} name={name} readOnly={sending} onChange={text => { setDraft(text); setError(""); }} />
-        {changed && <p role="alert">The fight changed. Check the lineup again.</p>}
+        {changed && <p ref={notice} tabIndex={-1} role="alert">The fight changed. Check the lineup again.</p>}
         {facts ? <Lineup facts={facts} /> : !failure && <p role="status" className={styles.said}>Checking the lineup…</p>}
         {reminders && facts && <>
           <label className={form.party}>
@@ -140,7 +140,7 @@ export function DuplicateDialog({ source, campaignId, duplicate, close, onOpen }
         {error && <p role="alert">{error}</p>}
         {sending && <p role="status" className={styles.said}>Duplicating…</p>}
         <div className={form.actions}>
-          <Button ref={cancel} variant="ghost" onClick={close} disabled={sending}>Cancel</Button>
+          <Button variant="ghost" onClick={close} disabled={sending}>Cancel</Button>
           {failure ? <Button onClick={() => { nameRef.current?.focus(); readAgain(); }}>Check again</Button>
             : <Button variant="primary" type="submit" className={form.submit} disabled={!ready}>Duplicate</Button>}
         </div>

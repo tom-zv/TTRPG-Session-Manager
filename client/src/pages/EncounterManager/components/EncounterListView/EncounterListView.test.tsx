@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -765,16 +766,35 @@ describe("duplicating an ended fight", () => {
     const dialog = await openMenu(user);
     await ready(dialog);
     await user.clear(dialog.getByRole("textbox"));
-    await user.type(dialog.getByRole("textbox"), "Second wave{Enter}");
-    expect(await dialog.findByText("The fight changed. Check the lineup again.")).toBeVisible();
+    // Enter is still held when the second lineup arrives.
+    await user.type(dialog.getByRole("textbox"), "Second wave{Enter>}");
+    const notice = await dialog.findByText("The fight changed. Check the lineup again.");
+    expect(notice).toBeVisible();
     await dialog.findByRole("region", { name: "On the field · 1" });
-    await waitFor(() => expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    await waitFor(() => expect(notice).toHaveFocus());
+    await ready(dialog);
+    await user.keyboard("{Enter>3/}");
     expect(dialog.getByRole("textbox")).toHaveValue("Second wave");
     expect(receipt()).toBeNull();
     expect(sent).toHaveLength(1);
     await user.click(await ready(dialog));
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith(777));
     expect(sent).toMatchObject([{ review: "first" }, { review: "second", name: "Second wave" }]);
+  });
+
+  test("a confirmation while offline is sent at once or not at all, never kept for a later sign-in", async () => {
+    const user = userEvent.setup();
+    const { sent } = mill({ reply: () => HttpResponse.error() });
+    const button = await ready(await openMenu(user));
+    act(() => onlineManager.setOnline(false));
+    try {
+      await user.click(button);
+      expect(await screen.findByText(/unconfirmed/)).toBeVisible();
+      expect(sent).toHaveLength(1);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+    expect(sent).toHaveLength(1);
   });
 
   test.each([400, 404])("a %i leaves the draft and no receipt", async status => {

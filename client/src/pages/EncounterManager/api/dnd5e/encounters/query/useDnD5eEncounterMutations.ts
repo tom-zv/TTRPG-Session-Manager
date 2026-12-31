@@ -24,6 +24,8 @@ export function useDuplicateDnD5eEncounter() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    // Never queued while offline, to be sent later under another sign-in.
+    networkMode: "always",
     mutationFn: ({ sourceId, ...body }: DuplicateEncounterRequest & { sourceId: number }) =>
       DnD5eEncounterApi.duplicateEncounter(sourceId, body),
     // Also after a lost reply, which only the list can answer. Not awaited, as for an ordinary creation.

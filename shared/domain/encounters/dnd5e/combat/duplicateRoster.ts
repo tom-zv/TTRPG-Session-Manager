@@ -9,6 +9,9 @@ import type { RosterState } from "./rosterTypes.js";
 
 export interface DuplicateRoster {
   parts: Pick<CompositionParts, "members" | "groups">;
+  /** Keys of the members whose side the GM chose. An entry cannot tell that from a default, which for a character
+   * says nothing about who it fights for. */
+  chosenSides: string[];
   /** Every planned reminder, linked by member key. What came up or was settled stays with the fight. */
   reminders: CompositionReminder[];
   /** The linked names whose members no longer form exactly one reserve entry, so no link can be made for them. */
@@ -38,6 +41,7 @@ export function duplicateRoster(state: DnD5eEncounterState,
   const { parts: { members, groups, reminders = [] } } = rosterParts(board, templateOf, { keys, includeReminders: true });
   return {
     parts: { members, groups }, reminders,
+    chosenSides: board.entityStates.flatMap(({ instanceId, affiliationSource }) => affiliationSource === "explicit" ? [keys.get(instanceId)!] : []),
     brokenLinks: scheduleOf(board).reminders.flatMap(({ link }) => link && !isReserveEntry(board, link.memberIds) ? [link.name] : []),
   };
 }

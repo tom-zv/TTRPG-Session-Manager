@@ -448,6 +448,34 @@ test("A party character listed only in another campaign can be copied, and one t
   expect((await f.board(await f.duplicate())).entityStates[0]).toMatchObject({ templateId: f.mira, currentHp: 13 });
 });
 
+test("A side the GM chose stays a choice in the copy, and a default stays a default, whoever is in the party by then", async () => {
+  const f = await endedFight();
+  await act(f.current, f.gm.user, end);
+  const fought = async (...commands: RosterRequest[]) => {
+    const id = await f.create("Turncoat");
+    for (const command of commands) await f.roster(id, command);
+    await act(id, f.gm.user, start);
+    await act(id, f.gm.user, end);
+    return id;
+  };
+  const copied = async (id: number) => {
+    const { review } = (await f.send("get", `/encounters/${id}/duplicate?campaignId=${f.campaign.id}`).expect(200)).body as EncounterDuplicateReview;
+    const { insertId } = (await f.send("post", `/encounters/${id}/duplicate`,
+      { campaignId: f.campaign.id, name: "Copy", review, includeReminders: false }).expect(201)).body as { insertId: number };
+    return (await f.board(insertId)).entityStates[0];
+  };
+  const byDefault = await fought({ type: "add", templateId: f.mira });
+  await f.joinParty(f.mira);
+  const chosen = await fought({ type: "add", templateId: f.mira }, { type: "edit", instanceId: 0, affiliation: "enemy" });
+  expect((await f.board(chosen)).entityStates[0]).toMatchObject({ affiliation: "enemy", affiliationSource: "explicit" });
+
+  const open = await copied(byDefault);
+  expect(open.affiliation).toBe("enemy");
+  expect(open).not.toHaveProperty("affiliationSource");
+  await campaignService.removePartyMember(f.campaign.id, f.mira);
+  expect(await copied(chosen)).toMatchObject({ affiliation: "enemy", affiliationSource: "explicit" });
+});
+
 test("Every refusal answers with its reason and leaves nothing behind", async () => {
   const f = await endedFight();
   const other = await createCampaign(f.gm.user);

@@ -90,7 +90,7 @@ async function projectDuplicate(db: SqlExecutor, source: EncounterDB, board: DnD
   const missing = ids.filter(id => !templates.has(id));
   // One that is gone from this campaign can still be named.
   const gone = new Map((await getCombatProfiles(missing, db)).map(({ id, name, role }) => [id, { templateName: name, role }]));
-  const { parts, reminders, brokenLinks } = duplicateRoster(board, id => templates.get(id) ?? gone.get(id));
+  const { parts, chosenSides, reminders, brokenLinks } = duplicateRoster(board, id => templates.get(id) ?? gone.get(id));
   // The name is the entry's own, which nobody sees here.
   const composition = (withReminders: boolean) => definition({ kind: "template", name: "Duplicate", ...parts,
     ...(withReminders && reminders.length && { reminders }) });
@@ -121,9 +121,9 @@ async function projectDuplicate(db: SqlExecutor, source: EncounterDB, board: DnD
     ...(brokenLinks.length && { remindersBlocked: `The reserves these reminders are linked to were split, joined or deployed: ${names(brokenLinks)}.` }),
     ...(blocked && { blocked }),
     // PC HP stays out: it is read when the copy is made.
-    review: reviewHash({ encounterId, campaignId, version: board.version, name, description, location, parts, reminders, brokenLinks, missing }),
+    review: reviewHash({ encounterId, campaignId, version: board.version, name, description, location, parts, chosenSides, reminders, brokenLinks, missing }),
   };
-  return { review, composition };
+  return { review, composition, chosenSides: new Set(chosenSides) };
 }
 
 /** Pass one read snapshot. */
@@ -151,8 +151,16 @@ async function createDuplicate(db: SqlExecutor, user: UserDB, { source, ended, i
   const blocked = current.review.blocked ?? (includeReminders ? current.review.remindersBlocked : undefined);
   if (blocked) throw new ValidationError(blocked);
 
-  const { events } = await expandComposition(db, board, user, current.composition(includeReminders), authority);
+  const composition = current.composition(includeReminders);
+  const { events } = await expandComposition(db, board, user, composition, authority);
   for (const event of events) DnD5eEventProcessor.applyEvent(board, event);
+  // The board was empty, so its members stand in the composition's order. Whether a side was chosen is the earlier
+  // fight's to say: today's party may have made the same side a default, or a default one look chosen.
+  composition.members.forEach(({ key }, index) => {
+    const member = board.entityStates[index];
+    if (current.chosenSides.has(key)) member.affiliationSource = "explicit";
+    else delete member.affiliationSource;
+  });
   await dnd5eEncounterSnapshotsModel.createEncounterSnapshot(insertId, normalizeDnD5eEncounterState(board), db);
   const copies = new Map<number, number>();
   for (const { templateId } of board.entityStates) copies.set(templateId, (copies.get(templateId) ?? 0) + 1);
