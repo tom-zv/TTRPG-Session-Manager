@@ -140,15 +140,12 @@ export const formatSpeeds = (speeds: DnD5eEntityDetails["speeds"] | undefined): 
     .join(", ");
 };
 
-const formatDamageModifier = (modifier: DamageModifier): string =>
-  modifier.conditionNote
-    ? `${modifier.damageType} (${modifier.conditionNote})`
-    : modifier.damageType;
-
-const formatConditionImmunity = (immunity: ConditionImmunity): string =>
-  immunity.conditionNote
-    ? `${immunity.conditionName} (${immunity.conditionNote})`
-    : immunity.conditionName;
+const withNotes = (name: string, { conditionNote, sourceLabel }: Pick<DamageModifier, "conditionNote" | "sourceLabel">) => {
+  const notes = [conditionNote, sourceLabel].filter(Boolean);
+  return notes.length ? `${name} (${notes.join(", ")})` : name;
+};
+const formatDamageModifier = (modifier: DamageModifier) => withNotes(modifier.damageType, modifier);
+const formatConditionImmunity = (immunity: ConditionImmunity) => withNotes(immunity.conditionName, immunity);
 
 const formatRecordEntries = (record: Record<string, string> | undefined): string[] => {
   if (!record) return [];

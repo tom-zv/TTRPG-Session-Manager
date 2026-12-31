@@ -68,8 +68,9 @@ function validSource({ source, actionSource, guardedDamageTargetId }: Fields): b
 function validDefenses(value: unknown): boolean {
   if (!list(value)) return false;
   for (const rule of value) {
-    if (!fields(rule, ["damageType", "kind"], ["conditionNote"]) || !text(rule.damageType) || !kind(rule.kind)
-      || ("conditionNote" in rule && typeof rule.conditionNote !== "string")) return false;
+    if (!fields(rule, ["damageType", "kind"], ["conditionNote", "sources"]) || !text(rule.damageType) || !kind(rule.kind)
+      || ("conditionNote" in rule && typeof rule.conditionNote !== "string")
+      || ("sources" in rule && !(list(rule.sources) && rule.sources.every(text)))) return false;
   }
   return true;
 }

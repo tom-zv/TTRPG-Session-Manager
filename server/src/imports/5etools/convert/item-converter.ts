@@ -1,5 +1,4 @@
 import {
-  ITEM_DEFENSE_MODES,
   ITEM_LIMITS,
   ITEM_RARITIES,
   OPTIONAL_ITEM_ATTUNEMENT,
@@ -16,6 +15,7 @@ import {
   type ItemSpellCost,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
+import { DEFENSE_MODES } from "shared/domain/dnd5e/statChange.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
@@ -867,7 +867,7 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
       if (bonus !== undefined && attunes && max) effects.push({ kind: "abilityScore", ability, mode: "bonus", value: bonus, max: Number(max) });
     }
   }
-  for (const mode of ITEM_DEFENSE_MODES) {
+  for (const mode of DEFENSE_MODES) {
     for (const value of asArray(record[mode])) {
       // A conditional entry is an object; the description says when it applies.
       if (typeof value === "string") effects.push({ kind: "defense", mode, value });

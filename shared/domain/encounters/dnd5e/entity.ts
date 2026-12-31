@@ -10,11 +10,15 @@ import type { PrintedDetails } from "./printedDetails.js";
 export interface DamageModifier {
   damageType: string;
   conditionNote?: string;
+  /** The active effect that gives it. On a board only, never stored. */
+  sourceLabel?: string;
 }
 
 export interface ConditionImmunity {
   conditionName: string;
   conditionNote?: string;
+  /** As with `DamageModifier`. */
+  sourceLabel?: string;
 }
 
 export interface EntityTrait {

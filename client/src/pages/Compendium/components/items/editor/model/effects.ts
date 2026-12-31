@@ -1,5 +1,4 @@
 import {
-  ITEM_DEFENSE_MODES,
   ITEM_EFFECT_KINDS,
   ITEM_EFFECT_REQUIREMENTS,
   validateItemInput,
@@ -8,6 +7,7 @@ import {
   type ItemEffectKind,
   type ItemEffectRequirement,
 } from "shared/domain/dnd5e/item.js";
+import { DEFENSE_MODES } from "shared/domain/dnd5e/statChange.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { itemVocabulary } from "../../../../api/query/libraryVocabulary.js";
 import { EFFECT_REQUIREMENT_TEXT } from "../../itemFormat.js";
@@ -60,7 +60,7 @@ const EFFECT_KIND_LABELS: Record<ItemEffectKind, string> = {
 
 export const EFFECT_KIND_OPTIONS = ITEM_EFFECT_KINDS.map(kind => ({ value: kind, label: EFFECT_KIND_LABELS[kind] }));
 
-const DEFENSE_MODE_LABELS: Record<typeof ITEM_DEFENSE_MODES[number], string> = {
+const DEFENSE_MODE_LABELS: Record<typeof DEFENSE_MODES[number], string> = {
   resist: "Resistance",
   immune: "Immunity",
   vulnerable: "Vulnerability",
@@ -73,7 +73,7 @@ export const REQUIREMENT_OPTIONS = ITEM_EFFECT_REQUIREMENTS.map(value => ({ valu
 export const EFFECT_MODES: Partial<Record<ItemEffectKind, readonly { value: string; label: string }[]>> = {
   armorClass: [{ value: "bonus", label: "bonus" }, { value: "base", label: "base (armor)" }],
   abilityScore: [{ value: "bonus", label: "bonus" }, { value: "set", label: "set to" }],
-  defense: ITEM_DEFENSE_MODES.map(mode => ({ value: mode, label: DEFENSE_MODE_LABELS[mode] })),
+  defense: DEFENSE_MODES.map(mode => ({ value: mode, label: DEFENSE_MODE_LABELS[mode] })),
 };
 
 export const SPEED_MODES = ["walk", "fly", "swim", "climb", "burrow"];

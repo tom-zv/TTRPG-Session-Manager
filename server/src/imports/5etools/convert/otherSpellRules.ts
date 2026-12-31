@@ -1,4 +1,4 @@
-import { impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../encounterEffects/spellVariants.js";
+import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../encounterEffects/spellVariants.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,
@@ -238,7 +238,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           on(["action"], save(area, "dex", halved(dice(4, 8), "fire"))),
         ],
       },
-      effect: { duration: minutes(10), ...remind("Immune to Fire, Resistance to Cold, Bright Light 30 feet and Dim 30 more. Burns whoever first comes within 5 feet on a turn or ends one there. An action sends a 15-foot line.") },
+      effect: { duration: minutes(10), ...defend({ immune: ["fire"], resist: ["cold"] }), ...remind("Bright Light 30 feet and Dim 30 more. Burns whoever first comes within 5 feet on a turn or ends one there. An action sends a 15-foot line.") },
     },
     "Investiture of Ice": {
       steps: {
@@ -246,9 +246,9 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["action"], save(area, "con", halved(dice(4, 6), "cold"), effect("landed", "slowed")))],
       },
-      effect: { duration: minutes(10), ...remind("Immune to Cold, Resistance to Fire. Icy ground within 10 feet is Difficult Terrain for others. An action sends a 15-foot cone.") },
+      effect: { duration: minutes(10), ...defend({ immune: ["cold"], resist: ["fire"] }), ...remind("Icy ground within 10 feet is Difficult Terrain for others. An action sends a 15-foot cone.") },
       variants: [
-        { name: "Slowed", rules: { duration: next("source", "start"), ...own, ...remind("Speed halved.") } },
+        { name: "Slowed", rules: { duration: next("source", "start"), ...own, ...defend(), ...remind("Speed halved.") } },
       ],
     },
     "Investiture of Stone": {
@@ -355,7 +355,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Primordial Ward": {
-      effect: { duration: minutes(1), ...remind("Resistance: Acid, Cold, Fire, Lightning, Thunder. A Reaction to such damage gives up all five for Immunity to that type, this damage included. The spell then ends with your next turn.") },
+      effect: { duration: minutes(1), ...defend({ resist: ELEMENTS }), ...remind("A Reaction to damage of these types gives up all five for Immunity to that type, this damage included. The spell then ends with your next turn.") },
     },
     "Psychic Scream": {
       effect: { duration: manual, ...impose("stunned"), ...repeat("int") },
@@ -385,7 +385,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("Simple melee weapon you are proficient with: 2d8 Psychic (slot 3-4: 3d8; 5-6: 4d8; 7+: 5d8), finesse, light, thrown 20/60. Advantage against a target in Dim Light or Darkness. Dropped or thrown it vanishes at the turn's end; a Bonus Action brings it back.") },
     },
     "Shadow of Moil": {
-      effect: { duration: minutes(1), ...remind("Heavily Obscured to others, Resistance to Radiant, and light within 10 feet drops a step. An attacker within 10 feet that hits you takes the damage.") },
+      effect: { duration: minutes(1), ...defend({ resist: ["radiant"] }), ...remind("Heavily Obscured to others, and light within 10 feet drops a step. An attacker within 10 feet that hits you takes the damage.") },
     },
     "Shape Water": {
       effect: { duration: minutes(60), ...remind("At most two lasting changes at once; an action dismisses one.") },
@@ -620,7 +620,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "A weapon attack. On a hit a second creature within 5 feet of the target takes your spellcasting modifier in Fire. From level 5 both also take 1d8 Fire (2d8 at 11, 3d8 at 17).",
     },
     "Intellect Fortress": {
-      effect: { duration: minutes(60), ...remind("Resistance to Psychic, and Advantage on Intelligence, Wisdom and Charisma saves.") },
+      effect: { duration: minutes(60), ...defend({ resist: ["psychic"] }), ...remind("Advantage on Intelligence, Wisdom and Charisma saves.") },
     },
     "Lightning Lure": {
       note: "A failure pulls up to 10 feet toward you. Damage only if the target is then within 5 feet of you.",
@@ -647,8 +647,8 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Tasha's Otherworldly Guise": {
       effect: { duration: minutes(1) },
       variants: [
-        { name: "Lower Planes", rules: { ...remind("Immune to Fire and Poison damage and to Poisoned. Fly Speed 40 feet, +2 AC; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
-        { name: "Upper Planes", rules: { ...remind("Immune to Radiant and Necrotic damage and to Charmed. Fly Speed 40 feet, +2 AC; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
+        { name: "Lower Planes", rules: { ...defend({ immune: ["fire", "poison"], conditionImmune: ["poisoned"] }), ...remind("Fly Speed 40 feet, +2 AC; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
+        { name: "Upper Planes", rules: { ...defend({ immune: ["necrotic", "radiant"], conditionImmune: ["charmed"] }), ...remind("Fly Speed 40 feet, +2 AC; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
       ],
     },
   },
@@ -666,7 +666,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(1), ...remind("Difficult Terrain in magical darkness that Darkvision and nonmagical light can't pierce. No sound inside or through it. Fully inside: Deafened, immune to Thunder, no Verbal components. At 0 HP from it a creature is disintegrated.") },
       variants: [
-        { name: "Fully inside", rules: { ...whileHeld, ...impose("deafened"), ...remind("Immune to Thunder damage and can't cast with a Verbal component. Clear on leaving.") } },
+        { name: "Fully inside", rules: { ...whileHeld, ...impose("deafened"), ...defend({ immune: ["thunder"] }), ...remind("Can't cast with a Verbal component. Clear on leaving.") } },
       ],
     },
     "Fortune's Favor": {
@@ -803,7 +803,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("Blindsight 30 feet and Fly Speed 60 feet. The 60-foot cone comes at the cast and by a Bonus Action later.") },
     },
     "Fizban's Platinum Shield": {
-      effect: { duration: minutes(1), ...remind("Half Cover; Resistance: Acid, Cold, Fire, Lightning, Poison; on Dexterity saves for half damage, none on a success and half on a failure. A Bonus Action passes the field to somebody else, at most 60 feet from it.") },
+      effect: { duration: minutes(1), ...defend({ resist: ["acid", "cold", "fire", "lightning", "poison"] }), ...remind("Half Cover; on Dexterity saves for half damage, none on a success and half on a failure. A Bonus Action passes the field to somebody else, at most 60 feet from it.") },
     },
     "Nathair's Mischief": {
       // The d4 picks one of the three, or the ground.
@@ -953,9 +953,9 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("Attacks within 5 feet of the rift; a roll of 18 or higher is a Critical Hit. A Bonus Action on later turns moves it up to 60 feet, through any barrier, and attacks twice again.") },
     },
     "Cacophonic Shield": {
-      effect: { duration: minutes(10), ...remind("10 feet around you; designated creatures are unaffected and others are tested at most once per turn, also when it moves onto them. You have Resistance to Thunder, and ranged attack rolls against you have Disadvantage.") },
+      effect: { duration: minutes(10), ...defend({ resist: ["thunder"] }), ...remind("10 feet around you; designated creatures are unaffected and others are tested at most once per turn, also when it moves onto them. Ranged attack rolls against you have Disadvantage.") },
       variants: [
-        { name: "Deafened", rules: { duration: next("source", "start"), ...own, ...impose("deafened") } },
+        { name: "Deafened", rules: { duration: next("source", "start"), ...own, ...defend(), ...impose("deafened") } },
       ],
     },
     "Conjure Constructs": {
@@ -1199,7 +1199,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...repeat("wis"), ...remind("Disadvantage on D20 Tests.") },
     },
     "Invulnerability": {
-      effect: { duration: minutes(10), ...remind("Immune to all damage.") },
+      effect: { duration: minutes(10), ...defend({ immune: allBut() }) },
     },
     "Iron Body": {
       steps: {
@@ -1207,7 +1207,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [always(creatures(1), effect("always"))],
         to: [always(creatures(1), { on: "always", kind: "end", conditions: ["paralyzed", "petrified", "poisoned"] }, effect("always"))],
       },
-      effect: { duration: minutes(60), ...remind("Resistance to Bludgeoning, Fire, Piercing and Slashing. Immune to Poison damage, Paralyzed, Petrified and Poisoned. Exhaustion can't rise.") },
+      effect: { duration: minutes(60), ...defend({ resist: [...WEAPON_DAMAGE, "fire"], immune: ["poison"], conditionImmune: ["paralyzed", "petrified", "poisoned"] }), ...remind("Exhaustion can't rise.") },
     },
     "Lightning Ring": {
       // The line comes later, by an action.
@@ -1339,7 +1339,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
 
   WoW: {
     "Apotheosis": {
-      effect: { duration: minutes(1), ...remind("Fly Speed 90 feet; Resistance to Bludgeoning, Piercing, Radiant and Slashing. Slot spells that heal or deal Radiant damage work 2 slot levels higher, at most 9.") },
+      effect: { duration: minutes(1), ...defend({ resist: [...WEAPON_DAMAGE, "radiant"] }), ...remind("Fly Speed 90 feet. Slot spells that heal or deal Radiant damage work 2 slot levels higher, at most 9.") },
     },
     "Arcane Pulse": {
       effect: { duration: next("source", "end"), ...remind("Speed -10 feet.") },
@@ -1378,7 +1378,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: next("target", "end"), ...remind("Speed halved.") },
     },
     "Combustion": {
-      effect: { duration: minutes(1), ...remind("Immune to Fire, Advantage on spell attack rolls, Bright Light 20 feet and Dim 10 more. Your turn end burns chosen creatures within 5 feet.") },
+      effect: { duration: minutes(1), ...defend({ immune: ["fire"] }), ...remind("Advantage on spell attack rolls, Bright Light 20 feet and Dim 10 more. Your turn end burns chosen creatures within 5 feet.") },
     },
     "Consecration": {
       effect: { duration: minutes(1), ...remind("15 feet around you; Difficult Terrain for Fiends and Undead. You choose who is hurt.") },
@@ -1405,7 +1405,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("+2 AC. A creature within 5 feet that hits you with a melee attack roll takes the damage.") },
     },
     "Divine Shield": {
-      effect: { duration: next("source", "start"), ...remind("Immune to all damage, the triggering damage too. Speed can't be reduced, reductions are suspended, and nothing moves you against your will.") },
+      effect: { duration: next("source", "start"), ...defend({ immune: allBut() }), ...remind("The triggering damage counts too. Speed can't be reduced, reductions are suspended, and nothing moves you against your will.") },
     },
     "Dream Flight": {
       // Whomever the caster passes.
@@ -1733,7 +1733,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [always(self, tempHp({ flat: { base: 10 } }), effect("always"))],
       },
-      effect: { duration: minutes(1), ...remind("Large, +2 AC, Speed 10 feet that nothing reduces and Difficult Terrain doesn't slow. Immune to Paralyzed and Restrained. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spells: save DC +1 and Advantage on attack rolls.") },
+      effect: { duration: minutes(1), ...defend({ conditionImmune: ["paralyzed", "restrained"] }), ...remind("Large, +2 AC, Speed 10 feet that nothing reduces and Difficult Terrain doesn't slow. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spells: save DC +1 and Advantage on attack rolls.") },
     },
     "Upheaval": {
       // The ground stays difficult.

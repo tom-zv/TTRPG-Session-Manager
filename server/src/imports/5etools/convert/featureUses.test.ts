@@ -48,7 +48,8 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
         ...holders.length ? [] : [`${key}: nobody holds it`],
         ...uses.flatMap(use => {
           const needs = printedNeeds(use);
-          const unpaid = holders.filter(holder => use.cost && !kin.includes(holder) && ![...resources, ...counters(holder)].some(({ key: found }) => paysFor(found, use.cost!.pool)));
+          // Whoever has a subclass has its class.
+          const unpaid = holders.filter(holder => use.cost && !kin.includes(holder) && !holder.key.includes(`|${family.join("|")}|`) && ![...resources, ...counters(holder)].some(({ key: found }) => paysFor(found, use.cost!.pool)));
           const paid = !use.cost || kin.some(row => row.content.metadata.resources?.some(({ key: found }) => paysFor(found, use.cost!.pool)));
           const strangers = [use.with, use.replaces].filter(other => other !== undefined && !kinUses.some(({ key: found }) => found === other));
           return [...paid ? [] : [`${key}: no counter of its class pays`], ...strangers.map(other => `${key}: its class has no use ${other}`), ...unpaid.map(holder => `${key}: no counter of ${holder.key} pays`),

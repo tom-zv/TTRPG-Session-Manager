@@ -1,6 +1,7 @@
 import { FiTrash2 } from "react-icons/fi";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, statChangeTexts, type DefenseChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
@@ -14,7 +15,7 @@ import styles from "./EffectEditor.module.css";
 type Change = (patch: EffectRules) => void;
 /** What is wrong with these rules: the field, and what to say there. */
 export type RuleIssue = { field: string; message: string };
-type ListField = "endsWhen" | "conditions" | "saves" | "reminders";
+type ListField = "endsWhen" | "conditions" | "changes" | "saves" | "reminders";
 
 /** A control inside a sentence: the words around it say what it is, so its label is only read out. */
 const Slot = ({ label, children }: { label: string; children: React.ReactNode }) =>
@@ -108,6 +109,7 @@ const Remove = ({ label, onClick }: { label: string; onClick: () => void }) =>
 const inherited: Record<ListField, (base: EffectRules) => string[]> = {
   endsWhen: base => base.endsWhen?.map(ending => `source ${ENDINGS[ending]}`) ?? [],
   conditions: base => base.conditions?.map(({ name }) => capitalize(name)) ?? [],
+  changes: base => statChangeTexts(base.changes),
   saves: base => base.saves?.map(save => `${ABILITY_NAMES[save.ability]}, ${dcText(save.dc)}`) ?? [],
   reminders: base => base.reminders?.map(({ text }) => text) ?? [],
 };
@@ -133,11 +135,39 @@ function RuleGroup({ title, hint, field, rules, base, issue, change, children }:
   </section>;
 }
 
+const MODES: Record<DefenseChange["mode"], string> = {
+  resist: "Resistance to", immune: "Immunity to", vulnerable: "Vulnerability to", conditionImmune: "Immunity to the condition",
+};
+
+/** One line for each defense. The next one is offered with what is not named yet. */
+function DefenseFields({ changes, change }: { changes: StatChange[]; change: (changes: StatChange[]) => void }) {
+  const valuesOf = (mode: DefenseChange["mode"]) => mode === "conditionImmune" ? STANDARD_CONDITIONS : DAMAGE_TYPE_NAMES;
+  const free = (mode: DefenseChange["mode"], own?: string) => valuesOf(mode).filter(value =>
+    value === own || !changes.some(row => row.mode === mode && row.value === value));
+  const next = DEFENSE_MODES.map(mode => ({ mode, value: free(mode).at(0) })).find(row => row.value !== undefined);
+  return <>
+    {changes.length > 0 && <ul className={styles.entries}>
+      {changes.map((row, i) => <li key={i} className={styles.entry}>
+        <div className={styles.sentence}>
+          <Choice label="Defense" value={row.mode} onChange={mode => {
+            const values = free(mode), value = values.find(name => name === row.value) ?? values.at(0);
+            if (value !== undefined) change(replaceAt(changes, i, { ...row, mode, value }));
+          }} options={MODES} />
+          <Choice label="Against" value={row.value} options={Object.fromEntries(free(row.mode, row.value).map(value => [value, capitalize(value)]))}
+            onChange={value => change(replaceAt(changes, i, { ...row, value }))} />
+        </div>
+        <Remove label="Remove defense" onClick={() => change(changes.filter((_, index) => index !== i))} />
+      </li>)}
+    </ul>}
+    {next?.value !== undefined && <Button size="sm" onClick={() => change([...changes, { kind: "defense", mode: next.mode, value: next.value! }])}>Add defense</Button>}
+  </>;
+}
+
 /** `owner`: what a use leaves. It needs no reference, and only a spell's takes concentration, which a variant can switch off. */
 export function RuleFields({ rules, change, base, owner, issue }: {
   rules: EffectRules; change: Change; base?: EffectRules; owner?: "spell" | "feature"; issue?: RuleIssue;
 }) {
-  const { conditions = [], saves = [], reminders = [], endsWhen = [] } = rules;
+  const { conditions = [], changes = [], saves = [], reminders = [], endsWhen = [] } = rules;
   const group = { rules, base, issue, change };
   // An empty list replaces the base rules' in a variant. On the base it says nothing.
   const list = <T,>(next: T[]) => next.length || base ? next : undefined;
@@ -201,6 +231,10 @@ export function RuleFields({ rules, change, base, owner, issue }: {
           </select>
         </Slot>
       </div>)}
+    </RuleGroup>
+
+    <RuleGroup {...group} title="Defenses" field="changes" hint="Counted for each target while the effect lasts">
+      <DefenseFields changes={changes} change={next => change({ changes: list(next) })} />
     </RuleGroup>
 
     <section className={styles.rule}>

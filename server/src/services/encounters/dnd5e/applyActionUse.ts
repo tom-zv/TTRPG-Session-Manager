@@ -162,7 +162,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, effects }) => {
       // The table's word goes over an immunity.
       const { suppress, immune } = keptOff(conditions, effects.some(row => row.forced) ? []
-        : (plan.immunities.get(instanceId) ?? []).map(({ value: name, note }) => ({ name, note })));
+        : (plan.immunities.get(instanceId) ?? []).map(({ value: name, note }) => ({ name, note })), preset.changes);
       return immune || died.has(instanceId) || find(instanceId).inGrave ? [] : [{ instanceId, ...(suppress.length && { overrides: { suppress } }) }];
     });
     if (!targets.length) return;

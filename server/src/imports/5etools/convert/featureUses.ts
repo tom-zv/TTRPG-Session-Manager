@@ -2,6 +2,7 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseTargets } from "shared/domain/dnd5e/useRules.js";
+import { allBut, defend, WEAPON_DAMAGE } from "../encounterEffects/spellVariants.js";
 
 /**
  * What the books let a feature's holder do, reviewed per record, in the format every use has. The dice, DCs and attack
@@ -29,6 +30,19 @@ const layOnHands = (key: string, timing: "action" | "bonus action", conditions: 
   steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions }] }],
 });
 
+type RageEffect = NonNullable<FeatureUse["effect"]>;
+/** The damage it adds stands on the sheet. Whether it goes on at the end of a turn is the table's to say. */
+const rage = (key: string, minutes: number, reminders: RageEffect["reminders"], more: Pick<FeatureUse, "replaces"> & Pick<RageEffect, "endsWhen"> = {}): FeatureUse => {
+  const { replaces, ...ends } = more;
+  return {
+    key, name: "Rage", timing: "bonus action", cost: { pool: "rages", amount: 1 }, endsConcentration: true, ...(replaces && { replaces }), note: "Not in Heavy armor.",
+    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "minutes", count: minutes, anchor: "source", boundary: "end" }, ...defend({ resist: WEAPON_DAMAGE }), ...ends, reminders },
+  };
+};
+const RAGE = "Strength attacks add the Rage Damage. Advantage on Strength checks and saves. No spells and no Concentration.";
+const OLD_RAGE = "Melee weapon attacks with Strength add the Rage Damage. Advantage on Strength checks and saves. No spells and no Concentration. Nothing of this, nor the Resistance, in Heavy armor.";
+
 const channel = { timing: "action", cost: { pool: "channel-divinity", amount: 1 } } as const;
 const undead: UseTargets = { who: "creatures", count: null, creatureTypes: ["undead"] };
 
@@ -47,6 +61,28 @@ const USES: Readonly<Record<string, FeatureUse[]>> = {
     "Roll the die after a failed D20 Test and add it. End this once it is rolled.")],
   "classFeature:bardic inspiration|bard|phb|1|phb": [inspiration(10, "Somebody else within 60 feet who hears you. One die each.",
     "Add the die to one check, attack roll or save before its outcome is told. End this once it is rolled.")],
+  "classFeature:rage|barbarian|xphb|1|xphb": [rage("rage", 10, [
+    { context: "active", text: `${RAGE} Ends in Heavy armor.` },
+    { context: "end", text: "Rage ends now unless you attacked an enemy, made one save or used a Bonus Action to keep it up this turn. The turn it began does not count." },
+  ], { endsWhen: ["sourceIncapacitated"] })],
+  // It asks for nothing any more, and only losing consciousness ends it.
+  "classFeature:persistent rage|barbarian|xphb|15|xphb": [rage("rage-15", 10, [
+    { context: "active", text: `${RAGE} Ends in Heavy armor or when Unconscious.` }], { replaces: "rage" })],
+  "classFeature:rage|barbarian|phb|1|phb": [rage("rage", 1, [
+    { context: "active", text: `${OLD_RAGE} Ends when Unconscious.` },
+    { context: "end", text: "Rage ends now unless you attacked a hostile creature or took damage since your last turn." },
+  ])],
+  "classFeature:persistent rage|barbarian|phb|15|phb": [rage("rage-15", 1, [
+    { context: "active", text: `${OLD_RAGE} Ends when Unconscious.` }], { replaces: "rage" })],
+  "subclassFeature:rage of the wilds|barbarian|xphb|wild heart|xphb|3|xphb": [{
+    key: "wilds", name: "Rage of the Wilds", with: "rage",
+    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, variants: [
+      { key: "bear", name: "Bear", rules: defend({ resist: allBut("force", "necrotic", "psychic", "radiant") }) },
+      { key: "eagle", name: "Eagle", rules: { reminders: [{ context: "active", text: "Disengage and Dash with the Bonus Action that starts the Rage, and again with any later one." }] } },
+      { key: "wolf", name: "Wolf", rules: { reminders: [{ context: "active", text: "Allies have Advantage on attack rolls against your enemies within 5 feet of you." }] } },
+    ] },
+  }],
   "classFeature:stunning strike|monk|xphb|5|xphb": [{
     key: "stun", name: "Stunning Strike", cost: { pool: "focus-points", amount: 1 }, limit: "turn", note: "After a hit with a Monk weapon or an Unarmed Strike.",
     steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [

@@ -167,10 +167,11 @@ const settlesFollowUp = (context: DnD5eAuthContext, { followUpId, instanceIds }:
 };
 
 /** When an effect asks for damage is between the GM and the server. A player's own preset may bring a timing along,
- * but a player never names one, and never settles one. */
-const namesDamage = ({ values }: Extract<DnD5eEncounterEvent, { type: "effect" }>) => values.type === "noDamage" ||
-  ("overrides" in values && !!values.overrides && "damageTiming" in values.overrides) ||
-  (values.type === "apply" && "damageTiming" in values.preset);
+ * but a player never names one, and never settles one. The same goes for what an effect changes about a creature. */
+const namesGmRules = ({ values }: Extract<DnD5eEncounterEvent, { type: "effect" }>) => values.type === "noDamage" ||
+  [...("preset" in values && typeof values.preset === "object" ? [values.preset] : []), ...("overrides" in values ? [values.overrides] : []),
+    ...("targets" in values ? values.targets.map(target => target.overrides) : [])]
+    .some(rules => !!rules && ("damageTiming" in rules || "changes" in rules));
 
 /** The recipients acted on decide, not a hidden source the replay refers to.
  * Also used by history against the would-be original board with current assignments. */
@@ -189,7 +190,7 @@ export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationR
 
 const DND5E_EVENT_AUTH_RULES = {
   effect: (context, event) => !!context.effect && (context.isGm ||
-    (event.values.type === "followed" ? settlesFollowUp(context, event.values) : !namesDamage(event) && namesVisibleCaster(context, event) && mayChangeEffects(context, context.effect))),
+    (event.values.type === "followed" ? settlesFollowUp(context, event.values) : !namesGmRules(event) && namesVisibleCaster(context, event) && mayChangeEffects(context, context.effect))),
   effectChange: () => false,
   roster: gmOnly,
   rosterChange: () => false,

@@ -15,8 +15,8 @@ import styles from "./StatusDetails.module.css";
 import { useBoardHeld } from "../BoardHold.js";
 
 function frozenRules(snapshot: EffectSnapshot): EffectPreset {
-  const { name, conditions, concentration, duration, reminders, reference, saves, damageTiming } = snapshot;
-  return { name, conditions, concentration, duration, reminders, reference, ...(damageTiming && { damageTiming }),
+  const { name, conditions, changes, concentration, duration, reminders, reference, saves, damageTiming } = snapshot;
+  return { name, conditions, changes, concentration, duration, reminders, reference, ...(damageTiming && { damageTiming }),
     saves: saves.map(({ dc, ...save }) => ({
       ...save, dc: dc === null ? { kind: "manual" } : { kind: "fixed", value: dc },
     })) };

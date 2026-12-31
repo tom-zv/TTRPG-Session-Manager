@@ -2,6 +2,7 @@ import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { activeConditions, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { defenseSources } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { ownConditions } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
@@ -90,9 +91,9 @@ function damageOutcome(rows: readonly ResolvedRow[], member: DnD5eEntity, previe
     }
     amount += hit.status === "zero" ? 0 : hit.amount;
   }
-  const before = sumOf(portions);
+  const before = sumOf(portions), from = defenseSources(facts.defenses, portions.map(part => part.damageType));
   return {
-    text: `${amount} damage${amount !== before ? ` · ${finals.length ? "final" : `${before} before defenses`}` : ""}`,
+    text: `${amount} damage${amount !== before ? ` · ${finals.length ? "final" : `${before} before defenses${from.length ? ` (${from.join(", ")})` : ""}`}` : ""}`,
   };
 }
 
@@ -137,7 +138,7 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
       const preset = effect.kind === "own" ? effectOf(use, effect.variant, effect.extra) : undefined;
       const conditions = effect.kind === "conditions" ? effect.conditions.map(name => ({ name })) : preset?.conditions ?? [];
       const { suppress, immune } = keptOff(conditions, isGm && !forced
-        ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : []);
+        ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : [], preset?.changes);
       const left = conditions.map(row => row.name).filter(name => immune || !suppress.includes(name));
       parts.push(`${immune ? "Immune to " : ""}${left.length ? list.format(left.map(titleCase)) : preset?.name ?? use.name}`);
     }

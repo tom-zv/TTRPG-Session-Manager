@@ -1,4 +1,5 @@
 import type { SpellRef } from "./spell.js";
+import { DEFENSE_MODES, type DefenseChange } from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
@@ -103,8 +104,6 @@ export type ItemSpellCost =
 export const ITEM_ARMOR_CONDITIONS = ["noArmor", "noArmorOrShield"] as const;
 export type ItemArmorCondition = typeof ITEM_ARMOR_CONDITIONS[number];
 
-export const ITEM_DEFENSE_MODES = ["resist", "immune", "vulnerable", "conditionImmune"] as const;
-
 type ItemEffectRule =
   /**
    * `base`: armor, plus Dexterity up to `dexCap` (0: no Dexterity at all). `bonus`: added to the total. A base with
@@ -116,7 +115,7 @@ type ItemEffectRule =
   | { kind: "saves" | "abilityChecks" | "spellAttack" | "spellDc"; bonus: number }
   /** `max`: a bonus raises the score no higher than this. */
   | { kind: "abilityScore"; ability: PcAbility; mode: "set" | "bonus"; value: number; max?: number }
-  | { kind: "defense"; mode: typeof ITEM_DEFENSE_MODES[number]; value: string }
+  | DefenseChange
   /** The item grants this speed in feet; a higher own speed stays. */
   | { kind: "speed"; mode: string; value: number }
   /**
@@ -671,7 +670,7 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
         return ability && mode && value !== undefined ? dropUndefined({ kind, ability, mode, value, max }) : undefined;
       }
       case "defense": {
-        const mode = choice(entry, "mode", "Defense", ITEM_DEFENSE_MODES, prefix);
+        const mode = choice(entry, "mode", "Defense", DEFENSE_MODES, prefix);
         const condition = mode === "conditionImmune";
         const value = term(condition ? vocabulary.condition ?? BUILT_IN_VOCABULARY.condition : vocabulary.damageType, entry.value);
         if (value === undefined) issue(`${prefix}value`, condition ? "Choose a condition." : "Choose a damage type.");

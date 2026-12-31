@@ -2,11 +2,42 @@ import type { DamageModifier, DnD5eEntityDetails } from "../entity.js";
 import type { PcBuild, PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { pcItemPicks } from "../pcItemPicks.js";
 import { itemDefenses, projectItemEffects } from "../pcItemEffects.js";
+import { recipientEffect } from "./applications.js";
+import type { EffectsState } from "./effectsState.js";
 
 export type DefenseKind = "resistance" | "immunity" | "vulnerability";
 
-export interface DamageDefense extends DamageModifier {
+export interface DamageDefense extends Pick<DamageModifier, "damageType" | "conditionNote"> {
   kind: DefenseKind;
+  /** What gives it, for the GM to read. No part of the rule: two sources of one resistance halve once. */
+  sources?: string[];
+}
+
+type Defenses = PcCalculatedSheet["defenses"];
+
+/**
+ * What defends a combatant now: `own`, from its stat block or sheet, and what each effect gives it for as long as it
+ * counts there, with the name of the effect. The one answer for preview, review and Apply.
+ */
+export function defensesNow(own: Defenses, effects: Pick<EffectsState, "applications"> | undefined, instanceId: number): Defenses {
+  const now: Defenses = { resist: [...own.resist], immune: [...own.immune], vulnerable: [...own.vulnerable], conditionImmune: [...own.conditionImmune] };
+  for (const app of effects?.applications ?? []) for (const recipient of app.recipients) {
+    if (recipient.instanceId !== instanceId || recipient.dormant) continue;
+    const { name, changes = [] } = recipientEffect(app, recipient);
+    for (const { mode, value } of changes) now[mode].push({ value, sourceLabel: name });
+  }
+  return now;
+}
+
+/** The same on the board of the GM, whose combatants carry these lists. */
+export function boardDefenses(entity: Parameters<typeof itemDefenses>[1], effects: EffectsState | undefined, instanceId: number) {
+  const { resist, immune, vulnerable, conditionImmune } = defensesNow(itemDefenses([], entity), effects, instanceId);
+  const about = ({ note, sourceLabel }: typeof resist[number]) => ({ ...(note && { conditionNote: note }), ...(sourceLabel && { sourceLabel }) });
+  const damage = (rows: typeof resist) => rows.map(row => ({ damageType: row.value, ...about(row) }));
+  return {
+    resistances: damage(resist), immunities: damage(immune), vulnerabilities: damage(vulnerable),
+    conditionImmunities: conditionImmune.map(row => ({ conditionName: row.value, ...about(row) })),
+  };
 }
 
 /**
@@ -31,6 +62,10 @@ export function damageDefenseKey({ damageType, kind, conditionNote }: DamageDefe
   return JSON.stringify([defenseText(damageType), kind, defenseText(conditionNote)]);
 }
 
+/** What gives the rules against these damage types, each name once. Without types, against any. */
+export const defenseSources = (rules: readonly DamageDefense[], types?: readonly (string | null | undefined)[]) =>
+  [...new Set(rules.filter(rule => !types || types.some(type => defenseText(type) === defenseText(rule.damageType))).flatMap(rule => rule.sources ?? []))];
+
 /**
  * Drops rules without a damage type, which name nothing a hit can match, and repeats of one rule.
  * Conflicting kinds and different qualifiers stay. The first wording of a qualifier is kept as stored.
@@ -40,29 +75,31 @@ export function normalizeDamageDefenses(rules: readonly DamageDefense[]): Damage
   for (const rule of rules) {
     const damageType = defenseText(rule.damageType);
     const key = damageDefenseKey(rule);
-    if (!damageType || unique.has(key)) continue;
-    const { kind, conditionNote } = rule;
-    unique.set(key, { damageType, kind, ...(defenseText(conditionNote) ? { conditionNote } : {}) });
+    if (!damageType) continue;
+    const { kind, conditionNote } = unique.get(key) ?? rule;
+    const sources = [...new Set([...unique.get(key)?.sources ?? [], ...rule.sources ?? []])];
+    unique.set(key, { damageType, kind, ...(defenseText(conditionNote) ? { conditionNote } : {}), ...(sources.length && { sources }) });
   }
   return [...unique.values()];
 }
 
 /**
- * The stat block's damage rules, with those of active items when `items` are a player character's rows, and of the
+ * The stat block's own defenses, with those of active items when `items` are a player character's rows, and of the
  * infusions and runes its `build` puts on them.
- * Uses the sheet's own item calculation. Condition immunities are not damage rules.
+ * Uses the sheet's own item calculation.
  */
-export function damageDefenses(
-  entity: Pick<DnD5eEntityDetails, "resistances" | "immunities" | "vulnerabilities">, items: readonly PcInventoryRow[] = [],
+export function ownDefenses(
+  entity: Pick<DnD5eEntityDetails, "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">, items: readonly PcInventoryRow[] = [],
   build?: Pick<PcBuild, "classes" | "features" | "story"> | null,
-): DamageDefense[] {
-  return resolvedDamageDefenses(itemDefenses(projectItemEffects(items, build ? pcItemPicks(build, items) : [], build ?? undefined).modifiers, entity));
+): Defenses {
+  return itemDefenses(projectItemEffects(items, build ? pcItemPicks(build, items) : [], build ?? undefined).modifiers, entity);
 }
 
-/** A sheet has already applied its form, active gear, and class rules. Only damage types and conditions leave it. */
-export function resolvedDamageDefenses({ resist, immune, vulnerable }: PcCalculatedSheet["defenses"]): DamageDefense[] {
+/** The damage rules among them. Condition immunities are none. */
+export function resolvedDamageDefenses({ resist, immune, vulnerable }: Defenses): DamageDefense[] {
   const rules = (entries: typeof resist, kind: DefenseKind) =>
-    entries.map(({ value, note }): DamageDefense => ({ damageType: value, kind, ...(note ? { conditionNote: note } : {}) }));
+    entries.map(({ value, note, sourceLabel = "", item = sourceLabel }): DamageDefense =>
+      ({ damageType: value, kind, ...(note ? { conditionNote: note } : {}), ...(item && { sources: [item] }) }));
   return normalizeDamageDefenses([
     ...rules(resist, "resistance"), ...rules(immune, "immunity"), ...rules(vulnerable, "vulnerability"),
   ]);

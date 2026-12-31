@@ -4,7 +4,9 @@ import { readRowsWithRulesByEntity } from "src/api/compendium/entities/dnd5e/dnd
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { hasSheetScope, readPcCombatSheets } from "src/api/pcSheets/pcSheetModel.js";
-import { damageDefenses, resolvedDamageDefenses, type RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
+import { defensesNow, ownDefenses, resolvedDamageDefenses, type RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { itemDefenses } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
@@ -44,7 +46,7 @@ function combatSheet(
   });
 }
 
-/** The same gear and active copy as damage, with the full stat block for innate condition immunities.
+/** The condition immunities of `defensesNow`, on the same gear and active copy as damage.
  * Only for the locked GM resolution. None of these sheet facts go into the replay. */
 export async function readConditionImmunities(
   db: SqlExecutor, board: DnD5eEncounterState, campaignId: number, recipients: readonly Member[],
@@ -54,14 +56,15 @@ export async function readConditionImmunities(
   const gear = await readRowsWithRulesByEntity(db, pcs, { isGm: true, campaignId });
   const sheets = await readPcCombatSheets(db, pcs);
   const active = await activeCopies(db, board, sheets);
+  const effects = normalizeEffects(rosterState(board));
   return new Map(recipients.map(member => {
     const id = member.templateId;
     const entity = templates.get(id)!;
-    if (entity.role !== "pc") return [member.instanceId, itemDefenses([], entity).conditionImmune] as const;
+    if (entity.role !== "pc") return [member.instanceId, defensesNow(itemDefenses([], entity), effects, member.instanceId).conditionImmune] as const;
     const row = sheets.get(id);
     const play = active.get(id) === member.instanceId ? row?.play : null;
     const sheet = combatSheet(campaignId, board, member, { entity, inventory: gear.get(id), build: row?.build, play });
-    return [member.instanceId, sheet.calculated.defenses.conditionImmune] as const;
+    return [member.instanceId, defensesNow(sheet.calculated.defenses, effects, member.instanceId).conditionImmune] as const;
   }));
 }
 
@@ -141,7 +144,14 @@ export async function loadDamageDefenses(
   const gear = await readRowsWithRulesByEntity(db, pcs, { isGm: true, campaignId: viewer.campaignId });
   const sheets = await readPcCombatSheets(db, pcs);
   const activeCopy = await activeCopies(db, board, sheets);
+  // Effects stay as this board had them. A preview could not know what an earlier step of the same use ends.
+  const effects = normalizeEffects(rosterState(board));
 
+  const rulesOf = (own: Parameters<typeof defensesNow>[0], targetId: number) => {
+    const rules = resolvedDamageDefenses(defensesNow(own, effects, targetId));
+    // A player could learn from a name which creature is behind an effect.
+    return viewer.isGm ? rules : rules.map(({ sources: _sources, ...rule }) => rule);
+  };
   return (targetId: number): RecipientDefenses => {
     const templateId = templateOf(targetId);
     if (!viewer.isGm && (templateId === undefined || !inspectable.has(templateId))) return { targetId, status: "settled" };
@@ -151,13 +161,13 @@ export async function loadDamageDefenses(
     const entity = dnd5eEntityDbToDomain(rules);
     const inventory = gear.get(entity.templateId) ?? [];
     const row = sheets.get(entity.templateId);
-    if (!row?.build && !row?.play) return { targetId, status: "known", defenses: damageDefenses(entity, inventory) };
+    if (!row?.build && !row?.play) return { targetId, status: "known", defenses: rulesOf(ownDefenses(entity, inventory), targetId) };
     const play = authority?.isBound(member.templateId, member.instanceId) ? authority.commandRow(member).play
       : activeCopy.get(entity.templateId) === member.instanceId ? row.play : null;
     const sheet = combatSheet(viewer.campaignId, board, member, { entity, inventory, build: row.build, play });
     const { defenses, criticalProtection } = sheet.calculated;
     return {
-      targetId, status: "known", defenses: resolvedDamageDefenses(defenses),
+      targetId, status: "known", defenses: rulesOf(defenses, targetId),
       ...(criticalProtection && !druidUnableToAct(sheet) && { criticalProtection }),
     };
   };

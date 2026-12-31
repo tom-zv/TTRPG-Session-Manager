@@ -102,3 +102,11 @@ test("equivalent qualifiers ask one question in the stored wording, and a blank 
     targetId: 1, status: "pending", questions: [{ kind: "ruling", damageType: "bludgeoning", rules: [shadow] }],
   });
 });
+
+test("certain immunity settles a type beside a resistance, and a certain resistance one that depends on something", () => {
+  const immune = { ...fire, kind: "immunity" } as const, dim = { ...fire, conditionNote: "in dim light" } as const;
+  const attack = { ...hit, portions: [hit.portions[0]] };
+  expect(resolveDamage({ ...attack, defenses: [fire, immune] })).toEqual({ targetId: 1, status: "zero" });
+  expect(resolveDamage({ ...attack, defenses: [dim, fire] })).toEqual(resolveDamage({ ...attack, defenses: [fire] }));
+  expect(resolveDamage({ ...attack, defenses: [fire, { ...immune, conditionNote: "in dim light" }] })).toMatchObject({ status: "pending" });
+});

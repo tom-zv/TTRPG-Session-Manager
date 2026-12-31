@@ -96,7 +96,7 @@ export function lyingRules({ bySlot: _bySlot, shows: _shows, endsWithoutTempHp: 
   return rules;
 }
 
-export type LastingRules = Pick<EffectRules, "duration" | "conditions" | "extraAction" | "saves" | "endsWhen" | "reminders">;
+export type LastingRules = Pick<EffectRules, "duration" | "conditions" | "changes" | "extraAction" | "saves" | "endsWhen" | "reminders">;
 export const USE_ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 export type UseAbility = typeof USE_ABILITIES[number];
 
@@ -140,7 +140,7 @@ export const engineIssues = (rules: unknown, path: string) => {
   return checked.ok ? [] : checked.issues.map(issue => ({ ...issue, path: at(path, issue.path) }));
 };
 const anything: Check = () => [];
-const rules = { duration: optional(anything), conditions: optional(anything), extraAction: optional(anything), saves: optional(anything), endsWhen: optional(anything), reminders: optional(anything) };
+const rules = { duration: optional(anything), conditions: optional(anything), changes: optional(anything), extraAction: optional(anything), saves: optional(anything), endsWhen: optional(anything), reminders: optional(anything) };
 
 const note: Check = (value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.note && value === value.trim(),
   path, `Expected a trimmed text of 1 to ${LIMITS.note} characters.`);

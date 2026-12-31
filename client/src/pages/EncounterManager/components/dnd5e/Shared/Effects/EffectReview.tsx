@@ -9,6 +9,7 @@ import { STANDARD_CONDITIONS, isStandardCondition } from "shared/domain/dnd5e/ef
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
+import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { hasUnknownSource } from "shared/domain/encounters/dnd5e/view.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -229,6 +230,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       </div>;
     })}
     {imposed.map(code => <p key={code} className={styles.muted}>{titleCase(code)} · {CONDITION_REMINDERS[code]}</p>)}
+    {statChangeTexts(snapshot?.changes).map(text => <p key={text} className={styles.muted}>{text}</p>)}
     {snapshot?.reminders?.map((r, i) => <p key={i} className={styles.muted}>{r.context} · {r.text}</p>)}
     {looks.length > 0 && <div role="alert" className={styles.warning}>
       <strong>Check targets</strong>
@@ -266,7 +268,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
           onClick={once(() => {
             const { glyph, tint, category } = preset;
             const input: EffectPreset = { name: saveName.trim(), glyph, tint, category, duration,
-              concentration: snapshot!.concentration, conditions: snapshot!.conditions, reminders: snapshot!.reminders,
+              concentration: snapshot!.concentration, conditions: snapshot!.conditions, changes: snapshot!.changes, reminders: snapshot!.reminders,
               saves: overrides.saves ?? base.saves, reference: overrides.reference ?? undefined };
             write.mutate({ action: "create", input });
           })}>Save copy</button>

@@ -20,6 +20,8 @@ import { startSocketServer } from "../../support/socket.js";
 
 const NOTE = "from nonmagical attacks while in dim light or darkness";
 const fire = { damageType: "fire", kind: "resistance" };
+/** The same as the GM reads it, who also sees what gives it. */
+const ringFire = { ...fire, sources: ["Grandmother's ring"] };
 const cold = { damageType: "cold", kind: "resistance", conditionNote: "while raging" };
 
 /** Lin (0), Orin (1), two mastiffs (2, 3) and a plain scout (4) in a running fight. Mira runs Lin. */
@@ -131,7 +133,7 @@ test("a character's rules follow the gear on its sheet, counting two worn copies
   const t = await table();
   const rules = async () => {
     const [player] = await t.preview(t.viewer(t.mira), [0]);
-    expect(await t.preview(t.viewer(t.gm), [0])).toEqual([player]);
+    expect(await t.preview(t.viewer(t.gm), [0])).toMatchObject([player]);
     return player.status === "known" ? player.defenses : player.status;
   };
   expect(await rules()).toEqual([cold]);
@@ -189,7 +191,7 @@ test("Apply reads gear changed while it waited and holds off a change made after
   }, [0]);
   expect(held).toEqual([{ targetId: 0, status: "known", defenses: [cold] }]);
   await change;
-  expect(await t.preview(t.viewer(t.gm), [0])).toEqual([{ targetId: 0, status: "known", defenses: [cold, fire] }]);
+  expect(await t.preview(t.viewer(t.gm), [0])).toEqual([{ targetId: 0, status: "known", defenses: [cold, ringFire] }]);
 });
 
 test("two characters wearing the same item get one catalog answer when the GM hides it during the hit", async () => {
@@ -205,7 +207,7 @@ test("two characters wearing the same item get one catalog answer when the GM hi
     during = await read(changingAfterCatalogRead(db, hide));
   }, [0, 1]);
   expect(hide).toHaveBeenCalledOnce();
-  expect(during).toEqual([lin(cold, fire), orin(fire)]);
+  expect(during).toEqual([lin(cold, ringFire), orin(ringFire)]);
   // The next read in the same transaction sees the ring gone for both.
   expect(after).toEqual([lin(cold), orin()]);
   expect(await t.preview(t.viewer(t.gm), [1, 0])).toEqual([orin(), lin(cold)]);
@@ -233,7 +235,7 @@ test("a hit spanning more than 65,535 item links includes late matches from the 
     const hide = vi.fn(() => t.itemHidden(true));
     const during = await read(changingAfterCatalogRead(db, hide));
     expect(hide).toHaveBeenCalledOnce();
-    expect(during.at(-1)).toEqual({ targetId: 131, status: "known", defenses: [fire] });
+    expect(during.at(-1)).toEqual({ targetId: 131, status: "known", defenses: [ringFire] });
     expect((await read(db)).at(-1)).toEqual({ targetId: 131, status: "known", defenses: [] });
   }, "READ COMMITTED");
 });
@@ -242,12 +244,12 @@ test("a shared item protects only the character wearing it", async () => {
   const t = await table();
   await t.carry([t.ring(false), t.ring(true)]);
   const [row] = await t.carry([t.ring(false)], t.orin, t.sam);
-  const lin = { targetId: 0, status: "known", defenses: [cold, fire] };
+  const lin = { targetId: 0, status: "known", defenses: [cold, fire] }, linForGm = { ...lin, defenses: [cold, ringFire] };
   const orin = (...defenses: object[]) => ({ targetId: 1, status: "known", defenses });
-  expect(await t.preview(t.viewer(t.gm), [1, 0])).toEqual([orin(), lin]);
+  expect(await t.preview(t.viewer(t.gm), [1, 0])).toEqual([orin(), linForGm]);
   expect(await t.preview(t.viewer(t.mira), [1, 0])).toEqual([settled(1), lin]);
 
   await t.carry([{ ...row, equipped: true }], t.orin, t.sam);
-  expect(await t.preview(t.viewer(t.gm), [1, 0])).toEqual([orin(fire), lin]);
+  expect(await t.preview(t.viewer(t.gm), [1, 0])).toEqual([orin(ringFire), linForGm]);
   expect(await t.preview(t.viewer(t.sam), [1, 0])).toEqual([orin(fire), settled(0)]);
 });

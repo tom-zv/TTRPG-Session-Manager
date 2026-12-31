@@ -2,6 +2,7 @@ import type {
   EffectContext, EffectOverrides, EffectPreset, EffectRules, EffectSnapshot, EffectValue,
 } from "../../../DTO/effects/types.js";
 import type { WriteValidation } from "../../writeValidation.js";
+import { validStatChanges } from "../statChange.js";
 import { conditionImplications, isStandardCondition } from "./conditionRules.js";
 
 type Fields = Record<string, unknown>;
@@ -52,7 +53,7 @@ function duration(value: unknown) {
     && (value.kind === "rounds" || (value.kind === "minutes" && positive(value.count * 10)));
 }
 
-const ruleKeys = ["duration", "concentration", "saves", "conditions", "extraAction", "endsWhen", "reminders", "reference"];
+const ruleKeys = ["duration", "concentration", "saves", "conditions", "changes", "extraAction", "endsWhen", "reminders", "reference"];
 /** Without null, which only an edit may use to switch it off. */
 function damageTiming(value: unknown) {
   return record(value) && only(value, ["anchor", "boundary"]) && (value.anchor === "source" || value.anchor === "target")
@@ -68,6 +69,7 @@ function invalidRule(input: Fields, override = false): string | undefined {
   if (input.reference !== undefined && !text(input.reference) && !(override && input.reference === null)) return "reference";
   if (input.conditions !== undefined && !list(input.conditions, c => record(c) && only(c, ["name", "dependsOn"])
     && isStandardCondition(c.name) && (c.dependsOn === undefined || isStandardCondition(c.dependsOn)))) return "conditions";
+  if (input.changes !== undefined && !validStatChanges(input.changes)) return "changes";
   if (input.saves !== undefined && !list(input.saves, s => record(s)
     && only(s, ["anchor", "boundary", "ability", "dc", "onSuccess", "onFailure"])
     && timing(s) && validDC(s.dc) && ["str", "dex", "con", "int", "wis", "cha"].some(a => a === s.ability)

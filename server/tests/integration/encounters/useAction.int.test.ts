@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { inThisTurn, isSpent, metKind, spendChoice, spendSeen, spendStatus, spentText, TURN_SLOT, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -760,4 +761,22 @@ test("a creature with three reactions has them until its next turn, and its Undo
   expect(await status()).toMatchObject({ count: 3, spent: true });
   for (let turn = 0; turn < 4; turn++) await t.advance();
   expect(await status()).toMatchObject({ count: 0, spent: false });
+});
+
+test("what a running effect defends against counts in a use, for the whole of that use, and keeps a condition off", async () => {
+  const t = await useTable();
+  const changes = [{ kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "frightened" }] as const;
+  await t.send({ type: "effect", values: { type: "apply", source: ORIN, targets: [{ instanceId: ORIN }], preset: { name: "Rage", changes: [...changes], endsWhen: ["sourceIncapacitated"] } } });
+  const ray = (amount: number) => t.row(ORIN, "landed", { results: [{ result: 0, amount }] });
+  // The first ray fells Orin and so ends the rage. The next one was still reviewed with it.
+  const rays = t.cast("rays", { rows: [ray(40), ray(5)] });
+  expect(await t.apply({ ...rays, defenses: t.plain([0, ORIN]) }, t.table)).toMatchObject({ success: false });
+  const facts: RecipientDefenses = { targetId: ORIN, status: "known", defenses: [{ damageType: "fire", kind: "resistance", sources: ["Rage"] }] };
+  const operation = await t.accept({ ...rays, defenses: [{ step: 0, facts }] }, t.table);
+  expect([(await t.member(ORIN)).currentHp, await t.effects()]).toEqual([0, []]);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect([(await t.member(ORIN)).currentHp, await t.effects()]).toEqual([20, [{ name: "Rage", on: [ORIN] }]]);
+
+  await t.accept(t.use("turn", { rows: [t.row(ORIN, "landed"), t.row(CAPTAIN, "landed")], effect: { kind: "own" } }, { saveDc: 11 }), t.table);
+  expect((await t.effects()).at(-1)).toEqual({ name: "Turn", on: [CAPTAIN] });
 });

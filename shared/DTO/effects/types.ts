@@ -1,5 +1,6 @@
 import type { PcAbility } from "../pcSheets/types.js";
 import type { StandardCondition } from "../../domain/dnd5e/effects/conditionRules.js";
+import type { StatChange } from "../../domain/dnd5e/statChange.js";
 
 /** Opaque inventory identity, including parent and authored section for nested abilities. */
 export interface EffectSource {
@@ -42,6 +43,7 @@ export interface EffectRules<DC = EffectValue> {
   concentration?: boolean;
   saves?: EffectSave<DC>[];
   conditions?: EffectCondition[];
+  changes?: StatChange[];
   /** Gives one more action a turn while it lasts. */
   extraAction?: boolean;
   /** Absent means the effect outlasts its source, apart from concentration. */

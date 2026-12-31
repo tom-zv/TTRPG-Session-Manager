@@ -5,6 +5,7 @@ import {
   DnD5eEncounterDetails,
   DnD5eEncounterState,
 } from "shared/domain/encounters/dnd5e/encounter.js";
+import { boardDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { disguisedDetails, needsRecordedRoles, playerIdentities, playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { effectsForPlayer, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
@@ -111,7 +112,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       const template = entityTemplatesById![entityState.templateId]!;
       const ac = armor.get(entityState.instanceId);
       const entityDetails = ac === undefined ? template : { ...template, ac };
-      if (!shown) return { ...entityDetails, ...entityState };
+      if (!shown) return { ...entityDetails, ...boardDefenses(entityDetails, encounterState.effects, entityState.instanceId), ...entityState };
 
       const { privateLabel, ...publicState } = entityState;
       void privateLabel; // The GM's own note about this copy.

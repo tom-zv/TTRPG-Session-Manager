@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../encounterEffects/spellVariants.js";
+import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../encounterEffects/spellVariants.js";
 import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
@@ -212,7 +212,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Calm Emotions": {
     effect: { duration: minutes(1), ...remind("Choose immunity to charm and fear or indifference for each creature that fails.") },
     variants: [
-      { name: "Suppress charm and fear", rules: { ...remind("Immune to Charmed and Frightened. Existing ones are suppressed and resume if still running when this ends.") } },
+      { name: "Suppress charm and fear", rules: { ...defend({ conditionImmune: ["charmed", "frightened"] }), ...remind("Charmed and Frightened that it had are suppressed and resume if still running when this ends.") } },
       { name: "Indifference", rules: { ...remind("Indifferent toward the chosen creatures. Ends if the target takes damage or sees its allies take damage.") } },
     ],
   },
@@ -652,7 +652,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Falls 60 feet per round and takes no damage from landing. The spell ends for each creature as it lands.") },
   },
   "Feign Death": {
-    effect: { duration: minutes(60), ...impose("blinded", "incapacitated"), ...remind("Appears dead. Speed 0, Resistance to all damage except Psychic, and Immunity to Poisoned.") },
+    effect: { duration: minutes(60), ...impose("blinded", "incapacitated"), ...defend({ resist: allBut("psychic"), conditionImmune: ["poisoned"] }), ...remind("Appears dead. Speed 0.") },
   },
   "Find Familiar": {
     effect: { duration: manual, ...remind("Record form and link. The familiar rolls its own Initiative and can't attack. Recasting changes its form instead of adding one. At 0 HP it disappears until recast.") },
@@ -677,8 +677,8 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Fire Shield": {
     effect: { duration: minutes(10) },
     variants: [
-      { name: "Warm", rules: { ...remind("Resistance to Cold damage. A creature within 5 feet that hits you with a melee attack roll takes Fire damage.") } },
-      { name: "Chill", rules: { ...remind("Resistance to Fire damage. A creature within 5 feet that hits you with a melee attack roll takes Cold damage.") } },
+      { name: "Warm", rules: { ...defend({ resist: ["cold"] }), ...remind("A creature within 5 feet that hits you with a melee attack roll takes Fire damage.") } },
+      { name: "Chill", rules: { ...defend({ resist: ["fire"] }), ...remind("A creature within 5 feet that hits you with a melee attack roll takes Cold damage.") } },
     ],
   },
   "Flame Blade": {
@@ -740,9 +740,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(480), ...remind("Advantage on D20 Tests, and attack rolls against the target have Disadvantage. Ends if the spell is cast again.") },
   },
   "Fount of Moonlight": {
-    effect: { duration: minutes(10), ...remind("Resistance to Radiant damage; melee hits add 2d6 Radiant. A Reaction after damage from a visible creature within 60 feet can force a save.") },
+    effect: { duration: minutes(10), ...defend({ resist: ["radiant"] }), ...remind("Melee hits add 2d6 Radiant. A Reaction after damage from a visible creature within 60 feet can force a save.") },
     variants: [
-      { name: "Retaliation", rules: { duration: next("source", "end"), concentration: false, ...impose("blinded"), ...remind("Blinded until the end of the caster's next turn.") } },
+      { name: "Retaliation", rules: { duration: next("source", "end"), concentration: false, ...defend(), ...impose("blinded"), ...remind("Blinded until the end of the caster's next turn.") } },
     ],
   },
   "Freedom of Movement": {
@@ -760,7 +760,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Gaseous Form": {
-    effect: { duration: minutes(60), ...remind("Only movement is a 10-foot hovering Fly Speed. Can't talk, handle objects, attack or cast. Resistance to Bludgeoning, Piercing and Slashing, Immunity to Prone, Advantage on Strength, Dexterity and Constitution saves. Ends for a target at 0 HP or by its Magic action.") },
+    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE, conditionImmune: ["prone"] }), ...remind("Only movement is a 10-foot hovering Fly Speed. Can't talk, handle objects, attack or cast. Advantage on Strength, Dexterity and Constitution saves. Ends for a target at 0 HP or by its Magic action.") },
   },
   "Gate": {
     effect: { duration: minutes(1), ...remind("Travel only through the front of the portal; a traveller appears in the nearest unoccupied space on the other plane.") },
@@ -919,7 +919,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [held],
       to: [always(creatures(12), effect("always"))],
     },
-    effect: { duration: minutes(1440), ...remind("After the hour-long meal: Resistance to Poison, Immunity to Frightened and Poisoned, +2d10 maximum HP and that many HP.") },
+    effect: { duration: minutes(1440), ...defend({ resist: ["poison"], conditionImmune: ["frightened", "poisoned"] }), ...remind("After the hour-long meal: +2d10 maximum HP and that many HP.") },
   },
   "Heroism": {
     steps: {
@@ -927,7 +927,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(1, 1), effect("always"))],
       to: [always(creatures(1, 1), effect("always")), on(["targetTurnStart"], always({ who: "affected" }, { on: "always", kind: "tempHp", amount: { modifier: true } }))],
     },
-    effect: { duration: minutes(1), ...remind("Immune to Frightened.") },
+    effect: { duration: minutes(1), ...defend({ conditionImmune: ["frightened"] }) },
   },
   "Hex": {
     effect: { duration: minutes(60), ...remind(hexed("the chosen ability")) },
@@ -1126,7 +1126,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   // The exchange is over with the cast.
   "Message": {},
   "Mind Blank": {
-    effect: { duration: minutes(1440), ...remind("Immune to Psychic damage and Charmed. No magic can read, locate, observe or control the target.") },
+    effect: { duration: minutes(1440), ...defend({ immune: ["psychic"], conditionImmune: ["charmed"] }), ...remind("No magic can read, locate, observe or control the target.") },
   },
   "Mind Sliver": {
     effect: { duration: next("source", "end"), ...remind("Spend the d4 penalty on the next save.") },
@@ -1325,18 +1325,18 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Protection from Energy": {
     effect: { duration: minutes(60) },
     variants: [
-      { name: "Acid", rules: { ...remind("Resist damage of type acid.") } },
-      { name: "Cold", rules: { ...remind("Resist damage of type cold.") } },
-      { name: "Fire", rules: { ...remind("Resist damage of type fire.") } },
-      { name: "Lightning", rules: { ...remind("Resist damage of type lightning.") } },
-      { name: "Thunder", rules: { ...remind("Resist damage of type thunder.") } },
+      { name: "Acid", rules: defend({ resist: ["acid"] }) },
+      { name: "Cold", rules: defend({ resist: ["cold"] }) },
+      { name: "Fire", rules: defend({ resist: ["fire"] }) },
+      { name: "Lightning", rules: defend({ resist: ["lightning"] }) },
+      { name: "Thunder", rules: defend({ resist: ["thunder"] }) },
     ],
   },
   "Protection from Evil and Good": {
     effect: { duration: minutes(10), ...remind("Aberrations, Celestials, Elementals, Fey, Fiends and Undead have Disadvantage attacking it and can't possess, Charm or Frighten it. It has Advantage on new saves against such effects already on it.") },
   },
   "Protection from Poison": {
-    effect: { duration: minutes(60), ...remind("Clear existing poison. Grant poison damage resistance and advantage against poisoning.") },
+    effect: { duration: minutes(60), ...defend({ resist: ["poison"] }), ...remind("Clear existing poison. Advantage on saves to avoid or end Poisoned.") },
   },
   "Raise Dead": {
     steps: {
@@ -1484,7 +1484,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     },
     effect: { duration: minutes(10), ...remind("No sound in or through the sphere. Wholly inside: Deafened, immune to Thunder damage and unable to cast with a Verbal component.") },
     variants: [
-      { name: "Inside", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("deafened"), ...remind("Immune to Thunder damage and can't cast with a Verbal component while wholly inside.") } },
+      { name: "Inside", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("deafened"), ...defend({ immune: ["thunder"] }), ...remind("Can't cast with a Verbal component while wholly inside.") } },
     ],
   },
   "Silent Image": {
@@ -1550,7 +1550,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Stoneskin": {
-    effect: { duration: minutes(60), ...remind("Resistance to Bludgeoning, Piercing and Slashing damage.") },
+    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE }) },
   },
   "Storm of Vengeance": {
     effect: { duration: minutes(1), ...remind("Change stage at your turn start.") },
@@ -1797,7 +1797,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("Blocks sight; each foot through it costs 4. The later damage is Slashing, at most once per turn.") },
   },
   "Warding Bond": {
-    effect: { duration: minutes(60), ...remind("Within 60 feet the target has +1 AC and saves and Resistance to all damage, and you take the same damage it takes. Ends if you drop to 0 HP, you separate over 60 feet or it is recast on either of you.") },
+    effect: { duration: minutes(60), ...defend({ resist: allBut() }), ...remind("The target has +1 AC and saves, and you take the same damage it takes. Ends if you drop to 0 HP, you separate over 60 feet or it is recast on either of you.") },
   },
   "Water Breathing": {
     effect: { duration: minutes(1440), ...remind("Breathes underwater and keeps normal breathing.") },

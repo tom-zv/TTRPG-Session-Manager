@@ -7,6 +7,7 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
@@ -64,6 +65,7 @@ export function EffectReader({ effect, onNavigate, compact = false, headerAction
           <dd>{length}{clock && <span className={styles.clock}>{clock}</span>}</dd>
         </div>
         {rules.concentration && <div data-changed={changed("concentration")}><dt>Concentration</dt><dd>Required</dd></div>}
+        {rules.changes?.length ? <div data-changed={changed("changes")}><dt>Defenses</dt><dd>{statChangeTexts(rules.changes).join(", ")}</dd></div> : null}
         {rules.extraAction && <div data-changed={changed("extraAction")}><dt>Gives</dt><dd>One more action a turn</dd></div>}
         {endsWhen.length > 0 && (
           <div data-changed={changed("endsWhen")}>

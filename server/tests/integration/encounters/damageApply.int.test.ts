@@ -783,3 +783,43 @@ test("1579 · Undo and edit reads back exactly what was entered for 9 and 5 at H
   await t.edit(t.templates.hound, { resistances: [{ damageType: "slashing" }] });
   await t.refused(t.gm, sent, /./);
 });
+
+test("a resistance from effects halves once, is refused when it ended after the preview, and leaves its damage correctable after that", async () => {
+  const t = await table();
+  const changes = [{ kind: "defense", mode: "resist", value: "slashing" }] as const;
+  for (const name of ["Rage", "Stoneskin"]) {
+    await t.gm.send({ type: "effect", values: { type: "apply", source: MIRA, targets: [{ instanceId: MIRA }], preset: { name, changes: [...changes] } } });
+  }
+  const slash = roll("9", { amount: 9, damageType: "slashing" });
+  const [mine] = (await t.preview(t.member, [MIRA])).recipients, [theirs] = (await t.preview(t.host, [MIRA])).recipients;
+  expect(theirs.facts).toMatchObject({ defenses: [{ damageType: "slashing", kind: "resistance", sources: ["Rage", "Stoneskin"] }] });
+  // Which creature is behind an effect is not for its bearer to read here.
+  expect(mine.facts).toEqual({ targetId: MIRA, status: "known", defenses: [{ damageType: "slashing", kind: "resistance" }] });
+
+  const hit = () => t.review(t.host, SCOUT, slash, { [MIRA]: {} });
+  expect(await t.submit(t.gm, t.request(await hit()))).toEqual({ success: true });
+  expect(await t.hp()).toEqual([36, 40, 36, 40, 40]);
+  await t.settled();
+  const { version } = (await snapshots.getSnapshot(t.id))!;
+
+  const early = await hit();
+  for (const { id, revision, recipients } of t.gm.state.effects!.applications) {
+    await t.gm.send({ type: "effect", values: { type: "remove", applicationId: id, revision, recipientId: recipients[0].id } });
+  }
+  await t.settled();
+  await t.refused(t.gm, early, /^The hit changed/);
+  await t.correct(t.gm, t.host, version);
+  expect(await t.hp()).toEqual([40, 40, 36, 40, 40]);
+  await t.correct(t.gm, t.host, version);
+  expect(await t.hp()).toEqual([36, 40, 36, 40, 40]);
+  expect(await t.submit(t.gm, t.request(await hit()))).toEqual({ success: true });
+  expect(await t.hp()).toEqual([27, 40, 36, 40, 40]);
+
+  const entry = (await t.activity(t.host)).entries.find(row => row.version === version)!;
+  const plan = (await asToken(t.http.get(`/api/dnd5e/encounters/${t.id}/history/${entry.operationId}/rewind-preview`).query({ kind: "rewind" }), t.host.token).expect(200)).body as RewindPreview;
+  if (!plan.ok) throw new Error(plan.reason);
+  await t.gm.send({ type: "history", values: plan.preview });
+  await t.settled();
+  expect(await t.hp()).toEqual([40, 40, 36, 40, 40]);
+  expect(t.gm.state.effects!.applications.map(app => app.snapshot.name)).toEqual(["Rage", "Stoneskin"]);
+});

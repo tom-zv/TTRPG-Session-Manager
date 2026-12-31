@@ -3,7 +3,7 @@ import type { PcCatalogItemPick, PcCatalogOptionDetail } from "shared/DTO/pcCata
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { PcAttack, PcBuild, PcFeature, PcInventoryRow, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { damageDefenses } from "./combat/damageDefenses.js";
+import { ownDefenses, resolvedDamageDefenses } from "./combat/damageDefenses.js";
 import { isPcItemPick, pcItemPickMark, pcItemPickView } from "./pcItemPicks.js";
 import { pcWithOptionMarks } from "./pcAcquire/marks.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "./pcSheet.js";
@@ -163,8 +163,8 @@ describe("runes", () => {
   test("Hill Rune resists poison on the sheet and in the damage preview while the object is in Gear, worn or not", () => {
     const build = built([on("hill", "typed")]);
     const held = { ...typed, equipped: false };
-    expect(damageDefenses({}, [held], build)).toEqual([{ damageType: "poison", kind: "resistance" }]);
-    expect(damageDefenses({}, [], build)).toEqual([]);
+    expect(resolvedDamageDefenses(ownDefenses({}, [held], build))).toEqual([{ damageType: "poison", kind: "resistance", sources: [held.name] }]);
+    expect(resolvedDamageDefenses(ownDefenses({}, [], build))).toEqual([]);
     expect(sheet(build, [held]).itemModifiers).toMatchObject([{ rowId: "typed", effect: { kind: "defense", mode: "resist", value: "poison" } }]);
   });
 

@@ -45,6 +45,12 @@ function groupDefenses(defenses: readonly DamageDefense[]) {
     if (rules) rules.push(rule);
     else groups.set(rule.damageType, [rule]);
   }
+  for (const [type, rules] of groups) {
+    // Certain immunity leaves nothing to decide, and a certain rule makes the same one with a condition moot.
+    const certain = rules.filter(rule => !rule.conditionNote);
+    const immune = certain.find(rule => rule.kind === "immunity");
+    groups.set(type, immune ? [immune] : rules.filter(rule => certain.includes(rule) || !certain.some(({ kind }) => kind === rule.kind)));
+  }
   return groups;
 }
 

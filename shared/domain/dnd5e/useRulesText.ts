@@ -2,6 +2,7 @@ import type { EffectTiming } from "../../DTO/effects/types.js";
 import type { Amount, UseResult, UseStep, UseTargets, UseTest, Growing, LaterMoment, Moment, LastingEffect } from "./useRules.js";
 import type { SpellEffect } from "./spellCast.js";
 import { ABILITY_NAMES, durationLength } from "./effects/words.js";
+import { statChangeTexts } from "./statChange.js";
 
 /** The rules of a use in the words of the table, for the Compendium and any form that fills them in. */
 
@@ -157,7 +158,7 @@ const turnText = ({ anchor, boundary }: EffectTiming, user: string) =>
   `the ${boundary} of ${anchor === "source" ? `the ${user}’s` : anchor === "target" ? "the target’s" : "a combatant’s"} turn`;
 
 /** One line for what the use leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
-export function lastingText({ duration, conditions = [], extraAction, saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: LastingEffect & Pick<SpellEffect, "bySlot">, owner?: Owner): string {
+export function lastingText({ duration, conditions = [], changes: defenses, extraAction, saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: LastingEffect & Pick<SpellEffect, "bySlot">, owner?: Owner): string {
   const user = byOwner("caster", owner);
   const changes = bySlot.filter(({ duration: longer, concentration }) => longer || concentration === false);
   const bands = changes.map(({ from, duration: longer, concentration }) =>
@@ -165,6 +166,7 @@ export function lastingText({ duration, conditions = [], extraAction, saves = []
   return [
     durationLength(duration, user),
     ...(conditions.length > 0 ? [all.format(names(conditions.map(({ name }) => name)))] : []),
+    ...statChangeTexts(defenses),
     ...(extraAction ? ["One more action a turn"] : []),
     ...saves.map(save => `${ABILITY_NAMES[save.ability]} save at ${turnText(save, user)}${save.onSuccess === "manual" ? "" : " ends it"}`),
     ...(variants ? [any.format(variants.map(({ name }) => name))] : []),

@@ -108,3 +108,13 @@ test("endings survive validation and variants, while unknown or repeated values 
     expect(validateEffectPreset({ ...holdPerson(), endsWhen }).ok).toBe(false);
   }
 });
+
+test("a defense names a known damage type or condition once, and a variant can drop those of its effect", () => {
+  const changes = [{ kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "prone" }];
+  const preset = { name: "Ward", changes, variants: [{ key: "burned", name: "Burned", rules: { changes: [] } }] };
+  expect(resolveEffectSnapshot(preset)).toMatchObject({ ok: true, value: { changes } });
+  expect(resolveEffectSnapshot(preset, { variantKey: "burned" })).toMatchObject({ ok: true, value: { changes: [] } });
+  for (const wrong of [[changes[0], changes[0]], [{ ...changes[0], value: "prone" }], [{ ...changes[1], value: "fire" }], [{ ...changes[0], mode: "halve" }], [{ ...changes[0], when: "raging" }]]) {
+    expect(validateEffectPreset({ name: "Ward", changes: wrong }).ok).toBe(false);
+  }
+});

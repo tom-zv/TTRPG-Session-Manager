@@ -1,3 +1,4 @@
+import type { StatChange } from "shared/domain/dnd5e/statChange.js";
 import { expect, test } from "vitest";
 import type { EffectAnchor, EffectOverrides, EffectRules } from "shared/DTO/effects/types.js";
 import type { ApplicationReplay, GraphReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
@@ -78,6 +79,12 @@ test("A player cannot name a hidden source or anchor, nor end a hidden caster's 
   expect(attempt({ type: "apply", source: 2, preset, targets })).toBe(false);
   expect(attempt({ type: "apply", source: 1, preset, overrides: anchored(2), targets })).toBe(false);
   expect(attempt({ type: "apply", source: 1, preset, targets: [{ instanceId: 0, overrides: anchored(2) }] })).toBe(false);
+
+  // What an effect changes about a creature comes from a saved preset or a use, never from a player's own words.
+  const changes: StatChange[] = [{ kind: "defense", mode: "immune", value: "fire" }];
+  expect(attempt({ type: "apply", source: 1, preset: { ...preset, changes }, targets })).toBe(false);
+  expect(attempt({ type: "apply", source: 1, preset, overrides: { changes }, targets })).toBe(false);
+  expect(attempt({ type: "apply", source: 1, preset, targets: [{ instanceId: 0, overrides: { changes } }] })).toBe(false);
 
   const curse = changeEffects(none, board, {
     type: "apply", source: 2, preset: { ...preset, ...anchored(2), concentration: true }, targets,

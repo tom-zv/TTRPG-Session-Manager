@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FiSliders } from "react-icons/fi";
 import { applyDamage } from "shared/domain/encounters/dnd5e/entity.js";
-import { damageDefenseKey } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
+import { damageDefenseKey, defenseSources } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { portionShare, type DamageQuestion, type DamageRuling } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DamageReview } from "shared/domain/encounters/dnd5e/combat/damageReview.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
@@ -31,7 +31,7 @@ function prompts(rows: Row[]) {
     if (row.questions.status !== "pending") continue;
     for (const question of row.questions.questions) {
       if (question.kind !== "ruling") continue;
-      const key = JSON.stringify(question.rules.map(damageDefenseKey).sort());
+      const key = JSON.stringify(question.rules.map(rule => [damageDefenseKey(rule), rule.sources]).sort());
       const group = groups.get(key) ?? { question, affected: [] };
       group.affected.push(row);
       groups.set(key, group);
@@ -48,6 +48,11 @@ function onlyType(rows: Row[]) {
   const [type, ...others] = new Set(asking.map(entry => entry.type).filter(Boolean));
   return type !== undefined && !others.length ? { type, asking } : undefined;
 }
+/** What gives these rules, for the GM alone: a player's facts carry no names. */
+const sourceNote = (rules: Parameters<typeof defenseSources>[0], types?: Parameters<typeof defenseSources>[1]) => {
+  const names = defenseSources(rules, types);
+  return names.length ? ` (${names.join(", ")})` : "";
+};
 const takes = { resistance: "resists", immunity: "is immune to", vulnerability: "is vulnerable to" };
 
 /** What a player may read about each target. The GM's editor passes nothing and keeps every detail. */
@@ -137,7 +142,7 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
     partField.current?.focus();
   });
   const howMuch = only && typeShare !== undefined && <div className={styles.typeShare}>
-    <p className={styles.explain}>{only.asking.filter(({ rule }) => !rule.conditionNote).map(({ id, rule }) => `${name(id)} ${takes[rule.kind]} ${only.type}.`).join(" ")}</p>
+    <p className={styles.explain}>{only.asking.filter(({ rule }) => !rule.conditionNote).map(({ id, rule }) => `${name(id)} ${takes[rule.kind]} ${only.type}${sourceNote([rule])}.`).join(" ")}</p>
     <div className={styles.question}>How much is {only.type}?</div>
     <div className={styles.seg} role="group" aria-label={`How much is ${only.type}?`}>
       <button type="button" aria-pressed={typeShare === "none"} onClick={() => edit({ parts: [], remainder: null })}>None</button>
@@ -207,7 +212,7 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
       {!!parts.length && split}
       {!!parts.length && !valid && <p className={styles.warning}>Enter positive portions within the total.</p>}</>}
       {[...groups].map(([key, { question, affected }]) => <div key={key} className={styles.ruling}>
-        <strong>{question.damageType}</strong> · {question.rules.map(rule => [rule.kind, rule.conditionNote].filter(Boolean).join(" ")).join(" / ")}
+        <strong>{question.damageType}</strong> · {question.rules.map(rule => [rule.kind, rule.conditionNote].filter(Boolean).join(" ") + sourceNote([rule])).join(" / ")}
         <div>{choose(question, affected)}</div>
         {affected.length > 1 && <details><summary>Exceptions</summary>
           {affected.map(row => <div key={row.id}>{choose(question, [row])}</div>)}
@@ -283,7 +288,8 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
       <small>
         {portions && `${portions} · `}
         {after && <span>{base !== undefined && base !== total && `${base} → `}{total} damage
-          {review.finalAmount !== undefined ? " (override)" : base !== undefined && base !== total ? " (defenses)" : ""}
+          {review.finalAmount !== undefined ? " (override)" : base !== undefined && base !== total
+            ? review.hit.mode === "rolled" && review.hit.facts.status === "known" && sourceNote(review.hit.facts.defenses, review.hit.portions.map(part => part.damageType)) || " (defenses)" : ""}
           {m.tempHp > after.tempHp && ` · ${m.tempHp - after.tempHp} absorbed`} · {after.currentHp} HP
           {concentration}</span>}
       </small>

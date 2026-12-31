@@ -360,7 +360,7 @@ function compareEffects(before: RestoredState, after: RestoredState, targets: re
       for (const [app, row] of [[was, x], [is, y]] as const) {
         if (!app || !row) continue;
         const rules = recipientEffect(app, row);
-        holds ||= rules.concentration || rules.saves.length > 0 || !!rules.reminders?.length ||
+        holds ||= rules.concentration || rules.saves.length > 0 || !!rules.reminders?.length || !!rules.changes?.length ||
           !!app.snapshot.damageTiming || app.boundTo !== undefined;
       }
     }

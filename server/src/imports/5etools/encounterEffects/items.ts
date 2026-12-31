@@ -95,8 +95,9 @@ export const buildPack: BuildPack = (_candidates, castSpell) => {
       const variants = alternatives.map(({ name, rules }) => ({
         key: keyOf(name), name,
         // An item mode is a complete alternative. Never inherit a previous
-        // recipient's save, impairment, concentration or extra action into a new result.
-        rules: { reference: name, concentration: false, saves: [], conditions: [], ...(base.rules.extraAction && { extraAction: false }), ...rules },
+        // recipient's save, impairment, concentration, defenses or extra action into a new result.
+        rules: { reference: name, concentration: false, saves: [], conditions: [], ...(base.rules.changes && { changes: [] }),
+          ...(base.rules.extraAction && { extraAction: false }), ...rules },
       }));
       presets.set(key, { name: item.name, category: "Item", ...base.rules,
         reference: base.name, ...(variants.length && { variants }) });

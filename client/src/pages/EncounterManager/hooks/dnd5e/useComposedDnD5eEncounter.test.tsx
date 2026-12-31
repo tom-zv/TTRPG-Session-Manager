@@ -239,3 +239,15 @@ test("a board that hides a creature counts at once, before the details of anothe
   await waitFor(() => expect(result.current.encounter).toBeNull());
   expect(result.current.losses).toBeGreaterThan(before);
 });
+
+test("the GM's board counts what an effect defends against with what the creature has, and a player's says nothing of it", async () => {
+  const effects: EffectsState = { version: 1, nextId: 3, pending: [], legacy: [], manualConcentration: [], fallenProne: [], applications: [{ id: 1, revision: 1, source: 0,
+    snapshot: { name: "Stoneskin", sources: [], duration: { kind: "manual" }, concentration: false, saves: [], conditions: [], suppress: [], implications: [],
+      changes: [{ kind: "defense", mode: "resist", value: "slashing" }, { kind: "defense", mode: "conditionImmune", value: "prone" }] },
+    clock: null, recipients: [{ id: 2, instanceId: 2, overrides: {} }] }] };
+  const resistant = { ...mimic, resistances: [{ damageType: "acid" }] };
+  const [, copy, known] = (await compose(true, { effects }, resistant)).entities;
+  expect(known).toMatchObject({ resistances: [{ damageType: "acid" }, { damageType: "slashing", sourceLabel: "Stoneskin" }], conditionImmunities: [{ conditionName: "prone", sourceLabel: "Stoneskin" }] });
+  expect(copy.resistances).toEqual([{ damageType: "acid" }]);
+  expect((await compose(false, { effects }, resistant)).entities[2].resistances).toEqual([{ damageType: "acid" }]);
+});

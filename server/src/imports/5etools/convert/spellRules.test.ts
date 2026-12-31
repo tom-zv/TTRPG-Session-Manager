@@ -38,9 +38,17 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
     expect(wrong(spell => {
       const { effect } = spellCastOf(spell);
       const lasts = spell.duration.some(({ type }) => type !== "instant");
-      return effect ? spell.source !== "XPHB" && ![effect, ...effect.variants?.map(({ rules }) => rules) ?? []].some(rules => rules.conditions?.length || rules.reminders?.length || rules.saves?.length)
+      return effect ? spell.source !== "XPHB" && ![effect, ...effect.variants?.map(({ rules }) => rules) ?? []].some(rules => rules.conditions?.length || rules.reminders?.length || rules.saves?.length || rules.changes?.length)
         : lasts;
     })).toEqual(["Message|XPHB"]);
+  });
+
+  // A variant keeps whatever it does not name, and most of them lie on somebody else.
+  test("a part of a spell says itself what it defends against once the spell's own effect does", () => {
+    expect(wrong(spell => {
+      const { effect } = spellCastOf(spell);
+      return !!effect?.changes && !!effect.variants?.some(({ rules }) => !rules.changes);
+    })).toEqual([]);
   });
 
   test("a correction covers its spell, and none whose text prints another amount", () => {

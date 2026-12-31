@@ -3,6 +3,7 @@ import { hashKey } from "@tanstack/react-query";
 import { FiMoreHorizontal } from "react-icons/fi";
 import type { EffectSnapshot } from "shared/DTO/effects/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { activeConditions, linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectRecipient, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -527,12 +528,13 @@ export function StatusDetails({ board: current, member, first, app: opened, star
 
 /** What an effect does here, beside the line in its row. */
 function Rules({ board, app, recipient, effect }: { board: Board; app: EffectApplication; recipient?: EffectRecipient; effect: EffectSnapshot }) {
-  const { variant, conditions, implications, saves, reminders, reference } = effect;
+  const { variant, conditions, changes, implications, saves, reminders, reference } = effect;
   const implied = recipient ? recipientEffect(app, recipient).implications : implications;
   return <>
     {variant && !effect.name.endsWith(variant.name) && <p>{variant.name}</p>}
     {conditions.filter(c => c.dependsOn).map(c => <p key={c.name}>{titleCase(c.name)} depends on {c.dependsOn}</p>)}
     {implied.map(({ parent, child }) => <p key={parent + child}>{titleCase(parent)} implies {child}</p>)}
+    {statChangeTexts(changes).map(text => <p key={text}>{text}</p>)}
     {saves.map((save, index) => <p key={index}>{savesText(board, app, recipient, { ...effect, saves: [save] })[0]} · success {
       save.onSuccess === "endRecipient" ? "ends it for the target" : save.onSuccess === "endApplication" ? "ends it for everyone" : "is settled by hand"} · failure {
       save.onFailure === "continue" ? "continues it" : "is settled by hand"}</p>)}

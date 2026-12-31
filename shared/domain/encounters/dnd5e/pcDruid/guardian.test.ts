@@ -44,10 +44,11 @@ test("reviewed defenses use the active body and worn gear, and never expose gear
   }] });
   const defenses = (sheet: PcSheet) => resolvedDamageDefenses(sheet.calculated.defenses);
   const resist = (damageType: string) => ({ damageType, kind: "resistance" });
+  const fire = { ...resist("fire"), sources: ["Ring"] };
   const shape = { kind: "shape", form: 0 } as const;
-  expect(defenses(caster)).toEqual([resist("acid"), resist("fire")]);
+  expect(defenses(caster)).toEqual([resist("acid"), fire]);
   const worn = use(caster, { ...shape, worn: ["ring"] });
-  expect(defenses(worn)).toEqual([resist("cold"), resist("fire")]);
+  expect(defenses(worn)).toEqual([resist("cold"), fire]);
   expect(worn.calculated.criticalProtection).toBe("fungalBody");
   expect(defenses(use(caster, shape))).toEqual([resist("cold")]);
   const dropped = use(caster, { ...shape, drop: ["ring"] });
