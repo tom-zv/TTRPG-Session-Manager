@@ -11,7 +11,7 @@ import { dnd5ePool } from "src/db.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
-import { applied, holdSpells, hunt, mark, pool, rebuild, slot, spent, type Cast } from "../../support/markedHunt.js";
+import { applied, holdSpells, hunt, mark, pool, rebuild, slot, spent, type Cast, seenSpend } from "../../support/markedHunt.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { ID } from "../../support/pcAcquireSetup.js";
@@ -75,11 +75,9 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
   test("a wrong, hidden, reserved, buried or stale quarry, a stale sheet and a second copy spend nothing", async () => {
     const app = await hunt({ second: true });
     const t = await app.table();
-    const { version } = await t.stored();
     await t.board.send({ type: "setHidden", values: { targetId: t.ogre, hidden: true } });
     const command = await t.free();
     for (const quarryId of [0, 99, t.ogre]) await t.refused(() => t.cast(command, quarryId), "Not authorized");
-    await t.refused(() => t.cast(command, t.goblin, {}, version), "The board changed meanwhile");
     await t.refused(() => t.cast(command, t.goblin, { targetId: 1 }));
     await t.refused(() => t.cast({ ...command, expected: { ...command.expected, play: command.expected.play + 1 } }));
     await t.refused(() => t.cast({ ...command, payment: { kind: "freeUse", poolId: "slot:1" as never } }));
@@ -102,9 +100,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     const app = await hunt();
     const t = await app.table();
     const command = await t.free();
-    const { version } = await t.stored();
-    expect(await t.cast(command, t.goblin, {}, version)).toEqual({ success: true });
-    await t.refused(() => t.cast(command, t.goblin, {}, version), "The board changed meanwhile");
+    expect(await t.cast(command)).toEqual({ success: true });
     await t.refused(() => t.cast(command));
     expect(spent(await app.read())).toEqual([["Favored Enemy", 1]]);
     await asToken(app.http.put(`/api/dnd5e/entities/${app.id}/controllers`), app.gm.token).send({ userIds: [] }).expect(200);
@@ -171,7 +167,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     const shaped = await app.read();
     const send = async () => {
       const held = heldConcentration((await t.stored()).effects!, 0);
-      return t.send([{ type: "useCast", values: { targetId: 0, quarryId: 1, ...(held.applications.length && { replaces: held }),
+      return t.send([{ type: "useCast", values: { targetId: 0, spends: await seenSpend(t.stored), quarryId: 1, ...(held.applications.length && { replaces: held }),
         command: { kind: "cast", sourceId, spellId: "mark" as PcSpellId, payment: slot(3), expected: (await app.read()).revisions } } }]);
     };
     expect(await send()).toEqual({ success: false, error: expect.stringMatching(/shape-shifted/) as string });
@@ -184,7 +180,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     expect(marked.play.spent["slot:3"]).toBe(1);
     // Shape-Shifter still asks for the mark to be ended first, and spends nothing.
     expect(await t.apply(shape(marked))).toMatchObject({ success: false });
-    expect(await t.send([{ type: "useCast", values: { targetId: 0, replaces: heldConcentration((await t.stored()).effects!, 0), command: shape(marked) } }]))
+    expect(await t.send([{ type: "useCast", values: { targetId: 0, replaces: heldConcentration((await t.stored()).effects!, 0), spends: await seenSpend(t.stored, "action"), command: shape(marked) } }]))
       .toMatchObject({ success: false });
     expect([await app.read(), (await t.stored()).effects!.applications]).toEqual([marked, marks]);
   });
@@ -195,7 +191,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     const t = await app.table();
     expect(await t.cast(await t.free())).toEqual({ success: true });
     const [first] = await t.marks();
-    expect(await t.cast(await t.paying(1, "Bless"), null)).toEqual({ success: true });
+    expect(await t.cast(await t.paying(1, "Bless"), null, { spends: await t.takes("action") })).toEqual({ success: true });
     expect(await t.marks()).toEqual([]);
     expect((await t.stored()).entityStates[0].isConcentrating).toBe(false);
     expect(spent(await app.read())).toHaveLength(2);
@@ -212,7 +208,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     expect(await t.marks()).toMatchObject([applied(t.ogre)]);
     // Nor does it matter that the GM has hidden the quarry since.
     await t.board.send({ type: "setHidden", values: { targetId: t.ogre, hidden: true } });
-    expect(await t.cast(await t.paying(2, "Bless"), null)).toEqual({ success: true });
+    expect(await t.cast(await t.paying(2, "Bless"), null, { spends: await t.takes("action") })).toEqual({ success: true });
     expect(await t.marks()).toEqual([]);
   });
 

@@ -662,7 +662,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect(JSON.stringify(operations)).not.toMatch(/sheetUse/);
   });
 
-  test('live workshop separates the held shield, restores the original stack and protects a later charge edit', async () => {
+  test('live workshop separates the held shield, gives the charge back to it and protects a later charge edit', async () => {
     const made = await world(1, ['Repulsion Shield']);
     const { named, level, read, list, replaceInventory, command } = made;
     await level(named('Artificer'), 1);
@@ -677,7 +677,9 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect(charged.copy?.charges?.current).toBe(3);
     expect(reactionSpent(board.state, 0)).toBe(true);
     await reverse(first);
-    expect((await read()).inventory.items).toEqual([stack]);
+    const restored = (await read()).inventory.items;
+    expect(restored.map(({ quantity, equipped, copy }) => [quantity, !!equipped, copy?.charges])).toEqual([[1, false, undefined], [1, true, undefined]]);
+    expect(restored[1].rowId).toBe(charged.rowId);
     expect(reactionSpent(board.state, 0)).toBe(false);
     await reverse(first);
     expect((await read()).inventory.items[1]).toEqual(charged);

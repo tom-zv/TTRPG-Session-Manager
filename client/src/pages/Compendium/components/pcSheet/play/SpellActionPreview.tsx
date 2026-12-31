@@ -46,8 +46,11 @@ export function useCatalogCastingTime(): ((spell: PcSpellView) => string | undef
   return catalog ? spell => catalog(spell)?.castingTime : undefined;
 }
 
+/** Whether the catalog is still being read, so what it does not name now may yet be known. */
+export const useSpellCatalogPending = () => useContext(SpellCatalogLoading);
+
 /** Whether the catalog may still name a casting time this sheet does not record. */
-export const useCastingTimePending = (spell: PcSpellView | undefined) => useContext(SpellCatalogLoading) && !!spell && !spell.details?.castingTime;
+export const useCastingTimePending = (spell: PcSpellView | undefined) => useSpellCatalogPending() && !!spell && !spell.details?.castingTime;
 
 /** The spell as this sheet records it: level, source, casting details and text. */
 export function SheetSpellText({ spell }: { spell: PcSpellView }) {

@@ -10,6 +10,7 @@ import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { linkedRecipients, settleDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { RosterMember, RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { randomInt } from "node:crypto";
@@ -17,7 +18,7 @@ import { isDeepStrictEqual } from "node:util";
 import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { changeSchedule, dueReminders, passedReminders, samePlan, scheduleClock, scheduleOf, scheduleRefusalText, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
-import { isSpent, spendLabel, spendStatus, type SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { isSpent, spendLabel, spendStatus, type SpendChoice, type SpendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
@@ -288,9 +289,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (baseVersion !== undefined && events.some(event => event.type === "setTempHp" && event.values.correction) && !await this.unchangedSince(baseVersion)) {
             throw new Error("The encounter changed. Review the targets and try again.");
         }
-        // Starts and counts begin again with a new fight, so these two name the board they were opened on. The check
+        // Starts and counts begin again with a new fight, so these name the board they were opened on. The check
         // below then turns away one from before the current Start.
-        if (events.some(event => event.type === "setSpend" || event.type === "useReaction") &&
+        if (events.some(event => event.type === "setSpend" || event.type === "useReaction" || event.type === "useCast") &&
             !(Number.isInteger(baseVersion) && baseVersion! <= this.state.version)) {
             throw new Error("Read the board again before marking or using this.");
         }
@@ -381,9 +382,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return;
         }
         const sheetUse = events.find(event => event.type === "useWizard" || event.type === "useCast" || event.type === "useDruid" || event.type === "useArtificer");
-        if (sheetUse && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
-            throw new Error(sheetUse.type === "useCast" ? "The board changed meanwhile. Nothing was spent. Look again before you cast this."
-                : "Review the current board and submit this sheet action separately.");
+        // A cast says itself what it rested on: the turn, and the concentration it ends.
+        if (sheetUse && (events.length !== 1 || !running || (sheetUse.type !== "useCast" && !await this.unchangedSince(baseVersion)))) {
+            throw new Error("Review the current board and submit this sheet action separately.");
         }
         const move = events.find(event => event.type === "moveMark");
         if (move && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
@@ -487,14 +488,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (action.values.proposalRevision !== undefined && !this.isGm) throw new Error("The GM resolves this action.");
             // Direct uses are asked too, so none can take the ID of somebody's pending submission.
             const { actor, spends } = action.values.intent;
-            if (spends && !this.sawSpends(actor.instanceId, spends.kind, spends.seen)) {
-                throw new Error(`Something else took the ${spendLabel(spends.kind).toLowerCase()} meanwhile, or a new turn began. Nothing was spent. Look again before you use this.`);
-            }
+            if (spends) this.checkSpend(actor.instanceId, spends.kind, spends);
             const approval = await approveProposal(db, this.state, this.profiles, this.campaign.id, action.values);
             const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
             const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, approval);
             // Whatever its sender lets it take instead, it still is a Reaction.
-            if (prepared.plan.use.spends === "reaction") this.checkReaction(actor.instanceId);
+            if (prepared.plan.use.spends === "reaction") this.checkPrintedReaction(actor.instanceId);
             this.reviewer = user;
             this.usePlan = prepared.plan;
             this.actionUse = prepared.plan.record;
@@ -525,6 +524,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 : sheetUse.type === "useCast"
                 ? await payForCast(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
+            if (paid.events.some(event => isEntityEvent(event) && spendsReaction(event))) this.checkPrintedReaction(member.instanceId);
+            if (sheetUse.type === "useCast" && "takesConcentration" in paid && paid.spends) this.checkSpend(member.instanceId, paid.spends, sheetUse.values.spends);
             // A mark ends on its board, and only when the player saw that it does.
             if (sheetUse.type === "useCast" && "takesConcentration" in paid && paid.takesConcentration && !paid.effect && holdsMark(effects, held)) {
                 throw new Error("Concentration changed. Choose again.");
@@ -748,6 +749,19 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return start === seen.start && count === seen.count;
     }
 
+    private checkSpend(instanceId: number, kind: TurnKind, choice: SpendChoice | undefined) {
+        if (choice?.kind !== kind || !this.sawSpends(instanceId, kind, choice.seen)) {
+            throw new Error(`Something else took the ${spendLabel(kind).toLowerCase()} meanwhile, or a new turn began. Nothing was spent. Look again before you use this.`);
+        }
+    }
+
+    /** A paid Reaction, whichever way it was pressed. A mark by hand asks only for `checkReaction`. */
+    private checkPrintedReaction(targetId: number) {
+        this.checkReaction(targetId);
+        const issue = reactionConditionIssue(this.findEntity(targetId).conditions);
+        if (issue) throw new Error(issue);
+    }
+
     private checkReaction(targetId: number) {
         if (reactionsBlocked(this.state.effects, targetId)) throw new Error("This combatant cannot take Reactions right now.");
     }
@@ -761,7 +775,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (!pcAuthority.isBound(member.templateId, targetId)) {
             throw new Error("This copy does not share the character's sheet. Mark its reaction by hand.");
         }
-        this.checkReaction(targetId);
+        this.checkPrintedReaction(targetId);
         if (request.override !== isSpent(this.state, member, "reaction") || !this.sawSpends(targetId, "reaction", request.expected.reaction)) {
             throw new Error("This reaction changed since you looked. Nothing was spent. Review it and try again.");
         }

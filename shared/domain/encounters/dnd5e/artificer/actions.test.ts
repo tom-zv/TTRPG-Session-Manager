@@ -601,8 +601,8 @@ describe("Owner and companion reactions", () => {
     expect(attempt(sheet, action, opts).ok).toBe(true);
     expect(attempt(live(sheet, false), action, opts)).toMatchObject({ ok: false, issue: { reason: "liveAuthority" } });
     const board = { ...opts, artificerLive: true } as const;
-    expect(attempt(live(sheet, true), action, board)).toMatchObject({ ok: false, issue: { message: "Your reaction is already spent." } });
-    const result = attempt(live(sheet, false), action, board);
+    // One that is spent is a warning on the board and nothing here.
+    const result = attempt(live(sheet, true), action, board);
     expect(result).toMatchObject({ ok: true, change: { artificerVitals: { reaction: true,
       ...(action.type === "companion" && action.operation === "transfer" && { currentHp: 44 }),
     } } });

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
-import type { RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { WinterCasting } from "shared/DTO/pcSheets/winterWalker.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
@@ -80,7 +80,6 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     expect((await t.stored()).version).toBe(version + 1);
     expect(await t.now()).toMatchObject({ tempHp: 23, marks: [applied(t.goblin)], spent: [["Favored Enemy", 1]] });
     expect((await t.marks())[0].snapshot.reminders).toMatchObject([{ text: expect.stringContaining("can't take the Disengage action") as string }]);
-    await t.refused(() => t.cast(withRoll(free), t.goblin, {}, version), "The board changed meanwhile");
     await t.refused(() => t.cast(withRoll(free, 6, { tempHp: answer("replace", 23) })));
     const next = await t.paying(3);
     await t.refused(() => t.cast(withRoll(next)), "Your temporary HP changed");
@@ -389,6 +388,10 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     await vi.waitFor(() => expect(seen).toHaveLength(1));
     expect(seen[0].appliedEvents.map(event => event.type)).toEqual(["setSpend", "effectChange", "setTempHp", "effectChange"]);
     expect(JSON.stringify(seen)).not.toMatch(/useCast|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:|"roll"|winter/i);
+    // Everybody reads what the mark took, and only the caster that the form took more.
+    const read = (await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), other.token).query({ mine: 0 }).expect(200)).body as EncounterHistory;
+    expect(read.entries[0]).toMatchObject({ use: { name: mark, costs: [{ amount: 1 }] } });
+    expect(JSON.stringify(read)).not.toMatch(/haunt/i);
     const entry = (await t.history())[0].correction;
     if (!entry?.ok) throw new Error(JSON.stringify(entry));
     const next = withRoll(await t.free(), 6, { tempHp: answer("replace", 23) });

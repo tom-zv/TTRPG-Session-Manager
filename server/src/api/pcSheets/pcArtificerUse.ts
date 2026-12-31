@@ -23,7 +23,7 @@ export async function payForArtificer(
     || member.currentHp !== input.vitals.currentHp || (member.tempHp ?? 0) !== input.vitals.tempHp) {
     throw new Error("The live character changed. Review the action.");
   }
-  if (authority.combat.reactionSpent || !row.play) throw new Error("The reaction is unavailable.");
+  if (!row.play) throw new Error("The reaction is unavailable.");
   const { costs, pools } = reactionPayment({ locked, input, row });
   const charge = inventory && "rowId" in command.action
     ? spentArtificerCharge(command.action.rowId, locked.inventory.items, inventory.items) : undefined;

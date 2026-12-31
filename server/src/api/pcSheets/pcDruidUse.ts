@@ -22,7 +22,8 @@ export async function payForDruid(
   const { tempHp, reaction } = druidVitals;
   const events: DnD5eEncounterEvent[] = [];
   if (tempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp } });
-  if (reaction) events.push({ type: "setSpend", values: { targetId, kind: "reaction", used: true } });
+  // Which form and which of its actions stay on the sheet.
+  if (reaction) events.push({ type: "namedReaction", values: { targetId, ...(!member.hidden && { use: { name: "Beast form", spell: false, costs: [] } }) } });
   const pools: PoolFact[] = [];
   for (const pool of input.calculated.pools) {
     const before = pcPoolStored(input.play.spent, pool);

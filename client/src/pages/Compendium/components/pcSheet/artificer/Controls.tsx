@@ -108,12 +108,14 @@ interface ButtonProps {
 }
 
 export function OwnerReaction(props: ButtonProps) {
-  const { artificerBoard } = usePcSheetAdapter();
+  const { artificerBoard, reactions } = usePcSheetAdapter();
+  const spent = reactions?.use && reactions.used("reaction");
   const issue = useReactionBlock() ?? artificerReactionIssue(props.desk.sheet, !!artificerBoard);
   const { build, play, inventory } = props.desk.sheet.revisions;
   // A stale confirmation must not kill a replacement companion, even at the same position in the list.
   return <>
-    <Act key={issue ?? `${build}/${play}/${inventory}`} {...props} action={!issue && props.action} />
+    <Act key={issue ?? `${build}/${play}/${inventory}`} {...props} action={!issue && props.action}>{spent && !issue ? `${props.children} · Use anyway` : props.children}</Act>
+    {spent && !issue && <span role="status" className={styles.hint}>{spent}</span>}
     {issue && <span role="status" className={styles.hint}>{issue}</span>}
   </>;
 }

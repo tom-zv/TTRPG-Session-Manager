@@ -9,7 +9,7 @@ import type { ArrivalPlace, DeparturePlace, TurnToken } from "../combat/rosterTy
 import type { ReminderAnswer, ReminderPlan, RemindersDue, ScheduleCommand } from "../combat/encounterSchedule.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { DamageRequest } from "../combat/damageRequest.js";
-import type { SpendSeen } from "../combat/turnSpends.js";
+import type { SpendChoice, SpendSeen } from "../combat/turnSpends.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { BurialFacts, DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
@@ -81,7 +81,9 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'useWizard', { command: WizardLiveCommand }>
   /** Request only. A cast from the sheet or from an item, which marks what it takes of the turn. `quarryId`: whom Hunter's Mark
    * goes on. `replaces`: the concentration the player saw ending, on a cast that takes the place of the caster's mark. */
-  | TargetedEventBase<'useCast', { command: Extract<PcSheetCommand, { kind: "cast" | "castItem" }>; quarryId?: number; replaces?: HeldConcentration }>
+  | TargetedEventBase<'useCast', { command: Extract<PcSheetCommand, { kind: "cast" | "castItem" }>; quarryId?: number; replaces?: HeldConcentration;
+      /** What it takes of the turn, and what the sender saw of that. */
+      spends?: SpendChoice }>
   /** Request only. Moves the caster's own mark once its quarry has fallen. It costs no slot and no use. */
   | TargetedEventBase<'moveMark', { applicationId: number; quarryId: number }>
   // Replay only. Spends the reaction. `use` is absent for someone players cannot see: the operation reaches every client.

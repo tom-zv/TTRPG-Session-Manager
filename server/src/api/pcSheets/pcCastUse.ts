@@ -64,12 +64,12 @@ export async function payForCast(
   // The board shows the form beside the spell it lasts for, so without a mark there it stays at the table.
   const form: EffectChange | undefined = quarryId !== undefined && command.kind === "cast" && command.winter?.haunt !== undefined
     ? { type: "apply", source: targetId, preset: hauntEffect, targets: [{ instanceId: targetId }] } : undefined;
-  const { pools, costs } = reactionPayment(result, command.kind === "cast" ? command.payment : undefined);
+  const { pools, costs } = command.kind === "cast" ? reactionPayment(result, command.payment, command.winter?.haunt) : reactionPayment(result);
   if (charge && command.payment.kind === "charges") costs.push({ kind: "pool", label: "Charge", amount: command.payment.amount });
   const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
   const reaction: PaidReaction = {
     use: { name: castName(input, command), spell: true, costs, ...(spends !== "reaction" && { took: spends ?? null }), ...publicRecall(cast) },
-    pools, ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
+    pools, ...(takesConcentration && { concentration: true }), ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
   };
-  return { events, effect, form, after: row, takesConcentration, payment: { kind: "reaction" as const, reaction } };
+  return { events, effect, form, after: row, takesConcentration, spends, payment: { kind: "reaction" as const, reaction } };
 }

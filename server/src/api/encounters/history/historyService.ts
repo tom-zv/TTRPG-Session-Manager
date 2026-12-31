@@ -360,7 +360,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     }
     // Whom the GM's own use left as they were is not told either.
     const affected = secret ? new Set(action.actionUse!.approval!.targets)
-      : recipientsOf(viewer.isGm || action.source === "player" ? action : { ...action, actionUse: undefined });
+      : recipientsOf(viewer.isGm || action.source === "player" ? action : { ...action, ...(action.actionUse && { actionUse: { ...action.actionUse, targets: [] } }) });
     const recorded = eventsByVersion.get(action.version) ?? [];
     const results = exact && !secret ? actionResults(action, recorded, nameOf, viewer.isGm).filter(row => viewer.isGm || !row.event?.isVoided) : [];
     visible.set(operationId, {

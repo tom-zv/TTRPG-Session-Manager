@@ -5,7 +5,8 @@ import { pcItemRequirement } from "shared/domain/encounters/dnd5e/pcItemEffects.
 import { castTiming, concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, itemSpellLevel } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
-import { useCatalogCasting } from "../play/SpellActionPreview.js";
+import { useCatalogCasting, useSpellCatalogPending } from "../play/SpellActionPreview.js";
+import { useReactionBlock } from "../play/ReactionUse.js";
 import { Button } from "src/components/Button/Button.js";
 import { fixedSpellRolls, formatSpellCost } from "../../items/itemFormat.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -111,6 +112,9 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
   const cast = castCommand(sheet, group.rowId, spell);
   const spends = cast && castTiming(sheet, cast, { catalog })?.spends;
   const used = spends && reactions?.use ? reactions.used(spends) : undefined;
+  // In a fight the cast waits for its time, or it would leave no mark. One that nobody knows is cast without.
+  const pending = useSpellCatalogPending() && !!reactions?.use && !direct && !spends;
+  const reactionIssue = useReactionBlock(spends === "reaction");
   const ends = !direct && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
     && concentrationWarning(sheet);
   const warning = [used, ends].filter(Boolean).join(" · ");
@@ -120,7 +124,7 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
     : blocked ? "Untrained armor prevents casting"
     : !direct && lostWizardSpell(sheet, spell) ? "One with the Word · spell temporarily lost"
     : castable && left !== undefined && left.current < price ? (cost.kind === "charges" ? "Not enough charges left" : "No uses left")
-      : undefined;
+      : reactionIssue ?? (pending && castable ? "Checking this spell’s casting time…" : undefined);
   const describe = (next: PcSheet) => {
     if (cost.kind === "atWill") return "At will.";
     const now = remaining(next, group.rowId, spell);

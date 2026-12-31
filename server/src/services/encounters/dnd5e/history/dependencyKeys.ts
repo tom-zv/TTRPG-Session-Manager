@@ -35,6 +35,9 @@ export const anchorKeys = {
 export const isDeathWard = ({ cast, preset, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
   preset?.kind !== "spell" && (/(?:^|—\s*)death ward$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|death%20ward"));
 
+/** What a paid Reaction was refused under, whatever its sender let it take. A mark by hand asks for none but the first, with its mark. */
+export const printedReactionKeys = (id: number) => [`linkEdit:armsOfHadar:${id}`, `conditions:${id}`, `linkEdit:canAct:${id}`];
+
 /** Whether a creature is dead. Written only by what changes that, so nothing else about its state stands in a heal's way. */
 export const deadKey = (target: number) => `dead:${target}`;
 

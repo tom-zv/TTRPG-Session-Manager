@@ -19,6 +19,5 @@ export function artificerReactionIssue(sheet: PcSheet, onBoard: boolean) {
   const issue = sheetReactionIssue(sheet);
   const { authority } = sheet.context;
   if (issue || authority.kind === "persistent") return issue;
-  if (authority.kind === "live" && authority.combat.reactionSpent) return "Your reaction is already spent.";
   if (authority.kind !== "live" || !onBoard) return "Use this reaction from My Sheet on the live board.";
 }

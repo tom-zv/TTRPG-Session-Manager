@@ -204,6 +204,9 @@ function validResolutions(value: unknown) {
     value.every((item: unknown) => validResolution(item));
 }
 
+const validSpend = (value: unknown) => record(value) && Object.keys(value).length === 2 && TURN_KINDS.some(kind => kind === value.kind)
+  && record(value.seen) && Object.keys(value.seen).length === 2 && rosterId(value.seen.start) && rosterId(value.seen.count);
+
 function validReplacement(command: Record<string, unknown>) {
   const { concentration, replaces } = command;
   if (replaces === undefined) return true;
@@ -353,9 +356,8 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       (values.expectedVersion === undefined || id(values.expectedVersion));
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
     case "setSpend": {
-      const { seen } = values;
-      return Object.keys(e).length === 2 && Object.keys(values).length === 4 && id(values.targetId) && typeof values.used === "boolean" &&
-        TURN_KINDS.some(kind => kind === values.kind) && record(seen) && Object.keys(seen).length === 2 && rosterId(seen.start) && rosterId(seen.count);
+      const { targetId, used, ...spend } = values;
+      return Object.keys(e).length === 2 && id(targetId) && typeof used === "boolean" && validSpend(spend);
     }
     case "useReaction": return validReactionUse(values);
     case "useWizard": {
@@ -364,12 +366,12 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     }
     case "useCast": {
       const checked = validatePcSheetCommand(values.command);
-      const { quarryId, replaces } = values;
-      const fields = ["targetId", "command", "quarryId", "replaces"];
+      const { quarryId, replaces, spends } = values;
+      const fields = ["targetId", "command", "quarryId", "replaces", "spends"];
       return Object.keys(e).length === 2 && Object.keys(values).every(key => fields.includes(key)) && rosterId(values.targetId)
         && checked.ok && (checked.value.kind === "cast" || (checked.value.kind === "castItem" && quarryId === undefined && replaces === undefined))
         && (quarryId === undefined || (rosterId(quarryId) && checked.value.kind === "cast" && !checked.value.noQuarry))
-        && validReplacement({ concentration: "replace", replaces });
+        && (spends === undefined || validSpend(spends)) && validReplacement({ concentration: "replace", replaces });
     }
     case "moveMark":
       return Object.keys(e).length === 2 && Object.keys(values).length === 3 && rosterId(values.targetId) &&

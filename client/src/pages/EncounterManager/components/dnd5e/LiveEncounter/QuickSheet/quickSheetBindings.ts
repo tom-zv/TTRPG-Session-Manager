@@ -284,7 +284,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   }, [client, viewer, userId, isGm, campaignId, templateId, scope, drop]);
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
-  const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction?.spent);
+  const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity);
   const { hunt, sendCast } = reaction ?? {};
   const { resolve } = useSpellResolver({
     enabled: !!data && !!reaction && (data.calculated.spells.some(row => !row.details?.castingTime) || data.calculated.itemSpells.length > 0),
@@ -364,7 +364,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
     const board = !entity && bound && authority.kind === "live" && data.build.classes.some(isWizard) && reaction?.wizardVitals;
     const liveSheet = board && authority.kind === "live" ? {
       ...data, vitals: { ...data.vitals, tempHp: board.tempHp },
-      context: { ...data.context, authority: { ...authority, combat: { ...authority.combat, isConcentrating: board.concentrating, reactionSpent: reaction.spent } } },
+      context: { ...data.context, authority: { ...authority, combat: { ...authority.combat, isConcentrating: board.concentrating } } },
     } : data;
     if (liveSheet !== data) liveSheet.calculated = calculatePcSheetPreview(liveSheet);
     /** The sheet on screen may be an older one by now, so it is read again whatever the answer. */
@@ -380,6 +380,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
     const move = bound && reaction?.markMove;
     if (move) markMove = { ...move, disabled: !current.ready || !admitted || paused || reaction.locked,
       send: async request => await held("cast") ?? settle(() => move.send(request)) };
+    const rules: PcCastRules = { catalog: spell => resolve(catalogSpellRef(spell)) };
     const commands = current.ready && admitted && !paused ? data.context.capabilities.commands.filter(allowed) : [];
     adapter = {
       sheet: liveSheet,
@@ -394,7 +395,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       reactions,
       markBoard: bound ? { quarries: [], ...hunt, ...(sendCast && {
         cast: async (command, quarryId, replaces) =>
-          await held("cast") ?? settle(() => sendCast({ command, quarryId, ...(replaces && { replaces }) })),
+          await held("cast") ?? settle(() => sendCast({ command, quarryId, ...(replaces && { replaces }) }, castTiming(liveSheet, command, rules)?.spends)),
       }) } : undefined,
       wizardBoard: bound && !!reaction?.sendWizard && !reaction.barred,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
@@ -404,8 +405,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         const refusal = await held(command.kind);
         if (refusal) return refusal;
         let send;
-        const rules: PcCastRules = { catalog: spell => resolve(catalogSpellRef(spell)) };
         const cast = bound && sendCast && (command.kind === "cast" || command.kind === "castItem") ? command : undefined;
+        const takes = cast && castTiming(liveSheet, cast, rules)?.spends;
         // The temporary HP of a Winter Walker's cast is the board's to give.
         const rimed = cast?.kind === "cast" && cast.winter && cast.winter.tempHp?.choice !== "keep";
         if (requiresWizardBoard(liveSheet, command)) {
@@ -414,11 +415,11 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
           send = () => dispatch(command);
         // The board holds the mark, so it ends there together with the payment.
         } else if (cast && sendCast && hunt?.marked && endsConcentration(liveSheet, cast, rules)) {
-          send = () => sendCast({ command: cast, replaces: hunt.held });
+          send = () => sendCast({ command: cast, replaces: hunt.held }, takes);
         // So is what a cast takes of the turn.
-        } else if (cast && sendCast && castTiming(liveSheet, cast, rules)?.spends
+        } else if (cast && sendCast && takes
           && (cast.kind === "castItem" || rimed || paysAlone(liveSheet, cast, rules))) {
-          send = () => sendCast({ command: cast });
+          send = () => sendCast({ command: cast }, takes);
         }
         if (command.kind === "artificer" && authority.kind === "live" && artificerReactionName(command.action)) {
           const dispatch = reaction?.sendArtificer;

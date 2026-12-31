@@ -703,9 +703,10 @@ describe("encounter quick sheet", () => {
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     await user.click(await screen.findByRole("button", { name: "Artificer workshop" }));
     await user.click(screen.getByRole("button", { name: "Armorer" }));
-    const pull = () => screen.getByRole("button", { name: "Use pull reaction" });
-    expect(pull()).toBeDisabled();
-    expect(screen.getByText("Your reaction is already spent.")).toBeVisible();
+    const pull = () => screen.getByRole("button", { name: /^Use pull reaction/ });
+    expect(pull()).toBeEnabled();
+    expect(pull()).toHaveTextContent("Use anyway");
+    expect(screen.getByText(/^Reaction already used/)).toBeVisible();
     deliver(operation(5, [
       reactionMark(fight(), 0, false),
       { type: "setConditions", values: { targetId: 0, conditions: [{ name: "Stunned", duration: null, startedOnRound: null }] } },

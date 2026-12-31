@@ -3,7 +3,6 @@ import type { ReactionCost, ReactionPayment, ReactionRequest, ReactionUse } from
 import type { Drake } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { isResistance } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
@@ -37,6 +36,8 @@ export interface PaidReaction {
   cast?: ReactionCast;
   /** Reflexive Resistance: the drake it was used beside. Redo needs the same one alive. */
   drake?: Pick<Drake, "classId" | "featureId" | "stamp">;
+  /** It was cast as a spell that needs concentration, whatever that did to the board. */
+  concentration?: true;
   /** Fixed cost of Blood Runic Mastery. Derived from the locked reaction, never a client amount. */
   bloodLoss?: number;
 }
@@ -67,14 +68,17 @@ function commandFor(sheet: PcSheet, entry: ActionEntry, { payment, expected, art
 function costOf(pool: PcPoolView, amount: number, payment: ReactionPayment | undefined): ReactionCost {
   if (pool.kind === "slot") return { kind: "slot", label: `level ${pool.slotLevel} slot`, amount };
   if (pool.kind === "pact") return { kind: "slot", label: "Pact Magic slot", amount };
+  // An item's own name is for those who may read the sheet.
+  if (pool.kind === "item") return { kind: "pool", label: "Item use", amount };
   if (payment?.kind === "freeUse") return { kind: "freeUse", amount };
   return { kind: "pool", label: pool.label, amount };
 }
 
-/** Compare the locked sheet with the accepted command. Every named use journals the same stamped resource facts. */
+/** Compare the locked sheet with the accepted command. Every named use journals the same stamped resource facts.
+ * `extra`: the pool that also paid for something only its player is told of. The facts have it and the costs do not. */
 export function reactionPayment(
   { locked, input, row }: Pick<Awaited<ReturnType<typeof commandOnLockedSheet>>, "locked" | "input" | "row">,
-  payment?: ReactionPayment,
+  payment?: ReactionPayment, extra?: PcPoolId,
 ) {
   const { spentAt } = locked.row;
   const pools: PoolFact[] = [];
@@ -86,7 +90,8 @@ export function reactionPayment(
     const at = spentAt[pool.id] ?? (pool.legacyId === undefined ? undefined : spentAt[pool.legacyId]) ?? null;
     pools.push({ poolId: pool.id, label: pool.label, before: { spent: was, at }, after: { spent: is, at: row.playRevision } });
     // A slotted abjuration can restore the ward. Undo needs that fact, but the recharge isn't a cost.
-    if (is > was) costs.push(costOf(pool, is - was, payment));
+    const told = is - was - (pool.id === extra ? 1 : 0);
+    if (told > 0) costs.push(costOf(pool, told, payment));
   }
   return { pools, costs };
 }
@@ -100,11 +105,9 @@ export async function payForReaction(
 ): Promise<PaidReaction & { changed: boolean; after: PcSheetRow }> {
   const { key, payment, override, expected } = request;
   let entry: ActionEntry | undefined;
-  const { locked, input, row, changed } = await commandOnLockedSheet(connection, viewer, entityId, (sheet, catalog) => {
+  const { locked, input, row, changed, takesConcentration } = await commandOnLockedSheet(connection, viewer, entityId, (sheet, catalog) => {
     // A use without a cost has no command to check these for it.
     if (sheet.revisions.build !== expected.build || sheet.revisions.play !== expected.play) throw refuse("The character has changed. Review the reaction and try again.");
-    const issue = sheetReactionIssue(sheet);
-    if (issue) throw refuse(issue);
     entry = actionEntries(sheet, acquiredFeatures(sheet.build.features, sheet.legacyFeatures), spell => catalog?.(spell)?.castingTime)
       .find(candidate => candidate.key === key && isNamedReaction(candidate));
     if (!entry) throw refuse("This reaction is no longer on the sheet.");
@@ -121,7 +124,7 @@ export async function payForReaction(
     ? { classId: drake.classId, featureId: drake.featureId, stamp: drake.stamp } : undefined;
   return {
     use: { name: entry!.label, spell, costs, ...(override && { override }), ...publicRecall(cast) },
-    pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(cast && { cast }),
+    pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(takesConcentration && { concentration: true }), ...(cast && { cast }),
   };
 }
 

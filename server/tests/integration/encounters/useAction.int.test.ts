@@ -437,6 +437,14 @@ test("a creature's action that misses still marks it, and the players read nothi
   expect(await marks(t)).toEqual([["action", "Blade"]]);
   expect((await t.entry(operation, t.gm))!.summary).toMatch(/^Blade/);
   expect((await t.entry(operation, t.sam))?.summary ?? "").not.toMatch(/Blade|Action used/);
+  expect((await t.entry(operation, t.sam))?.affected ?? []).toEqual([]);
   expect(await t.undo(operation, true)).toBe(true);
   expect(await marks(t)).toEqual([]);
+});
+
+test("a creature's hit names whom it reached to the players, and not whoever's action it took", async () => {
+  const t = await useTable();
+  const operation = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" },
+    rows: [t.row(ORIN, "landed")], totals: [{ step: 0, result: 0, amount: 7 }], spends: await taking(t, "action", CAPTAIN) }, { defenses: t.plain([0, ORIN]) }), t.table);
+  expect((await t.entry(operation, t.sam))!.affected.map(row => row.instanceId)).toEqual([ORIN]);
 });

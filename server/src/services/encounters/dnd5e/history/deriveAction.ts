@@ -22,7 +22,7 @@ import type { PreparedDamage } from "../damageRequest.js";
 import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
-import { anchorKeys, boundaryKeys, deadKey, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, deadKey, printedReactionKeys, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -289,8 +289,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
     if (spendsReaction(event)) {
       read.add(`linkEdit:armsOfHadar:${id}`);
     }
-    // A named one was also refused under Stunned and the like, whatever the HP. A mark by hand asks for neither.
-    if (event.type === "namedReaction") read.add(`conditions:${id}`).add(`linkEdit:canAct:${id}`);
+    if (event.type === "namedReaction") for (const key of printedReactionKeys(id)) read.add(key);
     // A correction must not bring a healing block back underneath a later heal.
     if (event.type === "heal") read.add(`linkEdit:chillTouch:${id}`);
     if (isCombatRecordingEvent(event) || event.type === "stabilize" || event.type === "moveToGrave" || event.type === "seedPcVitals") {
@@ -636,6 +635,9 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   }
   // This reaction needs the drake beside its Ranger, whatever its wounds.
   if (sheetUse?.drake) read.add(`beast:${sheetUse.entityId}:vanished`);
+  // A cast on the sheet marks its reaction as one by hand does.
+  if (sheetUse && !actionUse && sheetUse.use.took === undefined) for (const key of printedReactionKeys(sheetUse.instanceId)) read.add(key);
+  if (sheetUse?.concentration) read.add(`concentration:${sheetUse.instanceId}`);
   // Two reactions or casts paid from one counter go newest first, and the older one names the newer.
   if (sheetUse && !actionUse) {
     for (const { poolId } of sheetUse.pools) write.add(`counter:${sheetUse.entityId}:${poolId}`);

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcAcquireRequest, PcBuild, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { spendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
@@ -62,6 +64,11 @@ async function olderAcquisitions(older: OlderCompanion, sheet: PcSheet, build: P
   }
   return preview().requests;
 }
+
+export const seenSpend = async (stored: () => Promise<DnD5eEncounterState>, kind: TurnKind = "bonus") => {
+  const state = await stored();
+  return { kind, seen: spendSeen(state, state.entityStates[0], kind) };
+};
 
 /** A character with the free Hunter's Mark, bound beside a goblin and an ogre. Instance 0 is the caster. */
 export async function hunt({ master = false, older, klass = "Ranger", second = false, level = 17, winter = false }:
@@ -140,9 +147,11 @@ export async function hunt({ master = false, older, klass = "Ranger", second = f
         payment: spell.freeUsePoolId ? { kind: "freeUse", poolId: spell.freeUsePoolId } : slot(1) };
     };
     const paying = async (rank: number, name = mark): Promise<Cast> => ({ ...await free(name), payment: slot(rank) });
+    /** What the caster is shown of it. Every mark takes a bonus action. */
+    const takes = (kind?: TurnKind) => seenSpend(board.stored, kind);
     const cast = async (command: Cast, quarryId: number | null = goblin, change: Partial<Mark> = {}, version?: number) => {
       const replaces = await held();
-      return board.send([{ type: "useCast", values: { targetId: 0, command, ...(quarryId !== null && { quarryId }), ...(replaces && { replaces }), ...change } }], version);
+      return board.send([{ type: "useCast", values: { targetId: 0, command, ...(quarryId !== null && { quarryId }), ...(replaces && { replaces }), spends: await takes(), ...change } }], version);
     };
     const history = async (gm = false) => ((await asToken(app.http.get(`/api/dnd5e/encounters/${board.encounterId}/history`), (gm ? app.gm : app.owner).token)
       .query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory).entries;
@@ -164,7 +173,7 @@ export async function hunt({ master = false, older, klass = "Ranger", second = f
         return { controllerUserIds, controllerRevision };
       })));
     };
-    return { ...board, advance, goblin, ogre, effects, marks, held, free, paying, cast, history, refused };
+    return { ...board, advance, goblin, ogre, effects, marks, held, free, paying, takes, cast, history, refused };
   };
   return { ...app, hold, creature, table, printing };
 }

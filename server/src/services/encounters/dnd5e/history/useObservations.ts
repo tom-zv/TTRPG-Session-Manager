@@ -3,7 +3,7 @@ import type { BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js"
 import type { ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { NewAction } from "./actionRecord.js";
-import { deadKey, deathWardKey } from "./dependencyKeys.js";
+import { deadKey, deathWardKey, printedReactionKeys } from "./dependencyKeys.js";
 
 const riderKey = (name: SpellRider, id: number) => `linkEdit:${name}:${id}`;
 
@@ -11,12 +11,13 @@ const riderKey = (name: SpellRider, id: number) => `linkEdit:${name}:${id}`;
  * What a use rested on, besides what its events write. It is the same whether a target was hit or missed, saved or not,
  * and kept its temporary HP or not, so a correction that is refused later says nothing about that.
  */
-export function useObservations({ cast, concentration }: BoundUse, steps: readonly ResolvedStep[], { actor: { instanceId: actor }, source }: UseIntent, gm: boolean):
+export function useObservations({ cast, concentration, spends }: BoundUse, steps: readonly ResolvedStep[], { actor: { instanceId: actor }, source }: UseIntent, gm: boolean):
   Pick<NonNullable<NewAction["actionUse"]>, "observed" | "grantsTempHp"> {
   const read = new Set<string>();
   const write = new Set<string>();
   // Free, or holding what this ended, also when nobody was affected.
   if (concentration) read.add(`concentration:${actor}`);
+  if (spends === "reaction") for (const key of printedReactionKeys(actor)) read.add(key);
   // A later step rests on the cast that it belongs to.
   if (source.kind === "laterStep") read.add(`${source.moment === "ends" ? "followUp" : "application"}:${source.applicationId}`);
   const grantsTempHp = new Set<number>();

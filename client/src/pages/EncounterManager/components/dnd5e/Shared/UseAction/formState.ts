@@ -20,6 +20,7 @@ import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDama
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, replacedHold, shownSpellName, type Board } from "../Effects/useEffectPicker.js";
+import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { reactionRestriction } from "../Reactions/reactionRestriction.js";
 import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js";
@@ -189,6 +190,7 @@ export function useForm(props: FormProps) {
     || use.added.some(group => group.ends?.some(end => changedEnds(board, end.target, [end]))) ? "Choose the effect to end again." : undefined);
   const blocked = !targets.ready || !run || !sending && !targets.actions ? "Waiting for the board." : changed ?? moved ?? refusal
     ?? (takes === "reaction" || scale.spends === "reaction" ? reactionRestriction(board.effects, actor.instanceId) : undefined)
+    ?? (scale.spends === "reaction" ? reactionConditionIssue(actor.conditions) : undefined)
     ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? "Leave out whoever the spell did not end on." : filledIn.problem ?? ruled.problem)
     ?? (sending ? !playerMaySend(cast, intent) ? "Leave this answer to the GM." : undefined
       : open.length ? OPEN[open[0].kind] : hurt.length && !preview ? defenses.status === "failed" ? "Could not read the defenses." : "Checking defenses…"

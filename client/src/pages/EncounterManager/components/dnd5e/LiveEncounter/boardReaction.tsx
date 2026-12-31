@@ -7,7 +7,7 @@ import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
-import { flipSpend, spendStatus, spentText } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { flipSpend, spendSeen, spendStatus, spentText, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { canBeQuarry, holdsMark, movableMark, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
@@ -25,7 +25,8 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   sendArtificer?: (command: PcArtificerCommand) => Promise<UseAnswer>;
   sendDruid?: (command: PcDruidCommand) => Promise<UseAnswer>;
   sendWizard?: (command: WizardLiveCommand) => Promise<UseAnswer>;
-  sendCast?: (request: CastRequest) => Promise<UseAnswer>;
+  /** `takes`: what the cast takes of the turn, sent with what the board shows of it. */
+  sendCast?: (request: Omit<CastRequest, "spends">, takes: TurnKind | null | undefined) => Promise<UseAnswer>;
   /** The mark of a quarry that fell. Absent also when the viewer is not shown that it fell. */
   markMove?: MovableMark & {
     from: string;
@@ -78,7 +79,8 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     sendDruid: command => uses.send(`${entity.displayName ?? entity.name}’s Druid action`, id, command, encounter.version),
     wizardVitals: { tempHp: entity.tempHp ?? 0, concentrating: !!entity.isConcentrating },
     sendWizard: mayMark ? command => uses.send("Wizard", id, command, encounter.version) : undefined,
-    sendCast: mayMark ? request => uses.send("the cast", id, request, encounter.version) : undefined,
+    sendCast: mayMark ? (request, kind) => uses.send("the cast", id,
+      { ...request, ...(kind && { spends: { kind, seen: spendSeen(encounter, entity, kind) } }) }, encounter.version) : undefined,
     markMove: movable && fallen && {
       ...movable, from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
       send: request => uses.send("the moved mark", id, request, encounter.version),

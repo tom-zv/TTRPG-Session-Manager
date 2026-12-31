@@ -282,7 +282,6 @@ export function planDruid(sheet: PcSheet, action: PcDruidAction, options: PcComm
   // Accepting a grant at the same value still replaces the live source and must be reversible on the board.
   const tempChange = tempHp !== vitals.tempHp || replacedTempHp;
   const reaction = live && formReaction;
-  if (reaction && context.authority.kind === "live" && context.authority.combat.reactionSpent) return refuse("Your reaction is already spent.");
   const board = live && (tempChange || reaction);
   if (board && !options.druidLive) return refuse("Apply this action from the live encounter.", "liveAuthority");
   return {

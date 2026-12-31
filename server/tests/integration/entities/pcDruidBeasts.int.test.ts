@@ -1,4 +1,4 @@
-import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { reactionMark, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -47,15 +47,17 @@ describe.skipIf(!existsSync(pinnedData))('the printed actions of a Wild Shape an
     await app.use(companion, 409);
     expect(reactionSpent(board.state, 0)).toBeFalsy();
     await app.use(self, 409);
+    // It is recorded as well when the reaction went already.
+    await board.send(reactionMark(board.state, 0, true));
     await owner.send({ type: 'useDruid', values: { targetId: 0, command: await app.ask(self) } });
     await board.waitForVersion(await version());
-    expect(reactionSpent(board.state, 0)).toBe(true);
+    expect(Object.values(board.state.spends ?? {})).toEqual([{}, { on: 'Beast form' }]);
     const uses = async () => (await app.read()).play.druid?.beastUses?.map(row => row.actor);
     expect(await uses()).toEqual(['familiar', 'form']);
     await correct();
     expect(await uses()).toEqual(['familiar']);
     await board.waitForVersion(await version());
-    expect(reactionSpent(board.state, 0)).toBeFalsy();
+    expect(Object.values(board.state.spends ?? {})).toEqual([{}]);
     await correct();
     expect(await uses()).toEqual(['familiar', 'form']);
   });
