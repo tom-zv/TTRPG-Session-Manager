@@ -222,4 +222,3 @@ export async function review(user: User) {
 }
 export const mark = (form: Region, target: string, label: string) => within(form.getByRole("group", { name: `Result for ${target}` })).getByRole("button", { name: label });
 export const buttons = (form: Region) => form.getAllByRole("button").map((button: HTMLElement) => button.getAttribute("aria-label") ?? button.textContent);
-
