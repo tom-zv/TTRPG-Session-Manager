@@ -104,15 +104,15 @@ export const druid: ClassUses = {
     effect: { duration: minutes(10), endsWithoutTempHp: true, ...remind("Halo of Spores rolls its die twice. Melee weapon hits deal 1d6 more Necrotic damage. Ends when you use Wild Shape again.") },
   }],
   "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": [{
-    key: "cube", name: "Spreading Spores", timing: "bonus action", note: "Only while Symbiotic Entity is active, so the die is rolled twice. A 10-foot cube up to 30 feet away.",
+    key: "cube", name: "Spreading Spores", timing: "bonus action", note: "Only while Symbiotic Entity is active, whose second die is counted in. A 10-foot cube up to 30 feet away.",
     steps: [onSelf, { when: ["enters", "targetTurnStart"], targets: { who: "creatures", count: null }, test: { kind: "save", ability: "con" },
       results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { printed: true } }] }],
     effect: { duration: minutes(1), ...remind("Damages each creature once a turn at most. No Halo of Spores Reaction meanwhile. Ends with Symbiotic Entity, or when you make a new cube.") },
   }],
 
-  // The spirit itself, with the use of Wild Shape that it costs, is called on the sheet.
+  // A 2024 Druid's sheet calls the spirit too, with its Hit Points, and takes the same price.
   "subclassFeature:summon wildfire spirit|druid|phb|wildfire|tce|2|tce": [{
-    key: "wildfire", name: "Wildfire Spirit: arrival", timing: "action", note: "Call the spirit on the sheet, which takes the use of Wild Shape. Everybody but you within 10 feet of it saves.",
+    key: "wildfire", name: "Wildfire Spirit: arrival", timing: "action", ...wildShape(1), note: "It appears within 30 feet. Everybody but you within 10 feet of it saves. If you also summon it on the sheet, that takes a second Wild Shape: give one back there.",
     steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }] }],
   }],
   "subclassFeature:cauterizing flames|druid|phb|wildfire|tce|10|tce": [

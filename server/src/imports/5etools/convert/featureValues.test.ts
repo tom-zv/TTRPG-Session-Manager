@@ -247,7 +247,7 @@ const DIE_TABLES: Readonly<Record<string, string>> = {
   "classFeature:primal strike|druid|xphb|7|xphb": "1d8@1 2d8@15",
   "classFeature:foe slayer|ranger|xphb|20|xphb": "1d10@1",
   "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": "2d6@1 3d6@10 4d6@14",
-  "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": "1d8@1 1d10@14",
+  "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": "2d8@1 2d10@14",
   "subclassFeature:halo of spores|druid|phb|spores|tce|2|tce": "1d4@1 1d6@6 1d8@10 1d10@14",
   "subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce": "1d6@1 1d8@5 1d10@11 1d12@17",
   "subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce": "1d6@1 1d8@5 1d10@11 1d12@17",

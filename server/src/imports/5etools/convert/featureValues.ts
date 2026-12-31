@@ -60,8 +60,8 @@ const DICE_TABLES: Readonly<Record<string, PcCatalogDice[]>> = {
   "classFeature:foe slayer|ranger|xphb|20|xphb": table([20, 1, 10]),
   "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": table([3, 2, 6], [10, 3, 6], [14, 4, 6]),
   "subclassFeature:halo of spores|druid|phb|spores|tce|2|tce": table([2, 1, 4], [6, 1, 6], [10, 1, 8], [14, 1, 10]),
-  // The cube deals the damage of Halo of Spores.
-  "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": table([10, 1, 8], [14, 1, 10]),
+  // The cube deals the damage of Halo of Spores, always with the second die of Symbiotic Entity, which it needs.
+  "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": table([10, 2, 8], [14, 2, 10]),
   "subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce": PSI_DIE,
   "subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce": PSI_DIE,
   "subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au": table([3, 1, 6], [10, 1, 8], [15, 1, 10], [18, 1, 12]),

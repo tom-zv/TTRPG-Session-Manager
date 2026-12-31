@@ -15,6 +15,8 @@ const thirdEye = (timing: "action" | "bonus action", until: string, sights: [key
   key: "third-eye", name: "The Third Eye", timing, cost: { pool: "the-third-eye", amount: 1 }, steps: [onSelf],
   effect: { duration: manual, ...ends, variants: sights.map(([key, name, text]) => ({ key, name, rules: remind(`${text} ${until}`) })) },
 });
+/** Whoever cannot be charmed keeps its wits too. */
+const ENTHRALLED: Pick<NonNullable<FeatureUse["effect"]>, "conditions"> = { conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }] };
 /** A stone's single burst. The sheet holds the stone itself. */
 const panacea = (amount: "full" | "byHand", conditions: StandardCondition[], note: string): FeatureUse => ({
   key: "panacea", name: "Panacea", timing: "action", note,
@@ -50,12 +52,12 @@ export const wizard: ClassUses = {
   "subclassFeature:hypnotic presence|wizard|xphb|enchanter|au|3|au": [{
     key: "hypnotic", name: "Hypnotic Presence", timing: "action", cost: { pool: "hypnotic-presence", amount: 1 }, note: "One creature you see within 10 feet that sees or hears you.",
     steps: [{ targets: one, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
-    effect: { duration: minutes(1), ...impose("charmed", "incapacitated"), ...remind("Speed is 0. Ends on any damage, beyond 10 feet from the Wizard, or when it neither sees nor hears the Wizard.") },
+    effect: { duration: minutes(1), ...ENTHRALLED, ...remind("Speed is 0. Ends on any damage, beyond 10 feet from the Wizard, or when it neither sees nor hears the Wizard.") },
   }],
   "subclassFeature:hypnotic gaze|wizard|phb|enchantment|phb|2|phb": [{
     key: "hypnotic", name: "Hypnotic Gaze", timing: "action", note: "One creature you see within 5 feet that sees or hears you, once until your next Long Rest. To keep it up on a later turn, use this again on it and mark the save as failed.",
     steps: [{ targets: one, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
-    effect: { duration: next("source", "end"), ...impose("charmed", "incapacitated"), ...remind("Speed is 0. Ends on any damage, when the Wizard moves more than 5 feet away, or when it neither sees nor hears the Wizard.") },
+    effect: { duration: next("source", "end"), ...ENTHRALLED, ...remind("Speed is 0. Ends on any damage, when the Wizard moves more than 5 feet away, or when it neither sees nor hears the Wizard.") },
   }],
 
   "subclassFeature:harvest undead|wizard|xphb|necromancer|au|10|au": [{
@@ -86,6 +88,11 @@ export const wizard: ClassUses = {
     key: "deflect", name: "Arcane Deflection", timing: "reaction", note: "When an attack hits you: +2 AC against it. When you fail a save: +4 to it.", steps: [onSelf],
     effect: { duration: next("source", "end"), ...remind("You cast no spells but cantrips.") },
   }],
+  // What it costs is the summoning. The spells cast through it have a counter of their own.
+  "subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce": [{
+    key: "mind", name: "Manifest Mind", timing: "bonus action", cost: { pool: "manifest-mind", amount: 1 }, note: "While you carry the book. It appears in a free space within 60 feet.", steps: [onSelf],
+    effect: { duration: manual, endsWhen: ["sourceDead"], ...remind("The mind sheds Dim Light for 10 feet and has Darkvision to 60 feet. You know what it sees and hears, and on your turn Wizard spells can come from its space. A Bonus Action moves it up to 30 feet or dismisses it. Ends beyond 300 feet from you, by Dispel Magic on it or when the book is destroyed.") },
+  }],
   "subclassFeature:momentary stasis|wizard|phb|chronurgy|egw|6|egw": [{
     key: "stasis", name: "Momentary Stasis", timing: "action", cost: { pool: "momentary-stasis", amount: 1 }, note: "One creature you see within 60 feet, Large or smaller.",
     steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect" }] }],
@@ -93,7 +100,7 @@ export const wizard: ClassUses = {
   }],
   "subclassFeature:violent attraction|wizard|phb|graviturgy|egw|10|egw": [
     { key: "attraction-hit", name: "Violent Attraction: weapon", timing: "reaction", cost: { pool: "violent-attraction", amount: 1 }, note: "Another creature you see within 60 feet hits with a weapon. Its target takes more damage of the weapon's type.",
-      steps: [{ targets: one, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: { dice: { base: 1, sides: 10 } } }] }] },
+      steps: [{ targets: one, test: null, results: [{ on: "always", kind: "damage", damageTypes: allBut(), amount: { dice: { base: 1, sides: 10 } } }] }] },
     { key: "attraction-fall", name: "Violent Attraction: fall", timing: "reaction", cost: { pool: "violent-attraction", amount: 1 }, note: "A creature within 60 feet takes damage from a fall.",
       steps: [{ targets: one, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["bludgeoning"], amount: { dice: { base: 2, sides: 10 } } }] }] },
   ],
