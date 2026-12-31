@@ -1,0 +1,224 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { UseResult } from "shared/domain/dnd5e/useRules.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { inThisTurn, spendChoice, spendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { bindLaterStep, bindUse, extrasOf, heldUses, offeredUses, payerOf, type BoundUse, type HeldUse, type UsesOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { gets, landedOn, laterMoments, ownSteps, resolveUse, stepsOf, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import type { UseIntent, UseMember, UseRow, UseRowResult } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { FEATURE_USE_KEYS } from "src/imports/5etools/convert/featureUses/index.js";
+import { addEntity } from "../../fixtures/encounters.js";
+import { reviewed } from "../../fixtures/lifecycle.js";
+import { asToken } from "../../support/http.js";
+import { classWorld } from "../../support/pcClassPreview.js";
+import { pinnedClasses, pinnedData } from "../../support/pinnedPcCatalog.js";
+import { useEvent } from "../../support/useIntent.js";
+import { wizardEncounter } from "../../support/wizardEncounter.js";
+
+// Every use the import gives: a character of that class and level, as the import makes it, is offered it, sends it and takes it back.
+// It follows the list of the uses, so a new one is covered as it is written. Needs the importer's cache, as pcFeatureValues does.
+
+vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js", () => ({ ChoiceChooser: () => null }));
+vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js", () => ({ PendingOptionTag: () => null }));
+
+const cached = existsSync(join(pinnedData, "class/index.json"));
+
+/** What an import key says of its owner: `subclassFeature:name|class|book|subclass|its book|level|book`, a class feature without the subclass. */
+interface Wanted { key: string; name: string; klass: string; book: string; subclass?: string; level: number }
+function wanted(key: string): Wanted {
+  const [kind, rest] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1).split("|").map(decodeURIComponent)];
+  if (kind !== "classFeature" && kind !== "subclassFeature") throw new Error(`${key}: this test makes no character that holds a ${kind}.`);
+  const [name, klass, book, ...more] = rest;
+  return { key, name, klass, book, level: Number(more.at(-2)), ...(kind === "subclassFeature" && { subclass: `${more[0]}|${more[1]}` }) };
+}
+function groups<T>(rows: readonly T[], keyOf: (row: T) => string) {
+  const made = new Map<string, T[]>();
+  for (const row of rows) made.set(keyOf(row), [...made.get(keyOf(row)) ?? [], row]);
+  return made;
+}
+/** One case for each class and each subclass, so that a busy machine reaches no time limit. */
+const holders = [...groups(FEATURE_USE_KEYS.map(wanted), ({ klass, book, subclass }) => [klass, book, subclass].filter(Boolean).join(" "))];
+
+type Record = { name: string; source: string; shortName: string; classSource: string };
+/** The file of a class, with the names of it and its subclass as they are printed. */
+function printed({ klass, book, subclass: wantedOne }: Wanted) {
+  for (const file of readdirSync(join(pinnedData, "class"))) {
+    const [, name] = /^class-(.+)\.json$/.exec(file) ?? [];
+    if (!name) continue;
+    const { class: classes = [], subclass = [] } = JSON.parse(readFileSync(join(pinnedData, "class", file), "utf8")) as { class?: Record[]; subclass?: Record[] };
+    const record = classes.find(row => row.name.toLowerCase() === klass && row.source.toLowerCase() === book);
+    if (record) return { file: name, record, subclass: subclass.find(row => row.classSource === record.source && `${row.shortName}|${row.source}`.toLowerCase() === wantedOne) };
+  }
+  throw new Error(`No class ${klass} (${book}).`);
+}
+
+const HERO = 0;
+
+async function importedClass(wantedOne: Wanted) {
+  const { file, record, subclass } = printed(wantedOne);
+  const app = await classWorld(() => pinnedClasses([file, record.source, ...subclass ? [`${subclass.shortName}|${subclass.source}`] : []]));
+  const klass = await app.named("class", record.name, record.source);
+  const own = subclass && await app.named("subclass", subclass.name, subclass.source);
+  const { templateId } = ((await asToken(app.http.post("/api/dnd5e/entities"), app.gm.token)
+    .send({ data: { name: "Ghoul", role: "creature", creatureType: "undead", hp: 200 }, placement: { campaignIds: null, hidden: false } }).expect(201)).body as { entity: { templateId: number } }).entity;
+  return { ...app, levelUp: (level: number) => app.level(klass, level, own), templateId };
+}
+
+/** A fight of the character with two others, all of them hurt. The sheet cannot be levelled while it lasts. */
+async function fight(app: Awaited<ReturnType<typeof importedClass>>) {
+  const board = await wizardEncounter(app), { templateId } = app;
+  await board.board.send([addEntity(templateId), addEntity(templateId)]);
+  const state = board.stored;
+  const members = (await state()).entityStates.map(row => ({ instanceId: row.instanceId, templateId: row.templateId }));
+  await board.board.send(members.map(({ instanceId }) => ({ type: "setCurrentHp", values: { targetId: instanceId, hp: instanceId === HERO ? 3 : 30 } })));
+  const end = async () => board.board.send(await reviewed(board.encounterId, "endCombat"));
+
+  /** Everything a use can change, but for the revisions that every write moves. */
+  const seen = async () => {
+    const { entityStates, effects, spends } = await state();
+    const { calculated } = await app.read();
+    return JSON.parse(JSON.stringify({ entityStates, spends: spends ?? {}, effects: effects?.applications ?? [], left: calculated.pools.map(({ id, current }) => [id, current]) }, (key, value: unknown) =>
+      key === "revision" || key === "controllerRevision" ? undefined : value)) as object;
+  };
+  return { ...app, board, state, members, seen, end };
+}
+type Table = Awaited<ReturnType<typeof fight>>;
+
+type Filled = Parameters<typeof useEvent>[2];
+type Request = { intent: Filled; rest: Parameters<typeof useEvent>[3] };
+/** Those the use landed on, or those under its effect. */
+type Affected = (rows: UseRow[]) => UseMember[];
+
+/** Answers a use as a table would: the right people, every other one resisting, and the first of every choice. */
+function filled(t: Table, board: DnD5eEncounterState, { rules, dc, spends, limit }: BoundUse, intent: Filled, affected: Affected, counts: (result: UseResult) => boolean = () => true): Request {
+  const roster = rosterState(board), { applications } = normalizeEffects(roster), [actor, ...others] = t.members;
+  const rows: UseRow[] = [];
+  for (const step of stepsOf(rules, intent.source)) {
+    const { targets, test, results } = rules.steps[step];
+    const who = targets.who === "self" ? [actor] : targets.who === "affected" ? affected(rows) : others.slice(0, targets.count?.base ?? others.length);
+    who.forEach((target, index) => {
+      const outcome = !test ? undefined : index % 2 ? "resisted" as const : "landed" as const;
+      const own = results.flatMap((result, place): UseRowResult[] => {
+        if (!gets(result, outcome) || !counts(result)) return [];
+        if (result.kind === "damage") return [{ result: place, amount: 4, damageType: result.damageTypes[0] }];
+        if (result.kind === "heal" || result.kind === "tempHp") return result.amount === "full" ? [] : [{ result: place, amount: 2 }];
+        if (result.kind !== "end") return [];
+        const app = applications.filter(({ recipients }) => recipients.some(row => row.instanceId === target.instanceId)).at(-1)!;
+        const recipient = app.recipients.find(row => row.instanceId === target.instanceId)!;
+        return [{ result: place, ends: [{ applicationId: app.id, recipientId: recipient.id, revision: app.revision, ...(result.conditions && { conditions: [result.conditions[0]] }) }] }];
+      });
+      rows.push({ step, target, ...(outcome && { outcome }), ...(own.length && { results: own }) });
+    });
+  }
+  const choice = variantsOf({ steps: rules.steps.slice(0, ownSteps(rules)), effect: rules.effect });
+  const answers: Filled = { ...intent, rows, effect: rules.effect ? { kind: "own", ...(choice?.asked && { variant: choice.variants[0].key }) } : null,
+    ...(spends && { spends: spendChoice(board, board.entityStates[HERO], spends) }), ...(limit !== undefined && { limit: spendSeen(board, inThisTurn(roster, actor), limit) }) };
+  const resolved = resolveUse(rules, { runId: "", actor, totals: [], added: [], ...answers } as UseIntent);
+  if (!resolved.ok) throw new Error(`not opened: ${resolved.message}`);
+  const defenses = resolved.steps.flatMap(({ step, rows: reached }) => reached.filter(row => row.damage.length)
+    .map(({ target }) => ({ step, facts: { targetId: target.instanceId, status: "known" as const, defenses: [] } })));
+  return { intent: answers, rest: { ...(resolved.steps.some(({ test }) => test?.kind === "save") && { saveDc: dc }), ...(defenses.length && { defenses }) } };
+}
+
+/** The use with its extras as the sheet and the import have it. A price by content is asked for each content alone, as the counter of a low level holds no more. */
+function requests(t: Table, board: DnD5eEncounterState, sheet: PcSheet, main: HeldUse, extras: HeldUse[]) {
+  const options = [main, ...extras].map(({ option }): UsesOption => ({ ...option, uses: sheet.featureCatalog?.[option.id]?.uses }));
+  const pick = ({ feature, use, option }: HeldUse) => ({ featureId: feature.id, use: use.key, option });
+  const payer = payerOf(sheet, main), held = heldConcentration(normalizeEffects(rosterState(board)), HERO);
+  const intent: Filled = {
+    source: { kind: "feature", ...pick(main), ...(extras.length && { with: extras.map(extra => ({ ...pick(extra),
+      ...(variantsOf(extra.use)?.asked && { variant: extra.use.effect!.variants![0].key }) })) }) },
+    payment: payer ? { kind: "pool", poolId: payer.id } : { kind: "none" },
+  };
+  const bound = bindUse(sheet, { runId: "", actor: t.members[HERO], rows: [], totals: [], added: [], effect: null, ...intent }, { options });
+  if (!bound.ok) throw new Error(`not opened: ${bound.message}`);
+  const { use } = bound;
+  if (use.endsConcentration && (held.manual || held.applications.length)) intent.replaces = held;
+  const landed: Affected = rows => rows.filter(row => row.step < ownSteps(use.rules) && landedOn(use.rules, row)).map(row => row.target);
+  const { per } = main.use.cost ?? {};
+  const contents = !per ? [undefined] : [...per.hp ? [({ kind }: UseResult) => kind !== "end"] : [], ...per.condition ? [({ kind }: UseResult) => kind !== "heal"] : []];
+  return contents.map(counts => filled(t, board, use, intent, landed, counts));
+}
+
+const historyOf = async (t: Table) => ((await asToken(t.http.get(`/api/dnd5e/encounters/${t.board.encounterId}/history`), t.gm.token)
+  .query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory).entries;
+
+/** Sends it as the GM and gives its place in the history, or throws what the table is told. */
+async function send(t: Table, { intent, rest }: Request) {
+  const sent = await t.board.send([await useEvent(t.board.encounterId, t.members[HERO], intent, rest)], undefined, true) as { success: boolean; error?: string };
+  if (!sent.success) throw new Error(`not sent: ${sent.error}`);
+  return (await historyOf(t))[0].operationId;
+}
+
+/** Takes one thing back and compares the table with what it was. */
+async function undo(t: Table, operationId: string, before: object) {
+  const correction = (await historyOf(t)).find(row => row.operationId === operationId)?.correction;
+  if (!correction?.ok) throw new Error(`no Undo: ${JSON.stringify(correction)}`);
+  const undone = await t.board.send([{ type: "history", values: correction.preview }], correction.preview.version, true) as { success: boolean; error?: string };
+  if (!undone.success) throw new Error(`not undone: ${undone.error}`);
+  expect(await t.seen(), "Undo left something").toEqual(before);
+}
+
+/** What the use does later, from the effect it left or the notice that it ended, each sent and taken back. */
+async function laterSteps(t: Table, { use }: HeldUse) {
+  for (const moment of laterMoments(use)) {
+    const before = await t.seen();
+    const left = (await t.state()).effects!.applications.find(({ active }) => active?.owner.kind === "feature" && active.owner.key === use.key);
+    if (!left) throw new Error(`not opened later (${moment}): no effect of it is there`);
+    if (moment === "ends") await t.board.board.send({ type: "effect", values: { type: "remove", applicationId: left.id, revision: left.revision } });
+    const [{ operationId: ending }] = await historyOf(t);
+    const board = await t.state(), app = moment === "ends" ? board.effects!.followUps!.at(-1)! : left;
+    const intent: Filled = { source: { kind: "laterStep", applicationId: app.id, moment }, payment: { kind: "none" } };
+    const bound = bindLaterStep(app, { runId: "", actor: t.members[HERO], rows: [], totals: [], added: [], effect: null, ...intent });
+    if (!bound.ok) throw new Error(`not opened later (${moment}): ${bound.message}`);
+    const between = await t.seen();
+    const later = await send(t, filled(t, board, bound.use, intent, () => t.members.filter(({ instanceId }) => left.recipients.some(row => row.instanceId === instanceId))));
+    await undo(t, later, between);
+    if (moment === "ends") await undo(t, ending, before);
+  }
+}
+
+async function useAndUndo(t: Table, main: HeldUse, extras: HeldUse[] = []) {
+  // Something for it to end.
+  const ended = [main, ...extras].flatMap(({ use }) => use.steps).flatMap(({ results }) => results).find(result => result.kind === "end");
+  if (ended) await t.board.board.send({ type: "effect", values: { type: "apply", source: HERO, targets: t.members.slice(1).map(({ instanceId }) => ({ instanceId })),
+    preset: { name: "Before", conditions: [{ name: ended.conditions?.[0] ?? "poisoned" }] } } });
+  const before = await t.seen();
+  for (const request of requests(t, await t.state(), await t.read(), main, extras)) {
+    const operation = await send(t, request);
+    expect(await t.seen(), "it changed nothing").not.toEqual(before);
+    await laterSteps(t, main);
+    await undo(t, operation, before);
+  }
+}
+
+describe.skipIf(!cached)("every use of the imported features is offered, sent and undone", () => {
+  test.each(holders)("%s", async (_, uses) => {
+    const app = await importedClass(uses[0]);
+    const failed: { [use: string]: string } = {};
+    for (const group of groups([...uses].sort((a, b) => a.level - b.level), ({ level }) => String(level)).values()) {
+      const sheet = await app.levelUp(group[0].level), t = await fight(app);
+      for (const { key, name } of group) {
+        const own = heldUses(sheet).filter(({ feature }) => feature.source.name.toLowerCase() === name);
+        if (!own.length) failed[key] = "not opened: the character does not hold it";
+        for (const held of own) {
+          try {
+            const mains = held.use.with === undefined ? [held] : offeredUses(sheet).filter(main => extrasOf(sheet, main).some(extra => extra.feature.id === held.feature.id && extra.use.key === held.use.key));
+            if (!mains.length) throw new Error(`not opened: the character has no use ${held.use.with} to choose it with`);
+            for (const main of mains) await useAndUndo(t, main, main === held ? [] : [held]);
+          } catch (error) {
+            failed[`${key} / ${held.use.key}`] = error instanceof Error ? error.message : String(error);
+          }
+        }
+      }
+      await t.end();
+    }
+    expect(failed).toEqual({});
+  }, 60_000);
+});
