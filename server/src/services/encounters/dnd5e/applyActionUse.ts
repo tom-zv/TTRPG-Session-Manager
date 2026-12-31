@@ -1,6 +1,5 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
-import { preventsZero } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { EffectContext } from "shared/DTO/effects/types.js";
 import { heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -17,7 +16,6 @@ import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
 import { isDead } from "./death.js";
 import type { NewAction } from "./history/actionRecord.js";
 import { isDeathWard } from "./history/dependencyKeys.js";
-import type { SurvivalPayment } from "./monkMastery.js";
 import type { readConditionImmunities } from "./damageDefenses.js";
 
 /** The executor's own steps. Each runs with all its consequences before the next one starts. */
@@ -38,7 +36,6 @@ export interface UsePlan {
   immunities: Awaited<ReturnType<typeof readConditionImmunities>>;
   /** As they are when a step reaches the target. */
   defensesOf: (targetId: number) => RecipientDefenses;
-  survival: ReadonlyMap<number, SurvivalPayment>;
   /** For a refusal, as every player may read it. */
   nameOf: (targetId: number) => string;
 }
@@ -111,17 +108,6 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       if (!prepared) throw new ConflictError("A defense changed or needs a ruling. Review the damage again.");
       return prepared;
     });
-  }
-
-  /** Staying up at 0 HP is that player's choice, which a use cannot carry. Asked right before the hit, after those before it. */
-  function checkSurvival({ hits }: PreparedDamage) {
-    for (const { targetId, amount } of hits) {
-      const offer = plan.survival.get(targetId)?.offer;
-      const { currentHp, tempHp } = find(targetId);
-      if (offer && preventsZero({ ...offer, threshold: currentHp + tempHp }, amount)) {
-        throw new ConflictError(`${plan.nameOf(targetId)} can choose to stay above 0 HP. Leave their damage out here, then deal it with Damage.`);
-      }
-    }
   }
 
   function die(id: number) {
@@ -199,7 +185,6 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     // Whoever an earlier step buried is past being hurt.
     const hits = prepareHits(step.step, rows.filter(row => !find(row.target.instanceId).inGrave));
     for (const hit of hits) {
-      checkSurvival(hit);
       kept.damage.push({ command: hit.history, outcomes: hit.results });
       run(board.damage(hit));
     }

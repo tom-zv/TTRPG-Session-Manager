@@ -1,11 +1,6 @@
 import type { BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import type { PcMonkGrant } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
-import type { PcClassId, PcFeatureId, PcInventoryRowId, PcRevisions } from "./types.js";
-
-/** Only on a private review for the bound combatant. Recheck both the sheet and the hit on Apply. */
-export interface PcMasteryOfDeath extends PcRevisions {
-  threshold: number;
-}
+import type { PcClassId, PcFeatureId, PcInventoryRowId } from "./types.js";
 
 export const MONK_BREWS = ["Cinnamon Dragon", "Heavenly Spirit", "Refreshing Dip", "Blue Lightning", "Drunkard's Luck", "Stumbling Monk"] as const;
 export type PcBrew = typeof MONK_BREWS[number];

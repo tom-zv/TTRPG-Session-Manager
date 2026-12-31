@@ -9,7 +9,6 @@ import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import type { DamageEdits, Hit, Share } from "./damageDraft.js";
 import { parseAmount } from "./amount.js";
 import { vitalsKey } from "./vitalsDraft.js";
-import { staysAtOne } from "./useMasteryChoices.js";
 import styles from "./TargetBar.module.css";
 import player from "./PlayerActions/PlayerActions.module.css";
 
@@ -220,7 +219,7 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
     const total = result.status === "damage" ? result.amount : result.status === "zero" ? 0 : undefined;
     const shown = readable(id);
     const table = review.hit.mode === "settled";
-    const after = shown && valid && total !== undefined ? applyDamage(m, total, staysAtOne(hit, id)) : undefined;
+    const after = shown && valid && total !== undefined ? applyDamage(m, total) : undefined;
     const concentration = after && total && m.isConcentrating
       ? !after.currentHp && automation?.concentrationLoss !== false ? " · concentration ends"
         : automation?.concentrationChecks !== false && !keepsConcentration ? " · concentration check" : ""
@@ -314,11 +313,6 @@ export function DamageFields({ targets, hit, before, setBefore, display, notes, 
       {!display?.common && questions}
       {save && rows.length > 0 && <p className={styles.help}>Mark who saved. Everyone else takes full damage.</p>}
       {outcomes}
-      {hit?.masteries?.map(({ id, selected, regain, toggle }) => <div key={id} className={display ? player.more : undefined}>
-        <label><input type="checkbox" checked={selected} onChange={toggle} /> {name(id)} · {regain === undefined
-          ? "Mastery of Death · Spend 1 Focus to stay at 1 HP"
-          : `Undying Sentinel · Use once per Long Rest to drop to 1 HP, then regain ${regain} HP`}</label>
-      </div>)}
       {display ? (rows.length > 1 || !display.common) && <button type="button" ref={adjust} className={player.adjust} onClick={() => setBefore(edits)}>
         {targets.missing.length ? "Review targets" : `Adjust damage${rows.length > 1 ? " by target" : ""}`}</button> : <div className={styles.allocation}>
         <button type="button" ref={adjust} className={styles.link} onClick={() => setBefore(edits)}>

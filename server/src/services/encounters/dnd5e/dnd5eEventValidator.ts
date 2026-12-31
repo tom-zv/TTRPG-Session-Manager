@@ -386,8 +386,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       try { validateEncounterSettingsPatch(values.patch); return true; }
       catch { return false; }
     case "damage":
-    case "heal": return id(values.targetId) && validSource(values) && hpAmount(values.amount) && values.correction === undefined
-      && values.stayAtOne === undefined;
+    case "heal": return id(values.targetId) && validSource(values) && hpAmount(values.amount) && values.correction === undefined;
     case "setHp":
     // Only the server names whoever killed without damage.
     case "setCurrentHp": return id(values.targetId) && hpAmount(values.hp) && values.correction === undefined && values.source === undefined;

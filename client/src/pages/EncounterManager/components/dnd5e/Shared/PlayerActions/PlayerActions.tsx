@@ -19,7 +19,6 @@ import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { planVitals } from "../vitalsDraft.js";
 import { useReviewedHit } from "../useReviewedHit.js";
-import { staysAtOne } from "../useMasteryChoices.js";
 import { useAnnounce, type NoticeEntry } from "./PlayerActionNotice.js";
 import { DraftNotes, draftTitle, HeldDraft, LostTargets, once, SourceControl, SourceOptions, useDraftSource, useFormFocus } from "./PlayerDraftParts.js";
 import { preventSecondPress, targetCount } from "../HpEditor.js";
@@ -248,7 +247,7 @@ function PlayerHpForm({ controller, board, targets, titled }: {
       const row = plan?.rows.find(entry => entry.id === id);
       if (row) return [{ id, kind: "heal", amount: parsed ?? 0, from: row.old, to: row.after }];
       const amount = amountOf(id);
-      return amount === undefined ? [] : [{ id, kind: "damage", amount, from: member.currentHp, to: applyDamage(member, amount, staysAtOne(hit, id)).currentHp }];
+      return amount === undefined ? [] : [{ id, kind: "damage", amount, from: member.currentHp, to: applyDamage(member, amount).currentHp }];
     });
   }
 
@@ -335,7 +334,7 @@ function PlayerHpForm({ controller, board, targets, titled }: {
               if (hpDisplayForEntity(member) !== "exact" || parsed === null) return null;
               const amount = amountOf(member.instanceId);
               if (damage && amount === undefined) return null;
-              const after = damage ? applyDamage(member, amount!, staysAtOne(hit, member.instanceId))
+              const after = damage ? applyDamage(member, amount!)
                 : { currentHp: plan!.rows.find(row => row.id === member.instanceId)!.after, tempHp: member.tempHp };
               return <p key={member.instanceId} className={styles.result}>
                 {label(member)} · {member.currentHp} → {after.currentHp} HP

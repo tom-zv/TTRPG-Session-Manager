@@ -4,7 +4,7 @@ import { proposalChanged } from "./proposalChanges.js";
 import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
 import type { PoolConnection } from "mysql2/promise";
-import { masteryPayments, monkBoardStands } from "src/services/encounters/dnd5e/history/monkHistory.js";
+import { monkBoardStands } from "src/services/encounters/dnd5e/history/monkHistory.js";
 import { artificerFieldStands } from "src/services/encounters/dnd5e/history/artificerFieldReplay.js";
 import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
@@ -381,8 +381,6 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.paladin ?? []) owners.set(change.entityId, change.instanceId);
-    const masteries = targets.flatMap(masteryPayments);
-    for (const { entityId, instanceId } of masteries) owners.set(entityId, instanceId);
     const left = ({ capacity }: { capacity: number }, used: number) => Math.max(0, capacity - used);
     const changed = [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
       const pool = sheets.get(entityId)?.pools.get(poolId), instanceId = owners.get(entityId);

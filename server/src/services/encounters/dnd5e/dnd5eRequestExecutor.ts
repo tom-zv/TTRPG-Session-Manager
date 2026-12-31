@@ -336,9 +336,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         const review = events.find(event => event.type === "reviewDamage");
         if (review && events.length !== 1) throw new Error("Apply reviewed damage in a separate request");
-        if (review?.values.recipients.some(row => "mastery" in row) && !await this.unchangedSince(baseVersion)) {
-            throw new Error("The hit changed. Review it and try again.");
-        }
         const advancing = events.find(event => event.type === "advanceTurn");
         if (advancing && events.length !== 1) throw new Error("Advance the turn in a separate request");
         for (const event of events) {
@@ -1012,17 +1009,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const recipients = link && linkedRecipients(this.state.effects, this.state, link, [...outcomes.keys()]);
         if (link && !recipients) throw new Error(LINK_REFUSED);
         const applied = reviewedDamage.hits.flatMap(({ targetId, amount }) => {
-            const mastery = reviewedDamage.masteries?.get(targetId);
             const hit: DnD5eEncounterEvent = { type: "damage", values: {
                 targetId, amount, source: targetId === guardedDamageTargetId ? { kind: "unknown" } : actionSource,
-                ...(mastery && { stayAtOne: mastery.offer.sentinel ? { regain: mastery.offer.sentinel.regain } : true }),
             } };
             // As in an amount-only batch and its Undo, an earlier burial can end a player's part in the fight.
             this.authorizeEvent(hit, reviewer);
-            if (mastery) {
-                if (!this.pcAuthority) throw new Error("Missing character authority");
-                this.pcAuthority.useMastery(targetId, mastery);
-            }
             return this.applyBoardStep(hit);
         });
         const effects = this.state.effects;

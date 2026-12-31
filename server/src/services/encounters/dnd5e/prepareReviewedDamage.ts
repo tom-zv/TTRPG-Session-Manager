@@ -1,4 +1,3 @@
-import type { PoolConnection } from "mysql2/promise";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { linkedRecipients } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
@@ -10,7 +9,6 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import type { SqlExecutor } from "src/db.js";
 import { readDamageDefenses } from "./damageDefenses.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
-import { prepareMasteries } from "./monkMastery.js";
 
 /** Said of a link whatever is wrong with it, so that it names nobody. */
 export const LINK_REFUSED = "This damage is no longer due as shown. Review it and try again.";
@@ -80,7 +78,6 @@ export async function prepareReviewedDamage(
   });
   // Naming the recipient or the question could disclose a defense.
   if (!prepared) throw new ConflictError("The hit changed. Review it and try again.");
-  await prepareMasteries(db as PoolConnection, { ...viewer, campaignId: campaign.id }, prepared, state.effects);
   if (request.link && !prepared.hits.length) throw new ConflictError("Nobody takes damage from this hit. Change it, or record no damage this time.");
   return prepared;
 }

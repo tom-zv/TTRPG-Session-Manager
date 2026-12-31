@@ -1,7 +1,7 @@
 import type { CastResult } from "shared/domain/dnd5e/spellCast.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/spellCastText.js";
 import { activeConditions, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { preventsZero, type DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
+import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -71,11 +71,8 @@ function damageOutcome(rows: readonly ResolvedRow[], member: DnD5eEntity, previe
     amount += hit.status === "zero" ? 0 : hit.amount;
   }
   const before = sumOf(portions);
-  const offer = recipient?.masteryOffer;
   return {
     text: `${amount} damage${amount !== before ? ` · ${finals.length ? "final" : `${before} before defenses`}` : ""}`,
-    ...(offer && preventsZero({ ...offer, threshold: member.currentHp + member.tempHp }, amount)
-      && { issue: "This player can choose to stay above 0 HP. Leave its damage out and use Damage." }),
   };
 }
 

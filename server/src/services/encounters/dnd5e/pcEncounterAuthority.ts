@@ -29,7 +29,6 @@ import { monkReactionChange, restoreMonkReaction, type MonkBoardChange } from ".
 import { setSpentCount } from "shared/domain/encounters/dnd5e/pcPoolCounts.js";
 import { classTurn, replacesTempHp } from "./classBoard.js";
 import { monkBoardEffects } from "./monkBoard.js";
-import { payMastery, type SurvivalPayment } from "./monkMastery.js";
 import { enterMonkRound } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -518,28 +517,6 @@ export class PcEncounterAuthority {
         pair.change.removedGrant = { index, cause: index - position + trigger, type: pair.cause.type };
       }
     });
-  }
-
-  /** The paid replacement and the hit belong to one action, before an HP loss could end a defense. */
-  useMastery(instanceId: number, mastery: SurvivalPayment) {
-    const { entityId } = mastery;
-    const pc = this.pcs.get(entityId);
-    if (!pc || this.selection !== this.boardId || this.written.has(entityId) || !this.isBound(entityId, instanceId)) {
-      throw new Error("The hit changed. Review it and try again.");
-    }
-    const revision = advance(pc.row.playRevision);
-    const { pools, next } = payMastery(pc.row, pc.row.play ?? initialPcPlayState(), mastery, revision);
-    if (mastery.kind === "sentinel") {
-      const change = paladinChange(entityId, instanceId, pc.row, next, "sentinel");
-      if (!change) throw new Error("The hit changed. Review it and try again.");
-      this.paladinChanges.push({ ...change, pools });
-    } else {
-      const monk = monkReactionChange(pc.row.buildRevision, pc.row.play?.monk, mastery.state);
-      this.monkChanges.push({ entityId, instanceId, monk, pools });
-    }
-    pc.row.play = next;
-    pc.row.playRevision = revision;
-    pc.playChanged = true;
   }
 
   updateMonks(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {

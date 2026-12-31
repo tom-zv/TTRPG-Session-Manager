@@ -317,23 +317,17 @@ test.each(["pool", "body", "armor", "build"] as const)("a moved %s keeps just th
   expect(redo.pools.get(100)?.get("slot:1" as PcPoolId)?.spent).toBe(1);
 });
 
-test.each(["masteryDeath", "deflect"] as const)("a retained payment skips the existing %s decision but leaves another owner independent", grant => {
-  const { context, change, pay, record, preview } = paidTable();
+test("a retained payment skips the existing decision but leaves another owner independent", () => {
+  const { context, change, pay, preview } = paidTable();
   const pool = "focus" as PcPoolId;
   const classId = "monk" as PcClassId;
-  const last = { grant, featureId: grant as PcFeatureId, name: grant, result: "Paid" };
+  const last = { grant: "deflect" as const, featureId: "deflect" as PcFeatureId, name: "deflect", result: "Paid" };
   const monk = { buildRevision: 1, classId, after: { effects: [], last } };
   const stand = { buildRevision: 1, state: { classId, effects: [], last } };
-  const first = grant === "masteryDeath" ? record(damage(0, 2), damage(1, 2)) : pay(100, pool);
-  if (grant === "masteryDeath") {
-    first.monk = [100, 101].map(entityId => ({ entityId, instanceId: entityId - 100, monk,
-      pools: [{ poolId: pool, label: "Focus", before: { spent: 0, at: null }, after: change(entityId, pool, 1) }] }));
-    context.boardMonks = new Map([[100, stand], [101, stand]]);
-  } else {
-    first.sheetUse!.monk = monk;
-    pay(101, pool).sheetUse!.monk = monk;
-    context.monkOf = () => stand;
-  }
+  const first = pay(100, pool);
+  first.sheetUse!.monk = monk;
+  pay(101, pool).sheetUse!.monk = monk;
+  context.monkOf = () => stand;
   change(100, pool, 0);
   const plan = planReversal(context, preview("rewind", first));
   if (!plan.ok) throw new Error(plan.reason);

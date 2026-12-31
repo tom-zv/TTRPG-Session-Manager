@@ -1,14 +1,14 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { parseAmount } from "./amount.js";
 import { defenseText, type RecipientDefenses } from "./damageDefenses.js";
-import { MAX_DAMAGE_RECIPIENTS, type DamagePreview, type DeathPrevention } from "./damagePreview.js";
+import { MAX_DAMAGE_RECIPIENTS, type DamagePreview } from "./damagePreview.js";
 import type { DamagePortion, DamageRuling } from "./damageResolution.js";
 import type { DamageHit } from "./damageReview.js";
 import type { DamageLink } from "./linkedDamage.js";
 
 type Member = DamageHit["recipient"];
 type Share = Extract<DamageHit, { mode: "rolled" }>["share"];
-type Known = { recipient: Member; share: Share; facts: Extract<RecipientDefenses, { status: "known" }>; mastery?: DeathPrevention };
+type Known = { recipient: Member; share: Share; facts: Extract<RecipientDefenses, { status: "known" }> };
 type Adjudicated = Known & (
   | { rulings?: readonly DamageRuling[]; finalAmount?: never }
   | { finalAmount: number; rulings?: never }
@@ -104,16 +104,6 @@ function validChoice(value: Fields, mode: DamageRequest["mode"], targetId: numbe
       && (!("expression" in value) || (text(value.expression) && parseAmount(value.expression, true) === value.settledAmount));
   }
   if (mode === "settled" || !knownDefenseFacts(facts, targetId)) return false;
-  if ("mastery" in value) {
-    const choice = value.mastery;
-    if (!fields(choice, ["build", "play", "inventory", "threshold"], ["sentinel"]) || !id(choice.build) || !id(choice.play) ||
-      !id(choice.inventory) || !id(choice.threshold) || !choice.threshold || share === "zero") return false;
-    if ("sentinel" in choice) {
-      const benefit = choice.sentinel;
-      if (!fields(benefit, ["maxHp", "regain"]) || !id(benefit.maxHp) || !benefit.maxHp || !id(benefit.regain)) return false;
-    }
-    required.push("mastery");
-  }
   if (mode === "resolved") return fields(value, required);
   if ("finalAmount" in value) return fields(value, [...required, "finalAmount"]) && amount(value.finalAmount);
   return fields(value, required, ["rulings"]) && (!("rulings" in value) || validRulings(value.rulings));
@@ -152,7 +142,7 @@ export function isDamageRequest(value: unknown): value is DamageRequest {
   if (!Array.isArray(recipients) || !recipients.length || recipients.length > MAX_DAMAGE_RECIPIENTS) return false;
   const seen = new Set<number>();
   for (const entry of recipients as unknown[]) {
-    if (!fields(entry, ["recipient", "facts", "share"], ["rulings", "finalAmount", "settledAmount", "expression", "mastery"])
+    if (!fields(entry, ["recipient", "facts", "share"], ["rulings", "finalAmount", "settledAmount", "expression"])
       || !member(entry.recipient)) return false;
     const { instanceId, templateId } = entry.recipient;
     if (seen.has(instanceId) || !validChoice(entry, mode, instanceId)) return false;

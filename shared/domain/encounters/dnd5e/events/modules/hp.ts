@@ -23,7 +23,7 @@ export const hpHandlers = {
       entity.deathSaveSuccesses = 0;
       entity.deathSaveFailures = 0;
     }
-    Object.assign(entity, applyDamage(entity, event.values.amount, event.values.stayAtOne));
+    Object.assign(entity, applyDamage(entity, event.values.amount));
   },
 
   /**

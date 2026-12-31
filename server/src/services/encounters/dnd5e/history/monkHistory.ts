@@ -28,13 +28,6 @@ export interface MonkBoardChange {
   pools?: PoolFact[];
 }
 
-/** A single hit can have several independently paid replacements. Use the same ordered
- * pool stamps as named reactions, including a rewind across both kinds of expenditure. */
-export function masteryPayments(action: ActionRecord) {
-  // An unlimited Focus pool still left a deliberate choice on the owner's sheet.
-  return action.monk?.flatMap(({ entityId, instanceId, pools }) => pools ? [{ entityId, instanceId, pools }] : []) ?? [];
-}
-
 /** A hit or a turn can retire an effect on someone else's character. Only the private planner
  * sees that character's recorded effects. Reaction payments still require access to the sheet. */
 export async function monkBoardStands(db: SqlExecutor, actions: readonly ActionRecord[], lock = false) {

@@ -7,7 +7,6 @@ import { NumberStepper } from "src/components/FormControls/NumberStepper.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { MasteryOfDeath } from "../monk/MasteryOfDeath.js";
 import { useCommand } from "../useCommand.js";
 import { useDraftSubmission } from "../useDraftSubmission.js";
 import styles from "../PcSheetFrame.module.css";
@@ -83,7 +82,6 @@ export function HpAdjust() {
           Heal
         </Button>
       </div>
-      <MasteryOfDeath amount={value} send={send} blocked={command.blocked} />
       <CommandNote command={command} />
     </>
   );

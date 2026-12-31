@@ -5,7 +5,6 @@ import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdat
 import { useDamagePreview } from "../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { calculateHit, calculateTableHit, factsKey, type DamageEdits, type Hit } from "./damageDraft.js";
-import { useMasteryChoices } from "./useMasteryChoices.js";
 import type { DamagePreviewInput } from "../../../api/dnd5e/encounters/query/useDamagePreview.js";
 
 /** What a player's review rests on. The server decides which targets they may see defenses for. */
@@ -118,6 +117,5 @@ export function useReviewedHit(targets: CombatTargets, player?: PlayerReview) {
     }));
     return () => leave.forEach(stop => stop());
   }, [pcs, campaignId, refresh]);
-  const reviewed = useMasteryChoices(hit, fresh, asking ? draft?.opening : undefined);
-  return { preview, hit: reviewed, table: hit && table, checking, changed, facts };
+  return { preview, hit, table: hit && table, checking, changed, facts };
 }

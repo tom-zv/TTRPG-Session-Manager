@@ -26,7 +26,6 @@ import type { ApprovedProposal } from "./actionProposals.js";
 import { loadDamageDefenses, readConditionImmunities } from "./damageDefenses.js";
 import type { SheetUse } from "./history/actionRecord.js";
 import { useObservations } from "./history/useObservations.js";
-import { readMasteries } from "./monkMastery.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 const refuse = (message: string) => new ConflictError(message);
@@ -142,7 +141,6 @@ export async function prepareActionUse(
     const targets = steps.flatMap(step => step.rows).map(row => row.target.instanceId);
     return {
       request, use, steps, defensesOf, immunities: await readImmunities(db, state, viewer, use, steps),
-      survival: await readMasteries(db, viewer, state.id, hurt.map(recipient => ({ recipient, facts: defensesOf(recipient.instanceId) }))),
       makesDeathSaves: id => usesDeathSaves(profiles.get(id)!), nameOf: id => names.get(id)!.name,
       record: {
         request, label: labelOf(use, intent), steps: [], targets: [...new Set(targets)], ...useObservations(use, steps, intent, viewer.isGm),

@@ -5,7 +5,6 @@ import type { ActionRecord } from "./actionRecord.js";
 import { artificerFieldUsers } from "./artificerFieldReplay.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
 import { wizardPayments } from "./wizardHistory.js";
-import { masteryPayments } from "./monkHistory.js";
 import type { ReversalContext } from "./planReversal.js";
 
 /** Only deliberate uses require access. Include the named reaction once, even with
@@ -14,7 +13,6 @@ export function sheetPayments(action: ActionRecord) {
   return [
     ...(action.sheetUse ? [action.sheetUse] : []),
     ...action.druid?.filter(row => row.use === "druid" || row.pools.length) ?? [],
-    ...masteryPayments(action),
     ...action.paladin?.flatMap(({ entityId, instanceId, pools }) => pools ? [{ entityId, instanceId, pools }] : []) ?? [],
     ...wizardPayments(action),
   ];
