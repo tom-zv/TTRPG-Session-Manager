@@ -178,6 +178,10 @@ const replacesEntitySheet = (state: CompendiumState, location: CompendiumLocatio
     || next.playerView !== state.playerView;
 };
 
+// Whether adopting `location` changes what the Effects reader shows: another section or effect.
+const leavesEffect = (state: CompendiumState, location: CompendiumLocation) => state.section === "effects"
+  && (location.section !== "effects" || location.id !== state.selection.effects);
+
 /** A history entry by its location key, and its index in the history when that is known. */
 type HistoryEntry = { key: string; index: number | null };
 
@@ -236,13 +240,27 @@ export const leaveThrough = (guard: RefObject<LeaveGuard | null> | undefined, ot
   onLeave();
 };
 
+/** Asks `first` and, on its yes, `then`. */
+const both = (first: LeaveGuard, then: LeaveGuard): LeaveGuard => (onLeave, onStay) => {
+  let withdrawThen: ReturnType<LeaveGuard>;
+  const withdrawFirst = first(() => { withdrawThen = then(onLeave, onStay); }, onStay);
+  return () => {
+    withdrawFirst?.();
+    withdrawThen?.();
+  };
+};
+
 /**
  * Asked before a URL change leaves unsaved work in the Entities reader (an open build editor).
  * `guarded` says there is such work now; `mayLeave` asks the user, who answers later. `kept` says a
  * hidden reader's unsaved work is stored (another page or section is shown): it is lost only when the
- * entity, edit or view changes, so only that asks.
+ * entity, edit or view changes, so only that asks. `effect` asks the same for an effect being edited,
+ * which goes with its section. An address that would drop both asks about the effect first.
  */
-export type CompendiumLeaveGuard = { guarded: boolean; kept?: boolean; mayLeave: LeaveGuard };
+export type CompendiumLeaveGuard = {
+  guarded: boolean; kept?: boolean; mayLeave: LeaveGuard;
+  effect?: { guarded: boolean; mayLeave: LeaveGuard };
+};
 
 /** The history state of the Compendium's own URL writes; a link from anywhere else does not carry it. */
 const OWN_WRITE = { compendiumWrite: true } as const;
@@ -275,7 +293,8 @@ export function useFollowedEntityLink(isActive: boolean): string | null {
  * The Compendium's section and selections, mirrored in the URL. Only this hook reads or writes the
  * Compendium's parameters, and only while the page is shown: a hidden page or tab never touches the URL.
  * Links and Back/Forward take precedence over remembered state; a bare /compendium restores it.
- * While `guard.guarded`, a URL change that would leave the Entities reader is held until the user
+ * While `guard.guarded`, a URL change that would leave the Entities reader (or, by `guard.effect`, the
+ * effect being edited) is held until the user
  * answers `guard.mayLeave`; on a no the state stays and the URL is put back to it: by a step through
  * history to the entry that was left (after Back, Forward or a followed link), so the history is as
  * it was, or by writing it in place (after a replace, when that entry was pushed over or replaced
@@ -314,7 +333,8 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     const ownWrite = navigationType !== "POP" && isOwnWrite(locationState);
     const location = ownWrite ? null : readLocation(searchParams);
     // Leaving unsaved work waits for the guard, which asks the user: in the effect, never in render.
-    const hold = location !== null && ((guard?.guarded === true && leavesEntitySheet(state, location))
+    const hold = location !== null && ((guard?.effect?.guarded === true && leavesEffect(state, location))
+      || (guard?.guarded === true && leavesEntitySheet(state, location))
       || (guard?.kept === true && replacesEntitySheet(state, location)));
     if (hold) setState(previous => ({ ...previous, held: location, declined: false }));
     else if (location) setState(previous => ({ ...adopt(previous, location), held: null, declined: false }));
@@ -325,10 +345,13 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     setState(previous => ({ ...previous, held: null, declined: false }));
   }
 
-  const mayLeave = guard?.mayLeave;
-  const editing = guard?.guarded === true;
-  const guarded = editing || guard?.kept === true;
   const { held } = state;
+  const editing = guard?.guarded === true;
+  // From Effects, a kept draft of the Entities reader is lost only to an address that replaces it.
+  const askEffect = held !== null && guard?.effect?.guarded === true && leavesEffect(state, held) ? guard.effect.mayLeave : undefined;
+  const sheetHeld = held !== null && (editing || guard?.kept === true) && (state.section !== "effects" || replacesEntitySheet(state, held));
+  const guarded = askEffect !== undefined || sheetHeld;
+  const mayLeave = guard && askEffect && sheetHeld ? both(askEffect, guard.mayLeave) : askEffect ?? guard?.mayLeave;
   // The held location the guard was last asked about, so each one is asked once, how to withdraw it, and
   // whether an editor with unsaved work was open meanwhile, which takes the question with it when it goes.
   const asked = useRef<{ location: CompendiumLocation; editing: boolean; withdraw?: () => void } | null>(null);

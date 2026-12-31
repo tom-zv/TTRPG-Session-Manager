@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { FiPlus } from "react-icons/fi";
 import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
@@ -20,6 +20,8 @@ type Props = {
   latest?: LibraryEffect;
   pending: boolean;
   error: Error | null;
+  /** The control last used in the editor, where the focus returns after a leave is declined. */
+  focusRef?: RefObject<HTMLElement | null>;
   update: (draft: EffectDraft) => void;
   onCancel: () => void;
   onSave: () => void;
@@ -48,7 +50,7 @@ function findIssue(preset: EffectPreset): { key: string; message: string } | nul
   return result.ok ? null : { key: "", message: result.issues[0].message };
 }
 
-export function EffectEditor({ viewer, draft, latest, pending, error, update, onCancel, onSave, onResolve }: Props) {
+export function EffectEditor({ viewer, draft, latest, pending, error, focusRef, update, onCancel, onSave, onResolve }: Props) {
   const { original, preset } = draft;
   const { variants = [] } = preset;
   const [issue, setIssue] = useState("");
@@ -84,7 +86,7 @@ export function EffectEditor({ viewer, draft, latest, pending, error, update, on
     setShownKey(key);
   };
 
-  return <form className={styles.editor} onSubmit={e => {
+  return <form className={styles.editor} onFocus={e => { if (focusRef) focusRef.current = e.target; }} onSubmit={e => {
     e.preventDefault();
     if (pending || conflict) return;
     const found = findIssue(preset);

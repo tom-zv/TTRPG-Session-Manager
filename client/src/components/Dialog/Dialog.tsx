@@ -367,7 +367,8 @@ const Dialog: React.FC<DialogProps> = ({
 
     return () => {
       window.setTimeout(() => {
-        const candidate = returnFocusElement ?? previousActiveElement;
+        // The element asked for can be gone by now, with the page the dialog was asked about.
+        const candidate = returnFocusElement?.isConnected ? returnFocusElement : previousActiveElement;
         const activeTop = topDialog();
         if (activeTop) {
           if (

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import { MdContentCopy, MdDelete, MdEdit, MdGroups, MdRestore } from "react-icons/md";
 import { isProtectedEffectField, sourceProjection, type EffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
@@ -10,6 +10,7 @@ import { capitalize } from "src/utils/text.js";
 import { EffectConflict, EffectUnavailable, type EffectWrite } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useEffectDetail, useEffectRows, useEffectWrite } from "../../api/query/useEffectQueries.js";
+import type { LeaveGuard } from "../../hooks/useCompendiumUrl.js";
 import type { ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
@@ -57,18 +58,30 @@ const renderEffect = ({ row, holders }: ListedEffect, userId: number) => {
 };
 
 /** Where leaving a draft goes: back to the reader, to another record, to none (null), or to a new draft. */
-type Exit = { to: "reader" | "new" | number | null };
+type Exit = "reader" | "new" | number | null;
+
+/** What waits for the answer about unsaved changes. `outside`: asked by a leave from outside the browser. */
+type Leaving = { onLeave: () => void; onStay?: () => void; outside?: boolean };
 
 /** A choice under review in its dialog. It outlives a failed save and the refresh after it. */
 type AccessDraft = Extract<EffectWrite, { action: "campaigns" | "share" }>;
-type Props = { viewer: ItemViewer; selectedId: number | null; onSelect: (id: number | null, via?: SelectVia) => void };
+type Props = {
+  viewer: ItemViewer;
+  selectedId: number | null;
+  onSelect: (id: number | null, via?: SelectVia) => void;
+  /** Set while mounted: asks before a section tab, a link or Back drops the effect being edited. */
+  leaveGuard: RefObject<LeaveGuard | null>;
+  /** Whether leaving now needs `leaveGuard` (unsaved changes or a save in flight). False once unmounted. Stable. */
+  onGuardedChange: (guarded: boolean) => void;
+};
 
-export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
+export function EffectBrowser({ viewer, selectedId, onSelect, leaveGuard, onGuardedChange }: Props) {
   const [filters, setFilters] = useState(EMPTY_EFFECT_FILTERS);
   const [sort, setSort] = useState<EffectSort>("name");
   const [draft, setDraft] = useState<EffectDraft>();
   const [dialog, setDialog] = useState<"delete" | "reset" | AccessDraft>();
-  const [discarding, setDiscarding] = useState<Exit>();
+  const [leaving, setLeaving] = useState<Leaving>();
+  const editorFocus = useRef<HTMLElement>(null);
   const [character, setCharacter] = useState<number>();
   const campaignList = useCampaignList();
   const write = useEffectWrite(viewer);
@@ -106,17 +119,29 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
     setDraft(next);
     setDialog(undefined);
   };
-  const leave = ({ to }: Exit) => {
-    setDiscarding(undefined);
+  const leave = (to: Exit) => {
     edit(to === "new" ? { preset: { name: "" } } : undefined);
     if (to === null || typeof to === "number") onSelect(to);
   };
-  const cancel = (to: Exit["to"] = "reader") => {
+  const dirty = !!draft && Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length > 0;
+  const cancel = (to: Exit = "reader") => {
     if (write.isPending) return;
-    if (access || (draft && Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length)) {
-      setDiscarding({ to });
-    } else leave({ to });
+    if (access || dirty) setLeaving({ onLeave: () => leave(to) });
+    else leave(to);
   };
+  const guarded = !!draft && (dirty || write.isPending);
+  useImperativeHandle(leaveGuard, (): LeaveGuard => (onLeave, onStay) => {
+    if (!guarded) return onLeave();
+    if (write.isPending) return onStay?.();
+    const next: Leaving = { onLeave, onStay, outside: true };
+    setLeaving(next);
+    leaving?.onStay?.();
+    return () => setLeaving(current => current === next ? undefined : current);
+  });
+  useEffect(() => {
+    onGuardedChange(guarded);
+    return () => onGuardedChange(false);
+  }, [guarded, onGuardedChange]);
   const select = (id: number, via: SelectVia) => {
     if (draft) {
       if (id !== draft.original?.id) cancel(id);
@@ -222,7 +247,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
         </>}
         detail={draft && (!draft.original || !unavailable) ? (
           <EffectEditor viewer={viewer} draft={draft} latest={selected} pending={write.isPending} error={write.error}
-            update={setDraft} onCancel={() => cancel()} onSave={() => save(draft)} onResolve={edit} />
+            focusRef={editorFocus} update={setDraft} onCancel={() => cancel()} onSave={() => save(draft)} onResolve={edit} />
         ) : unavailable ? recovery
           : selectedId === null ? <p className={`${browser.status} ${browser.selectPrompt}`}>Select an effect to read its rules.</p>
           : selected ? <EffectReader key={selected.id} effect={selected}
@@ -237,9 +262,18 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
               }} />} />
           : <p role="status" className={browser.status}>Loading effect…</p>}
       />
-      <ConfirmDialog isOpen={!!discarding} title="Discard changes?" message="Your unsaved effect changes will be lost."
-        confirmLabel="Discard changes" danger onConfirm={() => { if (discarding) leave(discarding); }}
-        onCancel={() => setDiscarding(undefined)} />
+      <ConfirmDialog isOpen={!!leaving} title="Discard changes?" message="Your unsaved effect changes will be lost."
+        confirmLabel="Discard changes" danger
+        historyButtons={leaving?.outside ? "hold" : undefined} returnFocusRef={leaving?.outside ? editorFocus : undefined}
+        onConfirm={() => {
+          setLeaving(undefined);
+          edit();
+          leaving?.onLeave();
+        }}
+        onCancel={() => {
+          setLeaving(undefined);
+          leaving?.onStay?.();
+        }} />
       {selected && (dialog === "delete" || dialog === "reset") && <ConfirmDialog isOpen danger
         title={dialog === "delete" ? "Delete effect?" : "Reset to official?"}
         message={dialog === "delete" ? deletionWarning(selected, userId)

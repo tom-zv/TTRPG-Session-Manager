@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } 
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { toEffectRow } from "shared/DTO/effects/library.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
@@ -1214,6 +1215,39 @@ describe("leaving a build editor with unsaved changes", () => {
     await user.click(sectionTab("Entities"));
     expect(await sheet()).toBeVisible();
     expect(editor()).not.toBeInTheDocument();
+  });
+
+  test("a link that would drop a changed effect and a kept Details draft asks about each, and goes on after both", async () => {
+    const effect = { id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Frost" } } as const;
+    server.use(
+      http.get("/api/dnd5e/effects/rows", () => json([toEffectRow(effect)])),
+      http.get("/api/dnd5e/effects/7", () => json(effect)),
+    );
+    const editEffect = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit effect" }));
+      fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Frostbite" } });
+    };
+    const asked = (name: string) => screen.findByRole("dialog", { name });
+    const answer = async (name: string, choice: string) =>
+      userEvent.click(within(await asked(name)).getByRole("button", { name: choice }));
+    await gmOnSheet();
+    await openBuild(userEvent.setup());
+    await go("/encounter-manager/1");
+    await go("/compendium?effect=7");
+    await editEffect();
+
+    await go(bramUrl);
+    await answer("Discard changes?", "Discard changes");
+    await answer("Discard unsaved build changes?", "Keep editing");
+    await waitFor(() => expect(currentUrl()).toBe("/compendium?effect=7"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await editEffect();
+    await go(bramUrl);
+    await answer("Discard changes?", "Discard changes");
+    await answer("Discard unsaved build changes?", "Discard changes");
+    expect(await sheet("Old Bram")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   test.each([true, false])("Details keeps a draft and its revision through pane → dialog → pane (GM %s)", async isGm => {

@@ -70,11 +70,15 @@ export const Compendium: React.FC = () => {
   const mayLeaveDraft = leaveThrough(kept.asking ? undefined : leaveGuard, kept.guard);
   // The draft belongs to the campaign it was typed in: switching drops it, also from another page or section.
   useCampaignSwitchGuard(keptDraft !== null, mayLeaveDraft);
+  // The same for an effect being edited, which goes with its section. It asks in the browser's own dialog.
+  const effectGuard = useRef<LeaveGuard | null>(null);
+  const [effectGuarded, setEffectGuarded] = useState(false);
   const {
     addressed, section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
   } = useCompendiumUrl(isActive, {
     guarded: buildGuarded, kept: keptDraft !== null, mayLeave: mayLeaveDraft,
+    effect: { guarded: effectGuarded, mayLeave: leaveThrough(effectGuard) },
   });
   const entitiesActive = isActive && section === "entities";
   const readerMemory = useReaderMemory({
@@ -85,7 +89,7 @@ export const Compendium: React.FC = () => {
     hasRecord: selection[section] !== null,
     linked: isRecordLink(location.search, location.state),
     followed: isFollowedRecordLink(location.search, location.state, navigationType),
-    enabled: !edits[section] && !buildGuarded,
+    enabled: !edits[section] && !buildGuarded && !effectGuarded,
   });
   // From another section the draft stays as it is, so only a control used beside the sheet asks.
   const withdrawLeave = useRef<ReturnType<LeaveGuard>>(undefined);
@@ -134,7 +138,7 @@ export const Compendium: React.FC = () => {
     select(from, id, { asStep: via === "pointer" && !isNarrow });
 
   const switchSection = (next: CompendiumSection) => {
-    if (next !== section) mayLeaveSheet(() => showSection(next));
+    if (next !== section) leaveThrough(effectGuard)(() => mayLeaveSheet(() => showSection(next)));
   };
 
   useKeyboardShortcuts({
@@ -367,6 +371,8 @@ export const Compendium: React.FC = () => {
                         viewer={viewer}
                         selectedId={selection.effects}
                         onSelect={(id, via) => choose("effects", id, via)}
+                        leaveGuard={effectGuard}
+                        onGuardedChange={setEffectGuarded}
                       />
                     )}
                   </BrowserDetailSlot.Provider>
