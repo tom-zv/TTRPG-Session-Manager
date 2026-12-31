@@ -136,7 +136,7 @@ test.each([[1, "status"], [2, "exact"], [3, "hidden"], [4, "status"]] as const)(
       const offers = whole.entries.flatMap(({ correction }) => correction?.ok ? [correction as Required<Offer>] : []);
       const lines = offers.flatMap(({ outcomes }) => outcomes);
       expect(TOLD).toEqual(expect.arrayContaining(lines.map(({ kind }) => kind)));
-      expect(offers.filter(({ review, outcomes }) => !review && !["hp", "tempHp", "reaction", "effect"].includes(outcomes[0]?.kind))).toEqual([]);
+      expect(offers.filter(({ review, outcomes }) => !review && !["hp", "tempHp", "spend", "effect"].includes(outcomes[0]?.kind))).toEqual([]);
       const numbers = lines.filter(({ kind, instanceId }) => instanceId! > FINN && ["hp", "maxHp", "tempHp", "deathSaves"].includes(kind));
       expect(monsterHp === "exact" ? [] : numbers).toEqual([]);
     }

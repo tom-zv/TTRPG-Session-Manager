@@ -50,7 +50,10 @@ export function recipientsOf(action: ActionRecord): Set<number> {
     if (event.type === "removeEntity") recipients.add(event.values.instanceId);
     if (event.type === "effectChange") for (const id of event.values.affectedIds) recipients.add(id);
   }
-  for (const change of action.changes) if (change.scope === "entity") recipients.add(change.instanceId);
+  for (const change of action.changes) {
+    // A turn that starts is told as the turn, not as something that was done to them.
+    if (change.scope === "entity" && Object.keys({ ...change.before, ...change.after }).some(key => key !== "lastStart")) recipients.add(change.instanceId);
+  }
   return recipients;
 }
 

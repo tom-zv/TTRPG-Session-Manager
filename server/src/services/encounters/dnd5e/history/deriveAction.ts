@@ -636,6 +636,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   }
   // This reaction needs the drake beside its Ranger, whatever its wounds.
   if (sheetUse?.drake) read.add(`beast:${sheetUse.entityId}:vanished`);
+  // Two reactions paid from one counter go newest first, and the older one names the newer.
+  if (sheetUse && operation.appliedEvents.some(event => event.type === "namedReaction")) {
+    for (const { poolId } of sheetUse.pools) write.add(`counter:${sheetUse.entityId}:${poolId}`);
+  }
   for (const change of context.beasts ?? []) {
     const { instanceId, entityId, pools, cast, before, after } = change;
     const parts = beastParts(change);

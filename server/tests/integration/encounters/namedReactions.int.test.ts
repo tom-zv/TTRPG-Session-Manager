@@ -279,7 +279,7 @@ test("Undo and Redo of a paid use move the mark and the exact counter together, 
   expect(await t.use(t.player)).toEqual({ success: true });
   const after = await paidPlay();
   expect(await t.correction("Cast Shield")).toMatchObject({ ok: true, review: true, outcomes: [
-    { kind: "reaction", name: "Lin 1", before: true, after: false },
+    { kind: "spend", subject: "Reaction", name: "Lin 1", before: true, after: false },
     { kind: "resource", name: "Lin 1", subject: "Level 1 spell slots", before: 0, after: 1 }] });
 
   expect(await t.press("Cast Shield")).toEqual({ success: true });
@@ -288,13 +288,13 @@ test("Undo and Redo of a paid use move the mark and the exact counter together, 
   // The Undo is a row of its own, not a second use.
   expect((await t.entries(t.gm, { undone: "show" })).filter(row => row.use).map(row => row.reversal)).toEqual([null]);
   expect(await t.correction("Cast Shield")).toMatchObject({ ok: true, review: true, outcomes: [
-    { kind: "reaction", before: false, after: true }, { kind: "resource", before: 1, after: 0 }] });
+    { kind: "spend", subject: "Reaction", before: false, after: true }, { kind: "resource", before: 1, after: 0 }] });
   expect(await t.press("Cast Shield")).toEqual({ success: true });
   expect(await t.standing()).toEqual({ ...READY, slots: 0, spent: true });
   expect(await paidPlay()).toEqual(after);
   // A use without a cost, and an exception that left the mark, go back at once.
   expect(await t.use(t.player, { key: "sidestep" })).toEqual({ success: true });
-  expect(await t.correction("Used Sidestep", t.gm)).toMatchObject({ ok: true, review: false, outcomes: [{ kind: "reaction", before: true, after: true }] });
+  expect(await t.correction("Used Sidestep", t.gm)).toMatchObject({ ok: true, review: false, outcomes: [{ kind: "spend", subject: "Reaction", before: true, after: true }] });
   expect(await t.correction("Used Sidestep")).toMatchObject({ ok: true, review: false });
 });
 
@@ -346,8 +346,9 @@ test("a corrected counter, a mark and the character's own turn each keep the use
   expect(await t.correction("Used Riposte", t.gm)).toMatchObject({ ok: false, reason: "dependency" });
   expect(await t.use(t.table)).toEqual({ success: true });
   await t.advance();
-  expect(await t.correction("Cast Shield", t.gm)).toMatchObject({ ok: false, reason: "dependency" });
-  expect(await t.standing()).toEqual({ ...READY, slots: 1, dice: 3 });
+  // The turn that began since gave a new reaction and is not in the way of the old one.
+  expect(await t.press("Cast Shield", t.table, t.gm)).toEqual({ success: true });
+  expect(await t.standing()).toEqual({ ...READY, dice: 3 });
 });
 
 /** Rewinds of the GM and their Redo, with a second character that has a counter of the same name and ID as one of Lin's. */
@@ -621,7 +622,7 @@ test("a range with the character's own turn, a reminder and a paid exception ret
   const t = await rewinds();
   await t.send({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Rain", round: 2, repeat: false, count: null, side: "start" } } });
   const state = async () => { const { entityStates, spends, schedule, currentRound, currentTurn } = await t.stored();
-    return { spends, starts: entityStates.map(row => row.lastStart), reminders: schedule?.reminders, due: schedule?.due, currentRound, currentTurn }; };
+    return { spends: spends ?? {}, starts: entityStates.map(row => row.lastStart), reminders: schedule?.reminders, due: schedule?.due, currentRound, currentTurn }; };
   const start = [await state(), await t.paid()];
   expect(await t.use(t.player)).toEqual({ success: true });
   for (let turn = 0; turn < 4; turn++) await t.advance(); // Through Lin's own turn and into round 2.
