@@ -6,10 +6,13 @@ import { channel, one, type ClassUses } from "./shared.js";
 const area: UseTargets = { who: "creatures", count: null };
 /** A price of one die. More dice are rolled and marked by hand. */
 const coil = { timing: "bonus action", cost: { pool: "death-coil", amount: 1 } } as const;
-const MORE = "Somebody you see within 60 feet. Up to your Charisma modifier in dice: roll them together and mark those beyond the first on the sheet.";
+const MORE = "Somebody you see within 60 feet. At least one die, up to your Charisma modifier: roll them together and mark those beyond the first on the sheet.";
+
+/** What Runeforging does to this damage. The table enters the final amount. */
+const ignores = (rune: "Frost" | "Unholy", type: "Cold" | "Necrotic") => ` While you wield the weapon with the ${rune} rune, ignore Resistance to ${type}.`;
 
 const deathCoil = (suffix: string, extra: { harm: string; heal: string }, replaces: boolean): FeatureUse[] => [
-  { key: `coil${suffix}`, name: "Death Coil: harm", ...coil, ...(replaces && { replaces: "coil" }), note: `${MORE}${extra.harm}`,
+  { key: `coil${suffix}`, name: "Death Coil: harm", ...coil, ...(replaces && { replaces: "coil" }), note: `${MORE}${extra.harm}${ignores("Unholy", "Necrotic")}`,
     steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 1, sides: 8 } }, half: true }] }] },
   { key: `coil-heal${suffix}`, name: "Death Coil: heal an Undead", ...coil, ...(replaces && { replaces: "coil-heal" }), note: `${MORE}${extra.heal}`,
     steps: [{ targets: { who: "creatures", count: { base: 1 }, creatureTypes: ["undead"] }, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 8 } } }] }] },
@@ -31,7 +34,7 @@ export const deathKnight: ClassUses = {
   "subclassFeature:runic power|death knight|wow|ebon blade|wow|3|wow": [
     { key: "power-blood", name: "Runic Power: Blood", cost, note: `${RUNE} As much as its Necrotic damage.`,
       steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }] }] },
-    { key: "power-frost", name: "Runic Power: Frost", cost, note: `${RUNE} Its target, and each enemy within 10 feet of it.`,
+    { key: "power-frost", name: "Runic Power: Frost", cost, note: `${RUNE} Its target, and each enemy within 10 feet of it.${ignores("Frost", "Cold")}`,
       steps: [{ targets: area, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 6 } } }] }] },
     { key: "power-unholy", name: "Runic Power: Unholy", cost, note: `${RUNE} Its target.`,
       steps: [{ targets: one, test: null, results: [{ on: "always", kind: "effect" }] }],
@@ -39,7 +42,7 @@ export const deathKnight: ClassUses = {
   ],
   // The Blood rune's part is a Reaction on the sheet, and the Unholy one changes a spell.
   "subclassFeature:runic mastery|death knight|wow|ebon blade|wow|15|wow": [{ key: "mastery-frost", name: "Runic Mastery: Frost", cost: { pool: "runic-mastery", amount: 1 },
-    note: "In place of one attack of the Attack action: a 30-foot Cone.",
+    note: `In place of one attack of the Attack action: a 30-foot Cone.${ignores("Frost", "Cold")}`,
     steps: [{ targets: area, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 8, sides: 6 } }, half: true }] }] }],
   "subclassFeature:aspect of the horsemen|death knight|wow|ebon blade|wow|20|wow": [{ key: "horsemen", name: "Aspect of the Horsemen", timing: "bonus action",
     cost: { pool: "aspect-of-the-horsemen", amount: 1 }, note: "A level 5 spell slot gives a spent use back: mark both on the sheet.", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],

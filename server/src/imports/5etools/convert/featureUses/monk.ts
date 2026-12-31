@@ -26,13 +26,13 @@ const resistOne = (types: readonly string[]) => types.map(type => ({ key: type, 
 
 // ─── The class ────────────────────────────────────────────────────────────────
 
-/** `advanced`: what Focused Strike adds for either outcome. */
-const stunningStrike = (key: string, more: Pick<FeatureUse, "replaces"> = {}, advanced = ""): FeatureUse => ({
+/** `advanced`: what Focused Strike leaves for either outcome, on an effect of its own that no immunity to Stunned keeps off. */
+const stunningStrike = (key: string, more: Pick<FeatureUse, "replaces"> = {}, advanced?: string): FeatureUse => ({
   key, name: "Stunning Strike", ...focus(1), limit: "turn", ...more, note: "After a hit with a Monk weapon or an Unarmed Strike.",
-  steps: [save(one, "con", { on: "landed", kind: "effect", variant: "stunned" }, { on: "resisted", kind: "effect", variant: "slowed" })],
-  effect: { duration: next("source", "start"), variants: [
-    { key: "stunned", name: "Stunned", rules: { ...impose("stunned"), ...(advanced && remind(advanced)) } },
-    { key: "slowed", name: "Slowed", rules: remind(["Half Speed. The next attack roll against it has Advantage.", advanced].filter(Boolean).join(" ")) }] },
+  steps: [save(one, "con", ...advanced ? [leaves] : [], { on: "landed", kind: "effect", variant: "stunned" }, { on: "resisted", kind: "effect", variant: "slowed" })],
+  effect: { duration: next("source", "start"), ...(advanced && remind(advanced)), variants: [
+    { key: "stunned", name: "Stunned", rules: { ...impose("stunned"), ...(advanced && { reminders: [] }) } },
+    { key: "slowed", name: "Slowed", rules: remind("Half Speed. The next attack roll against it has Advantage.") }] },
 });
 
 const dodging: Effect = { duration: next("source", "start"), ...whileAble,
@@ -59,6 +59,12 @@ const withers: UseResult = { on: "always", kind: "damage", damageTypes: ["necrot
 const curesOne: UseResult = { on: "always", kind: "end", conditions: HEALED, one: true };
 const poison: Effect = { duration: next("source", "end"), ...impose("poisoned") };
 
+/** What Physician's Touch can add to either hand. */
+const touches = (healing: string, harm: string, cure?: string): FeatureUse[] => [
+  { key: `${healing}-cure`, name: "Physician's Touch", with: healing, ...(cure && { note: cure }), steps: [always({ who: "affected" }, curesOne)] },
+  { key: `${harm}-poison`, name: "Physician's Touch", with: harm, steps: [always({ who: "affected" }, leaves)], effect: poison },
+];
+
 /** Both printings have the same hands. They differ in their price and in what else they cure. */
 const mercy = (book: string, source: string, price: typeof focus, more: { harm: string; cure?: string }): ClassUses => {
   const key = (level: number, name: string) => `subclassFeature:${name}|monk|${book}|mercy|${source}|${level}|${source}`;
@@ -66,10 +72,7 @@ const mercy = (book: string, source: string, price: typeof focus, more: { harm: 
     [key(3, "hand of harm")]: [{ key: "harm", name: "Hand of Harm", ...price(1), limit: "turn", note: more.harm, steps: [always(one, withers)] }],
     [key(3, "hand of healing")]: [{ key: "healing", name: "Hand of Healing", timing: "action", ...price(1),
       note: "In place of a strike of the Flurry of Blows it costs nothing: choose Already marked.", steps: [always(one, heals)] }],
-    [key(6, "physician's touch")]: [
-      { key: "healing-cure", name: "Physician's Touch", with: "healing", ...(more.cure && { note: more.cure }), steps: [always({ who: "affected" }, curesOne)] },
-      { key: "harm-poison", name: "Physician's Touch", with: "harm", steps: [always({ who: "affected" }, leaves)], effect: poison },
-    ],
+    [key(6, "physician's touch")]: touches("healing", "harm", more.cure),
     [key(17, "hand of ultimate mercy")]: [{ key: "revive", name: "Hand of Ultimate Mercy", timing: "action", ...price(5),
       note: "A body dead for at most 24 hours. It also takes the feature's own use: mark that on the sheet.",
       steps: [always(one, { on: "always", kind: "life", becomes: "alive" }, heals, { on: "always", kind: "end", conditions: HEALED })] }],
@@ -104,7 +107,7 @@ const VISAGE = "You see in any darkness to 120 feet. Advantage on Insight and In
 
 /** Without a price: the sheet has the pint's counter only while one is brewed, and most are drunk before the fight. */
 const pint = { note: "After you drank the pint, which takes 1 minute. Mark it on the sheet." } as const;
-const HOURS = "8 hours if the drink was enhanced. Another magical drink ends it.";
+const HOURS = "Lasts 1 hour, or 8 if the drink was enhanced. Another magical drink ends it.";
 const SPIRITS = ["cold", "necrotic", "psychic", "radiant"];
 
 export const monk: ClassUses = {
@@ -123,7 +126,8 @@ export const monk: ClassUses = {
   // The older one does nothing on a success and lasts through the Monk's next turn.
   "classFeature:stunning strike|monk|phb|5|phb": [{ key: "stun", name: "Stunning Strike", ...ki(1), note: "After a hit with a melee weapon attack.",
     steps: [save(one, "con", falls)], effect: { duration: next("source", "end"), ...impose("stunned") } }],
-  "classFeature:stillness of mind|monk|phb|7|phb": [shedOne("stillness", "Stillness of Mind", ["charmed", "frightened"], { timing: "action" })],
+  "classFeature:stillness of mind|monk|phb|7|phb": [{ key: "stillness", name: "Stillness of Mind", timing: "action",
+    note: "One effect that charms or frightens you.", steps: [always({ who: "self" }, { on: "always", kind: "end" })] }],
   "classFeature:self-restoration|monk|xphb|10|xphb": [shedOne("restore", "Self-Restoration", ["charmed", "frightened", "poisoned"], { limit: "turn", note: "At the end of your turn." })],
   "classFeature:superior defense|monk|xphb|18|xphb": [{ key: "superior", name: "Superior Defense", ...focus(3), note: "At the start of your turn.",
     steps: [onSelf], effect: { duration: minutes(1), ...whileAble, ...defend({ resist: allBut("force") }) } }],
@@ -151,13 +155,13 @@ export const monk: ClassUses = {
 
   ...mercy("xphb", "xphb", focus, { harm: "After an Unarmed Strike that dealt damage." }),
   ...mercy("phb", "tce", ki, { harm: "After a hit with an Unarmed Strike.", cure: "Or one disease, which the table ends." }),
-  // Paid by its own counter in place of Focus. Physician's Touch is always held by then.
+  // Paid by its own counter in place of Focus. The names are those of the ordinary hands, since the mark of the turn goes by the name.
   "subclassFeature:flurry of healing and harm|monk|xphb|mercy|xphb|11|xphb": [
-    { key: "flurry-healing", name: "Hand of Healing in a Flurry", cost: { pool: "flurry-of-healing-and-harm", amount: 1 }, note: "In place of a strike of the Flurry of Blows.",
-      steps: [always(one, heals, curesOne)] },
-    { key: "flurry-harm", name: "Hand of Harm in a Flurry", cost: { pool: "flurry-of-healing-and-harm", amount: 1 }, limit: "turn",
-      note: "After a strike of the Flurry of Blows that dealt damage. Hand of Harm works once a turn, however it is paid.",
-      steps: [always(one, withers, leaves)], effect: poison },
+    { key: "flurry-healing", name: "Hand of Healing", cost: { pool: "flurry-of-healing-and-harm", amount: 1 }, note: "In place of a strike of the Flurry of Blows.",
+      steps: [always(one, heals)] },
+    { key: "flurry-harm", name: "Hand of Harm", cost: { pool: "flurry-of-healing-and-harm", amount: 1 }, limit: "turn",
+      note: "After a strike of the Flurry of Blows that dealt damage.", steps: [always(one, withers)] },
+    ...touches("flurry-healing", "flurry-harm"),
   ],
 
   "subclassFeature:open hand technique|monk|xphb|open hand|xphb|3|xphb": [
@@ -227,10 +231,10 @@ export const monk: ClassUses = {
   "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow": [
     { key: "cinnamon", name: "Cinnamon Dragon", ...pint,
       steps: [onSelf, { ...save(area, "dex", { on: "landed", kind: "damage", damageTypes: ["fire"], amount: printed, half: true }, { on: "landed", kind: "effect", variant: "poisoned" }), when: ["action"] }],
-      effect: { duration: minutes(60), ...remind(`An action breathes fire in a 30-foot cone. ${HOURS}`), variants: [
+      effect: { duration: manual, ...remind(`An action breathes fire in a 30-foot cone. ${HOURS}`), variants: [
         { key: "poisoned", name: "Poisoned", rules: { duration: next("target", "end"), ...impose("poisoned"), reminders: [] } }] } },
     { key: "heavenly", name: "Heavenly Spirit", ...pint, steps: [onSelf],
-      effect: { duration: minutes(60), ...remind(HOURS), variants: SPIRITS.flatMap((first, index) => SPIRITS.slice(index + 1).map(second => (
+      effect: { duration: manual, ...remind(HOURS), variants: SPIRITS.flatMap((first, index) => SPIRITS.slice(index + 1).map(second => (
         { key: `${first}-${second}`, name: `${first.charAt(0).toUpperCase()}${first.slice(1)} and ${second}`, rules: defend({ resist: [first, second] }) }))) } },
   ],
   "subclassFeature:intoxicated frenzy|monk|xphb|mystic brews|wow|17|wow": [{ key: "frenzy", name: "Intoxicated Frenzy",

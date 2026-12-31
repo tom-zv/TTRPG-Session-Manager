@@ -6,7 +6,13 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { paysFor } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { printedNeeds } from "shared/domain/dnd5e/featureUse.js";
-import { FEATURE_USE_KEYS } from "./index.js";
+import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
+import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
+import { keptOff } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { FEATURE_USE_KEYS, featureUseGrants } from "./index.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "../pc-catalog-converter.js";
 import { createSourceFilter } from "../source-filter.js";
 
@@ -83,4 +89,26 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
     });
     expect(problems).toEqual([]);
   });
+});
+
+test("Focused Strike leaves its Disadvantage on a target that cannot be Stunned, and says it once on any other", () => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("subclassFeature:focused strike|monk|xphb|mystic arts|au|11|au", metadata);
+  const [use] = metadata.uses!, target = { instanceId: 1, templateId: 1 };
+  const left = (outcome: "landed" | "resisted", immunities: { name: string }[] = []) => {
+    const resolved = resolveUse(use, { runId: "", actor: { instanceId: 0, templateId: 0 }, source: { kind: "feature", featureId: "focused" as PcFeatureId, use: use.key, option: { id: 1, revision: 1 } },
+      payment: { kind: "none" }, rows: [{ step: 0, target, outcome }], totals: [], added: [], effect: { kind: "own" } });
+    if (!resolved.ok) throw new Error(resolved.message);
+    return resolved.steps[0].rows[0].effects.flatMap(effect => {
+      const preset = leftPreset({ name: use.name, category: "Feature", concentration: false }, use.effect, effect.kind === "own" ? effect.variant : undefined);
+      const snapshot = resolveEffectSnapshot(preset);
+      if (!snapshot.ok) throw new Error(JSON.stringify(snapshot));
+      const { conditions, reminders = [], changes } = snapshot.value;
+      return keptOff(conditions, immunities, { changes }).immune ? [] : [[...conditions.map(({ name }) => name), ...reminders.map(({ text }) => text)]];
+    });
+  };
+  const disadvantage = ["Disadvantage on saves against the Monk's spells."];
+  expect(left("landed")).toEqual([disadvantage, ["stunned"]]);
+  expect(left("landed", [{ name: "Stunned" }])).toEqual([disadvantage]);
+  expect(left("resisted")).toEqual([disadvantage, ["Half Speed. The next attack roll against it has Advantage."]]);
 });

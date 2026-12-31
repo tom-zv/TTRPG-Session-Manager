@@ -32,8 +32,8 @@ const mendsTen: UseStep = { ...always({ who: "self" }, { on: "always", kind: "he
 
 /** The last feature of most oaths: a form with its own counter. The older ones take an action. */
 const transform = (timing: "action" | "bonus action", note?: string) =>
-  (key: string, name: string, count: number, text: string, more: { steps?: UseStep[]; effect?: Partial<Effect> } = {}): FeatureUse => ({
-    key, name, ...own(key, timing), ...(note && { note }), steps: [onSelf, ...more.steps ?? []],
+  (key: string, name: string, count: number, text: string, more: { steps?: UseStep[]; effect?: Partial<Effect>; note?: string } = {}): FeatureUse => ({
+    key, name, ...own(key, timing), ...((more.note ?? note) && { note: more.note ?? note }), steps: [onSelf, ...more.steps ?? []],
     effect: { duration: minutes(count), ...remind(text), ...more.effect },
   });
 const form = transform("bonus action", "A level 5 spell slot gives a spent use back: mark both on the sheet.");
@@ -73,7 +73,7 @@ export const paladin: ClassUses = {
     note: "As many as your Charisma modifier, at least one, that you see within 60 feet.", steps: [save(area, "wis", falls)],
     effect: { duration: minutes(1), ...impose("frightened"), reminders: [{ context: "active", text: "On its turns it moves, takes an action or takes a Bonus Action: only one of them." }, DAMAGE_ENDS] } }],
   "classFeature:cleansing touch|paladin|phb|14|phb": [{ key: "cleanse", name: "Cleansing Touch", ...own("cleansing-touch", "action"),
-    note: "One spell on yourself or on somebody willing.", steps: [always(one, { on: "always", kind: "end" })] }],
+    note: "Only one effect, and only a spell, on yourself or on somebody willing.", steps: [always(one, { on: "always", kind: "end" })] }],
 
   "subclassFeature:sacred weapon|paladin|xphb|devotion|xphb|3|xphb": [{ key: "weapon", name: "Sacred Weapon", cost, note: "As you take the Attack action, on a Melee weapon you hold.", steps: [onSelf],
     effect: { duration: minutes(10), ...remind("Attack rolls with the weapon add your Charisma modifier, at least 1. Its hits can deal Radiant damage. Bright Light for 20 feet and Dim Light for 20 more. Ends on another use or when you no longer carry it.") } }],
@@ -86,7 +86,7 @@ export const paladin: ClassUses = {
     "Your aura is sunlight. An enemy that starts its turn there takes Radiant damage: your Charisma modifier + Proficiency Bonus. Advantage on saves that a Fiend or an Undead forces on you.")],
   "subclassFeature:holy nimbus|paladin|phb|devotion|phb|20|phb": [olderForm("holy-nimbus", "Holy Nimbus", 1,
     "Bright light for 30 feet and dim light for 30 more. Advantage on saves against spells of fiends and undead.",
-    { steps: [{ ...always(area, { on: "always", kind: "damage", damageTypes: ["radiant"], amount: { flat: { base: 10 } } }), when: ["targetTurnStart"] }] })],
+    { note: "The damage: only enemies that start their turn within 30 feet, in the bright light.", steps: [{ ...always(area, { on: "always", kind: "damage", damageTypes: ["radiant"], amount: { flat: { base: 10 } } }), when: ["targetTurnStart"] }] })],
 
   "subclassFeature:inspiring smite|paladin|xphb|glory|xphb|3|xphb": [inspiring({ cost }, `${afterSmite} Within 30 feet, you too.`)],
   "subclassFeature:inspiring smite|paladin|phb|glory|tce|3|tce": [inspiring(swiftly, "Right after you dealt damage with Divine Smite. Within 30 feet, you too.")],
@@ -179,7 +179,7 @@ export const paladin: ClassUses = {
     steps: [save(area, "wis", falls)], effect: { duration: minutes(1), ...impose("frightened"), ...remind("Farther than 30 feet from the Paladin: a Wisdom save ends this.", "end") } }],
   "subclassFeature:dread lord|paladin|phb|oathbreaker|dmg|20|dmg": [olderForm("dread-lord", "Dread Lord", 1,
     "Bright light within 30 feet is dim. An enemy frightened by you takes the damage as it starts its turn there. Whoever needs sight has disadvantage on attack rolls against you and those you choose there.",
-    { steps: [
+    { note: "The shadow's attack is a melee spell attack. Add what your items give to those.", steps: [
       { ...always(area, { on: "always", kind: "damage", damageTypes: ["psychic"], amount: { dice: { base: 4, sides: 10 } } }), when: ["targetTurnStart"] },
       { targets: one, test: { kind: "attack", reach: "melee" }, results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: printed }], when: ["bonusAction"] },
     ] })],
