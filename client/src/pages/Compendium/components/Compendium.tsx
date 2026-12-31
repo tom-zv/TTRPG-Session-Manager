@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { GiSparkles, GiBookshelf, GiDragonHead, GiScrollUnfurled, GiSpellBook, GiSwapBag } from "react-icons/gi";
 import { useAuth } from "src/app/contexts/AuthContext.js";
+import { useCampaignSwitchGuard } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
@@ -65,13 +66,15 @@ export const Compendium: React.FC = () => {
   // the sheet, asks here.
   const [keptDraft, setKeptDraft] = useState<KeptDraft | null>(null);
   const kept = useKeptDraftGuard(keptDraft);
+  // The editor can mount under a control's dialog; Back then asks in that dialog, not in both.
+  const mayLeaveDraft = leaveThrough(kept.asking ? undefined : leaveGuard, kept.guard);
+  // The draft belongs to the campaign it was typed in: switching drops it, also from another page or section.
+  useCampaignSwitchGuard(keptDraft !== null, mayLeaveDraft);
   const {
     addressed, section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
   } = useCompendiumUrl(isActive, {
-    guarded: buildGuarded, kept: keptDraft !== null,
-    // The editor can mount under a control's dialog; Back then asks in that dialog, not in both.
-    mayLeave: leaveThrough(kept.asking ? undefined : leaveGuard, kept.guard),
+    guarded: buildGuarded, kept: keptDraft !== null, mayLeave: mayLeaveDraft,
   });
   const entitiesActive = isActive && section === "entities";
   const readerMemory = useReaderMemory({

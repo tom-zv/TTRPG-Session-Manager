@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } 
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
@@ -54,6 +55,17 @@ function serveCharacters(read: (id: number) => PcSheet | undefined = id => id ==
 const renderCompendium = (route: string, isGm: boolean) => renderWithProviders(<><Compendium /><RouterProbe /></>, {
   route, user: testUser({ isGm }), campaigns: [campaign],
 });
+
+const brine = testCampaign({ id: 2, name: "Brine" });
+/** The shell's campaign menu, reduced to the selected campaign and one button per campaign. */
+const CampaignMenu = () => {
+  const { campaigns, selected, select } = useCampaignSelection();
+  return (
+    <fieldset aria-label={`Campaign ${selected?.name}`}>
+      {campaigns?.map(({ id, name }) => <button key={id} type="button" onClick={() => select(id)}>Switch to {name}</button>)}
+    </fieldset>
+  );
+};
 
 const sheet = (name = nerisVoss.entity.name) => screen.findByRole("article", { name: `${name} character sheet` });
 
@@ -643,6 +655,125 @@ describe("leaving a build editor with unsaved changes", () => {
       await userEvent.click(back);
       await answerDialog("Discard changes");
       expect(await sheet("Old Bram")).toBeVisible();
+    });
+  });
+
+  describe("switching campaign", () => {
+    const fight = "/encounter-manager/1/1";
+    // Also behind the dialog, which hides the page from assistive technology.
+    const inCampaign = (name: string) => screen.queryByRole("group", { name: `Campaign ${name}`, hidden: true });
+    const switchTo = (name: string) => userEvent.click(screen.getByRole("button", { name: `Switch to ${name}` }));
+    const dialog = () => screen.queryByRole("dialog", { name: "Discard unsaved build changes?" });
+    const answerDialog = (name: "Discard changes" | "Keep editing") =>
+      userEvent.click(within(dialog()!).getByRole("button", { name }));
+
+    /** Neris Voss's sheet in the first of two campaigns, with an unsaved note. Every build save is recorded with its campaign. */
+    async function draftIn(isGm: boolean, { clean = false } = {}) {
+      localStorage.setItem("ttrpg.lastCampaign.1", String(campaign.id));
+      serveCharacters();
+      const saves: { campaignId: string | null; notes: string | undefined }[] = [];
+      server.use(http.put(`/api/dnd5e/entities/${pcId}/pc-sheet/build`, async ({ request }) => {
+        const { build } = await request.json() as PcBuildSave;
+        saves.push({ campaignId: new URL(request.url).searchParams.get("campaignId"), notes: build.progressionNotes });
+        return json(reprojectSheet(nerisVoss, {
+          build: { ...nerisVoss.build, progressionNotes: build.progressionNotes },
+          revisions: { ...nerisVoss.revisions, build: nerisVoss.revisions.build + 1 },
+        }));
+      }));
+      const own = isGm ? url : `${url}&view=mine`;
+      renderWithProviders(<><Compendium /><RouterProbe /><CampaignMenu /></>, {
+        route: own, user: testUser({ isGm }), campaigns: [campaign, brine],
+      });
+      expect(await sheet()).toBeVisible();
+      await openBuild(userEvent.setup(), { clean });
+      return { own, saves };
+    }
+
+    test.each([true, false])("asks: keep stays with the draft, which saves to its campaign; discard switches (GM %s)", async isGm => {
+      const { saves } = await draftIn(isGm);
+      await leave(() => switchTo("Brine"), "keep");
+      expect(inCampaign(campaign.name)).toBeVisible();
+      expect(notes()).toHaveValue("Training soon.");
+
+      await leave(() => switchTo("Brine"), "discard");
+      await waitFor(() => expect(inCampaign("Brine")).toBeVisible());
+      expect(editor()).not.toBeInTheDocument();
+      expect(saves).toEqual([]);
+
+      await switchTo(campaign.name);
+      await waitFor(() => expect(inCampaign(campaign.name)).toBeVisible());
+      expect(await sheet()).toBeVisible();
+      await openBuild(userEvent.setup());
+      await leave(() => switchTo("Brine"), "keep");
+      await userEvent.click(within(editor()!).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(saves).toEqual([{ campaignId: String(campaign.id), notes: "Training soon." }]));
+      await waitFor(() => expect(within(editor()!).getByRole("button", { name: "Save" })).toBeDisabled());
+      await switchTo("Brine");
+      expect(question()).not.toBeInTheDocument();
+      await waitFor(() => expect(inCampaign("Brine")).toBeVisible());
+    });
+
+    test("a clean build asks nothing", async () => {
+      await draftIn(true, { clean: true });
+      await switchTo("Brine");
+      expect(question()).not.toBeInTheDocument();
+      await waitFor(() => expect(inCampaign("Brine")).toBeVisible());
+    });
+
+    test("choosing the campaign already selected asks nothing and keeps the draft", async () => {
+      await draftIn(true);
+      await switchTo(campaign.name);
+      expect(question()).not.toBeInTheDocument();
+      expect(notes()).toHaveValue("Training soon.");
+    });
+
+    test.each([
+      { from: "another page", at: fight, then: "/encounter-manager/2" },
+      { from: "another Compendium section", at: "/compendium?section=spells", then: "/compendium?section=spells" },
+    ])("from $from it asks in a dialog", async ({ at, then }) => {
+      const { own } = await draftIn(true);
+      await go(fight);
+      await go(at);
+      await switchTo("Brine");
+      await answerDialog("Keep editing");
+      expect(currentUrl()).toBe(at);
+      expect(inCampaign(campaign.name)).toBeVisible();
+      await go(own);
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+      await go(fight);
+      await go(at);
+      await switchTo("Brine");
+      await answerDialog("Discard changes");
+      await waitFor(() => expect(inCampaign("Brine")).toBeVisible());
+      expect(currentUrl()).toBe(then);
+      expect(dialog()).not.toBeInTheDocument();
+      await go(own);
+      expect(await sheet()).toBeVisible();
+      expect(editor()).not.toBeInTheDocument();
+    });
+
+    test.each([true, false])("an address in another campaign waits: keep returns to the draft, discard follows it (GM %s)", async isGm => {
+      const { own } = await draftIn(isGm);
+      const other = "/encounter-manager/2/7";
+      await go(other);
+      expect(inCampaign(campaign.name)).toBeVisible();
+      await answerDialog("Keep editing");
+      await waitFor(() => expect(currentUrl()).toBe(own));
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+      // Going on to an address in its own campaign withdraws the question.
+      await go(other);
+      expect(dialog()).toBeVisible();
+      await go(fight);
+      expect(dialog()).not.toBeInTheDocument();
+      expect(inCampaign(campaign.name)).toBeVisible();
+
+      await go(other);
+      await answerDialog("Discard changes");
+      await waitFor(() => expect(inCampaign("Brine")).toBeVisible());
+      expect(currentUrl()).toBe(other);
+      expect(dialog()).not.toBeInTheDocument();
     });
   });
 

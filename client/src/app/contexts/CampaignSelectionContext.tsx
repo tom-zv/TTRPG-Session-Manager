@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useCampaigns } from "src/api/query/useCampaignQueries.js";
+import type { LeaveGuard } from "src/pages/Compendium/hooks/useCompendiumUrl.js";
 import {
   encounterPaths,
   parseEncounterPath,
@@ -30,15 +31,28 @@ export interface CampaignSelection {
   selected: CampaignDTO | null;
   /** The URL names a campaign this account cannot open. */
   urlUnavailable: boolean;
-  /** Record a choice. On the encounter section it also opens that campaign's list. */
+  /**
+   * Record a choice. On the encounter section it also opens that campaign's list. Unsaved work kept
+   * under the selected campaign asks first (`useCampaignSwitchGuard`), and a no changes nothing.
+   */
   select: (campaignId: number) => void;
 }
 
 const CampaignSelectionContext = createContext<CampaignSelection | undefined>(undefined);
 
+type SwitchGuard = {
+  /** Asks about the unsaved work, or lets the switch go on at once. */
+  setAsk: (ask: LeaveGuard | null) => void;
+  /** Whether there is unsaved work a switch would drop, which an address naming another campaign waits for. */
+  setKept: (kept: boolean) => void;
+};
+
+const SwitchGuardContext = createContext<SwitchGuard | undefined>(undefined);
+
 /** Mount once per signed-in account (keyed by user ID), inside the router. */
 export const CampaignSelectionProvider: React.FC<{ userId: number; children: React.ReactNode }> = ({ userId, children }) => {
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
   const navigate = useNavigate();
   const { data: allCampaigns, isLoading, isFetching, error: readError, errorUpdateCount, refetch } = useCampaigns();
   const error = allCampaigns ? null : readError;
@@ -62,8 +76,16 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
 
   const route = parseEncounterPath(pathname);
   const urlId = route?.campaignId ?? null;
+  // Unsaved work that a switch would drop. An address naming another campaign (a link, Back) waits for
+  // the answer about it with the selection unchanged; the campaign last agreed to no longer waits.
+  const ask = useRef<LeaveGuard>(null);
+  const [kept, setKept] = useState(false);
+  const [agreedId, setAgreedId] = useState<number | null>(null);
+  if (!kept && agreedId !== null) setAgreedId(null);
+  const canOpen = (id: number | null) => id !== null && campaigns?.some((campaign) => campaign.id === id) === true;
+  const heldId = kept && urlId !== storedId && urlId !== agreedId && canOpen(urlId) && canOpen(storedId) ? urlId : null;
   const resolution = campaigns
-    ? resolveCampaignSelection(campaigns.map((campaign) => campaign.id), urlId, storedId)
+    ? resolveCampaignSelection(campaigns.map((campaign) => campaign.id), heldId === null ? urlId : storedId, storedId)
     : null;
 
   // A campaign opened by a valid link becomes the account's last choice, and so does the only one it can open: a
@@ -74,14 +96,37 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
     if (storedId !== null) writeLastCampaign(userId, storedId);
   }, [storedId, userId]);
 
-  const onEncounterSection = route !== null;
-  const select = useCallback((campaignId: number) => {
-    setStoredId(campaignId);
-    // The URL outranks the stored choice, so the encounter section moves to the new campaign.
-    if (onEncounterSection) navigate(encounterPaths.campaign(campaignId));
-  }, [onEncounterSection, navigate]);
+  // Where the account was before a held address, which a no returns to.
+  const stayAt = useRef(location);
+  useEffect(() => {
+    if (heldId === null) stayAt.current = location;
+  }, [heldId, location]);
+  useEffect(() => {
+    if (heldId === null) return;
+    const withdraw = ask.current?.(() => setAgreedId(heldId), () => {
+      const { state, ...address } = stayAt.current;
+      navigate(address, { replace: true, state });
+    });
+    // Left for another address while it was asked: the question asks about nothing.
+    return () => withdraw?.();
+  }, [heldId, navigate]);
 
   const selectedId = resolution?.selectedId ?? null;
+  const onEncounterSection = route !== null;
+  const select = useCallback((campaignId: number) => {
+    const go = () => {
+      // The URL outranks the stored choice, so the encounter section moves to the new campaign, which
+      // then becomes the stored one.
+      if (onEncounterSection) {
+        setAgreedId(campaignId);
+        navigate(encounterPaths.campaign(campaignId));
+      } else setStoredId(campaignId);
+    };
+    if (ask.current && campaignId !== selectedId) ask.current(go);
+    else go();
+  }, [onEncounterSection, navigate, selectedId]);
+  const switchGuard = useMemo<SwitchGuard>(() => ({ setAsk: (next) => { ask.current = next; }, setKept }), []);
+
   const value = useMemo<CampaignSelection>(() => ({
     campaigns,
     allCampaigns,
@@ -93,8 +138,30 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
     select,
   }), [campaigns, allCampaigns, isLoading, error, loadFailure, selectedId, resolution?.urlUnavailable, select]);
 
-  return <CampaignSelectionContext.Provider value={value}>{children}</CampaignSelectionContext.Provider>;
+  return (
+    <SwitchGuardContext.Provider value={switchGuard}>
+      <CampaignSelectionContext.Provider value={value}>{children}</CampaignSelectionContext.Provider>
+    </SwitchGuardContext.Provider>
+  );
 };
+
+/**
+ * Asks `mayLeave` before the selected campaign changes, by a choice or by an address that names another
+ * one. `kept` says there is unsaved work the change would drop. One page guards at a time.
+ */
+export function useCampaignSwitchGuard(kept: boolean, mayLeave: LeaveGuard) {
+  const guard = useContext(SwitchGuardContext);
+  useLayoutEffect(() => {
+    if (!guard) return;
+    guard.setAsk(mayLeave);
+    return () => guard.setAsk(null);
+  }, [guard, mayLeave]);
+  useEffect(() => {
+    if (!guard || !kept) return;
+    guard.setKept(true);
+    return () => guard.setKept(false);
+  }, [guard, kept]);
+}
 
 export function useCampaignSelection(): CampaignSelection {
   const context = useContext(CampaignSelectionContext);
