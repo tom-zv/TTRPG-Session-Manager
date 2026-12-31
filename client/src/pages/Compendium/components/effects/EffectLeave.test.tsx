@@ -37,7 +37,7 @@ beforeEach(() => {
 
 function SwitchCampaign() {
   const { select, selected } = useCampaignSelection();
-  return <>{[1, 2].map(id => <button key={id} aria-pressed={selected?.id === id} onClick={() => select(id)}>Campaign {id}</button>)}</>;
+  return <>{[1, 2, 3].map(id => <button key={id} aria-pressed={selected?.id === id} onClick={() => select(id)}>Campaign {id}</button>)}</>;
 }
 
 /** Signs another GM in while the page stays mounted. */
@@ -302,19 +302,20 @@ async function saveThenFight(status = 200) {
 }
 
 describe("a save still running as its page is left", () => {
-  test("ends the edit once stored, and closes a question asked meanwhile", async () => {
+  test("ends the edit once stored, and closes a question the campaign menu asked meanwhile", async () => {
     const { user, finish } = await saveThenFight();
     await switchTo(user, 2);
     await question();
+    // The browser's own Back moves the page under the question.
+    await go("/compendium?effect=7");
     finish();
     await waitFor(asksNothing);
     expect(inCampaign(1)).toBeVisible();
-
-    await go("/compendium");
     await user.click(await screen.findByRole("button", { name: "Edit effect" }));
     expect(screen.getByRole("button", { name: "Snow storm" })).toBeVisible();
     await switchTo(user, 2);
     asksNothing();
+    await waitFor(() => expect(inCampaign(2)).toBeVisible());
   });
 
   test("keeps the edit and the reason once refused", async () => {
@@ -381,11 +382,28 @@ describe("switching campaign", () => {
     await go("/compendium?effect=7");
     await expectDiscarded(user);
   });
+
+  test("a second address asked about before the first is answered stays where it leads", async () => {
+    const user = await openFrost([...twoCampaigns(), testCampaign({ id: 3 })]);
+    await renameSnow(user);
+    await go(fight);
+    await go("/encounter-manager/2/7");
+    await question();
+    await go("/encounter-manager/3/9");
+    await question();
+    expect(currentUrl()).toBe("/encounter-manager/3/9");
+    await answer(user, "Discard changes");
+    await waitFor(() => expect(inCampaign(3)).toBeVisible());
+    expect(currentUrl()).toBe("/encounter-manager/3/9");
+  });
 });
 
 test("another account signed in meanwhile never gets the changed effect", async () => {
   const user = await openFrost();
   await renameSnow(user);
+  await go(fight);
+  await go("/compendium");
+  expect(await screen.findByLabelText("Variant name")).toHaveValue("Snow storm");
   await go(fight);
   await user.click(screen.getByText("Sign in as other"));
   await go("/compendium?effect=7");

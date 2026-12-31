@@ -779,6 +779,37 @@ describe("leaving a build editor with unsaved changes", () => {
       expect(dialog()).not.toBeInTheDocument();
     });
 
+    test("an address waiting for an effect being saved asks about the draft next, once the save lands", async () => {
+      const effect = { id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Frost" } } as const;
+      let finish = () => {};
+      const saving = new Promise<void>(resolve => { finish = resolve; });
+      server.use(
+        http.get("/api/dnd5e/effects/rows", () => json([toEffectRow(effect)])),
+        http.get("/api/dnd5e/effects/7", () => json(effect)),
+        http.put("/api/dnd5e/effects/7", async () => {
+          await saving;
+          return json({ ...effect, revision: 2 });
+        }),
+      );
+      const { own } = await draftIn(true);
+      await go(fight);
+      await go("/compendium?effect=7");
+      fireEvent.click(await screen.findByRole("button", { name: "Edit effect" }));
+      fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Frostbite" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save effect" }));
+      await go(fight);
+      await go("/encounter-manager/2/7");
+      expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeVisible();
+
+      finish();
+      expect(await screen.findByRole("dialog", { name: "Discard unsaved build changes?" })).toBeVisible();
+      await answerDialog("Keep editing");
+      await waitFor(() => expect(currentUrl()).toBe(fight));
+      expect(inCampaign(campaign.name)).toBeVisible();
+      await go(own);
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+    });
+
     test("a player's past fight in another campaign waits at its own address and opens after discard", async () => {
       const asked: string[] = [];
       server.use(

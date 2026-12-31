@@ -71,10 +71,10 @@ export function EffectsSection({ viewer, isSection, isActive, selectedId, onSele
   };
   // Left for another section or effect: unchanged, since a changed one asks first and is discarded.
   if (opened && (!isSection || opened.selectedId !== selectedId)) update();
-  // Leaving the page takes a question asked on it along. The draft can also be saved under the question.
+  // Leaving the page takes a question asked on it along.
   const [wasActive, setWasActive] = useState(isActive);
   if (wasActive !== isActive) setWasActive(isActive);
-  if (leaving && ((wasActive && !isActive) || (leaving.outside && !guarded))) setLeaving(undefined);
+  if (leaving && wasActive && !isActive) setLeaving(undefined);
 
   const edit = (next?: EffectDraft) => {
     write.reset();
@@ -90,8 +90,20 @@ export function EffectsSection({ viewer, isSection, isActive, selectedId, onSele
     if (saving && isShown) return onStay?.();
     const next: Leaving = { onLeave, onStay, outside: true };
     ask(next);
-    return () => setLeaving(current => current === next ? undefined : current);
+    return () => {
+      // The next leave can ask before this one is off the screen, and must not decline it then.
+      next.onStay = undefined;
+      setLeaving(current => current === next ? undefined : current);
+    };
   });
+  // Saved under the question, which then asks about nothing. An address still waits for its answer (only
+  // those have `onStay`), and is withdrawn when another is followed. A control is there to be used again.
+  useEffect(() => {
+    if (!leaving?.outside || guarded) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- answers the leave that waited
+    setLeaving(undefined);
+    if (leaving.onStay) leaving.onLeave();
+  }, [leaving, guarded]);
   useEffect(() => {
     onGuardedChange(guarded);
     return () => onGuardedChange(false);
