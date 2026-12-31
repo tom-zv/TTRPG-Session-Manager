@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
 import { minutes, next, remind } from "../../encounterEffects/spellVariants.js";
-import { one, type ClassUses } from "./shared.js";
+import { LEVEL, one, type ClassUses } from "./shared.js";
 
 /** As many as the note says. */
 const some: UseTargets = { who: "creatures", count: null };
@@ -11,7 +11,7 @@ const blast = (damageType: string, amount: { dice: { base: number; sides: number
 // ── Armorer ──
 const field = (more: Pick<FeatureUse, "cost" | "note">): FeatureUse => ({
   key: "field", name: "Defensive Field", timing: "bonus action", ...more,
-  steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }],
+  steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: LEVEL }] }],
 });
 /** What a hit with an armor's own weapon leaves. The attack itself is on the sheet. */
 const mark = (key: string, name: string, note: string, text: string): FeatureUse => ({
@@ -62,11 +62,11 @@ export const artificer: ClassUses = {
     effect: { duration: minutes(1), ...remind("Reach is 5 feet longer. If smaller than Large, you are Large where there is room. From Artificer level 15: reach is 10 feet longer instead, you are Large or Huge, and you have Advantage on Strength checks and Strength saves.") },
   }],
   "subclassFeature:guardian|artificer|efa|armorer|efa|3|efa": [
-    field({ note: "Only while Bloodied. The Temporary Hit Points are your Artificer level. You lose them if you doff the armor." }),
+    field({ note: "Only while Bloodied. You lose the Temporary Hit Points if you doff the armor." }),
     mark("pulse", "Thunder Pulse", "A creature that your Thunder Pulse hits.", PULSE),
   ],
   "subclassFeature:defensive field|artificer|tce|armorer|tce|3|tce": [field({
-    cost: { pool: "defensive-field", amount: 1 }, note: "The Temporary Hit Points are your Artificer level and replace those you have, even if you have more. You lose them if you doff the armor.",
+    cost: { pool: "defensive-field", amount: 1 }, note: "The Temporary Hit Points replace those you have, even if you have more. You lose them if you doff the armor.",
   })],
   "subclassFeature:thunder gauntlets|artificer|tce|armorer|tce|3|tce": [mark("pulse", "Thunder Gauntlets", "A creature that a gauntlet hits.", PULSE)],
   "subclassFeature:infiltrator|artificer|tce|armorer|tce|15|tce": [mark("glimmer", "Lightning Launcher: glimmer", "A creature that takes Lightning damage from your launcher.",
@@ -85,9 +85,9 @@ export const artificer: ClassUses = {
 
   "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": [{
     key: "jolt-to-life", name: "Jolt to Life", cost: { pool: "jolt-to-life", amount: 1 },
-    note: "As you cast Spare the Dying. Its target regains your Artificer level. Others you choose within 10 feet of it save.",
+    note: "As you cast Spare the Dying. Its target is healed. Others you choose within 10 feet of it save.",
     steps: [
-      { targets: one, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }] },
+      { targets: one, test: null, results: [{ on: "always", kind: "heal", amount: LEVEL }] },
       blast("lightning", { printed: true }),
     ],
   }],

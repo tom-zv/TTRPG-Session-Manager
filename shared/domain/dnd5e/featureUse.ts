@@ -51,7 +51,7 @@ const text = (max: number): Check => (value, path) => when(typeof value === "str
 /** The card's dice stand in place of others, and only a number of the holder is added to them. */
 const printedAlone: Check = (value, path) => (value as unknown as FeatureUse).steps.flatMap(({ results }, step) => results.flatMap((result, place) =>
   "amount" in result && typeof result.amount === "object" && result.amount.printed
-    ? when(result.amount.dice === undefined && result.amount.flat === undefined, at(at(at(at(at(path, "steps"), step), "results"), place), "amount"), "The printed dice take the place of others.") : []));
+    ? when(result.amount.dice === undefined && result.amount.flat === undefined, at(at(at(at(at(path, "steps"), step), "results"), place), "amount"), "The printed amount takes the place of others.") : []));
 
 const price = whole(1, FEATURE_USE_LIMITS.amount);
 const cost = object({ pool: text(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price) })) },
@@ -114,6 +114,9 @@ const amountsOf = ({ steps }: Pick<UseRules, "steps">): Amount[] =>
 
 /** Whether an amount follows the level of the class that the feature is held by. */
 export const needsClassLevel = (use: Pick<UseRules, "steps">) => amountsOf(use).some(({ plus: added }) => added?.some(({ of }) => of === "classLevel"));
+
+/** Whether a use needs the one class that its feature is held by: for the counter that pays, or for its level. */
+export const useFollowsClass = (use: FeatureUse) => use.cost !== undefined || needsClassLevel(use);
 
 /** Whether a use rests on a number of its card: one to roll or to show, or the DC or bonus of its tests. */
 export function printedNeeds({ steps, effect }: UseRules & { effect?: FeatureEffect }): { dice: boolean; dc: boolean; attack: boolean } {

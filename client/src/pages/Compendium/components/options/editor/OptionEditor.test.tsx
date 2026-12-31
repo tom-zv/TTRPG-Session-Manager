@@ -145,7 +145,7 @@ describe("Option editor", () => {
     await user.clear(step.getByRole("combobox", { name: "Healing" }));
     await user.type(step.getByRole("combobox", { name: "Healing" }), "printed");
     await user.click(step.getByRole("button", { name: "Done" }));
-    expect(mend.getByText("Self · Heals printed dice Hit Points")).toBeVisible();
+    expect(mend.getByText("Self · Heals printed amount Hit Points")).toBeVisible();
     expect(mend.getByRole("note")).toHaveTextContent("The card prints no dice. Enter them under Feature dice.");
     await user.click(mend.getByRole("button", { name: "+ what it leaves" }));
     const effect = within(screen.getByRole("dialog"));

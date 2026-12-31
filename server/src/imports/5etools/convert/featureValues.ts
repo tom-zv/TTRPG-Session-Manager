@@ -24,6 +24,10 @@ const dc = (abilities: PcAbility[], label?: string, from?: number): PcCatalogFea
 const spellDc = (ability: PcAbility): PcCatalogFeatureValue => ({ kind: "dc", spell: true, abilities: [ability] });
 const attack = (abilities: PcAbility[], label?: string): PcCatalogFeatureValue => ({ kind: "attack", abilities, ...(label ? { label } : {}) });
 
+/** A plain number that grows in steps. */
+const numberByClass = (label: string, steps: Array<[level: number, value: number]>): PcCatalogFeatureValue =>
+  ({ kind: "number", label, by: "classLevel", steps: steps.map(([level, value]) => ({ level, value })) });
+
 /** A DC by the ability that feat's own increase was answered with. */
 const increased = (feat: string, abilities: PcAbility[]): PcCatalogFeatureValue => ({ kind: "dc", abilities, answeredBy: feat });
 
@@ -84,6 +88,7 @@ const arcaneDice = (count: number): PcCatalogFeatureValue =>
   ({ kind: "dice", by: "classLevel", steps: ([[3, 6], [10, 8], [15, 10], [18, 12]] as const).map(([level, faces]) => ({ level, count, faces })) });
 const intDc = dc(["int"]), maneuverDc = dc(["str", "dex"]);
 
+const stormNumber = (label: string) => numberByClass(label, [[3, 2], [5, 3], [10, 4], [15, 5], [20, 6]]);
 const plusLevel = (level: number) => [byClass(10, [[level, 1]], { plus: "classLevel" })];
 const starForm = (level: number) => [byClass(8, [[level, 1], [10, 2]], { plus: "wis" })];
 const starArrow = (level: number) => [...starForm(level), attack(["wis"])];
@@ -127,6 +132,9 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:vitality of the tree|barbarian|xphb|world tree|xphb|3|xphb": [byClass(6, [[3, 2], [9, 3], [16, 4]], { label: "Life-Giving Force" })],
   "subclassFeature:storm aura|barbarian|phb|storm herald|xge|3|xge": [dc(["con"])],
   "subclassFeature:sea|barbarian|phb|storm herald|xge|3|xge": [byClass(6, [[3, 1], [10, 2], [15, 3], [20, 4]]), dc(["con"])],
+  "subclassFeature:desert|barbarian|phb|storm herald|xge|3|xge": [stormNumber("Fire damage")],
+  "subclassFeature:tundra|barbarian|phb|storm herald|xge|3|xge": [stormNumber("Temporary Hit Points")],
+  "subclassFeature:desert|barbarian|phb|storm herald|xge|14|xge": [dc(["con"])],
   "subclassFeature:sea|barbarian|phb|storm herald|xge|14|xge": [dc(["con"])],
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|14|xge": [dc(["con"])],
   "subclassFeature:infectious fury|barbarian|phb|beast|tce|10|tce": [dc(["con"])],
@@ -199,6 +207,7 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:psionic strike|fighter|xphb|psi warrior|xphb|3|xphb": psionicStrike,
   "subclassFeature:psionic strike|fighter|phb|psi warrior|tce|3|tce": psionicStrike,
   "subclassFeature:group recovery|fighter|xphb|banneret|frhof|3|frhof": [byClass(4, [[3, 1]], { plus: "classLevel" })],
+  "subclassFeature:fighting spirit|fighter|phb|samurai|xge|3|xge": [numberByClass("Temporary Hit Points", [[3, 5], [10, 10], [15, 15]])],
   "subclassFeature:reclaim potential|fighter|phb|echo knight|egw|15|egw": [byClass(6, [[15, 2]], { plus: "con" })],
   "optionalFeature:trip attack|xphb": [maneuverDc],
   "optionalFeature:trip attack|phb": [maneuverDc],
@@ -209,6 +218,7 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "optionalFeature:heroic leap|wow": [growing(SUPERIORITY), maneuverDc],
   "optionalFeature:sweeping attack|xphb": [growing(SUPERIORITY)],
   "optionalFeature:sweeping attack|phb": [growing(SUPERIORITY)],
+  "optionalFeature:rally|xphb": [growing(SUPERIORITY)],
   "optionalFeature:rally|phb": [growing(SUPERIORITY, { plus: "cha" })],
   "optionalFeature:fire rune|tce": [dc(["con"])],
   "optionalFeature:stone rune|tce": [dc(["con"])],
@@ -233,8 +243,7 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   // UATheMysticClass p. 1: the disciplines' DC and attack, and the psi limit column of the class.
   "classFeature:psionics|mystic|uathemysticclass|1|uathemysticclass": [
     dc(["int"], "Discipline"), attack(["int"], "Discipline"),
-    { kind: "number", label: "Psi limit", by: "classLevel",
-      steps: [{ level: 1, value: 2 }, { level: 3, value: 3 }, { level: 5, value: 5 }, { level: 7, value: 6 }, { level: 9, value: 7 }] },
+    numberByClass("Psi limit", [[1, 2], [3, 3], [5, 5], [7, 6], [9, 7]]),
   ],
   "species:aasimar|xphb": [healingHands, necroticShroud],
   "species:aasimar|mpmm": [healingHands],

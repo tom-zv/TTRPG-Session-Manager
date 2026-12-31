@@ -23,9 +23,9 @@ const priced = (use: FeatureUse) => {
 
 /** The numbers a use rests on that no card of this option can show, whoever holds it. */
 function missingNumbers(draft: OptionDraft, use: FeatureUse): string[] {
-  const needs = printedNeeds(use), prints = (kind: "dice" | "dc" | "attack") => draft.featureValues?.some(value => value.kind === kind && isFilledValue(value));
+  const needs = printedNeeds(use), prints = (kind: "dice" | "number" | "dc" | "attack") => draft.featureValues?.some(value => value.kind === kind && isFilledValue(value));
   return [
-    ...(needs.dice && !draft.featureDice?.length && !prints("dice")
+    ...(needs.dice && !draft.featureDice?.length && !prints("dice") && !prints("number")
       ? [`The card prints no dice. ${ruleFields(draft).includes("featureDice") ? "Enter them under Feature dice" : "Write the amount in the step instead"}.`] : []),
     ...(needs.dc && !prints("dc") ? ["The card prints no DC. Choose its ability under Save DC."] : []),
     ...(needs.attack && !prints("attack") ? ["The card prints no attack bonus. Choose its ability under Attack bonus."] : []),

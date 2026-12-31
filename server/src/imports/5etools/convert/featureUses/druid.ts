@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { defend, minutes, remind, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
-import { one, type ClassUses } from "./shared.js";
+import { LEVEL, one, type ClassUses } from "./shared.js";
 
 type DruidEffect = NonNullable<FeatureUse["effect"]>;
 const wildShape = (amount: number) => ({ cost: { pool: "wild-shape", amount } });
@@ -99,8 +99,8 @@ export const druid: ClassUses = {
     steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { printed: true } }] }],
   }],
   "subclassFeature:symbiotic entity|druid|phb|spores|tce|2|tce": [{
-    key: "symbiosis", name: "Symbiotic Entity", timing: "action", ...wildShape(1), note: "The Temporary Hit Points are 4 times your Druid level.",
-    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }, { on: "always", kind: "effect" }] }],
+    key: "symbiosis", name: "Symbiotic Entity", timing: "action", ...wildShape(1),
+    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { plus: [{ of: "classLevel", times: 4 }] } }, { on: "always", kind: "effect" }] }],
     effect: { duration: minutes(10), endsWithoutTempHp: true, ...remind("Halo of Spores rolls its die twice. Melee weapon hits deal 1d6 more Necrotic damage. Ends when you use Wild Shape again.") },
   }],
   "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": [{
@@ -129,10 +129,10 @@ export const druid: ClassUses = {
 
   "subclassFeature:spirit totem|druid|phb|shepherd|xge|2|xge": [
     totem("bear", "Bear", "Within 30 feet of the spirit you and your allies have Advantage on Strength checks and Strength saves.",
-      [{ targets: { who: "creatures", count: null }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }],
-      "The spirit appears at a point you see within 60 feet. Those you choose within 30 feet of it get Temporary Hit Points: 5 and your Druid level."),
+      [{ targets: { who: "creatures", count: null }, test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 5 }, ...LEVEL } }] }],
+      "The spirit appears at a point you see within 60 feet. Those you choose within 30 feet of it are strengthened."),
     totem("hawk", "Hawk", "Your Reaction gives Advantage to an attack roll against a target within 30 feet of the spirit. There you and your allies have Advantage on Perception checks.", []),
-    totem("unicorn", "Unicorn", "You and your allies have Advantage on checks to detect creatures within 30 feet of the spirit. When your spell cast with a slot heals anybody, those you choose there regain your Druid level.",
-      [{ when: ["trigger"], targets: { who: "creatures", count: null }, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }] }]),
+    totem("unicorn", "Unicorn", "You and your allies have Advantage on checks to detect creatures within 30 feet of the spirit. When your spell cast with a slot heals anybody, those you choose there are healed too.",
+      [{ when: ["trigger"], targets: { who: "creatures", count: null }, test: null, results: [{ on: "always", kind: "heal", amount: LEVEL }] }]),
   ],
 };

@@ -102,6 +102,11 @@ export const rogue: ClassUses = {
   "subclassFeature:strike fear|rogue|xphb|scion of the three|frhof|9|frhof": [strike("terrify", "Terrify", 1, "wis",
     { duration: minutes(1), ...impose("frightened"), ...repeat("wis"), ...remind("The Rogue has Advantage on attack rolls against it.") })],
 
+  "subclassFeature:aura of malevolence|rogue|xphb|scion of the three|frhof|13|frhof": [{
+    key: "malevolence", name: "Aura of Malevolence", steps: [gives(some, { kind: "damage", damageTypes: ["necrotic", "poison", "psychic"], amount: { plus: [{ of: "int" }] } })],
+    note: "As you teleport with Bloodthirst. Those you choose within 10 feet of the space you left or of the one you reach. The type your Dread Allegiance resists. Ignores Resistance. Nothing without an Intelligence modifier of 1 or more.",
+  }],
+
   "subclassFeature:panache|rogue|xphb|swashbuckler|wow|9|wow": [
     strike("goad", "Goad", 1, "wis", { duration: next("target", "end"), ...remind("Disadvantage on attack rolls against anybody but the Rogue, and no Opportunity Attacks on others.") }),
     { ...strike("awe", "Awe", 3, "wis", { duration: next("source", "end"), ...impose("charmed") }, "Those you choose within 30 feet."), steps: [saves("wis", some, effect)] },

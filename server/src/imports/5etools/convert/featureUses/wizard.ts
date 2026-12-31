@@ -1,11 +1,11 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import type { UseStep } from "shared/domain/dnd5e/useRules.js";
+import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
 import { allBut, defend, impose, manual, minutes, next, remind } from "../../encounterEffects/spellVariants.js";
-import { one, type ClassUses } from "./shared.js";
+import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
 const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
-const byHand = (kind: "heal" | "tempHp") => ({ on: "always", kind, amount: "byHand" }) as const;
+const gains = (kind: "heal" | "tempHp", amount: Amount | "byHand") => ({ on: "always", kind, amount }) as const;
 
 const bladesong = (text: string, note: string): FeatureUse => ({
   key: "bladesong", name: "Bladesong", timing: "bonus action", cost: { pool: "bladesong", amount: 1 }, note, steps: [onSelf],
@@ -44,8 +44,8 @@ export const wizard: ClassUses = {
     "Without medium or heavy armor and without a shield.")],
 
   "subclassFeature:durable summons|wizard|xphb|conjurer|au|6|au": [{
-    key: "durable", name: "Durable Summons", note: "When a creature that you summon or create by a Conjuration spell with a slot appears. The Temporary Hit Points are twice your Wizard level.",
-    steps: [{ targets: one, test: null, results: [byHand("tempHp"), { on: "always", kind: "effect" }] }],
+    key: "durable", name: "Durable Summons", note: "When a creature that you summon or create by a Conjuration spell with a slot appears.",
+    steps: [{ targets: one, test: null, results: [gains("tempHp", { plus: [{ of: "classLevel", times: 2 }] }), { on: "always", kind: "effect" }] }],
     effect: { duration: manual, endsWithoutTempHp: true, ...defend({ resist: allBut("force", "necrotic", "psychic", "radiant") }) },
   }],
 
@@ -61,16 +61,16 @@ export const wizard: ClassUses = {
   }],
 
   "subclassFeature:harvest undead|wizard|xphb|necromancer|au|10|au": [{
-    key: "harvest", name: "Harvest Undead", timing: "reaction", note: "Right after damage leaves you Bloodied, but not at 0. An Undead you control and see drops to 0 Hit Points: set that by hand. You regain your Wizard level.",
-    steps: [{ targets: { who: "self" }, test: null, results: [byHand("heal")] }],
+    key: "harvest", name: "Harvest Undead", timing: "reaction", note: "Right after damage leaves you Bloodied, but not at 0. An Undead you control and see drops to 0 Hit Points: set that by hand.",
+    steps: [{ targets: { who: "self" }, test: null, results: [gains("heal", LEVEL)] }],
   }],
   "subclassFeature:death's master|wizard|xphb|necromancer|au|14|au": [{
-    key: "bolster", name: "Bolster Undead", timing: "bonus action", cost: { pool: "bolster-undead", amount: 1 }, note: "While you hold your spellbook. Undead that your Necromancy spells made or summoned, within 60 feet. The Temporary Hit Points are your Wizard level.",
-    steps: [{ targets: { who: "creatures", count: null, creatureTypes: ["undead"] }, test: null, results: [byHand("tempHp")] }],
+    key: "bolster", name: "Bolster Undead", timing: "bonus action", cost: { pool: "bolster-undead", amount: 1 }, note: "While you hold your spellbook. Undead that your Necromancy spells made or summoned, within 60 feet.",
+    steps: [{ targets: { who: "creatures", count: null, creatureTypes: ["undead"] }, test: null, results: [gains("tempHp", LEVEL)] }],
   }],
   "subclassFeature:grim harvest|wizard|phb|necromancy|phb|2|phb": [{
     key: "grim-harvest", name: "Grim Harvest", limit: "turn", note: "When your spell of level 1 or higher kills, but not for a Construct or an Undead. You regain twice the spell's level, or three times for a Necromancy spell.",
-    steps: [{ targets: { who: "self" }, test: null, results: [byHand("heal")] }],
+    steps: [{ targets: { who: "self" }, test: null, results: [gains("heal", "byHand")] }],
   }],
   "subclassFeature:command undead|wizard|phb|necromancy|phb|14|phb": [{
     key: "command-undead", name: "Command Undead", timing: "action", note: "One Undead you see within 60 feet. Intelligence 8 or higher: Advantage on the save. One that succeeds is safe from this for good. End your earlier one.",
@@ -87,6 +87,15 @@ export const wizard: ClassUses = {
   "subclassFeature:arcane deflection|wizard|phb|war|xge|2|xge": [{
     key: "deflect", name: "Arcane Deflection", timing: "reaction", note: "When an attack hits you: +2 AC against it. When you fail a save: +4 to it.", steps: [onSelf],
     effect: { duration: next("source", "end"), ...remind("You cast no spells but cantrips.") },
+  }],
+  "subclassFeature:deflecting shroud|wizard|phb|war|xge|14|xge": [{
+    key: "shroud", name: "Deflecting Shroud", with: "deflect", note: "Those you choose and see within 60 feet.",
+    steps: [{ targets: { who: "creatures", count: { base: 3 } }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: HALF_LEVEL }] }],
+  }],
+  // The sheet's own screen counts the surges, so the use has no counter to spend from.
+  "subclassFeature:power surge|wizard|phb|war|xge|6|xge": [{
+    key: "surge", name: "Power Surge", limit: "turn", note: "When your Wizard spell damages somebody. Spend the surge on the sheet.",
+    steps: [{ targets: one, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: HALF_LEVEL }] }],
   }],
   // What it costs is the summoning. The spells cast through it have a counter of their own.
   "subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce": [{

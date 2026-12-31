@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { printedNeeds, termsOfUse, validateFeatureUses, type FeatureUse } from "./featureUse.js";
+import { printedNeeds, termsOfUse, useFollowsClass, validateFeatureUses, type FeatureUse } from "./featureUse.js";
 import { validateSpellCast } from "./spellCast.js";
 
 const heal = { key: "mend", name: "Mend", timing: "bonus action", cost: { pool: "breath", amount: 2 }, endsConcentration: true,
@@ -88,4 +88,9 @@ test("an amount can add numbers of its holder to dice, a number or the printed d
   expect(spell.ok ? [] : spell.issues.map(issue => issue.path)).toEqual(["steps.0.results.0.amount.plus"]);
   // Known before anybody enters it, so it can be paid for by the Hit Point.
   expect(paths({ ...amount(plus({ of: "classLevel" })), cost: { pool: "breath", per: { hp: 1 } } })).toEqual([]);
+});
+
+test("a use follows one class for its counter or for an amount by its level", () => {
+  const [free, byLevel, byWisdom] = [{ printed: true }, { plus: [{ of: "classLevel" }] }, { plus: [{ of: "wis" }] }].map(value => ({ ...amount(value), cost: undefined }) as FeatureUse);
+  expect([free, byLevel, byWisdom, { ...free, cost: { pool: "runes", amount: 1 } }].map(useFollowsClass)).toEqual([false, true, false, true]);
 });

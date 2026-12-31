@@ -118,19 +118,21 @@ function currentValues(feature: PcFeature, build: PcBuild, numbers: Numbers): Fe
 }
 
 export interface PcFeaturePrint {
+  /** Without a `count` it is the plain number in `plus`. */
   dice?: { count: number; faces: number; plus: number };
   dc?: number;
   attack?: number;
 }
 
-/** What a use of the feature can rest on: the dice, the DC and the attack bonus of its card, where it shows one of that kind. */
+/** What a use of the feature can rest on: the dice, or the plain number of a card without dice, the DC and the attack bonus of its card, where it shows one of that kind. */
 export function pcFeaturePrint(feature: PcFeature, build: PcBuild, numbers: Numbers): PcFeaturePrint {
   const values = currentValues(feature, build, numbers);
   const die = pcFeatureDice(feature, build.classes);
   const dice = [...die ? [{ ...die, plus: 0 }] : [], ...values.flatMap(value => value.kind === "dice" ? [{ count: value.count, faces: value.faces, plus: value.plus }] : [])];
   const only = <T,>(found: T[]) => found.length === 1 ? found[0] : undefined;
-  const number = (kind: "dc" | "attack") => only(values.flatMap(value => value.kind === kind ? [value.value] : []));
-  return { dice: only(dice), dc: number("dc"), attack: number("attack") };
+  const number = (kind: "dc" | "attack" | "number") => only(values.flatMap(value => value.kind === kind ? [value.value] : []));
+  const plain = dice.length ? undefined : number("number");
+  return { dice: plain === undefined ? only(dice) : { count: 0, faces: 0, plus: plain }, dc: number("dc"), attack: number("attack") };
 }
 
 /** The die and the values a held feature shows now, one short text each: `1d8`, `1d10+5`, `Breath Weapon DC 13`. */

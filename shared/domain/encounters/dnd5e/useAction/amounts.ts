@@ -30,13 +30,14 @@ export function grown({ base, perLevel = 0 }: Growing, { level, castLevel, chara
 
 /** What a feature's card and its holder give an amount. */
 export interface HolderNumbers {
+  /** Without a `count` it is the plain number in `plus`. */
   dice?: { count: number; faces: number; plus: number };
   number: (of: AddedNumber["of"]) => number;
 }
 
 /** A feature's amount in plain dice and a number. */
 export function plainAmount({ printed, plus, ...own }: Amount, { dice: card, number }: HolderNumbers): Amount {
-  const dice = printed && card ? { base: card.count, sides: card.faces } : own.dice;
+  const dice = printed && card?.count ? { base: card.count, sides: card.faces } : own.dice;
   const added = (own.flat?.base ?? 0) + (printed && card ? card.plus : 0) + (plus ?? []).reduce((sum, { of, times = 1 }) => sum + Math.floor(number(of) * times), 0);
   const flat = plus && !dice ? Math.max(1, added) : added;
   return { ...own, ...(dice && { dice }), ...((flat || own.flat) && { flat: { base: flat } }) };

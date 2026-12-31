@@ -180,7 +180,7 @@ const isExtraOf = (extra: Pick<HeldUse, "feature" | "use">, main: Pick<HeldUse, 
 export const extrasOf = (sheet: HeldSheet, main: Pick<HeldUse, "feature" | "use">) => heldUses(sheet).filter(held => isExtraOf(held, main));
 
 /** The die beside an effect's name: "d8", or in full "2d6+3". */
-const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) => `${count > 1 || plus ? count : ""}d${faces}${plus > 0 ? `+${plus}` : plus || ""}`;
+const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) => !count ? String(plus) : `${count > 1 || plus ? count : ""}d${faces}${plus > 0 ? `+${plus}` : plus || ""}`;
 
 /** The rules with every number of the card and its holder filled in. A later step keeps those of the use. */
 const withNumbers = ({ steps, effect, note }: FeatureUse, numbers: HolderNumbers): UseRules => ({

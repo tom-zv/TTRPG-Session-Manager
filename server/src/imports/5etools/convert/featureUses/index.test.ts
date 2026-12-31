@@ -35,6 +35,8 @@ function pinnedRows(): PcCatalogImportRow[] {
 function unshown(key: string, { uses = [], featureDice, featureValues = [] }: PcCatalogMetadata): string[] {
   const shown = { dice: featureDice ? 1 : 0, dc: 0, attack: 0 };
   for (const value of featureValues) if (value.kind !== "number") shown[value.kind]++;
+  // A card without dice shows its one plain number instead.
+  if (!shown.dice) shown.dice = featureValues.filter(({ kind }) => kind === "number").length;
   return uses.map(printedNeeds).flatMap(needs => (["dice", "dc", "attack"] as const).filter(number => needs[number] && shown[number] !== 1)
     .map(number => `${key}: its card shows ${shown[number]} of ${number}`));
 }

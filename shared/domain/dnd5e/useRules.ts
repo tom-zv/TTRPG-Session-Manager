@@ -71,7 +71,7 @@ export interface Amount {
   flat?: Growing;
   /** A spell's: adds the caster's spellcasting ability modifier. */
   modifier?: true;
-  /** A feature's: the dice its card shows, in place of dice and a number of its own. */
+  /** A feature's: the dice its card shows, or its one plain number where it shows none, in place of dice and a number of its own. */
   printed?: true;
   /** A feature's: numbers of its holder, added to the rest. Without dice the whole is never less than 1. */
   plus?: AddedNumber[];

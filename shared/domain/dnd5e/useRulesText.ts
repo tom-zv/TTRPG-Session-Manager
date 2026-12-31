@@ -64,7 +64,7 @@ const addedText = ({ of, times = 1 }: AddedNumber, className = "class") => `${ti
 /** Its own dice and number, or with `perLevel` what each level adds: "2d8 + modifier", "1d6". Empty when that is nothing. `className`: of the class that has the feature. */
 export function amountText({ dice, flat, modifier, printed, plus = [] }: Amount, key: keyof Growing = "base", className?: string): string {
   const own = key === "base";
-  return [own && printed && "printed dice", dice?.[key] && [dice.sides, dice.orSides].filter(Boolean).map(sides => `${dice[key]}d${sides}`).join(" or "), flat?.[key], own && modifier && "modifier", ...own ? plus.map(added => addedText(added, className)) : []].filter(Boolean).join(" + ")
+  return [own && printed && "printed amount", dice?.[key] && [dice.sides, dice.orSides].filter(Boolean).map(sides => `${dice[key]}d${sides}`).join(" or "), flat?.[key], own && modifier && "modifier", ...own ? plus.map(added => addedText(added, className)) : []].filter(Boolean).join(" + ")
     || (own ? "0" : "");
 }
 

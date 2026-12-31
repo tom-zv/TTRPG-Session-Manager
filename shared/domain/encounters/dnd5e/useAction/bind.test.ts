@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
 import type { PcFeatureId, PcManualPoolId, PcSheet } from "../../../../DTO/pcSheets/types.js";
 import type { FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
@@ -108,12 +109,13 @@ test("a counter without a limit pays any price, one with a limit no more than it
 });
 
 describe("an amount that follows its holder", () => {
+  const DIE: PcCatalogFeatureValue = { kind: "dice", by: "characterLevel", steps: [{ level: 1, count: 1, faces: 8 }] };
   /** A level 7 character: 5 levels in the class of the fixture and 2 in another. */
-  const held = (amount: Amount, by: 0 | 1 | null = 0, more: Partial<FeatureUse> = {}) => {
+  const held = (amount: Amount, by: 0 | 1 | null = 0, more: Partial<FeatureUse> = {}, shows: PcCatalogFeatureValue[] = [DIE]) => {
     const sheet = pcCastingFixture("shadow"), { build } = sheet;
     build.classes = [{ ...build.classes[0], level: 5 }, { ...build.classes[0], id: "second" as never, level: 2 }];
     build.features.push({ id: "rally" as PcFeatureId, name: "Rally", category: "class", ...(by !== null && { classId: build.classes[by].id }), choices: [], paragraphs: [],
-      source: { name: "Rally", catalogId: 7, applied: [pcFeatureValueMark({ kind: "dice", by: "characterLevel", steps: [{ level: 1, count: 1, faces: 8 }] })] } });
+      source: { name: "Rally", catalogId: 7, applied: shows.map(pcFeatureValueMark) } });
     const calculated = calculatePcSheetPreview(sheet);
     const abilities = { ...calculated.abilities, wis: { score: 16, modifier: 3 }, cha: { score: 6, modifier: -2 } };
     const uses: FeatureUse[] = [{ key: "rally", name: "Rally", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount }] }], ...more }];
@@ -140,6 +142,14 @@ describe("an amount that follows its holder", () => {
     expect(amountOf({ flat: { base: 5 }, plus: [{ of: "wis" }, { of: "proficiency" }] })).toEqual(flat(11));
     expect(amountOf({ dice: { base: 2, sides: 6 }, plus: [{ of: "classLevel" }] })).toEqual({ dice: { base: 2, sides: 6 }, ...flat(5) });
     expect(amountOf({ printed: true, plus: [{ of: "classLevel", times: 0.5 }] })).toEqual({ dice: { base: 1, sides: 8 }, ...flat(2) });
+  });
+
+  test("takes the one plain number of a card without dice, at the level of its class", () => {
+    const grows: PcCatalogFeatureValue = { kind: "number", by: "classLevel", steps: [{ level: 1, value: 2 }, { level: 5, value: 3 }] };
+    expect([amountOf({ printed: true }, 0, {}, [grows]), amountOf({ printed: true }, 1, {}, [grows])]).toEqual([flat(3), flat(2)]);
+    expect(amountOf({ printed: true, plus: [{ of: "wis" }] }, 0, {}, [grows])).toEqual(flat(6));
+    expect(amountOf({ printed: true }, 0, {}, [DIE, grows])).toEqual({ dice: { base: 1, sides: 8 } });
+    expect(held({ printed: true }, 0, {}, [grows, grows])).toMatchObject({ ok: false, message: expect.stringContaining("shows no number") as string });
   });
 
   test("is at least 1 without dice, and lowers dice by a low modifier", () => {

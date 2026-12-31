@@ -73,17 +73,17 @@ test("tags come from the steps and the effect, and the rest were added by a pers
     .toEqual({ damageTypes: ["cold"], saves: [], conditions: ["prone"], attack: "melee" });
 });
 
-test("the rules of a feature speak of its user, and name the printed dice", () => {
+test("the rules of a feature speak of its user, and name the printed amount", () => {
   const breath: UseStep = { when: ["cast", "casterTurnStart"], targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "melee" },
     results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { printed: true } }] };
-  expect(stepText(breath, { level: 0, owner: "feature" })).toBe("On the use or at the start of the user’s turn · 1 creature · Melee attack · printed dice fire");
+  expect(stepText(breath, { level: 0, owner: "feature" })).toBe("On the use or at the start of the user’s turn · 1 creature · Melee attack · printed amount fire");
   expect(lastingText({ duration: { kind: "nextTurn", anchor: "source", boundary: "start" } }, "feature")).toMatch(/user’s next turn/);
 });
 
 test("what a feature adds is said as its rule, with the class where that is known", () => {
   const step = (amount: Amount): UseStep => ({ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount }] });
   const text = (amount: Amount, className?: string) => stepText(step(amount), { level: 0, owner: "feature", className });
-  expect(text({ printed: true, plus: [{ of: "classLevel", times: 0.5 }] }, "Fighter")).toBe("Self · Heals printed dice + half Fighter level Hit Points");
+  expect(text({ printed: true, plus: [{ of: "classLevel", times: 0.5 }] }, "Fighter")).toBe("Self · Heals printed amount + half Fighter level Hit Points");
   expect(text({ plus: [{ of: "classLevel", times: 4 }] })).toBe("Self · Heals 4 × class level Hit Points");
   expect(text({ flat: { base: 5 }, plus: [{ of: "con" }, { of: "proficiency" }] })).toBe("Self · Heals 5 + Constitution modifier + Proficiency Bonus Hit Points");
 });

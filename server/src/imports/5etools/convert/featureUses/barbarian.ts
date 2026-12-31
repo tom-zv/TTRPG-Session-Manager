@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, type ClassUses } from "./shared.js";
+import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
 type RageEffect = NonNullable<FeatureUse["effect"]>;
 /** The damage it adds stands on the sheet. Whether it goes on at the end of a turn is the table's to say. */
@@ -89,7 +89,7 @@ export const barbarian: ClassUses = {
     { key: "ram", name: "Ram", rules: remind("Your melee hits can knock a Large or smaller creature Prone.") },
   ] })],
   "subclassFeature:vitality of the tree|barbarian|xphb|world tree|xphb|3|xphb": [
-    { key: "vitality-surge", name: "Vitality Surge", with: "rage", note: "As many as your Barbarian level.", steps: [gives(self, { kind: "tempHp", amount: "byHand" })] },
+    { key: "vitality-surge", name: "Vitality Surge", with: "rage", steps: [gives(self, { kind: "tempHp", amount: LEVEL })] },
     { key: "life-giving", name: "Life-Giving Force", limit: "turn", note: "At the start of your turn while you rage. Somebody else within 10 feet.",
       steps: [gives(one, { kind: "tempHp", amount: { printed: true } }, effect)],
       effect: { duration: manual, endsWithoutTempHp: true, losesTempHp: true, ...remind("End this with the Rage of whoever gave it.") } },
@@ -130,8 +130,14 @@ export const barbarian: ClassUses = {
     { limit: "turn", note: "The first creature you hit on your turn while you rage." })],
   "subclassFeature:sea|barbarian|phb|storm herald|xge|3|xge": stormAura("sea", "Sea", "Somebody else within 10 feet whom you see, not behind total cover.",
     [saves("dex", one, { kind: "damage", damageTypes: ["lightning"], amount: { printed: true }, half: true })]),
-  "subclassFeature:tundra|barbarian|phb|storm herald|xge|3|xge": stormAura("tundra", "Tundra", "Those you choose within 10 feet, not behind total cover. 2 each, at Barbarian level 5 3, at 10 4, at 15 5 and at 20 6.",
-    [gives(some, { kind: "tempHp", amount: "byHand" })]),
+  "subclassFeature:tundra|barbarian|phb|storm herald|xge|3|xge": stormAura("tundra", "Tundra", "Those you choose within 10 feet, not behind total cover.",
+    [gives(some, { kind: "tempHp", amount: { printed: true } })]),
+  "subclassFeature:desert|barbarian|phb|storm herald|xge|3|xge": stormAura("desert", "Desert", "Everybody else within 10 feet, not behind total cover.",
+    [gives(some, { kind: "damage", damageTypes: ["fire"], amount: { printed: true } })]),
+  "subclassFeature:desert|barbarian|phb|storm herald|xge|14|xge": [{
+    key: "raging-desert", name: "Raging Storm: Desert", timing: "reaction", note: "Right after a creature in your Storm Aura hits you with an attack.",
+    steps: [saves("dex", one, { kind: "damage", damageTypes: ["fire"], amount: HALF_LEVEL })],
+  }],
   "subclassFeature:sea|barbarian|phb|storm herald|xge|14|xge": [{
     key: "raging-sea", name: "Raging Storm: Sea", timing: "reaction", note: "On a hit against a creature in your Storm Aura.",
     steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") },
@@ -143,8 +149,8 @@ export const barbarian: ClassUses = {
   "subclassFeature:zealous presence|barbarian|phb|zealot|xge|10|xge": [zealousPresence("Others within 60 feet who hear you.")],
 
   "subclassFeature:form of the beast|barbarian|phb|beast|tce|3|tce": [{
-    key: "bite", name: "Bite: heal", limit: "turn", note: "On your turn, when your Bite damages a creature and you had less than half your Hit Points as it hit. As many as your Proficiency Bonus.",
-    steps: [gives(self, { kind: "heal", amount: "byHand" })],
+    key: "bite", name: "Bite: heal", limit: "turn", note: "On your turn, when your Bite damages a creature and you had less than half your Hit Points as it hit.",
+    steps: [gives(self, { kind: "heal", amount: { plus: [{ of: "proficiency" }] } })],
   }],
   "subclassFeature:infectious fury|barbarian|phb|beast|tce|10|tce": [{
     key: "infect", name: "Infectious Fury", cost: { pool: "infectious-fury", amount: 1 },
@@ -163,8 +169,8 @@ export const barbarian: ClassUses = {
     steps: [gives(one, effect)], effect: { duration: minutes(10), ...remind("Add 1d3 to every attack roll and ability check.") },
   }],
   "subclassFeature:reckless abandon|barbarian|phb|battlerager|scag|6|scag": [{
-    key: "abandon", name: "Reckless Abandon", limit: "turn", note: "With a Reckless Attack while you rage. As many as your Constitution modifier, at least 1.",
-    steps: [gives(self, { kind: "tempHp", amount: "byHand" }, effect)],
+    key: "abandon", name: "Reckless Abandon", limit: "turn", note: "With a Reckless Attack while you rage.",
+    steps: [gives(self, { kind: "tempHp", amount: { plus: [{ of: "con" }] } }, effect)],
     effect: { duration: manual, endsWithoutTempHp: true, losesTempHp: true, ...remind("End this with the Rage.") },
   }],
 

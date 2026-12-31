@@ -2,7 +2,7 @@ import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
 import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, type ClassUses } from "./shared.js";
+import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
 const secondWind: FeatureUse = {
   key: "second-wind", name: "Second Wind", timing: "bonus action", cost: { pool: "second-wind", amount: 1 },
@@ -21,8 +21,8 @@ const printed = { printed: true } as const;
 const once = (text: string, duration = YOUR_TURN): Effect => ({ duration, ...remind(`${text} End this once it is rolled.`) });
 
 const rally: FeatureUse = {
-  key: "heroic-rally", name: "Heroic Rally", limit: "turn", note: "At the start of your turn, with 1 Hit Point or more and at most half of them. 5 plus your Constitution modifier.",
-  steps: [gives(self, { kind: "heal", amount: "byHand" })],
+  key: "heroic-rally", name: "Heroic Rally", limit: "turn", note: "At the start of your turn, with 1 Hit Point or more and at most half of them.",
+  steps: [gives(self, { kind: "heal", amount: { flat: { base: 5 }, plus: [{ of: "con" }] } })],
 };
 const eldritchStrike: FeatureUse = {
   key: "eldritch-strike", name: "Eldritch Strike", note: "On a hit with a weapon.",
@@ -116,8 +116,8 @@ export const fighter: ClassUses = {
     effect: { duration: YOUR_TURN, ...remind("Advantage on attack rolls, ability checks and saves.") },
   }],
   "subclassFeature:rallying cry|fighter|phb|purple dragon knight (banneret)|scag|3|scag": [{
-    key: "rallying-cry", name: "Rallying Cry", with: "second-wind", note: "Up to three allies within 60 feet who see or hear you. As many as your Fighter level.",
-    steps: [gives({ who: "creatures", count: { base: 3 } }, { kind: "heal", amount: "byHand" })],
+    key: "rallying-cry", name: "Rallying Cry", with: "second-wind", note: "Up to three allies within 60 feet who see or hear you.",
+    steps: [gives({ who: "creatures", count: { base: 3 } }, { kind: "heal", amount: LEVEL })],
   }],
   "subclassFeature:reclaim potential|fighter|phb|echo knight|egw|15|egw": [{
     key: "reclaim", name: "Reclaim Potential", cost: { pool: "reclaim-potential", amount: 1 }, note: "When damage destroys your echo and you have no temporary Hit Points.",
@@ -125,8 +125,8 @@ export const fighter: ClassUses = {
   }],
   "subclassFeature:fighting spirit|fighter|phb|samurai|xge|3|xge": [{
     key: "fighting-spirit", name: "Fighting Spirit", timing: "bonus action", cost: { pool: "fighting-spirit", amount: 1 },
-    note: "Advantage on your weapon attack rolls this turn. 5 temporary Hit Points, at Fighter level 10 10 and at 15 15.",
-    steps: [gives(self, { kind: "tempHp", amount: "byHand" })],
+    note: "Advantage on your weapon attack rolls this turn.",
+    steps: [gives(self, { kind: "tempHp", amount: printed })],
   }],
   "subclassFeature:unwavering mark|fighter|phb|cavalier|xge|3|xge": [{
     key: "mark", name: "Unwavering Mark", note: "On a hit with a melee weapon.", steps: [gives(one, effect)],
@@ -172,8 +172,7 @@ export const fighter: ClassUses = {
   "optionalFeature:bait and switch|tce": [baitAndSwitch],
   "optionalFeature:evasive footwork|xphb": [maneuver("footwork", "Evasive Footwork", [gives(self, effect)], { timing: "bonus action", note: "Disengage is part of it.",
     effect: { duration: YOUR_TURN, ...remind("AC higher by the die that was rolled.") } })],
-  "optionalFeature:rally|xphb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: "byHand" })], { timing: "bonus action",
-    note: "An ally within 30 feet who sees or hears you. The die plus half your Fighter level, rounded down." })],
+  "optionalFeature:rally|xphb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: { ...printed, ...HALF_LEVEL } })], { timing: "bonus action", note: "An ally within 30 feet who sees or hears you." })],
   "optionalFeature:rally|phb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: printed })], { timing: "bonus action", note: "A friendly creature that sees or hears you." })],
   "optionalFeature:battle shout|wow": [maneuver("battle-shout", "Battle Shout", [gives(some, effect)], { timing: "bonus action", note: "Allies within 30 feet who hear you.",
     effect: { duration: YOUR_TURN, ...remind("Its next melee hit deals one Superiority Die more. End this once it is rolled.") } })],

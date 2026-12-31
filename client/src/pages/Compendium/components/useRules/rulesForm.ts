@@ -86,7 +86,7 @@ function readRoll(text: string): Roll | undefined {
     if (sides && roll.sides === undefined && (!orSides || count === or)) Object.assign(roll, { count: Number(count || 1), sides: Number(sides), ...(orSides && { orSides: Number(orSides) }) });
     else if (/^\d+$/.test(term) && roll.flat === undefined) roll.flat = Number(term);
     else if (/^mod(ifier)?$/.test(term) && !roll.modifier) roll.modifier = true;
-    else if (/^printed(?: dice)?$/.test(term) && !roll.printed) roll.printed = true;
+    else if (/^printed(?: amount)?$/.test(term) && !roll.printed) roll.printed = true;
     else {
       const added = readAdded(term);
       if (!added) return undefined;
@@ -127,7 +127,7 @@ function resultToForm(result: UseResult): ResultForm {
       const { amount } = result;
       return {
         ...form,
-        amount: amount === "full" ? WHOLE : amount === "byHand" ? BY_HAND : amountText(amount).replace("printed dice", PRINTED),
+        amount: amount === "full" ? WHOLE : amount === "byHand" ? BY_HAND : amountText(amount).replace("printed amount", PRINTED),
         growth: typeof amount === "object" ? amountText(amount, "perLevel") : "",
         ...(result.kind === "damage" ? { damageTypes: result.damageTypes, half: result.half === true } : { shared: result.shared === true }),
       };
