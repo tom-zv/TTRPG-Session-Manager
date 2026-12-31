@@ -1,6 +1,6 @@
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { BuildPack, Outcome } from "./packTypes.js";
-import { exclusions, features } from "./featureDecisions.js";
+import { decisions } from "./featureDecisions/index.js";
 
 const keyOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
 
@@ -14,11 +14,11 @@ export const buildPack: BuildPack = () => {
     return candidateId;
   }
 
-  for (const { reason, ids, key = "base" } of exclusions) {
+  for (const { reason, ids, key = "base" } of decisions.flatMap(({ exclusions }) => exclusions)) {
     for (const id of ids) review(id, { key, excluded: reason });
   }
 
-  const effects = features.map(feature => {
+  const effects = decisions.flatMap(({ features }) => features).map(feature => {
     const effectKey = keyOf(feature.name);
     const links = new Set<string>();
     function mapSources(ids: string[], variantKey?: string) {
