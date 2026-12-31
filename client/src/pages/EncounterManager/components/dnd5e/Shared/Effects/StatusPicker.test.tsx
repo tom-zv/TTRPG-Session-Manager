@@ -225,11 +225,11 @@ test("a search finds a spell beside a library effect with the same ID, and a hig
   const { user } = await board(true, snapshot);
   const hex = { kind: "spell", id: 42, revision: 6, origin: "imported", source: "XPHB", level: 1, bySlot: [{ from: 3, duration: { kind: "minutes", count: 480, anchor: "source", boundary: "start" } }],
     preset: { name: "Hex", concentration: true, duration: { kind: "minutes", count: 60, anchor: "source", boundary: "start" } } };
-  server.use(http.get("/api/dnd5e/effects", () => json([bless, hex])));
+  server.use(http.get("/api/dnd5e/effects", () => json([bless, { ...bless, id: 43, preset: { name: "Hag — Hex" } }, hex])));
   await user.click(button("Conditions and effects for Seren"));
   await screen.findByText("Bless");
   fireEvent.change(screen.getByLabelText("Search conditions and effects"), { target: { value: "hex" } });
-  expect(screen.queryByText("Bless")).toBeNull();
+  expect(listed("Matching effects")).toEqual(["Hex", "Hag — Hex"]);
   await user.click(screen.getByText("Hex"));
   expect(screen.getByLabelText("Slot level")).toHaveValue("1");
   await user.selectOptions(screen.getByLabelText("Slot level"), "4");

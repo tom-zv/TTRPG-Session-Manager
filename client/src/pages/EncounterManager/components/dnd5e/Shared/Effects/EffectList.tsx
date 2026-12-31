@@ -69,9 +69,11 @@ export function EffectList({ board, targets, actor, recipients, read, choose }: 
     listed.add(effectKey(effect));
     return [[effect, suggestions.get(effectKey(effect))] as const];
   });
+  /** So that a spell comes before all the creatures that cast it. */
+  const starts = (effect: EffectOffer) => Number(effect.preset.name.toLowerCase().startsWith(query.toLowerCase()));
   const suggestedRows = rows(suggested.map(({ effect }) => effect));
   const groups: [string, (readonly [EffectOffer, EffectSuggestion | undefined])[]][] = query
-    ? [["Matching effects", [...suggestedRows, ...rows(library)]]]
+    ? [["Matching effects", [...suggestedRows, ...rows([...library].sort((a, b) => starts(b) - starts(a)))]]]
     : [[`Suggested${actor ? ` for ${memberLabel(actor, viewer.isGm)}` : ""}`, suggestedRows],
       ["Favorites", rows(favorites.map(key => offered.get(key)))],
       ["Recently used", rows(recent.map(key => offered.get(key)))],
