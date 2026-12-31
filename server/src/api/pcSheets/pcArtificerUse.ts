@@ -28,7 +28,7 @@ export async function payForArtificer(
     events.push({ type: "setTempHp", values: { targetId, tempHp: artificerVitals.tempHp } });
   } else {
     const name = artificerReactionName(command.action);
-    if (!name || member.reactionUsed || !row.play) throw new Error("The reaction is unavailable.");
+    if (!name || authority.combat.reactionSpent || !row.play) throw new Error("The reaction is unavailable.");
     const { costs, pools, monk } = reactionPayment({ locked, input, row });
     const charge = inventory && "rowId" in command.action
       ? spentArtificerCharge(command.action.rowId, locked.inventory.items, inventory.items) : undefined;

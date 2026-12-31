@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, type ComponentProps } from "react";
+import { flipSpend, isSpent, type SpendMark, type Spends } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { usePcReactions, type ReactionBoard } from "../../../../api/dnd5e/encounters/query/useReactions.js";
@@ -24,6 +25,9 @@ export type NamedReactionsBoard = ReactionBoard & {
 /** Present on a running board only. Without it every mark is the plain circle. */
 export const NamedReactionsContext = createContext<NamedReactionsBoard | undefined>(undefined);
 
+/** What was spent on the board behind these rows. */
+export const SpendsContext = createContext<Spends | undefined>(undefined);
+
 type Props = Omit<ComponentProps<typeof ReactionMark>, "named"> & {
   entity: DnD5eEntity;
   name: string;
@@ -35,9 +39,11 @@ type Props = Omit<ComponentProps<typeof ReactionMark>, "named"> & {
  * The reaction mark of a row or tile. The GM and a character's controllers also see that it has named reactions
  * and which; everyone else gets the plain mark, with nothing that tells there is more.
  */
-export function EntityReaction({ entity, name, controls, ...props }: Omit<Props, "restriction">) {
+export function EntityReaction({ entity, name, controls, onMark, ...props }: Omit<Props, "restriction" | "used" | "onMark"> & { onMark?: (mark: SpendMark) => Promise<boolean> }) {
   const board = useContext(NamedReactionsContext);
-  const mark = { ...props, restriction: reactionRestriction(board?.effects, entity.instanceId) };
+  const spends = useContext(SpendsContext);
+  const mark = { ...props, used: isSpent({ spends }, entity, "reaction"),
+    onMark: onMark && (() => onMark(flipSpend({ spends }, entity, "reaction"))), restriction: reactionRestriction(board?.effects, entity.instanceId) };
   if (board && entity.role === "pc" && (board.gm || controls)) return <PcReactionMark board={board} entity={entity} name={name} {...mark} />;
   if (board?.gm && entity.role !== "pc") return <CreatureReactionMark board={board} entity={entity} name={name} {...mark} />;
   return <ReactionMark {...mark} />;

@@ -1,3 +1,4 @@
+import { reactionSeen } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect } from "vitest";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PrimalBeastAction } from "shared/DTO/pcSheets/ranger.js";
@@ -74,7 +75,7 @@ export async function beastCaster(route: BeastRoute) {
     const spell = calculated.spells.find(row => row.id === "shield")!;
     return t.send([{ type: "useReaction", values: { targetId: 0, key: `spell:${spell.sourceId}:shield`,
       payment: { kind: "slot", poolId }, override: false,
-      expected: { build: revisions.build, play: revisions.play, reactionUsed: false } } }]);
+      expected: { build: revisions.build, play: revisions.play, reaction: reactionSeen(await t.stored(), 0) } } }]);
   };
   const offer = async () => ({ id: (await t.history(true))[0].operationId, spell: (await t.beast())!.turn!.spell! });
   const word = async (poolId = slot) => {

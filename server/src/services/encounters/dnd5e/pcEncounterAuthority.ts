@@ -46,6 +46,7 @@ import { artificerBoardEffects, artificerFieldChange, releaseArtificerField, res
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { restoreWizardState, wizardChange, type WizardChange } from "./history/wizardHistory.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
 import { bindGuardian, bindSymbiosis, druidBoardArmor, druidBoardEffects } from "./druidBoard.js";
@@ -99,9 +100,9 @@ function lastingConditions(instance: DnD5eEntityState, now = Date.now()): PcCond
     condition.duration === null && condition.carry && !hasPcConditionExpired(condition.carry, now) ? [condition.carry] : []);
 }
 
-function combatProjection(instance: DnD5eEntityState) {
-  const { conditions, deathSaveSuccesses, deathSaveFailures, reactionUsed, isConcentrating } = instance;
-  return { conditions, deathSaveSuccesses, deathSaveFailures, ...(isStable(instance) && { stable: true as const }), reactionUsed, isConcentrating };
+function combatProjection(snapshot: Pick<DnD5eEncounterState, "spends">, instance: DnD5eEntityState) {
+  const { conditions, deathSaveSuccesses, deathSaveFailures, isConcentrating } = instance;
+  return { conditions, deathSaveSuccesses, deathSaveFailures, ...(isStable(instance) && { stable: true as const }), reactionSpent: isSpent(snapshot, instance, "reaction"), isConcentrating };
 }
 
 function boardArmor(row: PcSheetRow) {
@@ -115,7 +116,7 @@ function boundTurn(snapshot: DnD5eEncounterState, instanceId: number) {
 
 /** Read the actual recipient's board HP and conditions, even when the same template has several copies. */
 export function livePcAuthority(
-  snapshot: Pick<DnD5eEncounterState, "id" | "version">, instance: DnD5eEntityState, play: PcPlayState | null,
+  snapshot: Pick<DnD5eEncounterState, "id" | "version" | "spends">, instance: DnD5eEntityState, play: PcPlayState | null,
 ): Extract<PcSheetAuthority, { kind: "live" }> {
   return {
     kind: "live", encounterId: snapshot.id, instanceId: instance.instanceId, operationVersion: snapshot.version,
@@ -124,7 +125,7 @@ export function livePcAuthority(
       conditions: lastingConditions(instance), exhaustion: instance.exhaustion ?? play?.exhaustion ?? 0,
     },
     combat: {
-      ...combatProjection(instance),
+      ...combatProjection(snapshot, instance),
       conditions: instance.conditions?.filter(condition => condition.carry === undefined) ?? null,
     },
   };
@@ -1066,7 +1067,7 @@ export class PcEncounterAuthority {
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
           instance.inReserve !== previous.inReserve ? "sheet" :
           !(row.build && (pc.companion || pcDruid(row.build) || paladinOf(row.build)) && boundTurn(next, instance.instanceId) !== boundTurn(pc.live.snapshot, instance.instanceId)) &&
-          sameJson(combatProjection(instance), combatProjection(previous)) &&
+          sameJson(combatProjection(next, instance), combatProjection(pc.live.snapshot, previous)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";
         if (reason === "sheet") sheetChanges.push({ entityId, reason });

@@ -1,3 +1,5 @@
+import { flipSpend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { reactionSpent, reactionMark } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect, test } from "vitest";
 import type { EncounterHistory, HistoryCursor, HistoryEntry } from "shared/DTO/encounterHistory.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
@@ -95,7 +97,7 @@ function plain(pages: EncounterHistory[], rows: readonly HistoryEntry[]) {
   }, 1);
 }
 
-const TOLD = ["hp", "maxHp", "tempHp", "life", "deathSaves", "reaction", "concentration", "effect", "check", "turnCheck", "settledCheck", "turn"];
+const TOLD = ["hp", "maxHp", "tempHp", "life", "deathSaves", "spend", "concentration", "effect", "check", "turnCheck", "settledCheck", "turn"];
 const web = { name: "Web", saves: [{ anchor: "target", boundary: "end", ability: "con", dc: { kind: "fixed", value: 15 }, onSuccess: "endRecipient", onFailure: "continue" }] };
 
 test.each([[1, "status"], [2, "exact"], [3, "hidden"], [4, "status"]] as const)("Seed %i · a player reads the same pages whatever the GM does out of sight, with creature HP %s", async (seed, monsterHp) => {
@@ -106,13 +108,14 @@ test.each([[1, "status"], [2, "exact"], [3, "hidden"], [4, "status"]] as const)(
 
   async function outOfSight(schedule = false) {
     for (let left = Math.floor(secret() * 3); left > 0; left--) {
-      const state = await busy.board(), spy = state.entityStates.find(row => row.instanceId === SPY)!;
+      const state = await busy.board();
       const roster = (command: object) => ({ type: "roster", values: { expectedVersion: state.version, command } }) as DnD5eEncounterEvent;
       const plan: DnD5eEncounterEvent = { type: "schedule", values: { type: "create", id: state.schedule?.nextId ?? 1,
         plan: { text: "zzbell", round: state.currentRound + 9, repeat: false, count: null, side: "start" } } };
       private_++;
       await busy.act(schedule ? plan : pick<DnD5eEncounterEvent>([
-        damage(SPY, 1), { type: "heal", values: { targetId: SPY, amount: 1 } }, { type: "setReactionUsed", values: { targetId: SPY, used: !spy.reactionUsed } },
+        damage(SPY, 1), { type: "heal", values: { targetId: SPY, amount: 1 } }, reactionMark(state, SPY, !reactionSpent(state, SPY)),
+        { type: "setSpend", values: flipSpend(state, state.entityStates.find(row => row.instanceId === OGRE)!, "action") },
         { type: "effect", values: { type: "apply", source: SPY, targets: [{ instanceId: SPY }], preset: { name: "zzveil" } } } as unknown as DnD5eEncounterEvent,
         plan, roster({ type: "edit", instanceId: SPY, privateLabel: `zz${state.version}` }), roster({ type: "edit", instanceId: OGRE, privateLabel: `zz${state.version}` }),
       ], secret));
@@ -151,7 +154,7 @@ test.each([[1, "status"], [2, "exact"], [3, "hidden"], [4, "status"]] as const)(
     if (roll < .3) await real(t => t.advance(own ? t.player : t.gm, answer));
     else if (roll < .45) await real(t => t.play(damage(target, amount)));
     else if (roll < .52) await real(t => t.act({ type: "heal", values: { targetId: target, amount } }));
-    else if (roll < .6) await real(t => t.play({ type: "setReactionUsed", values: { targetId: pick([TESS]), used: step % 2 === 0 } }));
+    else if (roll < .6) await real(async t => t.play(reactionMark(await t.board(), TESS, step % 2 === 0)));
     else if (roll < .7) await real(t => t.act({ type: "effect", values: { type: "apply", source: OGRE, targets: [{ instanceId: target }], preset: web } } as unknown as DnD5eEncounterEvent));
     else {
       const [x, y] = await Promise.all(both.map(t => t.read({ mine: 1 })));
@@ -175,7 +178,7 @@ test("Mine finds an own action far behind others without an empty page, and a re
   const first = await t.play(damage(GUARD, 2));
   const gms: string[] = [];
   for (let count = 0; count < 7; count++) gms.push(await t.act(damage(TESS, 1)));
-  const second = await t.play({ type: "setReactionUsed", values: { targetId: FINN, used: true } });
+  const second = await t.play(reactionMark(await t.board(), FINN));
   await t.act(damage(OGRE, 1));
 
   const mine = await t.pages(1, 1);

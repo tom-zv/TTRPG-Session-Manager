@@ -23,9 +23,9 @@ export async function payForWizard(
   const events: DnD5eEncounterEvent[] = [];
   const { shape, tempHp, reaction } = wizardBoard;
   if (reaction) {
-    if (member.reactionUsed || pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
+    if (authority.combat.reactionSpent || pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
       conditions: member.conditions ?? [] })) throw new Error("Clearcasting requires an available Reaction.");
-    events.push({ type: "setReactionUsed", values: { targetId, used: true } });
+    events.push({ type: "setSpend", values: { targetId, kind: "reaction", used: true } });
   }
   if (shape === "start" && pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
     conditions: member.conditions ?? [] })) throw new Error("A character who cannot concentrate cannot use Shape-Shifter.");

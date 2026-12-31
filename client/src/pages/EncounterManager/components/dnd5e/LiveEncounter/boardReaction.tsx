@@ -7,6 +7,7 @@ import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
+import { flipSpend, spendStatus } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { beastMark } from "shared/domain/encounters/dnd5e/pcBeastTurn.js";
@@ -53,6 +54,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
   const { encounter, uses, targets, actions } = controller;
   if (!controller.isRunning || !encounter || entity.inReserve) return undefined;
   const id = entity.instanceId;
+  const reaction = spendStatus(encounter, entity, "reaction");
   const marking = targets?.reaction;
   const mayMark = actions && controller.canControlEntity(entity) && !entity.inGrave;
   const effects = controller.board && normalizeEffects(controller.board);
@@ -68,7 +70,8 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
   const fallen = movable && memberOf(movable.quarryId);
   return {
     name: entity.displayName ?? entity.name,
-    spent: !!entity.reactionUsed,
+    spent: reaction.spent,
+    seen: { start: reaction.start, count: reaction.count },
     turn: controller.activeIds.includes(id) ? String(controller.board?.turnGeneration) : undefined,
     locked: uses.locked || !!marking,
     barred: entity.inGrave || undefined,
@@ -92,8 +95,11 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
       marked: !!held && holdsMark(effects, held),
       tempHp: entity.tempHp ?? 0,
     },
-    mark: mayMark && <ReactionMark diamond restriction={restriction} used={!!entity.reactionUsed} locked={uses.locked || !!marking}
-      onMark={used => targets ? targets.mark(id, used) : actions.combat.setReactionUsed(id, used)}
+    mark: mayMark && <ReactionMark diamond restriction={restriction} used={reaction.spent} locked={uses.locked || !!marking}
+      onMark={() => {
+        const mark = flipSpend(encounter, entity, "reaction");
+        return targets ? targets.mark(mark) : actions.combat.setSpend(mark);
+      }}
       recovery={marking?.id === id && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />,
   };
 }

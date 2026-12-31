@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -143,17 +144,17 @@ describe.skipIf(!hasWizard)("WoW Mage feats on the authenticated character", () 
     expect(await apply(request, 1)).toMatchObject({ success: false });
     expect(await apply(request, 0, (await stored()).version - 1)).toMatchObject({ success: false });
     expect(await apply(request)).toEqual({ success: true });
-    expect(board.state.entityStates[0].reactionUsed).toBe(true);
-    expect(board.state.entityStates[1].reactionUsed).toBe(false);
+    expect(reactionSpent(board.state, 0)).toBe(true);
+    expect(reactionSpent(board.state, 1)).toBe(false);
     const cast = await made.read();
     expect(clearcastingTrigger(cast)?.name).toBe("Ray of Frost");
     expect(await apply(react(cast, "Light"))).toMatchObject({ success: false });
     expect((await made.read()).play).toEqual(cast.play);
     await correct();
-    expect(board.state.entityStates[0].reactionUsed).toBe(false);
+    expect(reactionSpent(board.state, 0)).toBe(false);
     expect((await made.read()).play.mageCast).toEqual(first.play.mageCast);
     await correct();
-    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    expect(reactionSpent(board.state, 0)).toBe(true);
     expect((await made.read()).play.mageCast).toEqual(cast.play.mageCast);
   });
 });

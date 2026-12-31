@@ -1,3 +1,4 @@
+import { reactionSeen } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -10,7 +11,7 @@ import { asToken } from "../../support/http.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 import { expected, hasWizard, held, sourceId, wizardWorld } from "../../support/wizard.js";
-import { reactionTable } from "../../fixtures/reactionTable.js";
+import { LIN, reactionTable } from "../../fixtures/reactionTable.js";
 
 const boon = "Boon of Spell Recall";
 const feats = () => (JSON.parse(readFileSync(join(pinnedData, "feats.json"), "utf8")) as { feat: { name: string; source: string }[] })
@@ -149,7 +150,7 @@ describe.skipIf(!hasWizard)("the imported Boon of Spell Recall", () => {
     player.socket.on("pc-sheet:changed", change => signals.push(change));
     const d4 = dice(roll);
     const seen = { requestId: crypto.randomUUID(), baseVersion: (await t.stored()).version,
-      override: false, expected: { ...expected(before), reactionUsed: false } };
+      override: false, expected: { ...expected(before), reaction: reactionSeen(await t.stored(), LIN) } };
     expect((await t.use(await t.join(t.sam), { ...seen, requestId: crypto.randomUUID() })).success).toBe(false);
     expect((await t.use(player, seen)).success).toBe(true);
     await vi.waitFor(() => expect(signals).toEqual([{ reason: "sheet" }]));

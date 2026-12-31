@@ -1,0 +1,87 @@
+import type { DnD5eEncounterState } from "../encounter.js";
+import type { DnD5eEntityState } from "../entity.js";
+
+/** The three that a turn gives and that can be marked by hand. */
+export const TURN_KINDS = ["action", "bonus", "reaction"] as const;
+export type TurnKind = (typeof TURN_KINDS)[number];
+
+const LABELS: Record<TurnKind, string> = { action: "Action", bonus: "Bonus action", reaction: "Reaction" };
+/** A kind is any key, so a limit with a name of its own reads as that name. */
+export const spendLabel = (kind: string) => LABELS[kind as TurnKind] ?? kind;
+
+export interface Spend {
+  /** What it was spent on. Absent on a mark by hand, and for someone players cannot see. */
+  on?: string;
+}
+
+/** What was spent, by `member:start:kind:number`. It is filed under the turn that gave it, so a new turn clears nothing. */
+export type Spends = Record<string, Spend>;
+
+/** What a sender saw. A new turn or another spend makes it out of date. */
+export interface SpendSeen {
+  start: number;
+  count: number;
+}
+
+type Board = Pick<DnD5eEncounterState, "spends">;
+type Member = Pick<DnD5eEntityState, "instanceId" | "lastStart">;
+
+/** How many of a kind a combatant has from one start of their turn to the next. The only place that knows. */
+export function turnAllowance(_state: Board, _member: Member, _kind: string): number {
+  return 1;
+}
+
+export interface SpendStatus extends SpendSeen {
+  allowance: number;
+  spent: boolean;
+}
+
+const keyOf = ({ instanceId, lastStart }: Member, kind: string, number: number) => `${instanceId}:${lastStart}:${kind}:${number}`;
+
+export function spendParts(key: string) {
+  const [instanceId, start, kind] = key.split(":");
+  return { instanceId: Number(instanceId), start: Number(start), kind };
+}
+
+/** The numbers taken, lowest first. An undone one leaves a gap. */
+const taken = ({ spends = {} }: Board, member: Member, kind: string) => {
+  const prefix = keyOf(member, kind, 0).slice(0, -1);
+  return Object.keys(spends).flatMap(key => key.startsWith(prefix) ? [Number(key.slice(prefix.length))] : []).sort((a, b) => a - b);
+};
+
+export function spendStatus(state: Board, member: Member, kind: string, allowance = turnAllowance(state, member, kind)): SpendStatus {
+  const { length: count } = taken(state, member, kind);
+  return { start: member.lastStart, count, allowance, spent: count >= allowance };
+}
+
+export const isSpent = (state: Board, member: Member, kind: string) => spendStatus(state, member, kind).spent;
+
+/** Takes the lowest free number, also past the allowance, so every spend is a record of its own. */
+export function spend(state: Board, member: Member, kind: string, on?: string): Spends {
+  const used = taken(state, member, kind);
+  let number = 1;
+  while (used.includes(number)) number++;
+  return { ...state.spends, [keyOf(member, kind, number)]: on === undefined ? {} : { on } };
+}
+
+/** Gives the highest number back. */
+export function unspend(state: Board, member: Member, kind: string): Spends {
+  const spends = { ...state.spends };
+  const last = taken(state, member, kind).at(-1);
+  if (last !== undefined) delete spends[keyOf(member, kind, last)];
+  return spends;
+}
+
+/** One mark by hand, with what its sender saw. */
+export interface SpendMark {
+  targetId: number;
+  kind: string;
+  used: boolean;
+  seen: SpendSeen;
+}
+
+/** The other state of what is shown. It names that state, so a late or repeated press never flips it back. */
+export function flipSpend(state: Board, member: Member, kind: string): SpendMark {
+  const { start, count, spent } = spendStatus(state, member, kind);
+  return { targetId: member.instanceId, kind, used: !spent, seen: { start, count } };
+}

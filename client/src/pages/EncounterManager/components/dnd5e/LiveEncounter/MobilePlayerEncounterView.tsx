@@ -23,6 +23,7 @@ import { useMountedViewerScope } from "src/pages/Compendium/hooks/useMountedView
 import { useEscapeWithin } from "src/pages/EncounterManager/hooks/useEscapeWithin.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { MobileActions, useDrawerViewport } from "../Shared/MobileActions.js";
+import { TurnMarks } from "../Shared/TurnMarks.js";
 import { OpenMySheet, PlayerActions, PublicSummary, isPlayerDraft } from "../Shared/PlayerActions/PlayerActions.js";
 import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
 import type { Board } from "../Shared/Effects/useEffectPicker.js";
@@ -321,6 +322,7 @@ function CombatSheet({ controller, onUse, viewer, place, wasOpen, onEndSlot, onA
                   visibleTabs={["play", "spells", "features", "gear"]}
                   tab={tab}
                   onTabChange={(next, target) => setNav({ id: entity.instanceId, tab: next, focus: target })}
+                  turnMarks={<TurnMarks controller={controller} member={entity} />}
                   quickVitals={boardQuickVitals(entity, binding.adapter.sheet, encounterId)}
                   identitySwitch={openable.length > 1 ? identity => (
                     <SheetSwitcher openable={openable} open={entity} activeIds={controller.activeIds} disabled={!controller.sheetAdmitted} phone

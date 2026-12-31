@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect, test } from "vitest";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
@@ -56,7 +57,8 @@ test("the bound Ancients Paladin survives one reviewed hit with one cost, one Co
   expect(alive.revisions.play).toBe(before.revisions.play + 1);
   expect((await t.preview()).recipients[0]).not.toHaveProperty("masteryOffer");
   await t.player.waitForVersion(hit.version + 1);
-  expect(t.player.state.entityStates[LIN]).toMatchObject({ currentHp: 20, inGrave: false, reactionUsed: false });
+  expect(t.player.state.entityStates[LIN]).toMatchObject({ currentHp: 20, inGrave: false });
+  expect(reactionSpent(t.player.state, LIN)).toBe(false);
   expect(JSON.stringify(t.player.operations.at(-1))).not.toMatch(/sentinel|threshold|Aura of Life/i);
   expect(await t.historyText(t.sam)).not.toMatch(/sentinel|threshold|Aura of Life/i);
   expect(await t.submit(payload)).toEqual({ success: true });

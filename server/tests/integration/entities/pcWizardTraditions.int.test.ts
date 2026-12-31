@@ -56,7 +56,7 @@ describe.skipIf(!hasWizard)("the revised Wizard traditions through the authentic
     sheet = await made.read();
     const request = {
       key: "spell:" + sourceId + ":" + held(sheet, "Shield").id,
-      payment: { kind: "slot", poolId: "slot:1" }, override: false, expected: { ...expected(sheet), reactionUsed: false },
+      payment: { kind: "slot", poolId: "slot:1" }, override: false, expected: { ...expected(sheet), reaction: { start: 1, count: 0 } },
     } as const;
     const paid = await withTransaction(dnd5ePool, async connection => payForReaction(connection, {
       userId: made.owner.user.id, campaignId: made.campaign.id, isGm: false,

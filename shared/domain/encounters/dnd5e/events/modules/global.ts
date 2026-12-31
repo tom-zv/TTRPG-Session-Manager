@@ -21,7 +21,7 @@ export const makeEntityStateful = (templateId: number, instanceId: number, hp: n
     isConcentrating: false,
     deathSaveSuccesses: 0,
     deathSaveFailures: 0,
-    reactionUsed: false,
+    lastStart: 0,
     conditions: [],
 });
 
@@ -127,7 +127,7 @@ export const globalHandler = {
           tempHp: 0,
           deathSaveSuccesses: 0,
           deathSaveFailures: 0,
-          reactionUsed: false,
+          lastStart: 0,
           isConcentrating: false,
           conditions: [],
         };
@@ -144,6 +144,7 @@ export const globalHandler = {
       }));
       delete state.secondaryPcIds;
       delete state.finalIdentities;
+      delete state.spends;
       if (state.schedule) state.schedule = resetSchedule(state.schedule);
     },
     updateEncounterSettings(state, event) {

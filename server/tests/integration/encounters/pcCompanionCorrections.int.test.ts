@@ -1,3 +1,4 @@
+import { reactionMark, reactionSeen, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
@@ -32,7 +33,7 @@ const die = async (t: Pick<OlderTable, "board" | "last">) => {
   return t.last();
 };
 
-type Reacts = Pick<OlderTable, "app" | "send" | "last">;
+type Reacts = Pick<OlderTable, "app" | "send" | "last" | "stored">;
 /** The player's own request for one of the Ranger's named reactions. */
 const requestReaction = async (t: Reacts, name: "resistance" | "shield", override = false) => {
   const { build, revisions, ranger, calculated } = await t.app.read();
@@ -41,7 +42,7 @@ const requestReaction = async (t: Reacts, name: "resistance" | "shield", overrid
   const use = name === "shield" ? { key: `spell:${shield.sourceId}:shield`, payment: { kind: "slot", poolId: "slot:1" as PcPoolId } as const }
     : { key: build.features.find(row => row.poolIds?.includes(poolId))!.id, payment: { kind: "pool", poolId } as const };
   return t.send([{ type: "useReaction", values: { targetId: 0, ...use, override,
-    expected: { build: revisions.build, play: revisions.play, reactionUsed: override } } }]);
+    expected: { build: revisions.build, play: revisions.play, reaction: reactionSeen(await t.stored(), 0) } } }]);
 };
 const react = async (t: Reacts, name: "resistance" | "shield", override = false) => {
   expect(await requestReaction(t, name, override)).toEqual(ok);
@@ -256,7 +257,7 @@ describe.skipIf(!existsSync(pinnedData))("what a correction of an older companio
 
   const stand = async (t: OlderTable) => {
     const { play, ranger } = await t.app.read();
-    return { pips: play.spent[ranger!.drake!.resistance!] ?? 0, marked: !!(await t.stored()).entityStates[0].reactionUsed };
+    return { pips: play.spent[ranger!.drake!.resistance!] ?? 0, marked: reactionSpent(await t.stored(), 0) };
   };
 
   test.each(PARENTS)("a %s's Reflexive Resistance comes back only for the drake that it was used beside", async parent => {
@@ -570,7 +571,7 @@ describe.skipIf(!existsSync(pinnedData))("a companion's turn beside its Ranger's
 
 describe.skipIf(!existsSync(pinnedData))("Reflexive Resistance beside its Ranger's Stunned", () => {
   const table = (parent: (typeof PARENTS)[number], implied: boolean) => stunnedTable("drake", parent, implied, 15);
-  const marked = async (t: Awaited<ReturnType<typeof table>>) => (await t.stored()).entityStates[0].reactionUsed;
+  const marked = async (t: Awaited<ReturnType<typeof table>>) => reactionSpent(await t.stored(), 0);
 
   test.each([["Ranger", false], ["Hunter", true]] as const)("%s, implied conditions %s: the end of the stun stays beneath it, and Redo needs it again", async (parent, implied) => {
     const t = await table(parent, implied);
@@ -611,7 +612,7 @@ describe.skipIf(!existsSync(pinnedData))("Reflexive Resistance beside its Ranger
     const end = await t.remove("stunned");
     const heard = await t.remove("deafened");
     await t.does(reaction);
-    await t.board({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+    await t.board(reactionMark(await t.stored(), 0));
     const own = await t.play();
     const reviewed = await t.preview(end);
     // The review from before still goes through.

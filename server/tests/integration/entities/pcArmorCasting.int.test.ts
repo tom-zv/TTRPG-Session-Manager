@@ -1,3 +1,4 @@
+import { reactionSeen } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -6,7 +7,7 @@ import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { import5eToolsItems } from "src/imports/5etools/5eToolsItemImportService.js";
 import { buildItemImportPlan } from "src/imports/5etools/convert/item-converter.js";
 import { itemSources } from "../../fixtures/5eToolsItems.js";
-import { reactionTable } from "../../fixtures/reactionTable.js";
+import { LIN, reactionTable } from "../../fixtures/reactionTable.js";
 import { asToken } from "../../support/http.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { expected, hasWizard, held, sourceId, wizardItems, wizardWorld } from "../../support/wizard.js";
@@ -143,7 +144,7 @@ describe.skipIf(!hasWizard)("wearing armor without training", () => {
       .send({ items: [{ ...suit("Studded Leather Armor"), equipped }] }).expect(200);
     await wear(true);
     expect((await t.sheet()).calculated.untrainedArmor?.categories).toEqual(["light"]);
-    const reaction = () => t.use(player, { expected: { ...expected(before), reactionUsed: false } });
+    const reaction = async () => t.use(player, { expected: { ...expected(before), reaction: reactionSeen(await t.stored(), LIN) } });
     expect((await reaction()).success).toBe(false);
     expect(await t.standing()).toMatchObject({ slots: 2, spent: false });
     expect((await t.sheet()).play).toEqual(before.play);

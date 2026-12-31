@@ -1,4 +1,5 @@
 import { Link, Navigate } from "react-router-dom";
+import { TurnMarks } from "../Shared/TurnMarks.js";
 import { boardReaction, LostUseNote } from "./boardReaction.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { HeaderArt, HeaderShield } from "./HeaderArt.js";
@@ -350,6 +351,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
       restored={controller.restored}
       entity={openQuickSheetPanel.entity}
       reaction={boardReaction(controller, openQuickSheetPanel.entity)}
+      turnMarks={<TurnMarks controller={controller} member={openQuickSheetPanel.entity} />}
       openable={openQuickSheetPanel.openable}
       userId={currentUser.id}
       isGm={isGm}
@@ -713,7 +715,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
                               {!isHistory && isRunning && <OpenMySheet board={effectBoard} controller={controller} member={selectedEntity} />}
                             </>
                             : gmBoard && selectedEntity
-                            ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity}
+                            ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity} turnMarks={<TurnMarks controller={controller} member={selectedEntity} />}
                               onOpenDamage={targets && isRunning ? hit => targets.beginPrinted(selectedEntity.instanceId, hit) : undefined}
                               onUse={targets && isRunning && !selectedEntity.inGrave && !selectedEntity.inReserve ? pick => effectBoard.openUse({
                                 // The copy that is read acts, on turn or not, and a queued next source stays queued.

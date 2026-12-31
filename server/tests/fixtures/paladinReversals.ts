@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import assert from "node:assert/strict";
 import type { PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { PcClassId, PcPlayState, PcPoolId } from "shared/DTO/pcSheets/types.js";
@@ -102,7 +103,7 @@ export function paladinReversals(reactions = false, recall = false): ReversalSce
       if (!state.turn?.action) yield ["attack", sheet(table, { ...state, turn: { action: "Attack" }, attacks: { count: 1 } })];
       if (reactions) {
         if (!state.spells?.some(row => row.name === "Divine Shield")) yield ["hit", board(table, revision, damage(0, 2))];
-        if (!state.slotCast && !table.state.entityStates[0].reactionUsed && !state.spells?.some(row => row.name === "Divine Shield")) {
+        if (!state.slotCast && !reactionSpent(table.state, 0) && !state.spells?.some(row => row.name === "Divine Shield")) {
           yield ["paid", shield(table, revision, true, recall)];
           yield ["free", shield(table, revision, false, recall)];
         }

@@ -37,7 +37,7 @@ test("changing a constellation never refreshes it and passing time is refused in
   expect(pass(dragon, 100).play.druid?.constellation).toBeUndefined();
   const live: PcSheet = { ...dragon, context: { ...dragon.context, capabilities: { ...dragon.context.capabilities, liveActions: true },
     authority: { kind: "live", encounterId: 4, instanceId: 3, operationVersion: 7, currentRound: 5, vitals: dragon.vitals,
-      combat: { reactionUsed: false, conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, isConcentrating: false } } } };
+      combat: { reactionSpent: false, conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, isConcentrating: false } } } };
   for (const action of [{ kind: "passTime", rounds: 10 }, { kind: "newTurn" }] as const) {
     expect(plan(live, { kind: "druid", action })).toMatchObject({ ok: false, issue: { reason: "liveAuthority" } });
   }

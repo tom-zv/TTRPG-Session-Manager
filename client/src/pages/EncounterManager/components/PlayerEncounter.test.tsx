@@ -9,7 +9,7 @@ import { aggregateCombatEvents, computeAttributionSummary, sumBySide } from "sha
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
-import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -1130,7 +1130,7 @@ describe("player actions and history", () => {
     const mark = () => within(row("Bram")).getByRole("button", { name: /^Reaction (ready|spent)/ });
     expect(mark()).toHaveAttribute("aria-pressed", "false");
     await user.click(mark());
-    const used = { type: "setReactionUsed", values: { targetId: 0, used: true } } as const;
+    const used = reactionMark(fight(ambush.id), 0);
     expect(requests().map(request => request.requestedEvents)).toEqual([[used]]);
     // Held until the server answers, so a second tap cannot send a second mark.
     expect(mark()).toBeDisabled();
@@ -1143,7 +1143,7 @@ describe("player actions and history", () => {
     // The labeled equivalent in the actions says the same and sets the other state.
     await user.click(row("Bram"));
     await user.click(await encounterPage().findByRole("button", { name: "Reaction used · Mark ready" }));
-    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setReactionUsed", values: { targetId: 0, used: false } }]);
+    expect(requests().at(-1)?.requestedEvents).toEqual([reactionMark(spentReactions(fight(ambush.id), 0), 0, false)]);
     await act(async () => socket.ack("encounter:request", { success: true }));
     // The NPC the player runs also has one. A hidden or teammate row gives no control.
     expect(within(row("Captain Vex")).queryByRole("button", { name: /^Reaction/ })).toBeInTheDocument();

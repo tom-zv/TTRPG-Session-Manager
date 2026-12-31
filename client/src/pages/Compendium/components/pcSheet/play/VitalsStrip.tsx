@@ -78,7 +78,8 @@ export function statusChips(sheet: PcSheet, quick?: PcQuickVitals): string[] {
   if (exhaustion > 0) chips.push(`Exhaustion ${exhaustion}`);
   chips.push(...conditions.map(conditionLabel));
   if (quick ? quick.concentrating : combat?.isConcentrating) chips.push("Concentrating");
-  if (quick ? quick.reactionUsed : combat?.reactionUsed) chips.push("Reaction used");
+  // A quick sheet has the board's own line for it.
+  if (!quick && combat?.reactionSpent) chips.push("Reaction used");
 
   const saves = quick ? quick.deathSaves : combat;
   if (saves && (currentHp === 0 || saves.deathSaveSuccesses + saves.deathSaveFailures > 0)) {

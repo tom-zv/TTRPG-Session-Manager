@@ -4,12 +4,13 @@ import type { DnD5eEntityState } from './entity.js';
 import type { DnD5eEncounterEvent } from './events/types.js';
 import { resolveEncounterSettings } from './settings.js';
 import type { RosterState, SlotId } from './combat/rosterTypes.js';
+import { flipSpend, isSpent, spend } from './combat/turnSpends.js';
 import { placeTurns, reconcileTurns, turnSlots } from './combat/turnSlots.js';
 
 export const entity = (overrides: Partial<DnD5eEntityState> = {}): DnD5eEntityState => ({
   templateId: 100, instanceId: 0, inGrave: false, hidden: false,
   maxHp: 10, currentHp: 10, tempHp: 0, initiative: 20,
-  isConcentrating: false, reactionUsed: false, deathSaveSuccesses: 0,
+  isConcentrating: false, lastStart: 0, deathSaveSuccesses: 0,
   deathSaveFailures: 0, conditions: [], ...overrides,
 });
 
@@ -50,3 +51,16 @@ export const add = (overrides: Partial<Extract<DnD5eEncounterEvent, { type: 'add
 export const classRecords = (...classes: Pick<PcClass, "id" | "level">[]): PcLevelRecord[] =>
   classes.flatMap(entry => Array.from({ length: entry.level }, () => entry.id))
     .map((classId, index) => ({ level: index + 1, classId, spells: [] }));
+
+type Spendable = Pick<DnD5eEncounterState, "entityStates" | "spends">;
+const memberOf = (board: Spendable, instanceId: number) => board.entityStates.find(row => row.instanceId === instanceId)!;
+
+export const reactionSpent = (board: Spendable, instanceId: number) => isSpent(board, memberOf(board, instanceId), "reaction");
+/** The reaction marked or cleared by someone who sees this board. */
+export const reactionMark = (board: Spendable, instanceId: number, used = true) =>
+  ({ type: "setSpend", values: { ...flipSpend(board, memberOf(board, instanceId), "reaction"), used } }) satisfies DnD5eEncounterEvent;
+/** What a use of a reaction names as seen. */
+export const reactionSeen = (board: Spendable, instanceId: number) => reactionMark(board, instanceId).values.seen;
+/** The board with these reactions spent. */
+export const spentReactions = <T extends Spendable>(board: T, ...ids: number[]): T =>
+  ({ ...board, spends: ids.reduce((spends, id) => spend({ spends }, memberOf(board, id), "reaction"), board.spends ?? {}) });

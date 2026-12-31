@@ -1,5 +1,6 @@
 import type { EffectsState } from "./combat/effectsState.js";
 import type { EncounterSchedule } from "./combat/encounterSchedule.js";
+import type { Spends } from "./combat/turnSpends.js";
 import type { Roster } from "./combat/rosterTypes.js";
 import type { BaseEncounterState, CoreEncounter, EncounterPhase } from "../coreEncounter.js";
 import type { EncounterSettings } from "./settings.js";
@@ -37,6 +38,8 @@ export interface DnD5eEncounterState extends BaseEncounterState {
   effects?: EffectsState;
   /** The GM's private reminders. Absent until the first one. Nothing a player sees may show or count them. */
   schedule?: EncounterSchedule;
+  /** Actions, bonus actions and reactions spent in this fight. Absent until the first one. */
+  spends?: Spends;
   initiativeOrder: number[]; // Array of entity IDs in initiative order
   /** Instance ID for the next added entity. Only ever grows, so a removed entity's ID is never reused. */
   nextInstanceId: number;

@@ -1,3 +1,4 @@
+import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { staysAtOne } from "./useMasteryChoices.js";
@@ -358,7 +359,7 @@ function SourcePicker({ targets, close }: { targets: CombatTargets; close: () =>
     const { source } = option;
     const member = source.kind === "combatant" ? members.find(m => m.instanceId === source.instanceId) : undefined;
     return { option, note: option.key === defaultSource?.key ? "Turn default" : source.kind === "group" ? "Group credit"
-      : member?.reactionUsed ? "Reaction spent" : "" };
+      : member && isSpent({ spends: gm?.spends }, member, "reaction") ? "Reaction spent" : "" };
   }).filter(({ option, note }) => `${option.label} ${note}`.toLowerCase().includes(search));
   // The same person can appear twice by name, so the choice is by source and never by label.
   const choose = (source: NonNullable<typeof draft>["source"]) => {

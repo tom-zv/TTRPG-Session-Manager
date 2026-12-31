@@ -1,3 +1,4 @@
+import { reactionMark } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CampaignCombatStats, EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
@@ -275,7 +276,7 @@ test("a private edit in between refuses no player's temporary HP, reaction or ef
   await member.waitForVersion(gm.state.version);
   const sends: DnD5eEncounterEvent[] = [
     { type: "setTempHp", values: { targetId: 0, tempHp: 4, source: { kind: "unknown" } } },
-    { type: "setReactionUsed", values: { targetId: 0, used: true } },
+    reactionMark(gm.state, 0),
     { type: "effect", values: { type: "remove", applicationId: 1, revision: 1 } },
   ];
   for (const event of sends) {

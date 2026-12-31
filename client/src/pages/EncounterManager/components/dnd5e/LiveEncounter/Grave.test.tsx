@@ -137,7 +137,7 @@ async function form(user: ReturnType<typeof userEvent.setup>, name: string, hp?:
 }
 const heal = (targetId: number, amount = 4): DnD5eEncounterEvent => ({ type: "heal", values: { targetId, amount, source: { kind: "unknown" } } });
 const next: DnD5eEncounterEvent = { type: "nextTurn", values: {} };
-const elsewhere: DnD5eEncounterEvent = { type: "setReactionUsed", values: { targetId: SEREN, used: true } };
+const elsewhere: DnD5eEncounterEvent = { type: "setSpend", values: { targetId: SEREN, kind: "reaction", used: true } };
 const bury = (targetId: number): DnD5eEncounterEvent => ({ type: "moveToGrave", values: { targetId } });
 
 test("a waiting combatant at 0 HP moves with one press, sent for the board it was judged on", async () => {

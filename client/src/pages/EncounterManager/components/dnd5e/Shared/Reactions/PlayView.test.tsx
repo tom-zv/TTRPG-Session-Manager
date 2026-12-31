@@ -13,7 +13,7 @@ import { renderHookWithProviders, renderWithProviders, testUser } from "src/test
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { deferred } from "src/pages/Compendium/components/pcSheet/testSupport/renderSheet.js";
-import { fighter, neris, NERIS, ReactionBoard, reactiveNeris, summaryOf } from "./reactionBoard.js";
+import { fighter, neris, NERIS, ReactionBoard, SPENT, reactiveNeris, summaryOf } from "./reactionBoard.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -251,7 +251,7 @@ test("the menu reads again when it opens, and a sheet or board change under it l
   sheet = { ...sheet, revisions: { ...sheet.revisions, build: sheet.revisions.build + 1 } };
   act(() => fakeSocket("/encounter").serverEmit("pc-sheet:changed", { reason: "sheet" }));
   await waitFor(() => expect(select).toHaveDisplayValue("Player · Shown"));
-  rerender(<ReactionBoard entities={[fighter(1), neris({ currentHp: 2, reactionUsed: true })]} opened={0} />);
+  rerender(<ReactionBoard entities={[fighter(1), neris({ currentHp: 2 })]} encounter={SPENT} opened={0} />);
   expect(select).toHaveFocus();
   fireEvent.keyDown(select, { key: "Tab" });
   expect(sent).toEqual([]);

@@ -2,14 +2,16 @@ import { PartialEntityHandlerMap } from "../types.js";
 import { replayRosterChange, rosterState } from "../../combat/rosterReplay.js";
 import { normalizeEffects, seedEffectCarry } from "../../combat/legacyConditions.js";
 import { projectBoard } from "../../combat/applicationEvents.js";
+import { spend, unspend } from "../../combat/turnSpends.js";
 import { effectClock } from "../../combat/timing.js";
 
 export const statHandlers = {
-  setReactionUsed(_state, entity, event): void {
-    entity.reactionUsed = event.values.used;
+  setSpend(state, entity, event): void {
+    const { kind, used, on } = event.values;
+    state.spends = used ? spend(state, entity, kind, on) : unspend(state, entity, kind);
   },
-  namedReaction(_state, entity): void {
-    entity.reactionUsed = true;
+  namedReaction(state, entity, event): void {
+    state.spends = spend(state, entity, "reaction", event.values.use?.name);
   },
   setConditions(state, entity, event): void {
     const board = rosterState(state);

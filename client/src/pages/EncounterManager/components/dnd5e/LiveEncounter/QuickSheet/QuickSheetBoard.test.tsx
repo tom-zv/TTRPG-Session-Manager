@@ -15,7 +15,7 @@ import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSh
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
-import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import { PALADIN_ID } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
@@ -67,19 +67,19 @@ const summary = (details: DnD5eEntityDetails): DnD5eEntitySummary => ({
 });
 
 /** The goblin holds the turn; Neris is concentrating and has used her reaction. */
-const fight = (extra: DnD5eEncounterState["entityStates"] = []): DnD5eEncounterState => state(3, {
+const fight = (extra: DnD5eEncounterState["entityStates"] = []): DnD5eEncounterState => spentReactions(state(3, {
   id: AMBUSH,
   version: 4,
   currentTurn: 1,
   entityStates: [
-    entity({ instanceId: 0, templateId: NERIS, maxHp: 40, currentHp: 33, isConcentrating: true, reactionUsed: true }),
+    entity({ instanceId: 0, templateId: NERIS, maxHp: 40, currentHp: 33, isConcentrating: true }),
     entity({ instanceId: 1, templateId: goblin.templateId, maxHp: 7, currentHp: 7 }),
     entity({ instanceId: 2, templateId: ember.templateId, maxHp: 10, currentHp: 10 }),
     ...extra,
   ],
   initiativeOrder: [0, 1, 2, ...extra.map(added => added.instanceId)],
   nextInstanceId: 3 + extra.length,
-});
+}), 0);
 
 const COMMANDS = ALL_PC_COMMANDS.filter(kind => !["setHp", "setTempHp", "setConditions", "setExhaustion", "rest"].includes(kind));
 const liveContext = (campaignId = ashes.id): PcSheetContext => ({
@@ -88,7 +88,7 @@ const liveContext = (campaignId = ashes.id): PcSheetContext => ({
     kind: "live", encounterId: AMBUSH, instanceId: 0, operationVersion: 4,
     // Deliberately unlike the board: the quick header must show the board's numbers.
     vitals: { currentHp: 12, maxHp: 99, tempHp: 0, exhaustion: 0, conditions: [] },
-    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false },
+    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false },
   },
   capabilities: { editBuild: true, commands: COMMANDS, liveActions: true },
 });
@@ -715,7 +715,7 @@ describe("encounter quick sheet", () => {
     expect(pull()).toBeDisabled();
     expect(screen.getByText("Your reaction is already spent.")).toBeVisible();
     deliver(operation(5, [
-      { type: "setReactionUsed", values: { targetId: 0, used: false } },
+      reactionMark(fight(), 0, false),
       { type: "setConditions", values: { targetId: 0, conditions: [{ name: "Stunned", duration: null, startedOnRound: null }] } },
     ]));
     expect(await screen.findByText("Stunned prevents reactions.")).toBeVisible();
@@ -840,6 +840,28 @@ describe("encounter quick sheet", () => {
     expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
   });
 
+  test.each([1440, 390])("My sheet marks what the turn was spent on with one tap each at %i px, and has no such line after the fight", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    const user = userEvent.setup();
+    socket().holdAcks("encounter:request");
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const line = within(await screen.findByRole("group", { name: "This turn" }));
+    expect(line.getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Action ready", "Bonus action ready", "Reaction used"]);
+    await user.click(line.getByRole("button", { name: "Bonus action ready" }));
+    const mark = { type: "setSpend", values: { targetId: 0, kind: "bonus", used: true, seen: { start: 0, count: 0 } } } as const;
+    expect(socket().emitsOf("encounter:request").map(args => args[0])).toMatchObject([{ requestedEvents: [mark] }]);
+    // A second mark waits for the answer to the first.
+    expect(line.getByRole("button", { name: "Action ready" })).toBeDisabled();
+    await act(async () => socket().ack("encounter:request", { success: true }));
+    deliver(operation(5, [mark]));
+    await user.click(await line.findByRole("button", { name: "Bonus action used" }));
+    expect(socket().emitsOf("encounter:request").at(-1)![0]).toMatchObject({ requestedEvents: [{ values: { kind: "bonus", used: false, seen: { count: 1 } } }] });
+    await act(async () => socket().ack("encounter:request", { success: true }));
+    deliver(operation(6, [{ type: "endCombat", values: {} }]));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "This turn" })).toBeNull());
+  });
+
   test("live vitals come from the board stream without rereading the sheet, and the panel offers no HP, death-save or rest controls", async () => {
     const user = userEvent.setup();
     await openPlayerBoard();
@@ -849,7 +871,7 @@ describe("encounter quick sheet", () => {
     expect(sheet.getByText("33 / 40")).toBeInTheDocument();
     const status = () => within(sheet.getByRole("list", { name: "Status" }));
     expect(status().getByText("Concentrating")).toBeInTheDocument();
-    expect(status().getByText("Reaction used")).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Reaction used" })).toHaveAttribute("aria-pressed", "true");
     const reads = sheetReads.length;
 
     deliver(operation(5, [{ type: "damage", values: { targetId: 0, amount: 33 } }]));

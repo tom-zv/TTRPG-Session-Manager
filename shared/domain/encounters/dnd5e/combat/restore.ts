@@ -3,6 +3,7 @@ import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
 import { replaceSchedule, scheduleOf, scheduleSlice, type ScheduleKeys, type ScheduleSlice } from "./encounterSchedule.js";
 import { retainRosterAllocations } from "./roster.js";
+import type { Spends } from "./turnSpends.js";
 import { hasRoster } from "./rosterReplay.js";
 
 type BoardFields = Pick<DnD5eEncounterState,
@@ -14,12 +15,14 @@ const boardKeys = new Set<keyof BoardFields>(["settings", "currentRound", "curre
 const memberKeys = new Set<keyof MemberFields>([
   "pcCarryRevision", "hpTypedOver", "exhaustion", "inGrave", "burial", "hidden", "displayName", "displayNameSource", "publicIdentity", "group", "initiative",
   "maxHp", "currentHp", "tempHp", "isConcentrating", "deathSaveSuccesses", "deathSaveFailures", "stable",
-  "reactionUsed", "conditions", "initiativeEntered", "privateLabel", "affiliation", "affiliationSource", "inReserve",
+  "lastStart", "conditions", "initiativeEntered", "privateLabel", "affiliation", "affiliationSource", "inReserve",
 ]);
 
 export type CombatChange =
   | { scope: "effects"; keys: EffectKeys; before: EffectSlice; after: EffectSlice; nextId: number }
   | { scope: "schedule"; keys: ScheduleKeys; before: ScheduleSlice; after: ScheduleSlice; nextId: number }
+  /** Only the keys an operation touched. */
+  | { scope: "spends"; before: Partial<Spends>; after: Partial<Spends> }
   | { scope: "board"; before: Partial<BoardFields>; after: Partial<BoardFields> }
   | { scope: "entity"; instanceId: number } & (
       | { before: Partial<MemberFields>; after: Partial<MemberFields> }
@@ -48,10 +51,10 @@ export function sameValue(left: unknown, right: unknown): boolean {
   return true;
 }
 
-function patch<T extends object>(current: T, from: Partial<T>, to: Partial<T>, allowed: ReadonlySet<keyof T>) {
+function patch<T extends object>(current: T, from: Partial<T>, to: Partial<T>, allowed?: ReadonlySet<keyof T>) {
   const keys = new Set([...Object.keys(from), ...Object.keys(to)] as (keyof T)[]);
   for (const key of keys) {
-    if (!allowed.has(key) || !sameValue(current[key], from[key])) return false;
+    if ((allowed && !allowed.has(key)) || !sameValue(current[key], from[key])) return false;
     if (to[key] === undefined) delete current[key];
     else current[key] = structuredClone(to[key]);
   }
@@ -83,6 +86,13 @@ export function restoreCombat(state: RestoredState, restore: CombatRestore): Res
         const { keys, before, after, nextId } = change;
         if (!sameValue(scheduleSlice(current, keys), undo ? after : before)) return null;
         draft.schedule = replaceSchedule(current, keys, undo ? before : after, nextId);
+        continue;
+      }
+      if (change.scope === "spends") {
+        const spends = { ...draft.spends };
+        const from = undo ? change.after : change.before, to = undo ? change.before : change.after;
+        if (!patch<Spends>(spends, from, to)) return null;
+        draft.spends = spends;
         continue;
       }
       if (change.scope === "board") {

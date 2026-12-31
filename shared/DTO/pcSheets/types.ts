@@ -843,8 +843,8 @@ export type PcSheetAuthority =
       /** Only the bound character's timing, never another combatant's identity. */
       druidTurn?: boolean;
       vitals: PcVitals;
-      combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "stable" | "reactionUsed" | "isConcentrating">
-        & { ownTurn?: boolean };
+      combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "stable" | "isConcentrating">
+        & { reactionSpent: boolean; ownTurn?: boolean };
     };
 
 export interface PcSheetContext {

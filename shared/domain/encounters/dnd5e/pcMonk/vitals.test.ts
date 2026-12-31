@@ -10,7 +10,7 @@ function board(sheet: PcSheet, condition?: string, hp = sheet.vitals.currentHp, 
       kind: "live", encounterId: 8, instanceId: 1, operationVersion: 7, vitals: { ...sheet.vitals, currentHp: hp },
       combat: {
         conditions: condition ? [{ name: condition, duration: 1, startedOnRound: null }] : [],
-        deathSaveSuccesses: 0, deathSaveFailures: failures, reactionUsed: false, isConcentrating: false,
+        deathSaveSuccesses: 0, deathSaveFailures: failures, reactionSpent: false, isConcentrating: false,
       },
     } },
   });

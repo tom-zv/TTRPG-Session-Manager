@@ -59,6 +59,10 @@ export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean; 
   return viewer.isGm || (!entity.hidden && !entity.inReserve);
 }
 
+/** Everyone sees the reaction of a combatant in sight. The rest of a creature's turn is for the GM and whoever runs it. */
+export const seesSpend = (viewer: EncounterViewer, kind: string, profile: { role: "pc" | "npc" | "creature"; controllerUserIds?: number[] } | undefined) =>
+  viewer.isGm || kind === "reaction" || profile?.role === "pc" || (!!profile && controlsEntity(viewer, profile));
+
 /** What the viewer's roster says about one combatant. Absent means it is not in the roster they can read. */
 export type NamedCombatant = {
   hidden: boolean; inReserve?: boolean; name: string; displayName?: string; displayNameSource?: "automatic" | "explicit";

@@ -1,6 +1,6 @@
 import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalog.js";
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { creatureCast } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UsePick } from "../../Shared/UseAction/useDraft.js";
@@ -32,8 +32,8 @@ const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency B
  * `onOpenDamage` turns the numbers of the creature's actions into controls, and `onUse` gives each action that can be
  * worked out its Use by the name. Only the GM's running board passes them.
  */
-export function CreatureReader({ entity, onOpenDamage, onUse }: {
-  entity: DnD5eEntity; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick: UsePick) => void;
+export function CreatureReader({ entity, turnMarks, onOpenDamage, onUse }: {
+  entity: DnD5eEntity; turnMarks?: ReactNode; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick: UsePick) => void;
 }) {
   const pc = entity.role === "pc";
   const roles = chosen(entity.catalog?.roles);
@@ -59,6 +59,7 @@ export function CreatureReader({ entity, onOpenDamage, onUse }: {
         {!pc && <span>Speed <b>{formatSpeedLine(entity)}</b></span>}
         {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}
       </div>
+      {turnMarks && <div className={styles.turn}>{turnMarks}</div>}
       <InspectionConditions />
       {!pc && <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} />}
       {!pc && onOpenDamage && <output className={styles.strip}>{rolled && <AttackResult {...rolled} />}</output>}

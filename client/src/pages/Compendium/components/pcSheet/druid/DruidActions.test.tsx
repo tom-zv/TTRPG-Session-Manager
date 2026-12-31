@@ -93,7 +93,7 @@ test("the full sheet routes equal Guardian replacements to the board and permits
   const live = reprojectSheet(base, { context: {
     ...base.context, capabilities: { ...base.context.capabilities, liveActions: true },
     authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: { ...base.vitals, tempHp: 66 },
-      combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionUsed: false, isConcentrating: false } },
+      combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionSpent: false, isConcentrating: false } },
   } });
   const { recorder } = renderSheet(<DruidActions />, { sheet: { ...live, druidBeasts: base.druidBeasts } });
   await user.click(button("Feral Guardian · 1/1"));
@@ -309,9 +309,9 @@ test("a board restriction blocks the Druid’s reactions but leaves a familiar�
     play: { ...base.play, druid: { ...base.play.druid!, familiar: { beast: familiar, hp: 3 } } },
     context: { ...base.context, capabilities: { ...base.context.capabilities, liveActions: true },
       authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: base.vitals,
-        combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionUsed: false, isConcentrating: false } } },
+        combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionSpent: false, isConcentrating: false } } },
   });
-  const reactions = { name: sheet.entity.name, spent: false, locked: false, blockedReason: "Reaction blocked.",
+  const reactions = { name: sheet.entity.name, spent: false, seen: { start: 3, count: 0 }, locked: false, blockedReason: "Reaction blocked.",
     use: async () => ({ kind: "ok" as const, sheet }) };
   renderSheet(adapter => <PcSheetAdapterContext.Provider value={{ ...adapter, reactions, druidBoard: true }}>
     <DruidActions />

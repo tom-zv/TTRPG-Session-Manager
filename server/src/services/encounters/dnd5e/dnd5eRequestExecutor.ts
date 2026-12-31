@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { changeSchedule, dueReminders, passedReminders, samePlan, scheduleClock, scheduleOf, scheduleRefusalText, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import { isSpent, spendStatus, type SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
@@ -91,6 +92,10 @@ function validateHpBatch(events: DnD5eEncounterEvent[]) {
     if (events.length > 500 || targets.size !== events.length) {
         throw new Error("Choose up to 500 distinct HP targets");
     }
+}
+
+export function spendsReaction(event: DnD5eEncounterEvent) {
+    return event.type === "namedReaction" || (event.type === "setSpend" && event.values.kind === "reaction" && event.values.used);
 }
 
 type IdOf<T> = T extends { id: infer K } ? K : T;
@@ -275,9 +280,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (baseVersion !== undefined && events.some(event => event.type === "setTempHp" && event.values.correction) && !await this.unchangedSince(baseVersion)) {
             throw new Error("The encounter changed. Review the targets and try again.");
         }
-        // A mark carries no turn identity. One sent before a turn began must not spend the reaction that turn just refreshed.
-        if (events.some(event => event.type === "setReactionUsed") && !await this.unchangedSince(baseVersion)) {
-            throw new Error("The encounter changed. Review the board and mark the reaction again.");
+        const mark = events.find(event => event.type === "setSpend");
+        if (mark) {
+            const { targetId, kind, used, seen } = mark.values;
+            if (events.length !== 1) throw new Error("Mark one thing at a time");
+            if (this.state.phase !== "running") throw new Error("Combat is not running");
+            // One sent before a turn began must not spend what that turn gave, nor two devices the same thing.
+            if (!seen || !this.sawSpends(targetId, kind, seen)) throw new Error("This was marked meanwhile, or a new turn began. Look again before marking it.");
+            if (!used && !seen.count) throw new Error("There is no mark to clear.");
         }
         // A change can share an older board within a fight. After Reset and Start the same IDs
         // belong to a new fight, so nothing sent before it applies, whatever the event type.
@@ -513,7 +523,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         if (use) {
             this.authorizeEvent(use, user);
-            await this.useReaction(use.values, user, baseVersion);
+            await this.useReaction(use.values, user);
         }
         if (review) {
             if (!this.transaction || !this.campaign) throw new Error("Reviewed damage requires a locked encounter");
@@ -738,20 +748,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return onlyPrivateSince(version, this.state.version, since);
     }
 
-    /** Whether nobody touched this combatant's reaction since that version: no mark, no use and no turn of its own that
-     * refreshed it, also not by a correction. A hit or somebody else's turn in between does not matter. */
-    private async reactionUntouchedSince(version: number | undefined, instanceId: number) {
-        const passed = this.state.version - (version ?? NaN);
-        if (version === undefined || passed === 0) return passed === 0;
-        const run = passed > 0 && this.transaction && await this.actionStore?.currentRun(this.state.id, this.transaction);
-        if (!run || !this.transaction) return false;
-        const since = await actionModel.listAfter(run, version, this.transaction);
-        if (since.length !== passed) return false;
-        const key = `reaction:${instanceId}`;
-        const touches = (action: typeof since[number]) => action.readKeys.includes(key) || action.writeKeys.includes(key);
-        const corrected = new Set(since.flatMap(action => action.reversal?.targets.map(target => target.operationId) ?? []));
-        const originals = corrected.size ? await actionModel.listAfter(run, 0, this.transaction) : [];
-        return !since.some(touches) && !originals.some(action => corrected.has(action.operationId) && touches(action));
+    /** Whether a combatant's turn and what it spent are still what the sender saw. A hit or somebody else's turn in between
+     * does not matter. */
+    private sawSpends(instanceId: number, kind: string, seen: SpendSeen) {
+        const { start, count } = spendStatus(this.state, this.findEntity(instanceId), kind);
+        return start === seen.start && count === seen.count;
     }
 
     private checkReaction(targetId: number) {
@@ -759,7 +760,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     /** Pays for a named reaction before the mark is set. Whatever fails later takes the payment back with it. */
-    private async useReaction({ targetId, ...request }: UseReaction["values"], user: UserDB, baseVersion?: number) {
+    private async useReaction({ targetId, ...request }: UseReaction["values"], user: UserDB) {
         const { transaction, campaign, pcAuthority } = this;
         if (!transaction || !campaign || !pcAuthority) throw new Error("A named reaction requires a locked encounter");
         const member = this.findEntity(targetId);
@@ -768,8 +769,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             throw new Error("This copy does not share the character's sheet. Mark its reaction by hand.");
         }
         this.checkReaction(targetId);
-        const spent = member.reactionUsed;
-        if (request.expected.reactionUsed !== spent || request.override !== spent || !await this.reactionUntouchedSince(baseVersion, targetId)) {
+        if (request.override !== isSpent(this.state, member, "reaction") || !this.sawSpends(targetId, "reaction", request.expected.reaction)) {
             throw new Error("This reaction changed since you looked. Nothing was spent. Review it and try again.");
         }
         // The engine runs every request in one transaction on a pooled connection.
@@ -904,7 +904,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         // Both manual marks and paid class actions reach this step. Clearing a
         // mistaken mark is still possible and does not lift the restriction.
-        if (event.type === "namedReaction" || (event.type === "setReactionUsed" && event.values.used)) {
+        if (isEntityEvent(event) && spendsReaction(event)) {
             this.checkReaction(event.values.targetId);
         }
         // Heal, Use and bound sheet commands reach this step inside the same transaction

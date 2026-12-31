@@ -154,7 +154,7 @@ export function outcomeLine({ kind, name, subject, source, turn, effect, save, b
     case "initiative": return { label: `${name} · Initiative`, value: plain("Not entered") };
     case "life": return { label: name, value: words(LIFE) };
     case "deathSaves": return { label: `${name} · Death saves`, value: change(saves(before), saves(after)) };
-    case "reaction": return { label: `${name} · Reaction`, value: before === after ? `Stays ${after ? "used" : "ready"}` : words({ true: "Used", false: "Ready" }) };
+    case "spend": return { label: about, value: before === after ? `Stays ${after ? "used" : "ready"}` : words({ true: "Used", false: "Ready" }) };
     case "resource": return { label: about, value: `${String(before)} → ${String(after)} remaining` };
     case "keptResource": return { label: about, value: [before === null ? "No longer on the sheet." : `Stays at ${String(before)} remaining.`,
       reversal === "redo" ? "Never given back, so not taken again." : before === null ? "Not given back." : "Changed since."].join(" ") };

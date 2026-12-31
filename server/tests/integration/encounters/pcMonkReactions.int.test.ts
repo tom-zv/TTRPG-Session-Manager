@@ -555,14 +555,14 @@ test("on a bound Monk, Deflect checks gear, marks the reaction and leaves the pa
   expect(await t.use(client, press)).toEqual({ success: true });
   await vi.waitFor(() => expect(signals).toEqual([{ reason: "sheet" }]));
   let blocked = await t.sheet();
-  expect(blocked.context.authority).toMatchObject({ kind: "live", combat: { reactionUsed: true } });
+  expect(blocked.context.authority).toMatchObject({ kind: "live", combat: { reactionSpent: true } });
   expect(blocked.play.monk?.effects.map(row => row.key)).toEqual(["redirect"]);
   expect(blocked.play.spent[focusId] ?? 0).toBe(0);
   expect(client.operations.at(-1)?.appliedEvents).toMatchObject([{ type: "namedReaction", values: { use: { costs: [] } } }]);
   expect(await t.historyText(t.sam)).not.toMatch(/redirect|melee hit|reduction/i);
   await t.apply("Used deflect");
   expect((await t.sheet()).play).toEqual(start.play);
-  expect((await t.sheet()).context.authority).toMatchObject({ combat: { reactionUsed: false } });
+  expect((await t.sheet()).context.authority).toMatchObject({ combat: { reactionSpent: false } });
   await t.apply("Used deflect");
   expect((await t.sheet()).play).toEqual(blocked.play);
   const offered = await t.preview("Used deflect");

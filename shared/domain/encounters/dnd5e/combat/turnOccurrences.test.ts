@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { DnD5eEventProcessor } from "../events/EventProcessor.js";
 import { normalizeDnD5eEncounterState as normalize } from "../normalizeEncounterState.js";
-import { entity, orderTurns, state, withExtraTurn, withoutExtraTurn } from "../testSupport.js";
+import { entity, orderTurns, reactionSpent, spentReactions, state, withExtraTurn, withoutExtraTurn } from "../testSupport.js";
 import { openingTurns } from "./openingOrder.js";
 import { restoreCombat } from "./restore.js";
 import { applyRosterChange } from "./roster.js";
@@ -76,18 +76,18 @@ test("an extra turn can open the round, and a reaction refreshes at the start of
   let board = start(withExtraTurn(setup(12, 15), 0, 18));
   expect(acting(board)).toEqual([1, "extra:0"]);
   const spend = () => {
-    board = { ...board, entityStates: board.entityStates.map(row => ({ ...row, reactionUsed: true })) };
+    board = spentReactions(board, 0, 1);
   };
   spend();
   board = next(board);
-  expect(board.entityStates[0].reactionUsed).toBe(true);
+  expect(reactionSpent(board, 0)).toBe(true);
   board = next(board);
   expect(acting(board)).toEqual([1, "actor:0"]);
-  expect(board.entityStates[0].reactionUsed).toBe(false);
+  expect(reactionSpent(board, 0)).toBe(false);
   spend();
   board = next(board);
   expect(acting(board)).toEqual([2, "extra:0"]);
-  expect(board.entityStates[0].reactionUsed).toBe(false);
+  expect(reactionSpent(board, 0)).toBe(false);
 });
 
 // P05 case 1549, keyed by position so main and extra of one actor can swap.
@@ -200,8 +200,8 @@ function restOfRound(board: RosterState) {
 
 test.each(["bury", "park"] as const)("losing the acting member to %s refreshes whoever takes over, and nobody else", type => {
   let board = next(start(withExtraTurn(setup(22, 17, 8), 0, 12)));
-  board = { ...board, entityStates: board.entityStates.map(row => ({ ...row, reactionUsed: true })) };
-  const used = (state: RosterState) => state.entityStates.map(row => row.reactionUsed);
+  board = spentReactions(board, 0, 1, 2);
+  const used = (state: RosterState) => state.entityStates.map(row => reactionSpent(state, row.instanceId));
   const leave = (instanceId: number) =>
     applyRosterChange(board, type === "bury" ? { type, instanceId } : { type, memberIds: [instanceId] })!;
   expect(acting(leave(1))).toEqual([1, "extra:0"]);
@@ -212,11 +212,11 @@ test.each(["bury", "park"] as const)("losing the acting member to %s refreshes w
 test("a shared turn that loses one member, or a passed dead turn, refreshes nobody", () => {
   let board = start(setup(22, 17, 17, 8));
   board = next(applyRosterChange(board, { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 })!);
-  board = { ...board, entityStates: board.entityStates.map(row => ({ ...row, reactionUsed: true })) };
+  board = spentReactions(board, 0, 1, 2, 3);
   board = bury(board, 1);
   expect(acting(board)).toEqual([1, "group:1"]);
   board = restore(board, 1);
-  expect(board.entityStates.every(row => row.reactionUsed)).toBe(true);
+  expect(board.entityStates.every(row => reactionSpent(board, row.instanceId))).toBe(true);
 });
 
 test("a turn already taken is not given back by the grave, whatever its score, and an untaken one is", () => {

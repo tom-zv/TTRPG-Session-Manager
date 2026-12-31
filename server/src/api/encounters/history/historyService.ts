@@ -16,7 +16,8 @@ import { type EncounterSchedule, type ScheduleCommand, scheduleOf } from "shared
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { reactionUseText } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import type { UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { hpDisplayFor, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
+import { spendLabel } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { hpDisplayFor, isVisibleTo, seesSpend } from "shared/domain/encounters/dnd5e/view.js";
 import { corePool, dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
@@ -202,7 +203,14 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;
       case "stabilize": if (exact) labels.add("Stabilized"); break;
-      case "setReactionUsed": labels.add(event.values.used ? "Reaction used" : "Reaction ready"); break;
+      case "setSpend": {
+        const { kind, used, targetId } = event.values;
+        // Only the reaction of a creature is on every board.
+        if (!gm && !own && !seesSpend({ isGm: false, userId: undefined }, kind,
+          { role: action.participants.find(row => row.instanceId === targetId)?.role ?? "creature" })) return null;
+        labels.add(`${spendLabel(kind)} ${used ? "used" : "ready"}`);
+        break;
+      }
       case "namedReaction": labels.add(action.sheetUse ? reactionUseText(action.sheetUse.use) : "Reaction used"); break;
       case "setConditions": labels.add("Conditions updated"); break;
       case "effectChange":
@@ -325,15 +333,19 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
         hpDisplayFor(viewer, profile, state.settings) === "exact";
     });
     if (saves && action.actionUse && !secret && !exact) continue;
+    const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     const own = action.actorUserId === viewer.userId || action.actionUse?.approval?.requestedBy === viewer.userId;
     const summary = describe(action, viewer.isGm, exact, schedule, own);
-    if (!summary) continue;
+    if (!summary) {
+      // A creature's action marked by the GM. A rewind across it is still told.
+      if (action.appliedEvents.every(event => event.type === "setSpend")) unsaid.add(operationId);
+      continue;
+    }
     // Whom the GM's own use left as they were is not told either.
     const affected = secret ? new Set(action.actionUse!.approval!.targets)
       : recipientsOf(viewer.isGm || action.source === "player" ? action : { ...action, actionUse: undefined });
     const recorded = eventsByVersion.get(action.version) ?? [];
     const results = exact && !secret ? actionResults(action, recorded, nameOf, viewer.isGm).filter(row => viewer.isGm || !row.event?.isVoided) : [];
-    const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
       ...(action.actionUse && (viewer.isGm || own) && { actionLabel: (viewer.isGm ? undefined : action.actionUse.approval?.label) ?? action.actionUse.label }),

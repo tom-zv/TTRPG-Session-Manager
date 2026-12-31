@@ -12,11 +12,12 @@ import { planReversal, previewReversal, type ReversalContext } from "./planRever
 const stored = () => JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/beforeLinkedDamage.json", import.meta.url), "utf8")) as
   { start: RestoredState; records: ActionRecord[]; end: RestoredState };
 
-/** Counters that only grow stay ahead of the start after an Undo. */
+/** Counters that only grow stay ahead of the start after an Undo. These records know no turn starts. */
 function settled(state: RestoredState) {
   const { version, turnGeneration, effects, ...rest } = JSON.parse(JSON.stringify(state)) as RestoredState;
   void version; void turnGeneration;
-  return { ...rest, effects: { ...effects, nextId: 0 } };
+  const entityStates = rest.entityStates.map(row => ({ ...row, lastStart: 0 }));
+  return { ...rest, entityStates, effects: { ...effects, nextId: 0 } };
 }
 
 test("a fight stored before linked damage loads, replays, and undoes and redoes every effect action as it did", () => {

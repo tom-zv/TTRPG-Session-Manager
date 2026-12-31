@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -61,7 +62,7 @@ describe.skipIf(!existsSync(pinnedData))("Ranger spell timing and independent pa
     await t.advance();
     const { revisions } = await t.app.read();
     expect(await t.shield(slot)).toEqual(ok);
-    expect((await t.stored()).entityStates[0].reactionUsed).toBe(true);
+    expect(reactionSpent(await t.stored(), 0)).toBe(true);
     expect((await t.app.read()).play.spent[slot]).toBe(1);
     expect((await t.beast())?.turn).toEqual({ spell: { name: "Shield", at: revisions.play + 1 } });
     expect(await t.act({ type: "reaction", stamp: t.stamp })).toEqual(ok);
@@ -242,7 +243,7 @@ describe.skipIf(!existsSync(pinnedData))("Ranger spell timing and independent pa
     expect(redone.play.primalBeast?.turn).toEqual(expired);
     expect(redone.play.spent[slot]).toBe(1);
     expect(redone.vitals.currentHp).toBe(reaction ? 5 : 12);
-    expect((await t.stored()).entityStates[0].reactionUsed).toBe(reaction);
+    expect(reactionSpent(await t.stored(), 0)).toBe(reaction);
     await t.group(cast, "rewind");
     expect((await t.beast())?.turn).toBeUndefined();
     await t.group(cast, "redo");
@@ -433,7 +434,7 @@ describe.skipIf(!existsSync(pinnedData))("a bound revised Beast Master", () => {
     await t.refused(() => t.act(t.order));
     expect(await t.act({ type: "reaction", stamp })).toEqual(ok);
     expect(await t.act(hit)).toEqual(ok);
-    expect((await t.stored()).entityStates[0].reactionUsed).toBe(false);
+    expect(reactionSpent(await t.stored(), 0)).toBe(false);
     await t.refused(() => t.act({ type: "reaction", stamp }));
     await t.advance();
     await t.advance();

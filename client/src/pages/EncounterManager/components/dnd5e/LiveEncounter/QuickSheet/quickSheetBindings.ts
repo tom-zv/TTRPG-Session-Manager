@@ -61,7 +61,6 @@ export function boardQuickVitals(entity: DnD5eEntity, sheet: PcSheet, encounterI
     conditions: (entity.conditions ?? []).map(condition => condition.carry ? condition.name + " · lasting" : condition.name),
     exhaustion: entity.exhaustion ?? 0,
     concentrating: entity.isConcentrating,
-    reactionUsed: entity.reactionUsed,
     deathSaves: entity,
     inGrave: entity.inGrave || undefined,
     displayName: entity.displayName ?? undefined,
@@ -281,7 +280,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   }, [client, viewer, userId, isGm, campaignId, templateId, scope, drop]);
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
-  const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction && reaction.turn !== undefined);
+  const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction && reaction.turn !== undefined, reaction?.spent);
   const { hunt, sendMark } = reaction ?? {};
   const { resolve } = useSpellResolver({
     enabled: !!data && (!!hunt?.marked || !!activeWizardForm(data.build, data.play)) && data.calculated.spells.some(row => !row.details),
@@ -361,7 +360,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
     const board = !entity && bound && authority.kind === "live" && (data.build.classes.some(isWizard) || data.play.mageCast) && reaction?.wizardVitals;
     const liveSheet = board && authority.kind === "live" ? {
       ...data, vitals: { ...data.vitals, tempHp: board.tempHp },
-      context: { ...data.context, authority: { ...authority, combat: { ...authority.combat, isConcentrating: board.concentrating, reactionUsed: reaction.spent } } },
+      context: { ...data.context, authority: { ...authority, combat: { ...authority.combat, isConcentrating: board.concentrating, reactionSpent: reaction.spent } } },
     } : data;
     if (liveSheet !== data) liveSheet.calculated = calculatePcSheetPreview(liveSheet);
     /** The sheet on screen may be an older one by now, so it is read again whatever the answer. */

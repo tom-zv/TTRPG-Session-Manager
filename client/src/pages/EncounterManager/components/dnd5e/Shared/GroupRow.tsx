@@ -10,6 +10,7 @@ import { EditableField } from "src/components/FormControls/index.js";
 import { leavesContextMenu } from "src/pages/Compendium/components/ActionMenu/contextMenu.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { GroupSettingsButton, TileMenu } from "./Menus/MenuButtons.js";
@@ -58,7 +59,7 @@ type Props = {
   /** GM only: send a Down or Dead member to the Grave from its tile. */
   onMoveToGrave?: (id: number) => void;
   /** GM only: mark a reaction from a tile when the board has no targets to route it through. */
-  onMarkReaction?: (id: number, used: boolean) => Promise<boolean>;
+  onMarkReaction?: (mark: SpendMark) => Promise<boolean>;
   /** GM only: tiles carry their own − and + for HP. */
   hpControls?: boolean;
   /** GM only: with the roster's version, the menus of the group and of each tile. */
@@ -86,7 +87,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
   const max = members.reduce((total, member) => total + member.maxHp, 0);
   const down = members.filter(member => member.currentHp <= 0).length;
   const marking = targets?.reaction;
-  const mark = (id: number, used: boolean) => targets ? targets.mark(id, used) : onMarkReaction?.(id, used) ?? Promise.resolve(false);
+  const mark = (spend: SpendMark) => targets ? targets.mark(spend) : onMarkReaction?.(spend) ?? Promise.resolve(false);
   return (
     <section data-turn-group={group.id} aria-label={group.name} className={styles.group} data-active={active || undefined}>
       <div ref={headerRef} className={styles.header} onContextMenu={menus ? event => {
@@ -184,7 +185,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
               <span className={styles.tileControls} inert={!!targets?.draft}>
               <StatusBadges member={member} slots={2} size={15} verb="Conditions of" add={false} className={styles.tileConditions} />
               {(targets || onMarkReaction) && inPlay && (
-                <EntityReaction entity={member} name={name} controls used={!!member.reactionUsed} onMark={used => mark(member.instanceId, used)} locked={!!marking}
+                <EntityReaction entity={member} name={name} controls onMark={mark} locked={!!marking}
                   recovery={marking?.id === member.instanceId && marking.reading
                     ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />)}
               {hpControls && targets && (

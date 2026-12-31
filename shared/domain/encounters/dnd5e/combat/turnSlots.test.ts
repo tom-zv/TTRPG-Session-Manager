@@ -1,6 +1,6 @@
 import { DnD5eEventProcessor } from "../events/EventProcessor.js";
 import { expect, test } from "vitest";
-import { entity, state } from "../testSupport.js";
+import { entity, reactionSpent, spentReactions, state } from "../testSupport.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
 import type { RosterState } from "./rosterTypes.js";
 import { advanceTurn, currentSlot, scheduledSuccessor, turnSlots, turnToken } from "./turnSlots.js";
@@ -170,17 +170,17 @@ test("A new member inherits a spent group's turn even after the group moves belo
 test("Only the members entering a turn refresh their reaction, a shared slot together, and a replay does the same", () => {
   let board = encounter(20, 15, 15, 10);
   board = applyRosterChange(board, { type: "group", memberIds: [1, 2], name: "Pair", rollerId: 1 })!;
-  board = normalizeRoster({ ...board, entityStates: board.entityStates.map(member => ({ ...member, reactionUsed: true })) });
+  board = normalizeRoster(spentReactions(board, 0, 1, 2, 3));
   const token = turnToken(board, "run")!;
   const advanced = advanceTurn(board, "run", token)!;
   expect(advanced.incoming.memberIds).toEqual([1, 2]);
   // Nobody outside the incoming slot, including the one who just finished, refreshes early.
-  expect(advanced.state.entityStates.map(member => [member.instanceId, member.reactionUsed])).toEqual(
+  expect(advanced.state.entityStates.map(member => [member.instanceId, reactionSpent(advanced.state, member.instanceId)])).toEqual(
     [[0, true], [1, false], [2, false], [3, true]]);
   const replayed = structuredClone(board);
   DnD5eEventProcessor.applyEvent(replayed, { type: "nextTurn", values: {} });
-  expect(replayed.entityStates.map(member => member.reactionUsed)).toEqual([true, false, false, true]);
+  expect(replayed.entityStates.map(member => reactionSpent(replayed, member.instanceId))).toEqual([true, false, false, true]);
   // The member who acted keeps what they spent until their own next turn.
   const later = next(normalizeRoster(advanced.state));
-  expect(later.entityStates.map(member => member.reactionUsed)).toEqual([true, false, false, false]);
+  expect(later.entityStates.map(member => reactionSpent(later, member.instanceId))).toEqual([true, false, false, false]);
 });

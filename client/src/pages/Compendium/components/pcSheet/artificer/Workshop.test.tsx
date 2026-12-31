@@ -132,7 +132,7 @@ test("Flash on a board shows the total and reviews an already used reaction befo
   const user = userEvent.setup();
   const sheet = reprojectSheet(hero(), { context: persistentContext({ commands: ["spendPool", "artificer"] }) });
   const sent: unknown[] = [];
-  const reactions = { name: "Blake", spent: true, locked: false, use: async (name: string, request: unknown) => {
+  const reactions = { name: "Blake", spent: true, seen: { start: 3, count: 1 }, locked: false, use: async (name: string, request: unknown) => {
     sent.push([name, request]);
     return { kind: "ok" as const, sheet };
   } };
@@ -147,7 +147,7 @@ test("Flash on a board shows the total and reviews an already used reaction befo
   await user.click(screen.getByRole("button", { name: "Use anyway" }));
   expect(recorder.runs).toEqual([]);
   expect(sent).toEqual([[flash.name, { key: flash.id, payment: { kind: "pool", poolId: pool }, override: true,
-    expected: { build: sheet.revisions.build, play: sheet.revisions.play, reactionUsed: true } }]]);
+    expected: { build: sheet.revisions.build, play: sheet.revisions.play, reaction: { start: 3, count: 1 } } }]]);
 });
 
 test("a named spell reaction sends the selected focus and its inventory revision through the board alone", async () => {
@@ -161,7 +161,7 @@ test("a named spell reaction sends the selected focus and its inventory revision
           details: { castingTime: "1 reaction", range: "Self", components: "S", duration: "1 round", paragraphs: [] } }] }] },
   });
   const sent: unknown[] = [];
-  const reactions = { name: "Crafter", spent: false, locked: false, use: async (name: string, request: unknown) => {
+  const reactions = { name: "Crafter", spent: false, seen: { start: 3, count: 0 }, locked: false, use: async (name: string, request: unknown) => {
     sent.push([name, request]);
     return { kind: "ok" as const, sheet };
   } };
@@ -174,7 +174,7 @@ test("a named spell reaction sends the selected focus and its inventory revision
   expect(recorder.runs).toEqual([]);
   expect(sent).toEqual([["Absorb Elements", {
     key: "spell:caster:elements", payment: { kind: "slot", poolId: "slot:1" }, override: false,
-    artificer: { focus: "held:thieves' tools" }, expected: { ...sheet.revisions, reactionUsed: false },
+    artificer: { focus: "held:thieves' tools" }, expected: { ...sheet.revisions, reaction: { start: 3, count: 0 } },
   }]]);
 });
 

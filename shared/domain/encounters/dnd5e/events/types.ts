@@ -9,6 +9,7 @@ import type { ArrivalPlace, DeparturePlace, TurnToken } from "../combat/rosterTy
 import type { ReminderAnswer, ReminderPlan, RemindersDue, ScheduleCommand } from "../combat/encounterSchedule.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { DamageRequest } from "../combat/damageRequest.js";
+import type { SpendSeen } from "../combat/turnSpends.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { BurialFacts, DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
@@ -64,8 +65,12 @@ export type DnD5eEncounterEvent =
   /** Replay only. A resolved cast or the third actual success stops further saves. */
   | TargetedEventBase<'stabilize'>
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
-  /** The one-tap personal reaction mark. Only a true turn start (`nextTurn`) refreshes it. */
-  | TargetedEventBase<'setReactionUsed', { used: boolean }>
+  /** Spends or clears one action, bonus action or reaction. */
+  | TargetedEventBase<'setSpend', { kind: string; used: boolean;
+      /** Every request says what its sender saw. Absent on what the server adds to another request. */
+      seen?: SpendSeen;
+      /** The server alone writes it. */
+      on?: string }>
   // Request only, alone in its request. The cost is taken from the sheet in the same transaction.
   | TargetedEventBase<'useReaction', ReactionRequest>
   /** Request only. Neither the chosen form nor its cost is part of the public operation. */
@@ -81,7 +86,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'useMark', { command: Extract<PcSheetCommand, { kind: "cast" }>; quarryId?: number; replaces?: HeldConcentration }>
   /** Request only. Moves the caster's own mark once its quarry has fallen. It costs no slot and no use. */
   | TargetedEventBase<'moveMark', { applicationId: number; quarryId: number }>
-  // Replay only. Marks the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
+  // Replay only. Spends the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
   | TargetedEventBase<'namedReaction', { use?: ReactionUse }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
   | GlobalEventBase<'markSecondaryPc', { templateId: number }>

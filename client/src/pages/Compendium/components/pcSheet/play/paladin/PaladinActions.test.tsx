@@ -140,7 +140,7 @@ describe("Paladin Play", () => {
     sheet.context.capabilities.liveActions = true;
     const use = vi.fn(async () => ({ kind: "ok", sheet } as const));
     const { recorder } = renderSheet(adapter => <PcSheetAdapterContext.Provider
-      value={{ ...adapter, reactions: { use, name: "Carys", spent: false, locked: false } }}>
+      value={{ ...adapter, reactions: { use, name: "Carys", spent: false, seen: { start: 3, count: 0 }, locked: false } }}>
       <PaladinActions />
     </PcSheetAdapterContext.Provider>, { sheet });
     await user.click(screen.getByRole("button", { name: "Warcraft spells" }));
@@ -391,7 +391,7 @@ describe("Paladin Play", () => {
     sheet.context.capabilities.liveActions = true;
     const use = vi.fn(async () => ({ kind: "ok", sheet } as const));
     const { recorder } = renderSheet(adapter => <PcSheetAdapterContext.Provider
-      value={{ ...adapter, reactions: { use, name: "Carys", spent: false, locked: false } }}>
+      value={{ ...adapter, reactions: { use, name: "Carys", spent: false, seen: { start: 3, count: 0 }, locked: false } }}>
       <PlayTab layout="compact" variant="quick" />
     </PcSheetAdapterContext.Provider>, { sheet });
     await user.click(screen.getByRole("button", { name: "Oath" }));

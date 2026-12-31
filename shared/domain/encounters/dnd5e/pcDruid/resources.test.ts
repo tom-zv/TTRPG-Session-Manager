@@ -109,7 +109,7 @@ test("live incapacitation suppresses aura and constellation defenses without alt
     const stunned = projectPcSheet({ ...active, inventory: active.inventory.items, context: { ...active.context, authority: {
       kind: "live", encounterId: 1, instanceId: 0, operationVersion: 1, vitals: active.vitals,
       combat: { conditions: [{ name: "Stunned", duration: 1, startedOnRound: null }], deathSaveFailures: 0, deathSaveSuccesses: 0,
-        reactionUsed: false, isConcentrating: false },
+        reactionSpent: false, isConcentrating: false },
     } } });
     expect(active.calculated.speeds.fly).toBeGreaterThan(0);
     expect(stunned.calculated.speeds.fly).toBeUndefined();

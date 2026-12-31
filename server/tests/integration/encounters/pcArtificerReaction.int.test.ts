@@ -1,3 +1,4 @@
+import { reactionSeen } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -80,7 +81,7 @@ describe.skipIf(!existsSync(join(pinnedData, "class/class-artificer.json")))("Ar
     player.socket.on("pc-sheet:changed", change => signals.push(change));
     const before = await t.sheet();
     const focus = "held:tinker's tools";
-    const expected = { ...before.revisions, reactionUsed: false };
+    const expected = { ...before.revisions, reaction: reactionSeen(await t.stored(), LIN) };
     const paid = { key: "spell:wizard:shield", payment: slot, expected, artificer: { focus } };
     for (const patch of [
       { artificer: undefined }, { artificer: { focus: "no-longer-in-gear" } }, { artificer: { focus, conduit: true as const } },
@@ -94,7 +95,7 @@ describe.skipIf(!existsSync(join(pinnedData, "class/class-artificer.json")))("Ar
     expect(first.play.artificer?.cast).toMatchObject({ focus, spellId: "shield" });
     expect(await t.standing()).toMatchObject({ slots: 1, spent: true });
     const free = { key: "spell:wizard:ward", payment: { kind: "atWill" as const }, artificer: { focus: "held:thieves' tools" },
-      expected: { ...first.revisions, reactionUsed: true } };
+      expected: { ...first.revisions, reaction: reactionSeen(await t.stored(), LIN) } };
     expect(await t.use(player, free)).toEqual({ success: true });
     await vi.waitFor(() => expect(signals).toHaveLength(2));
     const second = await t.sheet();

@@ -487,7 +487,7 @@ const artificerFocus = { focus: label, conduit: optional(confirmed) };
 const artificerCast = optional(object(artificerFocus));
 const reactionUse = object({
   targetId: integer(0, Number.MAX_SAFE_INTEGER), key: label, payment: optional(reactionPayment), override: flag, artificer: artificerCast,
-  expected: object({ build: integer(0, PC_LIMITS.revision), play: integer(0, PC_LIMITS.revision), reactionUsed: flag, inventory: optional(integer(0, PC_LIMITS.revision)) }),
+  expected: object({ build: integer(0, PC_LIMITS.revision), play: integer(0, PC_LIMITS.revision), reaction: object({ start: integer(0, Number.MAX_SAFE_INTEGER), count: integer(0, Number.MAX_SAFE_INTEGER) }), inventory: optional(integer(0, PC_LIMITS.revision)) }),
 });
 /** The values of a `useReaction` request. */
 export const validReactionUse = (value: unknown): boolean => reactionUse(value, "values") === undefined;

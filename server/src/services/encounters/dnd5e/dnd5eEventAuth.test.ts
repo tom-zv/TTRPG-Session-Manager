@@ -234,8 +234,8 @@ test("A player cannot make a hidden creature concentrate, whether it was free or
   expect(attempt(change => change(ward(1)), effects => edit(effects, concentration))).toBe(true);
 });
 
-test("A reaction mark needs control of that member in play, not exact HP, and never follows a shared turn", () => {
-  const mark = (targetId: number, used = true): DnD5eEncounterEvent => ({ type: "setReactionUsed", values: { targetId, used } });
+test("A mark needs control of that member in play, not exact HP, and never follows a shared turn", () => {
+  const mark = (targetId: number, used = true): DnD5eEncounterEvent => ({ type: "setSpend", values: { targetId, kind: "action", used, seen: { start: 0, count: used ? 0 : 1 } } });
   expect(allowed(context(), mark(0))).toBe(true);
   expect(allowed(context({ hpDisplay: () => "hidden" }), mark(0, false))).toBe(true);
   // A visible teammate, a hidden, reserve or buried member and an unknown id grant nothing.

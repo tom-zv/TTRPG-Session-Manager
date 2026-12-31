@@ -63,7 +63,7 @@ function Turn({ controls }: { controls: Controls }) {
     {state.turn && <div className={styles.result}>
       <strong>{state.offTurn ? "Between turns" : "Your turn"}</strong>
       {!state.offTurn && (["action", "bonus action"] as const).map(when => <p key={when}>{when} · {state.turn?.[when] ?? (shared[when] ? "Used with your companion" : "Ready")}</p>)}
-      <p>{reactionIssue ?? <>reaction · {live ? authority.combat.reactionUsed ? "Used on board" : "Ready on board" : state.turn.reaction ?? "Ready"}</>}</p>
+      <p>{reactionIssue ?? <>reaction · {live ? authority.combat.reactionSpent ? "Used on board" : "Ready on board" : state.turn.reaction ?? "Ready"}</>}</p>
       {state.slotCast && <p>Spell slot used for casting</p>}
     </div>}
     <ActiveGroups controls={controls} />

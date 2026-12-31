@@ -1,3 +1,4 @@
+import { reactionMark, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { afterEach, expect, test, vi } from "vitest";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory, HistoryPreview, RewindPreview } from "shared/DTO/encounterHistory.js";
@@ -265,7 +266,7 @@ test("Undo and Redo of an extra turn restore its occurrence, clocks and reaction
     saves: [{ ability: "con", dc: { kind: "fixed", value: 15 }, anchor: "target", boundary: "end",
       onSuccess: "endRecipient", onFailure: "continue" }] } } });
   await gm.send(advance(gm.state, "failure"));
-  await gm.send({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+  await gm.send(reactionMark(gm.state, 0));
   const at17 = await stored();
   await gm.send(advance());
   const at12 = await stored();
@@ -274,7 +275,7 @@ test("Undo and Redo of an extra turn restore its occurrence, clocks and reaction
   await gm.send(grant);
   const at8 = await stored();
   const end12 = gm.state.version;
-  expect([at17, at12, at8].map(board => [acting(board)[1], board.entityStates[0].reactionUsed, board.effects!.applications.length]))
+  expect([at17, at12, at8].map(board => [acting(board)[1], reactionSpent(board, 0), board.effects!.applications.length]))
     .toEqual([["actor:1", true, 1], ["extra:0", false, 1], ["actor:2", false, 0]]);
 
   expect(await correct(end12)).toBe("undo");

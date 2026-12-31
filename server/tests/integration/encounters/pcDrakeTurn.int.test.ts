@@ -1,3 +1,4 @@
+import { reactionSeen, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
@@ -20,11 +21,11 @@ const resistance = async (t: OlderTable, override = false) => {
   const { build, revisions, ranger } = await t.app.read();
   const poolId = ranger!.drake!.resistance!;
   const key = build.features.find(row => row.poolIds?.includes(poolId))!.id;
-  const reactionUsed = !!(await t.stored()).entityStates[0].reactionUsed;
+  const reaction = reactionSeen(await t.stored(), 0);
   return t.send([{ type: "useReaction", values: { targetId: 0, key, payment: { kind: "pool", poolId }, override,
-    expected: { build: revisions.build, play: revisions.play, reactionUsed } } }]);
+    expected: { build: revisions.build, play: revisions.play, reaction } } }]);
 };
-const ownReaction = async (t: OlderTable) => !!(await t.stored()).entityStates[0].reactionUsed;
+const ownReaction = async (t: OlderTable) => reactionSpent(await t.stored(), 0);
 
 describe.skipIf(!existsSync(pinnedData))("a Drakewarden's turn on the live board", () => {
   test.each(PARENTS)("an imported %s pays for the drake's order and for Breath apart, each only against its own rival", async parent => {

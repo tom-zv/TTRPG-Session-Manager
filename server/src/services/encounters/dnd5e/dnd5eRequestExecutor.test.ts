@@ -1,3 +1,4 @@
+import { reactionMark } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect, test } from "vitest";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -920,15 +921,25 @@ test("A replacement without a named concentration, as older clients send it, sti
   expect(await executor.applyRequest(encounterRequest([replace], { baseVersion: draft.version }), player)).toHaveLength(1);
 });
 
-test("A manual reaction mark needs the current board version and leaves the board alone otherwise", async () => {
-  const mark = { type: "setReactionUsed", values: { targetId: 0, used: true } } satisfies DnD5eEncounterEvent;
-  const { draft, executor } = restartedFight();
-  const before = structuredClone(draft);
-  for (const request of [encounterRequest([mark], { baseVersion: draft.version - 1 }), encounterRequest([mark])]) {
-    await expect(executor.applyRequest(request, gm)).rejects.toThrow("mark the reaction again");
-    expect(draft).toEqual(before);
-  }
-  expect(await executor.applyRequest(encounterRequest([mark], { baseVersion: draft.version }), gm)).toHaveLength(1);
+test("Of two devices that saw the same thing free only one marks it, and a mark from before the owner's new turn is refused", async () => {
+  const engine = new RecordingEncounterEngine();
+  const send = (event: DnD5eEncounterEvent) => engine.dispatch(encounterRequest([event], { baseVersion: 0 }), gm);
+  const refused = async (event: DnD5eEncounterEvent, reason = "marked meanwhile") => {
+    const before = engine.snapshot();
+    await expect(send(event)).rejects.toThrow(reason);
+    expect(engine.snapshot()).toEqual(before);
+  };
+  const first = reactionMark(engine.snapshot(), 1);
+  await send(first);
+  await refused(first);
+  await send(reactionMark(engine.snapshot(), 1, false));
+  await refused(reactionMark(engine.snapshot(), 1, false), "no mark to clear");
+  // Another combatant's mark is not in the way, and one of two in a request would hide the other.
+  await send(reactionMark(engine.snapshot(), 0));
+  await expect(engine.dispatch(encounterRequest([first, reactionMark(engine.snapshot(), 0, false)]), gm)).rejects.toThrow("one thing");
+  await engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
+  await refused(first);
+  await send(reactionMark(engine.snapshot(), 1));
 });
 
 test("A GM can replace a combatant's plain conditions during a fight", async () => {

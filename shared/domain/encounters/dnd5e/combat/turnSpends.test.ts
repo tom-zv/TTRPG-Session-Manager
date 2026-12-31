@@ -1,0 +1,29 @@
+import { expect, test } from "vitest";
+import { entity, state } from "../testSupport.js";
+import { spend, spendStatus, unspend } from "./turnSpends.js";
+
+const member = entity({ instanceId: 4, lastStart: 6 });
+
+test("with two of a kind the first spend leaves one, the second none, and a third is still a record of its own", () => {
+  const board = state(0);
+  const counts = [0, 1, 2, 3].map(() => {
+    const { count, spent } = spendStatus(board, member, "action", 2);
+    board.spends = spend(board, member, "action");
+    return [count, spent];
+  });
+  expect(counts).toEqual([[0, false], [1, false], [2, true], [3, true]]);
+  expect(spendStatus(board, member, "bonus").spent).toBe(false);
+  expect(spendStatus(board, { ...member, lastStart: 7 }, "action").count).toBe(0);
+  expect(spendStatus(board, { ...member, instanceId: 40 }, "action").count).toBe(0);
+});
+
+test("clearing gives one back at a time, and clearing nothing changes nothing", () => {
+  const board = state(0);
+  board.spends = spend(board, member, "action", "Shove");
+  const one = board.spends;
+  board.spends = spend(board, member, "action");
+  board.spends = unspend(board, member, "action");
+  expect(board.spends).toEqual(one);
+  board.spends = unspend(board, member, "action");
+  expect(unspend(board, member, "action")).toEqual({});
+});

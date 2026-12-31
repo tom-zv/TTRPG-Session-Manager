@@ -1,3 +1,4 @@
+import type { SpendMark, Spends } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { CampaignAutomation } from "shared/DTO/campaigns/types.js";
 import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
@@ -43,6 +44,7 @@ type Options = {
     graves: SourceOption[];
     /** The same people as targets, for a use that brings them back. */
     buried?: DnD5eEntity[];
+    spends?: Spends;
     /** Undefined while there is no board to ask. */
     linked: (link: DamageLink) => LinkStatus | undefined;
     nameOf: (instanceId: number) => string;
@@ -445,15 +447,16 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   }
 
   /**
-   * The personal reaction mark. One at a time on a board. A reply that never came may still have applied,
+   * An action, bonus action or reaction of one combatant. One at a time on a board. A reply that never came may still have applied,
    * so the mark stays locked until the board has been read again; a refusal frees it at once.
    */
-  async function mark(id: number, used: boolean): Promise<boolean> {
+  async function mark(values: SpendMark): Promise<boolean> {
+    const id = values.targetId;
     if (paused || !actions || marking) return false;
     setReaction({ id, pending: true, since: readStates.current });
     let applied = false;
     try {
-      applied = await actions.combat.setReactionUsed(id, used);
+      applied = await actions.combat.setSpend(values);
     } catch { /* stays false */ }
     const unconfirmed = !applied && !!lastSendUnconfirmed?.();
     if (unconfirmed) void Promise.resolve(recheck?.()).catch(() => {});

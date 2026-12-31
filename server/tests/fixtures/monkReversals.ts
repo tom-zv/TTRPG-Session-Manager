@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import assert from "node:assert/strict";
 import type { PcMonkPlay } from "shared/DTO/pcSheets/monk.js";
 import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -96,7 +97,7 @@ export function monkReversals({ links = false } = {}): ReversalScenario {
         return;
       }
       if (!state?.effects.some(row => row.key === "flurry")) yield ["flurry", spend("flurry", "strike")];
-      if (!member.reactionUsed) {
+      if (!reactionSpent(table.state, member.instanceId)) {
         const deflect = use(input, "deflect", "melee", { rolls: [3], incoming: 10 }, true);
         const move = recordMove(table, [{ type: "namedReaction", values: { targetId: 0 } }]);
         move.row.sheetUse = { entityId: pc, pools: [], use: { name: "Deflect", spell: false, costs: [] },

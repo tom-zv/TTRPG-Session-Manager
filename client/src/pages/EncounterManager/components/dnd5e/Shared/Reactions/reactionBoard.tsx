@@ -3,6 +3,7 @@ import type { PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.
 import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { namedReactions } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -30,7 +31,7 @@ export function reactiveNeris(patch: Parameters<typeof reprojectSheet>[1] = {}, 
     context: { campaignId: BOARD.campaignId,
       authority: { kind: "live", encounterId: BOARD.encounterId, instanceId: 0, operationVersion: 1,
         vitals: { currentHp: 29, maxHp: 40, tempHp: 0, exhaustion: 0, conditions: [] },
-        combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false } },
+        combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false } },
       capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } },
     ...patch,
   });
@@ -47,6 +48,9 @@ export const fighter = (instanceId: number, extra: Partial<DnD5eEntity> = {}): D
   source: "homebrew", imported: false, locallyEdited: false, ...extra,
 });
 export const neris = (extra: Partial<DnD5eEntity> = {}) => fighter(0, { templateId: NERIS, name: "Neris Voss", ...extra });
+
+/** The board's part of a reaction that Neris has spent. */
+export const SPENT = { spends: spend({}, neris(), "reaction") };
 
 export const encounterOf = (entities: DnD5eEntity[], extra: Partial<DnD5eEncounter> = {}): DnD5eEncounter => ({
   ...state(0), id: BOARD.encounterId, campaignId: BOARD.campaignId, name: "Ford", description: "", location: "", difficulty: "",

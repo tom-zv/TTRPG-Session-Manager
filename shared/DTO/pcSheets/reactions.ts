@@ -1,3 +1,4 @@
+import type { SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { ArtificerCast } from "./artificer.js";
 import type { PcCastingPayment, PcPoolId, PcRevisions, PcSpellRecall } from "./types.js";
 import type { PcMonkCommand } from "./monk.js";
@@ -15,7 +16,7 @@ export interface ReactionRequest {
   artificer?: ArtificerCast;
   /** Use it although the reaction is spent. Holds for this one use. */
   override: boolean;
-  expected: Pick<PcRevisions, "build" | "play"> & { reactionUsed: boolean; inventory?: number };
+  expected: Pick<PcRevisions, "build" | "play"> & { reaction: SpendSeen; inventory?: number };
 }
 
 /** What a use took, in words everyone who sees the combatant may read. Never an ID or a balance. A free use is no more than that. */

@@ -72,7 +72,7 @@ const runsTarget = (context: DnD5eAuthContext, event: TargetedEvent): boolean =>
   }) : mayRunEntity(actor, target);
 };
 
-/** A reaction mark belongs to one member, never to the whole shared turn. It needs control, not exact HP. */
+/** What a turn gives belongs to one member, never to the whole shared turn. It needs control, not exact HP. */
 const marksReaction = (context: DnD5eAuthContext, event: TargetedEvent): boolean => {
   if (context.isGm) return true;
   const target = findTarget(context, event);
@@ -226,7 +226,7 @@ const DND5E_EVENT_AUTH_RULES = {
   setTempHp: (context, event) => context.isGm || (!event.values.correction && setsHpValues(context, event)),
   setInitiative: runsTarget,
   setDeathSaves: setsHpValues,
-  setReactionUsed: marksReaction,
+  setSpend: marksReaction,
   useReaction: marksReaction,
   useBeast: marksReaction,
   useDruid: marksReaction,

@@ -38,12 +38,12 @@ export function useSendReaction(command: CommandState): SendUse {
   const blocked = useReactionBlock();
   return async ({ entry, payment, pool, override, artificer }) => {
     if (blocked || !reactions?.use) return "kept";
-    const { use, spent } = reactions;
+    const { use, seen } = reactions;
     const { build, play, inventory } = sheet.revisions;
     let unanswered = false;
     const outcome = await command.submit(async () => {
       const answer = await use(entry.label, { key: entry.key, payment, override, ...artificer && { artificer },
-        expected: { build, play, reactionUsed: spent, ...artificer && { inventory } } });
+        expected: { build, play, reaction: seen, ...artificer && { inventory } } });
       if (answer.kind !== "unanswered") return answer;
       unanswered = true;
       // The board says that no answer came. Nothing is known here, so nothing is announced.

@@ -22,6 +22,7 @@ export function normalizeDnD5eEncounterState(
       inGrave: entity.inGrave ?? false,
       hidden: entity.hidden ?? false,
       tempHp: entity.tempHp ?? 0,
+      lastStart: entity.lastStart ?? 0,
     })),
   }, partyTemplateIds);
   projectBoard(board, normalizeEffects(board));

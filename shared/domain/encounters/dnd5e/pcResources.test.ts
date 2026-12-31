@@ -548,7 +548,7 @@ describe("PC sheet commands", () => {
       authority: {
         kind: "live", encounterId: 9, instanceId: 4, operationVersion: 11,
         vitals: { currentHp: 8, maxHp: 20, tempHp: 2, conditions: [], exhaustion: 0 },
-        combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: true, conditions: null, isConcentrating: false },
+        combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: true, conditions: null, isConcentrating: false },
       },
     } });
     expect(sheet.vitals).toMatchObject({ currentHp: 8, tempHp: 2 });

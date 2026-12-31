@@ -1,3 +1,4 @@
+import { flipSpend, type SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -19,7 +20,7 @@ import { CreatureReader } from "../../LiveEncounter/CreatureReader/CreatureReade
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { refreshDnD5eEncounterTemplates } from "../../../../services/dnd5e/entityTemplateCache.js";
 import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { fighter, neris, NERIS, ReactionBoard, reactiveNeris, summaryOf } from "./reactionBoard.js";
+import { fighter, neris, NERIS, ReactionBoard, reactiveNeris, SPENT, summaryOf } from "./reactionBoard.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -61,7 +62,7 @@ const mark = (id = 0) => within(row(id)).getByRole("button", { name: /^Reaction 
 const isNamed = (id = 0) => mark(id).getAttribute("aria-haspopup") === "dialog";
 const preview = () => screen.queryByRole("dialog", { name: /^Reactions of/ });
 const marking = () => {
-  const sent = vi.fn(async (_id: number, _used: boolean) => true);
+  const sent = vi.fn(async (_mark: SpendMark) => true);
   const targets = { ids: [], allows: () => true, selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin: vi.fn(),
     mark: sent, reread: vi.fn(), seen: { version: 0, play: 0 }, scope: "s" };
   return { sent, targets: targets as unknown as CombatTargets, spies: targets };
@@ -134,7 +135,7 @@ test("a press before the wait ends marks once and opens nothing; a held key or a
   fireEvent.click(mark(), { detail: 2 });
   await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
   expect(preview()).toBeNull();
-  expect(sent.mock.calls).toEqual([[0, true]]);
+  expect(sent.mock.calls).toEqual([[flipSpend({}, neris(), "reaction")]]);
   mark().focus();
   expect(fireEvent.keyDown(mark(), { key: "Enter", repeat: true })).toBe(false);
   expect(sent).toHaveBeenCalledTimes(1);
@@ -144,7 +145,7 @@ test("a mark and its undo keep the diamond, crossed only while spent", async () 
   const { show } = await board();
   await waitFor(() => expect(isNamed()).toBe(true));
   const ready = mark().innerHTML;
-  show([neris({ reactionUsed: true })]);
+  show([neris()], { encounter: SPENT });
   expect(isNamed()).toBe(true);
   expect(mark()).toHaveAccessibleName("Reaction spent. Mark ready");
   expect(mark().innerHTML).not.toBe(ready);
@@ -170,7 +171,7 @@ test("a board or sheet change under an open preview updates it in place and neve
   mark().focus();
   await user.keyboard("{ArrowDown}");
   const button = within(preview()!).getByRole("button");
-  show([fighter(1, { currentHp: 3 }), neris({ reactionUsed: true, currentHp: 1 })]);
+  show([fighter(1, { currentHp: 3 }), neris({ currentHp: 1 })], { encounter: SPENT });
   expect(button).toHaveFocus();
   expect(preview()).toHaveTextContent("Reaction used");
   give(summaryOf(reactiveNeris({}, { features: [] })));

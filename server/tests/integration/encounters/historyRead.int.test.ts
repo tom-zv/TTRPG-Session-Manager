@@ -1,3 +1,4 @@
+import { reactionMark } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { confirmation } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
@@ -857,7 +858,7 @@ test("One action is read by its ID with what was entered, by a GM alone and only
   const hit = await record(player.user, command);
   const heals = await act({ type: "heal", values: { targetId: 0, amount: 3, source: { kind: "combatant", instanceId: 0 } } },
     { type: "heal", values: { targetId: 1, amount: 3, source: { kind: "environment" } } });
-  const mixed = await act(damage(0, 1), { type: "setReactionUsed", values: { targetId: 0, used: true } });
+  const mixed = await act(damage(0, 1), reactionMark((await snapshots.getSnapshot(id))!, 0));
   expect((await read(hit).expect(200)).body).toMatchObject({
     runId: base.runId, version: mixed.version, lastReversalId: null, entry: { operationId: hit, isEffective: true },
     input: { type: "damage", request: command },

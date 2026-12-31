@@ -239,7 +239,7 @@ test.each([true, false])("live Deflect uses the board payment and an explicit ex
   const live = reprojectSheet(sheet, { context: { ...sheet.context, authority: boundNeris.context.authority } });
   const use = vi.fn().mockResolvedValue({ kind: "ok", sheet: live });
   const { recorder } = renderSheet(adapter => (
-    <PcSheetAdapterContext.Provider value={{ ...adapter, reactions: { name: "Aster", spent, locked: false, use } }}>
+    <PcSheetAdapterContext.Provider value={{ ...adapter, reactions: { name: "Aster", spent, seen: { start: 3, count: Number(spent) }, locked: false, use } }}>
       <MonkActions />
     </PcSheetAdapterContext.Provider>
   ), { sheet: live, rollDie: () => 6 });
@@ -250,7 +250,7 @@ test.each([true, false])("live Deflect uses the board payment and an explicit ex
   expect(use).toHaveBeenCalledTimes(spent ? 0 : 1);
   if (spent) await user.click(dialog.getByRole("button", { name: "Use anyway" }));
   expect(use).toHaveBeenCalledWith("deflect", {
-    key: "deflect", override: spent, expected: { build: 0, play: 0, reactionUsed: spent },
+    key: "deflect", override: spent, expected: { build: 0, play: 0, reaction: { start: 3, count: Number(spent) } },
     payment: { kind: "monk", action: "deflect", option: "melee", inventory: 0, incoming: 19, rolls: [6] },
   });
   expect(recorder.runs).toEqual([]);
@@ -261,7 +261,7 @@ test("the quick sheet's reaction row opens the Defense option before spending an
   const live = reprojectSheet(sheet, { context: { ...sheet.context, authority: boundNeris.context.authority } });
   const use = vi.fn().mockResolvedValue({ kind: "ok", sheet: live });
   renderSheet(adapter => (
-    <PcSheetAdapterContext.Provider value={{ ...adapter, reactions: { name: "Aster", spent: false, locked: false, use } }}>
+    <PcSheetAdapterContext.Provider value={{ ...adapter, reactions: { name: "Aster", spent: false, seen: { start: 3, count: 0 }, locked: false, use } }}>
       <PlayTab layout="compact" variant="quick" />
     </PcSheetAdapterContext.Provider>
   ), { sheet: live, rollDie: () => 6 });

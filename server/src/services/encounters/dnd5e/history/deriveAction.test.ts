@@ -93,6 +93,8 @@ test("A turn and a timed condition depend on the correct clock even across a rou
   expect(action.writeKeys).toEqual(expect.arrayContaining(["turn", "conditions:0"]));
   expect(action.changes).toMatchObject([
     { scope: "board", before: { currentRound: 1 }, after: { currentRound: 2 } },
+    { scope: "entity", instanceId: 0, before: { lastStart: 0 }, after: { lastStart: 2 } },
+    { scope: "entity", instanceId: 1, before: { lastStart: 0 }, after: { lastStart: 1 } },
     { scope: "effects", after: { legacy: [{ instanceId: 0, condition: { startedOnRound: 2 } }] } },
   ]);
 });

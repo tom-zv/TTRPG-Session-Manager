@@ -1,3 +1,4 @@
+import { reactionMark, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { expect, test } from "vitest";
 import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
@@ -229,7 +230,7 @@ test("Two clients ending the first of back-to-back turns of one actor leave the 
 
 test.each(["success", "failure"] as const)("Venom and Frost Mark run through both turns of one naga when the extra save is a %s", async outcome => {
   const { gm, member, host, connect, advance, request, submit, acting, stored, occurrence, journal } = await twoTurnTable([22, 17, 8], 12);
-  const reaction = () => gm.state.entityStates[0].reactionUsed;
+  const reaction = () => reactionSpent(gm.state, 0);
   const effect = (name: string) => gm.state.effects!.applications.find(app => app.snapshot.name === name);
   const venom = () => effect("Venom")?.recipients[0].clock?.remaining;
   // 22: spend the reaction, then fail Venom. Two rounds are left.
@@ -237,7 +238,7 @@ test.each(["success", "failure"] as const)("Venom and Frost Mark run through bot
     name: "Venom", conditions: [{ name: "poisoned" }], duration: { kind: "rounds", count: 2, anchor: "target", boundary: "end" },
     saves: [{ ability: "con", dc: { kind: "fixed", value: 15 }, anchor: "target", boundary: "end",
       onSuccess: "endRecipient", onFailure: "continue" }] } } });
-  await gm.send({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+  await gm.send(reactionMark(gm.state, 0));
   const asked = pendingForTurn(rosterState(gm.state));
   expect(asked).toMatchObject([{ turn: { occurrence: occurrence(), slotId: "actor:0", round: 1 } }]);
   await gm.send(advance(gm.state, "failure"));
@@ -403,14 +404,14 @@ test("A live correction keeps the acting turn and the waiting ones, and what the
     ({ type: "roster", values: { expectedVersion, command } });
   await gm.send(advance());
   expect(acting()).toEqual([1, "actor:1"]);
-  await gm.send({ type: "setReactionUsed", values: { targetId: 1, used: true } });
+  await gm.send(reactionMark(gm.state, 1));
   await gm.send({ type: "effect", values: { type: "apply", source: 1, targets: [{ instanceId: 2 }],
     preset: { name: "Frost Mark", duration: { kind: "nextTurn", anchor: { instanceId: 0 }, boundary: "end" } } } });
   const began = occurrence();
   const openedAt = gm.state.version;
   // At 14 a waiting 8 goes to 19, the spent 22 to 7 and the acting 14 to 3.
   for (const [instanceId, initiative] of [[2, 19], [0, 7], [1, 3]]) await gm.send(roster({ type: "initiative", instanceId, initiative }));
-  expect([acting(), occurrence(), gm.state.entityStates[1].reactionUsed, gm.state.effects!.applications.length]).toEqual([[1, "actor:1"], began, true, 1]);
+  expect([acting(), occurrence(), reactionSpent(gm.state, 1), gm.state.effects!.applications.length]).toEqual([[1, "actor:1"], began, true, 1]);
   expect(await submit(member, request(roster({ type: "initiative", instanceId: 2, initiative: 1 })))).toMatchObject({ success: false });
   expect(await submit(gm, request(roster({ type: "initiative", instanceId: 2, initiative: 1 }, openedAt)))).toMatchObject({ success: false });
 

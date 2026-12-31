@@ -80,7 +80,7 @@ describe("Oath spells", () => {
         ...sheet.context, capabilities: { ...sheet.context.capabilities, liveActions: true },
         authority: { kind: "live", encounterId: 1, instanceId: 2, operationVersion: 3,
           vitals: { ...sheet.vitals, currentHp, maxHp },
-          combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false, conditions: [] } },
+          combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false, conditions: [] } },
       } });
     }
     const active = step(onBoard(pc, 60, 60), { ...area(pc, "Vampiric Blood"), targets: [] });

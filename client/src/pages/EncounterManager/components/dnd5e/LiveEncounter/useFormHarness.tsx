@@ -84,7 +84,7 @@ export const sheet: PcSheet = reprojectSheet(nerisVoss, {
   currentHp: undefined,
   context: { campaignId: campaign.id, authority: { kind: "live", encounterId: 7, instanceId: PC, operationVersion: 41,
     vitals: { currentHp: 33, maxHp: 40, tempHp: 0, exhaustion: 0, conditions: [] },
-    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false } },
+    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false } },
   capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } },
 });
 export const pc = { ...sheet.entity, controllerRevision: 2, controllerUserIds: [player.id] };

@@ -1,0 +1,62 @@
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.mark {
+  min-height: var(--control-h-sm);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* A filled dot is ready, a hollow one with its name struck out is spent. Neither relies on colour alone. */
+.mark[data-state]::before {
+  content: "";
+  display: inline-block;
+  inline-size: .55em;
+  block-size: .55em;
+  margin-inline-end: .4em;
+  border: 1.5px solid currentcolor;
+  border-radius: 50%;
+}
+
+.mark[data-state="ready"]::before {
+  background: currentcolor;
+}
+
+.mark[data-state="used"] {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+.mark small {
+  font-size: var(--fs-xs);
+}
+
+.mark:disabled {
+  cursor: default;
+}
+
+.mark[data-state="blocked"] {
+  opacity: .6;
+}
+
+.mark:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .mark {
+    min-height: var(--control-h-lg);
+  }
+}

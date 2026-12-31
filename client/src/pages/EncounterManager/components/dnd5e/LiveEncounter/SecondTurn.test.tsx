@@ -13,7 +13,7 @@ import { resolveMembership } from "shared/domain/encounters/dnd5e/combat/rosterS
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { turnStatus } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
-import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { entity, reactionMark, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
@@ -235,7 +235,7 @@ test("a tie order drafted before another GM's reorder is dropped, never sent, an
   await user.click(editor().getByRole("button", { name: "Move earlier" }));
   reads("Next round · Before Seren · DEX 15");
   // Someone's reaction is no reason to ask again.
-  deliver(1, { type: "setReactionUsed", values: { targetId: 2, used: true } });
+  deliver(1, { type: "setSpend", values: { targetId: 2, kind: "action", used: true } });
   reads("Next round · Before Seren · DEX 15");
   expect(editor().getByRole("button", { name: "Apply" })).toBeEnabled();
 
@@ -412,7 +412,7 @@ test("a typed score is dropped when the connection returns to a changed board", 
   await identified();
   await reconnectWith(user);
   // The outcome shown would be the same. The draft is still from before.
-  silence(after(fight(), { type: "setReactionUsed", values: { targetId: 1, used: true } }));
+  silence(after(fight(), reactionMark(fight(), 1)));
   act(() => socket().serverConnect());
   await alert(/may have changed while it was disconnected/);
   await startsFrom("8");

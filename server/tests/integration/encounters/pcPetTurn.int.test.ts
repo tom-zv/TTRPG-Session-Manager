@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { PaladinAction } from "shared/DTO/pcSheets/paladin.js";
@@ -76,7 +77,7 @@ describe.skipIf(!existsSync(pinnedData))("a bound Warcraft Hunter's pet", () => 
     await t.advance();
     expect(await t.act({ type: "reaction", stamp: t.stamp })).toEqual(ok);
     expect(await t.act(hit)).toEqual(ok);
-    expect((await t.stored()).entityStates[0].reactionUsed).toBe(false);
+    expect(reactionSpent(await t.stored(), 0)).toBe(false);
   }, 60_000);
 
   test("its spell is the beast's own action and leaves the Hunter's mark and concentration alone", async () => {
@@ -623,10 +624,10 @@ describe.skipIf(!existsSync(pinnedData))("a Hunter's spells beside the pet's", (
     await t.refused(() => t.send([heal]));
     expect(await t.act(t.order)).toEqual(ok);
     expect(await t.act({ type: "reaction", stamp: t.stamp })).toEqual(ok);
-    const { effects, entityStates } = await t.stored();
+    const { effects, entityStates, spends } = await t.stored();
     expect(spellRiders(effects, 0, "chillTouch")).toHaveLength(1);
     expect(spellRiders(effects, 0, "shockingGrasp")).toHaveLength(1);
-    expect(entityStates[0].reactionUsed).toBe(false);
+    expect(reactionSpent({ entityStates, spends }, 0)).toBe(false);
     expect((await t.app.read()).play.spent[slot] ?? 0).toBe(0);
   }, 60_000);
 });

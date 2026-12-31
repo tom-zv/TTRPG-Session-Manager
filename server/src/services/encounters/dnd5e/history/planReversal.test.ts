@@ -9,7 +9,7 @@ import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timin
 import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { afterDamage, finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { advanceTurn, currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { reactionMark, reactionSpent, withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
@@ -21,6 +21,7 @@ import { wizardBoardEffects } from "../wizardBoard.js";
 import { restoreWizardState, wizardChange, wizardStand } from "./wizardHistory.js";
 import { reactionCast, reverseReactionCasts } from "src/api/pcSheets/pcReactionCast.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
+import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -1818,9 +1819,9 @@ test("a dead source without a score is protected where its own record counts it,
 
 test("undoing a burial gives back the acting turn and the successor's spent reaction, and redo refreshes it again", () => {
   const game = twoTurns([22, 17, 8], 12);
-  game.play({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+  game.play(reactionMark(game.context.state, 0));
   game.turns(1);
-  const reaction = () => game.context.state.entityStates[0].reactionUsed;
+  const reaction = () => reactionSpent(game.context.state, 0);
   const burial = game.bury(1);
   expect(reaction()).toBe(false);
   game.commit(game.preview("undo", burial));
@@ -1829,35 +1830,34 @@ test("undoing a burial gives back the acting turn and the successor's spent reac
   expect([reaction(), currentSlot(rosterState(game.context.state))!.id]).toEqual([false, "extra:0"]);
 });
 
-const useReaction = (targetId: number, used: boolean) =>
-  ({ type: "setReactionUsed", values: { targetId, used } }) satisfies DnD5eEncounterEvent;
+const useReaction = ({ context }: Fight, targetId: number, used: boolean) => reactionMark(context.state, targetId, used);
 const reload = ({ context }: Fight) => { context.state = normalize(JSON.parse(JSON.stringify(context.state))); };
 const acting = ({ context }: Fight) => [context.state.currentRound, currentSlot(rosterState(context.state))?.id];
 
-test.each(["advance", "burial"])("a turn begun by %s keeps its free reaction from an older correction", handoff => {
+test.each(["advance", "burial"])("a turn begun by %s keeps its free reaction through a correction of an older one", handoff => {
   const begin = (game: Fight) => {
-    const turn = handoff === "advance" ? game.turns(1) : game.bury(1);
+    if (handoff === "advance") game.turns(1); else game.bury(1);
     expect(acting(game)).toEqual([1, "extra:0"]);
-    return turn.operationId;
   };
   const cleared = twoTurns([22, 17, 8], 12);
-  cleared.play(useReaction(0, true));
+  cleared.play(useReaction(cleared, 0, true));
   cleared.turns(1);
-  const clear = cleared.play(useReaction(0, false));
-  const other = cleared.play(useReaction(2, true));
+  const clear = cleared.play(useReaction(cleared, 0, false));
+  const other = cleared.play(useReaction(cleared, 2, true));
   expect(blockerOf(cleared, "undo", clear)).toBeUndefined();
-  const started = begin(cleared);
-  expect(blockerOf(cleared, "undo", clear)).toBe(started);
-  expect(cleared.context.state.entityStates[0].reactionUsed).toBe(false);
+  begin(cleared);
+  cleared.commit(cleared.preview("undo", clear));
+  expect(reactionSpent(cleared.context.state, 0)).toBe(false);
   // Someone whose turn did not begin stays correctable.
   cleared.commit(cleared.preview("undo", other));
 
   const marked = twoTurns([22, 17, 8], 12);
-  const mark = marked.play(useReaction(0, true));
+  const mark = marked.play(useReaction(marked, 0, true));
   marked.turns(1);
   marked.commit(marked.preview("undo", mark));
-  const began = begin(marked);
-  expect(blockerOf(marked, "redo", mark)).toBe(began);
+  begin(marked);
+  marked.commit(marked.preview("redo", mark));
+  expect(reactionSpent(marked.context.state, 0)).toBe(false);
 });
 
 test("a turn a group keeps, a dead position passed over and a correction depend on nobody's reaction", () => {
@@ -1865,8 +1865,8 @@ test("a turn a group keeps, a dead position passed over and a correction depend 
   game.play({ type: "rosterChange", values: { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 } });
   game.turns(1);
   const clears = [0, 2].map(id => {
-    game.play(useReaction(id, true));
-    return game.play(useReaction(id, false));
+    game.play(useReaction(game, id, true));
+    return game.play(useReaction(game, id, false));
   });
   // The pair goes on without 1, and the dead 0 is passed at 12.
   const burial = game.bury(1);
@@ -1879,6 +1879,59 @@ test("a turn a group keeps, a dead position passed over and a correction depend 
   game.commit(rewound);
   expect(acting(game)).toEqual([1, "group:1"]);
   for (const clear of clears) expect(blockerOf(game, "undo", clear)).toBeUndefined();
+});
+
+describe("what a turn's action, bonus action and reaction were spent on", () => {
+  const mark = (game: Fight, targetId: number, kind: string) =>
+    game.play({ type: "setSpend", values: { targetId, kind, used: true } });
+  const marked = ({ context: { state } }: Fight, targetId: number) =>
+    ["action", "bonus", "reaction"].filter(kind => isSpent(state, state.entityStates[targetId], kind));
+
+  test("each is undone on its own, and a Redo does not double what was spent again since", () => {
+    const game = twoTurns([22, 17, 8]);
+    const action = mark(game, 0, "action");
+    mark(game, 0, "bonus");
+    game.commit(game.preview("undo", action));
+    expect(marked(game, 0)).toEqual(["bonus"]);
+    const again = mark(game, 0, "action");
+    expect(blockerOf(game, "redo", action)).toBe(again.operationId);
+    game.commit(game.preview("undo", again));
+    game.commit(game.preview("redo", action));
+    expect(marked(game, 0)).toEqual(["action", "bonus"]);
+  });
+
+  test("two of the same kind are two records, so the first goes without the second", () => {
+    const game = twoTurns([22, 17, 8]);
+    const first = mark(game, 0, "action");
+    mark(game, 0, "action");
+    game.commit(game.preview("undo", first));
+    expect(marked(game, 0)).toEqual(["action"]);
+  });
+
+  test("they come back with the turn, over several turns, through a stored board and separately within a group", () => {
+    const game = twoTurns([22, 17, 17, 8], 12);
+    game.play({ type: "rosterChange", values: { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 } });
+    const all = () => [0, 1, 2, 3].map(id => marked(game, id));
+    mark(game, 0, "action");
+    mark(game, 0, "reaction");
+    const before = all();
+    const pair = game.turns(1);
+    mark(game, 1, "action");
+    mark(game, 2, "bonus");
+    expect(all()).toEqual([["action", "reaction"], ["action"], ["bonus"], []]);
+    game.turns(1);
+    expect([acting(game)[1], marked(game, 0)]).toEqual(["extra:0", []]);
+    mark(game, 0, "bonus");
+    game.turns(2);
+    const after = all();
+    expect(after[0]).toEqual([]);
+    reload(game);
+    game.commit(game.preview("rewind", pair));
+    expect(all()).toEqual(before);
+    reload(game);
+    game.commit(game.preview("redo", pair));
+    expect(all()).toEqual(after);
+  });
 });
 
 const brief: EffectPreset = { name: "Brief", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } };
@@ -2051,7 +2104,6 @@ test.each(additions)("%s beside someone acting records only the new member and t
         "copies:101",
         "entity:3",
         "initiativeOrder",
-        "reaction:3",
       ],
     ]
   `);
@@ -2395,24 +2447,22 @@ test("Only its author may undo or redo a prevented hit, never rewind it, even af
   expect(previewReversal(context, "undo", prevented.operationId)).toEqual({ ok: false, reason: "forbidden" });
 });
 
-test("A reaction mark is an ordinary correction: it never blocks an earlier hit, and a turn start that cleared it depends on it", () => {
+test("A reaction mark is an ordinary correction: it never blocks an earlier hit, and a turn start waits for what was spent in it", () => {
   const { context, record, preview, commit } = table();
   const hit = record(damage(0, 2));
-  const mark = record({ type: "setReactionUsed", values: { targetId: 1, used: true } });
-  expect(mark.writeKeys).toContain("reaction:1");
+  const mark = record(reactionMark(context.state, 1));
   // An unrelated hit can still be taken back with a later mark on the board.
   commit(preview("undo", hit));
   expect(context.state.entityStates[0].currentHp).toBe(10);
   commit(preview("redo", hit));
   commit(preview("undo", mark));
-  expect(context.state.entityStates[1].reactionUsed).toBe(false);
+  expect(reactionSpent(context.state, 1)).toBe(false);
   commit(preview("redo", mark));
-  expect(context.state.entityStates[1].reactionUsed).toBe(true);
-  // The turn that starts member 1's turn writes the same flag, so it cannot be taken back around a later mark.
+  expect(reactionSpent(context.state, 1)).toBe(true);
+  // What is spent in the turn that began belongs to it, so the turn cannot be taken back around it.
   const turn = record(next);
-  expect(turn.writeKeys).toContain("reaction:1");
-  expect(context.state.entityStates[1].reactionUsed).toBe(false);
-  const later = record({ type: "setReactionUsed", values: { targetId: 1, used: true } });
+  expect(reactionSpent(context.state, 1)).toBe(false);
+  const later = record(reactionMark(context.state, 1));
   expect(previewReversal(context, "undo", turn.operationId)).toEqual({ ok: false, reason: "dependency", blockerId: later.operationId });
 });
 

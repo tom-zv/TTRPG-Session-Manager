@@ -928,9 +928,9 @@ describe("Owner and companion reactions", () => {
     itemRules: new Map(catalog.map(item => [String(item.id), { chargeCapacity: 4 }])) };
   const disabled = (sheet: PcSheet): PcSheet => ({ ...sheet, vitals: { ...sheet.vitals,
     conditions: [{ name: "Stunned", id: "held" as PcCondition["id"] }] } });
-  const live = (sheet: PcSheet, reactionUsed: boolean): PcSheet => ({ ...sheet, context: { ...sheet.context,
+  const live = (sheet: PcSheet, reactionSpent: boolean): PcSheet => ({ ...sheet, context: { ...sheet.context,
     authority: { kind: "live", encounterId: 4, instanceId: 3, operationVersion: 7, vitals: sheet.vitals,
-      combat: { reactionUsed, conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, isConcentrating: false } },
+      combat: { reactionSpent, conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, isConcentrating: false } },
   } });
   const actions: [string, PcSheet, ArtificerAction][] = [
     ["pull", inventor, { type: "guardianPull", target: "Giant", inRange: true }],

@@ -51,7 +51,7 @@ test("at 14 a waiting 8 raised to 19 still acts, a spent 22 lowered to 8 does no
   for (const after of [raised, lowered, acting]) {
     expect(turnOccurrence(after)?.id).toBe(turnOccurrence(board)?.id);
     expect([after.turnGeneration, after.currentRound]).toEqual([board.turnGeneration, board.currentRound]);
-    expect(after.entityStates.map(row => row.reactionUsed)).toEqual(board.entityStates.map(row => row.reactionUsed));
+    expect(after.entityStates.map(row => row.lastStart)).toEqual(board.entityStates.map(row => row.lastStart));
   }
 });
 

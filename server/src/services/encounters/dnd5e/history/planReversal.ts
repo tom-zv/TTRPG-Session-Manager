@@ -70,7 +70,7 @@ function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
 }
 
 const reversible = new Set<DnD5eEncounterEvent["type"]>([
-  "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "stabilize", "setReactionUsed", "namedReaction", "setConditions",
+  "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "stabilize", "setSpend", "namedReaction", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
   "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
   "schedule", "remindersPlanned", "remindersDue",
@@ -195,7 +195,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         if (change.kind !== "manual" && change.kind !== "resolution") return false;
         const paired = action.wizard?.some(row => (row.use === "wizard" || row.use === "mark") && change.affectedIds.includes(row.instanceId)
           && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
-          && appliedEvents.every(other => other === event || ((other.type === "setTempHp" || other.type === "setReactionUsed")
+          && appliedEvents.every(other => other === event || ((other.type === "setTempHp" || other.type === "setSpend")
             && other.values.targetId === row.instanceId))
           && row.decisions.some(d => d.before.form || d.after.form));
         // A Winter Walker's cast can also give its caster temporary HP and a form. Each part is judged on its own as well.

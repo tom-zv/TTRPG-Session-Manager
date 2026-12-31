@@ -10,7 +10,7 @@ import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/setting
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { turnLabel } from "src/test/turnLabel.js";
@@ -596,11 +596,11 @@ test.each([true, false])("the reaction mark is separate from every other action 
   socket().holdAcks("encounter:request");
   await user.click(labeled);
   expect(requests()).toHaveLength(1);
-  expect(last()).toEqual({ type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  expect(last()).toEqual(reactionMark(snapshot, SEREN));
   expect(screen.queryByRole("form")).toBeNull();
   expect(labeled).toBeDisabled();
   await act(async () => socket().ack("encounter:request", { success: true }));
-  deliver(42, { type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  deliver(42, reactionMark(snapshot, SEREN));
   expect(await screen.findByRole("button", { name: "Reaction used · Mark ready" })).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -634,14 +634,14 @@ test("a hidden caster blocks spending from the row and player actions, but Shock
   expect(actions.getByRole("button", { name: /Reaction blocked/i })).toBeDisabled();
   expect(document.body.innerHTML).not.toContain(hidden.name);
   expect(requests()).toEqual([]);
-  deliver(42, { type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  deliver(42, reactionMark(snapshot, SEREN));
   await user.click(await actions.findByRole("button", { name: /Clear mark/ }));
-  expect(last()).toEqual({ type: "setReactionUsed", values: { targetId: SEREN, used: false } });
+  expect(last()).toEqual(reactionMark(spentReactions(snapshot, SEREN), SEREN, false));
 });
 
 test("another combatant's turn leaves a spent reaction alone, and the member's own turn start refreshes it", async () => {
   const user = await board(false);
-  deliver(42, { type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  deliver(42, reactionMark(snapshot, SEREN));
   expect(await within(row("Seren")).findByRole("button", { name: "Reaction spent. Mark ready" })).toBeVisible();
   // Goblin finishes: Ogre's turn begins, then the hidden foe's. Neither is Seren's.
   deliver(43, { type: "nextTurn", values: {} });
@@ -1082,8 +1082,8 @@ test("a temporary HP grant stays a grant when its character stops being a target
 test("the reaction controls keep working under StrictMode after an acknowledgement, a correction and a refusal", async () => {
   const user = await board(false, true);
   const rowMark = () => within(row("Seren")).getByRole("button", { name: /^Reaction (ready|spent)/ });
-  const used = { type: "setReactionUsed", values: { targetId: SEREN, used: true } };
-  const ready = { type: "setReactionUsed", values: { targetId: SEREN, used: false } };
+  const used = reactionMark(snapshot, SEREN);
+  const ready = reactionMark(spentReactions(snapshot, SEREN), SEREN, false);
   // Acknowledged, and the operation marks it spent.
   await user.click(rowMark());
   expect(last()).toEqual(used);
@@ -1182,8 +1182,7 @@ test("1617 · a reaction mark whose reply was lost keeps the server's state afte
   expect(screen.getByText(/The server did not answer/)).toBeVisible();
 
   // The mark did apply. The rejoin carries it, and nothing is sent to produce it a second time.
-  snapshot = { ...snapshot, version: 42, entityStates: snapshot.entityStates.map(member =>
-    member.instanceId === SEREN ? { ...member, reactionUsed: true } : member) };
+  snapshot = { ...spentReactions(snapshot, SEREN), version: 42 };
   act(() => { socket().serverDisconnect(); socket().serverConnect(); });
   await waitFor(() => expect(rowMark()).toHaveAttribute("aria-pressed", "true"));
   expect(requests()).toHaveLength(1);
@@ -1224,8 +1223,7 @@ test.each([
   expect(mark()).toHaveAttribute("aria-pressed", "false");
 
   // The mark did apply. The retry reads it, and no second mark is sent.
-  snapshot = { ...snapshot, version: 42, entityStates: snapshot.entityStates.map(member =>
-    member.instanceId === SEREN ? { ...member, reactionUsed: true } : member) };
+  snapshot = { ...spentReactions(snapshot, SEREN), version: 42 };
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
   await user.click(screen.getAllByRole("button", { name: "Read the board again" })[0]);
   await waitFor(() => expect(mark()).toBeEnabled());

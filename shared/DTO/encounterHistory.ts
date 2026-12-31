@@ -53,9 +53,9 @@ export type OutcomeKind =
   | "resource"
   /** For the GM. A pool that a rewind or its Redo leaves alone: what is left of it on both sides, null once it is gone from the sheet. */
   | "keptResource"
-  /** Whether it is used, held, active, asked for or owed. True on both sides means that it reads differently.
+  /** Whether it is spent (`subject` says what: an action, bonus action or reaction), held, active, asked for or owed. True on both sides means that it reads differently.
    * An effect that a turn ended, or that is back with it, is `active` or `ended`. */
-  | "reaction" | "concentration" | "effect" | "check" | "damage"
+  | "spend" | "concentration" | "effect" | "check" | "damage"
   /** For a player only of those they run. A check of a turn that comes or goes: `turnEnd` while only the end of the turn asks for it, `due`, `deferred`,
    * `passed`, `failed`, `dismissed` or null. */
   | "turnCheck"
@@ -82,7 +82,7 @@ export interface HistoryOutcome {
   /** Null when it is not about one combatant. */
   instanceId: number | null;
   name: string;
-  /** The effect that it is about, or the creature that players recognise once its disguise is gone. */
+  /** The effect that it is about, what was spent, or the creature that players recognise once its disguise is gone. */
   subject?: string;
   /** For the GM. What the effect came from, once two of one name on the same combatant are told of. */
   source?: string;

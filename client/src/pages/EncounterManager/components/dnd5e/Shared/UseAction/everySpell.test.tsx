@@ -88,7 +88,7 @@ const sheetWith = ({ name, level, id }: Spell) => reprojectSheet(nerisVoss, {
       spells: [{ id: name as never, name, level, availability: "alwaysPrepared", spellId: id }] }] },
   play: { ...nerisVoss.play, preparedSpellIds: [], spent: {} }, currentHp: undefined,
   context: { campaignId: 1, authority: { kind: "live", encounterId: 7, instanceId: CASTER, operationVersion: 1, vitals: { currentHp: 20, maxHp: 40, tempHp: 0, exhaustion: 0, conditions: [] },
-    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false } }, capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } },
+    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false } }, capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } },
 });
 
 /** The dice a field shows, answered with their average. A field without dice takes any number. */

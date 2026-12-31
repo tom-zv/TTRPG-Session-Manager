@@ -190,10 +190,14 @@ function restOfRound(slots: TurnSlot[], current: TurnSlot): TurnSchedule {
   return { actNext: [], remaining: slots.slice(slots.indexOf(current) + 1).map(slot => slot.id) };
 }
 
-/** Store the acting position. The schedule already excludes it. */
+/** Store the acting position. The schedule already excludes it. A new occurrence is an actual turn, so everyone who
+ * enters it starts. Whoever joins it later, or is out of play, does not. */
 function takeTurn(state: RosterState, slots: TurnSlot[], current: TurnSlot, schedule: TurnSchedule): RosterState {
   const placed = placeTurns(state, slots);
-  return { ...placed, currentTurn: placed.initiativeOrder.indexOf(current.memberIds[0]),
+  const start = schedule.occurrence?.id;
+  const entityStates = start === undefined || start === state.roster.schedule.occurrence?.id ? placed.entityStates
+    : placed.entityStates.map(member => current.memberIds.includes(member.instanceId) ? { ...member, lastStart: start } : member);
+  return { ...placed, entityStates, currentTurn: placed.initiativeOrder.indexOf(current.memberIds[0]),
     roster: { ...placed.roster, schedule } };
 }
 
@@ -321,18 +325,11 @@ export function replayTurn(state: RosterState) {
   return outgoing ? finishTurn(state, outgoing) : null;
 }
 
-/** The members entering a turn refresh their reaction, all of a shared slot together. Nobody else does. */
-function refreshReactions(state: RosterState, entering: readonly number[]) {
-  return state.entityStates.map(member => entering.includes(member.instanceId) && member.reactionUsed
-    ? { ...member, reactionUsed: false } : member);
-}
-
 function finishTurn(state: RosterState, outgoing: TurnSlot) {
   const slots = turnSlots(state);
   const next = successor(state, slots, state.roster.schedule, outgoing, turnCursor(state, outgoing));
   const after = takeTurn({
-    ...state, entityStates: refreshReactions(state, next.slot.memberIds),
-    currentRound: state.currentRound + Number(next.wrap), turnGeneration: state.turnGeneration + 1,
+    ...state, currentRound: state.currentRound + Number(next.wrap), turnGeneration: state.turnGeneration + 1,
   }, slots, next.slot, next.schedule);
   return { state: after, outgoing, incoming: next.slot };
 }
@@ -468,7 +465,7 @@ function resumeTurns(before: RosterState, draft: RosterState, slots: TurnSlot[])
   const begin = (current: TurnSlot, currentRound: number, schedule: TurnSchedule) => {
     const occurrence = { id: turnGeneration, position: current.id, reached: countOf(draft, current) };
     const { away: left, ...rest } = settleAway(draft, { ...schedule, occurrence });
-    return takeTurn({ ...draft, turnGeneration, currentRound, entityStates: refreshReactions(draft, current.memberIds) },
+    return takeTurn({ ...draft, turnGeneration, currentRound },
       slots, current, { ...rest, ...(left?.length && { away: left }) });
   };
   // A fight that emptied before occurrences were stored does not say how far its round came.
@@ -502,8 +499,6 @@ export function reconcileTurns(before: RosterState, draft: RosterState, insert?:
   const next = current ? { slot: current, wrap: false, schedule }
     : successor({ ...draft, turnGeneration: before.turnGeneration }, slots, schedule, outgoing, cursor);
   const changed = turnGrantChanged(before, draft, outgoing, next.slot);
-  // A handoff begins an actual turn, as an advance does.
-  const entityStates = current ? draft.entityStates : refreshReactions(draft, next.slot.memberIds);
-  return takeTurn({ ...draft, entityStates, currentRound: before.currentRound + Number(next.wrap),
+  return takeTurn({ ...draft, currentRound: before.currentRound + Number(next.wrap),
     turnGeneration: before.turnGeneration + Number(changed) }, slots, next.slot, next.schedule);
 }

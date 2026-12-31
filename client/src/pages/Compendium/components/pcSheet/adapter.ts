@@ -1,3 +1,4 @@
+import type { SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
@@ -27,6 +28,8 @@ export type PcReactionDesk = {
   name: string;
   /** The reaction as the board shows it. */
   spent: boolean;
+  /** The turn it is counted from and what was spent since, which the server compares. */
+  seen: SpendSeen;
   /** The character's own turn while it lasts, a new value for each one. */
   turn?: string;
   /** A use or a mark is under way, or its answer was lost and the board is not read again yet. */

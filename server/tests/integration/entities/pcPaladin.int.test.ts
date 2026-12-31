@@ -1,3 +1,4 @@
+import { reactionSeen } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -1038,7 +1039,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const { build, play } = pc.revisions;
     const respond = () => emitWithAck(player.socket, 'encounter:request', encounterRequest([{ type: 'useReaction', values: {
       key: `spell:${reaction.sourceId}:${reaction.id}`, targetId: authority.instanceId, override: false, payment,
-      expected: { build, play, reactionUsed: false },
+      expected: { build, play, reaction: reactionSeen(board.state, authority.instanceId) },
     } }], { encounterId, baseVersion: authority.operationVersion }));
     expect(await respond()).toEqual({ success: true });
     expect(await respond()).toMatchObject({ success: false });
@@ -1162,7 +1163,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
       const { build, play } = pc.revisions;
       const request = encounterRequest([{ type: 'useReaction', values: {
         key: `spell:${spell.sourceId}:${spell.id}`, targetId: authority.instanceId, override: false,
-        payment: { kind: 'slot', poolId: 'slot:4' }, expected: { build, play, reactionUsed: false },
+        payment: { kind: 'slot', poolId: 'slot:4' }, expected: { build, play, reaction: reactionSeen(board.state, authority.instanceId) },
       } }], { encounterId, baseVersion: authority.operationVersion });
       expect(await emitWithAck(player.socket, 'encounter:request', request)).toEqual({ success: true });
       await board.waitForVersion(authority.operationVersion + 1);
@@ -1186,7 +1187,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
       expect(retained.play.spellRecall).toMatchObject({ retained: true, roll: 4 });
       expect(retained.play.spent['slot:4']).toBe(1);
       expect(retained.play.paladin?.slotCast).toBeUndefined();
-      expect(retained.context.authority).toMatchObject({ combat: { reactionUsed: true } });
+      expect(retained.context.authority).toMatchObject({ combat: { reactionSpent: true } });
       const latest = board.state.version;
       const preview = async () => {
         const entry = (await history(owner.token)).entries.find(entry => entry.version === latest)!;
@@ -1267,7 +1268,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
       const spell = pc.calculated.spells.find(row => row.id === shield.id)!;
       await player.send({ type: 'useReaction', values: {
         key: `spell:${spell.sourceId}:${spell.id}`, targetId: authority.instanceId, override: false,
-        payment: { kind: 'slot', poolId: 'slot:4' }, expected: { build, play, reactionUsed: false },
+        payment: { kind: 'slot', poolId: 'slot:4' }, expected: { build, play, reaction: reactionSeen(board.state, authority.instanceId) },
       } }, authority.operationVersion);
       await board.waitForVersion(authority.operationVersion + 1);
       return made.read();
@@ -1351,7 +1352,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
       const { build, play } = current.revisions;
       return emitWithAck(player.socket, 'encounter:request', encounterRequest([{ type: 'useReaction', values: {
         key: `spell:${reaction.sourceId}:${reaction.id}`, targetId: authority.instanceId, override: false,
-        payment, expected: { build, play, reactionUsed: false },
+        payment, expected: { build, play, reaction: reactionSeen(board.state, authority.instanceId) },
       } }], { encounterId, baseVersion: authority.operationVersion }));
     };
     const history = async () => (await asToken(http.get(`/api/dnd5e/encounters/${encounterId}/history`), owner.token)
@@ -1371,11 +1372,11 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     expect(paid.play.paladin?.slotCast).toBe(true);
     expect(paid.play.paladin?.slotRevision).toBeUndefined();
     expect(paid.play.paladin?.turnRevision).toBeUndefined();
-    expect(paid.context.authority).toMatchObject({ combat: { reactionUsed: true } });
+    expect(paid.context.authority).toMatchObject({ combat: { reactionSpent: true } });
     const undo = await correct();
     expect(undo.play.paladin?.slotCast).toBeUndefined();
     expect(undo.play.spent['slot:3']).toBeUndefined();
-    expect(undo.context.authority).toMatchObject({ combat: { reactionUsed: false } });
+    expect(undo.context.authority).toMatchObject({ combat: { reactionSpent: false } });
     const redo = await correct();
     expect(redo.play.paladin?.slotCast).toBe(true);
     expect(redo.play.spent['slot:3']).toBe(1);
@@ -1597,13 +1598,13 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const power = paladinOf(pc.build)!.traits.runicMastery!;
     const poolId = pc.build.pools.find(pool => pool.resourceKey === 'runic-mastery')!.id;
     const use = { type: 'useReaction', values: { key: power.id, targetId: authority.instanceId, override: false,
-      payment: { kind: 'pool', poolId }, expected: { build, play, reactionUsed: false } } } as const;
+      payment: { kind: 'pool', poolId }, expected: { build, play, reaction: reactionSeen(board.state, authority.instanceId) } } } as const;
     const request = encounterRequest([use], { encounterId, baseVersion: authority.operationVersion });
     expect(await emitWithAck(player.socket, 'encounter:request', request)).toEqual({ success: true });
     const paid = await made.read();
     expect(paid.vitals).toMatchObject({ currentHp: Math.max(0, pc.vitals.currentHp - 15), tempHp: pc.vitals.tempHp });
     expect(remaining(paid, 'runic-mastery')).toBe(0);
-    expect(paid.context.authority).toMatchObject({ combat: { reactionUsed: true } });
+    expect(paid.context.authority).toMatchObject({ combat: { reactionSpent: true } });
     const correct = async () => {
       const history = (await asToken(http.get(`/api/dnd5e/encounters/${encounterId}/history`), owner.token)
         .query({ mine: 0, undone: 'show' }).expect(200)).body as EncounterHistory;
@@ -1617,7 +1618,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const undone = await correct();
     expect(undone.vitals).toEqual(pc.vitals);
     expect(remaining(undone, 'runic-mastery')).toBe(1);
-    expect(undone.context.authority).toMatchObject({ combat: { reactionUsed: false } });
+    expect(undone.context.authority).toMatchObject({ combat: { reactionSpent: false } });
     const redone = await correct();
     expect(redone.vitals).toEqual(paid.vitals);
     expect(remaining(redone, 'runic-mastery')).toBe(0);
@@ -1646,13 +1647,13 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     await made.act(pc, { kind: 'reaction', triggered: true, reaction: { rule: 'violent', damage: 11,
       attacker: { name: 'Imp', feet: 30 }, saved: true } }, 409);
     const event = { type: 'useReaction', values: { key: power.id, targetId: authority.instanceId, override: false,
-      payment: { kind: 'pool', poolId }, expected: { build, play, reactionUsed: false } } } as const;
+      payment: { kind: 'pool', poolId }, expected: { build, play, reaction: reactionSeen(board.state, authority.instanceId) } } } as const;
     const request = encounterRequest([event], { encounterId, baseVersion: authority.operationVersion });
     expect(await emitWithAck(player.socket, 'encounter:request', request)).toEqual({ success: true });
     const paid = await made.read();
     expect(remaining(paid, 'channel-divinity')).toBe(item ? 2 : 1);
     expect(devoutOptions(paid).map(pool => pool.current)).toEqual(item ? [0] : []);
-    expect(paid.context.authority).toMatchObject({ combat: { reactionUsed: true } });
+    expect(paid.context.authority).toMatchObject({ combat: { reactionSpent: true } });
     const history = (await asToken(http.get(`/api/dnd5e/encounters/${encounterId}/history`), owner.token).query({ mine: 0 }).expect(200)).body as EncounterHistory;
     const correction = history.entries.find(row => row.use?.name === 'Rebuke the Violent')?.correction;
     if (!correction?.ok) throw new Error(JSON.stringify(history.entries.map(row => [row.summary, row.correction])));
@@ -1661,7 +1662,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const restored = await made.read();
     expect(remaining(restored, 'channel-divinity')).toBe(2);
     expect(devoutOptions(restored).map(pool => pool.current)).toEqual(item ? [1] : []);
-    expect(restored.context.authority).toMatchObject({ combat: { reactionUsed: false } });
+    expect(restored.context.authority).toMatchObject({ combat: { reactionSpent: false } });
   }, 20_000);
 
   test('Elder Champion checks the casting time in the catalog, charges a slot and drops its effect on undo', async () => {

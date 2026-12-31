@@ -8,6 +8,7 @@ import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/b
 import { isUseActionRequest } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
@@ -351,7 +352,11 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "restoreFromGrave": return id(values.targetId) && hpAmount(values.hp) && values.positions === undefined &&
       (values.expectedVersion === undefined || id(values.expectedVersion));
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
-    case "setReactionUsed": return Object.keys(values).length === 2 && id(values.targetId) && typeof values.used === "boolean";
+    case "setSpend": {
+      const { seen } = values;
+      return Object.keys(e).length === 2 && Object.keys(values).length === 4 && id(values.targetId) && typeof values.used === "boolean" &&
+        TURN_KINDS.some(kind => kind === values.kind) && record(seen) && Object.keys(seen).length === 2 && rosterId(seen.start) && rosterId(seen.count);
+    }
     case "useReaction": return validReactionUse(values);
     case "useWizard": {
       const checked = validatePcSheetCommand(values.command);

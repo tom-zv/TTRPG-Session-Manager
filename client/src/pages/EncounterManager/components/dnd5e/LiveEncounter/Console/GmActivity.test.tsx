@@ -526,7 +526,7 @@ describe("a turn", () => {
   const outcome = (kind: HistoryOutcome["kind"], name: string, before: HistoryOutcome["before"], after: HistoryOutcome["after"], more: Partial<HistoryOutcome> = {}): HistoryOutcome =>
     ({ kind, instanceId: 1, name, before, after, ...more });
   const back = [outcome("turnCheck", "Captain", "passed", "turnEnd", { subject: "Web", effect: "endedBefore" }), outcome("turnCheck", "Captain", "deferred", "turnEnd", { subject: "Poison", effect: "stays" }),
-    outcome("reaction", "Iris", false, true), outcome("reminder", "Sound the alarm", "done", "scheduled"),
+    outcome("spend", "Iris", false, true, { subject: "Reaction" }), outcome("reminder", "Sound the alarm", "done", "scheduled"),
     outcome("settledCheck", "Captain", "passed", "passed", { subject: "Bless" }),
     outcome("turn", "", "Round 2 · Iris · Initiative 18", "Round 2 · Captain · Initiative 22", { subject: "Iris", turn: "Captain" })];
   const again = [outcome("turn", "", "Round 2 · Captain · Initiative 22", "Round 2 · Iris · Initiative 18", { subject: "Captain", turn: "Iris" })];
@@ -927,7 +927,7 @@ test("an open row shows each target's result with the credit it has now", async 
 });
 
 test.each<[HistoryOutcome["kind"], HistoryOutcome["before"], HistoryOutcome["after"], string]>([
-  ["life", "grave", "up", "In the Grave → Up"], ["deathSaves", "1/2", "0/0", "1 passed, 2 failed → 0 passed, 0 failed"], ["reaction", true, false, "Used → Ready"], ["reaction", true, true, "Stays used"], ["resource", 1, 2, "1 → 2 remaining"],
+  ["life", "grave", "up", "In the Grave → Up"], ["deathSaves", "1/2", "0/0", "1 passed, 2 failed → 0 passed, 0 failed"], ["spend", true, false, "Used → Ready"], ["spend", true, true, "Stays used"], ["resource", 1, 2, "1 → 2 remaining"],
   ["effect", false, true, "Restored"], ["effect", true, true, "Changes"], ["damage", false, true, "Due again"], ["combatant", null, "play", "Not in the fight → In play"],
   ["reminder", "done", "pending", "Done → Pending"], ["reveal", "Chest", "Mimic", "Chest → Mimic"], ["reveal", null, "Mimic", "Nothing → Mimic"], ["other", null, null, "Changes"],
   ["publicName", "The Baron", "Goblin 1", "The Baron → Goblin 1"],

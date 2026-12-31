@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect, test } from "vitest";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
@@ -96,7 +97,8 @@ test("5 HP and 4 temporary HP take exactly 9 in one private paid replacement wit
   expect(alive.calculated.defenses.resist).toHaveLength(12);
   expect(alive.play.monk?.last?.name).toBe("Mastery of Death");
   await t.player.waitForVersion(hit.version + 1);
-  expect(t.player.state.entityStates[LIN]).toMatchObject({ currentHp: 1, tempHp: 0, inGrave: false, reactionUsed: false });
+  expect(t.player.state.entityStates[LIN]).toMatchObject({ currentHp: 1, tempHp: 0, inGrave: false });
+  expect(reactionSpent(t.player.state, LIN)).toBe(false);
   expect(t.player.state.entityStates[COPY].currentHp).toBe(20);
   expect(JSON.stringify(t.player.operations.at(-1))).not.toMatch(/mastery|focus|threshold|superior/i);
   expect(await t.historyText(t.sam)).not.toMatch(/mastery|focus|threshold|superior/i);

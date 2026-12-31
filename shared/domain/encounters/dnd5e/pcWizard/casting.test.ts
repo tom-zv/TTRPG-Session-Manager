@@ -104,7 +104,7 @@ test.each(["Monk", "Druid"])("Durable Magic follows the actual %s spell through 
   // manual marker must neither replace its warning nor supply the bonus.
   const live = wizardSheet(active.build, { ...active.play, wizards: [{ classId, concentrating: true }] }, {
     context: { ...active.context, authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 2,
-      vitals: active.vitals, combat: { reactionUsed: false, conditions: [], deathSaveSuccesses: 0,
+      vitals: active.vitals, combat: { reactionSpent: false, conditions: [], deathSaveSuccesses: 0,
         deathSaveFailures: 0, isConcentrating: false } } },
   });
   expect(values(live)).toEqual(values(active));
@@ -291,7 +291,7 @@ test("the live form, preview and locked cast agree on Mending's linked minute ev
   const build = addBook(wizardBuild("transmuter", "shapeShifter"), mending);
   const sheet = wizardSheet(build, wizardPlay({ form: { at: 1, beast: wolf, temporary: true, board: { application: 3 } } }));
   sheet.context.authority = { kind: "live", encounterId: 4, instanceId: 3, operationVersion: 7,
-    vitals: { ...sheet.vitals, tempHp: 9 }, combat: { reactionUsed: false, conditions: [], deathSaveSuccesses: 0,
+    vitals: { ...sheet.vitals, tempHp: 9 }, combat: { reactionSpent: false, conditions: [], deathSaveSuccesses: 0,
       deathSaveFailures: 0, isConcentrating: true } };
   sheet.vitals = sheet.context.authority.vitals;
   const command: PcSheetCommand = { kind: "cast", sourceId: src, spellId: mending.id,

@@ -84,7 +84,7 @@ test("Adding a PC uses its saved HP and starts with fresh encounter flags.", asy
   }]);
   expect(engine.snapshot().entityStates).toMatchObject([{
     templateId: 100, maxHp: 18, currentHp: 0, tempHp: 0, deathSaveSuccesses: 0, deathSaveFailures: 0,
-    isConcentrating: false, reactionUsed: false, conditions: [], inGrave: false, initiative: 0,
+    isConcentrating: false, lastStart: 0, conditions: [], inGrave: false, initiative: 0,
   }]);
 });
 

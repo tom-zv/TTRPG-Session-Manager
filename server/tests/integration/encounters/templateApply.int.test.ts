@@ -625,7 +625,7 @@ test("Added to an emptied fight, a combatant with two turns begins at its higher
   // The second turn opened it, so an Undo of what that start was read from waits for this addition.
   const action = (await host.journal()).at(-1)!;
   expect(action.appliedEvents.map(({ type, values }) => type === "rosterChange" && "type" in values && values.type)).toEqual(["add", "add", "addTurn"]);
-  expect(action.readKeys).toEqual(expect.arrayContaining(["settings:automation", "reaction:2", "linkEdit:timing:2:start"]));
+  expect(action.readKeys).toEqual(expect.arrayContaining(["settings:automation", "linkEdit:timing:2:start"]));
 });
 
 test("A named player character already on the board stops the use, wherever they are, and leaving them out opens it again", async () => {

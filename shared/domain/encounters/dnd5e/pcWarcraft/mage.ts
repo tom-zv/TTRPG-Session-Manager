@@ -49,7 +49,7 @@ export function checkClearcasting(sheet: PcSheet, command: Extract<PcSheetComman
   }
   const authority = sheet.context.authority;
   if (authority.kind !== "persistent" && !live) return unavailable("Use Clearcasting on your bound encounter sheet.");
-  if (pcIncapacitated(sheet.vitals) || (authority.kind === "live" && authority.combat.reactionUsed)) {
+  if (pcIncapacitated(sheet.vitals) || (authority.kind === "live" && authority.combat.reactionSpent)) {
     return insufficient("Clearcasting needs an available Reaction.");
   }
 }

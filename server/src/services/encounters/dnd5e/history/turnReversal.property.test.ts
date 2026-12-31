@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import fc from "fast-check";
 import { describe, expect, test, vi } from "vitest";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
@@ -42,7 +43,7 @@ function casesOf(before: DnD5eEncounterState, action: ActionRecord, after: DnD5e
     "a reminder settled": due.some(row => row.settled),
     "a reminder put off": due.some(row => !row.settled),
     "damage asked for": (after.effects!.dueDamage?.length ?? 0) > (before.effects!.dueDamage?.length ?? 0),
-    "a reaction refreshed": before.entityStates.some((row, index) => row.reactionUsed && !after.entityStates[index].reactionUsed),
+    "a reaction refreshed": before.entityStates.some(row => reactionSpent(before, row.instanceId) && !reactionSpent(after, row.instanceId)),
     "a new round": after.currentRound > before.currentRound,
   };
   return CASES.filter(name => met[name]);

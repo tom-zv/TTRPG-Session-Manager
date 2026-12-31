@@ -253,7 +253,8 @@ export interface DnD5eEntityState {
   deathSaveFailures: number;
   /** Stabilized at zero HP. Older boards kept the three successful saves instead. */
   stable?: true;
-  reactionUsed: boolean;
+  /** The occurrence of their own latest turn, 0 before the first. What they spend is filed under it. */
+  lastStart: number;
   conditions: DnD5eCombatCondition[] | null;
 }
 

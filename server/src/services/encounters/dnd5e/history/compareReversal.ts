@@ -8,11 +8,12 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { spendLabel, spendParts, spendStatus } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { currentSlot, turnOccurrence, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { isStable, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { playerIdentities, publicIdentities, publicIdentityOf, type IdentityProfile } from "shared/domain/encounters/dnd5e/publicIdentity.js";
-import { controlsEntity, effectNameFor, hpDisplayFor, isVisibleTo, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, effectNameFor, hpDisplayFor, isVisibleTo, seesSpend, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
 import type { ActionRecord } from "./actionRecord.js";
 
 /** What is left of a pool that a paid use took from, now and after. */
@@ -55,14 +56,14 @@ export function recipientsOf(action: ActionRecord): Set<number> {
 
 /** What may change without a look. Two of these at once are more than a simple correction. */
 const SIMPLE: Partial<Record<OutcomeKind, string>> = {
-  hp: "vitals", tempHp: "vitals", reaction: "reaction", effect: "effect", label: "label", identity: "identity", publicName: "identity",
+  hp: "vitals", tempHp: "vitals", spend: "spend", effect: "effect", label: "label", identity: "identity", publicName: "identity",
 };
 
 /** Fields that follow from another change, or that nobody reads. */
-const FOLLOWS = new Set<keyof DnD5eEntityState>(["burial", "copyNumber", "group", "displayNameSource", "affiliationSource", "hpTypedOver"]);
+const FOLLOWS = new Set<keyof DnD5eEntityState>(["burial", "copyNumber", "group", "displayNameSource", "affiliationSource", "hpTypedOver", "lastStart"]);
 
 /** A stored board can list its fields in any order. */
-const ORDER: readonly string[] = ["currentHp", "maxHp", "tempHp", "deathSaveSuccesses", "deathSaveFailures", "reactionUsed", "isConcentrating"];
+const ORDER: readonly string[] = ["currentHp", "maxHp", "tempHp", "deathSaveSuccesses", "deathSaveFailures", "isConcentrating"];
 const rank = (key: string) => (ORDER.indexOf(key) + ORDER.length + 1) % (ORDER.length + 1);
 
 const lifeOf = (member: DnD5eEntityState, showDeathSaves: boolean) =>
@@ -156,7 +157,6 @@ export function compareReversal({ before, after, targets, history, viewer, profi
         case "currentHp": number("hp", was.currentHp, is.currentHp); break;
         case "maxHp": number("maxHp", was.maxHp, is.maxHp); break;
         case "tempHp": number("tempHp", was.tempHp, is.tempHp); break;
-        case "reactionUsed": add("reaction", id, was.reactionUsed, is.reactionUsed); break;
         case "isConcentrating": add("concentration", id, was.isConcentrating, is.isConcentrating); break;
         case "exhaustion": add("exhaustion", id, was.exhaustion ?? 0, is.exhaustion ?? 0); break;
         case "initiative": case "initiativeEntered":
@@ -180,6 +180,10 @@ export function compareReversal({ before, after, targets, history, viewer, profi
           if (viewer.isGm) add("other", id, null, null);
           else unspoken(id);
       }
+    }
+    for (const { kind, before: a, after: b, earlier } of compareSpends(before, was, after, is)) {
+      if (seesSpend(viewer, kind, profiles.get(is.templateId))) add("spend", id, a, b, `${spendLabel(kind)}${earlier ? " (earlier turn)" : ""}`);
+      else unspoken(id);
     }
     const life = [lifeOf(was, showDeathSaves), lifeOf(is, showDeathSaves)] as const;
     if (life[0] !== life[1] && (hp !== "hidden" || life.includes("grave"))) add("life", id, ...life);
@@ -271,15 +275,6 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     outcomes.push(...compareReminders(before, after));
     outcomes.push(...compareSettings(before, after));
   }
-  for (const { appliedEvents } of targets) {
-    for (const event of appliedEvents) {
-      if (event.type !== "namedReaction") continue;
-      const id = event.values.targetId;
-      const [was, is] = [old.get(id)?.reactionUsed, next.get(id)?.reactionUsed];
-      // An exception left the mark as it was, and says so instead of nothing.
-      if (was !== undefined && was === is && targets.length === 1) add("reaction", id, was, is);
-    }
-  }
   for (const { instanceId, label, before: was, after: is, kept } of pools) add(kept ? "keptResource" : "resource", instanceId, was, is, label);
   outcomes.push(...compareTurn(rosterState(before), rosterState(after), outcomes, id => inSight(id) ? name(id) : null, viewer.isGm).map(row =>
     row.kind === "turn" && viewer.isGm ? { ...row, ...(turnName(before) && { subject: turnName(before) }), ...(turnName(after) && { turn: turnName(after) }),
@@ -294,6 +289,22 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     outcomes.every(({ kind, instanceId }) => SIMPLE[kind] !== undefined && SIMPLE[kind] === family && recipients.has(instanceId!)) &&
     outcomes.filter(({ kind }) => kind === "effect").length <= 1;
   return { review: !simple || unsaid || (!viewer.isGm && !outcomes.length), outcomes };
+}
+
+/** What a combatant's turn has left on both sides. A spend past what there is changes nothing about that, and is told all
+ * the same. One of a turn that is over comes or goes on its own. */
+function compareSpends(before: RestoredState, was: DnD5eEntityState, after: RestoredState, is: DnD5eEntityState) {
+  const keys = Object.keys({ ...before.spends, ...after.spends }).filter(key => spendParts(key).instanceId === is.instanceId);
+  const now = [...new Set(keys.map(key => spendParts(key).kind))].flatMap(kind => {
+    const a = spendStatus(before, was, kind), b = spendStatus(after, is, kind);
+    return a.count === b.count ? [] : [{ kind, before: a.spent, after: b.spent, earlier: false }];
+  });
+  if (was.lastStart !== is.lastStart) return now;
+  return [...now, ...keys.flatMap(key => {
+    const { start, kind } = spendParts(key);
+    const a = !!before.spends?.[key], b = !!after.spends?.[key];
+    return start === is.lastStart || a === b ? [] : [{ kind, before: a, after: b, earlier: true }];
+  })];
 }
 
 interface EffectRow { id: number; recipientId?: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }

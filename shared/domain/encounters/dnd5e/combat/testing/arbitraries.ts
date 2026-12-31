@@ -1,4 +1,5 @@
 // Test support only: no production file imports this.
+import { flipSpend, TURN_KINDS } from "../turnSpends.js";
 import fc from "fast-check";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -92,7 +93,11 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
       const dead = pick(members.filter(member => member.inGrave), step.pick);
       return dead && single({ type: "restoreFromGrave", values: { targetId: dead.instanceId, hp: Math.max(1, step.amount) } });
     }
-    case "reaction": return target && { events: [{ type: "setReactionUsed", values: { targetId: target.instanceId, used: true } }], baseVersion: state.version };
+    case "reaction": {
+      if (!target) return target;
+      const kind = TURN_KINDS[step.variant % TURN_KINDS.length];
+      return { events: [{ type: "setSpend", values: flipSpend(state, target, kind) }], baseVersion: state.version };
+    }
     case "hide": return target && single({ type: "setHidden", values: { targetId: target.instanceId, hidden: step.flag } });
     case "initiative":
       return target && single({ type: "setInitiative", values: { targetId: target.instanceId, initiative: step.amount + (step.pick2 % 3) } });

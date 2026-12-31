@@ -1,3 +1,4 @@
+import { reactionMark } from "shared/domain/encounters/dnd5e/testSupport.js";
 import type { HistoryOutcome } from "shared/DTO/encounterHistory.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -109,8 +110,8 @@ const simple: [string, (game: Fight) => ActionRecord, string[], string[]][] = [
   ["HP and temporary HP", game => { game.act({ type: "setTempHp", values: { targetId: 1, tempHp: 2 } }); return game.act(damage(1, 5)); },
     ["hp · Orin · 7 → 10", "tempHp · Orin · 0 → 2"], ["hp · Orin · 10 → 7", "tempHp · Orin · 2 → 0"]],
   ["a hit that was prevented", game => game.hit(6, [1, "zero"]), [], []],
-  ["a reaction", game => game.act({ type: "setReactionUsed", values: { targetId: 1, used: true } }),
-    ["reaction · Orin · true → false"], ["reaction · Orin · false → true"]],
+  ["a reaction", game => game.act(reactionMark(game.context.state, 1)),
+    ["spend · Orin · Reaction · true → false"], ["spend · Orin · Reaction · false → true"]],
   ["one plain effect", game => game.apply({ conditions: [{ name: "poisoned" }] }, 0, 1),
     ["effect · Orin · Mark · true → false"], ["effect · Orin · Mark · false → true"]],
   ["a private label", game => game.act({ type: "rosterChange", values: { type: "edit", instanceId: 2, privateLabel: "Boss" } }),
@@ -158,8 +159,8 @@ const looked: [string, (game: Fight) => ActionRecord, string[]][] = [
     ["settings · Creature HP for players · exact → status"]],
   ["a reminder", game => game.act({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Gate falls", round: 3, repeat: false, count: null, side: "start" } } }),
     ["reminder · Gate falls · scheduled → null"]],
-  ["a hit and a heal in one", game => game.act(damage(1, 2), { type: "setReactionUsed", values: { targetId: 1, used: true } }),
-    ["hp · Orin · 8 → 10", "reaction · Orin · true → false"]],
+  ["a hit and a heal in one", game => game.act(damage(1, 2), reactionMark(game.context.state, 1)),
+    ["hp · Orin · 8 → 10", "spend · Orin · Reaction · true → false"]],
 ];
 
 test.each(looked)("%s is reviewed, and the review says it", (_, make, lines) => {
@@ -170,10 +171,11 @@ test.each(looked)("%s is reviewed, and the review says it", (_, make, lines) => 
 });
 
 test("A turn is one outcome, with the round, who acts and the count, and the reaction it gave back", () => {
-  const game = fight({ 1: { reactionUsed: true } });
+  const game = fight();
+  game.act(reactionMark(game.context.state, 1));
   const turn = game.nextTurn();
   const undo = game.compare("undo", turn);
-  expect(read(undo).lines.filter(text => !text.startsWith("turn"))).toEqual(["reaction · Orin · false → true"]);
+  expect(read(undo).lines.filter(text => !text.startsWith("turn"))).toEqual(["spend · Orin · Reaction · false → true"]);
   expect(undo.review).toBe(true);
   expect(undo.outcomes.at(-1)).toEqual({ kind: "turn", instanceId: null, name: "", subject: "Orin", turn: "Rook",
     before: "Round 1 · Orin · Initiative 19", after: "Round 1 · Rook · Initiative 20" });
@@ -490,7 +492,7 @@ describe("a player", () => {
 
   test("reads numbers only where the board shows them, and nothing of anyone out of sight", () => {
     const game = fight({ 3: { hidden: true } });
-    const hit = game.act(damage(0, 2), damage(2, 10), damage(3, 4), { type: "setReactionUsed", values: { targetId: 3, used: true } });
+    const hit = game.act(damage(0, 2), damage(2, 10), damage(3, 4), reactionMark(game.context.state, 3));
     expect(read(game.compare("undo", hit, player)).lines).toEqual(["hp · Rook · 8 → 10", "life · Goblin 1 · down → up"]);
     const { settings } = game.context.state;
     game.context.state.settings = { ...settings, visibility: { ...settings.visibility, monsterHp: "hidden" } };
@@ -519,8 +521,8 @@ describe("a player", () => {
     expect(read(own.compare("undo", own.act(damage(0, 3)), player))).toEqual({ review: false, lines: ["hp · Rook · 7 → 10"] });
     // Their only line is a simple one, and the goblin's HP changes with it.
     const mixed = fight();
-    const hit = mixed.act(damage(2, 3), { type: "setReactionUsed", values: { targetId: 2, used: true } });
-    expect(read(mixed.compare("undo", hit, player))).toEqual({ review: true, lines: ["reaction · Goblin 1 · true → false"] });
+    const hit = mixed.act(damage(2, 3), reactionMark(mixed.context.state, 2));
+    expect(read(mixed.compare("undo", hit, player))).toEqual({ review: true, lines: ["spend · Goblin 1 · Reaction · true → false"] });
     // Nothing they are not told of can make them look.
     const unseen = fight({ 3: { hidden: true } });
     const both = unseen.act(damage(0, 3), damage(3, 3));

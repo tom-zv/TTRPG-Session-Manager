@@ -7,6 +7,7 @@ import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { buriedKey, buriedTurn, countsOf, passedTurns, previousCount, roundCursor, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import type { RosterState, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { spendParts, type Spends } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { currentSlot, turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -19,7 +20,7 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PreparedDamage } from "../damageRequest.js";
 import { deathCauses } from "../death.js";
-import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
+import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
 import type { CompanionTurn } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { beastParts } from "./beastHistory.js";
@@ -56,10 +57,13 @@ function scheduleDelta(previous: DnD5eEncounterState, next: DnD5eEncounterState)
   return { scope: "schedule", keys, before: scheduleSlice(old, keys), after: scheduleSlice(now, keys), nextId: now.nextId };
 }
 
+/** Mark by mark, so two of one combatant never stand in each other's way. */
+const spendDelta = ({ spends: old = {} }: DnD5eEncounterState, { spends: now = {} }: DnD5eEncounterState) => changedFields<Spends>(old, now);
+
 function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange[] {
   const changes: ActionChange[] = [];
   const effects = previous.effects && next.effects && effectDelta(previous.effects, next.effects);
-  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects", "schedule"]);
+  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects", "schedule", "spends"]);
   if (board) changes.push({ scope: "board", ...board });
   const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
   for (const [index, before] of previous.entityStates.entries()) {
@@ -78,6 +82,8 @@ function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState)
   if (effects) changes.push({ scope: "effects", ...effects });
   const schedule = scheduleDelta(previous, next);
   if (schedule) changes.push(schedule);
+  const spends = spendDelta(previous, next);
+  if (spends) changes.push({ scope: "spends", ...spends });
   return changes;
 }
 
@@ -282,7 +288,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
   if (isEntityEvent(event)) {
     const id = event.values.targetId;
     // A later spend, including a named exception with no mark change, relied on being free to react.
-    if (event.type === "namedReaction" || (event.type === "setReactionUsed" && event.values.used)) {
+    if (spendsReaction(event)) {
       read.add(`linkEdit:armsOfHadar:${id}`);
     }
     // A named one was also refused under Stunned and the like, whatever the HP. A mark by hand asks for neither.
@@ -582,17 +588,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       return profile && isInPlay(entity) && controlsEntity(recordedBy, profile);
     }));
   }
-  /** A turn that begins sets the reaction even when it was already free, so an older mark stays as it was. */
-  function observeRefresh(slot: TurnSlot) {
-    for (const id of slot.memberIds) read.add(`reaction:${id}`);
-  }
   function observeTurn(boundary: "start" | "end") {
     const board = rosterState(state);
     const slot = currentSlot(board);
     if (!slot) return;
     for (const id of turnMembers(board, slot)) for (const key of boundaryKeys(slot.id, id, boundary)) read.add(key);
     for (const id of slot.memberIds) observe(find(id));
-    if (boundary === "start") observeRefresh(slot);
   }
   // Include the old group, destination group and surviving members, even when
   // changing the representative leaves their own fields untouched (PC handoff).
@@ -720,23 +721,24 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const opens = opensTurn(event, before, rosterState(state));
     if (opens) read.add("settings:automation");
     const placement = opens || (isPlacement(event) && event.type !== "startCombat") ? before : undefined;
-    // A mark and a turn start both write the flag, so a later correction or refresh depends on the earlier one.
     for (const row of state.entityStates) {
       const old = before.entityStates.find(member => member.instanceId === row.instanceId);
       if (old && (old.currentHp <= 0) !== (row.currentHp <= 0)) write.add(`zeroHp:${row.instanceId}`);
       if (old && !isDeepStrictEqual(deathCauses(before, old), deathCauses(rosterState(state), row))) write.add(deadKey(row.instanceId));
-      if (old?.reactionUsed !== row.reactionUsed) {
-        write.add(`reaction:${row.instanceId}`);
-      }
+      if ((old?.lastStart ?? 0) !== row.lastStart) write.add(`began:${row.instanceId}:${row.lastStart}`);
     }
-    // An exception leaves the mark as it was, and still has to be undone before the use it follows.
-    if (event.type === "namedReaction") write.add(`reaction:${event.values.targetId}`).add(`reactionUse:${operation.operationId}`);
+    // A spend rests on the turn it is filed under. A turn that begins looks at no spend, so none is in its way.
+    const spends = spendDelta(before, state);
+    for (const key of Object.keys({ ...spends?.before, ...spends?.after })) {
+      const { instanceId, start } = spendParts(key);
+      write.add(`spend:${key}`);
+      if (start) read.add(`began:${instanceId}:${start}`);
+    }
     if (before.phase === "running") observeEndings(event, before, rosterState(state), read);
     if (placement) {
       // Placement spends only scheduled boundaries, even when no clock survived
       // to emit an effect change. It doesn't consult the successor's visibility.
       for (const step of scheduledBoundaries(placement, { type: "roster", after: rosterState(state) })) {
-        if (step.boundary === "start") observeRefresh(step.slot);
         for (const id of turnMembers(step.board, step.slot)) {
           if (step.parkedOnExit?.includes(id)) continue;
           for (const key of boundaryKeys(step.slot.id, id, step.boundary)) read.add(key);

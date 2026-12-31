@@ -23,7 +23,7 @@ export async function payForDruid(
   const events: DnD5eEncounterEvent[] = [];
   if (tempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp } });
   if (currentHp !== undefined) events.push({ type: "heal", values: { targetId, amount: currentHp - member.currentHp } });
-  if (reaction) events.push({ type: "setReactionUsed", values: { targetId, used: true } });
+  if (reaction) events.push({ type: "setSpend", values: { targetId, kind: "reaction", used: true } });
   const pools: PoolFact[] = [];
   for (const pool of input.calculated.pools) {
     const before = pcPoolStored(input.play.spent, pool);

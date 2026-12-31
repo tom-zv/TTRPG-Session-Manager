@@ -11,7 +11,7 @@ import { DnD5eEventProcessor } from './EventProcessor.js';
 import type { DnD5eEncounterEvent, EntityEvent } from './types.js';
 import { isStable } from "../entity.js";
 import { openingPartyPcs } from './modules/global.js';
-import { state, entity, damage, bury, add } from '../testSupport.js';
+import { add, bury, damage, entity, reactionMark, reactionSpent, state } from '../testSupport.js';
 
 const apply = DnD5eEventProcessor.applyEvent;
 const assertFreshId = (history: Set<number>, id: number) => expect(history.has(id)).toBe(false);
@@ -121,7 +121,7 @@ test("Setting temporary HP replaces the previous value, even with a smaller valu
 test("Burial preserves identity and combat data, removes initiative membership, and does nothing when repeated.", () => {
   const s = normalize(state());
   Object.assign(s.entityStates[0], { displayName: 'Goblin 1', hidden: true, currentHp: 0, tempHp: 4,
-    deathSaveFailures: 3, reactionUsed: true, isConcentrating: true,
+    deathSaveFailures: 3, lastStart: 4, isConcentrating: true,
     conditions: [{ name: 'poisoned', duration: null, startedOnRound: 1 }] });
   const before = structuredClone(s.entityStates[0]);
   apply(s, bury(0));
@@ -205,7 +205,9 @@ test("A new copy starts with clean combat fields and the applied event's HP and 
     for (const hidden of [undefined, true]) {
       const s = state(0); apply(s, add({ currentHp, hidden }));
       expect(s.entityStates).toEqual([entity({ instanceId: 0, templateId: 7, initiative: 0, initiativeEntered: false,
-        affiliation: "enemy", copyNumber: 1, inReserve: false, currentHp: expectedHp, hidden: hidden === true })]);
+        affiliation: "enemy", copyNumber: 1, inReserve: false, currentHp: expectedHp, hidden: hidden === true,
+        // The first to come into an empty fight begins its turn.
+        lastStart: 1 })]);
       for (const value of [true, false]) {
         apply(s, { type: 'setHidden', values: { targetId: 0, hidden: value } });
         expect(s.entityStates[0].hidden).toBe(value);
@@ -313,7 +315,7 @@ test("Reset from every phase returns everyone at full HP to setup and clears com
     const s = state(2, { phase, currentRound: 5, nextInstanceId: 9 });
     s.settings = { ...s.settings, automation: { zeroHpTransfer: 'auto' } };
     for (const e of s.entityStates) Object.assign(e, { hidden: true, displayName: `Copy ${e.instanceId}`, group: 2, currentHp: 0,
-      tempHp: 4, deathSaveSuccesses: 2, deathSaveFailures: 3, reactionUsed: true, isConcentrating: true,
+      tempHp: 4, deathSaveSuccesses: 2, deathSaveFailures: 3, lastStart: 4, isConcentrating: true,
       conditions: [{ name: 'poisoned', duration: 3, startedOnRound: 2 }] });
     apply(s, bury(0)); const before = structuredClone(s);
     apply(s, { type: 'resetEncounter', values: {} });
@@ -321,7 +323,7 @@ test("Reset from every phase returns everyone at full HP to setup and clears com
       effects: { ...normalize(state(0)).effects, nextId: before.effects?.nextId },
       roster: { ...before.roster, schedule: { actNext: [], remaining: [] } },
       entityStates: before.entityStates.map(e => ({ ...e, inGrave: false, initiative: 0, initiativeEntered: false, currentHp: 10, tempHp: 0,
-        deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false, conditions: [] })) });
+        deathSaveSuccesses: 0, deathSaveFailures: 0, lastStart: 0, isConcentrating: false, conditions: [] })) });
   }
 });
 
@@ -348,15 +350,15 @@ test("A reaction mark sets and clears only its target, and only a turn start ref
   const s = normalize(state(3));
   s.entityStates.forEach(member => { member.initiative = 10 - member.instanceId; });
   const board = normalize(s);
-  apply(board, { type: 'setReactionUsed', values: { targetId: 1, used: true } });
-  apply(board, { type: 'setReactionUsed', values: { targetId: 2, used: true } });
-  expect(board.entityStates.map(member => member.reactionUsed)).toEqual([false, true, true]);
-  apply(board, { type: 'setReactionUsed', values: { targetId: 2, used: false } });
-  expect(board.entityStates.map(member => member.reactionUsed)).toEqual([false, true, false]);
+  apply(board, reactionMark(board, 1));
+  apply(board, reactionMark(board, 2));
+  expect(board.entityStates.map(member => reactionSpent(board, member.instanceId))).toEqual([false, true, true]);
+  apply(board, reactionMark(board, 2, false));
+  expect(board.entityStates.map(member => reactionSpent(board, member.instanceId))).toEqual([false, true, false]);
   // Member 0 acts now. Advancing to member 1 refreshes only member 1.
   apply(board, { type: 'nextTurn', values: {} });
   expect(actor(board)).toBe(1);
-  expect(board.entityStates.map(member => member.reactionUsed)).toEqual([false, false, false]);
+  expect(board.entityStates.map(member => reactionSpent(board, member.instanceId))).toEqual([false, false, false]);
 });
 
 test("An event targeting a missing entity throws before changing the encounter.", () => {
@@ -372,7 +374,7 @@ test("An event targeting a missing entity throws before changing the encounter."
     setHidden: { type: 'setHidden', values: { targetId: 99, hidden: true } },
     stabilize: { type: 'stabilize', values: { targetId: 99 } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
-    setReactionUsed: { type: 'setReactionUsed', values: { targetId: 99, used: true } },
+    setSpend: { type: 'setSpend', values: { targetId: 99, kind: 'action', used: true } },
     namedReaction: { type: 'namedReaction', values: { targetId: 99 } },
     moveToGrave: { type: 'moveToGrave', values: { targetId: 99 } },
     restoreFromGrave: { type: 'restoreFromGrave', values: { targetId: 99, hp: 1 } },

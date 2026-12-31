@@ -67,6 +67,10 @@
 }
 
 
+.turn {
+  padding: 0 16px 9px;
+}
+
 .reference > table {
   width: calc(100% - 32px);
   margin: 8px 16px 2px;

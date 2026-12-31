@@ -152,7 +152,7 @@ describe("Find Steed", () => {
     const mounted = step(step(pc, summon(pc, "Fey")), { kind: "mount", riding: true, feet: 5 });
     mounted.context.authority = {
       kind: "live", encounterId: 2, instanceId: 4, operationVersion: 9, vitals: mounted.vitals,
-      combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false,
+      combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false,
         conditions: [{ name: "Paralyzed", duration: 2, startedOnRound: 1 }] },
     };
     mounted.context.capabilities.liveActions = true;

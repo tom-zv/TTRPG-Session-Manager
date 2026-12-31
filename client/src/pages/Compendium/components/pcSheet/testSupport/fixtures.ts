@@ -274,7 +274,7 @@ export const boundNeris: PcSheet = projectPcSheet({
       vitals: { currentHp: 22, maxHp: 40, tempHp: 0, exhaustion: 1, conditions: [{ id: "blessed" as PcConditionId, name: "Blessed", expiresOn: "long" }] },
       combat: {
         conditions: [{ name: "Prone", duration: null, startedOnRound: 2 }],
-        deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: true, isConcentrating: true,
+        deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: true, isConcentrating: true,
       },
     },
     capabilities: { editBuild: true, commands: ALL_PC_COMMANDS.filter(kind => !LIVE_BLOCKED.includes(kind)), liveActions: true },

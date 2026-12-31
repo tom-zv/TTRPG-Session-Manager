@@ -3,6 +3,7 @@ import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
+import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
 export type BeastRequest = Extract<DnD5eEncounterEvent, { type: "useBeast" }>["values"]["command"];
@@ -22,8 +23,8 @@ export class DnD5eCombatActions {
     this.sendFrom({ type: "useAction", values }, version);
 
   /** Resolves whether the server accepted the mark. It sets a named state, so a repeat never flips it back. */
-  setReactionUsed = (targetId: number, used: boolean): Promise<boolean> =>
-    this.sendEvent({ type: "setReactionUsed", values: { targetId, used } });
+  setSpend = (values: SpendMark): Promise<boolean> =>
+    this.sendEvent({ type: "setSpend", values });
 
   /** Pays for a named reaction, marks it and records it, or does none of it. `openingVersion` is the board the user saw. Rejects with the reason. */
   useWizard = (targetId: number, command: WizardLiveCommand, openingVersion: number): Promise<void> =>

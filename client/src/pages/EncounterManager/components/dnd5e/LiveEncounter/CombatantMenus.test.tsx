@@ -177,7 +177,7 @@ test("manage members in play waits for the group's turn to end, asks for another
   expect(review.getByRole("button", { name: "Move 1 member" })).toBeDisabled();
   await user.click(review.getByRole("button", { name: "Use this timing" }));
   // The same outcome on a newer board needs no second look.
-  deliver(2, { type: "setReactionUsed", values: { targetId: 4, used: true } });
+  deliver(2, { type: "setSpend", values: { targetId: 4, kind: "reaction", used: true } });
   await user.click(review.getByRole("button", { name: "Move 1 member" }));
   expect(requests()).toMatchObject([{ baseVersion: 2, requestedEvents: [{ values: { expectedVersion: 2, command: { type: "split", memberIds: [8] } } }] }]);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Manage members" })).toBeNull());

@@ -1,3 +1,4 @@
+import { flipSpend, isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { UseActionEditor } from "../UseAction/UseActionEditor.js";
 import { InDrawer } from "../UseAction/Panel.js";
 import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
@@ -97,7 +98,8 @@ export function PlayerActions({ controller, board, member, titled, onAccepted, o
 function ReactionAction({ controller, member, targets }: { controller: LiveEncounterController; member: DnD5eEntity; targets: CombatTargets }) {
   const [pending, setPending] = useState(false);
   const { actions } = controller;
-  const used = !!member.reactionUsed;
+  const spends = controller.encounter?.spends;
+  const used = isSpent({ spends }, member, "reaction");
   const restriction = reactionRestriction(controller.encounter?.effects, member.instanceId);
   const blocked = !!restriction && !used;
   const marking = targets.reaction;
@@ -109,7 +111,7 @@ function ReactionAction({ controller, member, targets }: { controller: LiveEncou
         onClick={() => {
           if (blocked || pending || !actions) return;
           setPending(true);
-          void targets.mark(member.instanceId, !used).finally(() => setPending(false));
+          void targets.mark(flipSpend({ spends }, member, "reaction")).finally(() => setPending(false));
         }}>
         {restriction ? used ? "Reaction used and blocked · Clear mark" : "Reaction blocked until your next turn"
           : used ? "Reaction used · Mark ready" : "Reaction ready · Mark used"}

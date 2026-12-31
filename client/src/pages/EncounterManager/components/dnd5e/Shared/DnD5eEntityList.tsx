@@ -17,7 +17,7 @@ import { GroupRow, rosterSlots, type RosterContext } from "./GroupRow.js";
 import type { SlotId, TurnGroup, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { useTurnReview } from "./Menus/useTurnReview.js";
 import { ReactionUpdates } from "../../../api/dnd5e/encounters/query/useReactions.js";
-import { NamedReactionsContext, type NamedReactionsBoard } from "./Reactions/NamedReactions.js";
+import { NamedReactionsContext, SpendsContext, type NamedReactionsBoard } from "./Reactions/NamedReactions.js";
 import styles from "./DnD5eEntityList.module.css";
 
 type EntityListProps = {
@@ -170,6 +170,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   [running, encounterId, campaignId, effects, gmView, onOpenReactions, canOpenReactions, drafting, boardActive]);
 
   return (
+    <SpendsContext value={encounter?.spends}>
     <NamedReactionsContext.Provider value={reactions}>
     {reactions && <ReactionUpdates />}
     <div className={styles.entityList}>
@@ -256,7 +257,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
                   targets={targets} active={active} selectedId={selectedEntityId}
                   onSelect={onSelectEntity} renderRow={renderRow} score={scoreOf(`group:${slot.group.id}`)}
                   onMoveToGrave={gmView && canMutate && mode === "live" && !readOnly ? moveToGrave : undefined}
-                  onMarkReaction={gmView && mode === "live" && !readOnly ? (id, used) => actions.combat.setReactionUsed(id, used) : undefined}
+                  onMarkReaction={gmView && mode === "live" && !readOnly ? actions.combat.setSpend : undefined}
                   hpControls={gmView && canMutate && mode === "live" && !readOnly}
                   menus={gmView && canMutate && roster ? { actions, roster } : undefined} />
               : renderRow(slot.members[0]);
@@ -267,6 +268,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
       {dialog}
     </div>
     </NamedReactionsContext.Provider>
+    </SpendsContext>
   );
 };
 

@@ -112,10 +112,11 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["a fourth success", event("setDeathSaves", { targetId: 1, successes: 4, failures: 0 })],
     ["a negative failure", event("setDeathSaves", { targetId: 1, successes: 0, failures: -1 })],
   ] },
-  { type: "setReactionUsed", valid: event("setReactionUsed", { targetId: 1, used: true }), invalid: [
-    ["a non-boolean flag", event("setReactionUsed", { targetId: 1, used: 1 })],
-    ["a missing flag", event("setReactionUsed", { targetId: 1 })],
-    ["an extra field", event("setReactionUsed", { targetId: 1, used: false, hp: 3 })],
+  { type: "setSpend", valid: event("setSpend", { targetId: 1, kind: "bonus", used: true, seen: { start: 3, count: 0 } }), invalid: [
+    ["a non-boolean flag", event("setSpend", { targetId: 1, kind: "bonus", used: 1, seen: { start: 3, count: 0 } })],
+    ["a kind nobody can mark by hand", event("setSpend", { targetId: 1, kind: "a:b", used: true, seen: { start: 3, count: 0 } })],
+    ["nothing seen", event("setSpend", { targetId: 1, kind: "bonus", used: true })],
+    ["what it was spent on, which only the server says", event("setSpend", { targetId: 1, kind: "bonus", used: true, seen: { start: 3, count: 0 }, on: "Shove" })],
   ] },
   { type: "setHidden", valid: event("setHidden", { targetId: 1, hidden: true }), invalid: [["a non-boolean flag", event("setHidden", { targetId: 1, hidden: "yes" })]] },
   { type: "setConditions", valid: event("setConditions", { targetId: 1, conditions: [condition], exhaustion: 2 }), invalid: [

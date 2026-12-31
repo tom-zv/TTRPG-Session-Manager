@@ -21,7 +21,7 @@ function Clearcasting({ spell, at }: { spell: Pick<PcSpellView, "name">; at: num
   const authority = context.authority;
   const issue = useReactionBlock() ?? (!canRun(context, "cast") || pcIncapacitated(sheet.vitals) ? "Casting is unavailable."
     : authority.kind !== "persistent" && !wizardBoard ? "Use the bound character’s quick sheet on the encounter board."
-    : authority.kind === "live" && (reactions?.spent ?? authority.combat.reactionUsed) ? "Reaction already spent."
+    : authority.kind === "live" && (reactions?.spent ?? authority.combat.reactionSpent) ? "Reaction already spent."
     : sheet.calculated.untrainedArmor?.reason);
   const spells = !issue && sheet.calculated.spells.filter(row => clearcastingCantrip(row)
     && pcCastChoices(sheet, row.sourceId, row.id).some(choice => choice.payment.kind !== "ritual"));

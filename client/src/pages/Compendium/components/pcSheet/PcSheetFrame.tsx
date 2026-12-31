@@ -31,7 +31,6 @@ export type PcQuickVitals = {
   conditions: string[];
   exhaustion: number;
   concentrating: boolean;
-  reactionUsed: boolean;
   deathSaves?: Pick<DnD5eEntityState, "deathSaveSuccesses" | "deathSaveFailures" | "stable">;
   /** In the encounter's Grave: the quick header says so. */
   inGrave?: boolean;
@@ -63,6 +62,8 @@ export type PcSheetFrameProps = {
    */
   visibleTabs?: readonly PcSheetTab[];
   quickVitals?: PcQuickVitals;
+  /** The board's line of what the turn has left, in a running fight. */
+  turnMarks?: ReactNode;
   /** Quick player header: wraps the name and vitals, so a host can make them the character switch. */
   identitySwitch?: (identity: ReactNode) => ReactNode;
   /** The bound encounter's name when the binding is visible to this viewer ("Live in …"). */
@@ -281,7 +282,7 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
   );
 }
 
-function QuickHeader({ quickVitals, headerAction, identitySwitch }: { quickVitals?: PcQuickVitals; headerAction?: ReactNode; identitySwitch?: (identity: ReactNode) => ReactNode }) {
+function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: { quickVitals?: PcQuickVitals; turnMarks?: ReactNode; headerAction?: ReactNode; identitySwitch?: (identity: ReactNode) => ReactNode }) {
   const { sheet } = usePcSheetAdapter();
   const gm = useContext(GmReaderContext);
   const authority = sheet.context.authority;
@@ -291,7 +292,6 @@ function QuickHeader({ quickVitals, headerAction, identitySwitch }: { quickVital
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,
-    reactionUsed: combat?.reactionUsed ?? false,
     deathSaves: combat,
   };
   if (gm) {
@@ -309,6 +309,7 @@ function QuickHeader({ quickVitals, headerAction, identitySwitch }: { quickVital
           <span>HP <b>{vitals.currentHp} / {vitals.maxHp}</b>{vitals.tempHp > 0 && <em> +{vitals.tempHp} temp</em>}</span>
           <span>Speed <b>{sheet.calculated.speeds.walk ?? 0} ft.</b></span>
         </p>
+        {turnMarks}
         <div className={styles.statusRow}>
           <InspirationToggle />
           <StatusChips sheet={sheet} quick={vitals} />
@@ -331,7 +332,7 @@ function QuickHeader({ quickVitals, headerAction, identitySwitch }: { quickVital
 }
 
 /** The player quick sheet's conditions and Inspiration: below the pinned tabs, so they scroll away with the sheet. */
-function PlayerStatus({ quickVitals }: { quickVitals?: PcQuickVitals }) {
+function PlayerStatus({ quickVitals, turnMarks }: { quickVitals?: PcQuickVitals; turnMarks?: ReactNode }) {
   const { sheet } = usePcSheetAdapter();
   const combat = sheet.context.authority.kind === "live" ? sheet.context.authority.combat : undefined;
   const vitals = quickVitals ?? {
@@ -339,11 +340,11 @@ function PlayerStatus({ quickVitals }: { quickVitals?: PcQuickVitals }) {
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,
-    reactionUsed: combat?.reactionUsed ?? false,
     deathSaves: combat,
   };
   return (
     <div className={styles.playerStatus}>
+      {turnMarks}
       <StatusChips sheet={sheet} quick={vitals} />
       <InspirationToggle short />
     </div>
@@ -374,7 +375,7 @@ function ReconcileNotice() {
 
 /** Header, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
-  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, identitySwitch, liveEncounterName, unavailable, footer,
+  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, turnMarks, identitySwitch, liveEncounterName, unavailable, footer,
 }: PcSheetFrameProps) {
   const rootRef = useRef<HTMLElement>(null);
   const layout = usePcSheetLayout(rootRef, variant === "quick" ? layoutOverride ?? "compact" : layoutOverride);
@@ -492,13 +493,13 @@ export function PcSheetFrame({
         <PcSheetContainerContext.Provider value={container}>
           <PcSheetFrameStateContext.Provider value={frameState}>
             <article ref={rootRef} className={styles.sheet} data-layout={layout} data-quick={variant === "quick" || undefined} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} data-player-reader={playerReader || undefined} aria-label={`${(!gmReader && quickVitals?.displayName) || sheet.entity.name} character sheet`}>
-              {quick ? <QuickHeader quickVitals={quickVitals} headerAction={headerAction} identitySwitch={identitySwitch} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
+              {quick ? <QuickHeader quickVitals={quickVitals} turnMarks={turnMarks} headerAction={headerAction} identitySwitch={identitySwitch} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
               {notice && !playerReader && <div className={styles.notice}>{notice}</div>}
               <ReconcileNotice />
               {!tabbed ? (
                 <>
                   {notice && playerReader && <div className={styles.playerNotice} data-pinned-notice>{notice}</div>}
-                  {playerReader && <PlayerStatus quickVitals={quickVitals} />}
+                  {playerReader && <PlayerStatus quickVitals={quickVitals} turnMarks={turnMarks} />}
                   <div className={styles.panel}>{panelFor("play")}</div>
                 </>
               ) : (
@@ -525,7 +526,7 @@ export function PcSheetFrame({
                     ))}
                   </div>
                   {notice && playerReader && <div className={styles.playerNotice} data-pinned-notice>{notice}</div>}
-                  {playerReader && <PlayerStatus quickVitals={quickVitals} />}
+                  {playerReader && <PlayerStatus quickVitals={quickVitals} turnMarks={turnMarks} />}
                   <div
                     id={`${baseId}-panel-${activeTab}`}
                     role="tabpanel"

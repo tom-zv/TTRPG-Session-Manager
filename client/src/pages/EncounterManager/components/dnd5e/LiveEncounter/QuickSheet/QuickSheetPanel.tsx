@@ -67,6 +67,8 @@ export type QuickSheetPanelProps = {
   onReconnect?: () => void;
   /** The board's part of this sheet's named reactions. */
   reaction?: BoardReaction;
+  /** The board's line of what this turn has left. */
+  turnMarks?: ReactNode;
   /** This board's join and eligibility are current. Until then the open sheet is readable and its commands paused. */
   admitted: boolean;
   /** A player's board is out of date: commands wait, the watch stays. */
@@ -86,7 +88,7 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, reaction, admitted, paused, onUse, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, reaction, turnMarks, admitted, paused, onUse, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
@@ -167,7 +169,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
   const boardOnly = (children: ReactNode) => (
     <div className={styles.state}>
       <h2 className="visually-hidden" tabIndex={-1}>{name}</h2>
-      <CreatureReader entity={entity} />
+      <CreatureReader entity={entity} turnMarks={turnMarks} />
       {children}
     </div>
   );
@@ -241,6 +243,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
               features: <FeaturesTab layout="compact" focus={target && "featureId" in target ? target : undefined} />,
               gear: <GearTab layout="compact" />,
             } : undefined}
+            turnMarks={turnMarks}
             quickVitals={boardQuickVitals(entity, binding.adapter.sheet, encounterId)}
             identitySwitch={!isGm && openable.length > 1 ? identity => (
               <SheetSwitcher openable={openable} open={entity} activeIds={activeIds} disabled={!admitted} onSwitch={onSwitch}

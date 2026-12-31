@@ -111,7 +111,7 @@ describe("Restoration spells from Paladin sources", () => {
     const sheet = restorer();
     const authority: PcSheetContext["authority"] = {
       kind: "live", encounterId: 2, instanceId: 3, operationVersion: 45, vitals: { ...sheet.vitals, currentHp: 9, conditions: [] },
-      combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false,
+      combat: { deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false,
         conditions: [{ name: "Poisoned", duration: 3, startedOnRound: 1 }] },
     };
     const context = { ...sheet.context, authority, capabilities: { ...sheet.context.capabilities, liveActions: true } };

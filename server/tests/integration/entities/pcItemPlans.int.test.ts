@@ -1,3 +1,4 @@
+import { reactionMark, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
@@ -708,7 +709,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect((await correction(cleared))?.correction).toMatchObject({ ok: false, reason: 'dependency' });
     const verify = async (used: boolean) => {
       const sheet = await read();
-      expect([board.state.entityStates[0].reactionUsed, !!sheet.play.spent[id]]).toEqual([used, used]);
+      expect([reactionSpent(board.state, 0), !!sheet.play.spent[id]]).toEqual([used, used]);
       expect(sheet.play.spent[id] ?? 0).toBe(Number(used));
       expect(sheet.play.artificer?.field).toBe(15);
       expect(sheet.play.artificer?.last?.includes('Secret Ogre') ?? false).toBe(used);
@@ -737,13 +738,13 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     const first = await use(action);
     const charged = (await read()).inventory.items[1];
     expect(charged.copy?.charges?.current).toBe(3);
-    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    expect(reactionSpent(board.state, 0)).toBe(true);
     await reverse(first);
     expect((await read()).inventory.items).toEqual([stack]);
-    expect(board.state.entityStates[0].reactionUsed).toBe(false);
+    expect(reactionSpent(board.state, 0)).toBe(false);
     await reverse(first);
     expect((await read()).inventory.items[1]).toEqual(charged);
-    await send({ type: 'setReactionUsed', values: { targetId: 0, used: false } });
+    await send(reactionMark(board.state, 0, false));
     const second = await use({ ...action, rowId: charged.rowId });
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(2);
     await reverse(second);
@@ -754,24 +755,24 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(1);
     await group(second, 'rewind');
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(1);
-    expect(board.state.entityStates[0].reactionUsed).toBe(false);
+    expect(reactionSpent(board.state, 0)).toBe(false);
     // The original payment suddenly fits, but the preceding Rewind had left it alone.
     await command({ kind: 'setCharges', rowId: charged.rowId, current: 3, expected: (await read()).revisions }).expect(200);
     await group(second, 'redo');
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(3);
-    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    expect(reactionSpent(board.state, 0)).toBe(true);
     // A third reaction fits exactly. The older reaction on the same copy no longer does.
     // Returning just the third charge would erase part of the independent edit.
-    await send({ type: 'setReactionUsed', values: { targetId: 0, used: false } });
+    await send(reactionMark(board.state, 0, false));
     await command({ kind: 'setCharges', rowId: charged.rowId, current: 1, expected: (await read()).revisions }).expect(200);
     await use({ ...action, rowId: charged.rowId });
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
     await group(first, 'rewind');
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
-    expect(board.state.entityStates[0].reactionUsed).toBe(false);
+    expect(reactionSpent(board.state, 0)).toBe(false);
     await group(first, 'redo');
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
-    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    expect(reactionSpent(board.state, 0)).toBe(true);
     expect(JSON.stringify(operations)).not.toMatch(/Secret Ogre|rowId|classId|sheetUse|keptArtificer/);
   });
 
@@ -792,7 +793,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     const version = await use({ type: 'companion', index: 0, operation: reanimator ? 'transfer' : 'detonate' });
     const verify = async (used: boolean) => {
       const result = await read();
-      expect(board.state.entityStates[0].reactionUsed).toBe(used);
+      expect(reactionSpent(board.state, 0)).toBe(used);
       expect(result.vitals.currentHp).toBe(used && reanimator ? 6 : 1);
       expect(result.play.artificer?.companions).toEqual(used ? [] : wounded.play.artificer?.companions);
     };

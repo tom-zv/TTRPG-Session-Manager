@@ -1,6 +1,7 @@
 import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { EffectBoard } from "../Effects/useEffectPicker.js";
 import { StatusBadges, statusEntries } from "../Effects/StatusBadges.js";
+import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import React, { useCallback, useRef, useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -163,7 +164,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const showReaction = isLive && inPlay && !watching && (gmView || canControl || entity.role === "pc");
   // With the board's targets the mark waits for a read after a lost reply; without them it is a plain send.
   const markReaction = !readOnly && canControl && !!actions && mode === "live"
-    ? (used: boolean) => targets ? targets.mark(entity.instanceId, used) : actions.combat.setReactionUsed(entity.instanceId, used)
+    ? (mark: SpendMark) => targets ? targets.mark(mark) : actions.combat.setSpend(mark)
     : undefined;
   const marking = targets?.reaction;
   // HP and temporary HP open a reviewed editor. Nothing in a live row changes a balance by itself.
@@ -322,7 +323,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
         <StatusBadges member={entity} className={styles.entityConditions} slots={conditionSlots} row={gmView} />
 
-        {showReaction && <EntityReaction entity={entity} name={entityName} controls={canControl} used={!!entity.reactionUsed} onMark={markReaction} locked={!!marking}
+        {showReaction && <EntityReaction entity={entity} name={entityName} controls={canControl} onMark={markReaction} locked={!!marking}
           recovery={marking?.id === entity.instanceId && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />}
 
         {isLive && !readOnly && gmView && (

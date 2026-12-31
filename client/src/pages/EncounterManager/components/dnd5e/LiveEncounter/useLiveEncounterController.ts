@@ -570,6 +570,7 @@ export function useLiveEncounterController({
         key: String(entity.instanceId), label: memberName(entity), source: { kind: "combatant", instanceId: entity.instanceId },
       })),
       buried: targetingEnabled ? graveEntities : [],
+      spends: encounter?.spends,
       linked: link => boardResolved ? { now: linkedDamage(encounter.effects, { entityStates: encounter.entities }, link),
         settled: link.dueId === null ? [] : encounter.effects?.settlements?.filter(row => row.dueId === link.dueId) ?? [] } : undefined,
       nameOf: id => {

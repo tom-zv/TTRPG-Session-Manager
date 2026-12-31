@@ -1,3 +1,4 @@
+import { reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -44,17 +45,17 @@ describe.skipIf(!existsSync(pinnedData))('the printed actions of a Wild Shape an
     await app.use({ ...companion, index: actions.findIndex(row => row.name === 'Tentacles') }, 409);
     await app.use(companion);
     await app.use(companion, 409);
-    expect(board.state.entityStates[0].reactionUsed).toBeFalsy();
+    expect(reactionSpent(board.state, 0)).toBeFalsy();
     await app.use(self, 409);
     await owner.send({ type: 'useDruid', values: { targetId: 0, command: await app.ask(self) } });
     await board.waitForVersion(await version());
-    expect(board.state.entityStates[0].reactionUsed).toBe(true);
+    expect(reactionSpent(board.state, 0)).toBe(true);
     const uses = async () => (await app.read()).play.druid?.beastUses?.map(row => row.actor);
     expect(await uses()).toEqual(['familiar', 'form']);
     await correct();
     expect(await uses()).toEqual(['familiar']);
     await board.waitForVersion(await version());
-    expect(board.state.entityStates[0].reactionUsed).toBeFalsy();
+    expect(reactionSpent(board.state, 0)).toBeFalsy();
     await correct();
     expect(await uses()).toEqual(['familiar', 'form']);
   });

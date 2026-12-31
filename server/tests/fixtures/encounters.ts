@@ -50,7 +50,7 @@ export function encounterEntity(instanceId: number, overrides: Partial<Omit<DnD5
     isConcentrating: false,
     deathSaveSuccesses: 0,
     deathSaveFailures: 0,
-    reactionUsed: false,
+    lastStart: 0,
     conditions: [],
     ...overrides,
   };

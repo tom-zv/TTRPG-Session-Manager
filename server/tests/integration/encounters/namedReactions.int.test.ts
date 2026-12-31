@@ -1,3 +1,4 @@
+import { reactionMark, reactionSeen, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect, test, vi } from "vitest";
 import type { HistoryEntry, HistoryOutcome, HistoryPreview, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
@@ -105,9 +106,9 @@ test("whatever the sheet does not allow is refused and changes nothing", async (
   await refused(mira, { targetId: COPY }); // The other copy has no part in the sheet.
   await refused(mira, { targetId: ORIN });
   await refused(sam, {}); // Not Sam's character.
-  const { build, play } = before[2].revisions;
-  await refused(mira, { expected: { build, play: play + 1, reactionUsed: false } });
-  await refused(mira, { expected: { build: build + 1, play, reactionUsed: false }, key: "sidestep", payment: undefined });
+  const { build, play } = before[2].revisions, reaction = reactionSeen(before[0], LIN);
+  await refused(mira, { expected: { build, play: play + 1, reaction } });
+  await refused(mira, { expected: { build: build + 1, play, reaction }, key: "sidestep", payment: undefined });
 
   await t.command({ kind: "spendPool", poolId: "slot:1", amount: 2 } as never);
   expect(await t.use(mira)).toMatchObject({ success: false });
@@ -122,15 +123,17 @@ test("a failure after the payment takes the payment back, and a repeated request
   expect([await t.stored(), await t.rawPlay()]).toEqual(before);
 
   const sent = { requestId: crypto.randomUUID(), baseVersion: (await t.stored()).version, override: false,
-    expected: { build: (await t.sheet()).revisions.build, play: (await t.sheet()).revisions.play, reactionUsed: false } };
+    expected: { build: (await t.sheet()).revisions.build, play: (await t.sheet()).revisions.play, reaction: reactionSeen(await t.stored(), LIN) } };
   expect(await t.use(t.table, sent)).toEqual({ success: true });
   // The reply was lost: the same request again, then the same press as a new request, also as it would look now.
   expect(await t.use(t.table, sent)).toEqual({ success: true });
   expect(await t.use(t.table, { ...sent, requestId: undefined })).toMatchObject({ success: false });
-  expect(await t.use(t.table, { ...sent, requestId: undefined, override: true, expected: { ...sent.expected, reactionUsed: true } })).toMatchObject({ success: false });
+  expect(await t.use(t.table, { ...sent, requestId: undefined, override: true, expected: { ...sent.expected, reaction: reactionSeen(await t.stored(), LIN) } })).toMatchObject({ success: false });
   // Without a cost no sheet revision moves, so the mark alone tells that it was used.
   const board = await t.stored();
-  const ward = { key: "spell:wizard:ward", payment: { kind: "atWill" } as const, baseVersion: board.version, override: true };
+  const { build, play } = (await t.sheet()).revisions;
+  const ward = { key: "spell:wizard:ward", payment: { kind: "atWill" } as const, override: true,
+    expected: { build, play, reaction: reactionSeen(board, LIN) } };
   expect(await t.use(t.table, ward)).toEqual({ success: true });
   expect(await t.use(t.table, ward)).toMatchObject({ success: false });
   expect(await t.standing()).toEqual({ ...READY, slots: 1, spent: true });
@@ -155,21 +158,21 @@ test("the GM and the player on the last slot: one pays, and the other neither pa
 test("what the user saw must still hold: the character's own turn or a mark refuses, a hit and another's turn do not", async () => {
   const t = await reactionTable();
   const mira = await t.join(t.mira);
-  await t.send({ type: "setReactionUsed", values: { targetId: LIN, used: true } });
-  const shown = { baseVersion: (await t.stored()).version, override: true };
-  const seen = (reactionUsed: boolean, sheet = shownSheet) => ({ build: sheet.build, play: sheet.play, reactionUsed });
-  const shownSheet = (await t.sheet()).revisions;
+  await t.send(reactionMark(await t.stored(), LIN));
+  const { build, play } = (await t.sheet()).revisions;
+  const shown = async () => ({ override: true, expected: { build, play, reaction: reactionSeen(await t.stored(), LIN) } });
+  const spent = await shown();
   await t.advance(); // Lin begins and is ready again.
-  expect(await t.use(mira, { ...shown, expected: seen(true) })).toMatchObject({ success: false });
-  // Spent again since: the flag reads as it did, but this is another reaction.
-  await t.send({ type: "setReactionUsed", values: { targetId: LIN, used: true } });
-  expect(await t.use(mira, { ...shown, expected: seen(true) })).toMatchObject({ success: false });
+  expect(await t.use(mira, spent)).toMatchObject({ success: false });
+  // Spent again since: it reads as it did, but this is another reaction.
+  await t.send(reactionMark(await t.stored(), LIN));
+  expect(await t.use(mira, spent)).toMatchObject({ success: false });
   expect(await t.standing()).toEqual({ ...READY, spent: true });
 
-  const later = { baseVersion: (await t.stored()).version, override: true };
+  const later = await shown();
   await t.send(damage(LIN, 1));
   await t.advance(); // Orin's turn.
-  expect(await t.use(mira, { ...later, expected: seen(true) })).toEqual({ success: true });
+  expect(await t.use(mira, later)).toEqual({ success: true });
   expect(await t.standing()).toEqual({ ...READY, slots: 1, spent: true });
 });
 
@@ -200,12 +203,12 @@ test("incapacity blocks paid and free reactions for both users, leaving the manu
     expect(await t.standing()).toEqual(READY);
   }
 
-  await t.send({ type: "setReactionUsed", values: { targetId: LIN, used: true } });
+  await t.send(reactionMark(await t.stored(), LIN));
   expect((await t.use(t.table, { key: "parry", payment: dice })).success).toBe(false);
   const correction = { kind: "spendPool", poolId: "dice", amount: 1 } as const;
   await t.command(correction);
   expect(await t.standing()).toEqual({ ...READY, dice: 3, spent: true });
-  await t.send({ type: "setReactionUsed", values: { targetId: LIN, used: false } });
+  await t.send(reactionMark(await t.stored(), LIN, false));
   await t.send({ type: "setConditions", values: { targetId: LIN, conditions: [{ name: "Prone", duration: null, startedOnRound: null }] } });
   expect(await t.use(player)).toEqual({ success: true });
   expect(await t.standing()).toEqual({ ...READY, dice: 3, slots: 1, spent: true });
@@ -339,7 +342,7 @@ test("a corrected counter, a mark and the character's own turn each keep the use
   expect(await t.press("Damage 3", t.table, t.gm)).toEqual({ success: true });
 
   expect(await t.use(t.table, { key: "riposte", payment: dice })).toEqual({ success: true });
-  await t.send({ type: "setReactionUsed", values: { targetId: LIN, used: false } });
+  await t.send(reactionMark(await t.stored(), LIN, false));
   expect(await t.correction("Used Riposte", t.gm)).toMatchObject({ ok: false, reason: "dependency" });
   expect(await t.use(t.table)).toEqual({ success: true });
   await t.advance();
@@ -356,8 +359,8 @@ async function rewinds() {
     pools: [{ id: "focus", label: "Focus", capacity: 3, source: { name: "Fighter" }, recovery: [{ on: "short", kind: "all" }] }] } }).expect(200);
   const guard = async () => {
     const { revisions: { build: at, play } } = await t.sheet(t.sam, t.orin);
-    const reactionUsed = (await t.stored()).entityStates.find(row => row.instanceId === ORIN)!.reactionUsed;
-    expect(await t.use(t.table, { targetId: ORIN, key: "guard", payment: pool("focus"), expected: { build: at, play, reactionUsed } })).toEqual({ success: true });
+    const reaction = reactionSeen(await t.stored(), ORIN);
+    expect(await t.use(t.table, { targetId: ORIN, key: "guard", payment: pool("focus"), expected: { build: at, play, reaction } })).toEqual({ success: true });
   };
   /** Both characters as stored: the counts with the change each is from. */
   const paid = async () => Promise.all([t.lin, t.orin].map(async id => { const { spent, spentAt } = await t.rawPlay(id); return { spent, spentAt: spentAt ?? {} }; }));
@@ -377,7 +380,7 @@ async function rewinds() {
   const left = ({ outcomes }: { outcomes?: HistoryOutcome[] }) => outcomes?.filter(row => row.kind === "keptResource")
     .map(({ instanceId, name, subject, before, after }) => [instanceId, name, subject, before, after]);
   const all = async () => [await t.stored(), await t.rawPlay(), await t.rawPlay(t.orin), (await t.sheet()).revisions] as const;
-  const mark = async (id: number) => (await t.stored()).entityStates.find(row => row.instanceId === id)!.reactionUsed;
+  const mark = async (id: number) => reactionSpent(await t.stored(), id);
   /** Lin's counters as stored, by ID: count and stamp. */
   const lins = async () => { const [{ spent, spentAt }] = await paid(); return Object.fromEntries(Object.keys(spentAt).map(id => [id, [spent[id] ?? 0, spentAt[id]]])); };
   return { ...t, guard, paid, group, reviewed, resources, left, lins, all, mark };
@@ -617,8 +620,8 @@ test("a counter spent after a rewind or an Undo keeps the Redo from anything, in
 test("a range with the character's own turn, a reminder and a paid exception returns every mark, and the reminder once", async () => {
   const t = await rewinds();
   await t.send({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Rain", round: 2, repeat: false, count: null, side: "start" } } });
-  const state = async () => { const { entityStates, schedule, currentRound, currentTurn } = await t.stored();
-    return { marks: entityStates.map(row => row.reactionUsed), reminders: schedule?.reminders, due: schedule?.due, currentRound, currentTurn }; };
+  const state = async () => { const { entityStates, spends, schedule, currentRound, currentTurn } = await t.stored();
+    return { spends, starts: entityStates.map(row => row.lastStart), reminders: schedule?.reminders, due: schedule?.due, currentRound, currentTurn }; };
   const start = [await state(), await t.paid()];
   expect(await t.use(t.player)).toEqual({ success: true });
   for (let turn = 0; turn < 4; turn++) await t.advance(); // Through Lin's own turn and into round 2.

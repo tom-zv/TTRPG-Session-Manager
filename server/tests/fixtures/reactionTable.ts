@@ -1,3 +1,4 @@
+import { reactionSeen, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect } from "vitest";
 import type { EncounterHistory, HistoryEntry, HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { ReactionPayment } from "shared/DTO/pcSheets/reactions.js";
@@ -106,11 +107,11 @@ export async function reactionTable(setup?: {
   async function use(client: typeof table, { baseVersion, requestId, ...patch }: Use = {}) {
     const board = await stored();
     const targetId = patch.targetId ?? LIN;
-    const reactionUsed = board.entityStates.find(row => row.instanceId === targetId)!.reactionUsed;
+    const reaction = reactionSeen(board, targetId);
     const { revisions } = await sheet(gm);
     const event: DnD5eEncounterEvent = { type: "useReaction", values: {
-      targetId, key: SHIELD, ...(!patch.key && { payment: slot }), override: reactionUsed,
-      expected: { build: revisions.build, play: revisions.play, reactionUsed }, ...patch } };
+      targetId, key: SHIELD, ...(!patch.key && { payment: slot }), override: reaction.count > 0,
+      expected: { build: revisions.build, play: revisions.play, reaction }, ...patch } };
     return await emitWithAck(client.socket, "encounter:request",
       encounterRequest([event], { encounterId, baseVersion: baseVersion ?? board.version, ...(requestId && { requestId }) })) as { success: boolean; error?: string };
   }
@@ -123,7 +124,7 @@ export async function reactionTable(setup?: {
     const { calculated } = await sheet(gm);
     const left = (id: string) => calculated.pools.find(entry => entry.id === id)!.current;
     return { slots: left("slot:1"), dice: left("dice"), focus: left("focus"), rebuke: left("rebuke-use"),
-      spent: (await stored()).entityStates.find(row => row.instanceId === LIN)!.reactionUsed };
+      spent: reactionSpent(await stored(), LIN) };
   };
   /** The GM's request on the board as it is, whoever changed it last. */
   async function send(events: DnD5eEncounterEvent | DnD5eEncounterEvent[]) {
