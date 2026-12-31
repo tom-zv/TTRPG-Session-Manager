@@ -29,6 +29,12 @@ router.get("/:id/details", requireGm, encounterController.getEncounterDetails);
 
 router.get("/:id/lifecycle", requireGm, encounterController.getLifecycleReview);
 
+// GET /encounters/:id/duplicate?campaignId= - EncounterDuplicateReview of an ended fight (GM). 409 for any other.
+router.get("/:id/duplicate", requireGm, encounterController.getDuplicateReview);
+// POST /encounters/:id/duplicate - Set its lineup up again as a new encounter (body: DuplicateEncounterRequest).
+// 409 when the fight no longer matches the review.
+router.post("/:id/duplicate", requireGm, encounterController.duplicateEncounter);
+
 // GET /encounters/:id/opening-hp?campaignId= - OpeningHpReview for the encounter's Start (GM).
 // 409 once combat has started.
 router.get("/:id/opening-hp", requireGm, encounterController.getOpeningHp);

@@ -60,7 +60,8 @@ function validReminder(value: unknown, members: Set<string>) {
     link.every(key => label(key) && members.has(key)) && new Set(link).size === link.length));
 }
 
-function definition(input: unknown): CompositionDefinition {
+/** Whether this can be stored and expanded. Everything else the expansion refuses is a plain error, so check first. */
+export function definition(input: unknown): CompositionDefinition {
   if (!fields(input, "kind", "name", "tags", "members", "groups", "effects", "reminders")) throw invalid();
   const { kind, name, tags, members, groups = [], effects = [], reminders } = input;
   if ((kind !== "squad" && kind !== "template") || !label(name) ||

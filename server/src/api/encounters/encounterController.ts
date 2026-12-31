@@ -149,6 +149,34 @@ async function getLifecycleReview(req: Request, res: Response, next: NextFunctio
   }
 }
 
+async function getDuplicateReview(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { user, campaignId, encounterId } = boardRequest(req);
+    res.status(200).json(await encounterService.getDuplicateReview(user, campaignId, encounterId));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function duplicateEncounter(req: Request, res: Response, next: NextFunction) {
+  // Expected body: DuplicateEncounterRequest. Everything copied is read again here, never taken from the client.
+  try {
+    if (req.params.system !== "dnd5e") throw new ValidationError("Unsupported system.");
+    const { campaignId, name, review, includeReminders } = req.body ?? {};
+    if (typeof review !== "string" || !/^[a-f0-9]{64}$/.test(review)) {
+      throw new ValidationError("Review the fight before duplicating it.");
+    }
+    if (typeof includeReminders !== "boolean") throw new ValidationError("Choose whether to bring the planned reminders.");
+    const insertId = await encounterService.duplicateEncounter(
+      (req as AuthRequest).userSession!.userDb, parseId(req.params.id, "encounter ID"),
+      { campaignId: parseId(campaignId, "campaign ID"), name: parseEncounterName(name), review, includeReminders },
+    );
+    res.status(201).json({ insertId });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getOpeningHp(
   req: Request,
   res: Response,
@@ -322,6 +350,8 @@ export default {
   getEncounterDetails,
   getOpeningHp,
   getLifecycleReview,
+  getDuplicateReview,
+  duplicateEncounter,
   getDamagePreview,
   getReactions,
   getRosterArmor,

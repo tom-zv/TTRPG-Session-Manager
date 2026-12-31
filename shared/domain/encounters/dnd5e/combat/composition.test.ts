@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import type { CompositionMember } from "shared/DTO/encounterLibrary.js";
 import { additionArrived, leaveOut, omissionsOf, rosterParts, type CompositionParts } from "./composition.js";
+import { duplicateRoster, lineupOf } from "./duplicateRoster.js";
+import type { ReserveLink } from "./encounterSchedule.js";
 import { rosterState } from "./rosterReplay.js";
+import type { RosterState } from "./rosterTypes.js";
 import { entity, state } from "../testSupport.js";
 
 const scout = (key: string, more: Partial<CompositionMember> = {}): CompositionMember =>
@@ -92,4 +95,83 @@ test("an addition without an answer is judged only by who is new since it was se
   expect(arrived([0, 1], [5, 1], [4, 9])).toBeNull();
   expect(arrived([0, 1], [5, 1], [6, 9], [4, 9])).toBeNull();
   expect(arrived([0, 1], [5, 1], [6, 1], [4, 9], [7, 2])).toBeNull();
+});
+
+const table = (id: number) => id === 9 ? { templateName: "Elara", role: "pc" as const } : { templateName: "Scout", role: "creature" as const };
+type Members = NonNullable<Parameters<typeof state>[1]>["entityStates"];
+/** Six members of an ended fight. 1 and 2 share a turn, as do 5 and 6, who wait in reserve. */
+function ended(change: (board: RosterState) => void = () => {}) {
+  const scored = { initiative: 0, initiativeEntered: true };
+  const board = rosterState({ ...state(0), phase: "ended", version: 40, entityStates: [
+    entity({ instanceId: 1, templateId: 1, inGrave: true, currentHp: 0, ...scored }), entity({ instanceId: 2, templateId: 1, ...scored }),
+    entity({ instanceId: 3, templateId: 9, currentHp: 3, ...scored }), entity({ instanceId: 4, templateId: 1, ...scored }),
+    entity({ instanceId: 5, templateId: 1, inReserve: true, hidden: true }), entity({ instanceId: 6, templateId: 1, inReserve: true }),
+  ] as Members });
+  board.roster.groups = [
+    { id: 1, name: "Watch", rollerId: 1, memberIds: [1, 2], ...scored, credit: "individual" },
+    { id: 2, name: "Ambush", rollerId: 6, memberIds: [5, 6], ...scored },
+  ];
+  change(board);
+  return board;
+}
+
+test("a copy of a finished fight has the fallen back on the field and the reserves waiting, and takes no score, HP or credit", () => {
+  const board = ended(({ roster }) => { roster.extraTurns = [{ instanceId: 4, initiative: 0, initiativeEntered: true }]; });
+  const before = structuredClone(board);
+  const { parts } = duplicateRoster(board, table);
+  // The fallen roller still rolls for the shared turn, which has no total yet.
+  expect(parts.groups).toEqual([{ key: "g1", name: "Watch", rollerKey: "m1" }, { key: "g2", name: "Ambush", rollerKey: "m6" }]);
+  expect(JSON.parse(JSON.stringify(parts.members))).toEqual([
+    { key: "m1", templateId: 1, templateName: "Scout", role: "creature", groupKey: "g1", hidden: false, inReserve: false, affiliation: "enemy" },
+    { key: "m2", templateId: 1, templateName: "Scout", role: "creature", groupKey: "g1", hidden: false, inReserve: false, affiliation: "enemy" },
+    { key: "m3", templateId: 9, templateName: "Elara", role: "pc", hidden: false, inReserve: false, affiliation: "enemy" },
+    { key: "m4", templateId: 1, templateName: "Scout", role: "creature", hidden: false, inReserve: false, affiliation: "enemy", extraTurn: {} },
+    { key: "m5", templateId: 1, templateName: "Scout", role: "creature", groupKey: "g2", hidden: true, inReserve: true, affiliation: "enemy" },
+    { key: "m6", templateId: 1, templateName: "Scout", role: "creature", groupKey: "g2", hidden: false, inReserve: true, affiliation: "enemy" },
+  ]);
+  expect(lineupOf(parts.members)).toEqual({ field: [{ name: "Scout", count: 3 }, { name: "Elara", count: 1 }], reserve: [{ name: "Scout", count: 2 }] });
+  expect(board).toEqual(before);
+  // The Library never saves the Grave from that same board.
+  expect(rosterParts(board, table, { keys: new Map([[2, "a"]]) }).parts.members.map(({ key }) => key)).toEqual(["a", "out:3", "out:4", "out:5", "out:6"]);
+});
+
+test("a copy hides again what the fight revealed, keeps names the GM chose and drops automatic ones", () => {
+  const { parts: { members } } = duplicateRoster(ended(({ entityStates: [fallen, , , revealed, labelled] }) => {
+    Object.assign(fallen, { displayName: "Scout 1", displayNameSource: "automatic" });
+    Object.assign(revealed, { publicIdentity: { disguised: false, icon: "wolf" }, displayName: "Grey Cloak", displayNameSource: "explicit" });
+    Object.assign(labelled, { publicIdentity: { disguised: false }, privateLabel: "The traitor" });
+  }), table);
+  expect(members.map(({ displayName, disguised, icon }) => [displayName, disguised, icon])).toEqual([
+    [undefined, undefined, undefined], [undefined, undefined, undefined], [undefined, undefined, undefined],
+    ["Grey Cloak", undefined, "wolf"], [undefined, true, undefined], [undefined, undefined, undefined],
+  ]);
+  expect(lineupOf(members).reserve).toEqual([{ name: "The traitor", count: 1 }, { name: "Scout", count: 1 }]);
+});
+
+test("a copy plans every reminder that was not stopped, also one that came up and was done, and nothing that came up", () => {
+  const board = ended();
+  // Reminder 2 was stopped after it came up.
+  board.schedule = { nextId: 4, edits: 3, done: ["1:3:7"], reminders: [
+    { ...plan, id: 1, revision: 2, link: { entry: "group:2", name: "Ambush", memberIds: [6, 5] } }, { ...plan, text: "Rain", repeat: true, id: 3, revision: 1 },
+  ], due: [{ ...plan, reminderId: 1, revision: 2, id: "1:3:7" }, { ...plan, reminderId: 2, revision: 1, id: "2:3:7" }] };
+  const { reminders, brokenLinks } = duplicateRoster(board, table);
+  expect(reminders).toEqual([{ ...plan, link: ["m6", "m5"] }, { ...plan, text: "Rain", repeat: true }]);
+  expect(brokenLinks).toEqual([]);
+});
+
+test.each<[string, (board: RosterState, link: ReserveLink) => void]>([
+  ["split", ({ roster }) => { roster.groups[1].memberIds = [6]; }],
+  ["joined by another", (_, link) => { link.memberIds = [5]; }],
+  ["missing a member", board => {
+    board.entityStates = board.entityStates.filter(member => member.instanceId !== 5);
+    board.roster.groups[1].memberIds = [6];
+  }],
+  ["deployed", board => { for (const member of board.entityStates) member.inReserve = false; }],
+  ["in the Grave", (_, link) => { link.memberIds = [1]; }],
+  ["made of two entries", ({ roster }) => { roster.groups.pop(); }],
+])("a reminder's link is broken once its reserves are %s, and is never made for others of the same name", (_, change) => {
+  const link: ReserveLink = { entry: "group:2", name: "Ambush", memberIds: [5, 6] };
+  const board = ended(draft => change(draft, link));
+  board.schedule = { nextId: 2, edits: 0, done: [], due: [], reminders: [{ ...plan, id: 1, revision: 1, link }] };
+  expect(duplicateRoster(board, table).brokenLinks).toEqual(["Ambush"]);
 });

@@ -67,9 +67,9 @@ async function saveSnapshot(
   );
 }
 
-/** The stored combat phase, or null when the encounter has no snapshot. */
-async function getPhase(encounterId: number): Promise<EncounterPhase | null> {
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+/** The stored combat phase, or null when the encounter has no snapshot or an old one without a phase. */
+async function getPhase(encounterId: number, executor: SqlExecutor = dnd5ePool): Promise<EncounterPhase | null> {
+  const [rows] = await executor.execute<RowDataPacket[]>(
     `SELECT JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.phase')) AS phase
      FROM dnd5e.encounter_snapshots
      WHERE encounter_id = ?`,

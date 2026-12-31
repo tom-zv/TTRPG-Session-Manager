@@ -1,5 +1,6 @@
+import type { DuplicateEncounterRequest, EncounterDuplicateReview } from "shared/DTO/encounterDuplicate.js";
 import type { LifecycleAction } from "shared/domain/encounters/dnd5e/lifecycle.js";
-import { corePool, withReadSnapshot, withTransaction } from "src/db.js";
+import { corePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import { lockCampaignAndCurrentEncounter, readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetCampaignChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import encounterModel from "./encounterModel.js";
@@ -20,6 +21,13 @@ import { listEndedEncounters, listEncounterSummaries } from "src/services/encoun
 
 export const ENCOUNTER_NOT_FOUND = "Encounter not found";
 
+/** Adds the row alone. Its board has to follow in the same transaction. */
+async function insertRow(data: EncounterInsertData, db: SqlExecutor): Promise<number> {
+  const insertId = await encounterModel.insertEncounter(data, db);
+  if (!insertId) throw new Error("Failed to insert encounter");
+  return insertId;
+}
+
 /** Create an encounter in `data.campaign_id`, which must exist. */
 async function insertEncounter(system: SystemType, data: EncounterInsertData, creator: Pick<UserDB, "id" | "is_gm">): Promise<number> {
   await campaignService.assertCampaignAccess(creator, data.campaign_id);
@@ -28,9 +36,7 @@ async function insertEncounter(system: SystemType, data: EncounterInsertData, cr
   return withTransaction(corePool, async db => {
     // Lock the active campaign and its defaults before an archive or settings change can race creation.
     const defaults = await campaignService.getAutomation(data.campaign_id, db);
-    const insertId = await encounterModel.insertEncounter(data, db);
-    if (!insertId) throw new Error("Failed to insert encounter");
-
+    const insertId = await insertRow(data, db);
     await dnd5eEncounterService.createSnapshot(db, insertId, defaults);
     return insertId;
   }, "READ COMMITTED");
@@ -105,6 +111,49 @@ async function getLifecycleReview(
   }));
   await campaignService.assertCampaignAccess(user, campaignId);
   return result;
+}
+
+async function readDuplicateSource(db: SqlExecutor, campaignId: number, id: number, lock: boolean): Promise<EncounterDB> {
+  const source = await encounterModel.getEncounterDetailsById(id, db, lock);
+  if (!source || source.campaign_id !== campaignId || source.system !== "dnd5e") throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+  return source;
+}
+
+/** What a duplicate of this ended fight would bring. Writes nothing. */
+async function getDuplicateReview(
+  user: Pick<UserDB, "id" | "is_gm">, campaignId: number, id: number,
+): Promise<EncounterDuplicateReview> {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  // Behind a change of the fight that is still being saved.
+  const review = await encounterRequestQueue.enqueue(id, () => withReadSnapshot(corePool, async db =>
+    dnd5eEncounterService.reviewDuplicate(db, await readDuplicateSource(db, campaignId, id, false))));
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return review;
+}
+
+/**
+ * Set the lineup of an ended fight up again as a new encounter of its campaign. The fight, the players' selection and
+ * every character's vitals stay as they are.
+ */
+async function duplicateEncounter(
+  user: UserDB, sourceId: number, { campaignId, name, review, includeReminders }: DuplicateEncounterRequest,
+): Promise<number> {
+  const systemId = await encounterModel.getSystemId("dnd5e");
+  const { insertId, publish } = await encounterRequestQueue.enqueue(sourceId, () => withTransaction(corePool, async db => {
+    // Deleting locks characters before the encounter row, and this locks them after it. The campaign row, which both
+    // lock first, keeps the two apart. Never take either without it.
+    const campaign = await lockCampaignAndCurrentEncounter(db, campaignId);
+    const defaults = await campaignService.getAutomation(campaignId, db);
+    const source = await readDuplicateSource(db, campaignId, sourceId, true);
+    const ended = await dnd5eEncounterService.readEnded(db, sourceId);
+    const newId = await insertRow({
+      system_id: systemId, campaign_id: campaignId, name, description: source.description, location: source.location, gm_notes: [],
+    }, db);
+    return { insertId: newId, publish: await dnd5eEncounterService.createDuplicate(
+      db, user, { source, ended, insertId: newId, defaults, campaign, review, includeReminders }) };
+  }, "READ COMMITTED"));
+  publish?.();
+  return insertId;
 }
 
 async function updateEncounter(
@@ -199,6 +248,8 @@ export default {
   getCampaignEncounterDetails,
   getOpeningHp,
   getLifecycleReview,
+  getDuplicateReview,
+  duplicateEncounter,
   updateEncounter,
   deleteEncounter,
   getCurrentEncounter,

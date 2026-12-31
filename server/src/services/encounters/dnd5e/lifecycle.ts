@@ -16,6 +16,9 @@ function ordered(_key: string, value: unknown) {
     : value;
 }
 
+/** The opaque value a confirmation is compared by. Equal facts give the same one, however the database ordered them. */
+export const reviewHash = (facts: object) => createHash("sha256").update(JSON.stringify(facts, ordered)).digest("hex");
+
 /** Read on one snapshot, or with the campaign, selection and PC locks already held. */
 export async function lifecycleReview(
   db: SqlExecutor, campaignId: number, board: DnD5eEncounterState, authority: PcEncounterAuthority,
@@ -47,12 +50,12 @@ export async function lifecycleReview(
   // The board version stays out: prompts, turns and hits on creatures change it without changing what the question says.
   // The first recorded prompt on a legacy board can create a history ID without a new Start.
   const legacy = await actionModel.currentStartVersion(encounterId, db) === null;
-  const review = createHash("sha256").update(JSON.stringify({
+  const review = reviewHash({
     ...facts,
     runId: legacy ? null : facts.runId,
     notes: action === "deleteEncounter" ? details.gm_notes : undefined,
     seeds: action === "resetEncounter" ? seeds : undefined,
-  }, ordered)).digest("hex");
+  });
   if (lock && review !== expected) throw new ConflictError("Consequences changed. Review them again.");
   return { ...facts, review };
 }
