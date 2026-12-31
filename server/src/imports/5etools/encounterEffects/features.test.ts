@@ -112,7 +112,7 @@ test("a feature the text ends with its user's incapacity or death releases every
   const fall = ["sourceDead", "sourceIncapacitated"];
   const rows: [string, string | undefined, string[]][] = [
     ["Draconic Flight", undefined, incapacity],
-    ["Turn Undead", "sear-undead", fall], ["War God's Blessing", "spiritual-weapon", fall],
+    ["War God's Blessing", "spiritual-weapon", fall],
     ["Primal Companion", undefined, ["sourceDead"]],
     ["Pact of the Blade", undefined, ["sourceDead"]],
   ];

@@ -6,16 +6,6 @@ export const cleric: Decisions = {
       sources: ["classfeature|cleric|xphb|20|greater%20divine%20intervention"],
       rules: track(manual, "After Wish roll 2d4 and count long rests before Divine Intervention returns."),
     },
-    { name: "Turn Undead",
-      sources: ["classfeature|cleric|xphb|2|turn%20undead"],
-      rules: { ...track(minutes(1), "Failed Wisdom save. Flee. End on damage, cleric incapacitation or death.", ["frightened", "incapacitated"]), endsWhen: [...fallen] },
-      variants: [
-        { name: "Sear Undead",
-          sources: ["classfeature|cleric|xphb|5|sear%20undead"],
-          rules: track(minutes(1), "Failed Wisdom save. Flee. Ignore the initial radiant damage for release. End on other damage, cleric incapacitation or death.", ["frightened", "incapacitated"]),
-        },
-      ],
-    },
     { name: "Corona of Light",
       sources: ["subclassfeature|cleric|xphb|light|xphb|17|corona%20of%20light"],
       rules: track(minutes(1), "Until dismissed check enemies in bright sunlight for save disadvantage against Radiance of the Dawn and Fire or Radiant spells."),
@@ -66,6 +56,10 @@ export const cleric: Decisions = {
     },
   ],
   exclusions: [
+    { reason: REASONS.use, ids: [
+      "classfeature|cleric|xphb|2|turn%20undead",
+      "classfeature|cleric|xphb|5|sear%20undead",
+    ] },
     { reason: REASONS.identity, ids: [
       "classfeature|cleric|xphb|12|ability%20score%20improvement",
       "classfeature|cleric|xphb|16|ability%20score%20improvement",
