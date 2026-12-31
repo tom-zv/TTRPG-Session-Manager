@@ -37,7 +37,9 @@
   text-decoration: line-through;
 }
 
+/* The button is a flex box, which drops the space before the number. */
 .mark small {
+  margin-inline-start: .3em;
   font-size: var(--fs-xs);
 }
 
