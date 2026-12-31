@@ -13,7 +13,7 @@ import s from "./UseAction.module.css";
 
 /** How it is paid and at what level. One choice is told and not asked. */
 function Payment({ form }: { form: Form }) {
-  const { payment, options, use, scale, reviewing, laterSteps, bound, refusal } = form;
+  const { payment, options, use, scale, reviewing, laterSteps } = form;
   if (payment.kind === "none") return null;
   const index = payment.kind === "cast" ? options.findIndex(option => sameJson(option.casting, payment.casting)) : -1;
   const option = options.at(index < 0 ? options.length : index);
@@ -26,7 +26,7 @@ function Payment({ form }: { form: Form }) {
     : option ? label(option) : pool ? `${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : "No way to pay on the sheet";
   // Something has to be spent before it can have been spent for this.
   const spent = option?.capacity !== undefined ? option.current! < option.capacity : !!pool && pool.current < pool.capacity;
-  const { pay, paymentIssue } = form;
+  const { pay, paymentIssue, goOn } = form;
   const choosing = !reviewing && (options.length > 1 || laterSteps);
   return <div className={s.cost}>
     {choosing ? <label>{later ? "Uses" : "Pay with"}
@@ -44,7 +44,7 @@ function Payment({ form }: { form: Form }) {
       <input type="checkbox" checked={marked} onChange={event =>
         form.edit({ payment: { ...payment as Extract<UsePayment, { kind: "cast" }>, marked: event.target.checked || undefined } })} />Already marked</label>)}
     {use.proposal && !reviewing && marked && <span className={s.hint}>Nothing more is spent.</span>}
-    {paymentIssue && <p className={s.warn} role="alert">{paymentIssue} {bound && !refusal && <Button size="sm" variant="ghost" onClick={() => pay(payment)}>Go on with this</Button>}</p>}
+    {paymentIssue && <p className={s.warn} role="alert">{paymentIssue} {goOn.map((way, at) => <Button key={at} size="sm" variant="ghost" onClick={() => pay(way.payment)}>{way.label}</Button>)}</p>}
   </div>;
 }
 

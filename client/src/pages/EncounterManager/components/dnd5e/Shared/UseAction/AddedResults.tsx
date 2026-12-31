@@ -7,7 +7,7 @@ import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, TargetList, TypeSelect } from "./Fields.js";
 import { changedEnds, endOptions } from "./outcomes.js";
-import { addedSlot, type AddedDraft } from "./useDraft.js";
+import { addedSlot, raisesAt, type AddedDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
@@ -25,10 +25,10 @@ const effectAt = (key: string): UseEffect => {
 export function AddedResults({ form }: { form: Form }) {
   const { use, targets, board } = form;
   const change = (index: number, patch: Partial<AddedDraft>) => {
-    form.edit({ added: use.added.map((group, at) => at === index ? { ...group, ...patch } : group) });
-    // Whoever lies in the Grave was chosen to be brought back, and nothing else reaches them.
-    const buried = "becomes" in patch && patch.becomes !== "alive" && use.active === addedSlot(index) && targets.buried.some(({ instanceId }) => targets.ids.includes(instanceId));
-    if (buried) targets.replace(targets.ids.filter(id => targets.buried.every(({ instanceId }) => instanceId !== id)));
+    const added = use.added.map((group, at) => at === index ? { ...group, ...patch } : group);
+    // Whoever this no longer reaches was not lost, but let go of here.
+    if (!raisesAt({ added }, addedSlot(index))) added[index].targets = added[index].targets.filter(id => targets.buried.every(({ instanceId }) => instanceId !== id));
+    form.edit({ added });
   };
   const resolved = form.rowsAt(form.addedIndex);
   return <>

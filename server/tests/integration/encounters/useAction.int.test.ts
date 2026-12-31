@@ -74,6 +74,12 @@ test("a request waits for the GM, comes back without their answers, and is appli
   expect(returned).toMatchObject({ status: "returned", note: "Roll again." });
   expect(returned).not.toHaveProperty("review");
   const again = { ...intent, totals: [{ step: 0, result: 0, amount: 21 }] };
+  // It comes back as the same spell, or as another request.
+  if (intent.source.kind !== "spell" || !intent.source.spell) throw new Error("No spell");
+  for (const spell of [null, { ...intent.source.spell, id: intent.source.spell.id + 1 }]) {
+    const { body } = await t.propose({ kind: "send", useId, revision: 2, controllerRevision, intent: { ...again, source: { ...intent.source, spell } } }).expect(409);
+    expect(body.message).toMatch(/^This request changed/);
+  }
   await t.propose({ kind: "send", useId, revision: 2, controllerRevision, intent: again }).expect(200);
   const [waiting] = await t.pending(t.gm);
   expect(waiting).toMatchObject({ revision: 3, status: "pending", review: { ...review, totals: again.totals } });

@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
 import type { AddedResult } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { answersOf, openProposal } from "./useDraft.js";
+import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { withRulings } from "./rulings.js";
+import { answersOf, newDraft, openProposal, settleDraft, type RowDraft } from "./useDraft.js";
 
 const target = (instanceId: number) => ({ instanceId, templateId: instanceId });
 const damage = (id: number): AddedResult => ({ kind: "damage", target: target(id), damageType: "fire", amount: 5 });
@@ -17,4 +20,35 @@ test("a request opens and goes back with the same result as often as it was adde
       memberOf: target, endsFor: () => [], outcomeOf: () => undefined });
     expect(answers.added.toSorted((a, b) => a.target.instanceId - b.target.instanceId)).toEqual(added);
   }
+});
+
+test("a request on the caster and with two added hits opens with each at its own targets", () => {
+  const cast: SpellCast = { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } };
+  const { use, ids } = openProposal({ useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: 0, name: "Ward", castLevel: 1,
+    intent: { runId: "11111111-1111-4111-8111-111111111111", actor: target(9), source: { kind: "feature", featureId: "f" as never }, payment: { kind: "none" },
+      rows: [{ step: 0, target: target(9) }], totals: [], effect: { kind: "spell" }, added: [damage(2), damage(2)] } }, true);
+  const settled = settleDraft(use, ids, { cast, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0], actorId: 9 });
+  expect(settled).toMatchObject({ active: -1, rows: [{ target: 9 }], added: [{ targets: [2] }, { targets: [2] }] });
+});
+
+test("one ruling covers all darts on a target, and none when their number changes", () => {
+  const cast: SpellCast = { steps: [{ targets: { who: "creatures", count: { base: 3 }, repeat: true }, test: null,
+    results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: { flat: { base: 4 } } }] }] };
+  const preview = { recipients: [{ recipient: target(2), facts: { targetId: 2, status: "known", defenses: [] } }] } as never;
+  const ruled = (rows: RowDraft[]) => {
+    const use = { ...newDraft(), rows };
+    const from = answersOf(use, { cast, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0], effect: null, memberOf: target, endsFor: () => [], outcomeOf: () => undefined });
+    const resolved = resolveUse(cast, { runId: "", actor: target(9), source: { kind: "feature", featureId: "f" as never }, payment: { kind: "none" }, ...from.answers });
+    if (!resolved.ok) throw new Error(resolved.message);
+    return withRulings(use, from, resolved.steps, 1, preview);
+  };
+  const dart: RowDraft = { step: 0, target: 2 };
+  // The first dart does nothing, so the next one carries the amount.
+  const darts = [{ ...dart, results: { 0: { applies: false } } }, dart, dart];
+  const on = ruled(darts).basis.rows[0];
+  const three = darts.map(row => ({ ...row, ruling: { text: "5", on } }));
+  expect(ruled(three).answers.rows.map(row => row.finalDamage)).toEqual([undefined, 5, 0]);
+  const two = ruled(three.slice(0, 2));
+  expect(two.answers.rows.map(row => row.finalDamage)).toEqual([undefined, undefined]);
+  expect(two.rowRuling(0)).toBe("");
 });

@@ -16,6 +16,8 @@ test("a reload brings back both drafts, and the one without an answer is still c
   socket().autoAck("encounter:request", () => undefined);
   await first.user.click(cure.getByRole("button", { name: "Apply" }));
   await screen.findByRole("button", { name: "Check saved action" });
+  // It cannot be dropped before it was checked. The drawer's own way out sets it aside.
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   await first.user.click(screen.getByRole("button", { name: /^Close/ }));
   await first.user.click(await screen.findByRole("button", { name: "My Sheet" }));
   const armor = await useSpell(first.user, "Oddity");
@@ -87,6 +89,68 @@ test("a slot spent elsewhere is said where it is paid, and no other one takes it
   await user.selectOptions(again.getByRole("combobox", { name: "Pay with" }), again.getByRole("option", { name: /Level 2 slot/ }));
   await user.click(again.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toMatchObject([{ intent: { payment: slot(2), totals: [{ amount: 11 }] } }]));
+});
+
+test("a lost earlier cast is followed by another one only when that one is named and confirmed", async () => {
+  board("Moonfire");
+  const first = open("phone");
+  const before = await useSpell(first.user, "Moonfire");
+  // Nothing is typed. What is shown counts from here on.
+  await first.user.selectOptions(before.getByRole("combobox", { name: "Pay with" }), "Continue an earlier cast");
+  first.view.unmount();
+  board("Moonfire", 0, { nextId: 5 });
+  const { user } = open("phone", false);
+  const form = await formOf("Moonfire");
+  await choose(user, form, "Orc");
+  await type(user, form.getByRole("textbox", { name: "Radiant damage" }), "12");
+  expect(form.getByRole("button", { name: "Send to GM" })).toBeDisabled();
+  await user.click(form.getByRole("button", { name: "Go on with Moonfire on Orc" }));
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { payment: { kind: "continues", applicationId: 5 } } }]));
+});
+
+test("a use sent here from a sheet keeps its slot without a keystroke", async () => {
+  const first = open("gm", true, "Cure Wounds");
+  const before = await formOf("Cure Wounds");
+  expect(before.getByRole("combobox", { name: "Pay with" })).toHaveDisplayValue(/^Level 1 slot/);
+  first.view.unmount();
+  table.sheet = spending({ "slot:1": 4 });
+  open("gm");
+  const form = await formOf("Cure Wounds");
+  expect(form.getByRole("combobox", { name: "Pay with" })).toHaveDisplayValue(/^Level 1 slot · 0 left/);
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+test("each ray against a conditional defense takes its own final amount", async () => {
+  table.ruled = [GOBLIN];
+  const { user } = open("gm");
+  const form = await useSpell(user, "Scorching Ray", "gm");
+  await choose(user, form, "Goblin");
+  await user.click(mark(form, "Goblin 1", "Miss"));
+  for (const ray of ["Goblin 2", "Goblin 3"]) {
+    await user.click(mark(form, ray, "Hit"));
+    await type(user, form.getByRole("textbox", { name: `Fire damage for ${ray}` }), "8");
+  }
+  await type(user, await form.findByRole("textbox", { name: "Final damage for Goblin 2" }), "4");
+  await type(user, await form.findByRole("textbox", { name: "Final damage for Goblin 3" }), "8");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ outcome: "resisted" }, { finalDamage: 4 }, { finalDamage: 8 }] } }]));
+});
+
+test("a revival that becomes something else lets go of the Grave, also while another result is open", async () => {
+  board(undefined, 0, { buried: [ORC] });
+  const { user } = open("gm");
+  const form = await useSpell(user, "Oddity", "gm");
+  await user.click(form.getByRole("button", { name: "Add result" }));
+  await user.selectOptions(form.getByRole("combobox", { name: "Kind of added result" }), "life");
+  await user.selectOptions(form.getByRole("combobox", { name: "What becomes of them" }), "alive");
+  await choose(user, form, "Orc", "Goblin");
+  await user.click(form.getByRole("button", { name: "Add result" }));
+  const [first] = form.getAllByRole("region", { name: /^Added result/ });
+  await user.selectOptions(within(first).getByRole("combobox", { name: "Kind of added result 1" }), "damage");
+  expect(within(first).queryByText("Orc")).toBeNull();
+  expect(within(first).getByText("Goblin")).toBeVisible();
+  expect(screen.queryByText("A target left play.")).toBeNull();
 });
 
 test("an effect that was to end and changed is asked about again, and the caster ends only one of several", async () => {

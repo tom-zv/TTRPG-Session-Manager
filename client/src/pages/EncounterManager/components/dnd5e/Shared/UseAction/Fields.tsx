@@ -71,6 +71,6 @@ export function TargetList({ form: { targets, board, edit, raises }, place, limi
     }}>{name}</button>;
   return <div className={s.targets} ref={list} role="group" aria-label="Choose targets">
     {targets.members.map(member => choose(member.instanceId, targets.toggle, memberLabel(member, board.viewer.isGm), !targets.allows(member.instanceId)))}
-    {raises(place) && targets.buried.map(member => choose(member.instanceId, targets.toggleBuried, `${memberLabel(member, true)} · Grave`))}
+    {raises(place) && targets.buried.map(member => choose(member.instanceId, targets.toggle, `${memberLabel(member, true)} · Grave`))}
   </div>;
 }

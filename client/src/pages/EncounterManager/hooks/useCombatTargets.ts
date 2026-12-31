@@ -3,7 +3,7 @@ import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
 import type { SourceOption } from "../components/dnd5e/LiveEncounter/TurnDock.js";
 import { printedEdits, rollPrinted, type PrintedHit } from "../components/dnd5e/Shared/printedDamage.js";
-import { newDraft, type ActionDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
+import { newDraft, raisesAt, targetsOf, type ActionDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
 import type { ReopenedInput } from "../components/dnd5e/Shared/reopenDraft.js";
 import { hasLapsed, isTempAction, vitalsKey, vitalsOf, type VitalsChoice } from "../components/dnd5e/Shared/vitalsDraft.js";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -90,6 +90,14 @@ function ignoreHeldKey(event: KeyboardEvent) {
 const populated = (draft: Draft, effect?: Editor) => !!(draft.dirty || draft.failed || draft.nominated
   || draft.action === "effect" && (effect?.pick || effect?.search || effect?.unusable));
 
+/** It may have been applied, and nobody has asked the server yet. */
+const unanswered = (draft: Draft | undefined) => !!draft?.unconfirmed && !!draft.use?.submitted && !draft.use.receipt;
+/** The board's choice always is the active place's. */
+const chosenIn = (use: ActionDraft, ids: number[]) => {
+  const own = use.active === undefined ? ids : targetsOf(use, use.active);
+  return own.length === ids.length && own.every(id => ids.includes(id)) ? ids : own;
+};
+
 const sameLink = (draft: Draft | undefined, { applicationId, dueId }: DamageLink) =>
   draft?.link?.applicationId === applicationId && draft.link.dueId === dueId;
 /** Whom a hit of an effect is credited to. */
@@ -120,8 +128,10 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const trigger = useRef<HTMLElement | null>(null);
   const eligible = new Map(members?.map(member => [member.instanceId, member]));
   const buried = gm?.buried ?? [];
-  /** On the board, or in the Grave and chosen from there. */
-  const present = (use: ActionDraft | undefined, id: number) => eligible.has(id) || !!use?.buried?.includes(id) && buried.some(member => member.instanceId === id);
+  /** The one check of who a place of a use can have: anybody in play, and from the Grave whoever it brings back. */
+  const reaches = (use: ActionDraft | undefined, place: number | undefined, id: number) => eligible.has(id)
+    || !!use && place !== undefined && raisesAt(use, place) && buried.some(member => member.instanceId === id);
+  const present = (use: ActionDraft | undefined, id: number) => reaches(use, use?.active, id);
   const selected = board.ids.filter(id => eligible.has(id));
   // A new template set can temporarily hide the phase and roster of the same board.
   const replaced = previous.scope !== scope || (phase !== undefined && previous.phase !== phase);
@@ -161,7 +171,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     if (!members || !value || value.pending) return value;
     // What answered for them can be this very hit, so one without a reply keeps everyone until it is reviewed.
     const away = (id: number) => value.unconfirmed ? !present(value.use, id) : !mayHit(value, id);
-    return withoutDeparted(value, away, !!gm);
+    return withoutDeparted(value, away, (place, id) => !reaches(value.use, place, id), !!gm);
   };
   // A choice about one recipient's balance ends when that balance changes, also while its draft is held.
   const settled = (opened: Draft | undefined): Draft | undefined => {
@@ -415,7 +425,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   async function submit(send: (ids: number[], openingVersion: number) => Promise<boolean>,
     use?: NonNullable<Draft["use"]>["submitted"]) {
     if (paused || !members || !draft || draft.pending || draft.failed || draft.was || missing.length || draft.action !== "use" && !ids.length || ids.length > 500) return;
-    const pending = { ...draft, pending: true, ...(draft.use && use && { use: { ...draft.use, submitted: use } }) };
+    const pending = { ...draft, pending: true, ...(draft.use && use && { use: { ...draft.use, submitted: use, receipt: undefined } }) };
     setDraft(pending);
     // A sender that throws leaves the draft to review, like one that answers false.
     let applied = false, refused: string | undefined;
@@ -571,13 +581,13 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
     version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
     toggle, replace, begin, beginPrinted, beginUse, restoreUses, submit, handOff, buried,
-    /** Chooses somebody in the Grave or lets go of them, for a use that brings them back. */
-    toggleBuried: (id: number) => change(latest => latest.use && buried.some(member => member.instanceId === id)
-      ? withTargets({ ...latest, use: { ...latest.use, buried: [...new Set([...latest.use.buried ?? [], id])] } },
-        { ids: latest.ids.includes(id) ? latest.ids.filter(other => other !== id) : [...latest.ids, id], anchor: id }, eligible, !!gm) : undefined),
     /** What the draft was filled in on, unless it has changed since. */
-    pinUse: (from: ActionDraft, use: ActionDraft) => change(latest => latest.use === from ? { use } : undefined, "all"),
-    editUse: (use: ActionDraft) => change(() => ({ use, dirty: true, blocked: false }), "all"),
+    pinUse: (from: ActionDraft, use: ActionDraft) => change(latest => latest.use === from ? { use, ids: chosenIn(use, latest.ids) } : undefined, "all"),
+    editUse: (use: ActionDraft) => change(({ ids: now }) => ({ use, ids: chosenIn(use, now), dirty: true, blocked: false }), "all"),
+    /** What the server said of a use that got no reply. */
+    noteReceipt: (useId: string, receipt: NonNullable<ActionDraft["receipt"]>) =>
+      change(({ use, unconfirmed }) => unconfirmed && use?.useId === useId ? { use: { ...use, receipt } } : undefined, "all"),
+    unanswered: unanswered(draft),
     /** A new amount starts over: only a recipient who was left out stays out. */
     enter: (input: string) => change(({ choices = {}, ids, left = [] }) => ({
       dirty: true, blocked: false, input, typed: hpNow(), lapsed: undefined, again: undefined,
@@ -648,6 +658,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     outdated: !!draft && draft.seen.play !== seen.play,
     cancel: () => {
       if (!draft) setBoard(empty);
+      else if (unanswered(draft)) dismiss(undefined, true);
       else if (!draft.pending) setDraft(undefined);
     },
     /** Discards a reopened draft. Its action stays undone, and the keyboard goes to what can restore it. */
@@ -671,7 +682,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       // A hit that may have applied waits for the next read, then for the GM to look at Activity.
       if (draft.unconfirmed && (paused || !(syncs > (draft.since ?? Infinity)))) return;
       setDraft(singleTarget({ ...draft,
-        ...(draft.use?.submitted && { use: { ...draft.use, retried: true, submitted: undefined } }),
+        ...(draft.use?.submitted && { use: { ...draft.use, retried: true, submitted: undefined, receipt: undefined } }),
         failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
         // A hit that ended its own effect leaves nobody it is owed by, but what it recorded still stands.
         ids: ids.filter(id => mayHit(draft, id) && !(draft.link && gm?.linked(draft.link)?.settled.some(row => row.instanceId === id))),

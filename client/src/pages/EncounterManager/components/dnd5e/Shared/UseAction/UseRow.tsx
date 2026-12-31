@@ -70,10 +70,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       {adjustable && <Button variant="ghost" size="sm" iconOnly icon={<FiSliders />} aria-label={`Adjust ${name}`} title="Adjust" aria-expanded={adjusting}
         onClick={() => setAdjusting(!adjusting)} />}
       {steppable && <>
-        <Button variant="ghost" size="sm" iconOnly icon={<FiMinus />} aria-label={`One fewer on ${countName}`} onClick={() => {
-          form.edit({ rows: use.rows.filter(other => other !== counted.at(-1)) });
-          if (same.length === 1 && use.active === row.step) form.targets.replace(form.targets.ids.filter(id => id !== row.target));
-        }} />
+        <Button variant="ghost" size="sm" iconOnly icon={<FiMinus />} aria-label={`One fewer on ${countName}`}
+          onClick={() => form.edit({ rows: use.rows.filter(other => other !== counted.at(-1)) })} />
         <Button variant="ghost" size="sm" iconOnly icon={<FiPlus />} aria-label={`One more on ${countName}`} onClick={() => {
           const at = use.rows.indexOf(counted.at(-1)!) + 1;
           form.edit({ rows: use.rows.toSpliced(at, 0, { step: row.step, target: row.target, ...(!test && { results: row.results, extra: row.extra }) }) });
@@ -105,8 +103,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       </div>;
     })}
     {form.hpMoved(row) && <p className={s.warn} role="alert">Its Hit Points changed since this was filled in. Mark it again.</p>}
-    {first && (told?.ruling || ruling || adjusting && isGm && !!resolved?.damage.length) && <AmountLine label="Final damage" name={`Final damage for ${name}`} note="after your ruling"
-      value={ruling} change={text => form.edit({ rows: use.rows.map(entry => ruled.includes(entry) ? { ...entry, ruling: text ? { text: entry === row ? text : "0" } : undefined } : entry) })} />}
+    {(attack || first) && (told?.ruling || ruling || adjusting && isGm && !!resolved?.damage.length) && <AmountLine label="Final damage" name={`Final damage for ${name}`} note="after your ruling"
+      value={ruling} change={text => form.edit({ rows: use.rows.map(entry => ruled.includes(entry) ? { ...entry, ruling: text ? { text } : undefined } : entry) })} />}
     {replaceable && held >= replaceable.amount && held > 0 && <label className={s.tick}><input type="checkbox" checked={replaceable.replace} onChange={event =>
       own(results.findIndex(result => result.kind === "tempHp"), { replace: event.target.checked || undefined })} />Replace the {held} they have</label>}
     {(adjusting || extra.length > 0 || results.some((_, at) => hasOwn(at))) && <div className={s.adjust}>

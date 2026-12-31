@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { entity } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { newDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
+import { newDraft, type ActionDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
 import { useCombatTargets } from "./useCombatTargets.js";
 
 const members = [{ ...entity({ instanceId: 0, templateId: 1 }) }] as never;
@@ -106,10 +106,11 @@ test.each(["phase", "scope"])("a new %s ends both drafts, also when it moves the
 });
 
 /** Three members, any of whom can be off the board, which a GM or a player reads. */
-function trio(gm = true) {
+function trio(gm = true, graves = false) {
   const all = [0, 1, 2].map(instanceId => entity({ instanceId, templateId: 1, maxHp: 10, currentHp: 5 }));
   const view = renderHook(({ away }: { away: number[] }) => useCombatTargets({
-    ...(gm ? { gm: { campaignId: 1, encounterId: 1, runId: "r", options: [], sidePanelElement: null, turnName: "", advancing: false, partyRevision: 0, retryRun: () => {}, graves: [], linked: () => undefined, nameOf: String } }
+    ...(gm ? { gm: { campaignId: 1, encounterId: 1, runId: "r", options: [], sidePanelElement: null, turnName: "", advancing: false, partyRevision: 0, retryRun: () => {}, graves: [], linked: () => undefined, nameOf: String,
+      buried: all.filter(member => graves && away.includes(member.instanceId)) as never } }
       : { player: { turnName: "" } }),
     scope: "board", phase: "running", members: all.filter(member => !away.includes(member.instanceId)) as never,
     seen: { version: 5 + away.length, play: 5 }, actionSource: { kind: "unknown" }, heading: { current: null },
@@ -230,4 +231,40 @@ test("the hit of an effect keeps its turn when the board is taken away in doubt,
   await act(() => result.current.submit(async () => false));
   act(() => result.current.retire());
   expect(result.current.draft).toMatchObject({ input: "7", unconfirmed: true, link: { dueId: 2 }, sentTo: [0] });
+});
+
+test("a use without an answer is never dropped, only set aside, until the server was asked about it", async () => {
+  const heading = { current: null };
+  const { result } = renderHook(() => useCombatTargets({ scope: "board", phase: "running", members, seen: { version: 5, play: 5 }, actionSource: { kind: "unknown" }, heading,
+    lastSendUnconfirmed: () => true }));
+  const target = () => result.current;
+  act(() => { target().beginUse({ ids: [0], use: { pick: { kind: "feature", featureId: "f" as never } } }); });
+  const { useId } = target().draft!.use!;
+  await act(() => target().submit(async () => false, { runId: "r", useId }));
+  act(() => target().cancel());
+  expect(target()).toMatchObject({ draft: undefined, held: { unconfirmed: true, use: { useId } } });
+  // With the other place taken it stays where it is.
+  act(() => { target().beginUse({ ids: [0], use: { pick: { kind: "feature", featureId: "g" as never } } }); });
+  act(() => target().editUse(target().draft!.use!));
+  act(() => target().swap());
+  act(() => target().cancel());
+  expect(target().draft!.use!.useId).toBe(useId);
+  act(() => target().noteReceipt(useId, "absent"));
+  act(() => target().cancel());
+  expect(target().draft).toBeUndefined();
+});
+
+test.each(["request", "reload"])("somebody in the Grave stays where a %s brings them back, and leaves every other place", from => {
+  const { target, rerender } = trio(true, true);
+  rerender({ away: [1] });
+  const use: ActionDraft = { ...newDraft(), pick: { kind: "feature", featureId: "f" as never }, rows: [{ step: 0, target: 1 }, { step: 1, target: 1 }],
+    added: [{ kind: "life", becomes: "alive", text: "", targets: [1] }, { kind: "damage", text: "3", targets: [1, 2] }] };
+  if (from === "request") {
+    act(() => { target().beginUse({ ids: [], use }); });
+    // Which steps bring back is known once the form has read the action. Nobody is let go of before that.
+    act(() => target().pinUse(target().draft!.use!, { ...target().draft!.use!, active: 0, raising: [0] }));
+  } else act(() => target().restoreUses([{ use: { ...use, active: 0, raising: [0] }, ids: [1], dirty: true }]));
+  expect(target()).toMatchObject({ ids: [1], missing: [1], draft: { use: { rows: [{ step: 0, target: 1 }], added: [{ targets: [1] }, { targets: [2] }] } } });
+  act(() => target().review());
+  expect(target()).toMatchObject({ ids: [1], missing: [], draft: { use: { rows: [{ step: 0, target: 1 }] } } });
 });

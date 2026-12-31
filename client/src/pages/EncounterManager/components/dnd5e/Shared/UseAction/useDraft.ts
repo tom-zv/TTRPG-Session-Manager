@@ -60,10 +60,10 @@ export interface ActionDraft {
   actor?: UseMember & { controllerRevision: number };
   pick?: UsePick;
   payment?: UsePayment;
-  /** Absent until the first answer. */
+  /** Absent until the form has read the action. */
   pins?: Pins;
-  /** Whom the GM took from the Grave, to be brought back. */
-  buried?: number[];
+  /** The steps that bring back to life. Absent until the form has read the action. */
+  raising?: number[];
   rows: RowDraft[];
   /** The limit each step of repeated targets was last filled up to, or BY_HAND. */
   filled: Record<number, number>;
@@ -84,6 +84,8 @@ export interface ActionDraft {
   refused?: string;
   /** Sent without an answer so far. */
   submitted?: { runId: string; useId: string };
+  /** What the server said of it when asked. Until then nothing may drop this draft. */
+  receipt?: "saved" | "undone" | "absent";
   /** An earlier attempt may still arrive. */
   retried?: true;
 }
@@ -127,7 +129,10 @@ export function settleDraft(use: ActionDraft, ids: number[], { cast, scale, step
 }): ActionDraft {
   const chosen = steps.filter(step => cast.steps[step].targets.who !== "self");
   const places = [...chosen, ...use.added.map((_, index) => addedSlot(index))];
-  const active = use.active !== undefined && places.includes(use.active) ? use.active : places.at(0);
+  const kept = use.active !== undefined && places.includes(use.active), active = kept ? use.active : places.at(0);
+  // The board's choice was made for a known place. One that is first by default keeps whom it has.
+  const own = kept || active === undefined ? [] : targetsOf(use, active), here = own.length ? own : ids;
+  const raising = cast.steps.flatMap(({ results }, step) => results.some(result => result.kind === "life" && result.becomes === "alive") ? [step] : []);
   const filled = { ...use.filled };
   const rows = steps.flatMap(step => {
     const { targets } = cast.steps[step];
@@ -135,20 +140,31 @@ export function settleDraft(use: ActionDraft, ids: number[], { cast, scale, step
     if (targets.who === "self") return own.length ? own : [{ step, target: actorId }];
     if (step !== active) return own;
     const limit = targets.who === "creatures" && targets.repeat ? targetLimit(cast.steps[step], scale) : null;
-    const next = rowsFor(step, own, ids, limit === null ? undefined : { limit, filled: use.filled[step] });
-    if (limit !== null && ids.length) filled[step] = limit;
+    const next = rowsFor(step, own, here, limit === null ? undefined : { limit, filled: use.filled[step] });
+    if (limit !== null && here.length) filled[step] = limit;
     return next;
   });
-  return { ...use, active, rows, filled, added: use.added.map((group, index) => addedSlot(index) === active ? { ...group, targets: ids } : group) };
+  return { ...use, active, raising, rows, filled, added: use.added.map((group, index) => addedSlot(index) === active ? { ...group, targets: here } : group) };
 }
 
 export const targetsOf = ({ rows, added }: Pick<ActionDraft, "rows" | "added">, place: number) =>
   place < 0 ? added[-1 - place]?.targets ?? [] : unique(rows.filter(row => row.step === place).map(row => row.target));
 
-/** Whoever left the board takes along what was entered for them. */
-export const withoutTargets = (use: ActionDraft, gone: number[]): ActionDraft => ({ ...use,
-  rows: use.rows.filter(row => !gone.includes(row.target)),
-  added: use.added.map(group => ({ ...group, targets: group.targets.filter(id => !gone.includes(id)), ends: group.ends?.filter(end => !gone.includes(end.target)) })) });
+/** Whether a place reaches somebody in the Grave: only where they are brought back. A step says so once its action was read. */
+export const raisesAt = ({ raising, added }: Pick<ActionDraft, "raising" | "added">, place: number) =>
+  place < 0 ? added[-1 - place]?.becomes === "alive" : raising?.includes(place) ?? true;
+
+/** Everybody the draft names, each at the place that names them. */
+export const namedIn = ({ rows, added }: ActionDraft) =>
+  [...rows.map(({ step, target }) => ({ place: step, target })), ...added.flatMap(({ targets }, index) => targets.map(target => ({ place: addedSlot(index), target })))];
+
+/** Whoever a place cannot have any more takes along what was entered for them there. */
+export const withoutTargets = (use: ActionDraft, gone: (place: number, id: number) => boolean): ActionDraft => ({ ...use,
+  rows: use.rows.filter(row => !gone(row.step, row.target)),
+  added: use.added.map((group, index) => {
+    const stays = (id: number) => !gone(addedSlot(index), id);
+    return { ...group, targets: group.targets.filter(stays), ends: group.ends?.filter(end => stays(end.target)) };
+  }) });
 
 /** Undefined while empty, null when it is no whole amount. */
 const read = (text = "") => text.trim() ? parseAmount(text, true) : undefined;
@@ -279,7 +295,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
       ...(same.ends && { ends: [...same.ends, ...group.ends ?? []] }) });
     else use.added.push(group);
   }
-  use.active = (use.rows.find(row => row.target !== intent.actor.instanceId) ?? use.rows.at(0))?.step ?? (use.added.length ? addedSlot(0) : undefined);
   use.filled = Object.fromEntries(use.rows.map(row => [row.step, BY_HAND]));
-  return { use, ids: use.active === undefined ? [] : targetsOf(use, use.active), source: { kind: "combatant", instanceId: intent.actor.instanceId } as const };
+  // Which place comes first is known with the cast, so `settleDraft` chooses it.
+  return { use, ids: [], source: { kind: "combatant", instanceId: intent.actor.instanceId } as const };
 }

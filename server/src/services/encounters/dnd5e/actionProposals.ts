@@ -28,8 +28,9 @@ export async function listProposals(db: SqlExecutor, run: ActionRun, viewer: PcS
     ? [{ ...row, status, ...(viewer.isGm && review && { review }) }] : []) };
 }
 
-/** The spell may be read anew in the meantime, since a use on an older revision could never be applied. */
-const sameUse = (a: UseIntent, b: UseIntent) => sameJson(a.actor, b.actor) && sameJson({ ...a.source, spell: null }, { ...b.source, spell: null });
+/** Only the spell's revision may have advanced since, as a use on an older one could never be applied. */
+const lineOf = ({ source }: UseIntent) => source.kind === "spell" ? { ...source, spell: source.spell?.id ?? null } : source;
+const sameUse = (a: UseIntent, b: UseIntent) => sameJson(a.actor, b.actor) && sameJson(lineOf(a), lineOf(b));
 
 function checkRequester(state: DnD5eEncounterState, { actor }: UseIntent, profile: EntityCombatProfile | undefined, userId: number, revision: number) {
   const member = state.entityStates.find(row => row.instanceId === actor.instanceId && row.templateId === actor.templateId);
@@ -108,7 +109,7 @@ export async function approveProposal(db: PoolConnection, state: DnD5eEncounterS
   if (!row && proposalRevision === undefined) return;
   // The player chose the action, how to pay for it and what it ends. Everything else is the GM's to change.
   if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
-      !sameUse(row.intent, intent) || !sameJson(row.intent.source, intent.source) || !sameJson(row.intent.payment, intent.payment) ||
+      !sameJson(row.intent.actor, intent.actor) || !sameJson(row.intent.source, intent.source) || !sameJson(row.intent.payment, intent.payment) ||
       !sameJson(row.intent.replaces, intent.replaces) || (row.dc !== undefined && saveDc !== undefined && row.dc !== saveDc)) throw changed();
   const { requesterId, castLevel } = row;
   const { selected } = await readCampaignAndCurrentEncounter(db, campaignId);

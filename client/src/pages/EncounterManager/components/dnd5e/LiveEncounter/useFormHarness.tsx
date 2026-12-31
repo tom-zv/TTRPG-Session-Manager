@@ -15,6 +15,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
+import { SheetActionContext } from "src/app/contexts/SheetActionContext.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { ALL_PC_COMMANDS, nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -115,7 +116,8 @@ export function board(held?: string, tempHp = 0, { conditions = [], buried = [],
       entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
   if (held) {
     const roster = rosterState(encounterState);
-    encounterState.effects = changeEffects(normalizeEffects(roster), roster, {
+    const effects = normalizeEffects(roster);
+    encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, {
       type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true } })!;
   }
   for (const name of conditions) {
@@ -182,12 +184,15 @@ export const used = () => requests().flatMap(({ requestedEvents }) => requestedE
   return event.values;
 });
 
-export function open(seat: "gm" | "desktop" | "phone", sheetOpen = true) {
+/** `use`: the spell a sheet elsewhere in the app sent here to be used. */
+export function open(seat: "gm" | "desktop" | "phone", sheetOpen = true, use?: string) {
+  let sent = use === undefined ? undefined : { ...copy(PC), campaignId: campaign.id, encounterId: 7, pick: { kind: "spell", sourceId: "book" as never, entryId: use as never } as const };
+  const take = () => { const action = sent; sent = undefined; return action; };
   installMatchMedia(seat === "phone" ? 390 : 1440, { pointer: seat === "phone" ? "coarse" : "fine" });
   const gm = seat === "gm";
-  const view = renderWithProviders(<KeyboardShortcutsProvider>
+  const view = renderWithProviders(<SheetActionContext.Provider value={{ open: () => {}, take }}><KeyboardShortcutsProvider>
     {gm ? <LiveEncounter campaignId={campaign.id} encounterId={7} system="dnd5e" isGm /> : <PlayerEncounter />}
-  </KeyboardShortcutsProvider>, { user: gm ? testUser() : player, campaigns: [campaign],
+  </KeyboardShortcutsProvider></SheetActionContext.Provider>, { user: gm ? testUser() : player, campaigns: [campaign],
     route: `/encounter-manager/${campaign.id}${gm ? "/7" : sheetOpen ? `?sheet=${PC}` : ""}` });
   return { user: userEvent.setup(), view };
 }

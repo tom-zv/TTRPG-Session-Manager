@@ -7,7 +7,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { parseAmount } from "../components/dnd5e/Shared/amount.js";
 import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
-import { newDraft, withoutTargets, type ActionDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
+import { namedIn, newDraft, withoutTargets, type ActionDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
 import type { PrintedDraft } from "../components/dnd5e/Shared/printedDamage.js";
 import type { Vitals, VitalsChoices } from "../components/dnd5e/Shared/vitalsDraft.js";
 
@@ -214,17 +214,17 @@ function without<Edits extends Before>(damage: Edits | undefined, gone: number[]
   return { ...damage, ...(damage.choices && { choices: keep(damage.choices) }), ...(damage.shares && { shares: keep(damage.shares) }), ...(damage.answers && { answers: keep(damage.answers) }) };
 }
 
-/** Strip a departure from both the current edits and the ones Back would restore. */
-export function withoutDeparted(value: Draft, away: (id: number) => boolean, gm: boolean): Draft {
+/** Strip a departure from both the current edits and the ones Back would restore. `awayAt` says it of one place in a use. */
+export function withoutDeparted(value: Draft, away: (id: number) => boolean, awayAt: (place: number, id: number) => boolean, gm: boolean): Draft {
   const { was } = value;
-  const named = [...value.use?.rows ?? [], ...value.use?.added.flatMap(group => group.targets.map(target => ({ target }))) ?? []].map(row => row.target);
-  const gone = [...new Set([...value.ids, ...value.listed ?? [], ...was?.ids ?? [], ...named])].filter(away);
+  const named = value.use ? namedIn(value.use).filter(({ place, target }) => awayAt(place, target)).map(({ target }) => target) : [];
+  const gone = [...new Set([...[...value.ids, ...value.listed ?? [], ...was?.ids ?? []].filter(away), ...named])];
   if (!gone.length) return value;
   const here = (ids: number[]) => ids.filter(id => !away(id));
   const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(away));
   const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
-  return { ...value, ids: here(value.ids), left: joined(lost(value), named.filter(away)),
-    ...(value.use && { use: withoutTargets(value.use, gone) }), listed: value.listed && here(value.listed),
+  return { ...value, ids: here(value.ids), left: joined(lost(value), named),
+    ...(value.use && { use: withoutTargets(value.use, awayAt) }), listed: value.listed && here(value.listed),
     was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
     damage: without(value.damage, gone), before: without(value.before, gone), choices: keepOthers(value.choices, gone),
     // The GM still reads who left. A player's draft forgets them at once, also while it is set aside.

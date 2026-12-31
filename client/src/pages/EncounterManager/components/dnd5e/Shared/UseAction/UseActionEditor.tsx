@@ -29,7 +29,9 @@ function Notice({ targets, board, closed, children }: EditorProps & { closed?: b
   const send = useSendProposal({ campaignId: board.viewer.campaignId, encounterId: board.encounterId, runId: board.reads.run });
   const [problem, setProblem] = useState<string>();
   const { isGm } = board.viewer;
-  return <Panel close={targets.cancel} footer={proposal && !closed && !targets.draft?.unconfirmed && <>
+  // One without an answer cannot be dropped. It is checked first, or waits aside.
+  return <Panel close={targets.unanswered ? undefined : targets.cancel} aside={targets.unanswered && !targets.held &&
+    <Button variant="ghost" size="sm" onClick={() => targets.dismiss(undefined, true)}>Set aside</Button>} footer={proposal && !closed && !targets.draft?.unconfirmed && <>
     {problem && <p role="alert" className={s.warn}>{problem}</p>}
     <Button disabled={targets.draft?.pending} onClick={() => void targets.handOff(async () => {
       const { useId, revision, intent: { rows, totals, effect, added }, review = { rows, totals, effect, added } } = proposal;
@@ -42,15 +44,17 @@ function Notice({ targets, board, closed, children }: EditorProps & { closed?: b
 /** No answer came, so it may be saved. Its own ID says whether it is. */
 function Recover(props: EditorProps) {
   const { board, targets } = props;
-  const sent = targets.draft!.use!.submitted!;
-  const [answer, setAnswer] = useState<"saved" | "undone" | "absent" | "checking" | "failed">();
+  const { submitted, receipt } = targets.draft!.use!, sent = submitted!;
+  const [asking, setAsking] = useState<"checking" | "failed">();
+  const answer = asking ?? receipt;
   async function check() {
-    setAnswer("checking");
+    setAsking("checking");
     try {
       const result = await getUseReceipt(board.encounterId, sent.runId, sent.useId);
-      setAnswer(!result.saved ? "absent" : result.isEffective ? "saved" : "undone");
+      setAsking(undefined);
+      targets.noteReceipt(sent.useId, !result.saved ? "absent" : result.isEffective ? "saved" : "undone");
       if (!targets.checked) targets.reread();
-    } catch { setAnswer("failed"); }
+    } catch { setAsking("failed"); }
   }
   return <Notice {...props}>
     <p role="status" className={s.line}>{answer === "saved" ? "Saved. See Activity for the result." :
@@ -80,6 +84,9 @@ function SpellUse({ sheet, pick, back, ...props }: ActorProps & { sheet: PcSheet
   const { targets, board } = props, use = targets.draft!.use!;
   // Amounts and marks belong to the steps they were given for. A request under review is refused by its own source.
   const changed = use.pins && !(board.viewer.isGm && use.proposal) && !sameJson(use.pins.spell, data ? { id: data.id, revision: data.revision } : null);
+  const asked = use.proposal?.intent.source;
+  // The GM was asked about one spell, and another in its place is another request.
+  if (changed && asked?.kind === "spell" && asked.spell?.id !== data?.id) return <Notice {...props}><p role="alert" className={s.line}>The sheet has another spell here than the one that was sent. Withdraw this and use it anew.</p></Notice>;
   if (changed) return <Notice {...props}><p role="alert" className={s.line}>This spell changed since this was filled in.</p><div className={s.line}>
     <Button onClick={() => targets.editUse({ ...newDraft(), useId: use.useId, retried: use.retried, proposal: use.proposal, actor: use.actor, pick })}>Start again</Button></div></Notice>;
   return <UseForm {...props} sheet={sheet} pick={pick} spell={data ?? null} back={back} />;
@@ -142,7 +149,7 @@ export function UseActionEditor(props: EditorProps) {
     if (use?.refused) document.activeElement?.scrollIntoView?.({ block: "nearest" });
   }, [use?.pick, use?.refused, use?.returning, actor?.instanceId, draft.pending, lost]);
   let body: ReactNode;
-  if (draft.unconfirmed && use?.submitted) body = <Recover {...props} />;
+  if (draft.unconfirmed && use?.submitted) body = <Recover key={use.useId} {...props} />;
   else if (sent) body = <Notice {...props} closed><p role="status" className={s.line}>This is with the GM already.</p></Notice>;
   else if (superseded) body = <Notice {...props} closed><p role="status" className={s.line}>{now ? "This request has changed. Open it again." : "This request is no longer open."}</p></Notice>;
   else if (lost) body = <Notice {...props}><p role="status" className={s.line}>A target left play.</p><div className={s.line}><Button onClick={targets.review}>Go on without them</Button></div></Notice>;

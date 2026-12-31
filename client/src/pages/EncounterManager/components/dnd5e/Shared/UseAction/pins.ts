@@ -19,7 +19,7 @@ interface Shown {
 }
 
 /**
- * The draft with everything it was filled in on. From the first answer it keeps the payment, the effects it ends and the
+ * The draft with everything it was filled in on. From the moment it is shown it keeps the payment, the effects it ends and the
  * rest as they were shown, so that nothing the board does later can put something else in their place.
  */
 export function pinned(use: ActionDraft, { cast, payment, castLevel, spell, replaces, hpAnswer, endsFor, basis, from }: Shown): ActionDraft {
