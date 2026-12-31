@@ -280,6 +280,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (baseVersion !== undefined && events.some(event => event.type === "setTempHp" && event.values.correction) && !await this.unchangedSince(baseVersion)) {
             throw new Error("The encounter changed. Review the targets and try again.");
         }
+        // Starts and counts begin again with a new fight, so these two name the board they were opened on. The check
+        // below then turns away one from before the current Start.
+        if (events.some(event => event.type === "setSpend" || event.type === "useReaction") &&
+            !(Number.isInteger(baseVersion) && baseVersion! <= this.state.version)) {
+            throw new Error("Read the board again before marking or using this.");
+        }
         const mark = events.find(event => event.type === "setSpend");
         if (mark) {
             const { targetId, kind, used, seen } = mark.values;

@@ -1,6 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { beforeEach, expect, test } from "vitest";
+import { useState, type ReactNode } from "react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { PcClassId, PcConditionId, PcFeature, PcManualPoolId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { previewVitals } from "../build/VitalsPreview.js";
@@ -149,6 +150,33 @@ test("Flash on a board shows the total and reviews an already used reaction befo
   expect(sent).toEqual([[flash.name, { key: flash.id, payment: { kind: "pool", poolId: pool }, override: true,
     expected: { build: sheet.revisions.build, play: sheet.revisions.play, reaction: { start: 3, count: 1 } } }]]);
 });
+
+test.each([["another spend", { start: 3, count: 2 }], ["a turn of their own that passed", { start: 4, count: 1 }]])(
+  "an open exception is reviewed again after %s, though the reaction reads as spent both times", async (_, later) => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(hero(), { context: persistentContext({ commands: ["spendPool", "artificer"] }) });
+    const use = vi.fn(async (_name: string, _request: unknown) => ({ kind: "ok" as const, sheet }));
+    let change!: () => void;
+    function Board({ children }: { children: (seen: { start: number; count: number }) => ReactNode }) {
+      const [seen, setSeen] = useState({ start: 3, count: 1 });
+      change = () => setSeen(later);
+      return children(seen);
+    }
+    renderSheet(adapter => <Board>{seen => (
+      <PcSheetAdapterContext.Provider value={{ ...adapter, reactions: { name: "Blake", spent: true, seen, locked: false, use } }}>
+        <ArtificerButton quick />
+      </PcSheetAdapterContext.Provider>)}</Board>, { sheet });
+    await user.click(screen.getByRole("button", { name: "Artificer workshop" }));
+    await user.type(screen.getByRole("spinbutton", { name: "Failed total" }), "13");
+    await user.click(screen.getByRole("button", { name: /^Use Flash of Genius/ }));
+    expect(screen.getByRole("button", { name: "Use anyway" })).toBeVisible();
+    act(() => change());
+    expect(screen.queryByRole("button", { name: "Use anyway" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Review the use" }));
+    expect(use).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Use anyway" }));
+    expect(use.mock.calls[0][1]).toMatchObject({ override: true, expected: { reaction: later } });
+  });
 
 test("a named spell reaction sends the selected focus and its inventory revision through the board alone", async () => {
   const user = userEvent.setup();

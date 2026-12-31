@@ -523,14 +523,14 @@ test("A player settles a save on their own character and removes an effect from 
 test("a manual reaction mark follows the board's authority, persists for a joiner, and only a member's own turn start refreshes it", async () => {
   const { gm, ambush, gmSocket, playerSocket, observerSocket, server, ids, endTurn } = await runningAmbush();
   const mark = async (target: number, used = true) => reactionMark(await stored(ambush), target, used);
-  const markNow = async (socket: Socket, target: number, used = true) => send(socket, ambush, await mark(target, used));
+  const markNow = async (socket: Socket, target: number, used = true) => send(socket, ambush, await mark(target, used), (await stored(ambush)).version);
   const allFlags = (board: DnD5eEncounterState) => board.entityStates.map(member => reactionSpent(board, member.instanceId));
   const flags = async () => allFlags(await stored(ambush));
   const refusal = { success: false, error: "Not authorized to perform event: setSpend" };
 
   // A player marks and corrects their own character in one event. Nothing else about the board changes.
   const seen = waitForEvent(gmSocket, "encounter:operation"), first = await mark(ids.bram);
-  expect(await send(playerSocket, ambush, first)).toEqual({ success: true });
+  expect(await send(playerSocket, ambush, first, (await stored(ambush)).version)).toEqual({ success: true });
   expect(((await seen)[0] as EncounterOperation).appliedEvents).toEqual([first]);
   expect(await flags()).toEqual([true, false, false, false]);
   const marked = await stored(ambush);
@@ -544,7 +544,7 @@ test("a manual reaction mark follows the board's authority, persists for a joine
   for (const [socket, target] of [[playerSocket, ids.cora], [playerSocket, ids.goblin], [playerSocket, ids.lurker], [observerSocket, ids.bram]] as const) {
     expect(await markNow(socket, target)).toEqual(refusal);
   }
-  expect(await send(playerSocket, ambush, { type: "setSpend", values: { ...(await mark(ids.bram)).values, used: "yes" } } as never)).toMatchObject({ success: false });
+  expect(await send(playerSocket, ambush, { type: "setSpend", values: { ...(await mark(ids.bram)).values, used: "yes" } } as never, (await stored(ambush)).version)).toMatchObject({ success: false });
   expect(await stored(ambush)).toEqual(before);
 
   // The GM corrects anyone's, including one the table cannot see.
@@ -571,8 +571,8 @@ test("a manual reaction mark follows the board's authority, persists for a joine
   expect(await endTurn()).toEqual({ success: true });
   const refreshed = await stored(ambush);
   expect(reactionSpent(refreshed, ids.cora)).toBe(false);
-  expect(await send(playerSocket, ambush, stale)).toMatchObject({ success: false });
-  expect(await send(gmSocket, ambush, stale)).toMatchObject({ success: false });
+  expect(await send(playerSocket, ambush, stale, refreshed.version)).toMatchObject({ success: false });
+  expect(await send(gmSocket, ambush, stale, refreshed.version)).toMatchObject({ success: false });
   expect(await stored(ambush)).toEqual(refreshed);
   expect(await markNow(gmSocket, ids.cora)).toEqual({ success: true });
   expect(reactionSpent(await stored(ambush), ids.cora)).toBe(true);
@@ -584,7 +584,7 @@ test("a manual reaction mark follows the board's authority, persists for a joine
   const final = await stored(ambush);
   expect(reactionSpent(final, ids.cora)).toBe(true);
   for (const socket of [playerSocket, gmSocket]) {
-    expect(await send(socket, ambush, await mark(ids.cora, false))).toMatchObject({ success: false });
+    expect(await send(socket, ambush, await mark(ids.cora, false), final.version)).toMatchObject({ success: false });
     expect(await send(socket, ambush, { type: "setCurrentHp", values: { targetId: ids.cora, hp: 1 } }, final.version))
       .toMatchObject({ success: false });
   }

@@ -61,15 +61,16 @@ export function useSendReaction(command: CommandState): SendUse {
 }
 
 /**
- * Whether what this open choice was made on is over: the character's own turn began, or the reaction was marked since.
+ * Whether what this open choice was made on is over: the character's own turn began, or their reaction was spent or
+ * given back since, also when it reads as spent before and after.
  * The turn of anyone else changes nothing. `sent`: its own use marks the reaction, which ends nothing.
  */
 export function useReactionMoved(sent: boolean): { moved: boolean; review: () => void } {
   const { reactions } = usePcSheetAdapter();
-  const now = { spent: reactions?.spent, turn: reactions?.turn };
+  const now = reactions?.seen;
   const [opened, setOpened] = useState(now);
   return {
-    moved: !sent && (opened.spent !== now.spent || now.turn !== undefined && now.turn !== opened.turn),
+    moved: !sent && (opened?.start !== now?.start || opened?.count !== now?.count),
     review: () => setOpened(now),
   };
 }

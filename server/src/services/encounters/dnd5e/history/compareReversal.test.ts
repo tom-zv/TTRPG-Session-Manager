@@ -184,6 +184,16 @@ test("A turn is one outcome, with the round, who acts and the count, and the rea
   expect(game.compare("redo", turn).outcomes.at(-1)).toMatchObject({ subject: "Rook", turn: "Orin", after: "Round 1 · Orin · Initiative 19" });
 });
 
+test("one of two spends of an earlier turn leaves that turn's reaction spent", () => {
+  const game = fight();
+  const first = game.act(reactionMark(game.context.state, 1));
+  const second = game.act(reactionMark(game.context.state, 1));
+  game.nextTurn();
+  expect(read(game.compare("undo", first)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → true"]);
+  game.commit("undo", first);
+  expect(read(game.compare("undo", second)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → false"]);
+});
+
 describe("the turn of someone with checks", () => {
   /** The turn's checks are answered in order, and what is not named is put off. */
   function answered(game: Fight, answers: ("success" | "failure" | "dismiss" | "later")[]) {

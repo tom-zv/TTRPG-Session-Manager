@@ -208,7 +208,8 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
         // Only the reaction of a creature is on every board.
         if (!gm && !own && !seesSpend({ isGm: false, userId: undefined }, kind,
           { role: action.participants.find(row => row.instanceId === targetId)?.role ?? "creature" })) return null;
-        labels.add(`${spendLabel(kind)} ${used ? "used" : "ready"}`);
+        // One mark of maybe several, so it does not say what is left.
+        labels.add(`${spendLabel(kind)} ${used ? "marked" : "mark cleared"}`);
         break;
       }
       case "namedReaction": labels.add(action.sheetUse ? reactionUseText(action.sheetUse.use) : "Reaction used"); break;

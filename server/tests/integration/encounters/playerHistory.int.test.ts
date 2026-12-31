@@ -179,6 +179,7 @@ test("Mine finds an own action far behind others without an empty page, and a re
   const gms: string[] = [];
   for (let count = 0; count < 7; count++) gms.push(await t.act(damage(TESS, 1)));
   const second = await t.play(reactionMark(await t.board(), FINN));
+  expect((await t.row(second))!.summary).toBe("Reaction marked");
   await t.act(damage(OGRE, 1));
 
   const mine = await t.pages(1, 1);

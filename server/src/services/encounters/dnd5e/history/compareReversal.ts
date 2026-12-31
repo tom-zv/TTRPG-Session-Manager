@@ -294,20 +294,19 @@ export function compareReversal({ before, after, targets, history, viewer, profi
   return { review: !simple || unsaid || (!viewer.isGm && !outcomes.length), outcomes };
 }
 
-/** What a combatant's turn has left on both sides. A spend past what there is changes nothing about that, and is told all
- * the same. One of a turn that is over comes or goes on its own. */
+/** What a combatant's turn has left on both sides, also a turn that is over. A spend past what there is changes nothing
+ * about that, and is told all the same. */
 function compareSpends(before: RestoredState, was: DnD5eEntityState, after: RestoredState, is: DnD5eEntityState) {
   const keys = Object.keys({ ...before.spends, ...after.spends }).filter(key => spendParts(key).instanceId === is.instanceId);
-  const now = [...new Set(keys.map(key => spendParts(key).kind))].flatMap(kind => {
-    const a = spendStatus(before, was, kind), b = spendStatus(after, is, kind);
-    return a.count === b.count ? [] : [{ kind, before: a.spent, after: b.spent, earlier: false }];
+  const kinds = new Set(keys.map(key => spendParts(key).kind));
+  const compare = (old: DnD5eEntityState, now: DnD5eEntityState, earlier: boolean) => [...kinds].flatMap(kind => {
+    const a = spendStatus(before, old, kind), b = spendStatus(after, now, kind);
+    return a.count === b.count ? [] : [{ kind, before: a.spent, after: b.spent, earlier }];
   });
-  if (was.lastStart !== is.lastStart) return now;
-  return [...now, ...keys.flatMap(key => {
-    const { start, kind } = spendParts(key);
-    const a = !!before.spends?.[key], b = !!after.spends?.[key];
-    return start === is.lastStart || a === b ? [] : [{ kind, before: a, after: b, earlier: true }];
-  })];
+  const current = compare(was, is, false);
+  if (was.lastStart !== is.lastStart) return current;
+  const past = new Set(keys.map(key => spendParts(key).start).filter(start => start !== is.lastStart));
+  return [...current, ...[...past].flatMap(lastStart => compare({ ...was, lastStart }, { ...is, lastStart }, true))];
 }
 
 interface EffectRow { id: number; recipientId?: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }

@@ -1,4 +1,4 @@
-import { reactionMark } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { reactionMark, reactionSeen } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect, test } from "vitest";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -936,10 +936,24 @@ test("Of two devices that saw the same thing free only one marks it, and a mark 
   await refused(reactionMark(engine.snapshot(), 1, false), "no mark to clear");
   // Another combatant's mark is not in the way, and one of two in a request would hide the other.
   await send(reactionMark(engine.snapshot(), 0));
-  await expect(engine.dispatch(encounterRequest([first, reactionMark(engine.snapshot(), 0, false)]), gm)).rejects.toThrow("one thing");
+  await expect(engine.dispatch(encounterRequest([first, reactionMark(engine.snapshot(), 0, false)], { baseVersion: 0 }), gm)).rejects.toThrow("one thing");
   await engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
   await refused(first);
   await send(reactionMark(engine.snapshot(), 1));
+});
+
+test("A mark or a named reaction from before the current Start, or that names no board, is refused though start and count match", async () => {
+  const { draft } = restartedFight();
+  const use = { type: "useReaction", values: { targetId: 0, key: "shield", override: false,
+    expected: { build: 0, play: 0, reaction: reactionSeen(draft, 0) } } } as DnD5eEncounterEvent;
+  for (const [event, version, reason] of [reactionMark(draft, 0), use].flatMap(event =>
+    [[event, 4, "Combat restarted"], [event, undefined, "Read the board again"], [event, 10, "Read the board again"]] as const)) {
+    const fight = restartedFight();
+    await expect(fight.executor.applyRequest(encounterRequest([event], { baseVersion: version }), gm)).rejects.toThrow(reason);
+    expect(fight.draft).toEqual(draft);
+  }
+  // Another board of the same fight is no reason to refuse.
+  expect(await restartedFight().executor.applyRequest(encounterRequest([reactionMark(draft, 0)], { baseVersion: 5 }), gm)).toHaveLength(1);
 });
 
 test("A GM can replace a combatant's plain conditions during a fight", async () => {
