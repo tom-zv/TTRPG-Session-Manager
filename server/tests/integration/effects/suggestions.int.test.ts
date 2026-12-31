@@ -40,7 +40,7 @@ async function setup() {
   const createSpell = async (name: string, level = 1, source = "HB", hidden = false) => (await send("post", "/spells", {
     name, source, level, school: "abjuration", ritual: false, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
-    materialConsumed: false, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
+    materialConsumed: false, cast: { steps: [] }, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
     damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
   }).expect(201)).body.spell as { id: number };
   return { ...table, scope, pc, sheet, create, suggest, controllers, read, store, hide, createSpell };

@@ -6,8 +6,11 @@ import {
   type SpellInput,
   type SpellSchool,
 } from "shared/domain/dnd5e/spell.js";
+import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { addedSpellTags } from "shared/domain/dnd5e/spellCastText.js";
 
-// The spell sheet's draft: text for every typed value, converted to a SpellInput on save.
+// The spell sheet's draft: text for every typed value, converted to a SpellInput on save. Damage types, saves,
+// conditions and the attack are only the ones added to what the cast says, which the server fills in.
 export interface SpellDraft {
   name: string;
   source: string;
@@ -33,6 +36,7 @@ export interface SpellDraft {
   conditions: string[];
   attack: SpellAttackKind | "";
   aliases: string[];
+  cast: SpellCast;
 }
 
 export const blankSpellDraft = (): SpellDraft => ({
@@ -60,10 +64,12 @@ export const blankSpellDraft = (): SpellDraft => ({
   conditions: [],
   attack: "",
   aliases: [],
+  cast: { steps: [] },
 });
 
 // "Duplicate as homebrew" keeps everything but the source and page; the copy links by its own name.
 export function spellToDraft(spell: Spell, options: { duplicate?: boolean } = {}): SpellDraft {
+  const added = addedSpellTags(spell);
   return {
     name: spell.name,
     source: options.duplicate ? HOMEBREW_SPELL_SOURCE : spell.source,
@@ -84,11 +90,12 @@ export function spellToDraft(spell: Spell, options: { duplicate?: boolean } = {}
     description: spell.description,
     higherLevels: spell.higherLevels ?? "",
     classes: spell.classes,
-    damageTypes: spell.damageTypes,
-    saves: spell.saves,
-    conditions: spell.conditions,
-    attack: spell.attack ?? "",
+    damageTypes: added.damageTypes,
+    saves: added.saves,
+    conditions: added.conditions,
+    attack: added.attack ?? "",
     aliases: spell.aliases,
+    cast: spell.cast,
   };
 }
 
@@ -146,6 +153,7 @@ export function draftToInput(draft: SpellDraft): SpellInput {
     conditions: draft.conditions.map(condition => condition.toLowerCase()),
     ...(draft.attack ? { attack: draft.attack } : {}),
     aliases: draft.aliases,
+    cast: draft.cast,
   };
 }
 

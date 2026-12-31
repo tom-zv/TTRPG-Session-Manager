@@ -62,14 +62,37 @@
   font-size: var(--fs-md);
 }
 
-.stats dt {
+/* What a cast does, a line per step, and what it leaves. It continues the block of facts above it. */
+.cast {
+  display: grid;
+  gap: 0.6rem;
+  margin: calc(-1 * var(--sheet-gap)) 0 0;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.compact .cast {
+  gap: 0.35rem;
+  padding: 0.5rem 0;
+  font-size: var(--fs-md);
+}
+
+.castLines {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:is(.stats, .cast) dt {
   font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
 }
 
-.stats dd {
+:is(.stats, .cast) dd {
   margin: 0.1rem 0 0;
   color: var(--text-primary);
 }

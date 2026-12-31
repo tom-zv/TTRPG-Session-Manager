@@ -81,7 +81,7 @@ describe.skipIf(!pinned)('a saved answer exchanged', () => {
     const ids: number[] = [];
     for (const name of names) ids.push(((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
       name, source: 'XPHB', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
-      range: '120 feet', components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous', description: 'Rules.',
+      range: '120 feet', components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: 'Rules.',
       classes: ['Warlock'], damageTypes: ['force'], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
     }).expect(201)).body as { spell: { id: number } }).spell.id);
     for (const id of ids) await onList(id, warlock.id);

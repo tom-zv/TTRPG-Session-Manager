@@ -1,4 +1,6 @@
 import React from "react";
+import { castTags } from "shared/domain/dnd5e/spellCastText.js";
+import { capitalize } from "src/utils/text.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
 import { commitParse } from "../../sheetEditor/fieldSpec.js";
 import { SpecsEditor } from "../../sheetEditor/SpecsEditor.js";
@@ -189,6 +191,11 @@ export const SpellHigherLevelsField: React.FC<{ heading: string }> = ({ heading 
   </section>
 );
 
+/** What the steps already say, before what is added to it. */
+const FromSteps: React.FC<{ tags: readonly string[] }> = ({ tags }) => tags.length > 0 && (
+  <span className={styles.muted} title="From what the spell does when cast">{tags.map(capitalize).join(", ")} </span>
+);
+
 const TagListValue: React.FC<{ spec: SpellTokens }> = ({ spec }) => {
   const { draft } = useActiveSpellEdit();
   const liveAt = useSpellLiveRegion();
@@ -202,24 +209,26 @@ const TagListValue: React.FC<{ spec: SpellTokens }> = ({ spec }) => {
 
 /**
  * The tags under the text, a line each while editing: classes, damage types, saves, conditions and
- * the edit-only aliases and spell attack, which the sheet does not show otherwise.
+ * the edit-only aliases and spell attack, which the sheet does not show otherwise. Those that the steps
+ * say are plain text: they change with the steps, and only the added ones are edited here.
  */
 export const SpellTagRows: React.FC = () => {
   const edit = useActiveSpellEdit();
   const liveAt = useSpellLiveRegion();
+  const { attacks, ...derived } = castTags(edit.draft.cast);
   const attack = ATTACK_FIELD.options?.find(option => option.value === edit.draft.attack)?.label ?? edit.draft.attack;
   return (
     <dl className={styles.tagRows}>
       {SPELL_TAG_LISTS.map(spec => (
         <div key={spec.id}>
           <dt>{spec.label}</dt>
-          <dd><TagListValue spec={spec} /></dd>
+          <dd><FromSteps tags={derived[spec.id as keyof typeof derived] ?? []} /><TagListValue spec={spec} /></dd>
         </div>
       ))}
       <div>
         <dt>Spell attack</dt>
         <dd>
-          {liveAt(ATTACK_FIELD.id)
+          {attacks.length > 0 ? <FromSteps tags={attacks} /> : liveAt(ATTACK_FIELD.id)
             ? <LiveSpecField spec={ATTACK_FIELD} />
             : <EditTarget id={ATTACK_FIELD.id} label={`Spell attack, ${attack}`} editor={<SpecsEditor specs={[ATTACK_FIELD]} />}>{attack}</EditTarget>}
         </dd>

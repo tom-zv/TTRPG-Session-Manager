@@ -95,7 +95,7 @@ describe('answers stored on the origin they answer', () => {
     const http = createHttpAgent();
     const spell = async (name: string) => ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
       name, source: 'homebrew', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
-      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
       description: `${name} rules.`, classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
     }).expect(201)).body as { spell: { id: number } }).spell.id;
     const [mote, spark] = [await spell('Ember Mote'), await spell('Frost Spark')];
@@ -185,7 +185,7 @@ describe('every key of a stored origin, through each place that copies one', () 
     const http = createHttpAgent();
     const spellId = ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
       name: 'Bard Light', source: 'homebrew', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
-      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
       description: 'Make a light.', classes: ['Bard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
     }).expect(201)).body as { spell: { id: number } }).spell.id;
     await asToken(http.put(`/api/dnd5e/spells/${spellId}/lists`), gm.token).send({ optionIds: [bard.id] }).expect(200);

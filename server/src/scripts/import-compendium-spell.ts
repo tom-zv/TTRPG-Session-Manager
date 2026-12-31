@@ -42,6 +42,13 @@ See import-compendium-spell.prompt.md beside this script for conversion instruct
     saves: [],
     conditions: [],
     aliases: [],
+    cast: {
+      steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 } }, test: null, results: [{ on: "always", kind: "effect" }] }],
+      effect: {
+        duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" },
+        reminders: [{ context: "damage", text: "Resistance to radiant damage." }],
+      },
+    },
   },
   validate: input => validateSpellInput(input),
   async insert(input) {

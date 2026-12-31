@@ -14,17 +14,22 @@ type EditTargetProps = {
   placeholder?: boolean;
   /** The editor, mounted while this target is open. */
   editor?: React.ReactNode;
+  /** A long popover editor, which scrolls under its Done and Cancel: `tall`, or `wide` as well. */
+  size?: "tall" | "wide";
   /** Opens another target's editor instead of its own, for a placeholder that adds to a value shown elsewhere. */
   opens?: string;
   /** The value as view mode shows it. */
   children?: React.ReactNode;
 };
 
+/** The tallest a long editor gets, in px. */
+const LONG_PANEL_HEIGHT = 720;
+
 /**
  * One editable spot on the sheet. In view mode it renders its children untouched. In edit mode the
  * value becomes a button that opens its editor.
  */
-export const EditTarget: React.FC<EditTargetProps> = ({ id, label, kind = "popover", placeholder = false, editor, opens, children }) => {
+export const EditTarget: React.FC<EditTargetProps> = ({ id, label, kind = "popover", placeholder = false, editor, size, opens, children }) => {
   const edit = useSheetEdit();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wasActive = useRef(false);
@@ -73,7 +78,8 @@ export const EditTarget: React.FC<EditTargetProps> = ({ id, label, kind = "popov
           id={panelId}
           label={`Edit ${label}`}
           anchorRef={triggerRef}
-          className={styles.popoverPanel}
+          className={`${styles.popoverPanel} ${size ? styles.longPanel : ""} ${size === "wide" ? styles.widePanel : ""}`}
+          maxHeight={size && LONG_PANEL_HEIGHT}
           onClose={(returnFocus, outsideTarget) => {
             // An issue jump handles the open editor itself, including a jump within the same group.
             if (outsideTarget instanceof Element && outsideTarget.closest("[data-sheet-issue]")) return;

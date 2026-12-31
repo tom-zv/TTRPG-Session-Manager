@@ -118,7 +118,7 @@ test('renaming an option repairs its imported mentions in all four families, and
   const entity = await createEntity('Keeper', { traits: [{ name: 'Training', description: text }] });
   const { spell } = (await send('post', '/spells', {
     name: 'Rune Call', source: 'HB', level: 1, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
-    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: text,
+    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: text,
     classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body as { spell: { id: number } };
 

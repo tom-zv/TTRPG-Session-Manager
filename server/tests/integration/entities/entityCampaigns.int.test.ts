@@ -257,7 +257,7 @@ describe('paths that do not follow the catalog', () => {
     const spell = await asToken(http.post(`/api/dnd5e/spells?campaignId=${ashes.id}`), gm.token).send({
       name: 'Ember Lance', source: 'homebrew', level: 2, school: 'evocation', ritual: false, concentration: false,
       castingTime: '1 action', castingUnit: 'action', range: '60 feet', rangeFeet: 60,
-      components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+      components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
       description: 'A lance of fire.', classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
       placement: SHARED,
     }).expect(201);

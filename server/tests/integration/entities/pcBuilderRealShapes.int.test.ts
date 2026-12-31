@@ -918,7 +918,7 @@ test.each([
   const spell = async (label: string) => {
     const response = await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
       name: label, source: 'homebrew', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
-      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
       description: 'A spark.', classes: [list], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
     }).expect(201);
     const spellId = (response.body as { spell: { id: number } }).spell.id;

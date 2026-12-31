@@ -2094,7 +2094,7 @@ describe("Item references in text", () => {
     server.use(
       http.get("/api/dnd5e/spells", () => json({ spells: [arcaneLock] })),
       http.get("/api/dnd5e/spells/:id", () => json({ spell: {
-        ...arcaneLock, range: "Touch", materialConsumed: false, duration: "Until dispelled", conditions: [], locallyEdited: false,
+        ...arcaneLock, range: "Touch", materialConsumed: false, cast: { steps: [] }, duration: "Until dispelled", conditions: [], locallyEdited: false,
         description: "You seal a {@item Bag of Holding|DMG|bag}.",
         higherLevels: "It also seals a {@item Longsword|PHB}.",
       } }))

@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
+import type { CastStep } from "shared/domain/dnd5e/spellCast.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
@@ -93,6 +94,7 @@ const fireballInput = (patch: Partial<SpellInput> = {}): SpellInput => ({
   saves: ["dexterity"],
   conditions: [],
   aliases: [],
+  cast: { steps: [] },
   ...patch,
 });
 
@@ -106,7 +108,7 @@ type Library = {
 function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; casters?: Record<number, string[]>; holdWrite?: Promise<void> } = {}): Library {
   const library: Library = { stored: new Map(spells.map(spell => [spell.id, spell])), writes: [] };
   let nextId = 100;
-  const fromInput = (id: number, input: SpellInput): Spell => ({ cast: { steps: [] }, revision: 2, ...input, id, locallyEdited: true });
+  const fromInput = (id: number, input: SpellInput): Spell => ({ revision: 2, ...input, id, locallyEdited: true });
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: [...library.stored.values()] })),
     http.get("/api/dnd5e/spells/:id", ({ params }) => {
@@ -213,6 +215,76 @@ beforeEach(() => {
 // The spell sheet is the edit surface (step 05). With a mouse on a wide pane its values are inputs;
 // on touch or a narrow pane each value opens its own editor. Both draw the same field specs.
 describe("GM editing on the spell sheet", () => {
+  test("a new spell gets a save for half from its four fields, with a problem shown at its field", async () => {
+    const user = userEvent.setup();
+    const library = serveSpells([{ ...fireball, damageTypes: ["fire", "cold"] }]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const fields = await startEditing("Fireball");
+    await user.click(fields.getByRole("button", { name: "+ save" }));
+    const editor = popover("Edit save");
+    expect(editor.getByRole("combobox", { name: "Targets" })).toHaveDisplayValue("Everyone in the area");
+    expect(editor.getByRole("combobox", { name: "Roll" })).toHaveDisplayValue("Dexterity save");
+    expect(editor.getByRole("checkbox", { name: "Half damage on a success" })).toBeChecked();
+    await user.selectOptions(editor.getByRole("combobox", { name: "damage type" }), "Fire");
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    expect(editor.getByRole("textbox", { name: "Damage" })).toHaveAccessibleDescription("Expected dice, a number or the modifier.");
+    await typeInto(user, editor.getByRole("textbox", { name: "Damage" }), "8d6");
+    await typeInto(user, editor.getByRole("textbox", { name: "Damage added per slot level" }), "1d6");
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    expect(fields.getByRole("button", { name: /^Edit Step 1, Area · Dexterity save · 8d6 fire/ })).toBeVisible();
+
+    await user.click(saveButton());
+    await waitFor(() => expect(library.writes).toHaveLength(1));
+    expect(library.writes[0].body).toEqual(fireballInput({
+      damageTypes: ["fire", "cold"],
+      cast: { steps: [{
+        targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
+        results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 8, sides: 6, perLevel: 1 } }, half: true }],
+      }] },
+    }));
+  });
+
+  test("a spell of two steps with an effect keeps the rest when one step and the effect change", async () => {
+    const user = userEvent.setup();
+    const bolt: CastStep = {
+      targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "ranged" },
+      results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 1, sides: 10 } } }],
+    };
+    const chill: CastStep = {
+      targets: { who: "creatures", count: null }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect" }],
+    };
+    const spell: Spell = {
+      ...fireball, damageTypes: ["cold", "fire"], saves: ["constitution"], attack: "ranged",
+      cast: { steps: [bolt, chill], effect: { duration: { kind: "manual" }, conditions: [{ name: "restrained" }] } },
+    };
+    const library = serveSpells([spell]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    expect(await within(await card("Fireball")).findByText("Area · Constitution save · Restrained on a failed save")).toBeVisible();
+    // The steps say the rest of its tags.
+    expect(within(await card("Fireball")).getByText("Fire damage")).toBeVisible();
+    const fields = await startEditing("Fireball");
+    await user.click(fields.getByRole("button", { name: /^Edit Step 2/ }));
+    const step = within(screen.getByRole("dialog"));
+    await user.selectOptions(step.getByRole("combobox", { name: "Roll" }), "Wisdom save");
+    await user.click(step.getByRole("button", { name: "Done" }));
+    await user.click(fields.getByRole("button", { name: /^Edit Effect/ }));
+    const effect = within(screen.getByRole("dialog"));
+    expect(effect.queryByRole("checkbox", { name: "Needs concentration" })).toBeNull();
+    await user.click(effect.getByRole("button", { name: "Prone" }));
+    await user.click(effect.getByRole("button", { name: "Done" }));
+    await user.click(fields.getByRole("button", { name: "Move step 2 up" }));
+    await user.click(saveButton());
+    await waitFor(() => expect(library.writes).toHaveLength(1));
+    expect(library.writes[0].body).toMatchObject({
+      // Only the tag that no step says is sent. The server adds the others.
+      damageTypes: ["fire"], saves: [],
+      cast: {
+        steps: [{ ...chill, test: { kind: "save", ability: "wis" } }, bolt],
+        effect: { duration: { kind: "manual" }, conditions: [{ name: "restrained" }, { name: "prone" }] },
+      },
+    });
+  });
+
   test.each(["fine", "coarse"] as const)(
     "editing an imported spell's range and duration saves the full snapshot with feet and concentration derived (%s pointer)",
     async pointer => {

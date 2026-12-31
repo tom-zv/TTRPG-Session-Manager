@@ -167,7 +167,7 @@ test("A linked application rechecks the acting PC's grant and control, freezes D
   const spell = (await send("post", "/spells", {
     name: "Speak with Animals", source: "HB", level: 1, school: "divination", ritual: true, concentration: false,
     castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
-    materialConsumed: false, duration: "10 minutes", description: "Quiet voices.", classes: ["Wizard"],
+    materialConsumed: false, cast: { steps: [] }, duration: "10 minutes", description: "Quiet voices.", classes: ["Wizard"],
     damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body.spell as { id: number };
   const { build } = pcCastingFixture("gnome");
@@ -227,7 +227,7 @@ test("A staff's linked spell applies its printed save DC over the wearer's, unti
   const spell = (await send("post", "/spells", {
     name: "Hold Person", source: "HB", level: 2, school: "enchantment", ritual: false, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false },
-    materialConsumed: false, duration: "1 minute", description: "Held.", classes: ["Wizard"],
+    materialConsumed: false, cast: { steps: [] }, duration: "1 minute", description: "Held.", classes: ["Wizard"],
     damageTypes: [], saves: ["wis"], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body.spell as { id: number };
   // Saving the item links the spell by its name.

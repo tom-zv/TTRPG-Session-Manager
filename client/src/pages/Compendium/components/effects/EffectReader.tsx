@@ -7,6 +7,7 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { capitalize } from "src/utils/text.js";
@@ -14,7 +15,7 @@ import { itemScopeLine } from "../items/itemFormat.js";
 import { OriginBadge } from "../provenance/OriginBadge.js";
 import { EffectEmblem } from "./EffectIcon.js";
 import {
-  ABILITY_NAMES, dcText, describeSource, durationText, ENDINGS, originNote, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS,
+  dcText, describeSource, durationText, ENDINGS, originNote, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS,
   splitEffectName, timingText,
 } from "./effectText.js";
 import browser from "../browser/Browser.module.css";

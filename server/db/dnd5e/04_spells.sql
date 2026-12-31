@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS dnd5e.spells (
     duration VARCHAR(64) NOT NULL,              -- 'Instantaneous', 'Concentration, up to 1 minute', 'Until dispelled'
     description TEXT NOT NULL,                  -- rich text: blank-line blocks, **Lead-in.**, '- ' lists, '| a | b |' tables, {@spell} tags
     higher_levels TEXT NULL,                    -- same format; heading depends on level (cantrip upgrade / higher-level slot)
-    -- What a cast does and leaves (shared SpellCast). An import, reset or edit replaces it; an edit that leaves it out keeps it.
+    -- What a cast does and leaves (shared SpellCast). An import, reset or edit replaces it.
     cast_rules JSON NOT NULL,
     revision INT UNSIGNED NOT NULL DEFAULT 1,   -- advances on every content change, so a reviewed cast notices an edit
     -- Import provenance. Every import refreshes the first two, also when it leaves the live columns alone.
@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS dnd5e.spells (
 );
 
 -- Filterable lists per spell: classes, damage types, saving throws, inflicted conditions, attack kind, aliases.
+-- Damage, save, condition and attack rows hold what cast_rules says and what a person added.
 CREATE TABLE IF NOT EXISTS dnd5e.spell_tags (
     spell_id INT NOT NULL,
     tag_type ENUM('class','damage','save','condition','attack','alias') NOT NULL,

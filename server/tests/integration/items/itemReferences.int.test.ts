@@ -197,7 +197,7 @@ test('only boards still using a repaired template see its committed item rename,
 
 const spellInput = (name: string, source = 'homebrew') => ({
   name, source, level: 2, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action', range: '60 feet',
-  components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous', description: 'Rules.',
+  components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: 'Rules.',
   classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
 });
 const casts = (name: string, patch: object = {}) => ({ kind: 'spell' as const, name, cost: { kind: 'charges' as const, amount: 1 }, ...patch });

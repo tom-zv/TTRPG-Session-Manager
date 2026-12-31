@@ -1,5 +1,6 @@
 import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectSource, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
+import { durationLength } from "shared/domain/dnd5e/effects/words.js";
 
 /** Who made a homebrew effect, in a list row. */
 export const makerText = ({ maker }: Pick<LibraryEffect, "maker">, userId: number) =>
@@ -30,22 +31,10 @@ export function splitEffectName(name: string): { owner: string; title: string } 
 const whose = ({ anchor }: EffectTiming) => typeof anchor === "string" ? `the ${anchor}’s` : `combatant #${anchor.instanceId}’s`;
 export const timingText = (timing: EffectTiming) => `at the ${timing.boundary} of ${whose(timing)} turn`;
 
-const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
-
-function minutesText(count: number) {
-  if (count >= 1440 && count % 1440 === 0) return plural(count / 1440, "day");
-  if (count >= 60 && count % 60 === 0) return plural(count / 60, "hour");
-  return plural(count, "minute");
-}
-
 /** The length, and when it runs out. */
 export function durationText(duration?: EffectDuration): { length: string; clock?: string } {
-  if (!duration || duration.kind === "manual") return { length: "Until ended by hand" };
-  if (duration.kind === "nextTurn") return { length: `Until the ${duration.boundary} of ${whose(duration)} next turn` };
-  return {
-    length: duration.kind === "rounds" ? plural(duration.count, "round") : minutesText(duration.count),
-    clock: `Counts ${timingText(duration)}`,
-  };
+  const length = durationLength(duration);
+  return duration && "count" in duration ? { length, clock: `Counts ${timingText(duration)}` } : { length };
 }
 
 export function dcText(dc: EffectValue): string {
@@ -54,10 +43,6 @@ export function dcText(dc: EffectValue): string {
   const from = dc.kind === "feature" ? dc.key : dc.kind === "sourceDC" ? "the source’s save DC" : "the source’s proficiency";
   return `DC from ${from}${dc.fallback ? `, or ${dc.fallback}` : ""}`;
 }
-
-export const ABILITY_NAMES: Record<EffectSave["ability"], string> = {
-  str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
-};
 
 export const SAVE_SUCCESS: Record<EffectSave["onSuccess"], string> = {
   endRecipient: "ends it for that target", endApplication: "ends it for everyone", manual: "is resolved by hand",

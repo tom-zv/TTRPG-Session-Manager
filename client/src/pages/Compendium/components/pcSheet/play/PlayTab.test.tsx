@@ -562,7 +562,7 @@ describe("Spell actions (06-R2, 06-R3, 06-R4)", () => {
     server.use(
       http.get("/api/dnd5e/spells", () => json({ spells: [fireBolt] })),
       http.get("/api/dnd5e/spells/:id", () => json({ spell: {
-        ...fireBolt, range: "120 feet", materialConsumed: false, duration: "Instantaneous", conditions: [], locallyEdited: false,
+        ...fireBolt, range: "120 feet", materialConsumed: false, cast: { steps: [] }, duration: "Instantaneous", conditions: [], locallyEdited: false,
         description: "You hurl a mote of fire at a creature or an object within range.",
       } })),
     );

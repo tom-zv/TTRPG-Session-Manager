@@ -124,7 +124,7 @@ const item = created<{ item: { id: number } }>(await asGm(http.post('/api/dnd5e/
 const spell = created<{ spell: { id: number } }>(await asGm(http.post('/api/dnd5e/spells')).send({
   name: UI_SEED.spell, source: 'homebrew', level: 0, school: 'evocation', ritual: false, concentration: false,
   castingTime: '1 action', castingUnit: 'action', range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false },
-  materialConsumed: false, duration: 'Instantaneous', description: 'A spark leaps to a creature within range.',
+  materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: 'A spark leaps to a creature within range.',
   classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: SHARED,
 }).expect(201)).spell;
 

@@ -74,7 +74,7 @@ test("a forced import that puts an option's name back repairs its references in 
   const entity = await createEntity("Keeper", { traits: [{ name: "Training", description: official }] });
   const { spell } = (await send("post", "/spells", {
     name: "Watch Call", source: "HB", level: 1, school: "evocation", ritual: false, concentration: false, castingTime: "1 action", castingUnit: "action",
-    range: "Self", components: { v: true, s: false, m: false }, materialConsumed: false, duration: "Instantaneous", description: official,
+    range: "Self", components: { v: true, s: false, m: false }, materialConsumed: false, cast: { steps: [] }, duration: "Instantaneous", description: official,
     classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body as { spell: { id: number } };
   const texts = async () => Promise.all([`/pc-options/${feat.id}`, `/items/${item.id}`, `/entities/${entity.templateId}`, `/spells/${spell.id}`]

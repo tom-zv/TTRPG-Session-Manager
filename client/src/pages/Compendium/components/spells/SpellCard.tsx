@@ -7,6 +7,7 @@ import {
   type Spell,
   type SpellSummary,
 } from "shared/domain/dnd5e/spell.js";
+import { addedSpellTags } from "shared/domain/dnd5e/spellCastText.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { RichText, type SpellTokenRenderer } from "../RichText/RichText.js";
 import { useReferenceLinks } from "../RichText/ReferenceLinks.js";
@@ -26,6 +27,8 @@ import {
   SpellSourceField,
   SpellTagRows,
 } from "./editor/SpellSheetFields.js";
+import { SpellCastFields } from "./editor/SpellCastFields.js";
+import { SpellCastLines } from "./SpellCastLines.js";
 import styles from "./SpellCard.module.css";
 
 type SpellCardProps = {
@@ -75,6 +78,13 @@ export const SpellCard: React.FC<SpellCardProps> = ({
   const source = `${summary.source}${spell?.page !== undefined ? `, page ${spell.page}` : ""}`;
   const higherLevelsHeading = summary.level === 0 ? "Cantrip Upgrade" : "Using a Higher-Level Spell Slot";
   const title = <HeadingTag id={headingId} className={styles.name}>{editing ? <SpellNameField name={summary.name} /> : summary.name}</HeadingTag>;
+  // What the lines about the cast leave unsaid.
+  const added = spell && addedSpellTags(spell);
+  const tags = added ? [
+    ...added.damageTypes.map(type => `${capitalize(type)} damage`),
+    ...added.saves.map(save => `${capitalize(save)} save`),
+    ...added.conditions.map(capitalize),
+  ] : [];
   // Blocks while editing: a narrow editor expands inside the line, which a paragraph cannot hold.
   const Line = editing ? "div" : "p";
   // The GM's campaigns and visibility line, worded as for items.
@@ -132,6 +142,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
               <dd><SpellDurationField text={spell.duration} /></dd>
             </div>
           </dl>
+          <SpellCastFields />
           <SpellDescriptionField />
           <SpellHigherLevelsField heading={higherLevelsHeading} />
           <SpellTagRows />
@@ -159,6 +170,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
               <dd>{spell.duration}</dd>
             </div>
           </dl>
+          <SpellCastLines spell={spell} />
 
           <RichText text={spell.description} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} className={styles.description} />
 
@@ -171,15 +183,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
 
           {!compact && summary.classes.length > 0 && <p className={styles.spellLists}>Spell lists · {summary.classes.join(", ")}</p>}
 
-          {!compact && (spell.damageTypes.length > 0 || spell.saves.length > 0 || spell.conditions.length > 0) && (
-            <p className={styles.tags}>
-              {[
-                ...spell.damageTypes.map(type => `${capitalize(type)} damage`),
-                ...spell.saves.map(save => `${capitalize(save)} save`),
-                ...spell.conditions.map(capitalize),
-              ].join(" · ")}
-            </p>
-          )}
+          {!compact && tags.length > 0 && <p className={styles.tags}>{tags.join(" · ")}</p>}
         </>
       )}
 

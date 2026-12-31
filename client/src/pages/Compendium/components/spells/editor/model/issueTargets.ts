@@ -51,8 +51,13 @@ const FIELD_REGIONS: Record<string, string> = {
   materialConsumed: "components",
 };
 
+/** A step's or the effect's line, whose editor fixes every path below it. */
+const CAST_LINE = /^cast\.(?:steps\.\d+|effect)/;
+
 /** The live field that fixes a path (`range`, `classes.1`), or null when none does. */
 const liveIssueTargetId = (path: string): string | null => {
+  const cast = CAST_LINE.exec(path);
+  if (cast) return cast[0];
   for (const list of LIST_FIELDS) {
     if (path === list) return list;
     if (path.startsWith(`${list}.`)) return `${list}.${path.slice(list.length + 1).split(".")[0]}`;
@@ -70,7 +75,7 @@ export const spellFieldRegion = (id: string): string => {
 const issueTargetId = (path: string): string | null => {
   const id = liveIssueTargetId(path);
   if (id === null) return null;
-  return SOURCE_TEXTS.has(id) ? id : spellFieldRegion(id);
+  return SOURCE_TEXTS.has(id) || CAST_LINE.test(id) ? id : spellFieldRegion(id);
 };
 
 const FIELD_PLACES: Record<string, string> = {
@@ -85,6 +90,7 @@ const FIELD_PLACES: Record<string, string> = {
 const describePath = (path: string): string => {
   const id = liveIssueTargetId(path);
   if (id === null) return path === "" ? "Spell" : path;
+  if (CAST_LINE.test(id)) return id === "cast.effect" ? "Effect" : `When cast: step ${Number(id.split(".")[2]) + 1}`;
   const [field, index] = id.split(".");
   const place = FIELD_PLACES[field] ?? field;
   return index === undefined ? place : `${place}: entry ${Number(index) + 1}`;

@@ -82,7 +82,7 @@ describe("useResetSpell", () => {
 
 const spellInput = {
   ...magicMissile, name: "Animate Rope", source: "HB", description: "Target a {@item Rope}.",
-  range: "30 feet", duration: "1 minute", materialConsumed: false, conditions: [],
+  range: "30 feet", duration: "1 minute", materialConsumed: false, conditions: [], cast: { steps: [] },
 };
 
 test("an item's open usage includes a new spell that mentions it and a copy of that spell", async () => {

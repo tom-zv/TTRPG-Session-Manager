@@ -63,7 +63,7 @@ async function setup() {
   const spells = '/api/dnd5e/spells';
   const spell = async (name: string, level = 1, source = 'TST') => ((await asToken(http.post(spells), gm.token).send({
     name, source, level, school: 'divination', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
-    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: 'Rules.',
+    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: 'Rules.',
     classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
   const onList = (id: number, ...optionIds: number[]) => asToken(http.put(`${spells}/${id}/lists`), gm.token).send({ optionIds }).expect(200);

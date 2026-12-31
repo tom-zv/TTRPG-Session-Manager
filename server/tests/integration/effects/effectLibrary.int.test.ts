@@ -246,7 +246,7 @@ test("sharing the same GM preset in two campaigns never shares private spell acc
   const created = await send("post", "/spells" + scope, {
     name: "Rune Ward", source: "homebrew", level: 2, school: "abjuration", ritual: false, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
-    materialConsumed: false, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
+    materialConsumed: false, cast: { steps: [] }, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
     damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: [campaign.id], hidden: false },
   }).expect(201);
   const spell = created.body.spell as { id: number };
@@ -354,7 +354,7 @@ test("a record's linked effects leave out those of another kind of record with t
   const { spell } = (await send("post", "/spells", {
     name: "Ember", source: "homebrew", level: 2, school: "evocation", ritual: false, concentration: false,
     castingTime: "1 action", castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false },
-    materialConsumed: false, duration: "Instantaneous", description: "Rules.",
+    materialConsumed: false, cast: { steps: [] }, duration: "Instantaneous", description: "Rules.",
     classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
     placement: { campaignIds: null, hidden: false },
   }).expect(201)).body as { spell: { id: number } };

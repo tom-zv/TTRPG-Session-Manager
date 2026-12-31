@@ -1728,7 +1728,7 @@ describe('catalog spell filters and slot-level grants', () => {
     const made = await setup();
     const spell = async (input: Spell5e) => ((await asToken(made.http.post('/api/dnd5e/spells'), made.gm.token).send({
       source: 'IRONVALE', level: 1, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
-      range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: 'Rules.',
+      range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: 'Rules.',
       classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false }, ...input,
     } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
     // A full caster: rank 2 slots at level 3.

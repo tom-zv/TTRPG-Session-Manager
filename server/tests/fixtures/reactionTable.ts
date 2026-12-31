@@ -47,7 +47,7 @@ export async function reactionTable(setup?: {
   }).expect(201)).body as { entity: DnD5eEntityDetails }).entity.templateId;
   await asToken(http.post("/api/dnd5e/spells"), gm.token).send({
     name: "Shield", source: "IRONVALE", level: 1, school: "abjuration", ritual: false, concentration: false, castingTime: "1 reaction",
-    castingUnit: "reaction", range: "Self", components: { v: true, s: true, m: false }, materialConsumed: false, duration: "1 round",
+    castingUnit: "reaction", range: "Self", components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: "1 round",
     description: "A barrier.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201);
 

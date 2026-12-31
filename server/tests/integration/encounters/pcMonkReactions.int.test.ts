@@ -89,7 +89,7 @@ test.each([
   const t = await monkTable(async ({ build: wizard }, { gm, http }) => {
     const response = await asToken(http.post("/api/dnd5e/spells"), gm.token).send({
       name, source: "IRONVALE", level: 1, school: "abjuration", ritual: false, concentration, castingTime: "1 " + unit,
-      castingUnit: unit, range: "Self", components: { v: true, s: true, m: false }, materialConsumed: false, duration: "1 round",
+      castingUnit: unit, range: "Self", components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: "1 round",
       description: "Test spell.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
     }).expect(201);
     const spellId = (response.body as { spell: SpellSummary }).spell.id;

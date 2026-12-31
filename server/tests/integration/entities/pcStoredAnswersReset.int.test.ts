@@ -933,7 +933,7 @@ describe('Divination Savant adds only the chosen spells to the Wizard book', () 
     const spell = async (name: string, level: number, { school = 'divination', listed = true, hidden = false, ritual = false } = {}) => {
       const { id } = ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
         name, source: 'homebrew', level, school, ritual, concentration: false, castingTime: '1 action', castingUnit: 'action',
-        range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+        range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
         description: `${name} rules.`, classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
       }).expect(201)).body as { spell: { id: number } }).spell;
       if (listed) await asToken(http.put(`/api/dnd5e/spells/${id}/lists`), gm.token).send({ optionIds: [wizard.id] }).expect(200);

@@ -38,7 +38,23 @@ Return exactly one JSON code block containing a single object, with no wrapper, 
 - `range` and `duration` are display strings. Keep qualifiers such as `"Self (15-foot cone)"` and `"Up to 1 minute"`.
 - `ritual`, `concentration`, and `materialConsumed` are booleans. `components` has all three boolean keys `v`, `s`, and `m`.
 - `description` contains the spell's main rules. Put the higher-level rules in `higherLevels` when supplied.
-- `classes`, `damageTypes`, `saves`, `conditions`, and `aliases` are arrays of strings. Use empty arrays for absent lists. Use lowercase names for rules tags, such as `"wizard"`, `"fire"`, `"dexterity"`, and `"prone"`. Tag damage dealt by the spell, and keep granted resistance or immunity in the rules text.
+- `classes`, `damageTypes`, `saves`, `conditions`, and `aliases` are arrays of strings. Use empty arrays for absent lists. Use lowercase names for rules tags, such as `"wizard"`, `"fire"`, `"dexterity"`, and `"prone"`. Tag damage dealt by the spell, and keep granted resistance or immunity in the rules text. The app adds the damage types, saves, conditions and attack that `cast` states.
+- `cast` says what casting does: `steps` in order, and optionally the `effect` that stays. Use `{"steps": []}` when a cast has nothing to roll or track. The types are in `shared/domain/dnd5e/spellCast.ts`, and everything here can be edited in the app later.
+
+### `cast`
+
+Each step has `targets`, `test` and `results`:
+
+- `targets` is `{"who": "self"}`, or `{"who": "creatures", "count": {"base": 3, "perLevel": 1}}`. Use `"count": null` for everyone in an area.
+- `test` is `null`, `{"kind": "attack", "reach": "melee" | "ranged"}`, `{"kind": "save", "ability": "dex"}` or `{"kind": "hp", "atMost": 100}`.
+- A result has `on`: `always` without a test, `landed` for a hit or failed save, `resisted` for the opposite. Its `kind` is one of:
+  - `damage` with `damageTypes` and `amount`, plus `"half": true` when a successful save halves it.
+  - `heal` or `tempHp` with `amount`.
+  - `effect`, which leaves the spell's `effect`.
+- An `amount` has `dice` (`{"base": 8, "sides": 6, "perLevel": 1}`), `flat` (`{"base": 5}`), `"modifier": true` for the spellcasting modifier, or several of them. `perLevel` is what each higher slot level adds. Leave it out when nothing grows.
+- A second attack or save is a second step.
+
+The `effect` needs a `duration`: `{"kind": "manual"}`, or `{"kind": "minutes", "count": 10, "anchor": "source", "boundary": "start"}` (also `rounds`). It can have `conditions` (`[{"name": "paralyzed"}]`) and `reminders` (`[{"context": "active", "text": "..."}]`).
 
 ### Optional fields
 
@@ -70,7 +86,14 @@ Return exactly one JSON code block containing a single object, with no wrapper, 
   "damageTypes": [],
   "saves": [],
   "conditions": [],
-  "aliases": []
+  "aliases": [],
+  "cast": {
+    "steps": [{"targets": {"who": "creatures", "count": {"base": 1, "perLevel": 1}}, "test": null, "results": [{"on": "always", "kind": "effect"}]}],
+    "effect": {
+      "duration": {"kind": "minutes", "count": 1, "anchor": "source", "boundary": "start"},
+      "reminders": [{"context": "damage", "text": "Resistance to radiant damage."}]
+    }
+  }
 }
 ```
 

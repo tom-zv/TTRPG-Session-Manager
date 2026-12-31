@@ -1,0 +1,228 @@
+import type { SpellCast, CastResult, CastStep, CastTest, Amount, Growing, Moment, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import type { EffectDuration } from "shared/DTO/effects/types.js";
+import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { amountText } from "shared/domain/dnd5e/spellCastText.js";
+import type { WriteIssue } from "shared/domain/writeValidation.js";
+
+// One step of a spell as its editor holds it: every field flat, numbers and rolls as typed. `formToStep` builds the
+// step, and the shared `validateSpellCast` alone decides whether it can be saved: text that says nothing becomes a
+// value it refuses.
+
+type TestChoice = "none" | "attack.melee" | "attack.ranged" | `save.${Extract<CastTest, { kind: "save" }>["ability"]}` | "hp";
+
+/** All fields of all kinds of result, so another kind keeps what was typed. */
+export interface ResultForm {
+  on: CastResult["on"];
+  kind: CastResult["kind"];
+  damageTypes: string[];
+  /** "8d6", "2d8 + modifier", "20"; for healing also "all" or "by hand". */
+  amount: string;
+  /** What each level adds: "1d6", "5". */
+  growth: string;
+  half: boolean;
+  shared: boolean;
+  /** The effect's part, or "" to let the table pick. */
+  variant: string;
+  conditions: StandardCondition[];
+  one: boolean;
+  becomes: Extract<CastResult, { kind: "life" }>["becomes"];
+}
+
+export interface StepForm {
+  when: Moment[];
+  who: "self" | "creatures" | "area" | "affected";
+  count: string;
+  growth: string;
+  repeat: boolean;
+  creatureTypes: string[];
+  test: TestChoice;
+  atMost: string;
+  results: ResultForm[];
+}
+
+const BLANK_RESULT: ResultForm = {
+  on: "always", kind: "damage", damageTypes: [], amount: "", growth: "", half: false, shared: false, variant: "", conditions: [], one: false, becomes: "stable",
+};
+const BLANK_STEP: StepForm = { when: ["cast"], who: "creatures", count: "1", growth: "", repeat: false, creatureTypes: [], test: "none", atMost: "", results: [] };
+
+export const newResult = (test: TestChoice): ResultForm => ({ ...BLANK_RESULT, on: test === "none" ? "always" : "landed" });
+
+/** The common shapes a new step starts from. */
+export const STEP_SHAPES: Record<"attack" | "save" | "healing" | "effect", StepForm> = {
+  attack: { ...BLANK_STEP, test: "attack.ranged", results: [newResult("attack.ranged")] },
+  save: { ...BLANK_STEP, who: "area", test: "save.dex", results: [{ ...newResult("save.dex"), half: true }] },
+  healing: { ...BLANK_STEP, results: [{ ...BLANK_RESULT, kind: "heal" }] },
+  effect: { ...BLANK_STEP, results: [{ ...BLANK_RESULT, kind: "effect" }] },
+};
+
+export const canHalve = (test: TestChoice, { kind, on }: Pick<ResultForm, "kind" | "on">) =>
+  kind === "damage" && on === "landed" && test !== "none" && test !== "hp";
+
+// ─── Rolls and numbers ────────────────────────────────────────────────────────
+
+/** An empty field is no number, which the validator refuses where one is needed. */
+const toNumber = (text: string) => text.trim() ? Number(text) : NaN;
+const growing = (base: string, growth: string): Growing => ({ base: toNumber(base), ...(growth.trim() && { perLevel: toNumber(growth) }) });
+
+interface Roll { count?: number; sides?: number; flat?: number; modifier?: true }
+
+/** "2d8 + 3 + modifier" in its parts, each at most once. Undefined when it says anything else. */
+function readRoll(text: string): Roll | undefined {
+  const roll: Roll = {};
+  for (const part of text.toLowerCase().split("+")) {
+    const term = part.trim();
+    const [, count, sides] = /^(\d*)d(\d+)$/.exec(term) ?? [];
+    if (sides && roll.sides === undefined) Object.assign(roll, { count: Number(count || 1), sides: Number(sides) });
+    else if (/^\d+$/.test(term) && roll.flat === undefined) roll.flat = Number(term);
+    else if (/^mod(ifier)?$/.test(term) && !roll.modifier) roll.modifier = true;
+    else return undefined;
+  }
+  return roll;
+}
+
+/** An amount that cannot be read is an empty one, and growth that does not fit it is no number. */
+function readAmount(text: string, growth: string): Amount {
+  const roll = readRoll(text);
+  if (!roll) return {};
+  const more = growth.trim() ? readRoll(growth) : {};
+  const added = !more || more.modifier || more.sides !== undefined && more.sides !== roll.sides ? { count: NaN, flat: NaN } : more;
+  const perLevel = (value: number | undefined) => value === undefined ? {} : { perLevel: value };
+  return {
+    ...(roll.count !== undefined && roll.sides !== undefined && { dice: { base: roll.count, sides: roll.sides, ...perLevel(added.count) } }),
+    ...((roll.flat ?? added.flat) !== undefined && { flat: { base: roll.flat ?? 0, ...perLevel(added.flat) } }),
+    ...(roll.modifier && { modifier: true as const }),
+  };
+}
+
+export const WHOLE = "all";
+export const BY_HAND = "by hand";
+export const isWord = (amount: string) => [WHOLE, BY_HAND].includes(amount.trim().toLowerCase());
+
+// ─── Step ↔ form ──────────────────────────────────────────────────────────────
+
+function resultToForm(result: CastResult): ResultForm {
+  const form = { ...BLANK_RESULT, on: result.on, kind: result.kind };
+  switch (result.kind) {
+    case "damage":
+    case "heal":
+    case "tempHp": {
+      const { amount } = result;
+      return {
+        ...form,
+        amount: amount === "full" ? WHOLE : amount === "byHand" ? BY_HAND : amountText(amount),
+        growth: typeof amount === "object" ? amountText(amount, "perLevel") : "",
+        ...(result.kind === "damage" ? { damageTypes: result.damageTypes, half: result.half === true } : { shared: result.shared === true }),
+      };
+    }
+    case "effect": return { ...form, variant: result.variant ?? "" };
+    case "end": return { ...form, conditions: result.conditions ?? [], one: result.one === true };
+    case "life": return { ...form, becomes: result.becomes };
+  }
+}
+
+export function stepToForm({ when = ["cast"], targets, test, results }: CastStep): StepForm {
+  const counted = targets.who === "creatures" ? targets : undefined;
+  return {
+    when,
+    who: counted ? counted.count ? "creatures" : "area" : targets.who,
+    count: String(counted?.count?.base ?? 1),
+    growth: String(counted?.count?.perLevel ?? ""),
+    repeat: counted?.repeat === true,
+    creatureTypes: counted?.creatureTypes ?? [],
+    test: !test ? "none" : test.kind === "attack" ? `attack.${test.reach}` : test.kind === "save" ? `save.${test.ability}` : "hp",
+    atMost: test?.kind === "hp" ? String(test.atMost) : "",
+    results: results.map(resultToForm),
+  };
+}
+
+function formToResult(form: ResultForm, test: TestChoice): CastResult {
+  const on = test === "none" ? "always" : form.on;
+  switch (form.kind) {
+    case "damage": return {
+      on, kind: "damage", damageTypes: form.damageTypes, amount: readAmount(form.amount, form.growth),
+      ...(form.half && canHalve(test, { ...form, on }) && { half: true }),
+    };
+    case "heal":
+    case "tempHp": {
+      const word = isWord(form.amount) ? form.amount.trim().toLowerCase() === WHOLE ? "full" as const : "byHand" as const : undefined;
+      return { on, kind: form.kind, amount: word ?? readAmount(form.amount, form.growth), ...(form.shared && !word && { shared: true }) };
+    }
+    case "effect": return { on, kind: "effect", ...(form.variant && { variant: form.variant }) };
+    case "end": return {
+      on, kind: "end", ...(form.conditions.length > 0 && { conditions: form.conditions }), ...(form.one && form.conditions.length > 1 && { one: true }),
+    };
+    case "life": return { on, kind: "life", becomes: form.becomes };
+  }
+}
+
+function formToTest(test: TestChoice, atMost: string): CastTest | null {
+  if (test === "none") return null;
+  if (test === "hp") return { kind: "hp", atMost: toNumber(atMost) };
+  const [kind, value] = test.split(".");
+  return (kind === "attack" ? { kind, reach: value } : { kind: "save", ability: value }) as CastTest;
+}
+
+export function formToStep({ when, who, count, growth, repeat, creatureTypes, test, atMost, results }: StepForm): CastStep {
+  return {
+    // The cast alone goes without saying.
+    ...(when.some(moment => moment !== "cast") && { when }),
+    targets: who === "self" || who === "affected" ? { who } : {
+      who: "creatures",
+      count: who === "area" ? null : growing(count, growth),
+      ...(who === "creatures" && repeat && { repeat: true }),
+      ...(creatureTypes.length > 0 && { creatureTypes }),
+    },
+    test: formToTest(test, atMost),
+    results: results.map(result => formToResult(result, test)),
+  };
+}
+
+// ─── The whole cast ───────────────────────────────────────────────────────────
+
+type Checked = { ok: true; cast: SpellCast } | { ok: false; issues: WriteIssue[] };
+
+/** The cast, or its problems by path below `at` ("steps.0"); a problem elsewhere keeps its full path. */
+function check(cast: SpellCast, at: string): Checked {
+  const result = validateSpellCast(cast);
+  if (result.ok) return { ok: true, cast: result.value };
+  return { ok: false, issues: result.issues.map(issue => ({ ...issue, path: issue.path.startsWith(`${at}.`) ? issue.path.slice(at.length + 1) : issue.path })) };
+}
+
+/** "Concentration, up to 10 minutes" as an effect's clock. Anything without a length ends by hand. */
+export function effectDuration(duration: string): EffectDuration {
+  const found = /(\d+) (round|minute|hour|day)/i.exec(duration);
+  if (!found) return { kind: "manual" };
+  const count = Number(found[1]);
+  const clock = { anchor: "source", boundary: "start" } as const;
+  const unit = found[2].toLowerCase();
+  return unit === "round" ? { kind: "rounds", count, ...clock } : { kind: "minutes", count: count * (unit === "day" ? 1440 : unit === "hour" ? 60 : 1), ...clock };
+}
+
+/** The cast with this step at `index`. A step that leaves an effect starts one that lasts as long as the spell. */
+export function placeStep(cast: SpellCast, index: number, form: StepForm, duration: string): Checked {
+  const step = formToStep(form);
+  const effect = cast.effect ?? (step.results.some(({ kind }) => kind === "effect") ? { duration: effectDuration(duration) } : undefined);
+  return check({ steps: cast.steps.toSpliced(index, 1, step), ...(effect && { effect }) }, `steps.${index}`);
+}
+
+/** The cast with this effect. A step that left a part of it that is gone lets the table pick instead. */
+export function placeEffect({ steps }: SpellCast, effect: SpellEffect): Checked {
+  const keys = effect.variants?.map(({ key }) => key) ?? [];
+  return check({
+    steps: steps.map(step => ({
+      ...step,
+      results: step.results.map(result => result.kind === "effect" && result.variant !== undefined && !keys.includes(result.variant) ? { on: result.on, kind: "effect" } : result),
+    })),
+    effect,
+  }, "effect");
+}
+
+/** Without the effect, and without what only makes sense with it. */
+export function removeEffect({ steps }: SpellCast): SpellCast {
+  return {
+    steps: steps.filter(({ targets }) => targets.who !== "affected")
+      .map(step => ({ ...step, results: step.results.filter(({ kind }) => kind !== "effect") }))
+      .filter(({ test, results }) => test !== null || results.length > 0),
+  };
+}

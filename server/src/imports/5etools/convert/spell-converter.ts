@@ -1,3 +1,4 @@
+import { spellTagRows } from "src/api/compendium/spells/spellTransformer.js";
 import type { SpellTagDB, SpellWriteDB } from "src/api/compendium/spells/types.js";
 import { validateSpellCast, type SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { SpellCastingUnit, SpellSchool } from "shared/domain/dnd5e/spell.js";
@@ -385,27 +386,18 @@ function buildSpellTags(
   classLookup: SpellClassLookup | undefined,
   warnings: string[]
 ): SpellTagDB[] {
-  const list = (value: unknown) => asArray(value).map(asString).filter((item): item is string => Boolean(item));
-  const tags: SpellTagDB[] = [
-    ...(classLookup?.(row.name, row.source) ?? []).map(tag => ({ tag_type: "class" as const, tag })),
-    ...list(spell.damageInflict).map(tag => ({ tag_type: "damage" as const, tag: tag.toLowerCase() })),
-    ...list(spell.savingThrow).map(tag => ({ tag_type: "save" as const, tag: tag.toLowerCase() })),
-    ...list(spell.conditionInflict).map(tag => ({ tag_type: "condition" as const, tag: tag.toLowerCase() })),
-    ...list(spell.spellAttack).flatMap(tag => {
+  const list = (value: unknown, label: string) => asArray(value).map(asString).filter(item => item !== undefined)
+    .map(item => fitField(item.trim(), 64, `${label} tag`, warnings));
+  return spellTagRows({
+    classes: (classLookup?.(row.name, row.source) ?? []).map(name => fitField(name, 64, "class tag", warnings)),
+    damageTypes: list(spell.damageInflict, "damage"),
+    saves: list(spell.savingThrow, "save"),
+    conditions: list(spell.conditionInflict, "condition"),
+    attacks: list(spell.spellAttack, "attack").flatMap(tag => {
       const attack = SPELL_ATTACKS[tag.toUpperCase()];
       if (!attack) warnings.push(`Unknown spell attack "${tag}".`);
-      return attack ? [{ tag_type: "attack" as const, tag: attack }] : [];
+      return attack ?? [];
     }),
-    ...list(spell.alias).map(tag => ({ tag_type: "alias" as const, tag })),
-  ];
-
-  const seen = new Set<string>();
-  return tags
-    .map(tag => ({ ...tag, tag: fitField(tag.tag.trim(), 64, `${tag.tag_type} tag`, warnings) }))
-    .filter(tag => {
-      const key = `${tag.tag_type}|${tag.tag.toLowerCase()}`;
-      if (!tag.tag || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    aliases: list(spell.alias, "alias"),
+  }, row.cast_rules);
 }

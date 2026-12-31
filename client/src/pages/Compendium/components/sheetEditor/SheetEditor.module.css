@@ -208,6 +208,24 @@
   background: var(--bg-secondary);
 }
 
+/* A long editor scrolls under its own Done and Cancel. The rule lines up with the popover's padding. */
+.longPanel {
+  padding-bottom: 0;
+}
+
+.widePanel {
+  width: min(46rem, calc(100vw - 1.5rem));
+}
+
+.longPanel .formActions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 0.6rem;
+  border-top: 1px solid var(--border-color);
+  background: var(--surface-popover);
+}
+
 @media (pointer: coarse) {
   :is(.inlinePanel, .popoverPanel) :is(button, input, select, textarea, a[href], [role="option"]),
   .inlineInput {

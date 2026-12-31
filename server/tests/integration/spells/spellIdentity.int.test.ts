@@ -5,6 +5,8 @@ import type { PcSheet, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/ty
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { Item } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellInput, SpellLists, SpellListsChange, SpellSummary, SpellUsage, SpellWriteResult } from 'shared/domain/dnd5e/spell.js';
+import type { SpellCast } from 'shared/domain/dnd5e/spellCast.js';
+import { addedSpellTags } from 'shared/domain/dnd5e/spellCastText.js';
 import { dnd5ePool, withTransaction } from '../../../src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
@@ -23,7 +25,7 @@ const SHARED = { campaignIds: null, hidden: false };
 const input = (patch: Partial<SpellInput> = {}): SpellInput => ({
   name: 'Ember Lance', source: 'homebrew', level: 2, school: 'evocation', ritual: false, concentration: false,
   castingTime: '1 action', castingUnit: 'action', range: '60 feet', rangeFeet: 60,
-  components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+  components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
   description: 'A lance of fire.', classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], ...patch,
 });
 // The GM form's snapshot of a spell.
@@ -692,17 +694,18 @@ describe('official versions, copies and usage', () => {
     await asToken(http.post(`${path}/${id}/reset`), player.token).expect(403);
   });
 
-  test('what a cast does is imported, kept by an edit without it, copied by a duplicate and restored by a reset', async () => {
+  test('what a cast does is imported, replaced by an edit, copied by a duplicate and restored by a reset', async () => {
     const { post, put, read, list } = await setup();
     const blast = upstream('Fireball', 'Each creature in the area makes a Dexterity saving throw, taking {@damage 8d6} Fire damage on a failed save or half as much damage on a successful one.');
     await importSpells([blast]);
     const [{ id }] = await list();
-    const { cast: imported, ...rest } = asInput(await read(id));
+    const rest = asInput(await read(id));
+    const { cast: imported } = rest;
     expect(imported).toEqual({ steps: [{
       targets: { who: 'creatures', count: null }, test: { kind: 'save', ability: 'dex' },
       results: [{ on: 'landed', kind: 'damage', damageTypes: ['fire'], amount: { dice: { base: 8, sides: 6 } }, half: true }],
     }] });
-    // The form sends no cast. An unchanged save and an unchanged import are no content change.
+    // An unchanged save and an unchanged import are no content change.
     await put(id, rest).expect(200);
     await importSpells([blast]);
     expect(await read(id)).toMatchObject({ revision: 1, origin: 'imported' });
@@ -716,8 +719,8 @@ describe('official versions, copies and usage', () => {
     expect(await read(id)).toMatchObject({ revision: 3, cast: own });
 
     const short = ((await post(`/${id}/duplicate`).expect(201)).body as { spell: Spell }).spell;
-    const draft = ((await post(`/${id}/duplicate`, { ...input({ name: 'Rune Fire' }), placement: SHARED }).expect(201)).body as { spell: Spell }).spell;
-    expect([short, draft]).toMatchObject([{ revision: 1, cast: own }, { revision: 1, cast: own }]);
+    expect(short).toMatchObject({ revision: 1, cast: own });
+    await post(`/${id}/duplicate`, { ...input({ name: 'Rune Fire' }), cast: undefined, placement: SHARED }).expect(400);
 
     // An import refreshes only the official version of an edited spell.
     await importSpells([{ ...blast, entries: ['A creature takes {@damage 1d6} Fire damage.'] }]);
@@ -729,17 +732,41 @@ describe('official versions, copies and usage', () => {
     expect(reset.cast).not.toEqual(imported);
   });
 
+  test('the lists it is filtered by follow the steps, and keep what a person added', async () => {
+    const { put, post, read, list } = await setup();
+    // The record names a save that no step asks for.
+    await importSpells([upstream('Rune Trap', 'Each creature in the area makes a Dexterity saving throw, taking {@damage 8d6} Fire damage on a failed save.', {
+      damageInflict: ['fire'], savingThrow: ['dexterity', 'wisdom'],
+    })]);
+    const [{ id }] = await list();
+    const imported = await read(id);
+    expect(imported).toMatchObject({ damageTypes: ['fire'], saves: ['dexterity', 'wisdom'], conditions: [] });
+
+    const [step] = imported.cast.steps;
+    const cast: SpellCast = {
+      steps: [{ ...step, test: { kind: 'save', ability: 'con' }, results: [
+        { on: 'landed', kind: 'damage', damageTypes: ['cold'], amount: { dice: { base: 2, sides: 6 } } }, { on: 'landed', kind: 'effect' },
+      ] }],
+      effect: { duration: { kind: 'manual' }, conditions: [{ name: 'restrained' }] },
+    };
+    await put(id, { ...asInput(imported), ...addedSpellTags(imported), cast }).expect(200);
+    const edited = await read(id);
+    expect(edited).toMatchObject({ damageTypes: ['cold'], saves: ['constitution', 'wisdom'], conditions: ['restrained'] });
+    expect(addedSpellTags(edited)).toEqual({ damageTypes: [], saves: ['wisdom'], conditions: [] });
+    expect((await list())[0]).toMatchObject({ damageTypes: ['cold'], saves: ['constitution', 'wisdom'] });
+    await post(`/${id}/reset`).expect(200);
+    expect(await read(id)).toMatchObject({ damageTypes: ['fire'], saves: ['dexterity', 'wisdom'], conditions: [] });
+  });
+
   test('a stored cast that the format no longer allows is refused on read, and a forced import replaces it', async () => {
     const { get, post, put, read, list } = await setup();
     await importSpells();
     const [{ id }] = await list();
-    const text = { ...asInput(await read(id)), cast: undefined, description: 'Edited.' };
+    const text = { ...asInput(await read(id)), cast: { steps: [] }, description: 'Edited.' };
     await dnd5ePool.query('UPDATE spells SET cast_rules = \'{"steps":[],"later":[]}\', locally_edited = 1 WHERE id = ?', [id]);
     await expect(get(`/${id}`)).rejects.toThrow('500');
-    // No write saves it again or copies it.
-    await put(id, text).expect(409);
+    // No write copies it.
     await post(`/${id}/duplicate`).expect(409);
-    await post(`/${id}/duplicate`, { ...input({ name: 'Rune Fire' }), placement: SHARED }).expect(409);
     const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT revision FROM spells');
     expect(rows).toEqual([{ revision: 1 }]);
     await importSpells([upstream()], { force: true });

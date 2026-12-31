@@ -200,7 +200,7 @@ function serveCompendiumApi(assigned: PartyCharacters, brineAssigned: PartyChara
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: [magicMissile] })),
     http.get("/api/dnd5e/spells/:id", () =>
-      json({ spell: { ...magicMissile, range: "120 feet", materialConsumed: false, duration: "Instantaneous", description: "Darts.", conditions: [], locallyEdited: false } })),
+      json({ spell: { ...magicMissile, range: "120 feet", materialConsumed: false, cast: { steps: [] }, duration: "Instantaneous", description: "Darts.", conditions: [], locallyEdited: false } })),
     http.get("/api/dnd5e/entities/summary", () => {
       requests.summaries += 1;
       return json({ entities: TEMPLATES.map(toSummary) });
@@ -362,7 +362,7 @@ describe("GM entity browser", () => {
     server.use(
       http.post("/api/dnd5e/entities/batch", () => json({ entities: [armed] })),
       http.get("/api/dnd5e/spells/:id", () => json({ spell: {
-        ...magicMissile, range: "120 feet", materialConsumed: false, duration: "Instantaneous", conditions: [], locallyEdited: false,
+        ...magicMissile, range: "120 feet", materialConsumed: false, cast: { steps: [] }, duration: "Instantaneous", conditions: [], locallyEdited: false,
         description: "Darts fly from a {@item Wand|DMG}.",
       } })),
       http.post("/api/dnd5e/items/resolve", async ({ request }) => {

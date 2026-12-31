@@ -1,17 +1,15 @@
 import { useId, useRef, useState, type RefObject } from "react";
-import { FiPlus } from "react-icons/fi";
 import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
-import { validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { Button } from "src/components/Button/Button.js";
 import { capitalize } from "src/utils/text.js";
 import { EffectConflict } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import { changedFields, protectedConflict, reapplyChanges, replaceAt, type EffectDraft } from "./effectDraft.js";
+import { changedFields, protectedConflict, reapplyChanges, type EffectDraft } from "./effectDraft.js";
 import { EFFECT_GLYPHS, EFFECT_TINTS, EffectEmblem, tintColor } from "./EffectIcon.js";
-import { RuleFields } from "./RuleFields.js";
 import { SourcePicker } from "./SourcePicker.js";
-import browser from "../browser/Browser.module.css";
+import { VariantRules } from "./VariantRules.js";
+import { findIssue } from "./effectIssue.js";
 import styles from "./EffectEditor.module.css";
 
 type Props = {
@@ -30,29 +28,8 @@ type Props = {
 
 const CATEGORIES = ["Feature", "Item", "Monster", "Spell"];
 
-const ISSUES: Record<string, string> = {
-  name: "Enter a name.",
-  duration: "Enter how long it lasts, as a whole number.",
-  reminders: "Write each reminder's text, or remove the reminder.",
-  saves: "Give each save a whole-number DC, or another source for it.",
-};
-
-/** The first thing wrong with the preset, and whose rules hold it: a variant's key, or "" for the base. */
-function findIssue(preset: EffectPreset): { key: string; message: string } | null {
-  const { variants = [], ...base } = preset;
-  const parts = [{ key: "", place: "", rules: base }, ...variants.map(({ key, name, rules }) =>
-    ({ key, place: `Variant ${name.trim() || "without a name"}: `, rules: { ...rules, name } }))];
-  for (const { key, place, rules } of parts) {
-    const result = validateEffectPreset(rules);
-    if (!result.ok) return { key, message: place + (ISSUES[result.issues[0].path] ?? result.issues[0].message) };
-  }
-  const result = validateEffectPreset(preset);
-  return result.ok ? null : { key: "", message: result.issues[0].message };
-}
-
 export function EffectEditor({ viewer, draft, latest, pending, error, focusRef, update, onCancel, onSave, onResolve }: Props) {
   const { original, preset } = draft;
-  const { variants = [] } = preset;
   const [issue, setIssue] = useState("");
   const [iconOpen, setIconOpen] = useState(false);
   // The rules on screen: a variant's, or the base's.
@@ -76,16 +53,6 @@ export function EffectEditor({ viewer, draft, latest, pending, error, focusRef, 
     </div>;
   }
   const dirty = Object.keys(changedFields(original?.preset ?? { name: "" }, preset)).length > 0;
-  const shown = variants.findIndex(variant => variant.key === shownKey);
-  const variant = shown < 0 ? undefined : variants[shown];
-  const editVariant = (patch: Partial<NonNullable<typeof variant>>) =>
-    variant && change({ variants: replaceAt(variants, shown, { ...variant, ...patch }) });
-  const addVariant = () => {
-    const key = crypto.randomUUID?.() ?? `variant-${Date.now()}`;
-    change({ variants: [...variants, { key, name: "", rules: {} }] });
-    setShownKey(key);
-  };
-
   return <form className={styles.editor} onFocus={e => { if (focusRef) focusRef.current = e.target; }} onSubmit={e => {
     e.preventDefault();
     if (pending || conflict) return;
@@ -146,25 +113,7 @@ export function EffectEditor({ viewer, draft, latest, pending, error, focusRef, 
       </div>
 
       <section className={styles.card}>
-        <header>
-          <h3>Rules</h3>
-          <div className={browser.chips} role="group" aria-label="Rules shown">
-            {variants.length > 0 && [{ key: "", name: "Base" }, ...variants].map(entry => {
-              const active = entry.key === (variant?.key ?? "");
-              return <button key={entry.key} type="button" aria-pressed={active} className={`${browser.chip} ${active ? browser.chipActive : ""}`}
-                onClick={() => setShownKey(entry.key)}>{entry.name.trim() || "Unnamed"}</button>;
-            })}
-            <Button size="sm" variant="ghost" icon={<FiPlus aria-hidden="true" />} onClick={addVariant}>Add variant</Button>
-          </div>
-        </header>
-        {variant ? <fieldset key={variant.key} className={styles.variant}>
-          <legend className="visually-hidden">Variant {shown + 1}</legend>
-          <div className={styles.variantHead}>
-            <label className={styles.field}>Variant name<input required value={variant.name} onChange={e => editVariant({ name: e.target.value })} /></label>
-            <Button variant="danger-ghost" onClick={() => change({ variants: variants.filter(entry => entry.key !== variant.key) })}>Remove variant</Button>
-          </div>
-          <RuleFields rules={variant.rules} base={preset} change={patch => editVariant({ rules: { ...variant.rules, ...patch } })} />
-        </fieldset> : <RuleFields rules={preset} change={change} />}
+        <VariantRules rules={preset} change={change} shownKey={shownKey} show={setShownKey} />
       </section>
 
       <SourcePicker viewer={viewer} preset={preset} change={change} />

@@ -1,0 +1,92 @@
+import React from "react";
+import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import { Button } from "src/components/Button/Button.js";
+import { FiTrash2 } from "react-icons/fi";
+import { replaceAt } from "../../effects/effectDraft.js";
+import { findIssue } from "../../effects/effectIssue.js";
+import { DurationFields, type RuleIssue } from "../../effects/RuleFields.js";
+import { VariantRules } from "../../effects/VariantRules.js";
+import { PopoverForm } from "../../sheetEditor/PopoverForm.js";
+import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
+import { useActiveSpellEdit } from "./SpellEditContext.js";
+import { effectDuration, placeEffect } from "./model/castForm.js";
+import browser from "../../browser/Browser.module.css";
+import effectStyles from "../../effects/EffectEditor.module.css";
+
+type Bands = NonNullable<SpellEffect["bySlot"]>;
+
+/** How a higher slot changes the clock, from its level up to the next line. */
+const SlotBands: React.FC<{ effect: SpellEffect; level: number; error?: string; change: (bands?: Bands) => void }> = ({ effect, level, error, change }) => {
+  const { bySlot: bands = [] } = effect;
+  const set = (index: number, patch: Partial<Bands[number]>) => change(replaceAt(bands, index, { ...bands[index], ...patch }));
+  return (
+    <section className={effectStyles.rule}>
+      <header><h4>Higher slots</h4><p>When a higher slot makes it last longer</p></header>
+      {error && <p role="alert" className={effectStyles.error}>{error}</p>}
+      {bands.length > 0 && (
+        <ul className={effectStyles.entries}>
+          {bands.map((band, index) => (
+            <li key={index} className={effectStyles.entry}>
+              <div className={effectStyles.entryFields}>
+                <label className={effectStyles.sentence}>
+                  From slot level
+                  <input type="number" min="2" max="9" required value={band.from || ""} onChange={event => set(index, { from: Number(event.target.value) })} />
+                </label>
+                <DurationFields rules={band} base={effect} change={({ duration }) => set(index, { duration })} />
+                <label className={browser.toggle}>
+                  <input type="checkbox" checked={band.concentration === false}
+                    onChange={event => set(index, { concentration: event.target.checked ? false : undefined })} />
+                  Needs no concentration
+                </label>
+              </div>
+              <Button iconOnly size="sm" variant="danger-ghost" aria-label="Remove slot level" icon={<FiTrash2 aria-hidden="true" />}
+                onClick={() => change(bands.length > 1 ? bands.toSpliced(index, 1) : undefined)} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button size="sm" onClick={() => change([...bands, { from: Math.max(level, bands.at(-1)?.from ?? 1) + 1 }])}>Add slot level</Button>
+    </section>
+  );
+};
+
+/**
+ * What the spell leaves, in the rule fields of the Effect editor. A new one lasts as long as the spell's Duration
+ * says. Nothing reaches the draft until the shared validator passes it.
+ */
+export const SpellEffectEditor: React.FC = () => {
+  const { draft, commit } = useActiveSpellEdit();
+  const [effect, setEffect] = useEditorState<SpellEffect>("cast.effect", () => draft.cast.effect ?? { duration: effectDuration(draft.duration) });
+  const [shownKey, setShownKey] = useEditorState("cast.effect.variant", "");
+  const [issue, setIssue] = useEditorState<RuleIssue | null>("cast.effect.issue", null);
+  const change = (patch: Partial<SpellEffect>) => {
+    setEffect(current => ({ ...current, ...patch }));
+    setIssue(null);
+  };
+  const apply = () => {
+    const found = findIssue({ name: "Effect", ...effect });
+    if (found) {
+      setShownKey(found.key);
+      setIssue(found);
+      return false;
+    }
+    const placed = placeEffect(draft.cast, effect);
+    if (placed.ok) return commit({ cast: placed.cast }) === undefined;
+    const [{ path, message }] = placed.issues;
+    setIssue({ field: path.split(".")[0], message });
+    return false;
+  };
+  return (
+    <PopoverForm onApply={apply} error={issue?.message}>
+      <div className={effectStyles.editor}>
+        <section className={effectStyles.card}>
+          <VariantRules spell rules={effect} change={patch => change(patch as Partial<SpellEffect>)} shownKey={shownKey} show={setShownKey} issue={issue ?? undefined} />
+          {shownKey === "" && Number(draft.level) > 0 && (
+            <SlotBands effect={effect} level={Number(draft.level)} error={issue?.field === "bySlot" ? issue.message : undefined}
+              change={bySlot => change({ bySlot })} />
+          )}
+        </section>
+      </div>
+    </PopoverForm>
+  );
+};

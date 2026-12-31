@@ -13,7 +13,7 @@ import {
   SPELL_LIMITS, buildSpellLookup, resolveSpell, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellLists,
   type SpellListsChange, type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
 } from "shared/domain/dnd5e/spell.js";
-import { validateSpellCast, type SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { notifyRenameRepair, planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
@@ -51,12 +51,6 @@ import type { SpellLockDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types
 // never existed.
 const notFound = () => new NotFoundError("Spell not found");
 const noOfficial = () => new HttpError(409, "This spell has no official version.");
-
-/** The stored cast for a write that brings none, so rules the app no longer reads are never saved again or copied. */
-function keptCast(input: { cast?: SpellCast }, { cast_rules }: SpellWriteDB): SpellCast {
-  if (input.cast || validateSpellCast(cast_rules).ok) return cast_rules;
-  throw new HttpError(409, "This spell has cast rules this app no longer reads. Reset it to the official version or import it again.");
-}
 
 /** Each lineage must link back to the visible species or lineage offering it. */
 async function visibleLineages(
@@ -217,8 +211,7 @@ async function insertHomebrew(
 
 // A new spell is in every campaign or in the listed ones, which include the campaign it is created
 // in, and the answer reads it there. `derivedFromId` (a duplicate's full input, see
-// SpellDuplicateRequest) must be a spell the viewer can write, as for a short duplicate; it is
-// recorded, and its cast is kept where the input has none.
+// SpellDuplicateRequest) must be a spell the viewer can write, as for a short duplicate; it is recorded.
 async function createSpell(
   input: SpellInput, placement: CompendiumPlacement, viewer: SpellViewer, derivedFromId?: number,
 ): Promise<SpellWithTags> {
@@ -226,9 +219,9 @@ async function createSpell(
     throw new ValidationError("A new spell's campaigns must include the campaign it is created in.");
   }
   return withTransaction(dnd5ePool, async connection => {
-    const original = derivedFromId === undefined ? undefined : (await lockInScope(connection, derivedFromId, viewer)).locked.spell;
+    if (derivedFromId !== undefined) await lockInScope(connection, derivedFromId, viewer);
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
-    return requireSpell(connection, await insertHomebrew(connection, spellInputToDb(input, original && keptCast(input, original)), placement, derivedFromId), viewer);
+    return requireSpell(connection, await insertHomebrew(connection, spellInputToDb(input), placement, derivedFromId), viewer);
   });
 }
 
@@ -236,7 +229,10 @@ async function createSpell(
 async function duplicateSpell(id: number, { name, source = "homebrew" }: SpellDuplicateInput, viewer: SpellViewer): Promise<SpellWithTags> {
   return withTransaction(dnd5ePool, async connection => {
     const { locked } = await lockInScope(connection, id, viewer);
-    keptCast({}, locked.spell);
+    // Rules the app no longer reads are never copied.
+    if (!validateSpellCast(locked.spell.cast_rules).ok) {
+      throw new HttpError(409, "This spell has cast rules this app no longer reads. Reset it to the official version or import it again.");
+    }
     const copyName = async () => {
       for (let copy = 1; ; copy += 1) {
         const suffix = copy === 1 ? " (copy)" : ` (copy ${copy})`;
@@ -306,7 +302,7 @@ async function writeSpell(
 }
 
 /** Marks an imported spell as edited. An unchanged snapshot writes nothing. */
-const updateSpell = (id: number, input: SpellInput, viewer: SpellViewer) => writeSpell(id, viewer, true, ({ spell }) => spellInputToDb(input, keptCast(input, spell)));
+const updateSpell = (id: number, input: SpellInput, viewer: SpellViewer) => writeSpell(id, viewer, true, () => spellInputToDb(input));
 
 async function getOfficial(id: number, viewer: SpellViewer): Promise<SpellInput> {
   return withReadSnapshot(dnd5ePool, async connection => {

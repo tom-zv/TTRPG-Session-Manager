@@ -1,16 +1,19 @@
 import { FiTrash2 } from "react-icons/fi";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { capitalize } from "src/utils/text.js";
 import { replaceAt } from "./effectDraft.js";
-import { ABILITY_NAMES, dcText, durationText, ENDINGS, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS } from "./effectText.js";
+import { dcText, durationText, ENDINGS, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS } from "./effectText.js";
 import { changeDuration, NEW_SAVE } from "./trackingRules.js";
 import browser from "../browser/Browser.module.css";
 import styles from "./EffectEditor.module.css";
 
 type Change = (patch: EffectRules) => void;
+/** What is wrong with these rules: the field, and what to say there. */
+export type RuleIssue = { field: string; message: string };
 type ListField = "endsWhen" | "conditions" | "saves" | "reminders";
 
 /** A control inside a sentence: the words around it say what it is, so its label is only read out. */
@@ -48,7 +51,7 @@ const DURATIONS: Record<EffectDuration["kind"], string> = {
   manual: "until ended by hand", nextTurn: "until the next turn", rounds: "rounds", minutes: "minutes",
 };
 
-function DurationFields({ rules: { duration }, base, change }: { rules: EffectRules; base?: EffectRules; change: Change }) {
+export function DurationFields({ rules: { duration }, base, change }: { rules: EffectRules; base?: EffectRules; change: Change }) {
   const timed = duration && duration.kind !== "manual" ? duration : undefined;
   return <div className={styles.sentence}>
     Lasts
@@ -109,9 +112,12 @@ const inherited: Record<ListField, (base: EffectRules) => string[]> = {
   reminders: base => base.reminders?.map(({ text }) => text) ?? [],
 };
 
+const Issue = ({ issue, field }: { issue?: RuleIssue; field: string }) =>
+  issue?.field === field ? <p role="alert" className={styles.error}>{issue.message}</p> : null;
+
 /** One group of rules. A variant keeps the base rules' list until it is told to replace it. */
-function RuleGroup({ title, hint, field, rules, base, change, children }: {
-  title: string; hint?: string; field: ListField; rules: EffectRules; base?: EffectRules; change: Change; children: React.ReactNode;
+function RuleGroup({ title, hint, field, rules, base, issue, change, children }: {
+  title: string; hint?: string; field: ListField; rules: EffectRules; base?: EffectRules; issue?: RuleIssue; change: Change; children: React.ReactNode;
 }) {
   const own = !base || rules[field] !== undefined;
   return <section className={styles.rule}>
@@ -122,13 +128,17 @@ function RuleGroup({ title, hint, field, rules, base, change, children }: {
         Override {title.toLowerCase()}
       </label> : hint && <p>{hint}</p>}
     </header>
+    <Issue issue={issue} field={field} />
     {own ? children : <p className={styles.inherited}>As in the base rules: {inherited[field](base).join("; ") || "none"}</p>}
   </section>;
 }
 
-export function RuleFields({ rules, change, base }: { rules: EffectRules; change: Change; base?: EffectRules }) {
+/** `spell`: a spell's own effect. Its concentration is the spell's, which a variant can only switch off, and it needs no reference. */
+export function RuleFields({ rules, change, base, spell = false, issue }: {
+  rules: EffectRules; change: Change; base?: EffectRules; spell?: boolean; issue?: RuleIssue;
+}) {
   const { conditions = [], saves = [], reminders = [], endsWhen = [] } = rules;
-  const group = { rules, base, change };
+  const group = { rules, base, issue, change };
   // An empty list replaces the base rules' in a variant. On the base it says nothing.
   const list = <T,>(next: T[]) => next.length || base ? next : undefined;
   const toggleCondition = (name: StandardCondition) => change({ conditions: list(conditions.some(c => c.name === name)
@@ -138,8 +148,12 @@ export function RuleFields({ rules, change, base }: { rules: EffectRules; change
   return <>
     <section className={styles.rule}>
       <header><h4>Duration</h4></header>
+      <Issue issue={issue} field="duration" />
       <DurationFields rules={rules} base={base} change={change} />
-      {base ? <div className={styles.sentence}>
+      {spell ? base && <label className={browser.toggle}>
+        <input type="checkbox" checked={rules.concentration === false} onChange={e => change({ concentration: e.target.checked ? false : undefined })} />
+        Needs no concentration
+      </label> : base ? <div className={styles.sentence}>
         Concentration is <Slot label="Concentration">
           <select value={rules.concentration === undefined ? "" : String(rules.concentration)}
             onChange={e => change({ concentration: e.target.value ? e.target.value === "true" : undefined })}>
@@ -194,7 +208,7 @@ export function RuleFields({ rules, change, base }: { rules: EffectRules; change
         {saves.map((save, i) => <SaveFields key={i} save={save} change={next => change({ saves: replaceAt(saves, i, next) })}
           remove={() => change({ saves: list(saves.filter((_, index) => index !== i)) })} />)}
       </ul>}
-      <Button size="sm" onClick={() => change({ saves: [...saves, NEW_SAVE] })}>Add save</Button>
+      <Button size="sm" onClick={() => change({ saves: [...saves, spell ? { ...NEW_SAVE, dc: { kind: "sourceDC" } } : NEW_SAVE] })}>Add save</Button>
     </RuleGroup>
 
     <RuleGroup {...group} title="Early end" field="endsWhen" hint="Ends on every target if the source…">
@@ -205,9 +219,9 @@ export function RuleFields({ rules, change, base }: { rules: EffectRules; change
       </div>
     </RuleGroup>
 
-    <section className={styles.rule}>
+    {!spell && <section className={styles.rule}>
       <label className={styles.field}>Reference<input placeholder={base?.reference ?? "Book, page or a short note"} value={rules.reference ?? ""}
         onChange={e => change({ reference: e.target.value || undefined })} /></label>
-    </section>
+    </section>}
   </>;
 }

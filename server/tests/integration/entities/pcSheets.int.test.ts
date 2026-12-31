@@ -1483,7 +1483,7 @@ function spellInput(name: string, level: number, classes: string[]) {
   return {
     name, source: 'homebrew', level, school: 'evocation' as const, ritual: false, concentration: false,
     castingTime: '1 action', castingUnit: 'action' as const, range: '60 feet', rangeFeet: 60,
-    components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+    components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
     description: `${name} rules.`, classes, damageTypes: [], saves: [], conditions: [], aliases: [],
   };
 }

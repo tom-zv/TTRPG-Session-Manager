@@ -1,5 +1,6 @@
 import { formerSpellName } from "src/imports/5etools/convert/spell-references.js";
 import { validateSpellCast, type SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { castTags } from "shared/domain/dnd5e/spellCastText.js";
 import type { SpellDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types.js";
 import type { Spell, SpellAttackKind, SpellGmState, SpellInput, SpellSummary, SpellVisibility } from "shared/domain/dnd5e/spell.js";
 
@@ -113,9 +114,30 @@ export function spellDbToInput(spell: SpellWriteDB, tags: SpellTagDB[]): SpellIn
   };
 }
 
+type TagLists = Record<"classes" | "damageTypes" | "saves" | "conditions" | "attacks" | "aliases", readonly string[]>;
+
+/** The spell's tag rows: the given lists, and what its cast says. One of each, ignoring case. */
+export function spellTagRows(lists: TagLists, cast: SpellCast): SpellTagDB[] {
+  const own = castTags(cast);
+  const lower = (...values: (readonly string[])[]) => values.flat().map(value => value.toLowerCase());
+  const seen = new Set<string>();
+  return ([
+    ["class", lists.classes],
+    ["damage", lower(own.damageTypes, lists.damageTypes)],
+    ["save", lower(own.saves, lists.saves)],
+    ["condition", lower(own.conditions, lists.conditions)],
+    ["attack", [...own.attacks, ...lists.attacks]],
+    ["alias", lists.aliases],
+  ] as const).flatMap(([tagType, values]) => values.map(value => ({ tag_type: tagType, tag: value.trim() }))).filter(tag => {
+    const key = `${tag.tag_type}|${tag.tag.toLowerCase()}`;
+    if (!tag.tag || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 // A validated SpellInput (shared validateSpellInput) -> row + tags. Blank optional text becomes NULL.
-// `kept`: the cast of the spell it changes or copies, for an input without one.
-export function spellInputToDb(input: SpellInput, kept: SpellCast = { steps: [] }): { spell: SpellWriteDB; tags: SpellTagDB[] } {
+export function spellInputToDb(input: SpellInput): { spell: SpellWriteDB; tags: SpellTagDB[] } {
   const optional = (value: string | undefined) => (value?.trim() ? value.trim() : null);
   const spell: SpellWriteDB = {
     name: input.name.trim(),
@@ -139,25 +161,8 @@ export function spellInputToDb(input: SpellInput, kept: SpellCast = { steps: [] 
     duration: input.duration.trim(),
     description: input.description.trim(),
     higher_levels: optional(input.higherLevels),
-    cast_rules: input.cast ?? kept,
+    cast_rules: input.cast,
   };
 
-  const seen = new Set<string>();
-  const tags = ([
-    ["class", input.classes],
-    ["damage", input.damageTypes.map(tag => tag.toLowerCase())],
-    ["save", input.saves.map(tag => tag.toLowerCase())],
-    ["condition", input.conditions.map(tag => tag.toLowerCase())],
-    ["attack", input.attack ? [input.attack] : []],
-    ["alias", input.aliases],
-  ] as const).flatMap(([tagType, values]) =>
-    values.map(value => ({ tag_type: tagType, tag: value.trim() }))
-  ).filter(tag => {
-    const key = `${tag.tag_type}|${tag.tag.toLowerCase()}`;
-    if (!tag.tag || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
-  return { spell, tags };
+  return { spell, tags: spellTagRows({ ...input, attacks: input.attack ? [input.attack] : [] }, input.cast) };
 }

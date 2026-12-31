@@ -4,7 +4,7 @@ import { buildSpellLookup, resolveSpell, validateSpellInput, type SpellInput } f
 const valid: SpellInput = {
   name: 'Ember Lance', source: 'homebrew', level: 2, school: 'evocation', ritual: false, concentration: false,
   castingTime: '1 action', castingUnit: 'action', range: '60 feet', rangeFeet: 60,
-  components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+  components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous',
   description: 'A lance of fire.', classes: ['Wizard'], damageTypes: ['fire'], saves: [], conditions: [], aliases: [],
 };
 

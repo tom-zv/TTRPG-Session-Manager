@@ -21,13 +21,15 @@ describe("XPHB spell tag corrections", () => {
     [record("Otiluke's Freezing Sphere", 302, { damageInflict: ["cold"], savingThrow: ["constitution"] }),
       ["damage:cold", "save:constitution", "condition:restrained"]],
     [record("Symbol", 329, { savingThrow: ["constitution", "wisdom", "intelligence"] }),
-      ["save:constitution", "save:wisdom"]],
+      ["save:constitution", "save:wisdom", "condition:frightened", "condition:incapacitated", "condition:unconscious", "condition:stunned"]],
   ])("corrects $name", (spell, expected) => {
     const before = structuredClone(spell);
-    expect(tags(spell)).toEqual(expected);
+    expect(tags(spell).sort()).toEqual([...expected].sort());
     expect(spell).toEqual(before);
   });
 
+  // The effect adds its own conditions, so only the corrected field tells what became of the source's.
+  const field = (type: string, spell: FiveEToolsSpell) => tags(spell).filter(tag => tag.startsWith(`${type}:`));
   const symbol = record("Symbol", 329, { savingThrow: ["constitution", "wisdom", "intelligence"] });
   const uncorrected = ["save:constitution", "save:wisdom", "save:intelligence"];
 
@@ -36,13 +38,13 @@ describe("XPHB spell tag corrections", () => {
     ["homebrew", { ...symbol, source: "homebrew" }],
     ["another printing", { ...symbol, page: 330 }],
   ])("leaves %s alone", (_case, spell) => {
-    expect(tags(spell)).toEqual(uncorrected);
+    expect(field("save", spell)).toEqual(uncorrected);
   });
 
   test("keeps a field upstream has since changed", () => {
-    expect(tags({ ...symbol, savingThrow: ["intelligence"] })).toEqual(["save:intelligence"]);
-    expect(tags(record("Conjure Fey", 255, { spellAttack: ["R"] }))).toEqual(["attack:ranged"]);
-    expect(tags(record("Demiplane", 261, { conditionInflict: ["restrained"] }))).toEqual(["condition:restrained"]);
+    expect(field("save", { ...symbol, savingThrow: ["intelligence"] })).toEqual(["save:intelligence"]);
+    expect(field("attack", record("Conjure Fey", 255, { spellAttack: ["R"] }))).toEqual(["attack:ranged"]);
+    expect(tags(record("Demiplane", 261, { conditionInflict: ["restrained"] }))).toContain("condition:restrained");
   });
 });
 

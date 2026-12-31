@@ -133,8 +133,7 @@ export interface SpellCreateRequest extends SpellInput {
 /**
  * The POST /api/dnd5e/spells/:id/duplicate body: the short form, or (recognised by its `placement`) a
  * full SpellCreateRequest, validated as POST /spells validates it. A full input makes the spell
- * POST /spells would make from it, plus `derivedFromId` :id and, where it has no `cast`, the original's; nothing
- * else (spell lists included) comes from the original. This is how a "Duplicate as homebrew" draft is saved.
+ * POST /spells would make from it, plus `derivedFromId` :id; nothing else (spell lists included) comes from the original. This is how a "Duplicate as homebrew" draft is saved.
  */
 export type SpellDuplicateRequest = SpellDuplicateInput | SpellCreateRequest;
 
@@ -268,13 +267,14 @@ export interface SpellInput {
   description: string;
   higherLevels?: string;
   classes: string[];
+  /** These lists and the attack are for filters. The server adds what `cast` says, so a write needs only what a person adds. */
   damageTypes: string[];
   saves: string[];
   conditions: string[];
   attack?: SpellAttackKind;
   aliases: string[];
-  /** Without it an edit keeps the stored one, and a new spell has nothing to record. */
-  cast?: SpellCast;
+  /** What a cast does and leaves. */
+  cast: SpellCast;
 }
 
 // Field limits, matching dnd5e.spells and dnd5e.spell_tags.
@@ -371,10 +371,8 @@ export function validateSpellInput(input: unknown, schools: readonly string[] = 
   if (input.attack !== undefined && input.attack !== "melee" && input.attack !== "ranged") {
     issue("attack", "Spell attack must be melee or ranged.");
   }
-  if (input.cast !== undefined) {
-    const cast = validateSpellCast(input.cast, "cast");
-    if (!cast.ok) issues.push(...cast.issues);
-  }
+  const cast = validateSpellCast(input.cast, "cast");
+  if (!cast.ok) issues.push(...cast.issues);
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: input as unknown as SpellInput };
 }
 

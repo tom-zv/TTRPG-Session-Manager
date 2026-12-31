@@ -100,7 +100,7 @@ test('renaming an item or a spell repairs the gear and the summoner that name it
   const { send, campaign, createItem, itemInput, createEntity } = await createCompendium();
   const spell = {
     name: 'Call Moss', source: 'homebrew', level: 2, school: 'conjuration', ritual: false, concentration: false, range: '90 feet',
-    castingTime: '1 action', castingUnit: 'action', components: { v: true, s: true, m: false }, materialConsumed: false, duration: '1 hour',
+    castingTime: '1 action', castingUnit: 'action', components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: '1 hour',
     description: 'Moss comes.', classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
   };
   const net = await createItem('Moss Net');
@@ -119,7 +119,7 @@ test('renaming an item or a spell repairs the gear and the summoner that name it
 
 const spellInput = (name: string) => ({
   name, source: 'homebrew', level: 3, school: 'transmutation', ritual: false, concentration: true, range: 'Touch',
-  castingTime: '1 action', castingUnit: 'action', components: { v: true, s: true, m: false }, materialConsumed: false, duration: '10 minutes',
+  castingTime: '1 action', castingUnit: 'action', components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] }, duration: '10 minutes',
   description: 'Rules.', classes: [], damageTypes: [], saves: [], conditions: [], aliases: ['Soar'],
 });
 

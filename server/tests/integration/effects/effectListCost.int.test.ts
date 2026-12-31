@@ -11,7 +11,7 @@ import { createPlayer } from "../../support/factories.js";
 
 const spellInput = (name: string) => ({
   name, source: "homebrew", level: 2, school: "evocation", ritual: false, concentration: false, castingTime: "1 action",
-  castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false }, materialConsumed: false,
+  castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false }, materialConsumed: false, cast: { steps: [] },
   duration: "Instantaneous", description: "Rules.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
   placement: { campaignIds: null, hidden: false },
 });

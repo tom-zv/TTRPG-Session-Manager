@@ -138,6 +138,8 @@ const focusIssue = (
   exactId: string,
   { presentation, focusLive, requestLiveFocus, jumpToEditor }: IssueFocusTools<SpellDraft>,
 ) => {
+  // The steps and the effect have no live fields: each line opens its editor.
+  if (targetId.startsWith("cast.")) return jumpToEditor(targetId, exactId);
   if (focusLive(exactId)) return;
   if (presentation === "live") requestLiveFocus(exactId);
   else jumpToEditor(targetId, exactId);
