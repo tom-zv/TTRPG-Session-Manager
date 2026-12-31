@@ -1,11 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 // Relative, since a client test reads this too and `src/` is its own folder there.
 import { createSourceFilter } from "../../src/imports/5etools/convert/source-filter.js";
 
-/** The importer's cache at the pinned commit: CATALOG_CACHE, or server/.cache/5etools. */
-const folder = join(process.env.CATALOG_CACHE || fileURLToPath(new URL("../../.cache/5etools", import.meta.url)),
+/** The importer's cache at the pinned commit: CATALOG_CACHE, or server/.cache/5etools. No `new URL`: a client test gets a web address from it. */
+const folder = join(process.env.CATALOG_CACHE || join(import.meta.dirname, "../../.cache/5etools"),
   "01b77a4f43acd1de2822250d1046f1a4d83334ec", "data", "spells");
 
 export type SpellRecord = { name: string; source: string; page: number; level: number; duration: { type: string; concentration?: true }[] } & Record<string, unknown>;
