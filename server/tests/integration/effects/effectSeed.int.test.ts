@@ -96,26 +96,13 @@ test("an incompatible installed feature rolls back an earlier preset in the same
   expect((await send("get", "/effects").expect(200)).body).toEqual([]);
 });
 
-test("an install takes away the effects no pack writes any more, and homebrew made from one stays on its own", async () => {
-  const { campaign, player, send } = await createCompendium();
+test("an install only adds and updates, whichever families it covers and whatever else is there", async () => {
+  const { send } = await createCompendium();
   const { inventory, pack } = fixturePack();
-  const scope = `?campaignId=${campaign.id}`;
-  const before = (importKey: string, name: string) => withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey, importRevision: "old", preset: { name }, metadata: { sourceBindings: [] } }));
-  const old = await before("core/spells/bright-mark", "Bright Mark");
-  const dropped = await before("core/monsters/forgotten", "Forgotten");
-  const other = await before("core/items/kept", "Kept");
-  const mine = (await send("post", `/effects/${old}/duplicate${scope}`, { revision: 1, name: "My mark" }, player.token).expect(201)).body as LibraryEffect;
-  expect(mine.basedOn).toEqual({ id: old, name: "Bright Mark" });
-
-  // Only the monster pack is installed, so the items keep their rows. No pack writes spells at all.
-  const { installed, removed } = await installPacks(compilePacks(inventory, [pack]));
-  expect(removed).toBe(2);
-  const left = (await send("get", "/effects" + scope).expect(200)).body as LibraryEffect[];
-  expect(left.map(({ id }) => id)).toEqual(expect.arrayContaining([other, installed[0].id]));
-  expect(left.map(({ id }) => id)).not.toContain(old);
-  expect(left.map(({ id }) => id)).not.toContain(dropped);
-  const kept = (await send("get", `/effects/${mine.id}${scope}`, undefined, player.token).expect(200)).body as LibraryEffect;
-  expect(kept.preset).toEqual({ name: "My mark" });
-  expect(kept).not.toHaveProperty("basedOn");
+  const before = (importKey: string) => withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey, importRevision: "old", preset: { name: importKey }, metadata: { sourceBindings: [] } }));
+  const others = [await before("core/spells/bright-mark"), await before("core/monsters/forgotten"), await before("core/items/kept")];
+  const { installed } = await installPacks(compilePacks(inventory, [pack]));
+  const left = (await send("get", "/effects").expect(200)).body as LibraryEffect[];
+  expect(left.map(({ id }) => id).sort()).toEqual([...others, installed[0].id].sort());
 });

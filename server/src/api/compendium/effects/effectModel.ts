@@ -182,16 +182,6 @@ export async function claimCatalogEffect(db: PoolConnection, entry: CatalogEffec
   return rows[0];
 }
 
-/** Removes installed effects for good: those the caller did not keep, unless their key starts with one of `except`. Homemade copies stay, without a parent. */
-export async function removeCatalogEffects(db: PoolConnection, kept: readonly number[], except: readonly string[]) {
-  const [result] = await db.query<ResultSetHeader>(
-    `DELETE FROM dnd5e.effects WHERE import_key LIKE 'core/%'
-       ${kept.length ? "AND id NOT IN (?)" : ""} ${except.map(() => "AND import_key NOT LIKE CONCAT(?, '%')").join(" ")}`,
-    [...(kept.length ? [kept] : []), ...except],
-  );
-  return result.affectedRows;
-}
-
 export async function refreshCatalogEffect(db: PoolConnection, id: number, entry: CatalogEffect) {
   const json = JSON.stringify(entry.preset);
   await db.execute(
