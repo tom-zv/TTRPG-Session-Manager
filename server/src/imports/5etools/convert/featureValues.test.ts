@@ -55,7 +55,11 @@ const ONE_MANEUVER = ["Superiority die 1d6@1", "Maneuver DC str/dex"];
 const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:experimental elixir|artificer|efa|alchemist|efa|3|efa": ["Healing elixir 2d8@3 3d8@9 4d8@15 +int"],
   "subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce": ["Healing elixir 2d4@3 +int"],
-  "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": ["Jolt to Life 2d4@3 3d4@11 4d4@17"],
+  "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": ["Jolt to Life 2d4@3 3d4@11 4d4@17", "spell DC int"],
+  "subclassFeature:eldritch cannon|artificer|efa|artillerist|efa|3|efa": ["Protector 1d8@3 2d8@9 +int", "spell DC int", "Attack int"],
+  "subclassFeature:eldritch cannon|artificer|tce|artillerist|tce|3|tce": ["Protector 1d8@3 +int", "spell DC int", "Attack int"],
+  "subclassFeature:explosive cannon|artificer|efa|artillerist|efa|9|efa": ["spell DC int", "Attack int"],
+  "subclassFeature:explosive cannon|artificer|tce|artillerist|tce|9|tce": ["spell DC int", "Attack int"],
   "subclassFeature:intimidating presence|barbarian|xphb|berserker|xphb|14|xphb": ["DC str"],
   "subclassFeature:intimidating presence|barbarian|phb|berserker|phb|10|phb": ["DC cha"],
   "subclassFeature:vitality of the tree|barbarian|xphb|world tree|xphb|3|xphb": ["Life-Giving Force 2d6@3 3d6@9 4d6@16"],

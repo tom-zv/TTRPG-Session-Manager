@@ -91,6 +91,9 @@ async function importedClass(wantedOne: Wanted) {
   const own = subclass && await app.named("subclass", subclass.name, subclass.source);
   const { templateId } = ((await asToken(app.http.post("/api/dnd5e/entities"), app.gm.token)
     .send({ data: { name: "Ghoul", role: "creature", creatureType: "undead", hp: 200 }, placement: { campaignIds: null, hidden: false } }).expect(201)).body as { entity: { templateId: number } }).entity;
+  // A counter by Intelligence can be empty without a bonus.
+  const { revisions, build, entity } = await app.read();
+  await app.save({ expectedRevision: revisions.build, build, entity: { abilityScores: { ...entity.abilityScores, int: 16 } } }).expect(200);
   return { ...app, levelUp: (level: number, answers?: Answers) => app.level(klass, level, own, answers), templateId };
 }
 
@@ -106,13 +109,20 @@ async function chosen({ options }: Awaited<ReturnType<typeof importedClass>>, us
   });
 }
 type Chosen = Awaited<ReturnType<typeof chosen>>;
+/** One of a package of features is taken by naming the package. */
 const answersOf = (taken: Chosen): Answers => [...groups(taken, ({ owner }) => String(owner.id)).values()].map(own => [own[0].owner,
-  [...groups(own, ({ choice }) => choice.key)].map(([key, rows]) => picks(key, ...rows.map(({ target }): [string, string, { catalogId: number }] => [`option:${target.id}`, target.name, { catalogId: target.id }])))]);
+  [...groups(own, ({ choice }) => choice.key)].map(([key, rows]) => {
+    const { branch, label } = rows[0].choice;
+    return branch ? picks(`branch.${branch.groupId}`, [branch.alternativeId, label])
+      : picks(key, ...rows.map(({ target }): [string, string, { catalogId: number }] => [`option:${target.id}`, target.name, { catalogId: target.id }]));
+  })]);
 /** The choices of one character after another, so that each feature is taken by one of them. A later choice can have to follow an earlier one of its name. */
 function characters(all: Chosen): Chosen[] {
   const made: Chosen[] = [[]];
   for (const one of all) {
-    const open = made.filter(taken => taken.filter(({ owner, choice }) => owner.id === one.owner.id && choice.key === one.choice.key).length < one.choice.count);
+    // Who took another package cannot answer the later question about it with this one.
+    const against = (taken: Chosen) => taken.some(({ choice }) => choice.branch?.groupId === one.choice.key && choice.label !== one.target.name);
+    const open = made.filter(taken => !against(taken) && taken.filter(({ owner, choice }) => owner.id === one.owner.id && choice.key === one.choice.key).length < one.choice.count);
     const room = open.find(taken => taken.some(({ target }) => target.name === one.target.name)) ?? open.at(0);
     if (room) room.push(one);
     else made.push([one]);

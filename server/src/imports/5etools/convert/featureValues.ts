@@ -115,7 +115,12 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:experimental elixir|artificer|efa|alchemist|efa|3|efa": [
     byClass(8, [[3, 2], [9, 3], [15, 4]], { label: "Healing elixir", plus: "int" })],
   "subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce": [byClass(4, [[3, 2]], { label: "Healing elixir", plus: "int" })],
-  "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": [byClass(4, [[3, 2], [11, 3], [17, 4]], { label: "Jolt to Life" })],
+  "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": [byClass(4, [[3, 2], [11, 3], [17, 4]], { label: "Jolt to Life" }), spellDc("int")],
+  // Explosive Cannon (9) gives the EFA Protector one more die, and the TCE one only its damage.
+  "subclassFeature:eldritch cannon|artificer|efa|artillerist|efa|3|efa": [byClass(8, [[3, 1], [9, 2]], { label: "Protector", plus: "int" }), spellDc("int"), attack(["int"])],
+  "subclassFeature:eldritch cannon|artificer|tce|artillerist|tce|3|tce": [byClass(8, [[3, 1]], { label: "Protector", plus: "int" }), spellDc("int"), attack(["int"])],
+  "subclassFeature:explosive cannon|artificer|efa|artillerist|efa|9|efa": [spellDc("int"), attack(["int"])],
+  "subclassFeature:explosive cannon|artificer|tce|artillerist|tce|9|tce": [spellDc("int"), attack(["int"])],
   "subclassFeature:intimidating presence|barbarian|xphb|berserker|xphb|14|xphb": [dc(["str"])],
   "subclassFeature:intimidating presence|barbarian|phb|berserker|phb|10|phb": [dc(["cha"])],
   // Vitality of the Tree rolls as many d6s as the Rage Damage says.
