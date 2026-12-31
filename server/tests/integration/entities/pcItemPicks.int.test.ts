@@ -153,7 +153,7 @@ describe.skipIf(!existsSync(pinnedData))('the item an infusion or rune is on', (
       .query({ campaignId: made.campaign.id, sourceId: 'none', targetIds: '0' }).expect(200)).body as DamagePreview;
     expect(JSON.stringify(await preview())).not.toContain('poison');
     await made.pick('Hill Rune', made.rows[0].rowId);
-    expect(JSON.stringify(await preview())).toContain('{"damageType":"poison","kind":"resistance"}');
+    expect(JSON.stringify(await preview())).toContain('{"damageType":"poison","kind":"resistance","sources":["Shield"]}');
     expect((await made.read()).calculated.defenses.resist).toMatchObject([{ value: 'poison', item: 'Shield' }]);
     await made.carry([]);
     expect(JSON.stringify(await preview())).not.toContain('poison');
