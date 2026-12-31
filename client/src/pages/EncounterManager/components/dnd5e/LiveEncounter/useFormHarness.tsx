@@ -61,6 +61,9 @@ const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellC
   Mending: { level: 2, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "end", conditions: ["blinded", "poisoned"], one: true }] }] } },
   Darts: { level: 1, cast: { steps: [{ targets: { ...creatures(3, 1), repeat: true }, test: null,
     results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 1, sides: 4 } } }] }] } },
+  Chaos: { level: 1, cast: { steps: [{ targets: creatures(1), test: { kind: "attack", reach: "ranged" }, results: [
+    { on: "landed", kind: "damage", damageTypes: ["acid", "cold"], amount: { dice: { base: 2, sides: 8 } } },
+    { on: "landed", kind: "damage", damageTypes: ["acid", "cold"], amount: { dice: { base: 1, sides: 6, perLevel: 1 } } }] }] } },
   Recall: { level: 3, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "life", becomes: "alive" }] }] } },
   Oddity: { level: 1 },
 };
@@ -91,7 +94,7 @@ export const pc = { ...sheet.entity, controllerRevision: 2, controllerUserIds: [
 const goblin = { ...pc, templateId: 202, name: "Goblin", role: "creature", controllerUserIds: [],
   actions: [{ name: "Longsword", actionType: "action", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." }] };
 const orc = { ...goblin, templateId: 203, name: "Orc" };
-const blocks = [pc, goblin, orc];
+export const blocks = [pc, goblin, orc];
 export const copy = (instanceId: number) => ({ instanceId, templateId: blocks[instanceId - PC].templateId });
 
 export const socket = () => fakeSocket("/encounter");

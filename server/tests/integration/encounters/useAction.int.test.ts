@@ -50,7 +50,7 @@ test("a feature with its own counter and a creature's action go the same way", a
   expect(await t.apply(blade)).toMatchObject({ success: false });
   const operation = await t.accept(blade, t.table);
   expect((await t.member(ORIN)).currentHp).toBe(13);
-  expect((await t.entry(operation, t.gm))!.summary).toBe("Blade, Hit, Damage 7");
+  expect((await t.entry(operation, t.gm))!.summary).toBe("Blade, Orin: Hit, 7");
   // The players see what it dealt. That it was a use of the GM's, and its name, stay with the GM.
   expect((await t.entry(operation, t.sam))!.summary).not.toMatch(/Blade|Hit/);
 });
@@ -92,7 +92,7 @@ test("a request waits for the GM, comes back without their answers, and is appli
   const operation = await t.accept({ ...approve, defenses: t.plain([0, CAPTAIN], [0, ORIN]) }, t.table);
   expect([(await t.member(CAPTAIN)).currentHp, (await t.member(ORIN)).currentHp, await t.left("slot:3")]).toEqual([20, 0, 1]);
   expect(await t.pending(t.gm)).toEqual([]);
-  expect((await t.entry(operation, t.gm))!.summary).toMatch(/^burst · level 3, Saved \/ Failed, Damage 10 \/ 21/);
+  expect((await t.entry(operation, t.gm))!.summary).toMatch(/^burst · level 3, Captain: Saved, 10 · Orin: Failed, 21/);
 
   // The caster reads what they sent. The save, the extra target and the damage are not theirs to read, nor anybody else's.
   expect(await t.receipt(useId)).toMatchObject({ saved: true, operationId: operation });
@@ -144,7 +144,7 @@ test("attacks land one after another, and a second step finds the board the firs
   const ray = (amount: number) => t.row(CAPTAIN, "landed", { results: [{ result: 0, amount }] });
   const rays = await t.accept(t.cast("rays", { rows: [ray(6), t.row(CAPTAIN, "resisted"), ray(5)] }, { defenses: t.plain([0, CAPTAIN]) }), t.table);
   expect((await t.member(CAPTAIN)).currentHp).toBe(19);
-  expect((await t.entry(rays, t.gm))!).toMatchObject({ summary: "rays · level 1, Hit / Miss / Hit, Damage 6 / 5", results: [{ event: { effectiveAmount: 6 } }, { event: { effectiveAmount: 5 } }] });
+  expect((await t.entry(rays, t.gm))!).toMatchObject({ summary: "rays · level 1, Captain: Hit, 6 · Captain: Miss · Captain: Hit, 5", results: [{ event: { effectiveAmount: 6 } }, { event: { effectiveAmount: 5 } }] });
 
   // The first step fells the captain, so the second one has nobody left there. Orin still takes theirs.
   const shard = t.cast("shard", { totals: [{ step: 0, result: 0, amount: 19 }, { step: 1, result: 0, amount: 7 }],
@@ -203,7 +203,7 @@ test("a later step keeps the level, the DC and the steps of its cast after the s
   await rebuild(t.lin, build => { build.spellSources = []; });
   const before = await t.held();
   const later = await t.accept(step(), t.table);
-  expect((await t.entry(later, t.gm))!.summary).toMatch(/^guard · level 3 · On entering the area, Failed, Damage 12/);
+  expect((await t.entry(later, t.gm))!.summary).toMatch(/^guard · level 3 · On entering the area, Captain: Failed, 12/);
   // It pays nothing and leaves the concentration as it is.
   expect([(await t.member(CAPTAIN)).currentHp, await t.held()]).toEqual([18, before]);
   // The steps of the cast itself, and another DC, are not what was frozen.
@@ -270,7 +270,7 @@ test("a player reads the form they asked for, and never the one the GM made of i
   await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
   const operation = await t.accept({ ...bane, proposalRevision: 1, saveDc: 11,
     intent: { ...intent, rows: [t.row(CAPTAIN, "resisted")], effect: { kind: "spell", variant: "weak" } } }, t.table);
-  expect(await t.entry(operation, t.gm)).toMatchObject({ summary: "bane · Weak · level 1, Saved", actionLabel: "bane · Weak · level 1" });
+  expect(await t.entry(operation, t.gm)).toMatchObject({ summary: "bane · Weak · level 1, Captain: Saved", actionLabel: "bane · Weak · level 1" });
   expect(await t.entry(operation)).toMatchObject({ summary: "bane · Slow · level 1", actionLabel: "bane · Slow · level 1" });
   for (const who of [t.mira, t.sam]) expect(await t.historyText(who, { mine: 0 })).not.toMatch(/Weak|Saved/);
 });
@@ -285,4 +285,42 @@ test("nothing reaches whom the same use killed, and nothing rests on a concentra
   ] }, { defenses: t.plain([1, LIN]) }), t.table);
   expect((await t.member(LIN)).currentHp).toBe(0);
   expect(await t.effects()).toEqual([{ name: "word", on: [CAPTAIN] }]);
+});
+
+test("a spell that ended leaves a notice until its last step is done, and Undo takes each of them back", async () => {
+  const t = await useTable();
+  await t.accept(t.cast("rush", { rows: [t.row(ORIN)], effect: { kind: "spell" } }));
+  const [{ id: applicationId, revision }] = (await t.stored()).effects!.applications;
+  const notices = async () => ((await t.stored()).effects?.followUps ?? []).map(row => ({ spell: row.active.spell.name, on: row.instanceIds }));
+  await t.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  const [{ operationId: ended }] = await t.entries(t.gm);
+  expect([await t.effects(), await notices()]).toEqual([[], [{ spell: "rush", on: [ORIN] }]]);
+  expect(await t.undo(ended, true)).toBe(true);
+  expect([await t.effects(), await notices()]).toEqual([[{ name: "rush", on: [ORIN] }], []]);
+  expect(await t.undo(ended, true)).toBe(true);
+
+  const [{ id }] = (await t.stored()).effects!.followUps!;
+  const tired = await t.accept(t.request({ source: { kind: "laterStep", applicationId: id, moment: "ends" }, payment: { kind: "none" },
+    rows: [t.row(ORIN, undefined, { step: 1 })], effect: { kind: "spell" } }), t.table);
+  expect([await t.effects(), await notices()]).toEqual([[{ name: "rush: Tired", on: [ORIN] }], []]);
+  // The end of the spell is what the step answers, so it cannot be taken back under it.
+  expect(await t.undo(ended, true)).toMatchObject({ ok: false, reason: "dependency", blockerId: tired });
+  expect(await t.undo(tired, true)).toBe(true);
+  expect([await t.effects(), await notices()]).toEqual([[], [{ spell: "rush", on: [ORIN] }]]);
+  await t.send({ type: "effect", values: { type: "followed", followUpId: id } });
+  expect(await notices()).toEqual([]);
+});
+
+test("a spell that ends with its caster's concentration leaves the same notice", async () => {
+  const t = await useTable();
+  await t.accept(t.cast("rush", { rows: [t.row(ORIN)], effect: { kind: "spell" } }));
+  await t.accept(t.cast("courage", { rows: [t.row(LIN)], effect: { kind: "spell" }, replaces: await t.held() }));
+  expect((await t.stored()).effects!.followUps).toMatchObject([{ active: { spell: { name: "rush" } }, instanceIds: [ORIN] }]);
+});
+
+test("an Incapacitated caster reads why a spell with concentration is not applied, and keeps the slot", async () => {
+  const t = await useTable();
+  await t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: LIN }], preset: { name: "Dazed", conditions: [{ name: "incapacitated" }] } } });
+  expect((await t.apply(t.cast("courage", { rows: [t.row(LIN)], effect: { kind: "spell" } }))).error).toMatch(/Incapacitated caster cannot concentrate/);
+  expect(await t.left("slot:1")).toBe(4);
 });

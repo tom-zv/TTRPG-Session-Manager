@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { SPELL_RULES } from "./spellRules.js";
 import { castSpell } from "../../../../tests/fixtures/bookSpells.js";
 
 function apply(name: string, variantKey?: string, { sourceDC, castLevel }: { sourceDC?: number; castLevel?: number } = {}) {
@@ -131,7 +132,7 @@ function said(name: string, variantKey?: string) {
 
 test.each([
   ["Animal Shapes", undefined, /granted once.*revert as a Bonus Action.*that target only/i],
-  ["Armor of Agathys", undefined, /melee attack roll.*Ends when no Temporary HP remain/i],
+  ["Armor of Agathys", undefined, /melee attack roll/i],
   ["Aura of Vitality", undefined, /start of each of your turns/i],
   ["Bestow Curse", "compelled-dodge", /failed save.*Dodge/i],
   ["Blade Barrier", undefined, /Three-Quarters Cover.*once per turn/i],
@@ -141,9 +142,8 @@ test.each([
   ["Finger of Death", undefined, /only a Humanoid killed.*start of your next turn.*Zombie/i],
   ["Fire Shield", "warm", /within 5 feet.*melee attack roll takes Fire/i],
   ["Flaming Sphere", undefined, /stops the sphere for the turn, even on a success.*ending a turn within 5 feet/i],
-  ["Polymorph", undefined, /gone.*remove what is left when the spell ends/i],
   ["Magic Circle", "reversed", /can't willingly leave.*Disadvantage attacking those outside/i],
-  ["Shapechange", undefined, /granted once.*remove what is left/i],
+  ["Shapechange", undefined, /granted once/i],
   ["Spirit Guardians", undefined, /halved Speed.*once per turn/i],
   ["Symbol", "activated", /once per turn.*10d10 Necrotic, half on success/i],
   ["Wall of Ice", undefined, /30 HP per 10-foot section.*frigid air/i],
@@ -172,5 +172,6 @@ test("a burning web cube has no turn-start timer and leaves with the spell", () 
 
 test("unspent temporary HP from Heroism stay at the end while Polymorph's vanish", () => {
   expect(said("Heroism")).not.toMatch(/remove|expiry|vanish/i);
-  expect(said("Polymorph")).toMatch(/remove what is left/i);
+  const ending = (name: string) => { const { endsWithoutTempHp, losesTempHp } = SPELL_RULES[name].effect!; return [endsWithoutTempHp, losesTempHp]; };
+  expect(["Heroism", "Polymorph", "Shapechange", "Armor of Agathys"].map(ending)).toEqual([[undefined, undefined], [true, true], [undefined, true], [true, undefined]]);
 });

@@ -48,5 +48,9 @@ export const affected: CastTargets = { who: "affected" };
 /** A later save that ends it. */
 export const released: CastResult = { on: "resisted", kind: "end" };
 
+/** What the table does once a spell of these kinds has ended. */
+export const SUMMON_GONE = "The summoned creature disappears. Take it off the board.";
+export const RETURNS = "It returns to the space it left, or to the nearest free one.";
+
 export const SKILLS = ["Acrobatics", "Animal Handling", "Arcana", "Athletics", "Deception", "History", "Insight", "Intimidation", "Investigation",
   "Medicine", "Nature", "Perception", "Performance", "Persuasion", "Religion", "Sleight of Hand", "Stealth", "Survival"];

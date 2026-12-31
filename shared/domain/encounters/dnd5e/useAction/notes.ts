@@ -20,8 +20,9 @@ export interface NotedMember {
   creatureType?: string;
   /** The active effects this viewer is shown on it, without those that this use ends. */
   effects: string[];
-  /** The viewer can tell that it is not dead. */
-  alive?: boolean;
+  /** As far as this viewer can tell. At 0 HP one that makes death saves is `dying`, and any other `down`. */
+  vitals?: "dead" | "down" | "dying" | "up";
+  incapacitated?: boolean;
 }
 
 const unique = <T,>(values: readonly T[]) => [...new Set(values)];
@@ -93,11 +94,16 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
     ? missing.filter(step => { const { targets } = use.cast.steps[step]; return targets.who !== "creatures" || !targets.count; })
     // Of several later steps, one at a time comes back.
     : intent.source.kind === "laterStep" ? [] : missing;
+  const { source } = intent, actor = memberOf.get(intent.actor.instanceId);
+  // What a spell does at a turn or on its own end asks nothing of its caster.
+  const acts = source.kind !== "laterStep" || ["action", "bonusAction", "reaction"].includes(source.moment);
   return [
+    ...(!actor || !acts ? [] : actor.vitals && actor.vitals !== "up" ? [{ text: `${actor.name} is at 0 HP and cannot act.` }]
+      : actor.incapacitated ? [{ text: `${actor.name} is Incapacitated and cannot act.` }] : []),
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
     ...(attacks ? active(intent.actor.instanceId) : []),
     ...untargeted.map((step): UseNote => ({ step, text: `No targets for the ${stepName(use.cast.steps[step])}.` })),
-    ...steps.flatMap(({ step, rows }): UseNote[] => {
+    ...steps.flatMap(({ step, test, rows }): UseNote[] => {
       const rule = use.cast.steps.at(step);
       const types = rule?.targets.who === "creatures" ? rule.targets.creatureTypes : undefined;
       const targets = unique(rows.map(row => row.target.instanceId));
@@ -109,7 +115,15 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
         }) : []),
         ...unique(rows.filter(row => row.life === "alive").map(row => row.target.instanceId)).flatMap((id): UseNote[] => {
           const member = memberOf.get(id);
-          return member?.alive ? [{ step, instanceId: id, text: `${member.name} is not dead.` }] : [];
+          return member?.vitals === "up" || member?.vitals === "dying" ? [{ step, instanceId: id, text: `${member.name} is not dead.` }] : [];
+        }),
+        ...unique(rows.filter(row => {
+          const vitals = memberOf.get(row.target.instanceId)?.vitals, harms = !!test || row.damage.length > 0;
+          const helps = row.heal !== undefined || !!row.tempHp || row.life === "stable";
+          return vitals === "dead" ? row.life !== "alive" && (harms || helps) : (vitals === "down" || vitals === "dying") && harms;
+        }).map(row => row.target.instanceId)).map((id): UseNote => {
+          const { name, vitals } = memberOf.get(id)!;
+          return { step, instanceId: id, text: vitals === "dead" ? `${name} is dead.` : `${name} is already at 0 HP.` };
         }),
         ...(contested.some(row => row.step === step) ? targets.flatMap(id => active(id, step)) : []),
       ];

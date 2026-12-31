@@ -16,6 +16,7 @@ export const MOMENT_NAMES: Record<Moment, string> = {
   bonusAction: "With a Bonus Action",
   reaction: "With a Reaction",
   trigger: "When something sets it off",
+  ends: "When it ends",
 };
 
 /** A later moment on a button, seen from the creature it happens to. */
@@ -29,6 +30,7 @@ export const LATER_NAMES: Record<LaterMoment, string> = {
   bonusAction: "Bonus Action",
   reaction: "Reaction",
   trigger: "When triggered",
+  ends: "After it ended",
 };
 
 /** What each outcome is called, by the test it depends on. */
@@ -50,7 +52,7 @@ export const growthNote = (level: number) => level === 0 ? "at levels 5, 11 and 
 
 /** Its own dice and number, or with `perLevel` what each level adds: "2d8 + modifier", "1d6". Empty when that is nothing. */
 export function amountText({ dice, flat, modifier }: Amount, key: keyof Growing = "base"): string {
-  return [dice?.[key] && `${dice[key]}d${dice.sides}`, flat?.[key], key === "base" && modifier && "modifier"].filter(Boolean).join(" + ")
+  return [dice?.[key] && [dice.sides, dice.orSides].filter(Boolean).map(sides => `${dice[key]}d${sides}`).join(" or "), flat?.[key], key === "base" && modifier && "modifier"].filter(Boolean).join(" + ")
     || (key === "base" ? "0" : "");
 }
 
@@ -147,7 +149,7 @@ const turnText = ({ anchor, boundary }: EffectTiming) =>
   `the ${boundary} of ${anchor === "source" ? "the caster’s" : anchor === "target" ? "the target’s" : "a combatant’s"} turn`;
 
 /** One line for what the spell leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
-export function spellEffectText({ duration, conditions = [], saves = [], variants, bySlot = [] }: SpellEffect): string {
+export function spellEffectText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: SpellEffect): string {
   const changes = bySlot.filter(({ duration: longer, concentration }) => longer || concentration === false);
   const bands = changes.map(({ from, duration: longer, concentration }) =>
     `${[longer && durationLength(longer, "caster"), concentration === false && "no concentration"].filter(Boolean).join(", ")} from slot level ${from}`);
@@ -157,6 +159,9 @@ export function spellEffectText({ duration, conditions = [], saves = [], variant
     ...saves.map(save => `${ABILITY_NAMES[save.ability]} save at ${turnText(save)}${save.onSuccess === "manual" ? "" : " ends it"}`),
     ...(variants ? [any.format(variants.map(({ name }) => name))] : []),
     ...(bands.length > 2 ? [`Longer from slot level ${changes[0].from}`] : bands),
+    ...(endsWithoutTempHp ? ["Ends when its temporary Hit Points are used up"] : []),
+    ...(losesTempHp ? ["Its temporary Hit Points go when it ends"] : []),
+    ...(afterwards ? [`When it ends: ${afterwards}`] : []),
   ].join(" · ");
 }
 

@@ -10,6 +10,7 @@ import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncount
 import styles from "../../LiveEncounter/TurnDock.module.css";
 import { LaterSteps, offeredMoments } from "../UseAction/LaterSteps.js";
 import { describe } from "./causes.js";
+import { EndNotices } from "./EndNotices.js";
 import { memberLabel, shownEffectName, shownSpellName, type Board } from "./useEffectPicker.js";
 import own from "./TurnReminders.module.css";
 
@@ -106,6 +107,7 @@ export function TurnReminders({ controller, effectBoard }: { controller: LiveEnc
   }
   return <>
     {lines.length > 0 && <ReminderList key={controller.sourceScope} lines={lines} player={!isGm} />}
+    {effectBoard && <EndNotices board={effectBoard} />}
     {effectBoard && <TurnOffers board={effectBoard} />}
   </>;
 }

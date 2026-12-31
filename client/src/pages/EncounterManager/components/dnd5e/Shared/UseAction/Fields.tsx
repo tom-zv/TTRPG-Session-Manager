@@ -12,7 +12,7 @@ import { memberLabel } from "../Effects/useEffectPicker.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
-const roll = ({ count, sides, flat }: Dice) => Math.max(0, Array.from({ length: count }, () => rollDie(sides)).reduce((sum, die) => sum + die, flat));
+const roll = ({ count, flat }: Dice, sides: number) => Math.max(0, Array.from({ length: count }, () => rollDie(sides)).reduce((sum, die) => sum + die, flat));
 
 /** An amount rolled at the table. Typing the total is the way in, and the app rolls only when asked. */
 export function AmountLine({ label, name = label, dice, note, value, change, children }: {
@@ -23,8 +23,12 @@ export function AmountLine({ label, name = label, dice, note, value, change, chi
     {children}
     <AmountField inline brief inputMode="numeric" enterKeyHint="next" data-amount placeholder="Total" aria-label={name}
       value={value} amount={parseAmount(value, true)} onChange={event => change(event.target.value)} />
-    {dice && dice.count > 0 && <Button variant="ghost" size="sm" iconOnly icon={<GiDiceSixFacesFive />} aria-label={`Roll ${name}, ${dice.text}`} title={`Roll ${dice.text}`}
-      onClick={() => change(String(roll(dice)))} />}
+    {dice && dice.count > 0 && [dice.sides, dice.orSides].flatMap(sides => {
+      if (!sides) return [];
+      const text = dice.orSides ? `${dice.count}d${sides}` : dice.text;
+      return <Button key={sides} variant="ghost" size="sm" iconOnly={!dice.orSides} icon={<GiDiceSixFacesFive />} aria-label={`Roll ${name}, ${text}`} title={`Roll ${text}`}
+        onClick={() => change(String(roll(dice, sides)))}>{dice.orSides && `d${sides}`}</Button>;
+    })}
   </div>;
 }
 

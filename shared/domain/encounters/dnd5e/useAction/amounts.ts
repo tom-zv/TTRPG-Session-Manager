@@ -15,6 +15,8 @@ export interface Dice {
   text: string;
   count: number;
   sides: number;
+  /** A bigger die that the spell's note allows. */
+  orSides?: number;
   flat: number;
   min: number;
   max: number;
@@ -29,12 +31,12 @@ export function grown({ base, perLevel = 0 }: Growing, { level, castLevel, chara
 /** What to roll. A critical hit doubles the dice and nothing else. */
 export function diceOf({ dice, flat, modifier }: Amount, scale: CastScale, critical = false): Dice {
   const count = dice ? grown(dice, scale) * (critical ? 2 : 1) : 0;
-  const sides = dice?.sides ?? 0;
+  const { sides = 0, orSides } = dice ?? {};
   const added = (flat ? grown(flat, scale) : 0) + (modifier ? scale.modifier : 0);
   const sign = added > 0 ? "+" : "−";
   return {
-    text: count ? `${count}d${sides}${added ? sign + Math.abs(added) : ""}` : String(added),
-    count, sides, flat: added, min: Math.max(0, count + added), max: Math.max(0, count * sides + added),
+    text: count ? [sides, orSides].filter(Boolean).map(die => `${count}d${die}${added ? sign + Math.abs(added) : ""}`).join(" or ") : String(added),
+    count, sides, ...(orSides && { orSides }), flat: added, min: Math.max(0, count + added), max: Math.max(0, count * (orSides ?? sides) + added),
   };
 }
 

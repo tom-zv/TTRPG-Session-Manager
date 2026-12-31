@@ -3,6 +3,7 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import { MOMENT_NAMES } from "shared/domain/dnd5e/spellCastText.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { castBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -36,9 +37,9 @@ export async function readUseSpell(db: PoolConnection, viewer: PcSheetViewer, { 
   return row ? spellDbToDomain(row.spell, row.tags, viewer) : null;
 }
 
-/** The effect on this board whose later step an intent takes. */
+/** What on this board keeps the cast whose later step an intent takes. */
 export const activeEffect = (state: DnD5eEncounterState, { source }: UseIntent) => source.kind === "laterStep"
-  ? normalizeEffects(rosterState(state)).applications.find(app => app.id === source.applicationId) : undefined;
+  ? castBehind(normalizeEffects(rosterState(state)), source) : undefined;
 
 const OPEN: Record<OpenAnswer["kind"], string> = {
   outcome: "Say how each target fared.", amount: "Enter every amount that applies.", damageType: "Choose the damage type.", variant: "Choose which form the effect takes.",

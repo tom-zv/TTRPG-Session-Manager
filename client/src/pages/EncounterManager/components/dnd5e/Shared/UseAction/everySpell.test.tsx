@@ -6,6 +6,7 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { LaterMoment, SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -69,15 +70,18 @@ const spells = importedSpells().map((record, index): Spell => ({
   castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], range: "", materialConsumed: false,
   duration: "", description: "", conditions: [], cast: spellCastOf(record), revision: 1, locallyEdited: false }));
 const pickOf = ({ name }: Spell) => ({ kind: "spell", sourceId: "book" as never, entryId: name as never }) as const;
-/** The effect that a cast of this spell left on the ally. */
-function castBefore(spell: Spell, sheet: PcSheet) {
+/** The effect that a cast of this spell left on the ally, or the notice that it ended there. */
+function castBefore(spell: Spell, sheet: PcSheet, moment: LaterMoment) {
   const [{ casting }] = paymentOptions(sheet, sheet.calculated.spells[0]);
   const bound = bindUse(sheet, { runId: RUN, actor: { instanceId: CASTER, templateId: CASTER }, source: { ...pickOf(spell), spell: { id: spell.id, revision: 1 } },
     payment: { kind: "cast", casting }, rows: [], totals: [], effect: null, added: [] }, spell);
   if (!bound.ok) throw new Error(bound.message);
   const state = changeEffects(effects, roster, { type: "apply", source: CASTER, targets: [{ instanceId: ALLY }], preset: { name: spell.name },
     origin: { kind: "spell", id: spell.id, revision: 1 }, active: activeCast(bound.use) })!;
-  return { state, app: state.applications.at(-1)! };
+  const app = state.applications.at(-1)!;
+  if (moment !== "ends") return { state, app };
+  const after = withFollowUps(state, changeEffects(state, roster, { type: "remove", applicationId: app.id, revision: app.revision })!, members);
+  return { state: after, app: after.followUps![0] };
 }
 const wizard = nerisVoss.build.classes[0];
 /** A level 20 wizard with that one spell. A sheet with the whole book is slow to work out. */
@@ -134,14 +138,13 @@ const once = <T,>(make: (spell: Spell) => T) => {
   };
 };
 const sheetOf = once(sheetWith);
-const castOf = once(spell => castBefore(spell, sheetOf(spell)));
 
 afterEach(() => { cleanup(); sent = []; });
 
 /** What is wrong with one spell, or nothing. */
 async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise<string | undefined> {
   const sheet = sheetOf(spell);
-  const before = moment && castOf(spell);
+  const before = moment && castBefore(spell, sheet, moment);
   let request: UseActionRequest | undefined;
   sent = [];
   const { container: form } = render(<Form gm={gm} spell={spell} pick={before ? { kind: "laterStep", applicationId: before.app.id, moment: moment! } : pickOf(spell)} effects={before?.state ?? effects} sheet={sheet} apply={value => { request = value; }} />);

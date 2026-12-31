@@ -122,6 +122,15 @@ export interface MarkDrop {
   turn: SaveTurn | null;
 }
 
+/** A spell ended on these creatures and says that something follows. It waits until the table did that or waved it off. */
+export interface FollowUp {
+  id: number;
+  source: ApplicationSource;
+  formerSources?: number[];
+  active: ActiveCast;
+  instanceIds: number[];
+}
+
 export interface LegacyCondition {
   id: number;
   instanceId: number;
@@ -144,4 +153,5 @@ export interface EffectsState {
   settlements?: DamageSettlement[];
   /** Left out while empty, as the two above. */
   markDrops?: MarkDrop[];
+  followUps?: FollowUp[];
 }

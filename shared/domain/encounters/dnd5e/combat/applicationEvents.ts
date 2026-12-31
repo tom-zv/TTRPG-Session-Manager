@@ -68,6 +68,7 @@ export function effectSlice(state: EffectsState, keys: EffectKeys): EffectSlice 
     ...(keys.dueDamage && { dueDamage: select(state.dueDamage ?? [], keys.dueDamage) }),
     ...(keys.settlements && { settlements: select(state.settlements ?? [], keys.settlements) }),
     ...(keys.markDrops && { markDrops: select(state.markDrops ?? [], keys.markDrops) }),
+    ...(keys.followUps && { followUps: select(state.followUps ?? [], keys.followUps) }),
   };
 }
 
@@ -82,6 +83,7 @@ export function replaceEffects(state: EffectsState, keys: EffectKeys, resolved: 
   const dueDamage = replace(state.dueDamage ?? [], keys.dueDamage ?? [], resolved.dueDamage ?? []);
   const settlements = replace(state.settlements ?? [], keys.settlements ?? [], resolved.settlements ?? []);
   const markDrops = replace(state.markDrops ?? [], keys.markDrops ?? [], resolved.markDrops ?? []);
+  const followUps = replace(state.followUps ?? [], keys.followUps ?? [], resolved.followUps ?? []);
   return {
     version: 1, nextId: Math.max(state.nextId, nextId),
     applications: replace(state.applications, keys.applications, resolved.applications),
@@ -92,6 +94,7 @@ export function replaceEffects(state: EffectsState, keys: EffectKeys, resolved: 
     ...(dueDamage.length && { dueDamage }),
     ...(settlements.length && { settlements }),
     ...(markDrops.length && { markDrops }),
+    ...(followUps.length && { followUps }),
   };
 }
 

@@ -6,6 +6,7 @@ import { spellEffectPreset } from "../../../dnd5e/spellEffect.js";
 import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import { castingTools } from "../artificer/casting.js";
 import type { ActiveCast, CastSpell, EffectApplication } from "../combat/effectsState.js";
+import { endsWithMore } from "../combat/followUps.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { previewPcSheetCommand } from "../pcResources.js";
@@ -78,6 +79,12 @@ function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
   const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }) };
   const result = askSheet(sheet, command, marked);
   if (result.ok && result.cast) return { ok: true, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
+  const pool = poolOf(sheet, casting);
+  if (pool && !marked && pool.current < 1) {
+    // The sheet's own words are about any counter. Here it is one person's slot.
+    const past = askSheet(sheet, command, true);
+    return refuse(`${sheet.entity.name} has no ${casting.kind === "slot" && past.ok && past.cast ? `level ${past.cast.castLevel} slot` : `use of ${pool.label}`} left.`);
+  }
   const issue = result.ok ? undefined : result.issue.kind === "conflict" ? result.issue.message : result.issue.issues[0]?.message;
   return refuse(issue ?? "The sheet refuses this cast.");
 }
@@ -162,16 +169,16 @@ export function bindCreature({ role, actions = [] }: UseCreature, { section, nam
   return { ok: true, use: { name, ...creatureCast(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null } };
 }
 
-/** What an effect keeps of the cast that left it. Nothing for a spell that is over once it is cast. */
+/** What an effect keeps of the cast that left it. Nothing for a spell that has no more to do or to say. */
 export function activeCast({ spell, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveCast | undefined {
-  if (!spell || !laterMoments(spell.cast).length) return undefined;
+  if (!spell || !laterMoments(spell.cast).length && !endsWithMore(spell.cast)) return undefined;
   const { id, revision, name, source, origin, level, school, concentration, cast } = spell;
   return { spell: structuredClone({ id, revision, name, source, origin, level, school, concentration, cast }), castLevel, characterLevel, modifier,
     ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }) };
 }
 
-/** A later step. The effect says all of it, so neither the sheet nor the spell is read again. */
-export function bindLaterStep(app: EffectApplication | undefined, { actor, source, payment }: UseIntent): Binding {
+/** A later step. The effect, or the notice that it ended, says all of it, so neither the sheet nor the spell is read again. */
+export function bindLaterStep(app: Pick<EffectApplication, "active" | "source"> | undefined, { actor, source, payment }: UseIntent): Binding {
   const { active } = app ?? {};
   if (!active || app?.source !== actor.instanceId) return refuse("This spell is no longer active.");
   if (payment.kind !== "none" || !stepsOf(active.spell.cast, source).length) return refuse("The spell does not do this. Open it again.");

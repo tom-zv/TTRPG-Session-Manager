@@ -13,11 +13,11 @@ export const reviewed = {
     candidates: 1443, effects: 197, mapped: 427, excluded: 1086,
   },
   items: {
-    revision: "ab254e9f4611581b356906e02ec421e7a8d13878c2ffd059228276fe472dfd48",
+    revision: "52068fd64c00e4e0f63418bb43cd7ce26fff0c4ba7e5b7305eb9dd22c07daff7",
     candidates: 3169, effects: 521, mapped: 2752, excluded: 1955,
   },
   monsters: {
-    revision: "343203d381be8ebfacf26df2ba3d5dd5cb91080f837c42211be0cc4e91b3cee0",
+    revision: "3a2d8b64688529073e611e634cd632f0feae1884c51c4d0bff844912913ea274",
     candidates: 2991, effects: 1231, mapped: 1718, excluded: 2344,
   },
 };

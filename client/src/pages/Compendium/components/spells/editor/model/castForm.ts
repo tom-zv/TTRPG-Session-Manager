@@ -65,15 +65,15 @@ export const canHalve = (test: TestChoice, { kind, on }: Pick<ResultForm, "kind"
 const toNumber = (text: string) => text.trim() ? Number(text) : NaN;
 const growing = (base: string, growth: string): Growing => ({ base: toNumber(base), ...(growth.trim() && { perLevel: toNumber(growth) }) });
 
-interface Roll { count?: number; sides?: number; flat?: number; modifier?: true }
+interface Roll { count?: number; sides?: number; orSides?: number; flat?: number; modifier?: true }
 
-/** "2d8 + 3 + modifier" in its parts, each at most once. Undefined when it says anything else. */
+/** "2d8 + 3 + modifier", or "1d8 or 1d12", in its parts, each at most once. Undefined when it says anything else. */
 function readRoll(text: string): Roll | undefined {
   const roll: Roll = {};
   for (const part of text.toLowerCase().split("+")) {
     const term = part.trim();
-    const [, count, sides] = /^(\d*)d(\d+)$/.exec(term) ?? [];
-    if (sides && roll.sides === undefined) Object.assign(roll, { count: Number(count || 1), sides: Number(sides) });
+    const [, count, sides, or, orSides] = /^(\d*)d(\d+)(?: or (\d*)d(\d+))?$/.exec(term) ?? [];
+    if (sides && roll.sides === undefined && (!orSides || count === or)) Object.assign(roll, { count: Number(count || 1), sides: Number(sides), ...(orSides && { orSides: Number(orSides) }) });
     else if (/^\d+$/.test(term) && roll.flat === undefined) roll.flat = Number(term);
     else if (/^mod(ifier)?$/.test(term) && !roll.modifier) roll.modifier = true;
     else return undefined;
@@ -89,7 +89,7 @@ function readAmount(text: string, growth: string): Amount {
   const added = !more || more.modifier || more.sides !== undefined && more.sides !== roll.sides ? { count: NaN, flat: NaN } : more;
   const perLevel = (value: number | undefined) => value === undefined ? {} : { perLevel: value };
   return {
-    ...(roll.count !== undefined && roll.sides !== undefined && { dice: { base: roll.count, sides: roll.sides, ...perLevel(added.count) } }),
+    ...(roll.count !== undefined && roll.sides !== undefined && { dice: { base: roll.count, sides: roll.sides, ...(roll.orSides !== undefined && { orSides: roll.orSides }), ...perLevel(added.count) } }),
     ...((roll.flat ?? added.flat) !== undefined && { flat: { base: roll.flat ?? 0, ...perLevel(added.flat) } }),
     ...(roll.modifier && { modifier: true as const }),
   };

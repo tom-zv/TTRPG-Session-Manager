@@ -18,7 +18,7 @@ export function useObservations({ cast, concentration }: BoundUse, steps: readon
   // Free, or holding what this ended, also when nobody was affected.
   if (concentration) read.add(`concentration:${actor}`);
   // A later step rests on the cast that it belongs to.
-  if (source.kind === "laterStep") read.add(`application:${source.applicationId}`);
+  if (source.kind === "laterStep") read.add(`${source.moment === "ends" ? "followUp" : "application"}:${source.applicationId}`);
   const grantsTempHp = new Set<number>();
   for (const { step, test, rows } of steps) {
     const kinds = new Set(cast.steps.at(step)?.results.map(result => result.kind));

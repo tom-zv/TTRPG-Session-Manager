@@ -5,7 +5,7 @@ import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
 import {
-  affected, always, area, attack, creatures, damage, dice, effect, halved, held, humanoids, on, only, OUTSIDERS, released, save, SKILLS,
+  affected, always, area, attack, creatures, damage, dice, effect, halved, held, humanoids, on, only, OUTSIDERS, released, RETURNS, save, SKILLS, SUMMON_GONE,
   type Correction, type SpellRule,
 } from "./spellRule.js";
 
@@ -21,7 +21,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(3), effect("always"))],
       to: [always(creatures(3), { on: "always", kind: "heal", amount: { flat: { base: 5, perLevel: 5 } } }, effect("always"))],
     },
-    effect: { duration: minutes(480), ...remind("Raises the Hit Point maximum by the same amount. Reverse at expiry.") },
+    effect: { duration: minutes(480), afterwards: "Its Hit Point maximum goes back by what Aid added.", ...remind("Raises the Hit Point maximum by the same amount.") },
   },
   "Alarm": {
     effect: { duration: minutes(480), ...remind("Record the perimeter, exempt creatures and alert method.") },
@@ -46,7 +46,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     bySlot: [{ from: 3, duration: minutes(4320) }, { from: 4, duration: minutes(7200) }, { from: 5, duration: minutes(10080) }, { from: 6, duration: minutes(12960) }, { from: 7, duration: minutes(15840) }, { from: 8, duration: minutes(18720) }, { from: 9, duration: minutes(21600) }],
   },
   "Animal Shapes": {
-    effect: { duration: minutes(1440), ...remind("The Temporary HP are granted once, never again on a later transformation, and clear when the spell ends. Each target can revert as a Bonus Action, which ends it for that target only. Transformed targets can't cast spells or use their equipment. A Magic action on later turns transforms them again.") },
+    effect: { duration: minutes(1440), losesTempHp: true, ...remind("The Temporary HP are granted once, never again on a later transformation. Each target can revert as a Bonus Action, which ends it for that target only. Transformed targets can't cast spells or use their equipment. A Magic action on later turns transforms them again.") },
     note: "Temporary HP: the Hit Points of each target's first form.",
   },
   "Animate Dead": {
@@ -88,7 +88,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     note: "Roll one or two of your unspent Hit Point Dice, one more per slot level above 2, and add your spellcasting modifier.",
   },
   "Armor of Agathys": {
-    effect: { duration: minutes(60), ...remind("A creature hitting with a melee attack roll takes the Cold damage. Ends when no Temporary HP remain.") },
+    effect: { duration: minutes(60), endsWithoutTempHp: true, ...remind("A creature hitting with a melee attack roll takes the Cold damage.") },
   },
   "Arms of Hadar": {
     effect: { duration: next("target", "start"), ...remind("No reactions.") },
@@ -129,10 +129,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Subtract 1d4 from attack rolls and saves.") },
   },
   "Banishing Smite": {
-    effect: { duration: minutes(1), ...impose("incapacitated"), ...remind("The save is only for a target left with 50 HP or fewer. It returns when this ends.") },
+    effect: { duration: minutes(1), ...impose("incapacitated"), ...remind("The save is only for a target left with 50 HP or fewer."), afterwards: RETURNS },
   },
   "Banishment": {
-    effect: { duration: minutes(1), ...impose("incapacitated"), ...remind("An Aberration, Celestial, Elemental, Fey or Fiend kept away the full minute doesn't return and goes to a plane of its type; anyone else returns.") },
+    effect: { duration: minutes(1), ...impose("incapacitated"), afterwards: `${RETURNS} An Aberration, Celestial, Elemental, Fey or Fiend kept away the full minute stays gone.` },
   },
   "Barkskin": {
     effect: { duration: minutes(60), ...remind("AC is 17 if it would be lower.") },
@@ -415,11 +415,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     steps: {
       page: 261,
       from: [held],
-      to: [held, on(["trigger"], save(area, "dex", halved(dice(12, 6, 1), "fire")))],
+      to: [held, on(["ends"], save(area, "dex", halved(dice(12, 6, 1), "fire")))],
     },
     effect: { duration: minutes(1), reminders: [
       { context: "end", text: "The damage rises by 1d6 at the end of each of your turns while the bead waits." },
-      { context: "active", text: "A creature touching the bead makes a Dexterity save: failure detonates it; success lets it throw the bead 40 feet, detonating on a creature's space or a solid object. The blast has a 20-foot radius; unworn, uncarried flammables burn." },
+      { context: "active", text: "The spell ends as the bead detonates, so end it then. A creature touching the bead makes a Dexterity save: failure detonates it; success lets it throw the bead 40 feet, detonating on a creature's space or a solid object. The blast has a 20-foot radius; unworn, uncarried flammables burn." },
     ] },
   },
   "Demiplane": {
@@ -706,7 +706,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Fly": {
-    effect: { duration: minutes(10), ...remind("Fly Speed 60 feet and can hover; falls if still aloft when it ends.") },
+    effect: { duration: minutes(10), afterwards: "It falls if it is still aloft.", ...remind("Fly Speed 60 feet and can hover.") },
   },
   "Fog Cloud": {
     effect: { duration: minutes(60), ...remind("Add twenty feet of radius per extra slot level. Check wind dispersal.") },
@@ -783,7 +783,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(14400), ...remind("No decay or undeath; these days don't count against raising the dead.") },
   },
   "Giant Insect": {
-    effect: { duration: minutes(10), ...remind("Select form and slot statistics. Act after caster and dismiss at zero HP.") },
+    effect: { duration: minutes(10), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Act after caster and dismiss at zero HP.") },
     variants: [
       { name: "Centipede", rules: { ...remind("Use Centipede statistics for the slot. Act after caster and remove at zero HP.") } },
       { name: "Spider", rules: { ...remind("Use Spider statistics for the slot. Act after caster and remove at zero HP.") } },
@@ -882,11 +882,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Record maximum HP loss on failure until restored.") },
   },
   "Haste": {
-    // When the spell ends.
     steps: {
       page: 284,
       from: [always(creatures(1), effect("always"))],
-      to: [always(creatures(1), effect("always")), on(["trigger"], always(affected, effect("always", "lethargy")))],
+      to: [always(creatures(1), effect("always")), on(["ends"], always(affected, effect("always", "lethargy")))],
     },
     effect: { duration: minutes(1), ...remind("Speed doubled, +2 AC, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
     variants: [
@@ -1106,7 +1105,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     bySlot: [{ from: 7, duration: minutes(14400) }, { from: 8, duration: minutes(43200) }, { from: 9, duration: minutes(527040) }],
   },
   "Maze": {
-    effect: { duration: minutes(10), ...remind("A Study action with a DC 20 Intelligence (Investigation) check escapes and ends the spell. Returns to the space left or the nearest free one.") },
+    effect: { duration: minutes(10), ...remind("A Study action with a DC 20 Intelligence (Investigation) check escapes and ends the spell."), afterwards: RETURNS },
   },
   "Meld into Stone": {
     // Only when the stone breaks. How badly decides the damage.
@@ -1247,7 +1246,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Polymorph": {
-    effect: { duration: minutes(60), ...remind("The spell ends on the target when the Temporary HP are gone, and remove what is left when the spell ends. Use the Beast's statistics but keep HP and creature type. No speech, spellcasting or gear.") },
+    effect: { duration: minutes(60), endsWithoutTempHp: true, losesTempHp: true, ...remind("Use the Beast's statistics but keep HP and creature type. No speech, spellcasting or gear.") },
     note: "Temporary HP: the Beast's Hit Points.",
   },
   "Power Word Stun": {
@@ -1397,10 +1396,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [save(creatures(1), "dex", effect("landed"))],
       to: [held, save(area, "dex")],
     },
-    effect: { duration: minutes(1), ...remind("Creatures fall up unless anchored; a successful save grabs a fixed object. At the top they hover until the spell ends, then fall.") },
+    effect: { duration: minutes(1), afterwards: "Whoever it lifted falls.", ...remind("Creatures fall up unless anchored; a successful save grabs a fixed object. At the top they hover.") },
   },
   "Rope Trick": {
-    effect: { duration: minutes(60), ...remind("Up to eight Medium or smaller creatures. No attacks or effects cross the portal; occupants see out. Contents drop out when it ends.") },
+    effect: { duration: minutes(60), ...remind("Up to eight Medium or smaller creatures. No attacks or effects cross the portal; occupants see out."), afterwards: "Whoever is inside drops out." },
   },
   "Sacred Flame": {
     note: "Half and Three-Quarters Cover don't help the save.",
@@ -1455,7 +1454,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Shapechange": {
-    effect: { duration: minutes(60), ...remind("The Temporary HP are granted once; remove what is left when the spell ends. A Magic action changes form without a new grant. Keep HP and your Intelligence, Wisdom and Charisma.") },
+    effect: { duration: minutes(60), losesTempHp: true, ...remind("The Temporary HP are granted once. A Magic action changes form without a new grant. Keep HP and your Intelligence, Wisdom and Charisma.") },
     note: "Temporary HP: the first form's Hit Points.",
   },
   "Shatter": {
@@ -1566,7 +1565,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(480), ...impose("charmed"), ...remind("Record the suggestion. Ends when the task is completed or the caster or the caster's allies damage the target.") },
   },
   "Summon Aberration": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Beholderkin", rules: { ...remind("Use Beholderkin statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Mind Flayer", rules: { ...remind("Use Mind Flayer statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
@@ -1574,7 +1573,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Summon Beast": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Air", rules: { ...remind("Use Air statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Land", rules: { ...remind("Use Land statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
@@ -1582,14 +1581,14 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Summon Celestial": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Avenger", rules: { ...remind("Use Avenger statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Defender", rules: { ...remind("Use Defender statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
     ],
   },
   "Summon Construct": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Clay", rules: { ...remind("Use Clay statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Metal", rules: { ...remind("Use Metal statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
@@ -1597,10 +1596,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Summon Dragon": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
   },
   "Summon Elemental": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Air", rules: { ...remind("Use Air statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Earth", rules: { ...remind("Use Earth statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
@@ -1609,7 +1608,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Summon Fey": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Fuming", rules: { ...remind("Use Fuming statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Mirthful", rules: { ...remind("Use Mirthful statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
@@ -1617,7 +1616,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Summon Fiend": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Demon", rules: { ...remind("Use Demon statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Devil", rules: { ...remind("Use Devil statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
@@ -1625,7 +1624,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Summon Undead": {
-    effect: { duration: minutes(60), ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
+    effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Select form and slot statistics. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") },
     variants: [
       { name: "Ghostly", rules: { ...remind("Use Ghostly statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
       { name: "Putrid", rules: { ...remind("Use Putrid statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.") } },
@@ -1715,6 +1714,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Take 1d4 + 1 turns in a row. Ends if an action or effect affects another creature or what it wears or carries, or if you move over 1,000 feet from where you cast it.") },
   },
   "Toll the Dead": {
+    steps: {
+      page: 334,
+      from: [save(creatures(1), "wis", damage("landed", dice(1, 8, 1), "necrotic"))],
+      to: [save(creatures(1), "wis", damage("landed", { dice: { base: 1, sides: 8, perLevel: 1, orSides: 12 } }, "necrotic"))],
+    },
     note: "Roll d12s instead of d8s if the target is missing HP.",
   },
   "Tongues": {
@@ -1727,7 +1731,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Once on each of your turns, 5 feet of movement to enter a same-kind tree and 5 to leave one within 500 feet. Must end each turn outside.") },
   },
   "True Polymorph": {
-    effect: { duration: minutes(60), ...remind("Ends if the target dies or is destroyed. Held the full hour, switch to Sustained.") },
+    effect: { duration: minutes(60), losesTempHp: true, ...remind("Ends if the target dies or is destroyed. Held the full hour, switch to Sustained.") },
     variants: [
       { name: "Creature into Creature", rules: { ...remind("Temporary HP equal to the new form's HP, removed at the end. Keeps HP, Hit Dice, alignment and personality; no speech, spells or gear. In the first hour it also ends if the target dies or is destroyed. Held the full hour, switch to Sustained.") } },
       { name: "Creature into Object", rules: { ...remind("Uses the object's statistics; gear transforms too and no memory of the time remains. In the first hour it also ends if the target dies or is destroyed. Held the full hour, switch to Sustained.") } },
@@ -1759,6 +1763,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Vampiric Touch": {
     effect: { duration: minutes(1), ...remind("A Magic action each turn repeats the attack, healing you half the damage dealt.") },
+    note: "Healing: half of the damage dealt.",
   },
   "Vicious Mockery": {
     effect: { duration: next("target", "end"), ...remind("Spend disadvantage on the next attack.") },
@@ -1816,10 +1821,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(11), effect("always"))],
       to: [held, always(creatures(10), effect("always")), on(["trigger"], always(affected, effect("always", "transformation")))],
     },
-    effect: { duration: minutes(480), ...remind("You and up to ten: Fly Speed 300 feet, hover, immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler.") },
+    effect: { duration: minutes(480), ...remind("You and up to ten: Fly Speed 300 feet, hover, immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler."), afterwards: "Whoever still flies as a cloud descends: add Descent to them." },
     variants: [
       { name: "Transformation", rules: { duration: minutes(1), ...impose("stunned"), ...remind("Reverting from cloud takes this minute Stunned. Returning to cloud also takes a Magic action and a minute, with no stun. The spell's own expiry is unchanged.") } },
-      { name: "Descent", rules: { duration: minutes(1), ...remind("Flying as the spell ends, it descends 60 feet a round and lands safely; still aloft after 1 minute, it falls.") } },
+      { name: "Descent", rules: { duration: minutes(1), ...remind("It descends 60 feet a round and lands safely; still aloft after 1 minute, it falls.") } },
     ],
   },
   "Wind Wall": {

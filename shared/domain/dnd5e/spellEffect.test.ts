@@ -32,3 +32,10 @@ test("a spell without an effect, or without that variant, leaves nothing", () =>
   expect(spellEffectPreset({ ...spell, cast: { steps: [] } })).toBeUndefined();
   expect(spellEffectPreset(spell, { variant: "shallow" })).toBeUndefined();
 });
+
+test("an effect says how it ends in words, as nothing else does without a cast behind it", () => {
+  const { effect } = spell.cast;
+  expect(spellEffectPreset({ ...spell, cast: { steps: [], effect: { ...effect, endsWithoutTempHp: true, afterwards: "It falls." } } }))
+    .toMatchObject({ reminders: [{ context: "active", text: "Ends when its Temporary HP are gone. At the end: It falls." }] });
+  expect(spellEffectPreset(spell)).not.toHaveProperty("reminders");
+});

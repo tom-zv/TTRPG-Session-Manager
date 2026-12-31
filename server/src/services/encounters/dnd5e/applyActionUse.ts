@@ -220,5 +220,12 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       settle(step, [row], kept);
     }
   }
+  // What the end of the spell asked for is done for these. It asked whoever the notice named.
+  if (intent.source.kind === "laterStep" && intent.source.moment === "ends") {
+    const { applicationId } = intent.source;
+    const waiting = board.state.effects?.followUps?.find(row => row.id === applicationId)?.instanceIds;
+    const done = waiting?.filter(id => record.steps.some(({ rows }) => rows.some(row => row.targetId === id)));
+    if (done) run(board.effect({ type: "followed", followUpId: applicationId, ...(done.length && { instanceIds: done }) }));
+  }
   return applied;
 }

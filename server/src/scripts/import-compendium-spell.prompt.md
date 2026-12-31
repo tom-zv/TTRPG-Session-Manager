@@ -51,11 +51,15 @@ Each step has `targets`, `test` and `results`:
   - `damage` with `damageTypes` and `amount`, plus `"half": true` when a successful save halves it.
   - `heal` or `tempHp` with `amount`.
   - `effect`, which leaves the spell's `effect`.
-- An `amount` has `dice` (`{"base": 8, "sides": 6, "perLevel": 1}`), `flat` (`{"base": 5}`), `"modifier": true` for the spellcasting modifier, or several of them. `perLevel` is what each higher slot level adds. Leave it out when nothing grows.
-- A second attack or save is a second step.
+- An `amount` has `dice` (`{"base": 8, "sides": 6, "perLevel": 1}`), `flat` (`{"base": 5}`), `"modifier": true` for the spellcasting modifier, or several of them. `perLevel` is what each higher slot level adds. Leave it out when nothing grows. `"orSides": 12` inside `dice` names a bigger die that the table rolls instead in some cases. Say in `note` when.
+- A second attack or save is a second step. What happens once the spell has ended on a creature is a step with `"when": ["ends"]`.
 - `note`, beside `steps`, is an optional short text (up to 300 characters) shown while the cast is filled in: what the table must know to resolve it that no step can say, such as "Constructs save with disadvantage."
 
-The `effect` needs a `duration`: `{"kind": "manual"}`, or `{"kind": "minutes", "count": 10, "anchor": "source", "boundary": "start"}` (also `rounds`). It can have `conditions` (`[{"name": "paralyzed"}]`) and `reminders` (`[{"context": "active", "text": "..."}]`).
+The `effect` needs a `duration`: `{"kind": "manual"}`, or `{"kind": "minutes", "count": 10, "anchor": "source", "boundary": "start"}` (also `rounds`). It can have `conditions` (`[{"name": "paralyzed"}]`) and `reminders` (`[{"context": "active", "text": "..."}]`). Three optional fields say how it ends:
+
+- `"endsWithoutTempHp": true` when the spell ends once the target has no temporary HP left.
+- `"losesTempHp": true` when the temporary HP it gave go as it ends.
+- `afterwards` is a short text (up to 300 characters) that the table reads when it ended: what to do that no step can say, such as "The summoned creature disappears. Take it off the board."
 
 ### Optional fields
 

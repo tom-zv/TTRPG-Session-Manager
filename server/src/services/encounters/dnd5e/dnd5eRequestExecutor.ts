@@ -4,7 +4,7 @@ import { afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shar
 import type { EffectContext } from "shared/DTO/effects/types.js";
 import { effectAnchors, effectSlice, replaceEffects, type ApplicationIntent, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
-    changeEffects, heldConcentration, reactionsBlocked, sameConcentration, spellRiders, type EffectChange,
+    changeEffects, heldConcentration, projectEffects, reactionsBlocked, sameConcentration, spellRiders, type EffectChange,
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -23,6 +23,7 @@ import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/co
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { BurialFacts } from "shared/domain/encounters/dnd5e/entity.js";
+import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { placementEffects } from "shared/domain/encounters/dnd5e/combat/graveMove.js";
 import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { SqlExecutor } from "src/db.js";
@@ -113,6 +114,7 @@ export function effectDelta(previous: EffectsState, next: EffectsState) {
     const dueDamage = changedIds(previous.dueDamage ?? [], next.dueDamage ?? []);
     const settlements = changedIds(previous.settlements ?? [], next.settlements ?? []);
     const markDrops = changedIds(previous.markDrops ?? [], next.markDrops ?? []);
+    const followUps = changedIds(previous.followUps ?? [], next.followUps ?? []);
     const keys: EffectKeys = {
         applications: changedIds(previous.applications, next.applications),
         legacy: changedIds(previous.legacy, next.legacy),
@@ -120,7 +122,7 @@ export function effectDelta(previous: EffectsState, next: EffectsState) {
         manualConcentration: changedIds(previous.manualConcentration, next.manualConcentration),
         fallenProne: changedIds(previous.fallenProne, next.fallenProne),
         ...(dueDamage.length && { dueDamage }), ...(settlements.length && { settlements }),
-        ...(markDrops.length && { markDrops }),
+        ...(markDrops.length && { markDrops }), ...(followUps.length && { followUps }),
     };
     if (Object.values(keys).every(ids => !ids.length) && previous.nextId === next.nextId) return null;
     return { keys, before: effectSlice(previous, keys), after: effectSlice(next, keys), nextId: next.nextId };
@@ -147,6 +149,10 @@ export function effectReplay(previous: EffectsState, next: EffectsState, command
         for (const entry of side.settlements ?? []) affected.add(entry.instanceId);
         for (const drop of side.markDrops ?? []) {
             for (const row of previous.applications.find(app => app.id === drop.id)?.recipients ?? []) affected.add(row.instanceId);
+        }
+        for (const { instanceIds, source } of side.followUps ?? []) {
+            for (const id of instanceIds) affected.add(id);
+            if (typeof source === "number") references.add(source);
         }
         for (const app of side.applications) {
             if (typeof app.source === "number") references.add(app.source);
@@ -331,8 +337,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
         }
         const action = events.find(event => event.type === "useAction");
-        if (action && (events.length !== 1 || this.state.phase !== "running" || !await this.unchangedSince(baseVersion))) {
-            throw new Error("Review one action on the current board.");
+        if (action) {
+            if (events.length !== 1 || this.state.phase !== "running") throw new Error("Review one action on the current board.");
+            // Two people pressed at the same moment, and this one came second.
+            if (!await this.unchangedSince(baseVersion)) {
+                throw new Error("The board changed at the same moment, so nothing was applied. Check your entries and press again.");
+            }
         }
         const review = events.find(event => event.type === "reviewDamage");
         if (review && events.length !== 1) throw new Error("Apply reviewed damage in a separate request");
@@ -554,7 +564,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 const effects = normalizeEffects(rosterState(this.state));
                 const choices = "resolutions" in command ? command.resolutions : [command];
                 const resolved = resolveSaves(effects, choices, this.state.settings.automation.concentrationLoss);
-                const replay = resolved && effectReplay(effects, resolved.state, undefined, resolved.results);
+                const replay = resolved && effectReplay(effects, this.followedUp(effects, resolved.state), undefined, resolved.results);
                 if (this.state.phase !== "running" || !replay || !resolved) throw new Error("Review the current saves");
                 this.effect = { ...replay, kind: "resolution", results: resolved.results };
             } else if (command.type === "preset") {
@@ -637,7 +647,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         const next = triggerBoundary(finished.state, start, turn.state);
         const { projected, explicit, results } = finished;
-        const replay = effectReplay(effects, next, undefined, results);
+        const replay = effectReplay(effects, this.followedUp(effects, next), undefined, results);
         if (!replay) return null;
         const explicitIds = new Set<number>();
         if (results.length) {
@@ -1022,6 +1032,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
+    /** With a notice for each spell that ended and asks something of the table. */
+    private followedUp(before: EffectsState, after: EffectsState) {
+        return this.state.phase === "running" ? withFollowUps(before, after, this.state.entityStates) : after;
+    }
+
     private concentrationToReplace(command: ApplicationIntent) {
         const effects = normalizeEffects(rosterState(this.state));
         const edited = command.type === "edit"
@@ -1073,11 +1088,16 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const board = rosterState(this.state);
         const effects = normalizeEffects(board);
         const next = changeEffects(effects, board, command, context);
-        const values = next && effectReplay(effects, next, command);
+        const values = next && effectReplay(effects, this.followedUp(effects, next), command);
         const available = (id: number) => board.entityStates.some(row => row.instanceId === id &&
             !row.inGrave && (board.phase === "setup" || !row.inReserve));
         if (!values || (command.type === "apply" && !values.resolved.applications.some(app => app.id === effects.nextId))) {
             if (command.type === "noDamage") throw new Error(LINK_REFUSED);
+            // The board would end it again at once.
+            if (command.type === "apply" && command.preset.concentration && typeof command.source === "number" &&
+                projectEffects(effects, command.source).badges.has("incapacitated")) {
+                throw new Error("An Incapacitated caster cannot concentrate, so this was not applied. End that condition first.");
+            }
             throw new Error("Effect unavailable. Refresh the encounter and try again.");
         }
         if (command.type === "apply" || command.type === "edit" || command.type === "recipient") {
@@ -1097,14 +1117,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const next = board.phase === "setup" && event.type === "removeEntity"
             ? removeStagedRecipient(effects, event.values.instanceId)
             : placementEffects(marked ?? effects, before, board, event.type === "startCombat" ? "start" : "roster");
-        this.applyEffects(effectReplay(effects, next), applied);
+        this.applyEffects(effectReplay(effects, this.followedUp(effects, next)), applied);
     }
 
     private checkConcentration(id: number, damage: number, down: boolean, applied: DnD5eEncounterEvent[], marked?: EffectsState) {
         const effects = this.state.effects;
         if (this.state.phase !== "running" || !effects) return;
         // Damage that cannot end the mark asks for no check. Dropping to 0 HP still ends it.
-        const values = effectReplay(effects, afterDamage(marked ?? effects, id, this.relentless.has(id) ? 0 : damage, down, this.state.settings.automation));
+        const next = afterDamage(marked ?? effects, id, this.relentless.has(id) ? 0 : damage, down, this.state.settings.automation);
+        const values = effectReplay(effects, this.followedUp(effects, next));
         if (values) this.applyEffects({ ...values, kind: "hit" }, applied);
     }
 

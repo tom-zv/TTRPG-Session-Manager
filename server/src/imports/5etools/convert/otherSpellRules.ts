@@ -1,6 +1,6 @@
 import { impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../encounterEffects/spellVariants.js";
 import {
-  affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, tempHp,
+  affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,
 } from "./spellRule.js";
 
@@ -226,7 +226,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...repeat("dex"), ...remind("Burns: Bright Light 30 feet, Dim 30 more; only magic puts it out. A failed repeat save deals the later damage.") },
     },
     "Infernal Calling": {
-      effect: { duration: minutes(60), ...remind("A Devil of CR 6 or lower, +1 per slot level above 5, run by the GM with its own Initiative. A command that doesn't suit it needs your Deception, Intimidation or Persuasion against its Insight (Advantage with its true name); one failure makes it immune to commands, and then it stays 3d6 minutes if Concentration ends early. With its talisman it obeys.") },
+      effect: { duration: minutes(60), afterwards: "The devil disappears. One immune to your commands stays 3d6 minutes if Concentration ended early.", ...remind("A Devil of CR 6 or lower, +1 per slot level above 5, run by the GM with its own Initiative. A command that doesn't suit it needs your Deception, Intimidation or Persuasion against its Insight (Advantage with its true name); one failure makes it immune to commands, and then it stays 3d6 minutes if Concentration ends early. With its talisman it obeys.") },
     },
     "Investiture of Flame": {
       steps: {
@@ -273,7 +273,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["action"], save(area, "con", halved(dice(2, 10), "bludgeoning")))],
       },
-      effect: { duration: minutes(10), ...remind("Ranged weapon attacks against you have Disadvantage. Fly Speed 60 feet; you fall if aloft at the end. An action whirls a 15-foot cube within 60 feet; failure also pushes a Large or smaller creature 10 feet.") },
+      effect: { duration: minutes(10), afterwards: "The caster falls if still aloft.", ...remind("Ranged weapon attacks against you have Disadvantage. Fly Speed 60 feet. An action whirls a 15-foot cube within 60 feet; failure also pushes a Large or smaller creature 10 feet.") },
     },
     "Life Transference": {
       // Twice the damage the caster takes.
@@ -300,7 +300,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("Up to three pebbles, 60 feet or by sling, spent hit or miss. Others who throw one attack with your spellcasting modifier. Ends on old pebbles if recast.") },
     },
     "Mass Polymorph": {
-      effect: { duration: minutes(60), ...remind("Beast statistics, but its own HP, alignment and personality. No others replace its Temporary HP; it reverts when they are gone. No speech, spells or gear.") },
+      effect: { duration: minutes(60), endsWithoutTempHp: true, losesTempHp: true, ...remind("Beast statistics, but its own HP, alignment and personality. No others replace its Temporary HP. No speech, spells or gear.") },
       note: "Temporary HP: the Beast's Hit Points. Only the unwilling save, and unwilling shapechangers succeed.",
     },
     "Maximilian's Earthen Grasp": {
@@ -404,9 +404,9 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           on(["enters", "targetTurnStart"], save(area, "con", damage("landed", dice(4, 10), "radiant"), effect("landed", "irradiated"))),
         ],
       },
-      effect: { duration: minutes(10), ...remind("30-foot radius of Dim Light. Each failure also adds 1 Exhaustion level.") },
+      effect: { duration: minutes(10), afterwards: "Take back the Exhaustion levels it gave.", ...remind("30-foot radius of Dim Light. Each failure also adds 1 Exhaustion level.") },
       variants: [
-        { name: "Irradiated", rules: { ...whileHeld, ...remind("Add 1 Exhaustion level per failure and take these levels back when the spell ends. Sheds Dim Light 5 feet and gains nothing from being Invisible.") } },
+        { name: "Irradiated", rules: { ...whileHeld, ...remind("Add 1 Exhaustion level per failure. Sheds Dim Light 5 feet and gains nothing from being Invisible.") } },
       ],
     },
     "Skill Empowerment": {
@@ -446,10 +446,10 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [save(area, "cha", effect("landed"))],
         to: [held, on(["targetTurnEnd"], save(only(creatures(1), "fiend"), "cha"))],
       },
-      effect: { duration: minutes(60), ...remind("A Demon of CR 5 or lower, +1 per slot level above 4, with its own Initiative; you command it without an action. It saves after each of its turns, at Disadvantage if you speak its true name. A success ends your control and it hunts the nearest non-demons; then it stays 1d6 rounds if you drop Concentration. It can't cross a blood circle or target anyone inside.") },
+      effect: { duration: minutes(60), afterwards: "The demon disappears. Out of control it stays 1d6 rounds if you dropped Concentration.", ...remind("A Demon of CR 5 or lower, +1 per slot level above 4, with its own Initiative; you command it without an action. It saves after each of its turns, at Disadvantage if you speak its true name. A success ends your control and it hunts the nearest non-demons; then it stays 1d6 rounds if you drop Concentration. It can't cross a blood circle or target anyone inside.") },
     },
     "Summon Lesser Demons": {
-      effect: { duration: minutes(60), ...remind("Roll 1d6: 1-2 two of at most CR 1, 3-4 four of at most CR 1/2, 5-6 eight of at most CR 1/4 (doubled at slot 6-7, tripled at 8-9). One Initiative for all; hostile to everybody, they attack the nearest non-demon. They can't cross a blood circle or target anyone inside.") },
+      effect: { duration: minutes(60), afterwards: "The demons disappear. Take them off the board.", ...remind("Roll 1d6: 1-2 two of at most CR 1, 3-4 four of at most CR 1/2, 5-6 eight of at most CR 1/4 (doubled at slot 6-7, tripled at 8-9). One Initiative for all; hostile to everybody, they attack the nearest non-demon. They can't cross a blood circle or target anyone inside.") },
     },
     "Temple of the Gods": {
       steps: {
@@ -467,10 +467,10 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       steps: {
         page: 168,
         from: [save(creatures(1), "con", effect("landed"))],
-        to: [always(self, tempHp({ flat: { base: 50 } }), effect("always")), on(["trigger"], save(self, "con"))],
+        to: [always(self, tempHp({ flat: { base: 50 } }), effect("always")), on(["ends"], save(self, "con"))],
       },
-      effect: { duration: minutes(10), ...remind("No spellcasting. Advantage with simple and martial weapons, and hits add 2d12 Force. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack. Proficiency with armor, shields, those weapons, and Strength and Constitution saves. At the end lose the Temporary HP and save or gain 1 Exhaustion level.") },
-      note: "The save after the spell is against DC 15.",
+      effect: { duration: minutes(10), losesTempHp: true, ...remind("No spellcasting. Advantage with simple and martial weapons, and hits add 2d12 Force. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack. Proficiency with armor, shields, those weapons, and Strength and Constitution saves. At the end, a Constitution save against DC 15 or 1 Exhaustion level.") },
+      note: "The save after the spell is against DC 15. A failure gives 1 Exhaustion level.",
     },
     "Tiny Servant": {
       effect: { duration: minutes(480), ...remind("One object, plus two per slot level above 3. A Bonus Action commands those within 120 feet; without orders they only defend themselves. At 0 HP it is an object again and takes the excess damage.") },
@@ -547,7 +547,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held, save(area, "str", effect("landed", "engulfed"))],
         to: [held, on(["cast", "enters", "action"], save(area, "str", effect("landed", "engulfed")))],
       },
-      effect: { duration: minutes(1), ...remind("Holds one Large creature or four smaller ones; beyond that a random one falls out Prone. An action moves it 30 feet. At the end those inside fall Prone.") },
+      effect: { duration: minutes(1), ...remind("Holds one Large creature or four smaller ones; beyond that a random one falls out Prone. An action moves it 30 feet."), afterwards: "Those inside fall Prone." },
       variants: [
         { name: "Engulfed", rules: { ...whileHeld, ...impose("restrained"), ...repeat("str"), ...remind("Moves with the sphere.") } },
       ],
@@ -568,9 +568,9 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           on(["cast", "enters"], save(area, "str", effect("landed", "caught"))),
         ],
       },
-      effect: { duration: minutes(1), ...remind("An action moves it 30 feet. Meeting the whirlwind tests a creature, once per turn.") },
+      effect: { duration: minutes(1), afterwards: "Whoever it caught falls.", ...remind("An action moves it 30 feet. Meeting the whirlwind tests a creature, once per turn.") },
       variants: [
-        { name: "Caught", rules: { ...whileHeld, ...impose("restrained"), ...remind("Rises 5 feet at the start of each of its turns and moves with the whirlwind. An action with a Strength or Dexterity check against the spell DC escapes, hurled 3d6 × 10 feet away. Falls when the spell ends.") } },
+        { name: "Caught", rules: { ...whileHeld, ...impose("restrained"), ...remind("Rises 5 feet at the start of each of its turns and moves with the whirlwind. An action with a Strength or Dexterity check against the spell DC escapes, hurled 3d6 × 10 feet away.") } },
       ],
       note: "Only a Large or smaller creature that failed the first save makes the second.",
     },
@@ -631,7 +631,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       variants: choices(["radiant", "necrotic", "cold"], type => `Your attack hits within 10 feet add 1d8 ${type} (2d8 at slot 5, 3d8 at 7, 4d8 at 9), and the target can't regain HP until your next turn starts. Chosen creatures that start a turn within 10 feet lose 10 feet of Speed until then.`),
     },
     "Summon Shadowspawn": {
-      effect: { duration: minutes(60), ...remind("Choose the emotion of the spirit.") },
+      effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Choose the emotion of the spirit.") },
       variants: choices(["Fury", "Despair", "Fear"], form => summoned(`Shadow Spirit (${form})`)),
     },
     "Tasha's Caustic Brew": {
@@ -781,7 +781,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "A Critical Hit deals 5d4. A 1 on any dart makes all of them miss, and each deals 1 Force to you.",
     },
     "Motivational Speech": {
-      effect: { duration: minutes(60), ...remind("Advantage on Wisdom saves. When an attack hits it, Advantage on its next attack roll. Ends when the Temporary HP are gone.") },
+      effect: { duration: minutes(60), endsWithoutTempHp: true, ...remind("Advantage on Wisdom saves. When an attack hits it, Advantage on its next attack roll.") },
     },
   },
 
@@ -876,7 +876,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "After a failed save the target attacks with its Reaction. Only if it can't, add the effect to it.",
     },
     "Spirit of Death": {
-      effect: { duration: minutes(60), ...remind(summoned("Reaper Spirit")) },
+      effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind(summoned("Reaper Spirit")) },
     },
   },
 
@@ -1069,7 +1069,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           on(["action"], attack("ranged", damage("landed", dice(1, 6, 1), "force"), effect("landed", "venom"))),
         ],
       },
-      effect: { duration: minutes(60), ...remind("Climb Speed equal to Speed. A Magic action bites within 50 feet. Ends when the Temporary HP are gone.") },
+      effect: { duration: minutes(60), endsWithoutTempHp: true, ...remind("Climb Speed equal to Speed. A Magic action bites within 50 feet.") },
       variants: [
         { name: "Venom", rules: { duration: next("source", "start"), conditions: [{ name: "poisoned" }, { name: "incapacitated", dependsOn: "poisoned" }], ...remind("Incapacitated while Poisoned.") } },
       ],
@@ -1091,7 +1091,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("You and allies within 30 feet have Advantage on Dexterity saves; where one is for half damage, none on a success and half on a failure. Not while Incapacitated.") },
     },
     "Battle Familiar": {
-      effect: { duration: minutes(60), endsWhen: ["sourceDead"], ...remind("Choose the form of the familiar.") },
+      effect: { duration: minutes(60), endsWhen: ["sourceDead"], afterwards: "The battle familiar disappears. Your own familiar only loses the form and what is left of its Temporary HP.", ...remind("Choose the form of the familiar.") },
       variants: choices(["Brute", "Flyer", "Stalker"], form => `Use Battle Familiar statistics for the slot, ${form} form. Rolls its own Initiative. Gone at 0 HP or when you die; recasting replaces it. Cast on your Find Familiar familiar, it keeps its own HP and gains Temporary HP equal to the new form's; the spell ends when they are gone.`),
     },
     "Catnap": {
@@ -1266,11 +1266,11 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Summon Dinosaur": {
-      effect: { duration: minutes(60), ...remind("Choose the kind of dinosaur.") },
+      effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Choose the kind of dinosaur.") },
       variants: choices(["Ankylosaur", "Triceratops", "Tyrannosaur"], form => summoned(`Dinosaur Spirit (${form})`)),
     },
     "Summon Plant": {
-      effect: { duration: minutes(60), ...remind("Choose the kind of plant.") },
+      effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Choose the kind of plant.") },
       variants: choices(["Fungus", "Tree", "Vine"], form => summoned(`Plant Spirit (${form})`)),
     },
     "Transfix": {
@@ -1319,9 +1319,9 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["action"], save(area, "con", effect("landed", "exhausted")))],
       },
-      effect: { duration: minutes(1), ...remind("A Magic action sends a 60-foot cone; failure adds 1 Exhaustion level, never above 4.") },
+      effect: { duration: minutes(1), afterwards: "Take back the Exhaustion levels it gave.", ...remind("A Magic action sends a 60-foot cone; failure adds 1 Exhaustion level, never above 4.") },
       variants: [
-        { name: "Exhausted", rules: { ...whileHeld, ...remind("Add 1 Exhaustion level per failure, never above 4, and take these levels back when the spell ends.") } },
+        { name: "Exhausted", rules: { ...whileHeld, ...remind("Add 1 Exhaustion level per failure, never above 4.") } },
       ],
     },
     "Wither and Bloom": {
@@ -1584,7 +1584,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           save(only(area, "beast", "giant", "humanoid", "monstrosity"), "wis", effect("landed"), { on: "landed", kind: "tempHp", amount: "byHand" }),
         ],
       },
-      effect: { duration: minutes(60), ...remind("A Beast of CR 0, the same for all. Keeps HP, Hit Point Dice, creature type, alignment and personality; no speech, spells or gear. Ends for a target whose Temporary HP are gone.") },
+      effect: { duration: minutes(60), endsWithoutTempHp: true, ...remind("A Beast of CR 0, the same for all. Keeps HP, Hit Point Dice, creature type, alignment and personality; no speech, spells or gear.") },
       note: "Temporary HP: the Beast's Hit Points.",
     },
     "Metamorphosis": {

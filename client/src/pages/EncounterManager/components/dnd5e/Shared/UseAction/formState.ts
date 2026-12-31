@@ -5,11 +5,13 @@ import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { CastResult } from "shared/domain/dnd5e/spellCast.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { castBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { bindCreature, bindLaterStep, bindUse, effectOf, paymentOptions, usableFeatures, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
-import { castingFeatures, useNotes as notesOn } from "shared/domain/encounters/dnd5e/useAction/notes.js";
+import { castingFeatures, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
 import { appliesDirectly, isFriend, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember, UsePayment, UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
@@ -51,6 +53,13 @@ function paymentsOf({ pick, sheet }: FormProps) {
   return { options: [], first: feature ? { kind: "pool", poolId: feature.poolId } as const : { kind: "none" } as const };
 }
 
+/** What a note may say of somebody. Another's HP stays with the GM. */
+function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals" | "incapacitated"> {
+  const status = getVitalStatus(member), told = member.inGrave || board.hpDisplay(member) === "exact";
+  return { incapacitated: member.conditions?.some(isIncapacitatingCondition),
+    ...(told && { vitals: member.inGrave ? "dead" : status === "stable" ? "dying" : status ?? "up" }) };
+}
+
 /** Everything the form shows and may do, worked out anew from the draft, the sheet and the board. */
 export function useForm(props: FormProps) {
   const { board, targets, actor, pick, sheet } = props;
@@ -69,7 +78,7 @@ export function useForm(props: FormProps) {
   const { pins } = stored;
   const { options, first } = paymentsOf(props);
   const later = pick.kind === "laterStep";
-  const app = later ? board.effects?.applications.find(({ id }) => id === pick.applicationId) : undefined;
+  const app = later ? castBehind(board.effects, pick) : undefined;
   const spell = app?.active?.spell ?? props.spell;
   const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
   const read = props.spell && { id: props.spell.id, revision: props.spell.revision };
@@ -150,7 +159,7 @@ export function useForm(props: FormProps) {
   const endedHere = new Set(intent.replaces?.applications.map(({ id }) => id));
   const notes = bound && resolution.ok ? notesOn(bound, intent, resolved, people.map(member => ({
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
-    alive: board.hpDisplay(member) === "exact" && !member.inGrave && ![ "dead", "down" ].includes(getVitalStatus(member) ?? ""),
+    ...vitalsOf(board, member),
     effects: unique((board.effects?.applications ?? []).filter(left => !endedHere.has(left.id) && left.recipients.some(row => row.instanceId === member.instanceId && !row.dormant))
       .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound) : []) : [];
 
@@ -241,7 +250,7 @@ export function useForm(props: FormProps) {
     pending: !!draft.pending, choice: leaves.length ? choice : undefined,
     left: effect && bound ? effectOf(bound, stored.variant ?? undefined) : undefined,
     ends: holds && (replacedHold(board, actor.instanceId)?.description
-      ?? ([...holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held))),
+      ?? ([...unique(holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held)))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
     addedIndex: addedStep(cast),
     problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, hpMoved, endsMoved, paymentIssue, holdMoved, raises, limitOf: (step: number) => targetLimit(cast.steps[step], scale),

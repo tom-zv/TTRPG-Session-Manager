@@ -367,6 +367,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         read.add(`markDrop:${id}`);
         write.add(`markDrop:${id}`);
       }
+      for (const id of keys.followUps ?? []) {
+        read.add(`followUp:${id}`);
+        write.add(`followUp:${id}`);
+      }
       // A fall records the current turn for the older printing. Simply retiring a drop reads no turn.
       if (event.values.kind === "moveMark" || resolved.markDrops?.length) read.add("turn");
       for (const id of keys.legacy) write.add(`legacy:${id}`);

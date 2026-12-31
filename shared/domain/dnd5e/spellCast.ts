@@ -62,7 +62,8 @@ export type CastResult = { on: "always" | "landed" | "resisted" } & (
 );
 
 export interface Amount {
-  dice?: Growing & { sides: number };
+  /** `orSides`: a bigger die that takes its place at times. The spell's note says when. */
+  dice?: Growing & { sides: number; orSides?: number };
   flat?: Growing;
   /** Adds the caster's spellcasting ability modifier. */
   modifier?: true;
@@ -79,8 +80,19 @@ export interface SpellEffect extends SpellEffectRules {
   duration: EffectDuration;
   /** Parts or choices of the effect. Each replaces the fields it names. */
   variants?: { key: string; name: string; rules: SpellEffectRules & NoConcentration }[];
+  /** It ends on a creature that has used up its temporary Hit Points. */
+  endsWithoutTempHp?: true;
+  /** What is left of its temporary Hit Points goes when it ends. */
+  losesTempHp?: true;
+  /** What the table does once it has ended and no step can say. */
+  afterwards?: string;
   /** What a higher slot changes, from that slot level up to the next entry. */
   bySlot?: ({ from: number; duration?: EffectDuration } & NoConcentration)[];
+}
+
+/** The part of an effect that lies on a creature, without what the spell says about slots and its end. */
+export function lyingRules({ bySlot: _bySlot, endsWithoutTempHp: _spent, losesTempHp: _left, afterwards: _afterwards, ...rules }: SpellEffect) {
+  return rules;
 }
 
 export type SpellEffectRules = Pick<EffectRules, "duration" | "conditions" | "saves" | "endsWhen" | "reminders">;
@@ -90,13 +102,16 @@ interface NoConcentration { concentration?: false }
 export const CAST_ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 export type CastAbility = typeof CAST_ABILITIES[number];
 
-/** `enters`: a creature comes into the area or the area comes over it. `trigger`: another moment the text names. */
+/**
+ * `enters`: a creature comes into the area or the area comes over it. `trigger`: another moment the text names.
+ * `ends`: the spell has ended on a creature, and this follows.
+ */
 export const MOMENTS = [
   "cast", "enters", "targetTurnStart", "targetTurnEnd", "casterTurnStart", "casterTurnEnd",
-  "action", "bonusAction", "reaction", "trigger",
+  "action", "bonusAction", "reaction", "trigger", "ends",
 ] as const;
 export type Moment = typeof MOMENTS[number];
-/** While the spell lasts. Its steps then are opened from the active effect that the cast left. */
+/** While the spell lasts, or right after it. Its steps are opened from the active effect that the cast left, or from the notice that it ended. */
 export type LaterMoment = Exclude<Moment, "cast">;
 export const LATER_MOMENTS = MOMENTS.filter((moment): moment is LaterMoment => moment !== "cast");
 
@@ -122,8 +137,12 @@ const test = variants("kind", {
   hp: object({ kind: oneOf("hp"), atMost: whole(1) }),
 });
 
-const amount = object({ dice: optional(growing(1, { sides: whole(2) })), flat: optional(growing(0)), modifier: flag },
-  (value, path) => when(Object.keys(value).length > 0, path, "Expected dice, a number or the modifier."));
+const amount = object({ dice: optional(growing(1, { sides: whole(2), orSides: optional(whole(3)) })), flat: optional(growing(0)), modifier: flag },
+  (value, path) => {
+    const { dice } = value as Amount;
+    return [...when(Object.keys(value).length > 0, path, "Expected dice, a number or the modifier."),
+      ...when(dice?.orSides === undefined || dice.orSides > dice.sides, at(at(path, "dice"), "orSides"), "Expected a bigger die.")];
+  });
 const recovery: Check = (value, path) => value === "full" || value === "byHand" ? [] : amount(value, path);
 
 const base = { on: oneOf("always", "landed", "resisted") };
@@ -167,24 +186,26 @@ const anything: Check = () => [];
 const rules = { duration: optional(anything), conditions: optional(anything), saves: optional(anything), endsWhen: optional(anything), reminders: optional(anything) };
 const off = optional(oneOf(false));
 
+const note: Check = (value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.note && value === value.trim(),
+  path, `Expected a trimmed text of 1 to ${LIMITS.note} characters.`);
+
 const effect = object({
   ...rules,
   duration: (value, path) => when(value !== undefined, path, "Say how long it lasts."),
   variants: optional(list(object({ key: anything, name: anything, rules: object({ ...rules, concentration: off }) }), 1)),
   bySlot: optional(list(object({ from: whole(2), duration: optional(anything), concentration: off }), 1, 8)),
-}, ({ bySlot, ...value }, path) => {
-  const bands = (bySlot ?? []) as NonNullable<SpellEffect["bySlot"]>;
+  endsWithoutTempHp: flag, losesTempHp: flag, afterwards: optional(note),
+}, (value, path) => {
+  const left = value as unknown as SpellEffect;
+  const bands = left.bySlot ?? [];
   return [
-    ...engine(value, path),
+    ...engine(lyingRules(left), path),
     ...bands.flatMap(({ from, duration }, index) => [
       ...when(from <= 9 && (index === 0 || from > bands[index - 1].from), at(at(at(path, "bySlot"), index), "from"), "Expected rising slot levels up to 9."),
       ...engine({ duration }, at(at(path, "bySlot"), index)),
     ]),
   ];
 });
-
-const note: Check = (value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.note && value === value.trim(),
-  path, `Expected a trimmed text of 1 to ${LIMITS.note} characters.`);
 
 const cast = object({ steps: list(step, 0, LIMITS.steps), effect: optional(effect), note: optional(note) }, (value, path) => {
   const { steps, effect: left } = value as unknown as SpellCast;

@@ -1,3 +1,4 @@
+import type { CastResult } from "shared/domain/dnd5e/spellCast.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { stepName, testText } from "shared/domain/dnd5e/spellCastText.js";
 import { Button } from "src/components/Button/Button.js";
@@ -35,12 +36,21 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const name = stepName(cast.steps[index]);
   const titled = steps.length > 1;
   const title = self ? "On the caster" : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
-  const facts = test && [test.kind === "attack" && form.pick.kind !== "spell" ? `${titleCase(test.reach)} attack` : testText(test), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
+  const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
     return member ? [{ row, ...savingThrow(member, test.ability) }] : [];
   }) : [];
   const markAll = (outcome: "landed" | "resisted") => form.editRows(row => row.step === index ? { outcome, rolled: undefined } : undefined);
+  /** Results with the same types to choose from are one roll of the spell, so its type is chosen once, beside the first that is asked. */
+  const typed = new Set<string>();
+  const typeOf = ({ damageTypes: types }: Extract<CastResult, { kind: "damage" }>) => {
+    const list = JSON.stringify(types), all = results.flatMap((other, at) => other.kind === "damage" && JSON.stringify(other.damageTypes) === list ? [totalKey(index, at)] : []);
+    if (types.length < 2 || typed.has(list)) return undefined;
+    typed.add(list);
+    return <TypeSelect types={types} value={all.map(key => use.totals[key]?.damageType).find(Boolean)} change={damageType => form.edit({ totals: { ...use.totals,
+      ...Object.fromEntries(all.map(key => [key, { text: use.totals[key]?.text ?? "", damageType }])) } })} />;
+  };
   const rollable = savers.filter(({ row, dice }) => dice && !row.outcome);
 
   return <section className={s.step} aria-label={titled ? title : "Targets"}>
@@ -53,8 +63,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
     {results.map((result, at) => {
       if (!hasAmount(result)) return null;
       const dice = rolls(result, scale), key = totalKey(index, at), total = use.totals[key];
-      const types = result.kind === "damage" && result.damageTypes.length > 1 ? result.damageTypes : undefined;
-      const type = types && <TypeSelect types={types} value={total?.damageType} change={damageType => form.edit({ totals: { ...use.totals, [key]: { text: total?.text ?? "", damageType } } })} />;
+      const type = result.kind === "damage" && (each || asksTotal(cast.steps[index], at, rows, form.markOf)) && typeOf(result);
       const shared = "shared" in result && !!result.shared;
       if (each || shared && !dice?.count) {
         const given = shared ? resolved.reduce((sum, row) => sum + Number(row.heal ?? row.tempHp?.amount ?? 0), 0) : 0;

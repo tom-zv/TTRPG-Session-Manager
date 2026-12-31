@@ -1,6 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { http } from "msw";
 import { expect, test, vi } from "vitest";
-import { board, choose, copy, formOf, GOBLIN, mark, open, ORC, PC, socket, spending, table, type, used, useSpell } from "./useFormHarness.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { blocks, board, choose, copy, formOf, GOBLIN, mark, open, ORC, PC, pc, socket, spending, table, type, used, useSpell, type User } from "./useFormHarness.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -252,4 +255,69 @@ test("the GM brings back somebody from the Grave, who is offered for nothing els
   await user.click(form.getByRole("button", { name: "Remove added result" }));
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toMatchObject([{ intent: { actor: copy(PC), rows: [{ target: copy(ORC) }], added: [] } }]));
+});
+
+test("a lost connection gives an unsent use back as it was, and sends nothing", async () => {
+  const { user } = open("phone");
+  const form = await useSpell(user, "Cure Wounds");
+  await choose(user, form, "Neris");
+  await type(user, form.getByRole("textbox", { name: "Healing" }), "11");
+  act(() => socket().serverDisconnect());
+  expect(await screen.findByText(/Your unsent action comes back/)).toBeInTheDocument();
+  act(() => socket().serverConnect());
+  const again = await formOf("Cure Wounds");
+  expect(again.getByRole("textbox", { name: "Healing" })).toHaveDisplayValue("11");
+  expect(screen.queryByText(/Your unsent action comes back/)).toBeNull();
+  expect(used()).toEqual([]);
+  await user.click(again.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ target: copy(PC) }], totals: [{ amount: 11 }] } }]));
+});
+
+test("a lost connection gives nothing back to a player who no longer controls the caster", async () => {
+  const { user } = open("phone");
+  const form = await useSpell(user, "Cure Wounds");
+  await type(user, form.getByRole("textbox", { name: "Healing" }), "11");
+  act(() => socket().serverDisconnect());
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...pc, controllerRevision: 3, controllerUserIds: [] }, ...blocks.slice(1)] })));
+  act(() => { socket().serverConnect(); socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }); });
+  expect(await screen.findByText("You no longer control a combatant here. Your unsent action was canceled.")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Cure Wounds" })).toBeNull();
+  expect(used()).toEqual([]);
+});
+
+test("two damage results with the same types ask for one type", async () => {
+  const { user } = open("gm");
+  const form = await useSpell(user, "Chaos", "gm");
+  await choose(user, form, "Goblin");
+  await user.click(mark(form, "Goblin", "Hit"));
+  await user.selectOptions(form.getByRole("combobox", { name: /Damage type/ }), "cold");
+  const [first, second] = form.getAllByRole("textbox", { name: /damage/i });
+  await type(user, first, "9");
+  await type(user, second, "4");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ results: [{ amount: 9, damageType: "cold" }, { amount: 4, damageType: "cold" }] }] } }]));
+});
+
+async function useOnRow(user: User, name: string) {
+  await user.click((await screen.findAllByRole("button", { name: new RegExp(name) })).find(row => row.hasAttribute("aria-pressed"))!);
+  await user.click(within(await screen.findByRole("group", { name: `Actions for ${name}` })).getByRole("button", { name: "Use" }));
+  await user.click(await screen.findByRole("button", { name: /^Cure Wounds/ }));
+  return formOf("Cure Wounds");
+}
+
+test("Use on the caster's own row starts with nobody, and the caster can still be chosen", async () => {
+  const { user } = open("phone", false);
+  const form = await useOnRow(user, "Neris Voss");
+  expect(form.getByText("0 of 1")).toBeVisible();
+  await choose(user, form, "Neris");
+  await type(user, form.getByRole("textbox", { name: "Healing" }), "11");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ target: copy(PC) }] } }]));
+});
+
+test("Use on another creature's row starts with that creature", async () => {
+  const { user } = open("phone", false);
+  const form = await useOnRow(user, "Goblin");
+  expect(form.getByText("1 of 1")).toBeVisible();
+  expect(form.getByText("Goblin")).toBeVisible();
 });

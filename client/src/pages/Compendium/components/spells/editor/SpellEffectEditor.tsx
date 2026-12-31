@@ -1,5 +1,5 @@
 import React from "react";
-import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import { lyingRules, type SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import { Button } from "src/components/Button/Button.js";
 import { FiTrash2 } from "react-icons/fi";
 import { replaceAt } from "../../effects/effectDraft.js";
@@ -53,6 +53,26 @@ const SlotBands: React.FC<{ effect: SpellEffect; level: number; error?: string; 
   );
 };
 
+/** What follows once it has ended. The board then tells the table. */
+const EndFields: React.FC<{ effect: SpellEffect; error?: string; change: (patch: Partial<SpellEffect>) => void }> = ({ effect, error, change }) => (
+  <section className={effectStyles.rule}>
+    <header><h4>End</h4><p>What the table is told when it ends</p></header>
+    {error && <p role="alert" className={effectStyles.error}>{error}</p>}
+    <label className={browser.toggle}>
+      <input type="checkbox" checked={!!effect.endsWithoutTempHp} onChange={event => change({ endsWithoutTempHp: event.target.checked || undefined })} />
+      Ends when its temporary HP are used up
+    </label>
+    <label className={browser.toggle}>
+      <input type="checkbox" checked={!!effect.losesTempHp} onChange={event => change({ losesTempHp: event.target.checked || undefined })} />
+      Temporary HP that are left go when it ends
+    </label>
+    <label className={effectStyles.field}>
+      What to do then
+      <textarea rows={2} maxLength={300} value={effect.afterwards ?? ""} onChange={event => change({ afterwards: event.target.value || undefined })} />
+    </label>
+  </section>
+);
+
 /**
  * What the spell leaves, in the rule fields of the Effect editor. A new one lasts as long as the spell's Duration
  * says. Nothing reaches the draft until the shared validator passes it.
@@ -67,8 +87,9 @@ export const SpellEffectEditor: React.FC = () => {
     setIssue(null);
   };
   const apply = () => {
-    const { bySlot, ...rules } = effect;
-    const found = findIssue({ name: "Effect", ...rules });
+    const { bySlot, afterwards, ...rest } = effect, text = afterwards?.trim();
+    const rules = { ...rest, ...(text && { afterwards: text }) };
+    const found = findIssue({ name: "Effect", ...lyingRules(rules) });
     if (found) {
       setShownKey(found.key);
       setIssue(found);
@@ -76,7 +97,7 @@ export const SpellEffectEditor: React.FC = () => {
     }
     const placed = placeEffect(draft.cast, bySlot?.length ? { ...rules, bySlot } : rules);
     if (placed.ok) return commit({ cast: placed.cast }) === undefined;
-    // Only the slot levels are left to refuse, and they are beside the base's rules.
+    // Only the slot levels and the text for its end are left to refuse, and they are beside the base's rules.
     const [{ path, message }] = placed.issues;
     setShownKey("");
     setIssue({ field: path.split(".")[0], message: path.endsWith(".duration") ? "Higher slots: enter how long it lasts, as a whole number." : message });
@@ -91,6 +112,7 @@ export const SpellEffectEditor: React.FC = () => {
             <SlotBands effect={effect} level={Number(draft.level)} error={issue?.field === "bySlot" ? issue.message : undefined}
               change={bySlot => change({ bySlot })} />
           )}
+          {shownKey === "" && <EndFields effect={effect} error={issue?.field === "afterwards" ? issue.message : undefined} change={change} />}
         </section>
       </div>
     </PopoverForm>

@@ -47,6 +47,10 @@ const SPELLS = {
   ], effect: { duration: { kind: "manual" } } } },
   bane: { level: 1, cast: { steps: [{ targets: some, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, variants: [{ key: "slow", name: "Slow", rules: {} }, { key: "weak", name: "Weak", rules: {} }] } } },
+  rush: { level: 3, concentration: true, cast: { steps: [
+    { targets: some, test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["ends"], targets: some, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
+  ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: { concentration: false, conditions: [{ name: "incapacitated" }] } }] } } },
   Darkness: { level: 2, concentration: true, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } } },
 } satisfies Record<string, { level: number; concentration?: true; cast: SpellCast }>;

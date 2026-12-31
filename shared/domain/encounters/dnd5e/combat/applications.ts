@@ -3,6 +3,7 @@ import { conditionEndings, type StandardCondition } from "shared/domain/dnd5e/ef
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState, SpellRider } from "./effectsState.js";
+import { settleFollowUp } from "./followUps.js";
 import { linkedDamage, settleDamage } from "./linkedDamage.js";
 import type { RosterState } from "./rosterTypes.js";
 import { isExtraTurn } from "./turnSlots.js";
@@ -46,7 +47,9 @@ export type EffectChange =
   | { type: "noDamage"; dueId: number; recipientIds: number[] }
   | { type: "endConcentration"; instanceId: number }
   | { type: "stand"; instanceId: number }
-  | { type: "removeLegacy"; id: number };
+  | { type: "removeLegacy"; id: number }
+  /** What followed the end of a spell is done, or the table waves it off. Without `instanceIds` for everybody on the notice. */
+  | { type: "followed"; followUpId: number; instanceIds?: number[] };
 
 function fixedSaves(saves: EffectSnapshot["saves"]): EffectPreset["saves"] {
   return saves.map(({ dc, ...save }) => ({
@@ -476,6 +479,9 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
   } else if (change.type === "stand") {
     if (!draft.fallenProne.includes(change.instanceId) || projectEffects(state, change.instanceId).badges.has("unconscious")) return null;
     draft.fallenProne = draft.fallenProne.filter(id => id !== change.instanceId);
+  } else if (change.type === "followed") {
+    if (!draft.followUps?.some(row => row.id === change.followUpId)) return null;
+    settleFollowUp(draft, change.followUpId, change.instanceIds);
   } else if (change.type === "removeLegacy") {
     const fact = draft.legacy.find(item => item.id === change.id);
     if (!fact || fact.condition.carry) return null;
@@ -565,6 +571,11 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
   draft.manualConcentration = draft.manualConcentration.filter(id => members.has(id));
   draft.fallenProne = draft.fallenProne.filter(id => members.has(id));
   draft.legacy = draft.legacy.filter(fact => members.has(fact.instanceId));
+  const gone = after.entityStates.filter(row => row.inGrave).map(row => row.instanceId);
+  for (const { id, instanceIds } of draft.followUps ?? []) {
+    const over = instanceIds.filter(member => !members.has(member) || gone.includes(member));
+    if (over.length) settleFollowUp(draft, id, over);
+  }
   for (const app of draft.applications) {
     if (app.buried) setBuried(app, app.buried.filter(turn => members.has(turn.instanceId) &&
       (!deployed.has(turn.instanceId) || outlastsReserve(turn, after))));

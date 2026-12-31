@@ -165,7 +165,7 @@ test("notes name what the table should look at and refuse nothing", () => {
 test("notes name a step without targets and somebody who is not dead, and an effect once for each creature", () => {
   const raise: CastStep = { ...heal, results: [{ on: "always", kind: "life", becomes: "alive" }] };
   const told = (cast: SpellCast, use: UseIntent) => useNotes({ ...scale(), name: "Bolt", cast, concentration: false, command: null }, use, rowsOf(cast, use).steps, [
-    { instanceId: 2, name: "Mira", effects: [], alive: true }, { instanceId: 3, name: "Ooze", effects: ["Blade Ward"] }]).map(note => note.text);
+    { instanceId: 2, name: "Mira", effects: [], vitals: "up" }, { instanceId: 3, name: "Ooze", effects: ["Blade Ward"] }]).map(note => note.text);
   const hits = [foe, foe].map(target => ({ step: 0, target, outcome: "resisted" as const }));
   expect(told({ steps: [bolt, area] }, intent({ rows: hits }))).toEqual(["No targets for the Dexterity save.", "May change this: Blade Ward on Ooze."]);
   expect(told({ steps: [bolt] }, intent())).toEqual([]);
