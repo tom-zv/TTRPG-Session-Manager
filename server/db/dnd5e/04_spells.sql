@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS dnd5e.spells (
     duration VARCHAR(64) NOT NULL,              -- 'Instantaneous', 'Concentration, up to 1 minute', 'Until dispelled'
     description TEXT NOT NULL,                  -- rich text: blank-line blocks, **Lead-in.**, '- ' lists, '| a | b |' tables, {@spell} tags
     higher_levels TEXT NULL,                    -- same format; heading depends on level (cantrip upgrade / higher-level slot)
+    -- What a cast does and leaves (shared SpellCast). An import, reset or edit replaces it; an edit that leaves it out keeps it.
+    cast_rules JSON NOT NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 1,   -- advances on every content change, so a reviewed cast notices an edit
     -- Import provenance. Every import refreshes the first two, also when it leaves the live columns alone.
     official JSON NULL,                            -- the spell as last imported, as a SpellInput; restored by a reset
     import_revision VARCHAR(64) NULL,              -- upstream commit SHA (or input hash) of that import
@@ -43,6 +46,7 @@ CREATE TABLE IF NOT EXISTS dnd5e.spells (
     UNIQUE KEY uq_spells_live_name_source ((IF(deleted_at IS NULL, name, NULL)), source),
     INDEX idx_spells_name_source (name, source),
     INDEX idx_spells_level (level),
+    CONSTRAINT chk_spells_cast_rules CHECK (JSON_TYPE(cast_rules) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(cast_rules, '$.steps')) <=> 'ARRAY'),
     CONSTRAINT fk_spells_derived_from FOREIGN KEY (derived_from_id) REFERENCES dnd5e.spells (id) ON DELETE SET NULL
 );
 

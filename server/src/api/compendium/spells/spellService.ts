@@ -13,6 +13,7 @@ import {
   SPELL_LIMITS, buildSpellLookup, resolveSpell, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellLists,
   type SpellListsChange, type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
 } from "shared/domain/dnd5e/spell.js";
+import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { notifyRenameRepair, planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
@@ -211,7 +212,7 @@ async function insertHomebrew(
 // A new spell is in every campaign or in the listed ones, which include the campaign it is created
 // in, and the answer reads it there. `derivedFromId` (a duplicate's full input, see
 // SpellDuplicateRequest) must be a spell the viewer can write, as for a short duplicate; it is
-// recorded and nothing else is read from it.
+// recorded, and its cast is kept where the input has none.
 async function createSpell(
   input: SpellInput, placement: CompendiumPlacement, viewer: SpellViewer, derivedFromId?: number,
 ): Promise<SpellWithTags> {
@@ -219,9 +220,9 @@ async function createSpell(
     throw new ValidationError("A new spell's campaigns must include the campaign it is created in.");
   }
   return withTransaction(dnd5ePool, async connection => {
-    if (derivedFromId !== undefined) await lockInScope(connection, derivedFromId, viewer);
+    const original = derivedFromId === undefined ? undefined : (await lockInScope(connection, derivedFromId, viewer)).locked.spell;
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
-    return requireSpell(connection, await insertHomebrew(connection, spellInputToDb(input), placement, derivedFromId), viewer);
+    return requireSpell(connection, await insertHomebrew(connection, spellInputToDb(input, original?.cast_rules), placement, derivedFromId), viewer);
   });
 }
 
@@ -298,7 +299,7 @@ async function writeSpell(
 }
 
 /** Marks an imported spell as edited. An unchanged snapshot writes nothing. */
-const updateSpell = (id: number, input: SpellInput, viewer: SpellViewer) => writeSpell(id, viewer, true, () => spellInputToDb(input));
+const updateSpell = (id: number, input: SpellInput, viewer: SpellViewer) => writeSpell(id, viewer, true, ({ spell }) => spellInputToDb(input, spell.cast_rules));
 
 async function getOfficial(id: number, viewer: SpellViewer): Promise<SpellInput> {
   return withReadSnapshot(dnd5ePool, async connection => {
@@ -310,9 +311,12 @@ async function getOfficial(id: number, viewer: SpellViewer): Promise<SpellInput>
 }
 
 /** Restores the official version. Spell lists, campaigns and visibility stay. */
-const resetSpell = (id: number, viewer: SpellViewer) => writeSpell(id, viewer, false, ({ official, locally_edited }) => {
+const resetSpell = (id: number, viewer: SpellViewer) => writeSpell(id, viewer, false, ({ official, locally_edited, spell }) => {
   if (!official) throw noOfficial();
-  return locally_edited ? spellInputToDb(official) : null;
+  if (!locally_edited) return null;
+  const cast = official.cast && validateSpellCast(official.cast, "cast");
+  if (cast && !cast.ok) throw new HttpError(409, "The official version has cast rules this app no longer reads. Import the spells again.");
+  return spellInputToDb(official, spell.cast_rules);
 });
 
 /** See CompendiumVisibilityInput. */

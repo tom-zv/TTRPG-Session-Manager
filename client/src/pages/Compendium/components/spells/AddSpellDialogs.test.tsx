@@ -24,7 +24,7 @@ const spell: Spell = {
   id: 7, name: "Fireball", source: "XPHB", level: 3, school: "evocation", ritual: false, concentration: false,
   castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: false }, materialConsumed: false,
   range: "150 feet", rangeFeet: 150, duration: "Instantaneous", description: "A bright streak.", classes: [], damageTypes: [],
-  saves: [], conditions: [], aliases: [], locallyEdited: false,
+  saves: [], conditions: [], aliases: [], cast: { steps: [] }, revision: 1, locallyEdited: false,
 };
 
 /** The spell page opens these dialogs for a signed-in GM; the providers remount their tree at sign-in. */

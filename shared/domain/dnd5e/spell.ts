@@ -2,6 +2,7 @@ import { isCompendiumId, type CompendiumCampaignsInput, type CompendiumPlacement
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 import type { PcCatalogKind } from "../../DTO/pcCatalog/types.js";
 import type { RenameResult } from "./references.js";
+import { validateSpellCast, type SpellCast } from "./spellCast.js";
 
 /** The built-in codes of the `spellSchool` vocabulary; the GM can add more. */
 export const SPELL_SCHOOLS = [
@@ -84,6 +85,8 @@ export interface Spell extends Omit<SpellSummary, "gm"> {
   higherLevels?: string;      // rich text; heading depends on level
   conditions: string[];
   attack?: SpellAttackKind;
+  cast: SpellCast;
+  revision: number;           // advances on every content change
   locallyEdited: boolean;     // an imported spell changed in the app (origin `edited`); never a homebrew one
   derivedFromId?: number;     // GM only: the spell this one was duplicated from
   gm?: SpellGmState;
@@ -130,8 +133,8 @@ export interface SpellCreateRequest extends SpellInput {
 /**
  * The POST /api/dnd5e/spells/:id/duplicate body: the short form, or (recognised by its `placement`) a
  * full SpellCreateRequest, validated as POST /spells validates it. A full input makes the spell
- * POST /spells would make from it, plus `derivedFromId` :id; nothing else (spell lists included) comes
- * from the original. This is how a "Duplicate as homebrew" draft is saved.
+ * POST /spells would make from it, plus `derivedFromId` :id and, where it has no `cast`, the original's; nothing
+ * else (spell lists included) comes from the original. This is how a "Duplicate as homebrew" draft is saved.
  */
 export type SpellDuplicateRequest = SpellDuplicateInput | SpellCreateRequest;
 
@@ -270,6 +273,8 @@ export interface SpellInput {
   conditions: string[];
   attack?: SpellAttackKind;
   aliases: string[];
+  /** Without it an edit keeps the stored one, and a new spell has nothing to record. */
+  cast?: SpellCast;
 }
 
 // Field limits, matching dnd5e.spells and dnd5e.spell_tags.
@@ -365,6 +370,10 @@ export function validateSpellInput(input: unknown, schools: readonly string[] = 
   list("aliases", "Aliases");
   if (input.attack !== undefined && input.attack !== "melee" && input.attack !== "ranged") {
     issue("attack", "Spell attack must be melee or ranged.");
+  }
+  if (input.cast !== undefined) {
+    const cast = validateSpellCast(input.cast, "cast");
+    if (!cast.ok) issues.push(...cast.issues);
   }
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: input as unknown as SpellInput };
 }

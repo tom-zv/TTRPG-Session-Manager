@@ -117,7 +117,8 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
       }
       const out = transform5eToolsSpell(structuredClone(record) as unknown as Parameters<typeof transform5eToolsSpell>[0], lookup, replacements);
       out.warnings.forEach(message => issue(id, message));
-      result.rows.push({ id, raw: record, out: { ...out.spell, tags: out.tags } });
+      // What a cast does is read from the text, not copied from a field. spellRules.test.ts checks its written rules.
+      result.rows.push({ id, raw: record, out: { ...out.spell, cast_rules: undefined, tags: out.tags } });
     }
   } else if (kind === "creature") {
     const raw = rawRecords(files, kind).map(entry => structuredClone(entry.record)) as unknown as Parameters<typeof prepareBestiary>[0];

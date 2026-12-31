@@ -131,7 +131,7 @@ export function catalogSpell(summary: SpellSummary): Spell {
   delete (rest as SpellSummary).gm;
   return {
     ...rest, range: "120 feet", materialConsumed: false, duration: "Instantaneous",
-    description: `${summary.name}: the catalog's rules text.`, conditions: [], locallyEdited: false,
+    description: `${summary.name}: the catalog's rules text.`, conditions: [], cast: { steps: [] }, revision: 1, locallyEdited: false,
   };
 }
 

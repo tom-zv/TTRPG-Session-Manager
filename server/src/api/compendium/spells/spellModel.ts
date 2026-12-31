@@ -63,9 +63,10 @@ const WRITE_COLUMNS = [
   "duration",
   "description",
   "higher_levels",
+  "cast_rules",
 ] as const satisfies ReadonlyArray<keyof SpellWriteDB>;
 
-const writeValues = (spell: SpellWriteDB) => WRITE_COLUMNS.map(column => spell[column]);
+const writeValues = (spell: SpellWriteDB) => WRITE_COLUMNS.map(column => column === "cast_rules" ? JSON.stringify(spell[column]) : spell[column]);
 
 /** The live spell with this name and source. */
 export async function findSpellIdByNameSource(db: Queryable, name: string, source: string): Promise<number | undefined> {
@@ -123,7 +124,7 @@ export async function softDeleteSpell(db: Queryable, id: number): Promise<void> 
   await db.execute("UPDATE dnd5e.spells SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [id]);
 }
 
-// locallyEdited: true for edits made in the app, false when an import overwrites the row.
+// For content that changed: it advances the revision. locallyEdited: true for edits made in the app, false when an import overwrites the row.
 export async function updateSpell(
   db: Queryable,
   id: number,
@@ -131,7 +132,7 @@ export async function updateSpell(
   locallyEdited: boolean
 ): Promise<void> {
   await db.execute(
-    `UPDATE dnd5e.spells SET ${WRITE_COLUMNS.map(column => `${column} = ?`).join(", ")}, locally_edited = ? WHERE id = ?`,
+    `UPDATE dnd5e.spells SET ${WRITE_COLUMNS.map(column => `${column} = ?`).join(", ")}, locally_edited = ?, revision = revision + 1 WHERE id = ?`,
     [...writeValues(spell), locallyEdited, id]
   );
 }
@@ -253,6 +254,7 @@ const mapWriteColumns = (row: RowDataPacket): SpellWriteDB => ({
   duration: row.duration as string,
   description: row.description as string,
   higher_levels: row.higher_levels as string | null,
+  cast_rules: row.cast_rules as SpellWriteDB["cast_rules"],
 });
 
 const mapSpellRow = (row: RowDataPacket): SpellDB => ({
@@ -260,6 +262,7 @@ const mapSpellRow = (row: RowDataPacket): SpellDB => ({
   ...mapWriteColumns(row),
   id: row.id as number,
   import_key: row.import_key as string | null,
+  revision: row.revision as number,
   derived_from_id: row.derived_from_id as number | null,
   locally_edited: Boolean(row.locally_edited),
   created_at: row.created_at as Date,

@@ -1,4 +1,5 @@
 import type { CompendiumViewer } from "../compendiumScope.js";
+import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { SpellCastingUnit, SpellInput, SpellSchool, SpellTagType } from "shared/domain/dnd5e/spell.js";
 
 // dnd5e.spells row, as written by the importer and the API.
@@ -24,6 +25,7 @@ export interface SpellWriteDB {
   duration: string;
   description: string;
   higher_levels: string | null;
+  cast_rules: SpellCast;
 }
 
 export type SpellViewer = CompendiumViewer;
@@ -39,6 +41,7 @@ export interface SpellScopeDB {
 export interface SpellDB extends SpellWriteDB, SpellScopeDB {
   id: number;
   import_key: string | null;
+  revision: number;
   locally_edited: boolean;
   derived_from_id: number | null;
   created_at: Date;

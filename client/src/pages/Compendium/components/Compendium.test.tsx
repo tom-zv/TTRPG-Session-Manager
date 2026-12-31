@@ -38,6 +38,8 @@ const detail = (spell: SpellSummary): Spell => ({
   duration: "Instantaneous",
   description: `${spell.name} description.`,
   conditions: [],
+  cast: { steps: [] },
+  revision: 1,
   locallyEdited: false,
 });
 

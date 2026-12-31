@@ -40,6 +40,8 @@ const fireball: Spell = {
   saves: ["dexterity"],
   conditions: [],
   aliases: [],
+  cast: { steps: [] },
+  revision: 1,
   locallyEdited: false,
 };
 
@@ -104,7 +106,7 @@ type Library = {
 function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; casters?: Record<number, string[]>; holdWrite?: Promise<void> } = {}): Library {
   const library: Library = { stored: new Map(spells.map(spell => [spell.id, spell])), writes: [] };
   let nextId = 100;
-  const fromInput = (id: number, input: SpellInput): Spell => ({ ...input, id, locallyEdited: true });
+  const fromInput = (id: number, input: SpellInput): Spell => ({ cast: { steps: [] }, revision: 2, ...input, id, locallyEdited: true });
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: [...library.stored.values()] })),
     http.get("/api/dnd5e/spells/:id", ({ params }) => {

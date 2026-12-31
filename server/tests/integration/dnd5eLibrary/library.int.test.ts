@@ -83,8 +83,8 @@ test("an existing Compendium record blocks re-coding or deleting its source", as
   const gm = await createGm();
   await registerSource(dnd5ePool, "  BRINE ");
   await dnd5ePool.execute(
-    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description)
-     VALUES ('Brine Ward', 'brine', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.')`,
+    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description, cast_rules)
+     VALUES ('Brine Ward', 'brine', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.', '{"steps":[]}')`,
   );
   const recode = await asToken(http.put(`${sourcesPath}/BRINE`), gm.token)
     .send({ code: "ASHES", name: "Ashes" }).expect(409);
@@ -118,8 +118,8 @@ test("a source or term used only by soft-deleted records can be deleted", async 
   const gm = await createGm();
   await registerSource(dnd5ePool, "GHOSTBOOK");
   await dnd5ePool.execute(
-    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description, deleted_at)
-     VALUES ('Ghost Ward', 'GHOSTBOOK', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.', NOW())`,
+    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description, cast_rules, deleted_at)
+     VALUES ('Ghost Ward', 'GHOSTBOOK', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.', '{"steps":[]}', NOW())`,
   );
   await asToken(http.post(`${damageTermsPath}/spectral`), gm.token).send({ label: "Spectral" }).expect(201);
   const [entity] = await dnd5ePool.execute<ResultSetHeader>("INSERT INTO core.entities (name) VALUES ('Wisp')");
@@ -139,8 +139,8 @@ test("the source list counts live records on each source", async () => {
   const gm = await createGm();
   await registerSource(dnd5ePool, "TALLYBOOK");
   const insertSpell = (name: string, deleted: boolean) => dnd5ePool.execute(
-    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description, deleted_at)
-     VALUES (?, 'tallybook', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.', ${deleted ? "NOW()" : "NULL"})`,
+    `INSERT INTO dnd5e.spells (name, source, level, school, casting_time, casting_unit, range_text, duration, description, cast_rules, deleted_at)
+     VALUES (?, 'tallybook', 0, 'abjuration', '1 action', 'action', 'Self', 'Instantaneous', 'A ward.', '{"steps":[]}', ${deleted ? "NOW()" : "NULL"})`,
     [name],
   );
   await insertSpell("Tally One", false);

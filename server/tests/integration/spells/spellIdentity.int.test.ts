@@ -27,7 +27,7 @@ const input = (patch: Partial<SpellInput> = {}): SpellInput => ({
   description: 'A lance of fire.', classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], ...patch,
 });
 // The GM form's snapshot of a spell.
-const asInput = ({ id: _id, gm: _gm, origin: _origin, formerly: _formerly, derivedFromId: _derived, locallyEdited: _edited, ...spell }: Spell): SpellInput => spell;
+const asInput = ({ id: _id, gm: _gm, origin: _origin, formerly: _formerly, derivedFromId: _derived, locallyEdited: _edited, revision: _revision, ...spell }: Spell): SpellInput => spell;
 
 const upstream = (name = 'Fireball', text = 'A bright streak.', patch: FiveEToolsSpell = {}): FiveEToolsSpell => ({
   name, source: 'XPHB', page: 274, level: 3, school: 'V',
@@ -113,7 +113,7 @@ describe('renaming a spell', () => {
     expect(spell.name).toBe('Cinder Spear');
     expect(renamed).toEqual({ entities: 1, items: 1, spells: 1, options: 0, characters: 0, total: 3 });
     expect(await monsterSpells(mage.templateId)).toEqual([{ spellId: lance.id, name: 'Cinder Spear', source: 'homebrew' }]);
-    expect((await read(storm.id)).description).toBe('Many an {@spell Cinder Spear|homebrew} falls.');
+    expect(await read(storm.id)).toMatchObject({ description: 'Many an {@spell Cinder Spear|homebrew} falls.', revision: 2 });
     const item = (await asToken(http.get(`/api/dnd5e/items/${wand.id}`), gm.token).expect(200)).body as { item: Item };
     expect(item.item.details.spells).toEqual([{ name: 'Cinder Spear', source: 'homebrew' }]);
 
@@ -683,13 +683,61 @@ describe('official versions, copies and usage', () => {
     expect(await read(id)).toMatchObject({ origin: 'edited', description: 'Our table’s fire.' });
     expect((await get<{ spell: SpellInput }>(`/${id}/official`)).spell).toEqual(asInput(imported));
     await post(`/${id}/reset`).expect(200);
-    expect(await read(id)).toEqual(imported);
+    expect(await read(id)).toEqual({ ...imported, revision: 3 });
     expect(await lists(id)).toEqual([option.id]);
 
     const homebrew = await create();
     await post(`/${homebrew.id}/reset`).expect(409);
     await asToken(http.get(`${path}/${homebrew.id}/official`), player.token).expect(403);
     await asToken(http.post(`${path}/${id}/reset`), player.token).expect(403);
+  });
+
+  test('what a cast does is imported, kept by an edit without it, copied by a duplicate and restored by a reset', async () => {
+    const { post, put, read, list } = await setup();
+    const blast = upstream('Fireball', 'Each creature in the area makes a Dexterity saving throw, taking {@damage 8d6} Fire damage on a failed save or half as much damage on a successful one.');
+    await importSpells([blast]);
+    const [{ id }] = await list();
+    const { cast: imported, ...rest } = asInput(await read(id));
+    expect(imported).toEqual({ steps: [{
+      targets: { who: 'creatures', count: null }, test: { kind: 'save', ability: 'dex' },
+      results: [{ on: 'landed', kind: 'damage', damageTypes: ['fire'], amount: { dice: { base: 8, sides: 6 } }, half: true }],
+    }] });
+    // The form sends no cast. An unchanged save and an unchanged import are no content change.
+    await put(id, rest).expect(200);
+    await importSpells([blast]);
+    expect(await read(id)).toMatchObject({ revision: 1, origin: 'imported' });
+    await put(id, { ...rest, description: 'Our fire.' }).expect(200);
+    expect(await read(id)).toMatchObject({ revision: 2, origin: 'edited', cast: imported });
+
+    const refused = await put(id, { ...rest, cast: { steps: [], note: 'x' } }).expect(400);
+    expect(refused.body).toMatchObject({ details: [{ path: 'cast.note' }] });
+    const own = { steps: [], effect: { duration: { kind: 'manual' } } };
+    await put(id, { ...rest, cast: own }).expect(200);
+    expect(await read(id)).toMatchObject({ revision: 3, cast: own });
+
+    const short = ((await post(`/${id}/duplicate`).expect(201)).body as { spell: Spell }).spell;
+    const draft = ((await post(`/${id}/duplicate`, { ...input({ name: 'Rune Fire' }), placement: SHARED }).expect(201)).body as { spell: Spell }).spell;
+    expect([short, draft]).toMatchObject([{ revision: 1, cast: own }, { revision: 1, cast: own }]);
+
+    // An import refreshes only the official version of an edited spell.
+    await importSpells([{ ...blast, entries: ['A creature takes {@damage 1d6} Fire damage.'] }]);
+    expect(await read(id)).toMatchObject({ revision: 3, cast: own });
+    await post(`/${id}/reset`).expect(200);
+    const reset = await read(id);
+    expect(reset).toMatchObject({ revision: 4, origin: 'imported', description: 'A creature takes 1d6 Fire damage.' });
+    expect(reset.cast.steps).toHaveLength(1);
+    expect(reset.cast).not.toEqual(imported);
+  });
+
+  test('a stored cast that the format no longer allows is refused on read, and a forced import replaces it', async () => {
+    const { get, read, list } = await setup();
+    await importSpells();
+    const [{ id }] = await list();
+    await dnd5ePool.query('UPDATE spells SET cast_rules = \'{"steps":[],"later":[]}\', locally_edited = 1 WHERE id = ?', [id]);
+    await expect(get(`/${id}`)).rejects.toThrow('500');
+    await importSpells([upstream()], { force: true });
+    expect(await read(id)).toMatchObject({ revision: 2, cast: { steps: [] } });
+    await expect(dnd5ePool.query("UPDATE spells SET cast_rules = '{}' WHERE id = ?", [id])).rejects.toThrow('chk_spells_cast_rules');
   });
 
   test('a duplicate is homebrew on the same lists, hidden in the GM’s campaign, with a free name', async () => {

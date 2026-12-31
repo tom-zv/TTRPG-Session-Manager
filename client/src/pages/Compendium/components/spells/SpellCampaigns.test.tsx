@@ -49,6 +49,8 @@ const spell = (id: number, name: string, patch: Partial<Spell> = {}): Spell => (
   saves: [],
   conditions: [],
   aliases: [],
+  cast: { steps: [] },
+  revision: 1,
   locallyEdited: false,
   ...patch,
 });

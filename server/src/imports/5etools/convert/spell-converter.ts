@@ -1,7 +1,9 @@
 import type { SpellTagDB, SpellWriteDB } from "src/api/compendium/spells/types.js";
+import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { SpellCastingUnit, SpellSchool } from "shared/domain/dnd5e/spell.js";
 import { SPELL_CASTING_UNITS } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, fitField, isRecord, unique } from "./primitives.js";
+import { spellCastOf } from "./spellRules.js";
 import { supplementSpellLists } from "./supplementSpellLists.js";
 import { replaceReferenceTags, type Replacements } from "./replacements.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type RenderOptions, type TextLinks } from "./text-renderer.js";
@@ -182,6 +184,9 @@ export function transform5eToolsSpell(
   const school = SCHOOLS[asString(spell.school)?.toUpperCase() ?? ""];
   if (!school) throw new Error(`${name}: unknown school ${String(spell.school)}.`);
 
+  const cast = validateSpellCast(spellCastOf(spell), "cast");
+  if (!cast.ok) throw new Error(`${name}: ${cast.issues.map(issue => `${issue.path} ${issue.message}`).join(" ")}`);
+
   const casting = normalizeCastingTime(spell.time, warnings);
   const range = normalizeRange(spell.range, warnings);
   const components = normalizeComponents(spell.components, warnings);
@@ -211,6 +216,7 @@ export function transform5eToolsSpell(
     duration: fitField(normalizeDuration(durations, warnings), 64, "duration", warnings),
     description: moved([components.royalty ? ROYALTY : "", renderSpellEntries(spell.entries, warnings, replacements)].filter(Boolean).join("\n\n")),
     higher_levels: moved(renderHigherLevels(spell.entriesHigherLevel, warnings, replacements)) || null,
+    cast_rules: cast.value,
   };
 
   return { spell: row, tags: buildSpellTags(spell, row, classLookup, warnings), warnings };

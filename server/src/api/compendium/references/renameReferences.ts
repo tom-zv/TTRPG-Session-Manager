@@ -312,7 +312,7 @@ async function repairCandidates(
     for (const row of rows) {
       const texts = SPELL_TEXTS.map(column => row[column] === null ? null : renameTags(row[column], record));
       if (SPELL_TEXTS.every((column, index) => texts[index] === row[column])) continue;
-      await connection.execute(`UPDATE dnd5e.spells SET ${SPELL_TEXTS.map(column => `${column} = ?`).join(", ")} WHERE id = ?`, [...texts, row.id]);
+      await connection.execute(`UPDATE dnd5e.spells SET ${SPELL_TEXTS.map(column => `${column} = ?`).join(", ")}, revision = revision + 1 WHERE id = ?`, [...texts, row.id]);
       touched.spells.add(row.id);
     }
   }

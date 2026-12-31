@@ -62,6 +62,8 @@ export const newSpellShell = (): Spell => ({
   duration: "",
   description: "",
   conditions: [],
+  cast: { steps: [] },
+  revision: 1,
   locallyEdited: false,
 });
 

@@ -1,4 +1,5 @@
 import { formerSpellName } from "src/imports/5etools/convert/spell-references.js";
+import { validateSpellCast, type SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { SpellDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types.js";
 import type { Spell, SpellAttackKind, SpellGmState, SpellInput, SpellSummary, SpellVisibility } from "shared/domain/dnd5e/spell.js";
 
@@ -46,6 +47,13 @@ function baseSummary(spell: SpellSummaryDB, tags: SpellTagDB[]): Omit<SpellSumma
   };
 }
 
+/** Refuses a stored cast that the format no longer allows. A reset or an import replaces it. */
+function storedCast({ id, name, cast_rules }: SpellDB): SpellCast {
+  const cast = validateSpellCast(cast_rules);
+  if (cast.ok) return cast.value;
+  throw new Error(`Spell ${id} (${name}) has invalid cast rules: ${cast.issues.map(issue => `${issue.path} ${issue.message}`).join(" ")}`);
+}
+
 export function spellDbToDomain(spell: SpellDB, tags: SpellTagDB[], viewer: SpellViewer): Spell {
   const attacks = tagValues(tags, "attack");
   return {
@@ -62,6 +70,8 @@ export function spellDbToDomain(spell: SpellDB, tags: SpellTagDB[], viewer: Spel
     ...(spell.higher_levels ? { higherLevels: spell.higher_levels } : {}),
     conditions: tagValues(tags, "condition"),
     ...(attacks.length > 0 ? { attack: attacks[0] as SpellAttackKind } : {}),
+    cast: storedCast(spell),
+    revision: spell.revision,
     // The column is also set on spells made in the app, so an import never adopts them; only an
     // imported spell reads as edited.
     locallyEdited: spell.import_key !== null && spell.locally_edited,
@@ -99,11 +109,13 @@ export function spellDbToInput(spell: SpellWriteDB, tags: SpellTagDB[]): SpellIn
     conditions: tagValues(tags, "condition"),
     ...(attack ? { attack } : {}),
     aliases: tagValues(tags, "alias"),
+    cast: spell.cast_rules,
   };
 }
 
 // A validated SpellInput (shared validateSpellInput) -> row + tags. Blank optional text becomes NULL.
-export function spellInputToDb(input: SpellInput): { spell: SpellWriteDB; tags: SpellTagDB[] } {
+// `kept`: the cast of the spell it changes or copies, for an input without one.
+export function spellInputToDb(input: SpellInput, kept: SpellCast = { steps: [] }): { spell: SpellWriteDB; tags: SpellTagDB[] } {
   const optional = (value: string | undefined) => (value?.trim() ? value.trim() : null);
   const spell: SpellWriteDB = {
     name: input.name.trim(),
@@ -127,6 +139,7 @@ export function spellInputToDb(input: SpellInput): { spell: SpellWriteDB; tags: 
     duration: input.duration.trim(),
     description: input.description.trim(),
     higher_levels: optional(input.higherLevels),
+    cast_rules: input.cast ?? kept,
   };
 
   const seen = new Set<string>();
