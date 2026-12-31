@@ -11,7 +11,7 @@ import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { normalizeEffects, seedEffectCarry } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { inThisTurn, spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -131,11 +131,12 @@ export function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<
       totals: [{ step: 0, result: 0, amount: 29 }], effect: null, added: [], ...intent }, ...changes };
 }
 
-/** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`, and spent `spent` since her turn began, or with `thisTurn` in the one being played. */
-export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false }: { thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
+/** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`, and spent `spent` since her turn began, or with `thisTurn` in the one being played. `onSheet`: a condition her sheet brought. */
+export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false, onSheet }: { onSheet?: string; thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
   const encounterState = state(3, { id: 7, version: 41, currentTurn: turn - PC, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
     entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
       entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
+  if (onSheet) encounterState.effects = seedEffectCarry(normalizeEffects(rosterState(encounterState)), PC, [{ id: onSheet as never, name: onSheet }]);
   if (held) {
     const roster = rosterState(encounterState);
     const effects = normalizeEffects(roster);

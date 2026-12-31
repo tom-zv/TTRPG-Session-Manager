@@ -55,6 +55,10 @@ test("a price follows from what the use has, or is one amount", () => {
   expect(paths({ ...touch, cost: { pool: "breath" } })).toEqual(["uses.0.cost"]);
   expect(paths({ ...touch, cost: { pool: "breath", per: {} } })).toEqual(["uses.0.cost.per"]);
   expect(paths({ ...heal, cost: { pool: "breath", per: { hp: 1, condition: 1 } } })).toEqual(["uses.0.cost.per.condition"]);
+  // What it does later cannot pay for its start.
+  const later = { ...leaves, steps: [...leaves.steps, { when: ["targetTurnStart"], targets: { who: "affected" }, test: null, results: touch.steps[0].results }] };
+  expect(paths({ ...later, cost: { pool: "breath", amount: 1 } })).toEqual([]);
+  expect(paths({ ...later, cost: touch.cost })).toEqual(["uses.0.cost.per.hp", "uses.0.cost.per.condition"]);
 });
 
 test("an extra leaves the turn, the later moments and the end to its use, and can reach whom that landed on", () => {
@@ -62,7 +66,7 @@ test("an extra leaves the turn, the later moments and the end to its use, and ca
   expect(paths(extra)).toEqual([]);
   expect(paths({ ...extra, with: undefined })).not.toEqual([]);
   expect(paths({ ...extra, with: "sear" })).toEqual(["uses.0.with"]);
-  expect(paths({ ...extra, timing: "action", limit: "turn", cost: { pool: "breath", per: { hp: 1 } } })).toEqual(["uses.0.timing", "uses.0.limit", "uses.0.cost.per"]);
+  expect(paths({ ...extra, timing: "action", limit: "turn", cost: { pool: "breath", amount: 1 } })).toEqual(["uses.0.timing", "uses.0.cost", "uses.0.limit"]);
   expect(paths({ ...leaves, with: "turn" })).toEqual(["uses.0.effect.afterwards", "uses.0.effect.losesTempHp"]);
 });
 

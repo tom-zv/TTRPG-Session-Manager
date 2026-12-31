@@ -4,6 +4,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { ActionUseReceipt, EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcFeatureId, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -66,6 +67,7 @@ const SPELLS = {
 } satisfies Record<string, { level: number; concentration?: true; castingTime?: string; cast: SpellCast }>;
 export type SpellName = keyof typeof SPELLS;
 
+const hits: UseStep["results"] = [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 1, sides: 4 } } }, { on: "always", kind: "effect" }];
 /** The uses of one feature of our own, one for each way a feature is paid, rolled and left. Its card shows 1d10 + the Cleric level and a DC. */
 const USES = {
   mend: { name: "Second Wind", timing: "bonus action", cost: { pool: "breath", amount: 1 },
@@ -84,6 +86,8 @@ const USES = {
   sear: { name: "Sear", with: "turn", steps: [{ targets: { who: "affected" }, test: null, results: [
     { on: "always", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }, { on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } },
+  lash: { name: "Lash", steps: [{ targets: some, test: null, results: hits }, { targets: some, test: null, results: hits }], effect: { duration: { kind: "manual" } } },
+  brand: { name: "Brand", with: "lash", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } },
   strike: { name: "Quick Strike", limit: "turn", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] },
 } satisfies Record<string, Omit<FeatureUse, "key">>;
 export type UseName = keyof typeof USES;

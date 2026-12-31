@@ -58,7 +58,7 @@ const USES: Readonly<Record<string, FeatureUse[]>> = {
   "classFeature:restoring touch|paladin|xphb|14|xphb": [layOnHands("touch-14", "bonus action",
     ["poisoned", "blinded", "charmed", "deafened", "frightened", "paralyzed", "stunned"], { replaces: "touch" })],
   "classFeature:lay on hands|paladin|phb|1|phb": [layOnHands("touch", "action", ["poisoned"],
-    { note: "Hit Points or cures, not both. Nothing for Undead and Constructs. For a disease, or a poison without the condition, take the 5 points on the sheet." })],
+    { note: "Hit Points or cures, not both. Nothing for Undead and Constructs. Each poison costs 5: for a second one, a disease, or a poison without the condition, take 5 more on the sheet." })],
   "classFeature:divine spark|cleric|xphb|2|xphb": [
     { key: "spark-heal", name: "Divine Spark: heal", ...channel, note: "Somebody else within 30 feet whom you see.",
       steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },

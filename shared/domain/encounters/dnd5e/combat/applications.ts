@@ -47,7 +47,8 @@ export type EffectChange =
   | { type: "noDamage"; dueId: number; recipientIds: number[] }
   | { type: "endConcentration"; instanceId: number }
   | { type: "stand"; instanceId: number }
-  | { type: "removeLegacy"; id: number }
+  /** `cured`: by a use, which also ends one kept on a character's sheet. The sheet takes over what is left when the fight releases it. */
+  | { type: "removeLegacy"; id: number; cured?: true }
   /** What followed the end of a spell is done, or the table waves it off. Without `instanceIds` for everybody on the notice. */
   | { type: "followed"; followUpId: number; instanceIds?: number[] };
 
@@ -504,7 +505,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     settleFollowUp(draft, change.followUpId, change.instanceIds);
   } else if (change.type === "removeLegacy") {
     const fact = draft.legacy.find(item => item.id === change.id);
-    if (!fact || fact.condition.carry) return null;
+    if (!fact || fact.condition.carry && !change.cured) return null;
     draft.legacy = draft.legacy.filter(item => item !== fact);
   } else {
     const app = draft.applications.find(a => a.id === change.applicationId);

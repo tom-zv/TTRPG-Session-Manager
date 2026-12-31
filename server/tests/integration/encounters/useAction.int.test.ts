@@ -5,6 +5,8 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import type { PcCondition } from "shared/DTO/pcSheets/types.js";
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { withRider } from "../../fixtures/spellRiders.js";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { AddedResult, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -609,14 +611,58 @@ test("what a turn allows once is free again on the next member's turn, and spent
 test("a later step remembers whom it met this turn, and is never refused for it", async () => {
   const t = await useTable();
   const { applicationId, step } = await guarding(t);
-  const met = async () => { const board = await t.stored(); return isSpent(board, inThisTurn(rosterState(board), await t.member(LIN)), metKind(applicationId, CAPTAIN)); };
+  const met = async (step = 1) => { const board = await t.stored(); return isSpent(board, inThisTurn(rosterState(board), await t.member(LIN)), metKind(applicationId, step, CAPTAIN)); };
   expect(await met()).toBe(false);
   const later = await t.accept(step(), t.table);
-  expect(await met()).toBe(true);
+  expect([await met(), await met(0)]).toEqual([true, false]);
   expect(await t.undo(later, true)).toBe(true);
   expect(await met()).toBe(false);
   await t.accept(step(), t.table);
   await t.accept(step(), t.table);
   await t.advance();
   expect(await met()).toBe(false);
+});
+
+test("an extra on two creatures hangs on the effect each of them has, and is not left where that one did not take hold", async () => {
+  const t = await useTable();
+  const lash = (held: boolean) => {
+    const made = t.use("lash", { effect: { kind: "own" }, rows: [t.row(CAPTAIN), { ...t.row(ORIN, undefined, held ? {} : { results: [{ result: 1, applies: false }] }), step: 1 }, ...[CAPTAIN, ORIN].map(id => ({ ...t.row(id), step: 2 }))],
+      totals: [{ step: 0, result: 0, amount: 1 }, { step: 1, result: 0, amount: 1 }] }, { defenses: t.plain([0, CAPTAIN], [1, ORIN]) });
+    const { source } = made.intent;
+    if (source.kind !== "feature") throw new Error("Not a feature.");
+    return { ...made, intent: { ...made.intent, source: { ...source, with: [{ featureId: source.featureId, use: "brand", option: source.option }] } } };
+  };
+  const end = async (index: number) => {
+    const { id: applicationId, revision } = (await t.stored()).effects!.applications[index];
+    await t.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  };
+  await t.accept(lash(true), t.table);
+  expect(await t.effects()).toEqual([{ name: "Lash", on: [CAPTAIN] }, { name: "Lash", on: [ORIN] }, { name: "Brand", on: [CAPTAIN] }, { name: "Brand", on: [ORIN] }]);
+  await end(1);
+  expect(await t.effects()).toEqual([{ name: "Lash", on: [CAPTAIN] }, { name: "Brand", on: [CAPTAIN] }]);
+  await end(0);
+  await t.accept(lash(false), t.table);
+  expect(await t.effects()).toEqual([{ name: "Lash", on: [CAPTAIN] }, { name: "Brand", on: [CAPTAIN] }]);
+});
+
+test("a condition kept on the sheet is cured for its price, comes back with Undo, and stays off the sheet after the fight", async () => {
+  const t = await useTable();
+  const poison = { id: "poison", name: "Poisoned" } as PcCondition;
+  await t.send(await reviewed(t.encounterId, "resetEncounter"));
+  await t.command({ kind: "setConditions", conditions: [poison] } as never);
+  await t.send({ type: "startCombat", values: {} });
+  const { runId } = JSON.parse(await t.historyText(t.gm)) as { runId: string };
+  const [fact] = (await t.stored()).effects!.legacy, end = { applicationId: fact.id, recipientId: fact.id, revision: 1 };
+  const touch = (conditions?: ("poisoned" | "stunned")[]) => t.use("touch", { runId, rows: [t.row(LIN, undefined, { results: [{ result: 1, ends: [{ ...end, ...(conditions && { conditions }) }] }] })] });
+  const stand = async () => [(await t.member(LIN)).conditions?.map(({ name }) => name), (await t.sheet()).vitals.conditions, await t.left("breath")];
+  const before = await stand();
+  expect(before).toEqual([["Poisoned"], [poison], 4]);
+  expect(await t.apply(touch(["stunned"]), t.table)).toMatchObject({ success: false });
+  const operation = await t.accept(touch(["poisoned"]), t.table);
+  expect(await stand()).toEqual([[], [], 2]);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await stand()).toEqual(before);
+  await t.accept(touch(["poisoned"]), t.table);
+  await t.send(await reviewed(t.encounterId, "endCombat"));
+  expect((await t.sheet()).vitals.conditions).toEqual([]);
 });

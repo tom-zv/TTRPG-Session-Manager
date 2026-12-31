@@ -2,6 +2,7 @@ import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { activeConditions, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { ownConditions } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -16,13 +17,14 @@ const list = new Intl.ListFormat("en", { type: "conjunction" });
 
 export interface EndOption { pick: EffectPick; name: string }
 
-/** What every active effect on a creature is called, and the conditions it imposes by itself. */
+/** What every active effect on a creature is called, and the conditions it imposes by itself. Then those it has without an effect. */
 const effectsOn = ({ effects, viewer, members }: Board, target: number) => (effects?.applications ?? []).flatMap(app =>
   app.recipients.filter(row => row.instanceId === target && !row.dormant).map(row => ({ pick: { applicationId: app.id, recipientId: row.id, revision: app.revision },
-    name: shownEffectName(viewer, members, app), conditions: [...activeConditions(recipientEffect(app, row), false)] })));
+    name: shownEffectName(viewer, members, app), conditions: [...activeConditions(recipientEffect(app, row), false)], own: false })))
+  .concat(effects ? ownConditions(effects, target).map(({ pick, condition, onSheet }) => ({ pick, name: onSheet ? "kept on the sheet" : condition, conditions: [condition], own: true })) : []);
 
 /** The active effects on a creature, each to be ended as a whole. */
-export const endOptions = (board: Board, target: number): EndOption[] => effectsOn(board, target).map(({ pick, name, conditions }) => {
+export const endOptions = (board: Board, target: number): EndOption[] => effectsOn(board, target).filter(({ own }) => !own).map(({ pick, name, conditions }) => {
   // The name alone often does not say which condition goes with it.
   const more = conditions.filter(condition => !name.toLowerCase().includes(condition));
   return { pick, name: more.length ? `${name} (${more.join(", ")})` : name };
@@ -47,7 +49,7 @@ export const conditionPicks = (board: Board, target: number, chosen: readonly St
 
 /** Something that was to end is gone from the creature or not what it was. */
 export const changedEnds = (board: Board, target: number, ends: readonly EffectPick[]) => {
-  const now = endOptions(board, target);
+  const now = effectsOn(board, target);
   return ends.some(end => !now.some(({ pick }) => pick.applicationId === end.applicationId && pick.recipientId === end.recipientId && pick.revision === end.revision));
 };
 

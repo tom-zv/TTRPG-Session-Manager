@@ -221,6 +221,11 @@ function observeEndings(event: DnD5eEncounterEvent, before: RosterState, after: 
   if (event.type === "nextTurn" || scheduledBoundaries(before, { type: "roster", after }).some(step => step.boundary === "start")) {
     observeDisplaced(before, after, read);
   }
+  for (const { id, recipients } of before.effects?.applications ?? []) {
+    const left = after.effects?.applications.find(app => app.id === id)?.recipients;
+    if (!left) read.add(`linkEdit:extras:${id}`);
+    else for (const { instanceId } of recipients) if (!left.some(row => row.instanceId === instanceId)) read.add(`linkEdit:extras:${id}:${instanceId}`);
+  }
   const current = concentrations(after.effects);
   for (const [key, active] of concentrations(before.effects)) {
     if (!current.has(key) || (active && !current.get(key))) read.add(`linkEdit:bound:${key}`);
@@ -268,6 +273,10 @@ function linkKeys(app: EffectApplication, board: RosterState, write: Set<string>
     if (isDisplaced(turn, board)) {
       write.add(`linkEdit:displaced:${turn.instanceId}:${Math.max(turn.round, board.currentRound)}`);
     }
+  }
+  if (app.endsWith !== undefined) {
+    write.add(`linkEdit:extras:${app.endsWith}`);
+    for (const { instanceId } of app.recipients) write.add(`linkEdit:extras:${app.endsWith}:${instanceId}`);
   }
   if (typeof app.source !== "number") return;
   if (app.boundTo !== undefined) write.add(`linkEdit:bound:${app.boundTo}:${app.source}`);

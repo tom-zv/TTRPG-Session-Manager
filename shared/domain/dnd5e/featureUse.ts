@@ -12,7 +12,7 @@ export interface FeatureUse extends UseRules {
   key: string;
   name: string;
   timing?: Exclude<PcTiming, "other">;
-  /** Absent: it costs nothing. */
+  /** Absent: it costs nothing. An extra never does: the use it goes with pays. */
   cost?: UseCost;
   /** Once per turn, whoever's turn it is. */
   limit?: "turn";
@@ -50,21 +50,23 @@ const cost = object({ pool: text(FEATURE_USE_LIMITS.key), amount: optional(price
   (value, path) => when((value.amount === undefined) !== (value.per === undefined), path, "Expected one price: an amount, or so much for each thing.")
     .concat(when(value.per === undefined || Object.keys(value.per as object).length > 0, at(path, "per"), "Say what it costs for each.")));
 
-/** A price by content needs that content, as something the table enters. */
+/** What is done as the use is made, and so what its price can follow from. */
+export const resultsAtOnce = ({ steps }: Pick<FeatureUse, "steps">) => steps.flatMap(({ when: moments, results }) => moments && !moments.includes("cast") ? [] : results);
+
+/** A price by content needs that content in what is done at once, as something the table enters. */
 const pricedContent: Check = (value, path) => {
-  const { cost: paid, steps } = value as unknown as FeatureUse, results = steps.flatMap(step => step.results), here = at(at(path, "cost"), "per");
+  const { cost: paid, steps } = value as unknown as FeatureUse, results = resultsAtOnce({ steps }), here = at(at(path, "cost"), "per");
   return [
     ...when(!paid?.per?.hp || results.some(result => result.kind === "heal" && result.amount !== "full"), at(here, "hp"), "It heals no amount that could be paid for."),
     ...when(!paid?.per?.condition || results.some(result => result.kind === "end" && result.conditions), at(here, "condition"), "It ends no named condition that could be paid for."),
   ];
 };
 
-/** An extra has no turn, no later moment and no end of its own: all that is the main use's. */
+/** An extra has no price, no turn, no later moment and no end of its own: all that is the main use's. */
 const extraAlone: Check = (value, path) => {
   const { steps, effect, ...extra } = value as unknown as FeatureUse;
   return [
-    ...(["timing", "limit", "endsConcentration"] as const).flatMap(field => when(extra[field] === undefined, at(path, field), "This is said by the use it goes with.")),
-    ...when(extra.cost?.per === undefined, at(at(path, "cost"), "per"), "An extra has a fixed price."),
+    ...(["timing", "cost", "limit", "endsConcentration"] as const).flatMap(field => when(extra[field] === undefined, at(path, field), "This is said by the use it goes with.")),
     ...steps.flatMap((step, index) => when(step.when === undefined, at(at(at(path, "steps"), index), "when"), "An extra happens with the use it goes with.")),
     ...(["afterwards", "endsWithoutTempHp", "losesTempHp"] as const).flatMap(field => when(effect?.[field] === undefined, at(at(path, "effect"), field), "This is said by the use it goes with.")),
   ];

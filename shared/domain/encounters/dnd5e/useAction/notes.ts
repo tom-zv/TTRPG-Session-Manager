@@ -23,8 +23,8 @@ export interface NotedMember {
   /** As far as this viewer can tell. At 0 HP one that makes death saves is `dying`, and any other `down`. */
   vitals?: "dead" | "down" | "dying" | "up";
   incapacitated?: boolean;
-  /** A later step of the same effect already reached it in this turn. */
-  met?: boolean;
+  /** The steps of the same effect that already reached it in this turn. */
+  met?: number[];
 }
 
 const unique = <T,>(values: readonly T[]) => [...new Set(values)];
@@ -111,7 +111,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
       const types = rule?.targets.who === "creatures" ? rule.targets.creatureTypes : undefined;
       const targets = unique(rows.map(row => row.target.instanceId));
       return [
-        ...targets.flatMap((id): UseNote[] => memberOf.get(id)?.met && rule ? [{ step, instanceId: id, text: `${memberOf.get(id)!.name} already met this in this turn.` }] : []),
+        ...targets.flatMap((id): UseNote[] => memberOf.get(id)?.met?.includes(step) && rule ? [{ step, instanceId: id, text: `${memberOf.get(id)!.name} already met this in this turn.` }] : []),
         ...(types ? targets.flatMap((id): UseNote[] => {
           const member = memberOf.get(id);
           return member?.creatureType && !isOfType(member.creatureType, types)

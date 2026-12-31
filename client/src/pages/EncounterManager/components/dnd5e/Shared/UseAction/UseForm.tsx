@@ -50,12 +50,12 @@ function Extras({ form }: { form: Form }) {
   const { extras, rules, reviewing, chooseExtra } = form;
   if (reviewing) return rules.extras && <p className={s.line}>With {rules.extras.map(({ name }) => name).join(" and ")}</p>;
   return extras.length > 0 && <div className={s.cost} role="group" aria-label="Goes with it">
-    {extras.map(({ held, featureId, use, chosen }) => {
+    {extras.map(({ held, chosen, ...extra }) => {
       const choice = chosen && variantsOf({ steps: held.use.steps, effect: held.use.effect }), { name } = held.use;
-      return <Fragment key={`${featureId}:${use}`}>
-        <label className={s.tick}><input type="checkbox" checked={!!chosen} onChange={event => chooseExtra({ featureId, use }, event.target.checked ? {} : undefined)} />With {name}</label>
+      return <Fragment key={`${extra.featureId}:${extra.use}`}>
+        <label className={s.tick}><input type="checkbox" checked={!!chosen} onChange={event => chooseExtra(extra, event.target.checked ? {} : undefined)} />With {name}</label>
         {choice && <select aria-label={name} value={chosen.variant === undefined && choice.asked ? "" : String(choice.variants.findIndex(({ key }) => key === chosen.variant))}
-          onChange={event => chooseExtra({ featureId, use }, { variant: choice.variants.at(Number(event.target.value))?.key })}>
+          onChange={event => chooseExtra(extra, { variant: choice.variants.at(Number(event.target.value))?.key })}>
           {choice.asked ? <option value="" disabled>Choose…</option> : <option value="-1">{name}</option>}
           {choice.variants.map(({ key, name: part }, index) => <option key={key} value={index}>{part}</option>)}
         </select>}
@@ -142,6 +142,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
       {form.late && <p role="status" className={s.alert}>{form.late}</p>}
       <div className={s.cost}><Payment form={form} /><Takes form={form} />{form.price && <output className={s.price}>{form.price}</output>}</div>
       <Extras form={form} />
+      {form.stored.lost && <p role="alert" className={s.warn}>What goes with this changed since it was filled in. Check it again.</p>}
       {form.rules.note && <p className={s.hint}>{form.rules.note}</p>}
       {steps.map(step => <UseStep key={step} form={form} step={step} />)}
       <Leaves form={form} />

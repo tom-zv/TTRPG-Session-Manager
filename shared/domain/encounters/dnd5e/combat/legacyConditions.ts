@@ -1,3 +1,4 @@
+import { isStandardCondition } from "../../../dnd5e/effects/conditionRules.js";
 import type { PcCondition } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { EffectsState } from "./effectsState.js";
@@ -30,6 +31,12 @@ export function normalizeEffects(board: RosterState & { effects?: EffectsState }
   }
   return effects;
 }
+
+/** The conditions on a creature that no effect imposes, such as those kept on its sheet. Their own number stands for both numbers of a pick. */
+export const ownConditions = ({ legacy }: EffectsState, instanceId: number) => legacy.flatMap(({ id, instanceId: holder, condition: { name, carry } }) => {
+  const condition = name.toLowerCase();
+  return holder === instanceId && isStandardCondition(condition) ? [{ pick: { applicationId: id, recipientId: id, revision: 1 }, condition, onSheet: !!carry }] : [];
+});
 
 /** Only the sheet seed replaces these tags. Exhaustion remains on the existing vitals path. */
 export function seedEffectCarry(state: EffectsState, instanceId: number, carry: PcCondition[]): EffectsState {

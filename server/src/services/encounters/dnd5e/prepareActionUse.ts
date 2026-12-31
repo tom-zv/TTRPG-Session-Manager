@@ -4,7 +4,7 @@ import { momentName } from "shared/domain/dnd5e/useRulesText.js";
 import { activeConditions, heldConcentration, recipientEffect, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectRecipient } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { normalizeEffects, ownConditions } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -13,6 +13,7 @@ import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { bindCreature, bindLaterStep, bindUse, effectOf, unpricedIssue, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { readEntity, type EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -97,7 +98,9 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
   for (const { target, life, ends } of steps.flatMap(step => step.rows)) {
     const { inGrave } = state.entityStates.find(row => row.instanceId === target.instanceId)!;
     if (inGrave && life !== "alive") throw refuse("A target is in the grave. Review the targets.");
+    const own = ownConditions(effects, target.instanceId);
     for (const { applicationId, recipientId, revision, conditions = [] } of ends) {
+      if (own.some(({ pick, condition }) => pick.applicationId === applicationId && pick.recipientId === recipientId && sameJson(conditions, [condition]))) continue;
       const app = part(applicationId, recipientId);
       const recipient = app?.recipients.find(row => row.id === recipientId && row.instanceId === target.instanceId);
       if (!app || app.revision !== revision || !recipient || !endable(app, recipient, conditions)) {

@@ -225,3 +225,19 @@ describe("an extra and a price", () => {
     expect(resolveUse(touch, intent({ rows: [{ step: 0, target: friend, results: [{ result: 1, ends: [end(1, "stunned")] }] }] })).ok).toBe(false);
   });
 });
+
+test("only the healing that is paid for can be left out", () => {
+  const steps: UseStep[] = [{ ...heal, results: [{ on: "always", kind: "heal", amount: "byHand" }] }, { targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: "full" }] },
+    { targets: { who: "affected" }, test: null, results: heal.results }];
+  const owner = { kind: "feature", id: 1, revision: 1, key: "more", name: "More", concentration: false } as const;
+  const { steps: done, open } = rowsOf({ steps, paidByContent: true, extras: [{ name: "More", first: 1, owner }] } as WholeRules, intent({ rows: [0, 1, 2].map(step => ({ step, target: friend })) }));
+  expect(done.map(({ rows }) => rows[0].heal)).toEqual([undefined, "full", undefined]);
+  expect(open).toEqual([{ kind: "amount", step: 2, row: 2, result: 0 }]);
+});
+
+test("a creature met by one step of an effect is not noted at another, and its user is noted too", () => {
+  const rules: UseRules = { steps: [heal, { ...heal, when: ["enters"] }] }, met = intent({ rows: [{ step: 1, target: caster }, { step: 1, target: foe }], source: { kind: "laterStep", applicationId: 1, moment: "enters" } });
+  const noted = (steps: number[]) => useNotes({ ...scale(), name: "Glow", rules, concentration: false, command: null, spends: null }, met, rowsOf(rules, met).steps,
+    [caster, friend, foe].map(({ instanceId }) => ({ instanceId, name: `C${instanceId}`, effects: [], met: steps })), []).flatMap(({ text }) => text.includes("already met") ? [text] : []);
+  expect([noted([0]), noted([1])]).toEqual([[], ["C1 already met this in this turn.", "C3 already met this in this turn."]]);
+});

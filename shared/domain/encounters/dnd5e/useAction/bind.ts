@@ -217,7 +217,7 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   const { use, print, owner } = main;
   if (use.with !== undefined) return refuse(`${use.name} goes with another use. Choose it there.`);
   const rules: WholeRules = { ...main.rules, ...(use.cost?.per?.hp && { paidByContent: true }) }, parts: ExtraPart[] = [];
-  const numbers = { dc: print.dc, attack: print.attack }, costs = use.cost ? [{ held: main, cost: use.cost }] : [];
+  const numbers = { dc: print.dc, attack: print.attack };
   for (const pick of chosen) {
     const extra = readUse(sheet, pick, options);
     if (!extra.ok) return extra;
@@ -231,19 +231,17 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
     parts.push({ name: extra.use.name, first: rules.steps.length, owner: extra.owner, ...(extra.rules.effect && { effect: extra.rules.effect }), ...(pick.variant !== undefined && { variant: pick.variant }) });
     rules.steps = [...rules.steps, ...extra.rules.steps];
     if (extra.rules.note) rules.note = [rules.note, `${extra.use.name}: ${extra.rules.note}`].filter(Boolean).join(" ");
-    if (extra.use.cost) costs.push({ held: extra, cost: extra.use.cost });
   }
   if (parts.length) rules.extras = parts;
 
   const marked = "marked" in payment && !!payment.marked;
   let command: PcSheetCommand | null = null;
-  if (costs.length) {
-    const [pool, ...others] = costs.map(({ held }) => payerOf(sheet, held));
-    if (!pool || others.includes(undefined)) return refuse(`No counter on the sheet pays for ${use.name}.`);
-    if (others.some(other => other?.id !== pool.id)) return refuse(`${use.name} and what goes with it are paid from different counters. Record them one after the other.`);
+  if (use.cost) {
+    const pool = payerOf(sheet, main);
+    if (!pool) return refuse(`No counter on the sheet pays for ${use.name}.`);
     if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose ${pool.label} to pay for this.`);
-    const resolved = resolveUse(rules, intent), steps = resolved.ok ? resolved.steps.filter(({ step }) => step < ownSteps(rules)) : [];
-    const amount = costs.reduce((sum, { cost }) => sum + priceOf(cost, steps).amount, 0);
+    const resolved = resolveUse(rules, intent);
+    const { amount } = priceOf(use.cost, resolved.ok ? resolved.steps.filter(({ step }) => step < ownSteps(rules)) : []);
     if (amount) {
       const spend = { kind: "spendPool", poolId: pool.id, amount, expected: expected(sheet) } as const;
       if (!marked && !pool.unlimited && pool.current < amount) {

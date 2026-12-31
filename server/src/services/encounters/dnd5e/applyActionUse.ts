@@ -9,7 +9,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { activeUse, effectSource, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
-import type { LeftEffect, ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { isDerived, type LeftEffect, type ResolvedRow, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { originOf, ownApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
 import { ConflictError } from "src/api/HttpErrors.js";
@@ -148,7 +148,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     }
   }
 
-  function leave(effect: LeftEffect, rows: readonly ResolvedRow[]) {
+  function leave(step: number, effect: LeftEffect, rows: readonly ResolvedRow[]) {
     const extra = effect.kind === "own" ? effect.extra : undefined, own = effectSource(use, extra);
     const applied: Application | undefined = effect.kind === "own" ? own.owner && ownApplication({ owner: own.owner, effect: own.effect }, effect.variant)
       : { ...(use.owner && { origin: originOf(use.owner) }),
@@ -179,12 +179,19 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const keeps = !!active && extra === undefined && !carried && (!use.concentration || !!preset.concentration);
     carried ||= keeps;
     const next = now.nextId;
-    // An extra goes with the effect that the use itself left there, or with the first of them.
-    const main = extra === undefined ? undefined : left.find(id => now.applications.some(app => app.id === id && app.recipients.some(row => targets.some(target => target.instanceId === row.instanceId)))) ?? left.at(0);
-    run(board.effect({ type: "apply", source: caster, ...applied, ...(keeps && { active }), targets, ...(main !== undefined && { endsWith: main }),
+    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(keeps && { active }), targets: reached, ...(endsWith !== undefined && { endsWith }),
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, use.dc === undefined ? {} : { sourceDC: use.dc }));
+    // An extra goes with the effect that the use itself left on each of them, or for whoever is chosen apart with the first.
+    if (extra !== undefined && use.rules.effect) {
+      const held = now.applications.filter(app => left.includes(app.id));
+      const mainOf = (id: number) => held.find(app => app.recipients.some(row => row.instanceId === id)) ?? (isDerived(use.rules, step) ? undefined : held.at(0));
+      for (const group of grouped(targets, target => mainOf(target.instanceId)?.id)) {
+        const main = mainOf(group[0].instanceId);
+        if (main) apply(group, main.id);
+      }
+    } else apply(targets);
     if (extra === undefined) left.push(...effectsNow().applications.filter(app => app.id >= next).map(app => app.id));
     if (preset.concentration && !follows) started = heldConcentration(effectsNow(), caster).applications.at(0)?.id ?? -1;
   }
@@ -205,7 +212,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
         return app && recipient && { app, recipient };
       };
       const now = found();
-      if (!now) continue;
+      if (!now) {
+        if (conditions && board.state.effects?.legacy.some(fact => fact.id === applicationId)) run(board.effect({ type: "removeLegacy", id: applicationId, cured: true }));
+        continue;
+      }
       if (!conditions || endsWhole(now.app, now.recipient, conditions)) run(board.effect({ type: "remove", applicationId, recipientId, revision: now.app.revision }));
       else for (const condition of conditions) {
         const here = found();
@@ -213,7 +223,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       }
     }
     const effects = grouped(rows.flatMap(row => row.effects.map(({ forced: _forced, ...effect }) => ({ row, effect }))), ({ effect }) => JSON.stringify(effect));
-    for (const group of effects) leave(group[0].effect, group.map(entry => entry.row));
+    for (const group of effects) leave(step.step, group[0].effect, group.map(entry => entry.row));
   }
 
   /** Every attack spends what waited for one, a miss as well, and before a new effect of its own arrives. */
@@ -242,11 +252,11 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       settle(step, [row], kept, kept.rows[at]);
     }
   }
-  // So that the same creature is noticed if it meets this effect again in this turn.
+  // So that the same creature is noticed if it meets this part of the effect again in this turn.
   if (intent.source.kind === "laterStep" && intent.source.moment !== "ends") {
     const { applicationId } = intent.source;
-    for (const id of new Set(plan.steps.flatMap(({ step, rows }) => step < use.rules.steps.length ? rows.map(row => row.target.instanceId) : []))) {
-      if (id !== caster) run(board.step({ type: "setSpend", values: { targetId: caster, kind: metKind(applicationId, id), used: true, thisTurn: true } }));
+    for (const kind of new Set(plan.steps.flatMap(({ step, rows }) => step < use.rules.steps.length ? rows.map(row => metKind(applicationId, step, row.target.instanceId)) : []))) {
+      run(board.step({ type: "setSpend", values: { targetId: caster, kind, used: true, thisTurn: true } }));
     }
   }
   // What the end of the effect asked for is done: for these, or for everybody where it struck an area.

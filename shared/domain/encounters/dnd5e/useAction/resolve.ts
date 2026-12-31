@@ -9,7 +9,7 @@ import type { AddedResult, EffectPick, TypedAmount, UseEffect, UseIntent, UseMem
 /** The rules of a use together with those of the extras chosen for it, whose steps follow its own. */
 export interface WholeRules extends UseRules {
   extras?: ExtraPart[];
-  /** The amounts are what is paid for, so one that was left empty is none. */
+  /** The healing that the use itself asks for is what is paid for, so an amount that was left empty is none. */
   paidByContent?: true;
 }
 
@@ -172,7 +172,7 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
         break;
       }
       case "heal":
-        if (rules.paidByContent && !amount) break;
+        if (rules.paidByContent && !amount && entry.amount !== "full" && row.step < ownSteps(rules)) break;
         if (amount !== undefined || entry.amount === "full") resolved.heal = amount ?? "full";
         else missing("amount");
         break;

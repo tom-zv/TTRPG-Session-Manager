@@ -384,13 +384,16 @@ test("an extra is ticked in the form of its use, reaches whom that landed on, an
   table.sheet = trained([
     { key: "turn", name: "Turn", cost: { pool: "breath", amount: 1 }, steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
       effect: { duration: { kind: "manual" }, conditions: [{ name: "frightened" }] } },
-    { key: "sear", name: "Sear", with: "turn", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }] }] }]);
+    { key: "sear", name: "Sear", with: "turn", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }] }] }], 1);
   table.sheet = { ...table.sheet, build: { ...table.sheet.build, features: table.sheet.build.features.map(feature => ({ ...feature, source: { ...feature.source,
     applied: [...feature.source.applied ?? [], pcFeatureValueMark({ kind: "dc", abilities: ["int"] })] } })) } };
   const { user } = open("gm");
   const form = await useSpell(user, "Turn", "gm");
   await choose(user, form, "Goblin", "Orc");
+  // It is free, so what was said of the payment stays.
+  await user.click(form.getByRole("checkbox", { name: "Already marked" }));
   await user.click(form.getByRole("checkbox", { name: "With Sear" }));
+  expect(form.getByRole("checkbox", { name: "Already marked" })).toBeChecked();
   await user.click(mark(form, "Goblin", "Failed"));
   await user.click(mark(form, "Orc", "Saved"));
   const sear = within(form.getByRole("region", { name: "Sear" }));
@@ -398,7 +401,7 @@ test("an extra is ticked in the form of its use, reaches whom that landed on, an
   expect([sear.queryByRole("group", { name: "Orc" }), sear.getByRole("group", { name: "Goblin" })]).toEqual([null, expect.anything()]);
   await type(user, sear.getByRole("textbox", { name: "Radiant damage" }), "9");
   await user.click(form.getByRole("button", { name: "Apply" }));
-  await waitFor(() => expect(used()).toMatchObject([{ intent: { source: { use: "turn", with: [{ use: "sear" }] }, totals: [{ step: 1, amount: 9 }],
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { source: { use: "turn", with: [{ use: "sear" }] }, payment: { marked: true }, totals: [{ step: 1, amount: 9 }],
     rows: [{ step: 0, target: copy(GOBLIN) }, { step: 0, target: copy(ORC) }, { step: 1, target: copy(GOBLIN) }] } }]));
 });
 
@@ -411,4 +414,16 @@ test("what a turn allows once is warned of on whoever's turn it is, and still go
   expect(form.getByText("Quick Strike already used this turn")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Use anyway" }));
   await waitFor(() => expect(used()).toMatchObject([{ intent: { limit: { count: 1 } } }]));
+});
+
+test("a condition kept on the sheet is offered and priced like one from an effect", async () => {
+  table.sheet = trained([touch("touch", ["poisoned"])]);
+  board(undefined, 0, { onSheet: "Poisoned" });
+  const { user } = open("gm");
+  const form = await useSpell(user, "Touch", "gm");
+  await choose(user, form, "Neris");
+  await user.click(form.getByRole("checkbox", { name: "End Poisoned (kept on the sheet)" }));
+  expect(form.getByText("Poisoned: 1 point")).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ results: [{ ends: [{ conditions: ["poisoned"] }] }] }] } }]));
 });

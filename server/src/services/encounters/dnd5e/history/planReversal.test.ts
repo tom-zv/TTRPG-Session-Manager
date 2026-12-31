@@ -687,6 +687,24 @@ function expectOrderedCorrection(game: ReturnType<typeof table>, first: ActionRe
   commit(preview("redo", later));
 }
 
+test("an extra that was ended comes back only with the effect it goes with, on the creature and as a whole", () => {
+  for (const recipientId of [undefined, 2]) {
+    const game = effectTable(), { context, change, apply, commit, preview } = game;
+    const names = () => context.state.effects!.applications.map(({ snapshot: { name }, recipients }) => [name, recipients.map(row => row.instanceId)]);
+    change({ ...apply, preset: { name: "Turn" }, targets: recipientId ? [{ instanceId: 1 }, { instanceId: 0 }] : apply.targets });
+    const [main] = context.state.effects!.applications;
+    change({ ...apply, preset: { name: "Extra" }, endsWith: main.id });
+    const before = names(), extra = context.state.effects!.applications[1];
+    const removed = change({ type: "remove", applicationId: extra.id, revision: extra.revision });
+    const ended = change({ type: "remove", applicationId: main.id, revision: main.revision, recipientId });
+    const after = names();
+    expectOrderedCorrection(game, removed, ended);
+    expect(names()).toEqual(after);
+    commit(preview("rewind", removed));
+    expect(names()).toEqual(before);
+  }
+});
+
 test.each(["burial", "lethal hit", "parking"])("an empty %s still spends the successor's start", path => {
   const game = effectTable();
   const { change, apply, record } = game;

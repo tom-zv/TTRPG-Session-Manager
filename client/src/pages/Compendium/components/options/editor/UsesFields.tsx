@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { FEATURE_USE_LIMITS as LIMITS, printedNeeds, validateFeatureUses, type FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import { FEATURE_USE_LIMITS as LIMITS, printedNeeds, resultsAtOnce, validateFeatureUses, type FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { LiveInput, LiveSelect, LiveSpecField, LiveToggle, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { RulesEditContext, type RulesEdit } from "../../useRules/RulesEdit.js";
 import { UseRulesFields } from "../../useRules/UseRulesFields.js";
@@ -14,9 +14,9 @@ const TIMINGS = [{ value: "", label: "none of its own" }, { value: "action", lab
 const PRICES = [{ value: "each", label: "for each use" }, { value: "per", label: "by what it does" }];
 const PER = { hp: "Hit Point", condition: "condition ended" };
 /** A price for whatever the use has that can be paid for. */
-const priced = ({ steps }: FeatureUse) => {
-  const ends = steps.some(({ results }) => results.some(result => result.kind === "end" && result.conditions));
-  const heals = steps.some(({ results }) => results.some(result => result.kind === "heal" && result.amount !== "full"));
+const priced = (use: FeatureUse) => {
+  const results = resultsAtOnce(use), ends = results.some(result => result.kind === "end" && result.conditions);
+  const heals = results.some(result => result.kind === "heal" && result.amount !== "full");
   return { ...((heals || !ends) && { hp: 1 }), ...(ends && { condition: 1 }) };
 };
 
@@ -91,7 +91,8 @@ function UseFields({ use }: { use: FeatureUse }) {
         <LiveSelect id={`${id}.timing`} label={`${name} takes`} value={timing ?? ""} options={TIMINGS}
           onChange={value => change(withField(use, "timing", (value || undefined) as FeatureUse["timing"]))} />
       </Line>
-      <Line label="Costs">
+      {/* An extra is free. One that still has a price keeps the line, to take it off. */}
+      {(use.with === undefined || cost) && <Line label="Costs">
         <LiveSpecField spec={lensField(lens, { id: `${id}.cost.pool`, label: `${name} counter`, placeholder: "nothing", suggestions: pools },
           value => value.cost?.pool ?? "", (text, value) => text.length > LIMITS.key ? { error: `Use at most ${LIMITS.key} characters.` }
             : withField(value, "cost", text ? { ...value.cost ?? { amount: 1 }, pool: text } : undefined))} alsoTargets={[`${id}.cost`]} />
@@ -112,7 +113,7 @@ function UseFields({ use }: { use: FeatureUse }) {
               return typeof each === "object" ? each : { ...value, cost: value.cost?.per && { pool: value.cost.pool, per: withField(value.cost.per, kind, each) } };
             })} /> for each {PER[kind]}</span>
         ))}
-      </Line>
+      </Line>}
       <Line label="Concentration">
         <LiveToggle id={`${id}.endsConcentration`} label={`${name} ends the user’s concentration`} text="ends the user’s concentration" pressed={use.endsConcentration === true}
           onToggle={on => change(withField(use, "endsConcentration", on || undefined))} />
@@ -126,7 +127,7 @@ function UseFields({ use }: { use: FeatureUse }) {
           <span key={field} className={styles.pair}>{field === "with" ? "goes with" : field} <LiveSpecField spec={textField(lens, field, { id: `${id}.${field}`, label: `${name} ${field === "with" ? "goes with" : field}`,
             placeholder: "none", suggestions: others }, { max: LIMITS.key })} /></span>
         ))}
-        <span className={styles.hint}>By its key, in this feature or another of the same class. The key of this use is {key}.</span>
+        <span className={styles.hint}>By its key, in this feature or another of the same class. The key of this use is {key}.{use.with !== undefined && " What goes with another use costs nothing of its own."}</span>
       </Line>
       <RulesEditContext value={rules}><UseRulesFields /></RulesEditContext>
       {missing.length > 0 && <span className={styles.hint} role="note">{missing.join(" ")} Without that nobody can make this use.</span>}

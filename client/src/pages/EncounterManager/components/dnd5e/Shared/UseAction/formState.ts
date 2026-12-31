@@ -26,7 +26,7 @@ import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js";
 import { pinned } from "./pins.js";
 import { withRulings } from "./rulings.js";
-import { addedSlot, answersOf, raisesAt, recordOf, settleDraft, sourceOf, targetsOf, unique, type ActionDraft, type RowDraft, type UsePick } from "./useDraft.js";
+import { addedSlot, answersOf, raisesAt, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, unique, withoutExtra, type ActionDraft, type RowDraft, type UsePick } from "./useDraft.js";
 
 /** Who acts and with what. The sheet or the stat block is read before the form opens. */
 export interface FormProps {
@@ -47,9 +47,8 @@ const OPEN: Record<OpenAnswer["kind"], string> = {
 
 const heldOf = (pick: UsePick, sheet: PcSheet | undefined) => pick.kind === "feature" && sheet
   ? heldUses(sheet).find(({ feature, use }) => feature.id === pick.featureId && use.key === pick.use) : undefined;
-const isSame = (a: Pick<UseExtra, "featureId" | "use">, b: Pick<UseExtra, "featureId" | "use">) => a.featureId === b.featureId && a.use === b.use;
 
-function paymentsOf({ pick, sheet }: FormProps, extras: readonly HeldUse[]) {
+function paymentsOf({ pick, sheet }: FormProps, held: HeldUse | undefined) {
   const entry = pick.kind === "spell" ? sheet?.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId) : undefined;
   if (sheet && entry) {
     const options = paymentOptions(sheet, entry);
@@ -57,14 +56,9 @@ function paymentsOf({ pick, sheet }: FormProps, extras: readonly HeldUse[]) {
     const first = options.find(row => row.available && row.casting.kind !== "ritual") ?? options.find(row => row.casting.kind !== "ritual") ?? options.at(0);
     return { options, first: first ? { kind: "cast", casting: first.casting } as const : { kind: "none" } as const };
   }
-  const held = heldOf(pick, sheet);
-  const payer = sheet && held && [held, ...extras].map(row => payerOf(sheet, row)).find(Boolean);
+  const payer = sheet && held && payerOf(sheet, held);
   return { options: [], first: payer ? { kind: "pool", poolId: payer.id } as const : { kind: "none" } as const };
 }
-
-const withExtras = (source: UseSource, extras: readonly { held: HeldUse; featureId: UseExtra["featureId"]; use: string; chosen?: Omit<UseExtra, "option"> }[]): UseSource =>
-  source.kind !== "feature" || !extras.length ? source : { ...source, with: extras.map(({ held, featureId, use, chosen }) =>
-    ({ featureId, use, option: held.option, ...(chosen?.variant !== undefined && { variant: chosen.variant }) })) };
 
 /** What a note may say of somebody. Another's HP stays with the GM. */
 function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals" | "incapacitated"> {
@@ -78,10 +72,11 @@ export function useForm(props: FormProps) {
   const { board, targets, actor, pick, sheet } = props;
   const { viewer: { isGm, campaignId }, encounterId, reads: { run } } = board;
   const draft = targets.draft!;
-  const stored = draft.use!;
-  const { proposal } = stored;
+  const { proposal } = draft.use!;
   /** The GM decides about somebody's request. Its actor, source and payment stay the player's. */
   const reviewing = isGm && !!proposal;
+  const main = heldOf(pick, sheet), offered = sheet && main ? extrasOf(sheet, main) : [];
+  const stored = reviewing || !main ? draft.use! : settleExtras(draft.use!, main, offered);
   const send = useSendProposal({ campaignId, encounterId, runId: run });
   const [problem, setProblem] = useState<string>();
   const people = [...targets.members, ...targets.buried];
@@ -89,18 +84,17 @@ export function useForm(props: FormProps) {
   const nameOf = (id: number) => { const member = memberOf(id); return member ? memberLabel(member, isGm) : "Unavailable target"; };
 
   const { pins } = stored;
-  const main = heldOf(pick, sheet);
-  /** The extras this can be made with, and those chosen, in the order of the sheet. */
-  const extras = sheet && main ? extrasOf(sheet, main).map(held => {
-    const id = { featureId: held.feature.id, use: held.use.key }, chosen = stored.with?.find(row => isSame(row, id));
-    return { ...id, held, chosen };
-  }) : [];
-  const taken = extras.filter(({ chosen }) => chosen);
-  const { options, first } = paymentsOf(props, taken.map(({ held }) => held));
+  /** The extras this can be made with, in the order of the sheet. */
+  const extras = offered.map(held => {
+    const id = { featureId: held.feature.id, use: held.use.key, option: held.option };
+    return { ...id, held, chosen: stored.with?.find(row => sameExtra(row, id)) };
+  });
+  const { options, first } = paymentsOf(props, main);
   const later = pick.kind === "laterStep";
   const app = later ? ownerBehind(board.effects, pick) : undefined;
   const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
-  const source: UseSource = reviewing ? proposal.intent.source : withExtras(sourceOf(pick, props.records), taken);
+  const read = sourceOf(pick, props.records);
+  const source: UseSource = reviewing ? proposal.intent.source : read.kind === "feature" && stored.with?.length ? { ...read, with: stored.with } : read;
   const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, rows: [], totals: [], added: [], effect: null };
   const bind = (paid: UsePayment, answered = unanswered) => later ? bindLaterStep(app, unanswered) : pick.kind === "creatureAction" ? bindCreature(actor, pick)
     : sheet ? bindUse(sheet, { ...answered, payment: paid }, props.records) : { ok: false, message: "Read the character sheet again." } as const;
@@ -190,7 +184,7 @@ export function useForm(props: FormProps) {
   const endedHere = new Set(intent.replaces?.applications.map(({ id }) => id));
   const notes = bound && resolution.ok ? notesOn(bound, intent, resolved, people.map(member => ({
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
-    ...vitalsOf(board, member), ...(app && turnMember && isSpent(board, turnMember, metKind(app.id, member.instanceId)) && { met: true }),
+    ...vitalsOf(board, member), ...(app && turnMember && { met: steps.filter(step => isSpent(board, turnMember, metKind(app.id, step, member.instanceId))) }),
     effects: unique((board.effects?.applications ?? []).filter(left => !endedHere.has(left.id) && left.recipients.some(row => row.instanceId === member.instanceId && !row.dormant))
       .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound).filter(name => !related.has(name)) : []) : [];
 
@@ -227,7 +221,7 @@ export function useForm(props: FormProps) {
     actor.lastStart !== sent.start && `${nameOf(actor.instanceId)} has started a new turn since. This takes from that one.`,
   ].filter(Boolean).join(" ") : undefined;
 
-  const edit = (patch: Partial<ActionDraft>) => { setProblem(undefined); targets.editUse({ ...use, refused: undefined, ...patch }); };
+  const edit = (patch: Partial<ActionDraft>) => { setProblem(undefined); targets.editUse({ ...use, refused: undefined, lost: undefined, ...patch }); };
   const editRows = (patch: (row: RowDraft) => Partial<RowDraft> | undefined) => edit({ rows: use.rows.map(row => ({ ...row, ...patch(row) })) });
   /** A place whose result brings back to life. Only there the GM can choose from the Grave. */
   const raises = (place: number) => isGm && raisesAt(use, place);
@@ -289,11 +283,10 @@ export function useForm(props: FormProps) {
   return {
     ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, spent: [takes ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
     extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
-    /** An extra brings steps of its own, so what was filled in for others after the use's own goes. */
-    chooseExtra: (id: Pick<UseExtra, "featureId" | "use">, next: { variant?: string | null } | undefined) => {
-      const kept = (stored.with ?? []).filter(row => !isSame(row, id)), toggled = !next || kept.length === (stored.with ?? []).length;
-      const totals = Object.fromEntries(Object.entries(use.totals).filter(([key]) => !toggled || Number(key.split(":")[0]) < ownSteps(rules)));
-      edit({ with: next ? [...kept, { ...id, ...next }] : kept, ...(toggled && { totals, rows: use.rows.filter(row => row.step < ownSteps(rules)), payment: undefined, pins: pins && { ...pins, castLevel: undefined } }) });
+    /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
+    chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {
+      const id = { featureId, use: key, option }, chosen = stored.with ?? [], at = chosen.findIndex(row => sameExtra(row, id));
+      edit(at < 0 ? { with: [...chosen, { ...id, ...next }] } : next ? { with: chosen.with(at, { ...id, ...next }) } : withoutExtra(stored, at, main!, offered));
     },
     pending: !!draft.pending, choice: leaves.length ? choice : undefined,
     left: effect && bound ? effectOf(bound, stored.variant ?? undefined) : undefined,

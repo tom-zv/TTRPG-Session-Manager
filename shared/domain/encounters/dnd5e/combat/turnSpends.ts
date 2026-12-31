@@ -106,8 +106,8 @@ export function unspend(state: Board, member: Member, kind: string): Spends {
   return spends;
 }
 
-/** The kind under which a later step of an effect remembers whom it met this turn. Only for a note, so nobody is told of it as a spend. */
-export const metKind = (applicationId: number, targetId: number) => `met:${applicationId}:${targetId}`;
+/** The kind under which a later step of an effect, at whichever moment, remembers whom it met this turn. Only for a note, so nobody is told of it as a spend. */
+export const metKind = (applicationId: number, step: number, targetId: number) => `met:${applicationId}:${step}:${targetId}`;
 export const isMetKind = (kind: string) => kind.startsWith("met:");
 
 /** One mark by hand, with what its sender saw. */

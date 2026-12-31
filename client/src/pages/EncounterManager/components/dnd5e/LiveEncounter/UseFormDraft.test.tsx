@@ -1,9 +1,10 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { blocks, board, choose, copy, formOf, GOBLIN, mark, open, ORC, PC, pc, socket, spending, table, type, used, useSpell, type User } from "./useFormHarness.js";
+import { blocks, board, choose, copy, formOf, GOBLIN, mark, open, ORC, PC, pc, socket, spending, table, trained, type, used, useSpell, type User } from "./useFormHarness.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -336,4 +337,36 @@ test("Use on another creature's row starts with that creature", async () => {
   const form = await useOnRow(user, "Goblin");
   expect(form.getByText("1 of 1")).toBeVisible();
   expect(form.getByText("Goblin")).toBeVisible();
+});
+
+test("an extra that is gone or changed takes only answers from itself on, and the draft says so", async () => {
+  const wards = (names: string[]) => names.map((name): FeatureUse => ({ key: name.toLowerCase(), name, with: "stand", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] }));
+  const stand: FeatureUse = { key: "stand", name: "Stand", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }] }] };
+  // The use and each extra are of a feature and an option of their own, as in the books.
+  const held = (names: string[], revision = 1) => {
+    const base = trained([stand]), [feature] = base.build.features;
+    return { ...base, build: { ...base.build, features: [feature, ...names.map(name => ({ ...feature, id: name as never, name, source: { name, catalogId: name.length + 100 } }))] },
+      featureCatalog: { ...base.featureCatalog, ...Object.fromEntries(names.map(name => [name.length + 100, { kind: "classFeature", origin: "homebrew", revision, uses: wards([name]) }])) } } as typeof base;
+  };
+  table.sheet = held(["Oak", "Birch"]);
+  const first = open("phone"), form = await useSpell(first.user, "Stand");
+  await type(first.user, form.getByRole("textbox", { name: "Healing" }), "3");
+  for (const [name, amount] of [["Oak", "5"], ["Birch", "8"]]) {
+    await first.user.click(form.getByRole("checkbox", { name: `With ${name}` }));
+    await type(first.user, within(form.getByRole("region", { name })).getByRole("textbox"), amount);
+  }
+  first.view.unmount();
+  table.sheet = held(["Birch"]);
+  const second = open("phone", false), less = await formOf("Stand");
+  expect(less.getByText("What goes with this changed since it was filled in. Check it again.")).toBeVisible();
+  expect(less.getAllByRole("textbox").map(field => (field as HTMLInputElement).value)).toEqual(["3", ""]);
+  await type(second.user, within(less.getByRole("region", { name: "Birch" })).getByRole("textbox"), "8");
+  expect(less.queryByText(/changed since/)).toBeNull();
+  second.view.unmount();
+  table.sheet = held(["Birch"], 2);
+  open("phone", false);
+  const again = await formOf("Stand");
+  expect(again.getByText(/changed since/)).toBeVisible();
+  expect(again.getByRole("checkbox", { name: "With Birch" })).toBeChecked();
+  expect(again.getAllByRole("textbox").map(field => (field as HTMLInputElement).value)).toEqual(["3", ""]);
 });

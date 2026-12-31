@@ -1,6 +1,6 @@
 import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
 import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
-import type { UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import type { HeldUse, UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import type { AddedResult, EffectPick, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { gets, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -62,8 +62,10 @@ export interface ActionDraft {
   actor?: UseMember & { controllerRevision: number };
   pick?: UsePick;
   payment?: UsePayment;
-  /** The extras ticked, by feature and use. Whether one is still offered is the sheet's to say. */
-  with?: Omit<UseExtra, "option">[];
+  /** The extras ticked, in the order of their steps, each as it was read. */
+  with?: UseExtra[];
+  /** One of them is gone or changed, and what was filled in for it went too. Said until the next edit. */
+  lost?: true;
   /** What it takes of the turn, null for nothing. Absent while that follows what is printed. */
   spends?: TurnKind | null;
   /** Absent until the form has read the action. */
@@ -130,6 +132,38 @@ function rowsFor(step: number, rows: RowDraft[], ids: number[], repeats: { limit
 }
 
 const overruled = ({ results = {} }: RowDraft) => Object.entries(results).flatMap(([result, { applies }]) => applies === undefined ? [] : [{ result: Number(result), applies }]);
+
+export const sameExtra = (a: UseExtra, b: UseExtra) => a.featureId === b.featureId && a.use === b.use && sameJson(a.option, b.option);
+
+/** The draft without what was filled in from this step on. Added results have places of their own. */
+const withoutSteps = (use: ActionDraft, first: number) => ({
+  rows: use.rows.filter(row => row.step < first), active: use.active !== undefined && use.active >= first ? undefined : use.active,
+  filled: Object.fromEntries(Object.entries(use.filled).filter(([step]) => Number(step) < first)),
+  totals: Object.fromEntries(Object.entries(use.totals).filter(([key]) => Number(key.split(":")[0]) < first)),
+});
+
+/** Where the steps of the extra after these begin. */
+const stepsBefore = (main: HeldUse, extras: readonly (HeldUse | undefined)[]) => extras.reduce((sum, held) => sum + (held?.use.steps.length ?? 0), main.use.steps.length);
+const heldAs = ({ featureId, use }: UseExtra, offered: readonly HeldUse[]) => offered.find(held => held.feature.id === featureId && held.use.key === use);
+
+/** Takes one off again. Those behind it lose their answers too, as in `settleExtras`. */
+export const withoutExtra = (use: ActionDraft, at: number, main: HeldUse, offered: readonly HeldUse[]) => ({
+  ...withoutSteps(use, stepsBefore(main, (use.with ?? []).slice(0, at).map(row => heldAs(row, offered)))), with: use.with?.toSpliced(at, 1) });
+
+/**
+ * The answers of an extra stand behind those of the use and of the extras ticked before it. Once one is gone from the sheet
+ * or was changed, its own go, and those behind it, whose place nobody can tell any more. A changed one stays ticked.
+ */
+export function settleExtras(use: ActionDraft, main: HeldUse, offered: readonly HeldUse[]): ActionDraft {
+  const chosen = use.with ?? [];
+  const now = chosen.map(row => heldAs(row, offered));
+  const lost = chosen.findIndex((row, index) => !now[index] || !sameJson(row.option, now[index].option));
+  if (lost < 0) return use;
+  return { ...use, ...withoutSteps(use, stepsBefore(main, now.slice(0, lost))), lost: true, with: chosen.flatMap((row, index) => {
+    const held = now[index];
+    return !held ? [] : sameJson(row.option, held.option) ? [row] : [{ featureId: row.featureId, use: row.use, option: held.option }];
+  }) };
+}
 
 /** The draft with the board's present choice in it. `steps` are those this use shows. */
 export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, steps, actorId, outcomeOf }: {
@@ -293,7 +327,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
     pick: source.kind === "spell" ? { kind: source.kind, sourceId: source.sourceId, entryId: source.entryId }
       : source.kind === "feature" ? { kind: source.kind, featureId: source.featureId, use: source.use } : source,
-    ...(source.kind === "feature" && source.with && { with: source.with.map(({ option: _option, ...extra }) => extra) }),
+    ...(source.kind === "feature" && source.with && { with: source.with }),
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),
