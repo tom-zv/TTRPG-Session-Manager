@@ -155,6 +155,10 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": [spellDc("wis")],
   "subclassFeature:summon wildfire spirit|druid|phb|wildfire|tce|2|tce": [spellDc("wis")],
   "subclassFeature:cauterizing flames|druid|phb|wildfire|tce|10|tce": [byClass(10, [[10, 2]], { plus: "wis" })],
+  "subclassFeature:hypnotic presence|wizard|xphb|enchanter|au|3|au": [spellDc("int")],
+  "subclassFeature:hypnotic gaze|wizard|phb|enchantment|phb|2|phb": [spellDc("int")],
+  "subclassFeature:command undead|wizard|phb|necromancy|phb|14|phb": [spellDc("int")],
+  "subclassFeature:momentary stasis|wizard|phb|chronurgy|egw|6|egw": [spellDc("int")],
   // The 2024 printing has its DC with the other Monk rules.
   "classFeature:stunning strike|monk|phb|5|phb": [dc(["wis"])],
   "classFeature:second wind|fighter|xphb|1|xphb": plusLevel(1),

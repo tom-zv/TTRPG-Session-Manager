@@ -1,72 +1,17 @@
-import { manual, minutes, REASONS, track, type Decisions } from "../featureVariants.js";
+import { REASONS, type Decisions } from "../featureVariants.js";
 
 export const wizard: Decisions = {
-  features: [
-    { name: "Arcane Ward",
-      sources: [
-        "subclassfeature|wizard|xphb|abjurer|xphb|3|arcane%20ward",
-        "subclassfeature|wizard|xphb|abjurer|xphb|6|projected%20ward",
-      ],
-      rules: track(manual, "Ward HP up to twice Wizard level plus Intelligence modifier. It takes your damage after your resistances and vulnerabilities; excess hits you. An Abjuration slot cast, or a Bonus Action slot spend, restores twice the slot level. At zero it stays and can refill. With Projected Ward (Wizard level 6): Reaction for a creature you see within 30 feet, using its resistances and vulnerabilities, excess to it. Ends on long rest."),
-    },
-    { name: "The Third Eye",
-      sources: [
-        "subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye",
-        "subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye/entries/darkvision",
-      ],
-      rules: track(manual, "Darkvision 120 feet until a short or long rest starts."),
-      variants: [
-        { name: "Greater Comprehension",
-          sources: ["subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye/entries/greater%20comprehension"],
-          rules: track(manual, "Read any language until a short or long rest starts."),
-        },
-        { name: "See Invisibility",
-          sources: ["subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye/entries/see%20invisibility"],
-          rules: track(manual, "Allow free See Invisibility casts until a short or long rest starts. Track each spell separately."),
-        },
-      ],
-    },
-    { name: "Portent",
-      sources: [
-        "subclassfeature|wizard|xphb|diviner|xphb|3|portent",
-        "subclassfeature|wizard|xphb|diviner|xphb|14|greater%20portent",
-      ],
-      rules: track(manual, "Record two foretelling rolls, three with Greater Portent. Once per turn, before the roll, one replaces a D20 Test of yours or of a creature you see. Cross off on use; lose the rest at long rest."),
-    },
-    { name: "Overchannel",
-      sources: ["subclassfeature|wizard|xphb|evoker|xphb|14|overchannel"],
-      rules: track(manual, "Maximum damage for that level 1–5 slot spell on the turn cast. First use free. Later uses deal you 2d12 Necrotic per slot level right after casting, 1d12 more per level each repeat, ignoring Resistance and Immunity. Reset on long rest."),
-    },
-    { name: "Illusory Reality",
-      sources: ["subclassfeature|wizard|xphb|illusionist|xphb|14|illusory%20reality"],
-      rules: track(minutes(1), "Mark solid object. It cannot cause damage or conditions."),
-    },
-    { name: "Phantasmal Creatures",
-      sources: ["subclassfeature|wizard|xphb|illusionist|xphb|6|phantasmal%20creatures"],
-      rules: track(minutes(60), "Choose Illusion Summon Beast. Halve summon HP on free cast and remove at zero HP.", [], [], true),
-      variants: [
-        { name: "Summon Fey",
-          sources: ["subclassfeature|wizard|xphb|illusionist|xphb|6|phantasmal%20creatures"],
-          rules: track(minutes(60), "Choose Illusion Summon Fey. Halve summon HP on free cast and remove at zero HP.", [], [], true),
-        },
-      ],
-    },
-    { name: "Sculpt Spells",
-      sources: [
-        "subclassfeature|wizard|xphb|evoker|xphb|6|sculpt%20spells",
-      ],
-      rules: track(manual, "Mark up to 1 + spell level creatures you see until that Evocation spell ends. They succeed on its saves and take no damage where success would mean half."),
-    },
-    { name: "Improved Illusions",
-      sources: [
-        "subclassfeature|wizard|xphb|illusionist|xphb|3|improved%20illusions",
-      ],
-      rules: track(minutes(1), "One Minor Illusion casting makes both a sound and an image. Physical interaction reveals the image; a Study action with Investigation against your spell save DC can reveal either. Ends if you cast it again."),
-    },
-  ],
+  features: [],
   exclusions: [
-    { key: "ordinary", reason: "The ordinary cast follows the linked spell without a feature override.", ids: [
-      "subclassfeature|wizard|xphb|illusionist|xphb|6|phantasmal%20creatures",
+    { reason: "The sheet holds the ward and its Hit Points.", ids: [
+      "subclassfeature|wizard|xphb|abjurer|xphb|3|arcane%20ward",
+      "subclassfeature|wizard|xphb|abjurer|xphb|6|projected%20ward",
+    ] },
+    { reason: REASONS.use, ids: [
+      "subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye",
+      "subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye/entries/darkvision",
+      "subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye/entries/greater%20comprehension",
+      "subclassfeature|wizard|xphb|diviner|xphb|10|the%20third%20eye/entries/see%20invisibility",
     ] },
     { reason: REASONS.identity, ids: [
       "classfeature|wizard|xphb|10|subclass%20feature",
@@ -103,9 +48,16 @@ export const wizard: Decisions = {
       "subclassfeature|wizard|xphb|illusionist|xphb|3|illusion%20savant",
     ] },
     { reason: REASONS.immediate, ids: [
+      "subclassfeature|wizard|xphb|diviner|xphb|3|portent",
+      "subclassfeature|wizard|xphb|diviner|xphb|14|greater%20portent",
+      "subclassfeature|wizard|xphb|evoker|xphb|6|sculpt%20spells",
+      "subclassfeature|wizard|xphb|evoker|xphb|14|overchannel",
+      "subclassfeature|wizard|xphb|illusionist|xphb|14|illusory%20reality",
       "subclassfeature|wizard|xphb|illusionist|xphb|10|illusory%20self",
     ] },
     { reason: REASONS.casting, ids: [
+      "subclassfeature|wizard|xphb|illusionist|xphb|3|improved%20illusions",
+      "subclassfeature|wizard|xphb|illusionist|xphb|6|phantasmal%20creatures",
       "classfeature|wizard|xphb|18|spell%20mastery",
       "classfeature|wizard|xphb|1|spellcasting",
       "classfeature|wizard|xphb|1|spellcasting/entries/changing%20your%20prepared%20spells",

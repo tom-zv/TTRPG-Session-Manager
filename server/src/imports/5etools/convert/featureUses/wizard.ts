@@ -1,3 +1,100 @@
-import type { ClassUses } from "./shared.js";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
+import { allBut, defend, impose, manual, minutes, next, remind } from "../../encounterEffects/spellVariants.js";
+import { one, type ClassUses } from "./shared.js";
 
-export const wizard: ClassUses = {};
+const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
+const byHand = (kind: "heal" | "tempHp") => ({ on: "always", kind, amount: "byHand" }) as const;
+
+const bladesong = (text: string, note: string): FeatureUse => ({
+  key: "bladesong", name: "Bladesong", timing: "bonus action", cost: { pool: "bladesong", amount: 1 }, note, steps: [onSelf],
+  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind(text) },
+});
+const thirdEye = (timing: "action" | "bonus action", until: string, sights: [key: string, name: string, text: string][], ends: Pick<NonNullable<FeatureUse["effect"]>, "endsWhen"> = {}): FeatureUse => ({
+  key: "third-eye", name: "The Third Eye", timing, cost: { pool: "the-third-eye", amount: 1 }, steps: [onSelf],
+  effect: { duration: manual, ...ends, variants: sights.map(([key, name, text]) => ({ key, name, rules: remind(`${text} ${until}`) })) },
+});
+/** A stone's single burst. The sheet holds the stone itself. */
+const panacea = (amount: "full" | "byHand", conditions: StandardCondition[], note: string): FeatureUse => ({
+  key: "panacea", name: "Panacea", timing: "action", note,
+  steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount }, { on: "always", kind: "end", conditions }] }],
+});
+
+export const wizard: ClassUses = {
+  "subclassFeature:the third eye|wizard|xphb|diviner|xphb|10|xphb": [thirdEye("bonus action", "Ends when you start a Short or Long Rest.", [
+    ["darkvision", "Darkvision", "Darkvision to 120 feet."],
+    ["comprehension", "Greater Comprehension", "You read every language."],
+    ["invisible", "See Invisibility", "You cast See Invisibility without a slot."],
+  ])],
+  "subclassFeature:the third eye|wizard|phb|divination|phb|10|phb": [thirdEye("action", "Ends when you take a Short or Long Rest.", [
+    ["darkvision", "Darkvision", "Darkvision to 60 feet."],
+    ["ethereal", "Ethereal Sight", "You see into the Ethereal Plane within 60 feet."],
+    ["comprehension", "Greater Comprehension", "You read every language."],
+    ["invisible", "See Invisibility", "You see what is invisible within 10 feet and in line of sight."],
+  ], { endsWhen: ["sourceIncapacitated"] })],
+
+  "subclassFeature:bladesong|wizard|xphb|bladesinger|frhof|3|frhof": [bladesong(
+    "Your Intelligence modifier, at least 1, adds to AC. Speed is 10 feet higher. Advantage on Acrobatics checks. Attack and damage rolls with weapons you are proficient with can use Intelligence. Constitution saves for Concentration add your Intelligence modifier. Ends in armor, with a Shield or on a two-handed weapon attack.",
+    "Without armor and Shield.")],
+  "subclassFeature:bladesong|wizard|phb|bladesinging|tce|2|tce": [bladesong(
+    "Your Intelligence modifier, at least 1, adds to AC and to Constitution saves for Concentration. Walking speed is 10 feet higher. Advantage on Acrobatics checks. Ends in medium or heavy armor, with a shield or on a two-handed weapon attack.",
+    "Without medium or heavy armor and without a shield.")],
+
+  "subclassFeature:durable summons|wizard|xphb|conjurer|au|6|au": [{
+    key: "durable", name: "Durable Summons", note: "When a creature that you summon or create by a Conjuration spell with a slot appears. The Temporary Hit Points are twice your Wizard level.",
+    steps: [{ targets: one, test: null, results: [byHand("tempHp"), { on: "always", kind: "effect" }] }],
+    effect: { duration: manual, endsWithoutTempHp: true, ...defend({ resist: allBut("force", "necrotic", "psychic", "radiant") }) },
+  }],
+
+  "subclassFeature:hypnotic presence|wizard|xphb|enchanter|au|3|au": [{
+    key: "hypnotic", name: "Hypnotic Presence", timing: "action", cost: { pool: "hypnotic-presence", amount: 1 }, note: "One creature you see within 10 feet that sees or hears you.",
+    steps: [{ targets: one, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: minutes(1), ...impose("charmed", "incapacitated"), ...remind("Speed is 0. Ends on any damage, beyond 10 feet from the Wizard, or when it neither sees nor hears the Wizard.") },
+  }],
+  "subclassFeature:hypnotic gaze|wizard|phb|enchantment|phb|2|phb": [{
+    key: "hypnotic", name: "Hypnotic Gaze", timing: "action", note: "One creature you see within 5 feet that sees or hears you, once until your next Long Rest. To keep it up on a later turn, use this again on it and mark the save as failed.",
+    steps: [{ targets: one, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: next("source", "end"), ...impose("charmed", "incapacitated"), ...remind("Speed is 0. Ends on any damage, when the Wizard moves more than 5 feet away, or when it neither sees nor hears the Wizard.") },
+  }],
+
+  "subclassFeature:harvest undead|wizard|xphb|necromancer|au|10|au": [{
+    key: "harvest", name: "Harvest Undead", timing: "reaction", note: "Right after damage leaves you Bloodied, but not at 0. An Undead you control and see drops to 0 Hit Points: set that by hand. You regain your Wizard level.",
+    steps: [{ targets: { who: "self" }, test: null, results: [byHand("heal")] }],
+  }],
+  "subclassFeature:death's master|wizard|xphb|necromancer|au|14|au": [{
+    key: "bolster", name: "Bolster Undead", timing: "bonus action", cost: { pool: "bolster-undead", amount: 1 }, note: "While you hold your spellbook. Undead that your Necromancy spells made or summoned, within 60 feet. The Temporary Hit Points are your Wizard level.",
+    steps: [{ targets: { who: "creatures", count: null, creatureTypes: ["undead"] }, test: null, results: [byHand("tempHp")] }],
+  }],
+  "subclassFeature:grim harvest|wizard|phb|necromancy|phb|2|phb": [{
+    key: "grim-harvest", name: "Grim Harvest", limit: "turn", note: "When your spell of level 1 or higher kills, but not for a Construct or an Undead. You regain twice the spell's level, or three times for a Necromancy spell.",
+    steps: [{ targets: { who: "self" }, test: null, results: [byHand("heal")] }],
+  }],
+  "subclassFeature:command undead|wizard|phb|necromancy|phb|14|phb": [{
+    key: "command-undead", name: "Command Undead", timing: "action", note: "One Undead you see within 60 feet. Intelligence 8 or higher: Advantage on the save. One that succeeds is safe from this for good. End your earlier one.",
+    steps: [{ targets: { who: "creatures", count: { base: 1 }, creatureTypes: ["undead"] }, test: { kind: "save", ability: "cha" }, results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: manual, ...remind("Friendly to the Wizard and obeys. With Intelligence 12 or higher it saves again after every hour, and a success ends this.") },
+  }],
+
+  "subclassFeature:master transmuter|wizard|xphb|transmuter|au|14|au": [panacea("byHand", ["poisoned", "petrified"],
+    "A creature you touch regains half its Hit Point maximum, rounded down. Its curses and magical contagions end too, by hand. The stone crumbles unless you spend a slot of level 7 or higher: record either on the sheet.")],
+  "subclassFeature:master transmuter|wizard|phb|transmutation|phb|14|phb": [panacea("full", ["poisoned"],
+    "A creature you touch with the stone. Its curses, diseases and poisons end too, by hand. The stone is destroyed: record that on the sheet.")],
+
+  // Its bonus changes a roll already made. What lasts is the price.
+  "subclassFeature:arcane deflection|wizard|phb|war|xge|2|xge": [{
+    key: "deflect", name: "Arcane Deflection", timing: "reaction", note: "When an attack hits you: +2 AC against it. When you fail a save: +4 to it.", steps: [onSelf],
+    effect: { duration: next("source", "end"), ...remind("You cast no spells but cantrips.") },
+  }],
+  "subclassFeature:momentary stasis|wizard|phb|chronurgy|egw|6|egw": [{
+    key: "stasis", name: "Momentary Stasis", timing: "action", cost: { pool: "momentary-stasis", amount: 1 }, note: "One creature you see within 60 feet, Large or smaller.",
+    steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: next("source", "end"), ...impose("incapacitated"), ...remind("Speed is 0. Ends on any damage.") },
+  }],
+  "subclassFeature:violent attraction|wizard|phb|graviturgy|egw|10|egw": [
+    { key: "attraction-hit", name: "Violent Attraction: weapon", timing: "reaction", cost: { pool: "violent-attraction", amount: 1 }, note: "Another creature you see within 60 feet hits with a weapon. Its target takes more damage of the weapon's type.",
+      steps: [{ targets: one, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: { dice: { base: 1, sides: 10 } } }] }] },
+    { key: "attraction-fall", name: "Violent Attraction: fall", timing: "reaction", cost: { pool: "violent-attraction", amount: 1 }, note: "A creature within 60 feet takes damage from a fall.",
+      steps: [{ targets: one, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["bludgeoning"], amount: { dice: { base: 2, sides: 10 } } }] }] },
+  ],
+};
