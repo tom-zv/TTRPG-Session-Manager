@@ -175,7 +175,7 @@ export async function prepareActionUse(
   if (!use.command || !result.changed) return { plan };
 
   const { row, input } = result;
-  const { pools, costs, monk } = reactionPayment(result);
+  const { pools, costs } = reactionPayment(result);
   const costly = intent.payment.kind === "pool" || (intent.payment.kind === "cast" && "poolId" in intent.payment.casting);
   const cast = row.play && reactionCast(input.play, row.play, input.revisions.build);
   const recall = cast?.recall?.after;
@@ -184,7 +184,7 @@ export async function prepareActionUse(
   const spellRecall = recall && { roll: recall.roll, slotLevel: recall.slotLevel, retained: recall.retained };
   const sheetUse: SheetUse = { entityId: member.templateId, pools,
     use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell", costs, ...(spellRecall && { spellRecall }) },
-    ...(monk && { monk }), ...(cast && { cast }) };
+    ...(cast && { cast }) };
   // What happens on the board can also start, link or end what the caster's class keeps up, on the sheet this has just paid from.
   const boardConsequences = steps.length > 0 || !!intent.replaces;
   authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences });

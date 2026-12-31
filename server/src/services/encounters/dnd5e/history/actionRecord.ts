@@ -135,7 +135,6 @@ export interface NewAction extends ActionRun, EncounterOperation {
   druid?: import("./druidHistory.js").DruidChange[];
   /** Companions that their Ranger's death took with them. Never sent on the board. */
   beasts?: import("./beastHistory.js").BeastChange[];
-  monk?: import("./monkHistory.js").MonkBoardChange[];
   /** Private reversible PC facts. Never included in an encounter operation. */
   wizard?: import("./wizardHistory.js").WizardChange[];
 }

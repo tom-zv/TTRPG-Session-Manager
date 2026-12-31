@@ -2,7 +2,6 @@ import { useId } from "react";
 import type { PcInventoryRow, PcItemSpell, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { pcArmorCastingIssue } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
 import { pcItemRequirement } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import { monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { deflectionIssue, lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, itemSpellLevel } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
@@ -114,7 +113,7 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
     && concentrationWarning(sheet);
   const blocked = !direct && pcArmorCastingIssue(sheet.calculated);
   const unit = cost.kind === "charges" ? "charges" : "uses";
-  const reason = monkInMist(sheet) ? "End Gaseous Form before using items" : needs ? NEEDS_TEXT[needs]
+  const reason = needs ? NEEDS_TEXT[needs]
     : blocked ? "Untrained armor prevents casting"
     : restricted ? "Arcane Deflection · cantrips only"
     : !direct && lostWizardSpell(sheet, spell) ? "One with the Word · spell temporarily lost"

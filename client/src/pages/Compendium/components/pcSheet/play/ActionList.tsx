@@ -21,7 +21,6 @@ import { counterText, UNLIMITED_USES } from "./counterText.js";
 import { ConvertSlots } from "./ConvertSlots.js";
 import { PoolActions, poolCounter } from "./ResourceCounter.js";
 import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
-import { FeatureReaction } from "../monk/MonkActions.js";
 import { PaladinActions } from "./paladin/PaladinActions.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import { castPoolId } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
@@ -368,7 +367,7 @@ function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { fea
       </div>
       {((feature.poolIds ?? []).length > 0 || reaction || launch) && <div className={styles.actionSide}>
         <FeaturePools feature={feature} rowKey={rowKey} />
-        {reaction && <FeatureReaction entry={reaction} />}
+        {reaction && <UseReaction entry={reaction} />}
         <UseInEncounter pick={{ kind: "feature", featureId: feature.id }} />
       </div>}
     </li>

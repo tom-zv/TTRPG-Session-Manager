@@ -1,4 +1,4 @@
-import type { PcBuild, PcInventoryRow, PcInventoryRowId, PcItemModifier, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcInventoryRow, PcInventoryRowId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTrainingKey } from "../pcTraining.js";
 import { pcWeaponHas } from "../pcWeaponRules.js";
 import { pcMonk, type PcMonk, type PcMonkRule } from "./grants.js";
@@ -35,23 +35,16 @@ export function kenseiIssue(build: PcBuild, only: (ref: PcOriginRef) => boolean)
 }
 
 /** A magic or renamed copy follows the catalog's weapon type. Only an exact word or phrase counts. */
-export function kenseiRows(monk: PcMonk, rows: readonly PcInventoryRow[], heldOnly = true): PcInventoryRow[] {
+export function kenseiRows(monk: PcMonk, rows: readonly PcInventoryRow[]): PcInventoryRow[] {
   const types = picks(monk).map(pick => pick.value.slice("weapon:".length)).filter(Boolean);
   if (!types.length) return [];
   return rows.filter(row => {
     const weapon = row.rules?.weapon;
-    if ((heldOnly && !row.equipped) || !weapon || !["simple", "martial"].includes(weapon.weaponCategory ?? "")) return false;
+    if (!row.equipped || !weapon || !["simple", "martial"].includes(weapon.weaponCategory ?? "")) return false;
     const name = `-${pcTrainingKey(weapon.name ?? row.name)}-`;
     if (pcWeaponHas(row, "heavy") || pcWeaponHas(row, "special")) return name.includes("-longbow-") && types.includes("longbow");
     return types.some(type => name.includes(`-${type}-`));
   });
-}
-
-/** XGE p35. Magic alone is fine. A weapon already enhanced for attack and damage is not. */
-export function sharpenable(row: PcInventoryRow, modifiers: PcItemModifier[]) {
-  const bonuses = [...row.rules?.effects ?? [], ...modifiers.filter(mod => mod.rowId === row.rowId).map(mod => mod.effect)]
-    .filter(rule => rule.kind === "attack");
-  return !bonuses.some(rule => rule.attackBonus) || !bonuses.some(rule => rule.damageBonus);
 }
 
 export function extraMonkWeapons(build: PcBuild, rows: readonly PcInventoryRow[], dedicated?: PcInventoryRowId) {

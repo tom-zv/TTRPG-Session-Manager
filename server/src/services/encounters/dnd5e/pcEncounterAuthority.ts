@@ -20,11 +20,8 @@ import type { SqlExecutor } from "src/db.js";
 import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { restoreArtificerReactions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
-import { monkReactionChange, restoreMonkReaction, type MonkBoardChange } from "./history/monkHistory.js";
 import { setSpentCount } from "shared/domain/encounters/dnd5e/pcPoolCounts.js";
 import { classTurn, replacesTempHp } from "./classBoard.js";
-import { monkBoardEffects } from "./monkBoard.js";
-import { enterMonkRound } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { isStable, type DnD5eEntityDetails, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -225,14 +222,6 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: Bindi
   }
   pc.row.binding = binding;
   pc.bindingChanged = true;
-  if (pc.row.play?.monk) {
-    // No round on release: the next board starts its own count.
-    const next = enterMonkRound(pc.row.play, round);
-    if (next !== pc.row.play) {
-      pc.row.play = next;
-      pc.playChanged = true;
-    }
-  }
   if (!binding && pc.row.play) {
     const released = releaseArtificerField(pc.row.play, reset);
     if (released !== pc.row.play) {
@@ -298,13 +287,10 @@ export interface RestorePoolExtras {
   artificer?: { reactions?: ArtificerReaction[]; fields?: ArtificerFieldChange[] };
   druid?: DruidChange["after"];
   wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardState>[1] };
-  /** The Monk state to leave. Null removes it. */
-  monk?: PcPlayState["monk"] | null;
 }
 
 export class PcEncounterAuthority {
   readonly beastChanges: BeastChange[] = [];
-  readonly monkChanges: MonkBoardChange[] = [];
   private readonly now = Date.now();
   /** A command or correction already resolved all the affected classes for this member. */
   private readonly written = new Set<number>();
@@ -330,7 +316,7 @@ export class PcEncounterAuthority {
   }
 
   /** The board pass skips a paid command. Journal every class affected by that command
-   * from its one before/after pair. A named reaction already owns its pools and Monk decision.
+   * from its one before/after pair. A named reaction already owns its pools.
    * When the board still has to resolve damage or a new temporary HP grant on this
    * character, continue the class passes from the paid sheet. */
   stageCommand(
@@ -347,9 +333,6 @@ export class PcEncounterAuthority {
     const field = before.play && artificerFieldChange(entityId, instanceId, before.play, after.play ?? undefined,
       before.buildRevision, use.kind === "field");
     if (field) this.artificerFields.push(field);
-    if (after.play?.monk && !(use.kind === "reaction" && use.reaction.monk) && !sameJson(before.play?.monk, after.play.monk)) {
-      this.monkChanges.push({ entityId, instanceId, monk: monkReactionChange(before.buildRevision, before.play?.monk, after.play.monk) });
-    }
     pc.row = { ...after, playRevision: Math.max(pc.row.playRevision, after.playRevision) };
     pc.playChanged ||= before.play !== after.play;
     if (!boardConsequences) this.written.add(entityId);
@@ -475,31 +458,13 @@ export class PcEncounterAuthority {
     });
   }
 
-  updateMonks(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {
-    if (state.phase !== "running" || this.selection !== state.id) return;
-    const after = rosterState(state);
-    const turn = classTurn(before, after, applied);
-    for (const member of state.entityStates) {
-      const { templateId: entityId, instanceId } = member;
-      const pc = this.pcs.get(entityId);
-      if (!pc?.row.play?.monk || this.written.has(entityId) || !this.isBound(entityId, instanceId)) continue;
-      const next = monkBoardEffects(pc.row.play, member, turn, { before, after, applied });
-      if (next === pc.row.play || !next.monk) continue;
-      const monk = monkReactionChange(pc.row.buildRevision, pc.row.play.monk, next.monk);
-      this.monkChanges.push({ entityId, instanceId, monk });
-      pc.row.play = next;
-      if (pc.row.playRevision === pc.original.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
-      pc.playChanged = true;
-    }
-  }
-
   /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */
   restorePools(entityId: number, stands: ReadonlyMap<PcPoolId, PoolStand>, extras?: RestorePoolExtras) {
     const pc = this.pcs.get(entityId);
     if (!pc) throw new Error("Missing locked character");
     const { row } = pc;
     const current = row.play ?? initialPcPlayState();
-    const { redo = false, artificer, druid, monk, wizard } = extras ?? {};
+    const { redo = false, artificer, druid, wizard } = extras ?? {};
     // Each class restores its own private fields, in one fixed order, before the counts and the single write below.
     let play = restoreArtificerReactions(current, row.buildRevision, artificer?.reactions ?? [], redo);
     play = restoreArtificerFields(play, artificer?.fields ?? [], redo);
@@ -507,10 +472,10 @@ export class PcEncounterAuthority {
     play = restoreWizardState(play, wizard?.state);
     play = restoreDruidState(play, druid);
     if (extras?.companionHidden !== undefined) play = extras.companionHidden ? hideCompanion(play) : showCompanion(play);
-    if (!stands.size && play === current && !druid && monk === undefined) return;
+    if (!stands.size && play === current && !druid) return;
     const spent = { ...play.spent };
     for (const [poolId, stand] of stands) setSpentCount(spent, poolId, stand.spent);
-    row.play = restoreMonkReaction({ ...play, spent }, monk);
+    row.play = { ...play, spent };
     if (druid) row.symbiosisOnReset = druid.symbiosisOnReset;
     pc.restoredStamps = new Map([...stands].map(([poolId, { at }]) => [poolId, at]));
     pc.playChanged = true;

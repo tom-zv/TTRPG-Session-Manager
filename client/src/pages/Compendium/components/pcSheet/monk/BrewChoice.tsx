@@ -1,7 +1,7 @@
 import type { PcBrew, PcBrewChoice } from "shared/DTO/pcSheets/monk.js";
-import type { PcMonkRest, PcRestKind } from "shared/DTO/pcSheets/types.js";
-import { activeBrew, brewFlavors } from "shared/domain/encounters/dnd5e/pcMonk/brewing.js";
-import { pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
+import type { PcMonkRest } from "shared/DTO/pcSheets/types.js";
+import { brewFlavors } from "shared/domain/encounters/dnd5e/pcMonk/brewing.js";
+import { monkPool, pcMonk } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { monkState } from "shared/domain/encounters/dnd5e/pcMonk/state.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import rest from "../rest/RestDialog.module.css";
@@ -16,16 +16,15 @@ const summaries: Record<PcBrew, string> = {
   "Stumbling Monk": "Use Patient Defense immediately after a different bonus action.",
 };
 
-export function BrewChoice({ kind, value = {}, onChange }: {
-  kind: PcRestKind; value?: PcMonkRest; onChange: (next: PcMonkRest) => void;
+export function BrewChoice({ value = {}, onChange }: {
+  value?: PcMonkRest; onChange: (next: PcMonkRest) => void;
 }) {
   const { sheet } = usePcSheetAdapter();
   const monk = pcMonk(sheet.build);
-  const { brew, brewHours } = value;
+  const { brew } = value;
   if (!monk?.has("brew")) return null;
   const flavors = brewFlavors(monk);
-  const state = monkState(monk, sheet.play);
-  const active = activeBrew(state);
+  const { bottle } = monkState(monk, sheet.play);
   const set = (choice?: PcBrewChoice) => onChange({ ...value, brew: choice });
   const flavor = (second: boolean) => (
     <label className={styles.choice}>
@@ -33,7 +32,7 @@ export function BrewChoice({ kind, value = {}, onChange }: {
       <select value={brew?.flavors[Number(second)] ?? ""} onChange={event => {
         const name = flavors.find(row => row === event.target.value);
         if (second && brew) set({ ...brew, flavors: name ? [brew.flavors[0], name] : [brew.flavors[0]] });
-        else if (name) set({ supplies: false, vessel: "bottle", ...brew, flavors: [name] });
+        else if (name) set({ supplies: false, ...brew, flavors: [name] });
         else set();
       }}>
         <option value="">{second ? "One flavor only" : "Skip brewing"}</option>
@@ -44,36 +43,24 @@ export function BrewChoice({ kind, value = {}, onChange }: {
   return (
     <fieldset className={rest.fieldset}>
       <legend>Mystic Brew</legend>
-      {state.bottle && <p>The undrunk {state.bottle.flavors.join(" + ")} will vanish.</p>}
-      {active && (
-        <label className={styles.choice}>Hours resting · {active.label}
-          <select value={brewHours ?? (kind === "short" ? 1 : 8)} onChange={event => onChange({ ...value, brewHours: Number(event.target.value) })}>
-            {Array.from({ length: 8 }, (_, i) => <option key={i} value={i + 1}>{i + 1}{i + 1 >= (active.amount ?? 0) && " · drink ends"}</option>)}
-          </select>
-        </label>
-      )}
+      {bottle && !!monkPool(monk, sheet, "mystic-brew")?.current && <p>The undrunk {bottle.flavors.join(" + ")} will vanish.</p>}
       {flavor(false)}
       {brew && (
         <>
           {monk.has("masterBrewer") && flavor(true)}
           {brew.flavors.map(name => <p className={rest.muted} key={name}>{summaries[name]}</p>)}
-          <label className={styles.choice}>Container
-            <select value={brew.vessel} onChange={event => set({ ...brew, vessel: event.target.value === "flask" ? "flask" : "bottle" })}>
-              <option value="bottle">Bottle</option><option value="flask">Flask</option>
-            </select>
-          </label>
           <label className={rest.checkRow}>
             <input type="checkbox" checked={brew.supplies} onChange={event => set({ ...brew, supplies: event.target.checked })} />
-            I’m holding Brewer’s Supplies and have the container
+            I’m holding Brewer’s Supplies and have a bottle or flask
           </label>
           <label className={rest.checkRow}>
             <input type="checkbox" checked={!!brew.enhance} onChange={event => {
-              const { flavors, supplies, vessel } = brew;
-              set({ flavors, supplies, vessel, ...(event.target.checked ? { enhance: true } : {}) });
+              const { flavors, supplies } = brew;
+              set({ flavors, supplies, ...(event.target.checked ? { enhance: true } : {}) });
             }} />
             Spend 1 Focus after recovery for 8 hours instead of 1
           </label>
-          <p className={rest.muted}>Drink it later in Monk actions. The benefits start after you drink the full pint.</p>
+          <p className={rest.muted}>Spend the Mystic Brew counter when you drink the full pint. The benefits start then.</p>
         </>
       )}
     </fieldset>

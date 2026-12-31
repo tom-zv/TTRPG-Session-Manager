@@ -16,7 +16,6 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
-import { held as monkBuild, sheetOf, use as useMonkAction } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import { beastMaster, companion, drakewarden, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
@@ -396,10 +395,8 @@ describe("Hunter's Mark on the board", () => {
 
   test("a pick made before the sheet's own focus or the creature changed is dropped, not kept in hiding", async () => {
     const base = rangerFixture(5);
-    const monk = monkBuild(5, "shadow", ["darkness"]);
-    base.build.classes.push(...monk.classes);
-    base.build.features.push(...monk.features);
-    base.build.pools.push(...monk.pools);
+    const druid = druidFixture(3);
+    base.build.classes.push(...druid.build.classes);
     liveRanger();
     const { huntersMarks } = served;
     const calm = { ...reprojectSheet(base, { entity: neris, ranger: base.ranger, context: liveContext() }), huntersMarks };
@@ -411,22 +408,21 @@ describe("Hunter's Mark on the board", () => {
     const dialog = await castDialog(user, "Hunter's Mark");
     const quarry = dialog.getByRole("combobox", { name: /Quarry/ });
     await user.selectOptions(quarry, "Goblin");
-    // Someone else who runs this character starts Darkness.
-    const dark = (rounds: number, play: number) => ({ ...reprojectSheet(calm, {
-      play: { ...calm.play, monk: { classId: monk.classes[0].id, effects: [{ grant: "darkness", featureId: monk.features.find(row => row.id.startsWith("darkness"))!.id,
-        key: "darkness", label: "Darkness · Concentration", duration: "tenMinutes", rounds, castAt: 9 }] } },
+    // Someone else who runs this character summons a spirit.
+    const summoned = (boardLink: number | undefined, play: number) => ({ ...reprojectSheet(calm, {
+      play: { ...calm.play, druid: { ...druid.play.druid!, call: { kind: "beast", choice: 0, rank: 2, attack: 6, dc: 14, modifier: 3, proficiency: 3, at: 9, boardLink } } },
       revisions: { ...calm.revisions, play } }), huntersMarks });
-    served = dark(100, calm.revisions.play + 1);
+    served = summoned(undefined, calm.revisions.play + 1);
     await sheetSignal("sheet");
     expect(await dialog.findByRole("alert")).toHaveTextContent("Concentration changed. Choose again. Nothing was spent.");
-    expect(dialog.getByText("Ends Darkness.")).toBeVisible();
+    expect(dialog.getByText("Ends Summon Beast.")).toBeVisible();
     expect(quarry).toHaveValue("");
     await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
     await user.selectOptions(quarry, "Goblin");
     expect(dialog.queryByRole("alert")).toBeNull();
-    // A passing round changes nothing that was agreed to.
+    // Linking it to the board changes nothing that was agreed to.
     const reads = sheetReads.length;
-    served = dark(99, calm.revisions.play + 2);
+    served = summoned(4, calm.revisions.play + 2);
     await sheetSignal("sheet");
     await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads));
     expect(quarry).toHaveValue("1");
@@ -772,33 +768,6 @@ describe("encounter quick sheet", () => {
       targetId: 0, command: { kind: "druid", action: { kind: "symbiosis" } },
     } }] }] : []);
     expect(commands).toMatchObject(replace ? [] : [{ kind: "druid", action: { kind: "symbiosis", keepTemp: true } }]);
-  });
-
-  test("the player can use Monk actions on a bound sheet and still see the new resistances after a refresh", async () => {
-    const user = userEvent.setup();
-    const build = monkBuild(18, undefined, ["superior"]);
-    const original = sheetOf(build);
-    served = reprojectSheet(liveNeris, { build, play: original.play });
-    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
-      commands.push(await request.json() as PcSheetCommand);
-      served = reprojectSheet(served, {
-        play: useMonkAction(original, "superior", "resist").play,
-        revisions: { ...served.revisions, play: served.revisions.play + 1 },
-      });
-      return json(served);
-    }));
-    await openPlayerBoard();
-    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
-    const reader = within(panel());
-    await user.click(await reader.findByRole("button", { name: /^Monk actions.*18\/18/ }));
-    const menu = within(await screen.findByRole("dialog", { name: "Monk actions" }));
-    await user.click(menu.getByRole("button", { name: "Defense" }));
-    await user.click(menu.getByRole("button", { name: "Use Superior Defense" }));
-    await waitFor(() => expect(commands).toEqual([expect.objectContaining({ kind: "monk", action: "superior", option: "resist" })]));
-    await user.click(menu.getByRole("button", { name: "Close" }));
-    await sheetSignal("sheet");
-    expect(await reader.findByRole("button", { name: /^Monk actions.*15\/18/ })).toBeEnabled();
-    expect(reader.getByText("thunder")).toBeInTheDocument();
   });
 
   test("one tap opens the player's sheet over the board, and Escape leaves the board exactly as it was", async () => {

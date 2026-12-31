@@ -14,7 +14,6 @@ import { readWizardBeast } from "./wizardBeastModel.js";
 import { withWizardPages } from "./wizardVolumes.js";
 import { readWizardPick } from "./wizardBook.js";
 import { notifyPcSheetChanged } from "./pcSheetChanges.js";
-import { monkStyleSources } from "./pcMonkSpells.js";
 import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
@@ -804,15 +803,13 @@ export async function commandOnLockedSheet(
   const companionBeasts = chosen.kind === "primalBeast" && chosen.action.type === "bond" && bondedCompanion(input)
     ? await readCompanionBeast(connection, viewer.campaignId, chosen.action.beastId) : undefined;
   if (chosen.kind === "cast") input.druidCalls = await readDruidCalls(connection, viewer.campaignId, input.build, chosen.spellId);
-  const style = chosen.kind === "monk" && (chosen.action === "style" || chosen.action === "improvedStyle");
-  if (style || chosen.kind === "castItem" || chosen.kind === "wizard" && ["useScroll", "useScrivener"].includes(chosen.action.kind)
+  if (chosen.kind === "castItem" || chosen.kind === "wizard" && ["useScroll", "useScrivener"].includes(chosen.action.kind)
     || chosen.kind === "wizardVolume" && chosen.action.kind === "tome"
     || walkerSpell(chosen)
     || (chosen.kind === "cast"
     && input.calculated.spells.some(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId && !spell.details))) {
     catalog ??= await readCastingCatalog(connection, viewer);
   }
-  const monkCasting = style ? { ...await monkStyleSources(connection, viewer.campaignId, input.build), catalog } : { catalog };
   const rangerGrant = chosen.kind === "cast"
     ? input.calculated.spells.find(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId)?.rangerGrant : undefined;
   const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
@@ -820,7 +817,7 @@ export async function commandOnLockedSheet(
     rangerGrant, printingChanged: await printingChanged(connection, viewer.campaignId, input, chosen),
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, artificerLive: live?.artificerLive,
     druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
-    rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,
+    rollDie: sides => randomInt(1, sides + 1), castRules: { catalog }, mageItemSpell,
     reaction: live?.reaction,
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);

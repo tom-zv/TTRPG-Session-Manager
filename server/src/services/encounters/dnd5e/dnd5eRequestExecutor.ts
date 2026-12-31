@@ -713,7 +713,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 this.applyEvent(expired);
                 applied.push(expired);
             }
-            if (before) this.pcAuthority?.updateMonks(this.state, applied, before);
             // After the Druid pass, whose expiry can itself clear the temporary HP a Defensive Field gave.
             this.pcAuthority?.updateArtificers(this.state, applied);
             if (before) this.pcAuthority?.updateBeasts(this.state);

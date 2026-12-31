@@ -11,7 +11,7 @@ import { dnd5ePool } from "src/db.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
-import { applied, darken, holdSpells, hunt, mark, pool, rebuild, slot, spent, type Cast } from "../../support/markedHunt.js";
+import { applied, holdSpells, hunt, mark, pool, rebuild, slot, spent, type Cast } from "../../support/markedHunt.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { ID } from "../../support/pcAcquireSetup.js";
@@ -156,23 +156,6 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     await t.correct();
     expect(await t.marks()).toMatchObject([{ snapshot: { name: "Bane" }, recipients: [{ instanceId: t.goblin }] }]);
     expect(spent(await app.read())).toEqual([]);
-  });
-
-  test("a focus kept on the sheet ends with the cast and returns with its Undo", async () => {
-    const app = await hunt({ level: 5 });
-    await rebuild(app.id, darken);
-    const t = await app.table();
-    await app.command({ kind: "monk", action: "darkness", option: "cast", expected: (await app.read()).revisions }).expect(200);
-    const focus = (await app.read()).play.monk?.effects;
-    expect(focus).toMatchObject([{ key: "darkness" }]);
-    expect(await t.cast(await t.free())).toEqual({ success: true });
-    expect((await app.read()).play.monk?.effects).toEqual([]);
-    await t.correct();
-    expect((await app.read()).play.monk?.effects).toEqual(focus);
-    expect(await t.marks()).toEqual([]);
-    await t.correct();
-    expect((await app.read()).play.monk?.effects).toEqual([]);
-    expect(await t.marks()).toMatchObject([applied(t.goblin)]);
   });
 
   test("a Wizard in a form cannot cast it, and once out of the form marks from another source", async () => {
@@ -384,37 +367,6 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     await conceal(true);
     await refusal({ ...await t.paying(2), noQuarry: true });
     expect(await t.marks()).toMatchObject([applied(t.goblin)]);
-  });
-
-  test("a copy whose printing the player cannot read still ends the sheet's own focus, on the board and off it", async () => {
-    const app = await hunt({ level: 5 });
-    await rebuild(app.id, build => {
-      darken(build);
-      holdSpells(build, { id: "older", name: "My quarry", spellId: app.printing(mark, "PHB") });
-    });
-    await asToken(app.http.put(`/api/dnd5e/spells/${app.printing(mark, "PHB")}/visibility?campaignId=${app.campaign.id}`), app.gm.token)
-      .send({ scope: "campaign", hidden: true }).expect(200);
-    const focus = async () => (await app.read()).play.monk?.effects ?? [];
-    const darkness = async () => {
-      await app.command({ kind: "monk", action: "darkness", option: "cast", expected: (await app.read()).revisions }).expect(200);
-      expect(await focus()).toMatchObject([{ key: "darkness" }]);
-    };
-    const copy = async (): Promise<Cast> => {
-      const { calculated, revisions } = await app.read();
-      const spell = calculated.spells.find(row => row.id === "older")!;
-      expect(spell.details).toBeUndefined();
-      return { kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: slot(1), expected: revisions };
-    };
-    await darkness();
-    await app.command(await copy()).expect(200);
-    expect(await focus()).toEqual([]);
-    const t = await app.table();
-    await darkness();
-    const held = await focus();
-    expect(await t.cast(await copy())).toEqual({ success: true });
-    expect([await focus(), await t.marks()]).toMatchObject([[], [applied(t.goblin, 60, "older")]]);
-    await t.correct();
-    expect([await focus(), await t.marks()]).toEqual([held, []]);
   });
 
   test("a request without a quarry ends the mark only for new concentration, and a mark off the board says so", async () => {

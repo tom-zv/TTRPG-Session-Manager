@@ -29,13 +29,13 @@ export async function payForArtificer(
   } else {
     const name = artificerReactionName(command.action);
     if (!name || authority.combat.reactionSpent || !row.play) throw new Error("The reaction is unavailable.");
-    const { costs, pools, monk } = reactionPayment({ locked, input, row });
+    const { costs, pools } = reactionPayment({ locked, input, row });
     const charge = inventory && "rowId" in command.action
       ? spentArtificerCharge(command.action.rowId, locked.inventory.items, inventory.items) : undefined;
     if (charge) costs.push({ kind: "pool", label: "Charge", amount: 1 });
     const artificer = ownerReaction(input.play, row.play, input.revisions.build, charge);
     const use = { name, spell: false, costs };
-    reaction = { use, pools, artificer, ...(monk && { monk }) };
+    reaction = { use, pools, artificer };
     events.push({ type: "namedReaction", values: { targetId, ...(!member.hidden && { use }) } });
     const hp = artificerVitals.currentHp;
     if (hp !== undefined && hp > member.currentHp) events.push({ type: "heal", values: { targetId, amount: hp - member.currentHp } });

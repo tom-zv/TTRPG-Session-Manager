@@ -1,10 +1,9 @@
 import type { SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { ArtificerCast } from "./artificer.js";
 import type { PcCastingPayment, PcPoolId, PcRevisions, PcSpellRecall } from "./types.js";
-import type { PcMonkCommand } from "./monk.js";
 
 /** What pays for a named reaction: a cast's payment, or the counter linked to a feature. */
-export type ReactionPayment = PcCastingPayment | { kind: "pool"; poolId: PcPoolId } | (PcMonkCommand & { inventory: number });
+export type ReactionPayment = PcCastingPayment | { kind: "pool"; poolId: PcPoolId };
 
 /** One press of a named reaction on a live sheet, with what the user saw when pressing. The board version comes with the request. */
 export interface ReactionRequest {

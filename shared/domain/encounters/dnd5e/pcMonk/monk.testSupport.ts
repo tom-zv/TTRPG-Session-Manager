@@ -2,7 +2,6 @@ import type { PcBuild, PcClassId, PcFeature, PcManualPoolId, PcPlayState, PcPool
 import { entity } from "../pcAcquire/fixtures.testSupport.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "../pcSheet.js";
 import { PC_MONK_MARK, type PcMonkGrant, type PcMonkRule } from "./grants.js";
-import type { PcMonkCommand } from "shared/DTO/pcSheets/monk.js";
 import { applyPcSheetCommand } from "../pcResources.js";
 import { validatePcSheetCommand } from "../pcSheetValidation.js";
 
@@ -35,7 +34,7 @@ export function held(level: number, path?: PcMonkRule, grants: (PcMonkGrant | Pc
   };
 }
 
-export function sheetOf(build: PcBuild, input: Partial<PcSheetInput> = {}, commands: PcSheetCommandKind[] = ["rest", "monk"]): PcSheet {
+export function sheetOf(build: PcBuild, input: Partial<PcSheetInput> = {}, commands: PcSheetCommandKind[] = ["rest", "spendPool"]): PcSheet {
   return projectPcSheet({
     entity: { ...entity, abilityScores: { ...entity.abilityScores, str: 8, dex: 18 } },
     build, context: { campaignId: 3, authority: { kind: "persistent" }, capabilities: { editBuild: true, commands, liveActions: false } },
@@ -43,18 +42,6 @@ export function sheetOf(build: PcBuild, input: Partial<PcSheetInput> = {}, comma
   });
 }
 export const play = (values: Partial<PcPlayState>) => ({ ...initialPcPlayState(), ...values });
-
-type Parameters = Omit<PcMonkCommand, "kind" | "action" | "option">;
-export function attempt(sheet: PcSheet, action: string, option: string, values: Parameters = {}, reaction = false) {
-  const input = validatePcSheetCommand({ kind: "monk", expected: sheet.revisions, action, option, ...values });
-  if (!input.ok) throw new Error(JSON.stringify(input.issues));
-  return applyPcSheetCommand(sheet, input.value, reaction ? { reaction: true } : {});
-}
-
-export function use(sheet: PcSheet, action: string, option: string, values: Parameters = {}, reaction = false) {
-  const result = attempt(sheet, action, option, values, reaction);
-  return changed(sheet, result);
-}
 
 export function rest(sheet: PcSheet, rest: PcRest) {
   const input = validatePcSheetCommand({ kind: "rest", expected: { build: sheet.revisions.build, play: sheet.revisions.play }, rest });

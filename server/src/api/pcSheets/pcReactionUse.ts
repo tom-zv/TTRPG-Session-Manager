@@ -7,13 +7,9 @@ import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcConditions.
 import { isResistance } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
-import { monkActions } from "shared/domain/encounters/dnd5e/pcMonk/actions.js";
-import { monkReactions } from "shared/domain/encounters/dnd5e/pcMonk/reactions.js";
-import { sameJson } from "shared/domain/sameJson.js";
 import { activeGear } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { INNERVATE_LABEL, INNERVATE_SLOT } from "shared/domain/encounters/dnd5e/pcDruid/innervate.js";
 import { wearsGuardian } from "src/services/encounters/dnd5e/history/artificerField.js";
-import { monkReactionChange, type MonkReactionChange } from "src/services/encounters/dnd5e/history/monkHistory.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
@@ -40,7 +36,6 @@ export interface PaidReaction {
   use: ReactionUse;
   pools: PoolFact[];
   artificer?: ArtificerReaction;
-  monk?: MonkReactionChange;
   cast?: ReactionCast;
   /** Reflexive Resistance: the drake it was used beside. Redo needs the same one alive. */
   drake?: Pick<Drake, "classId" | "featureId" | "stamp">;
@@ -53,18 +48,6 @@ const refuse = (message: string) => new ConflictError(message);
 /** The command that pays, from the sheet alone. Null when the use costs nothing. */
 function commandFor(sheet: PcSheet, entry: ActionEntry, { payment, expected, artificer }: ReactionRequest): PcSheetCommand | null {
   const revisions = { build: expected.build, play: expected.play };
-  if (payment?.kind === "monk") {
-    const kit = monkActions(sheet);
-    const action = kit?.actions.find(row => row.id === payment.action);
-    if (!kit || !action?.timing.startsWith("Reaction") || entry.kind !== "feature" || kit.features.get(action.grant)?.id !== entry.feature.id) {
-      throw refuse("This Monk reaction is unavailable.");
-    }
-    const { inventory, ...input } = payment;
-    return { ...input, expected: { ...revisions, inventory } };
-  }
-  if (entry.kind === "feature" && monkReactions(sheet).has(entry.feature.id)) {
-    throw refuse("Choose this Monk reaction’s option first.");
-  }
   const spell = entrySpell(sheet, entry);
   if (spell || entry.kind === "spell") {
     if (!spell || !payment || payment.kind === "pool") throw refuse("Choose what pays for this spell.");
@@ -107,12 +90,7 @@ export function reactionPayment(
     // A slotted abjuration can restore the ward. Undo needs that fact, but the recharge isn't a cost.
     if (is > was) costs.push(costOf(pool, is - was, payment));
   }
-  return {
-    pools, costs,
-    ...(row.play?.monk && (payment?.kind === "monk" || !sameJson(input.play.monk, row.play.monk)) && {
-      monk: monkReactionChange(locked.row.buildRevision, input.play.monk, row.play.monk),
-    }),
-  };
+  return { pools, costs };
 }
 
 /**
@@ -134,7 +112,7 @@ export async function payForReaction(
     if (!entry) throw refuse("This reaction is no longer on the sheet.");
     return commandFor(sheet, entry, request);
   }, { row: before, reaction: true });
-  const { costs, pools, monk } = reactionPayment({ locked, input, row }, payment);
+  const { costs, pools } = reactionPayment({ locked, input, row }, payment);
   const artificer = request.artificer && row.play && artificerReaction(input.play, row.play, input.revisions.build);
   const spell = entrySpell(input, entry!) !== undefined;
   const cast = row.play && row.playRevision !== input.revisions.play
@@ -149,7 +127,6 @@ export async function payForReaction(
   return {
     use: { name: entry!.label, spell, costs, ...(override && { override }), ...(spellRecall && { spellRecall }) },
     pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(cast && { cast }), ...artificer && { artificer },
-    ...(monk && { monk }),
   };
 }
 
@@ -169,7 +146,6 @@ export async function readPoolStands(connection: PoolConnection, entityId: numbe
     spent: pcPoolSpent(play.spent, INNERVATE_SLOT), at: spentAt[INNERVATE_SLOT] ?? null,
   });
   return {
-    monk: { buildRevision, state: play?.monk },
     // Wild Shape can meld an equipped suit. It still owns earlier points but cannot raise a new Field.
     artificer: {
       buildRevision, state: play?.artificer, items: sheet.inventory.items,

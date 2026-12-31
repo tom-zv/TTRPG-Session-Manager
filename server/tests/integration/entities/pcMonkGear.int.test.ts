@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Item, ItemListResult } from "shared/domain/dnd5e/item.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { monkActions } from "shared/domain/encounters/dnd5e/pcMonk/actions.js";
 import { import5eToolsItems } from "src/imports/5etools/5eToolsItemImportService.js";
 import { buildItemImportPlan } from "src/imports/5etools/convert/item-converter.js";
 import { itemSources } from "../../fixtures/5eToolsItems.js";
@@ -43,38 +42,37 @@ async function monkGear() {
 }
 
 const strike = (sheet: PcSheet) => sheet.calculated.attacks.find(attack => attack.id === "unarmed:strike")!;
-const points = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.label === "Focus Points")!;
 
 describe.skipIf(!existsSync(pinnedData))("Monk equipment through the import, inventory and player commands", () => {
-  test("attunement, item visibility and the saved dawn lock govern Focus recovery", async () => {
+  test("attunement, item visibility and the saved dawn lock govern the belt's Focus recovery", async () => {
     const t = await monkGear();
+    const dc = (sheet: PcSheet) => sheet.calculated.monkDcBonus;
+    const uses = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.label.startsWith(belt))?.current;
     const before = await t.read();
-    expect(monkActions(before)?.dc).toBe(15);
-    const recover = { kind: "monk", action: "belt-" + await t.row(belt), option: "recover", rolls: [3] };
-    await t.command({ kind: "spendPool", poolId: points(before).id, amount: 8 });
+    expect([dc(before), uses(before)]).toEqual([undefined, undefined]);
+    const recover = { kind: "spendPool", poolId: `item:${await t.row(belt)}:Focus`, amount: 1 };
     await t.command(recover, 409);
     const worn = await t.attune(belt);
-    expect(monkActions(worn)?.dc).toBe(17);
-    await t.command({ ...recover, rolls: [11] }, 409);
-    expect(points(await t.command(recover)).current).toBe(6);
+    expect([dc(worn), uses(worn)]).toEqual([2, 1]);
+    expect(uses(await t.command(recover))).toBe(0);
     await t.command(recover, 409);
     await t.hide(belt);
-    expect(monkActions(await t.read())?.dc).toBe(15);
-    await t.command({ kind: "monk", action: "dawn", option: "reset" });
+    expect(dc(await t.read())).toBeUndefined();
+    const rest = (dawn: boolean) => t.command({ kind: "rest", rest: { kind: "long", completed: true, dawn } });
+    await rest(false);
     await t.command(recover, 409);
     await t.hide(belt, false);
-    expect(points(await t.command({ ...recover, rolls: [10] })).current).toBe(11);
+    expect(uses(await t.read())).toBe(0);
+    await t.hide(belt);
+    await rest(true);
+    await t.hide(belt, false);
+    expect(uses(await t.read())).toBe(1);
   });
 
   test("actual item bonuses stack once and never follow an edited or custom namesake", async () => {
     const t = await monkGear();
     expect(strike(await t.read())).toMatchObject({ rollValue: 10, damageValues: [{ expression: "1d10+6" }] });
     expect(strike(await t.attune(tattoo))).toMatchObject({ rollValue: 11, damageValues: [{ expression: "1d10+7" }] });
-    const maul = { kind: "monk", action: "maul-" + await t.row(tattoo), option: "maul" };
-    expect(strike(await t.command(maul))).toMatchObject({ range: "15 ft", damageValues: [
-      { expression: "1d10+7" }, { type: "force", expression: "1d6" },
-    ] });
-    await t.command(maul, 409);
     await t.hide(tattoo);
     expect(strike(await t.read())).toMatchObject({ rollValue: 10, damageValues: [{ expression: "1d10+6" }] });
     const url = `/api/dnd5e/items/${t.id(wraps)}`;

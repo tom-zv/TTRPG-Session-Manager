@@ -28,9 +28,7 @@ import { planPools } from "./sheetPayments.js";
 import { planDruidChanges } from "./druidReplay.js";
 import { appendRepairs, originalSteps } from "./boardRepairs.js";
 import { guardianLinkDependency, reconcileForms } from "./druidReconciliation.js";
-import type { MonkStand } from "./monkHistory.js";
 import { planBeastChanges, type beastStands } from "./beastHistory.js";
-import { planMonkChanges } from "./monkReplay.js";
 
 export interface ReversalContext extends ActionRun {
   beasts?: Awaited<ReturnType<typeof beastStands>>;
@@ -49,8 +47,6 @@ export interface ReversalContext extends ActionRun {
   poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
   artificerOf?: (entityId: number) => ArtificerStand | undefined;
   artificerBoardFields?: Awaited<ReturnType<typeof artificerFieldStands>>;
-  monkOf?: (entityId: number) => MonkStand | undefined;
-  boardMonks?: ReadonlyMap<number, MonkStand>;
 }
 
 export type ReversalPreview = HistoryPreview;
@@ -279,8 +275,6 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const forms = planDruidChanges(context.druids, ordered, replay);
   if (typeof forms === "string") return refuse(forms);
   const companions = planBeastChanges(context.beasts, ordered, replay);
-  const martial = planMonkChanges(context, ordered, replay);
-  if (typeof martial === "string") return refuse(martial);
   const magic = planWizardChanges(context.wizards, ordered, replay);
   if (typeof magic === "string") return refuse(magic);
   if (!replay.resolve()) return refuse("resource");
@@ -311,7 +305,6 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     restored = restoreCombat(state, restore);
     if (!restored) return refuse("mismatch");
   }
-  const monks = martial(restored);
   const beasts = companions();
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
@@ -325,7 +318,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
   return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer, ...fieldPlan,
-    beasts, druids, monks, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
+    beasts, druids, wizards, casts, statistics, targets, restored, repairs, suspendedRepairs };
 }
 
 /** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.

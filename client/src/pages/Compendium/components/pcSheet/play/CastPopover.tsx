@@ -16,7 +16,6 @@ import { castNeedsConcentration, chosenCasting, type PcCastRules } from "shared/
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { DruidCallChoice } from "../druid/DruidCallChoice.js";
-import { monkCastWarning, monkConcentrationWarning, monkInMist } from "shared/domain/encounters/dnd5e/pcMonk/concentration.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -53,7 +52,6 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   if (atlas && needsAtlas(sheet, atlas)) return "Carry your magical map";
   const blocked = druidSpellBlock(sheet, spell);
   if (blocked) return blocked;
-  if (monkInMist(sheet)) return "End Gaseous Form before casting";
   if (!spell.binding) {
     // A spell no slot pays for has only its counter's use.
     const use = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
@@ -185,7 +183,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const catalog = useCatalogCasting();
   const wizardHeld = heldWizardConcentration(sheet);
-  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld || !!markBoard?.marked);
+  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!sheet.play.druid?.call || !!wizardHeld || !!markBoard?.marked);
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const growth = !desk && pcPlantGrowth(spell);
@@ -198,8 +196,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
-  // Each payment names a Monk's, Wizard's or Druid's effect itself.
-  const ends = reinforcements && !feyMinute && !monkConcentrationWarning(sheet) && !wizardHeld && !sheet.play.druid?.call && !markBoard?.marked
+  // Each payment names a Wizard's or Druid's effect itself.
+  const ends = reinforcements && !feyMinute && !wizardHeld && !sheet.play.druid?.call && !markBoard?.marked
     ? concentrationWarning(sheet) : undefined;
   const castingFacts = details ?? catalog?.(spell);
   const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
@@ -329,7 +327,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{[choiceLabel(option), monkCastWarning(sheet, spell, option, rules),
+                <span>{[choiceLabel(option),
                   wizardHeld && castNeedsConcentration(spell, option, rules) && "Ends " + wizardHeld,
                   markBoard?.marked && !quarry && castNeedsConcentration(spell, option, rules) && "Ends " + markBoard.ends].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
@@ -337,7 +335,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
             ))}
           </div>
           </>
-        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? (spell.binding || monkInMist(sheet) || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
+        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? (spell.binding || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
         <CommandNote command={command} />
       </div>
     </Popover>

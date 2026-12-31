@@ -41,7 +41,6 @@ import { interruptWizardEffects, wizardBloodied } from "./pcWizard/bonuses.js";
 import { applyDamage } from "./entity.js";
 import { planPaladin } from "./pcPaladin/commands.js";
 import { pcPlantGrowth } from "./pcPlantGrowth.js";
-import { recoverDevout } from "./pcPaladin/devout.js";
 import { restPaladin } from "./pcPaladin/state.js";
 import { paladinPreparation, type PaladinCatalog } from "./pcPaladin/choices.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
@@ -52,11 +51,8 @@ import { pcArmorCastingIssue } from "./pcArmorTraining.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
 import { restRecovery } from "./pcRecoveryOffers.js";
 import { mysticFocus, recoverMysticSlot } from "./pcMonk/mysticFocus.js";
-import { planMonk } from "./pcMonk/actions.js";
-import type { MonkCasting } from "./pcMonk/mysticStyle.js";
-import { enterMonkRound, reconcileMonk, restMonk, retireMonkEffects } from "./pcMonk/state.js";
-import { afterMonkCast, mistPreventsItem, monkDamage, monkInMist } from "./pcMonk/concentration.js";
 import { finishMonkBrew } from "./pcMonk/brewing.js";
+import { recoverWornItemUses } from "./pcWornItemUses.js";
 import { pcMonk } from "./pcMonk/grants.js";
 import { PC_CREATED_SLOT_LIMIT, pcCreatedSlots, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
 import { calculatePcCommandSheet, calculatePcPlaySheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
@@ -83,7 +79,6 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   cauldron: ["build", "play", "inventory"],
   startingGear: ["build", "play", "inventory"],
   artificer: ["build", "play", "inventory"],
-  monk: ["build", "play", "inventory"],
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
   answerRecovery: ["build", "play"], convertSlot: ["build", "play"], exchangePool: ["build", "play"],
@@ -124,7 +119,8 @@ export interface PcCommandOptions {
   druidBeasts?: ReadonlyMap<number, PcDruidBeast>;
   /** The Beasts named by a 2014 companion's bond, read in the player's scope on the locked sheet. */
   companionBeasts?: ReadonlyMap<number, BondedBeast["beast"]>;
-  monkCasting?: MonkCasting;
+  /** How the spells of this command are printed, for its casting time and concentration. */
+  castRules?: PcCastRules;
   /** From the selected item spell in the player-visible catalog, never from the request. */
   mageItemSpell?: MageSpell & { level: number };
   /** Only the combat transaction can pay and mark a named reaction together. */
@@ -552,7 +548,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   }
   const dawn = benefits.kind === "long" && benefits.dawn === true;
   if (dawn) {
-    recoverDevout(spent);
+    recoverWornItemUses(spent);
     for (const pool of inactiveEtherealnessPools(sheet.inventory.items)) setPoolSpent(spent, pool, 0);
   }
   for (const pool of pools) {
@@ -609,7 +605,6 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   const recharged = rechargeItems(sheet.inventory.items, { kind: benefits.kind, dawn }, options);
   // Created slots end with a Long Rest, used or not.
   const rested: PcPlayState = { ...restPaladin(play, long, sheet.build) };
-  restMonk(build, rested, long, dawn);
   const issue = finishMonkBrew(sheet, rested, spent, benefits);
   if (issue) return conflict("eligibility", issue, "play");
   const dedicatedWeaponId = benefits.dedicatedWeaponId;
@@ -822,8 +817,6 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         kind: "spendCharge", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory },
       }, options));
     case "druid": return planDruid(sheet, command.action, options);
-    case "monk":
-      return planMonk(sheet, command, options.reaction, options.monkCasting);
     case "warcraft":
       return warcraftAction(sheet, command.action, options.rollDie);
     case "wizardVolume":
@@ -859,7 +852,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         return invalid("conditions", "Conditions require unique IDs, names, and valid expiration times when supplied.");
       }
       const conditions = [...command.conditions];
-      return { change: { play: reconcileMonk(sheet.build, { ...play, conditions }) } };
+      return { change: { play: { ...play, conditions } } };
     }
     case "setExhaustion":
       if (!isPcInteger(command.level, 0, PC_LIMITS.exhaustion)) return invalid("level", "Exhaustion must be between 0 and 6.");
@@ -973,7 +966,7 @@ export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, opt
 export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules): PcCommandResult {
   // A live concentration switch is eligible in the board picker. The board allocates the actual effect ID.
   const live = requiresWizardBoard(sheet, command, rules) ? { wizardLive: { effectId: 0 } } : {};
-  return checkedCommand(sheet, command, { ...live, monkCasting: rules }, command.kind === "cast" || command.kind === "paladin" ? sheet.calculated.spells : undefined);
+  return checkedCommand(sheet, command, { ...live, castRules: rules }, command.kind === "cast" || command.kind === "paladin" ? sheet.calculated.spells : undefined);
 }
 
 /** Play and inventory predictions retain grant decisions, never projected prices or balances. */
@@ -1028,7 +1021,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const own = calculated.spells.find(row => row.sourceId === sourceId && row.id === spellId);
     if (own) own.rangerGrant = options.rangerGrant;
   }
-  if (mistPreventsItem({ ...sheet, calculated }, command)) return conflict("eligibility", "End Gaseous Form before using an item.", "play");
   if (options.wizardLive && (sheet.context.authority.kind !== "live" || !wizardBoardCommand(command))) {
     return unavailable("This Wizard action cannot be applied on the board.");
   }
@@ -1049,9 +1041,8 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   }
   if (armor && (plan.cast || plan.change.castSlot || plan.change.castsSpell)) return conflict("eligibility", armor, "inventory");
   if (plan.cast || plan.change.castsSpell || plan.change.castSlot) {
-    const restricted = !plan.cast && dedicatedWizardCastIssue(resolved, command, options.monkCasting);
+    const restricted = !plan.cast && dedicatedWizardCastIssue(resolved, command, options.castRules);
     if (restricted) return unavailable(restricted);
-    if (monkInMist(resolved)) return unavailable("End Gaseous Form before casting a spell.");
     if (sheet.play.druid?.shape && command.kind !== "cast" && command.kind !== "druid" && command.kind !== "rest") {
       if (sheet.play.druid.shape.form === "guardian") return unavailable("End Polymorph before casting.");
       if (sheet.play.druid.shape.form !== "fluid" && (pcDruid(sheet.build)?.level ?? 0) < 18) {
@@ -1065,7 +1056,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
       if (closed !== paid) plan.change.play = closed;
     }
   }
-  const timing = commandCastingTime(resolved, command, plan, options.monkCasting);
+  const timing = commandCastingTime(resolved, command, plan, options.castRules);
   if (plan.cast && (plan.change.play || command.kind === "cast" && command.wizard?.overchannel)
     && sheet.revisions.play >= PC_LIMITS.revision) return conflict("resource", "The revision limit has been reached.", "play");
   const result = plan.cast ? wizardCast(resolved, command.kind === "cast" ? command.wizard : undefined, plan, options, timing) : plan;
@@ -1076,38 +1067,12 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const issue = afterDruidCast(resolved, result.cast, command.druidChoice, change, timing);
     if (issue) return conflict("eligibility", issue, "play");
   }
-  if (result.cast) {
-    const play = change.play ?? sheet.play;
-    const next = afterMonkCast(resolved, result.cast, play, options.monkCasting, timing);
-    if (typeof next === "string") return conflict("eligibility", next, "play");
-    if (next !== play) change.play = next;
-  } else if (change.castsSpell || change.castSlot) {
-    // The 2014 Shadow Monk's invisibility ends on any spell (PHB p80).
-    const play = change.play ?? sheet.play;
-    if (play.monk?.effects.some(row => row.key === "oldCloak")) {
-      change.play = { ...play, monk: { ...play.monk, effects: play.monk.effects.filter(row => row.key !== "oldCloak") } };
-    }
-  }
   settleConcentration(resolved, command, result, timing);
   if (result.cast && timing && replacesConcentration(timing)) result.takesConcentration = true;
   // Overchannel damage occurs after the new cast, just like a separate hit (XPHB p174).
   const took = change.damageTaken ?? (command.kind === "damage" ? command.amount : 0);
   afterDruidCommand(sheet, command, change);
   delete change.damageTaken;
-  if (took > 0) {
-    const play = change.play ?? sheet.play;
-    const checked = monkDamage(play, took);
-    if (checked !== play) change.play = checked;
-  }
-  if (sheet.context.authority.kind === "live" && change.play?.monk && sheet.context.authority.currentRound !== undefined) {
-    change.play = enterMonkRound(change.play, sheet.context.authority.currentRound, true);
-  }
-  if (sheet.context.authority.kind === "persistent" && (change.currentHp !== undefined || change.play)) {
-    const next = change.play ?? sheet.play;
-    const ended = retireMonkEffects(next, { currentHp: change.currentHp ?? sheet.vitals.currentHp,
-      exhaustion: next.exhaustion, conditions: next.conditions });
-    if (ended !== next) change.play = ended;
-  }
   if (change.items) {
     const paid = change.play ?? sheet.play;
     const play = reconcileWizardInventory(sheet, paid, change.items);

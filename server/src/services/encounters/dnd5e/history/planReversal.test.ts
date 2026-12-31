@@ -317,69 +317,6 @@ test.each(["pool", "body", "armor", "build"] as const)("a moved %s keeps just th
   expect(redo.pools.get(100)?.get("slot:1" as PcPoolId)?.spent).toBe(1);
 });
 
-test("a retained payment skips the existing decision but leaves another owner independent", () => {
-  const { context, change, pay, preview } = paidTable();
-  const pool = "focus" as PcPoolId;
-  const classId = "monk" as PcClassId;
-  const last = { grant: "deflect" as const, featureId: "deflect" as PcFeatureId, name: "deflect", result: "Paid" };
-  const monk = { buildRevision: 1, classId, after: { effects: [], last } };
-  const stand = { buildRevision: 1, state: { classId, effects: [], last } };
-  const first = pay(100, pool);
-  first.sheetUse!.monk = monk;
-  pay(101, pool).sheetUse!.monk = monk;
-  context.monkOf = () => stand;
-  change(100, pool, 0);
-  const plan = planReversal(context, preview("rewind", first));
-  if (!plan.ok) throw new Error(plan.reason);
-  expect([...plan.pools.keys()]).toEqual([101]);
-  expect([...plan.monks.keys()]).toEqual([101]);
-});
-
-test.each(["druid", "reaction"])("keeping a %s payment also keeps its Monk consequence without holding an unrelated slot", kind => {
-  const { context, change, pay, preview } = paidTable();
-  const focus = "focus" as PcPoolId;
-  const slot = "slot:1" as PcPoolId;
-  const first = pay(100, focus);
-  const classId = "monk" as PcClassId;
-  const cloak = { grant: "oldCloak", key: "oldCloak", label: "Invisible", duration: "special", featureId: "cloak" as PcFeatureId } as const;
-  const monk = { buildRevision: 1, classId, before: { effects: [cloak] }, after: { effects: [] } };
-  first.monk = [{ entityId: 100, instanceId: 0, monk }];
-  if (kind === "druid") {
-    first.druid = [{ entityId: 100, instanceId: 0, buildRevision: 1, use: "druid",
-      before: {}, after: {}, pools: first.sheetUse!.pools }];
-    delete first.sheetUse;
-    context.druids = new Map([[100, { buildRevision: 1, state: {} }]]);
-  }
-  context.boardMonks = new Map([[100, { buildRevision: 1, state: { classId, effects: [] } }]]);
-  pay(100, slot);
-  change(100, focus, 0);
-  const rewind = planReversal(context, preview("rewind", first));
-  if (!rewind.ok) throw new Error(rewind.reason);
-  expect(rewind.monks.size).toBe(0);
-  expect([...rewind.pools.get(100)!.keys()]).toEqual([slot]);
-  expect(rewind.preview.kept).toEqual([{ entityId: 100, poolId: focus }]);
-});
-
-test("a spent free redirect remains spent on Redo even when it later matches the old offer", () => {
-  const { context, record, preview, commit } = table();
-  const classId = "monk" as PcClassId;
-  const redirect = { key: "redirect", grant: "deflect", featureId: "deflect" as PcFeatureId,
-    label: "Melee redirect available", duration: "turn" } as const;
-  const action = record({ type: "namedReaction", values: { targetId: 0 } });
-  action.sheetUse = { entityId: 100, use: { name: "Deflect", costs: [], spell: false }, pools: [],
-    monk: { buildRevision: 1, classId, after: { effects: [redirect] } } };
-  context.monkOf = () => ({ buildRevision: 1, state: { classId, effects: [] } });
-  expect(previewReversal(context, "rewind", action.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
-  context.mayReadCast = () => true;
-  expect(previewReversal(context, "undo", action.operationId)).toMatchObject({ ok: false, reason: "resource" });
-  const rewind = preview("rewind", action);
-  expect(rewind).not.toHaveProperty("keptFields");
-  commit(rewind);
-  const redo = planReversal(context, preview("redo", action));
-  if (!redo.ok) throw new Error(redo.reason);
-  expect(redo.monks.size).toBe(0);
-});
-
 test("a missing older Beast cancels the unsupported Hide and leaves the covered form and its remaining time", () => {
   const { context, record, preview } = table();
   context.state.entityStates[0].tempHp = 5;

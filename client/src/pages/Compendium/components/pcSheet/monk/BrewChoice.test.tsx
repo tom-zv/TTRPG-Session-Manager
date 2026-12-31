@@ -11,7 +11,7 @@ beforeEach(() => {
   installLayoutApis();
 });
 
-test.each(["short", "long"])("the %s rest makes one enhanced blend and only drinking it applies the benefits", async kind => {
+test.each(["short", "long"])("the %s rest makes one enhanced blend", async kind => {
   const user = userEvent.setup();
   const sheet = sheetOf(brewer(17), { play: play({ spent: { [focusId]: 17 } }) });
   const { recorder } = renderSheet(<PcSheetFrame layout="compact" tab="play" onTabChange={() => {}} />, { sheet });
@@ -24,23 +24,12 @@ test.each(["short", "long"])("the %s rest makes one enhanced blend and only drin
   await user.selectOptions(another, "Refreshing Dip");
   const finish = rest.getByRole("button", { name: "Finish " + title.toLowerCase() });
   expect(finish).toBeDisabled();
-  await user.selectOptions(rest.getByLabelText("Container"), "flask");
   await user.click(rest.getByLabelText(/I’m holding Brewer/));
   await user.click(rest.getByLabelText(/Spend 1 Focus/));
   expect(rest.getByRole("region", { name: "Changes" })).toHaveTextContent(/focus-points.*0.*16 \/ 17/);
   await user.click(finish);
   expect(recorder.runs).toMatchObject([{ kind: "rest", rest: { kind, brew: {
-    flavors: ["Heavenly Spirit", "Refreshing Dip"], supplies: true, vessel: "flask", enhance: true,
+    flavors: ["Heavenly Spirit", "Refreshing Dip"], supplies: true, enhance: true,
   } } }]);
-  await user.click(screen.getByRole("button", { name: /Monk actions/ }));
-  const dialog = within(screen.getByRole("dialog", { name: "Monk actions" }));
-  await user.click(dialog.getByRole("button", { name: /Drink Heavenly Spirit/ }));
-  expect(dialog.queryByRole("region", { name: "Active Monk effects" })).not.toBeInTheDocument();
-  await user.selectOptions(dialog.getByLabelText("Resistance 2"), "Cold");
-  const drink = dialog.getByRole("button", { name: "Use Mystic Brew" });
-  expect(drink).toBeDisabled();
-  await user.selectOptions(dialog.getByLabelText("Resistance 1"), "Psychic");
-  await user.click(drink);
-  expect(dialog.getByRole("region", { name: "Active Monk effects" })).toHaveTextContent("resist Psychic and Cold · 8 hours left");
-  expect(recorder.runs.at(-1)).toMatchObject({ kind: "monk", action: "brew", option: "drink", choices: ["Psychic", "Cold"] });
+  expect(screen.getByText(/mystic-brew · Heavenly Spirit \+ Refreshing Dip · 8 h/)).toBeInTheDocument();
 });

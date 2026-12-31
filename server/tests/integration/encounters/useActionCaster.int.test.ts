@@ -1,14 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import type { PcBuild, PcFeature, PcSpell, PcSpellSource } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature } from "shared/DTO/pcSheets/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { classId, focusId, held, marked } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
-import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import * as recall from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
-import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
+import { CAPTAIN, ORIN, useTable } from "../../fixtures/useTable.js";
 import { rebuild } from "../../support/markedHunt.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { castOf, printedSpell } from "../../support/useIntent.js";
@@ -16,54 +14,6 @@ import { castOf, printedSpell } from "../../support/useIntent.js";
 // What a use starts on the caster's own sheet, and what a printed spell leaves for a later one.
 
 afterEach(() => vi.restoreAllMocks());
-
-/** A Shadow Monk who casts Darkness from the subclass, for one Focus Point. */
-function shadow(build: PcBuild) {
-  const monk = held(5, "shadow", ["darkness"]);
-  const id = "monk-darkness" as PcSpell["id"];
-  const known = build.spellSources[0].spells.find(spell => spell.name === "Darkness")!;
-  monk.classes[0].origin = { ...monk.classes[0].origin, catalogId: 10, choices: [] };
-  monk.pools[0].source = { ...monk.pools[0].source, catalogId: 10, choices: [] };
-  monk.classes[0].subclass = { ...marked("shadow", pcSpellMark(id, "test", 3, "classLevel")), catalogId: 77, choices: [] };
-  build.classes.push(...monk.classes);
-  build.features.push(...monk.features);
-  build.pools.push(...monk.pools);
-  build.spellSources.push({ id: "shadow" as PcSpellSource["id"], origin: { name: "Shadow", catalogId: 77 }, spells: [
-    { ...known, id, withSlot: false, binding: { kind: "resource", resourceKey: "focus-points", amount: 1, classId } }] });
-}
-
-test("a Monk's own Darkness follows the effect the cast put on the board", async () => {
-  const t = await useTable();
-  await rebuild(t.lin, shadow);
-  const mine = async () => (await t.sheet()).play.monk?.effects ?? [];
-  const darkness = async () => t.request({ ...await castOf(await t.sheet(), "monk-darkness"), payment: { kind: "cast", casting: { kind: "resource", poolId: focusId } },
-    rows: [t.row(LIN)], effect: { kind: "spell" } });
-  const cast = await t.accept(await darkness());
-  const [{ id }] = (await t.stored()).effects!.applications;
-  expect(await mine()).toMatchObject([{ key: "darkness", boardLink: id }]);
-  expect(await t.left(focusId)).toBe(4);
-
-  // Undo and Redo take the point, the effect and the link with them.
-  expect(await t.undo(cast)).toBe(true);
-  expect([await mine(), await t.effects(), await t.left(focusId)]).toEqual([[], [], 5]);
-  expect(await t.undo(cast)).toBe(true);
-  expect(await mine()).toMatchObject([{ key: "darkness", boardLink: id }]);
-
-  // One hit asks for one save, on the board.
-  await t.send({ type: "damage", values: { targetId: LIN, amount: 4, source: { kind: "combatant", instanceId: CAPTAIN } } });
-  expect((await t.stored()).effects!.pending).toMatchObject([{ reason: "concentration", instanceId: LIN }]);
-  expect((await mine())[0]).not.toHaveProperty("concentrationSaves");
-
-  // Cast again over itself, the new one is linked to the new effect.
-  const again = await darkness();
-  again.intent.replaces = await t.held();
-  await t.accept(again);
-  const [{ id: second, revision }] = (await t.stored()).effects!.applications;
-  expect(second).not.toBe(id);
-  expect(await mine()).toMatchObject([{ key: "darkness", boardLink: second }]);
-  await t.send({ type: "effect", values: { type: "remove", applicationId: second, revision } });
-  expect(await mine()).toEqual([]);
-});
 
 test("a slot that Spell Recall gives back still paid for the cast", async () => {
   const t = await useTable();

@@ -2,7 +2,6 @@ import type {
   PcAbility, PcBuild, PcCalculatedAttack, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheetAuthority, PcVitals,
 } from "shared/DTO/pcSheets/types.js";
 import { druidConcentration } from "../pcDruid/concentration.js";
-import { monkConcentration } from "../pcMonk/state.js";
 import { pcWornArmor } from "../pcItemEffects.js";
 import { pcWornRows } from "../pcTypedArmor.js";
 import { pcMarkedWeaponAttack } from "../pcWeaponRules.js";
@@ -60,7 +59,6 @@ function bladework<T extends PcCalculatedAttack>(attack: T, modifiers: Record<Pc
 
 /** Use the casting that owns the saves, including before a public link is added. */
 export function trackedSpell(play: PcPlayState) {
-  if (play.monk?.effects.some(monkConcentration)) return "Monk";
   if (play.druid && druidConcentration(play.druid)) return "Druid";
 }
 

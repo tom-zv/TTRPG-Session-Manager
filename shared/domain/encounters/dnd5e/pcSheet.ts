@@ -53,9 +53,11 @@ import { arcaneRecoveryUses, extraPrepared, volumePreparations, wizardVolumeBuil
 import { reconcileWizards, wizardSpellViews } from "./pcWizard/state.js";
 import { pcWornRows } from "./pcTypedArmor.js";
 import { extraMonkWeapons } from "./pcMonk/kensei.js";
-import { monkVitals, reconcileMonk, retireMonkEffects } from "./pcMonk/state.js";
+import { reconcileMonk } from "./pcMonk/state.js";
 import { availableBrewPools } from "./pcMonk/brewing.js";
-import { monkAttacks, monkSpellDcs, monkView } from "./pcMonk/projection.js";
+import { monkAttacks, monkSpellDcs } from "./pcMonk/projection.js";
+import { monkEquipment, monkGearPools } from "./pcMonk/gear.js";
+import { pcMonk } from "./pcMonk/grants.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { withOneBeastSpell } from "./pcBeastSpell.js";
 import { isPcUnarmedRule, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
@@ -524,16 +526,18 @@ export function calculatePcSheet(
     withDrainedSlot(build, play, druidSlots(build, play, pcCreatedSlots(build, play))), items);
   artificerRecovery(build, play, attuned, pools);
   const slotted = pcWithFeatSpellSlots(pcWithSpellPoolNames(pools, build), build, effects.featSpellSlots ?? [], level);
-  const poolViews = [...slotted, ...itemSpellPools(itemSpells), ...devoutPools(build, items)].map(pool => {
+  const poolViews = [...slotted, ...itemSpellPools(itemSpells), ...devoutPools(build, items), ...monkGearPools(build, items)].map(pool => {
     if (poolUnlimited(pool, context)) return { ...pool, spent: 0, current: pool.capacity, unlimited: true as const };
     const spent = pcPoolUsed(play.spent, pool);
     return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
   });
   const limit = pcAttunementLimit(build);
+  const monkDc = pcMonk(build) ? monkEquipment(items).dc : 0;
   return {
     level, proficiency, derivedProficiency, abilities, skills, saves,
     ...(paladinOf(build)?.traits.coil && { creatureType: "undead" as const }),
     ...(untrainedArmor && { untrainedArmor }),
+    ...(monkDc && { monkDcBonus: monkDc }),
     customSkills: oldSkills.custom, customSaves: oldSaves.custom,
     passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived + passiveBonus, override: passiveOverride },
     initiative: totalFor("dex", undefined, checkBonuses, build.initiative,
@@ -542,11 +546,11 @@ export function calculatePcSheet(
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac: { total: armorClass, unarmored, manual, options, formulas, selectedId, ...(untrainedShield && { untrainedShield: true as const }) },
-    attacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, wielder, [
+    attacks: deriveAttacks(monkAttacks(build, items, [
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks, wielder),
       ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
     ]), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
-    suggestedAttacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, wielder, suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), true), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
+    suggestedAttacks: deriveAttacks(suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
       .map((attack, index) => ({
         ...attack, rowId: attack.id.slice("item:".length), stored: added[index],
       })),
@@ -870,17 +874,13 @@ export function calculatePcCommandSheet(
 }
 
 /**
- * The sheet as it reads in play: the same, without the Monk effects the current vitals have ended, and with the Monk's
- * passing effects on top, each once. A command still plans against the stored effects, which it retires itself.
+ * The sheet as it reads in play. A command plans against the same sheet without the Wizard's passing bonuses.
  */
 export function calculatePcPlaySheet(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
 ): PcCalculatedSheet {
-  const status = monkVitals(shown);
-  const active = retireMonkEffects(play, status);
-  const { calculated, worn } = currentBody(entity, build, active, items, shown);
-  const wizard = wizardBonuses(calculated, build, active, worn, shown.vitals, shown.context.authority);
-  return monkView(wizard, build, active, worn, status);
+  const { calculated, worn } = currentBody(entity, build, play, items, shown);
+  return wizardBonuses(calculated, build, play, worn, shown.vitals, shown.context.authority);
 }
 
 /** Read projection. Missing documents use defaults independently of their revisions. */

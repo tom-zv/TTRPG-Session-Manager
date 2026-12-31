@@ -1,5 +1,4 @@
-import { monkReactions } from "./pcMonk/reactions.js";
-import { monkPool, pcMonk } from "./pcMonk/grants.js";
+import { monkReactionPools, monkReactions } from "./pcMonk/reactions.js";
 import type {
   PcAttack, PcBuild, PcCalculatedSheet, PcFeature, PcFeatureId, PcPlayModule, PcPoolView, PcSheet, PcSpellView, PcTiming,
 } from "../../../DTO/pcSheets/types.js";
@@ -132,12 +131,7 @@ export function entrySpell(sheet: PcSheet, entry: ActionEntry): PcSpellView | un
 export function linkedPools(sheet: PcSheet, entry: ActionEntry): PcPoolView[] {
   if (entry.kind === "feature") {
     const grant = monkReactions(sheet).get(entry.feature.id);
-    if (grant === "redirect" || grant === "oldRedirect") {
-      const monk = pcMonk(sheet.build);
-      const focus = monk && monkPool(monk, sheet, "focus-points");
-      return focus ? [focus] : [];
-    }
-    if (grant) return [];
+    if (grant) return monkReactionPools(sheet, grant);
   }
   const ids = entry.kind === "spell" ? [] : entry.feature?.poolIds ?? [];
   return ids.flatMap(id => sheet.calculated.pools.find(pool => pool.id === id) ?? []);

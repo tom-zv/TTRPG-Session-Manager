@@ -469,17 +469,12 @@ const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
   atWill: object({ kind: choices("atWill") }),
   ritual: object({ kind: choices("ritual") }),
 });
-const monk = { action: text(80, true), option: text(256, true), choices: optional(list(text(256, true), 5, 1)),
-  keepOnes: optional(confirmed),
-  temporaryHp: optional(choices("keep", "replace")),
-  target: optional(text(80, true)), rolls: optional(list(integer(1, 100), 100, 1)), incoming: optional(amount) };
 const itemPayment = taggedVariant<PcItemCastPayment["kind"]>("kind", {
   charges: object({ kind: choices("charges"), amount: integer(1, PC_LIMITS.charges) }),
   perRest: object({ kind: choices("perRest"), poolId }),
   atWill: object({ kind: choices("atWill") }),
 });
 const reactionPayment = taggedVariant<ReactionPayment["kind"]>("kind", {
-  monk: object({ kind: choices("monk"), inventory: integer(0, PC_LIMITS.revision), ...monk }),
   slot: payment, freeUse: payment, resource: payment, atWill: payment, ritual: payment,
   pool: object({ kind: choices("pool"), poolId }),
 });
@@ -494,8 +489,7 @@ export const validReactionUse = (value: unknown): boolean => reactionUse(value, 
 const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
 const monkRest = {
   dedicatedWeaponId: optional(id),
-  brew: optional(object({ flavors: list(choices(...MONK_BREWS), 2, 1), supplies: confirmed, vessel: choices("bottle", "flask"), enhance: optional(confirmed) })),
-  brewHours: optional(integer(1, 8)),
+  brew: optional(object({ flavors: list(choices(...MONK_BREWS), 2, 1), supplies: confirmed, enhance: optional(confirmed) })),
 };
 const shortRestSelection = {
   naturalRecovery: optional(object({ slots: list(object({ poolId, amount: positive }), 5, 1) })),
@@ -583,7 +577,6 @@ const commandFields = {
   artificer: { action: artificerActionCheck({ object, choices, optional, integer, list, taggedVariant, rowId, id, slotPoolId, catalogId, label, confirmed }) },
   druid: { action: druidActionCheck({ choices, object, taggedVariant, list, optional, integer, id, slotPoolId, rowId,
     revision: integer(0, PC_LIMITS.revision), positive, flag, confirmed, amount }) },
-  monk,
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), feyMinute: optional(confirmed), noQuarry: optional(confirmed),

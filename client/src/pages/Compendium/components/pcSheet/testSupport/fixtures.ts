@@ -8,7 +8,6 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { initialPcPlayState, projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
 
 export const ALL_PC_COMMANDS: PcSheetCommandKind[] = [
-  "monk",
   "primalBeast",
   "convertSlot",
   "setHp", "setPrepared", "spendPool", "restorePool", "correctPool", "cast", "rest",

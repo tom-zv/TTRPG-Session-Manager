@@ -32,17 +32,17 @@ import { ENTITY_KEYS } from "../../../../api/dnd5e/entities/query/keys.js";
 import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services/SocketService/pcSheetUpdates.js";
 
 /**
- * The quick panel offers limited uses, item charges, spell slots and casting, Monk actions,
+ * The quick panel offers limited uses, item charges, spell slots and casting,
  * recovery offers and Heroic Inspiration. HP, temporary HP, conditions, exhaustion, death saves and rests stay with
  * the board while it holds live authority (storage S4); preparation, gear and XP stay in the full sheet.
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
-  "paladin", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "primalBeast",
+  "paladin", "druid", "artificer", "wizard", "wizardVolume", "warcraft", "primalBeast",
   "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot", "exchangePool",
 ];
 
 /** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
-const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "primalBeast", "druid", "artificer", "monk", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot", "exchangePool"];
+const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "primalBeast", "druid", "artificer", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot", "exchangePool"];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 

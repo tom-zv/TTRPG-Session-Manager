@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { PoolConnection } from "mysql2/promise";
 import type { PcBuild, PcBuildSave, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { pcCastingListIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -8,24 +7,6 @@ import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { mysticList } from "shared/domain/encounters/dnd5e/pcMonk/mysticSpells.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { ValidationError } from "src/api/HttpErrors.js";
-import { readEligibilityLinks } from "../compendium/pcCatalog/pcCatalogModel.js";
-
-export async function monkStyleSources(connection: PoolConnection, campaignId: number, build: PcBuild) {
-  const ids = build.classes.flatMap(entry => [entry.origin.catalogId, entry.subclass?.catalogId]).filter(id => id !== undefined);
-  const classes = await readEligibilityLinks(connection, campaignId, ids);
-  const sorcerers = new Set([...classes.values()].filter(row => row.origin === "imported" && /^class:sorcerer\|(phb|xphb|wow)$/.test(row.import_key ?? ""))
-    .map(row => row.id));
-  const sorcererSubclasses = new Set<number>();
-  for (const entry of build.classes) {
-    if (!entry.origin.catalogId || !sorcerers.has(entry.origin.catalogId) || !entry.subclass?.catalogId) continue;
-    const subclass = classes.get(entry.subclass.catalogId);
-    if (subclass?.origin === "imported" && subclass.parent_id === entry.origin.catalogId
-      && /^subclass:[^|]+\|sorcerer\|(phb|xphb|wow)\|(phb|xphb|wow|xge|tce|dsotdq|frhof|rhw)$/.test(subclass.import_key ?? "")) {
-      sorcererSubclasses.add(subclass.id);
-    }
-  }
-  return { sorcerers, sorcererSubclasses };
-}
 
 type ReadSpell = (id: number, listId: number) => Promise<Omit<PcSpell, "id" | "availability"> | undefined>;
 const refused = (message: string) => new ValidationError("Invalid character build.", [{ path: "mysticReplacements", message }]);

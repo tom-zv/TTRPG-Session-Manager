@@ -8,7 +8,7 @@ import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, Wizar
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
 import type { BeastMastery, BondedBeast, CompanionBeastChoice, Drake, DrakeGrant, PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
-import type { PcBrewChoice, PcMonkCommand, PcMonkPlay } from "./monk.js";
+import type { PcBrewChoice, PcMonkPlay } from "./monk.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { PcCastingItem } from "../../domain/encounters/dnd5e/pcCastingItems.js";
@@ -1039,8 +1039,6 @@ export interface PcBuildSave {
 export interface PcMonkRest {
   dedicatedWeaponId?: PcAttackId;
   brew?: PcBrewChoice;
-  /** Time spent resting when a consumed beverage is still active. */
-  brewHours?: number;
 }
 interface PcRestSelection extends PcMonkRest {
   naturalRecovery?: { slots: { poolId: PcPoolId; amount: number }[] };
@@ -1114,7 +1112,6 @@ export type PcSheetCommand =
     kind: "castItem"; rowId: PcInventoryRowId; name: string; level?: number; payment: PcItemCastPayment;
   })
   | PcSettleMaxHpCommand
-  | (PcExpected<"build" | "play" | "inventory"> & PcMonkCommand)
   | (PcExpected<"play"> & (
     | { kind: "setTempHp"; hp: number }
     | { kind: "setConditions"; conditions: PcCondition[] }

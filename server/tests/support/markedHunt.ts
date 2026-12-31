@@ -7,7 +7,6 @@ import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applica
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { held as heldMonk } from "shared/domain/encounters/dnd5e/pcMonk/monk.testSupport.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -27,14 +26,6 @@ type Mark = Extract<DnD5eEncounterEvent, { type: "useMark" }>["values"];
 export const pool = (sheet: PcSheet, id: string) => sheet.calculated.pools.find(row => row.id === id || row.label === id)!;
 export const spent = (sheet: PcSheet) => sheet.calculated.pools.filter(row => row.spent).map(row => [row.label, row.spent]);
 export const slot = (rank: number) => ({ kind: "slot", poolId: `slot:${rank}` }) as Cast["payment"];
-
-/** A Shadow Monk's Darkness is a focus that the sheet keeps to itself. */
-export const darken = (build: PcBuild) => {
-  const monk = heldMonk(5, "shadow", ["darkness"]);
-  build.classes.push(...monk.classes);
-  build.features.push(...monk.features);
-  build.pools.push(...monk.pools);
-};
 
 type HeldSpell = Partial<Omit<PcSpell, "id">> & { id: string; name: string };
 export const holdSpells = (build: PcBuild, ...spells: HeldSpell[]) => build.spellSources[0].spells.push(

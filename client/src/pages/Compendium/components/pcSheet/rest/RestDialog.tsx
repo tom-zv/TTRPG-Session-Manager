@@ -469,7 +469,7 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
         <PrimalBeastRest kind={kind} value={draft.beast} change={beast => setDraft({ ...draft, beast })} after={preview.ok ? preview.play : undefined} />
         <DruidRest kind={kind} value={draft.druid} change={druid => setDraft({ ...draft, druid })} />
         <DedicateWeapon value={draft.monk?.dedicatedWeaponId} onChange={dedicatedWeaponId => setDraft({ ...draft, monk: { ...draft.monk, dedicatedWeaponId } })} />
-        <BrewChoice kind={kind} value={draft.monk} onChange={monk => setDraft({ ...draft, monk })} />
+        <BrewChoice value={draft.monk} onChange={monk => setDraft({ ...draft, monk })} />
         {kind === "short" && (
           <MysticSlotChoice
             trigger={{ kind: "rest", rest: restSelection(kind, { ...draft, mysticSlot: undefined }, sheet), expected: sheet.revisions }}

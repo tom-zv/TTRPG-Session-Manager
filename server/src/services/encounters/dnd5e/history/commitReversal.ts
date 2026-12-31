@@ -20,7 +20,6 @@ import type { ActionParticipant, ActionRecord } from "./actionRecord.js";
 import { planReversal, type ReversalPreview } from "./planReversal.js";
 import { druidStands } from "./druidHistory.js";
 import { paymentOwners } from "./sheetPayments.js";
-import { monkBoardStands } from "./monkHistory.js";
 import { artificerFieldStands } from "./artificerFieldReplay.js";
 
 function participantsOf(actions: ActionRecord[]) {
@@ -83,7 +82,7 @@ export async function prepareReversal(
   // The same reading as the review's, so a pool that is gone from the sheet is gone here too, though its count is still stored.
   const sheets = new Map<number, Awaited<ReturnType<typeof readPoolStands>>>();
   const selected = history.filter(action => requested.has(action.operationId));
-  // A named reaction can hold a private casting decision or Monk change with no pool payment.
+  // A named reaction can hold a private casting decision with no pool payment.
   const read = selected.flatMap(paymentOwners);
   for (const entityId of read) {
     if (sheets.has(entityId)) continue;
@@ -94,10 +93,8 @@ export async function prepareReversal(
     beasts: await beastStands(transaction, selected, true),
     wizards: await wizardStands(transaction, selected, true),
     mayReadCast: entityId => !!sheets.get(entityId),
-    boardMonks: await monkBoardStands(transaction, selected, true),
     artificerBoardFields: await artificerFieldStands(transaction, campaignId, selected, true),
     artificerOf: entityId => sheets.get(entityId)?.artificer,
-    monkOf: entityId => sheets.get(entityId)?.monk,
     poolOf: (entityId, poolId) => {
       const stands = sheets.get(entityId);
       return stands ? stands.pools.get(poolId) ?? null : undefined;
@@ -115,7 +112,7 @@ export async function prepareReversal(
   const { keptArtificer, keptArtificerFields, keptFields, repairs, suspendedRepairs } = plan;
   const redo = plan.preview.kind === "redo";
   const sequence = redo ? plan.targets : [...plan.targets].reverse();
-  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), ...plan.monks.keys(),
+  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), 
     ...plan.beasts.keys(), ...plan.wizards.keys(), ...plan.casts.keys()])) {
     const reactions = sequence.flatMap(({ operationId, sheetUse }) =>
       sheetUse?.entityId === entityId && sheetUse.artificer && !keptArtificer.has(operationId) ? [sheetUse.artificer] : []);
@@ -128,18 +125,15 @@ export async function prepareReversal(
     const fields = plan.artificerFields.get(entityId) ?? [];
     const druid = plan.druids.get(entityId);
     const companionHidden = plan.beasts.get(entityId);
-    // Null removes the Monk state, so only an absent entry means no change.
-    const monk = plan.monks.get(entityId);
     const casts = plan.casts.get(entityId);
     const state = plan.wizards.get(entityId);
-    if (companionHidden === undefined && !casts && !state && !stands && !reactions.length && !fields.length && !druid && monk === undefined) continue;
+    if (companionHidden === undefined && !casts && !state && !stands && !reactions.length && !fields.length && !druid) continue;
     pcAuthority.restorePools(entityId, stands ?? new Map(), {
       redo,
       ...((reactions.length || fields.length) && { artificer: { reactions, fields } }),
       ...((casts || state) && { wizard: { casts, state } }),
       ...(druid && { druid }),
       ...(companionHidden !== undefined && { companionHidden }),
-      ...(monk !== undefined && { monk }),
     });
   }
 

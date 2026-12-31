@@ -8,8 +8,8 @@ export function addMonkGearContribution(row: PcInventoryRow, sheet: PcSheet, out
   const gear = row.rules?.monkGear;
   if (!gear || !pcMonk(sheet.build)) return;
   const attune = (gear.kind === "belt" || gear.kind === "tattoo") && !row.copy?.attuned;
-  const text = gear.kind === "belt" ? `+${gear.bonus} to Monk save DC · recover Focus in Play`
-    : `+${gear.bonus} to Unarmed Strike attacks and damage${gear.kind === "tattoo" ? " · Eldritch Maul in Play" : ""}`;
+  const text = gear.kind === "belt" ? `+${gear.bonus} to Monk save DC · recovers Focus once per dawn`
+    : `+${gear.bonus} to Unarmed Strike attacks and damage${gear.kind === "tattoo" ? " · Eldritch Maul once per dawn" : ""}`;
   if (attune || !row.equipped) {
     out.waiting.push({ needs: row.equipped ? "attuned" : "equipped", text: !row.equipped && attune ? text + " (also needs attunement)" : text });
     return;

@@ -137,10 +137,6 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
                 action.beasts = authority.beastChanges;
                 for (const change of action.beasts) participants.add(change.instanceId);
             }
-            if (authority?.monkChanges?.length) {
-                action.monk = authority.monkChanges;
-                for (const change of action.monk) participants.add(change.instanceId);
-            }
             const wizard = authority?.wizardChanges;
             for (const change of wizard ?? []) participants.add(change.instanceId);
             const pcAuthority = authority?.historyFacts(run, outgoing, participants) ?? [];

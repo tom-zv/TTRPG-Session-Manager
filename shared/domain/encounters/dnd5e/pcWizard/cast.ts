@@ -187,7 +187,7 @@ export function wizardCast(
   if (wizard && !wizards.some(entry => entry.id === wizard.classId)) return unavailable("This Wizard is unavailable.");
   if (!wizards.length) return plan;
   const actual = typeof timing === "boolean"
-    ? wizardCastingTime(sheet, spell, payment, wizard, { ...services.monkCasting, longCast: timing }) : timing;
+    ? wizardCastingTime(sheet, spell, payment, wizard, { ...services.castRules, longCast: timing }) : timing;
   const restricted = deflectionIssue(sheet, spell.level);
   if (restricted) return insufficient(restricted);
   if (lostWizardSpell(sheet, spell)) return insufficient("One with the Word temporarily prevents casting this spell from any source.");

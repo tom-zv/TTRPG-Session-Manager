@@ -1,5 +1,7 @@
 import type { PcMonkGear } from "shared/DTO/pcSheets/monk.js";
-import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { wornItemUse } from "../pcWornItemUses.js";
+import { pcMonk } from "./grants.js";
 
 /** FTD p23, XDMG p325, TCE p126 and HotDQ p94. Caller checks import provenance and visibility. */
 export function monkGear(name: string, source: string): PcMonkGear | undefined {
@@ -23,4 +25,11 @@ export function monkEquipment(rows: readonly PcInventoryRow[]) {
   const wraps = bonus("wraps");
   const insignia = bonus("insignia");
   return { active, wraps, insignia, dc: bonus("belt"), strike: wraps + insignia + bonus("tattoo") };
+}
+
+/** The belt's Focus recovery and the tattoo's Eldritch Maul, once each per dawn. */
+export function monkGearPools(build: PcBuild, items: readonly PcInventoryRow[]) {
+  if (!pcMonk(build)) return [];
+  return monkEquipment(items).active.flatMap(({ row, gear: { kind } }) => kind === "belt" ? [wornItemUse(row, "Focus", "Recover Focus", "FTD")]
+    : kind === "tattoo" ? [wornItemUse(row, "Maul", "Eldritch Maul", "TCE")] : []);
 }
