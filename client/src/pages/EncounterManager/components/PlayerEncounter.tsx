@@ -38,7 +38,8 @@ export const PlayerEncounter: React.FC = () => {
     {/* The Encounter tab names no campaign. The board stays mounted beside the redirect, with what was marked on it. */}
     {redirect && <Navigate replace to={encounterPaths.campaign(selected.id)} />}
     {/* Keyed by campaign: nothing of another campaign's answer or board survives a switch. */}
-    <CampaignBoard key={selected.id} campaign={selected} pastEncounterId={route?.encounterId ?? null} active={route !== null} />
+    {/* An address in another campaign waits while unsaved work is asked about: its past fight is not this campaign's. */}
+    <CampaignBoard key={selected.id} campaign={selected} pastEncounterId={route?.campaignId === selected.id ? route.encounterId : null} active={route !== null} />
   </>;
 };
 

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -12,6 +13,7 @@ import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { PlayerEncounter } from "src/pages/EncounterManager/components/PlayerEncounter.js";
 import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { Compendium } from "../Compendium.js";
 import { NERIS_IDS, newPc, nerisVoss, reprojectSheet, withGrantedLevel } from "../pcSheet/testSupport/fixtures.js";
@@ -668,7 +670,7 @@ describe("leaving a build editor with unsaved changes", () => {
       userEvent.click(within(dialog()!).getByRole("button", { name }));
 
     /** Neris Voss's sheet in the first of two campaigns, with an unsaved note. Every build save is recorded with its campaign. */
-    async function draftIn(isGm: boolean, { clean = false } = {}) {
+    async function draftIn(isGm: boolean, { clean = false, beside }: { clean?: boolean; beside?: ReactNode } = {}) {
       localStorage.setItem("ttrpg.lastCampaign.1", String(campaign.id));
       serveCharacters();
       const saves: { campaignId: string | null; notes: string | undefined }[] = [];
@@ -681,7 +683,7 @@ describe("leaving a build editor with unsaved changes", () => {
         }));
       }));
       const own = isGm ? url : `${url}&view=mine`;
-      renderWithProviders(<><Compendium /><RouterProbe /><CampaignMenu /></>, {
+      renderWithProviders(<><Compendium /><RouterProbe /><CampaignMenu />{beside}</>, {
         route: own, user: testUser({ isGm }), campaigns: [campaign, brine],
       });
       expect(await sheet()).toBeVisible();
@@ -774,6 +776,31 @@ describe("leaving a build editor with unsaved changes", () => {
       await waitFor(() => expect(inCampaign("Brine")).toBeVisible());
       expect(currentUrl()).toBe(other);
       expect(dialog()).not.toBeInTheDocument();
+    });
+
+    test("a player's past fight in another campaign waits at its own address and opens after discard", async () => {
+      const asked: string[] = [];
+      server.use(
+        http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: null })),
+        http.get("/api/campaigns/:id/encounter-history", ({ params }) => {
+          asked.push(String(params.id));
+          return json({ encounters: [] });
+        }),
+      );
+      await draftIn(false, { beside: <PlayerEncounter /> });
+      await waitFor(() => expect(asked).toContain(String(campaign.id)));
+      const other = "/encounter-manager/2/7?run=";
+      await go(other);
+      // Long enough for the selected campaign's board to look the fight up in its own history.
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      expect(dialog()).toBeVisible();
+      expect(currentUrl()).toBe(other);
+
+      await answerDialog("Discard changes");
+      await waitFor(() => expect(inCampaign("Brine")).toBeVisible());
+      // Brine has no such fight, so its own board answers the address.
+      await waitFor(() => expect(currentUrl()).toBe("/encounter-manager/2?past=1&removed=7"));
+      expect(asked).toContain("2");
     });
   });
 
