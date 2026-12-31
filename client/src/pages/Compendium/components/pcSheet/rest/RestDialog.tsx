@@ -166,16 +166,21 @@ function openChoices(sheet: PcSheet, kind: PcRestKind, draft: Draft, pool: PcPoo
         choices.push(["Natural Recovery", { ...draft, druid: { ...draft.druid, natural: { ...draft.druid?.natural, [id]: 1 } } }]);
       }
     }
-    // Recovering any slot also restores a Bladesong.
-    const wizard = sheet.build.classes.find(entry => isWizard(entry) && wizardPool(sheet, entry, "bladesong")?.id === id);
-    const slot = wizard && sheet.calculated.pools.find(entry => entry.kind === "slot" && (entry.slotLevel ?? 9) <= 5 && entry.spent > 0);
-    if (slot) choices.push(["Arcane Recovery", { ...draft, arcane: { [slot.id]: 1 } }]);
+    // Recovering any slot also restores a Bladesong. Another choice may already take one of them back.
+    if (sheet.build.classes.some(entry => isWizard(entry) && wizardPool(sheet, entry, "bladesong")?.id === id)) {
+      for (const slot of sheet.calculated.pools) {
+        if (slot.kind === "slot" && (slot.slotLevel ?? 9) <= 5 && slot.spent > 0) choices.push(["Arcane Recovery", { ...draft, arcane: { [slot.id]: 1 } }]);
+      }
+    }
     if ((pool.kind === "slot" || pool.kind === "pact") && !draft.mysticSlot && mysticFocus(sheet.build)) choices.push(["Mystic Focus", { ...draft, mysticSlot: id }]);
   }
-  return choices.flatMap(([label, next]) => {
+  const open = new Set<string>();
+  for (const [label, next] of choices) {
+    if (open.has(label)) continue;
     const preview = previewRest(sheet, restSelection(kind, next, sheet));
-    return preview.ok && !preview.stays.some(entry => entry.id === id) ? [label] : [];
-  });
+    if (preview.ok && !preview.stays.some(entry => entry.id === id)) open.add(label);
+  }
+  return [...open];
 }
 
 function HitDiceSection({ draft, setDraft, preview }: { draft: Draft; setDraft: (draft: Draft) => void; preview: Preview }) {

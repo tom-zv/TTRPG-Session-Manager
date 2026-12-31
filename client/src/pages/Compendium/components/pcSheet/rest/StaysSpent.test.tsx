@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { wizardBuild, wizardPlay, wizardSheet } from "shared/domain/encounters/dnd5e/pcWizard/fixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
@@ -138,6 +139,21 @@ describe("Stays spent", () => {
     expect(row(dialog, "bladesong")).toBe("Available above: Arcane Recovery · All on long rest 0 / 4");
     await user.type(within(dialog).getByLabelText(/Level 1 spell slots/), "1");
     expect(summary(dialog)).not.toBeInTheDocument();
+  });
+
+  test("a Bladesong still names Arcane Recovery while Natural Recovery takes back another slot", async () => {
+    const druid = druidFixture(6, "land");
+    const wizard = wizardBuild("bladesinger", ["bladesong", "bladesong", 3]);
+    const { user, dialog } = await openRest(reprojectSheet(druid, {
+      build: { ...druid.build, classes: [...druid.build.classes, { ...wizard.classes[0], level: 4 }],
+        features: [...druid.build.features, ...wizard.features], pools: [...druid.build.pools, ...wizard.pools] },
+      play: { ...druid.play, ...wizardPlay({}), druid: druid.play.druid, spent: { [poolId("bladesong")]: 1, "slot:1": 1, "slot:2": 1 } },
+    }), "Short rest");
+    await user.click(summary(dialog)!);
+    expect(row(dialog, "bladesong")).toContain("Available above: Arcane Recovery ·");
+    await user.type(within(within(dialog).getByRole("group", { name: /Natural Recovery/ })).getByLabelText(/Level 1/), "1");
+    expect(row(dialog, "Level 1 spell slots")).toBeUndefined();
+    expect(row(dialog, "bladesong")).toContain("Available above: Arcane Recovery ·");
   });
 
   test("Focus refilled and paid out again is not said to wait", async () => {
