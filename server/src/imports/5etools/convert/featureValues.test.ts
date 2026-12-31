@@ -61,6 +61,7 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:vitality of the tree|barbarian|xphb|world tree|xphb|3|xphb": ["Life-Giving Force 2d6@3 3d6@9 4d6@16"],
   "subclassFeature:storm aura|barbarian|phb|storm herald|xge|3|xge": ["DC con"],
   "subclassFeature:sea|barbarian|phb|storm herald|xge|3|xge": ["1d6@3 2d6@10 3d6@15 4d6@20", "DC con"],
+  "subclassFeature:sea|barbarian|phb|storm herald|xge|14|xge": ["DC con"],
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|14|xge": ["DC con"],
   "subclassFeature:infectious fury|barbarian|phb|beast|tce|10|tce": ["DC con"],
   "subclassFeature:wild surge|barbarian|phb|wild magic|tce|3|tce": ["DC con"],

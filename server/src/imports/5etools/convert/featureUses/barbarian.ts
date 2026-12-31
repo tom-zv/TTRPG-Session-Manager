@@ -132,6 +132,10 @@ export const barbarian: ClassUses = {
     [saves("dex", one, { kind: "damage", damageTypes: ["lightning"], amount: { printed: true }, half: true })]),
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|3|xge": stormAura("tundra", "Tundra", "Those you choose within 10 feet. 2 each, at Barbarian level 5 3, at 10 4, at 15 5 and at 20 6.",
     [gives(some, { kind: "tempHp", amount: "byHand" })]),
+  "subclassFeature:sea|barbarian|phb|storm herald|xge|14|xge": [{
+    key: "raging-sea", name: "Raging Storm: Sea", timing: "reaction", note: "On a hit against a creature in your Storm Aura.",
+    steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") },
+  }],
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|14|xge": [{
     key: "raging-tundra", name: "Raging Storm: Tundra", note: "Whenever your Storm Aura takes effect. Somebody in it whom you see.",
     steps: [saves("str", one, effect)], effect: { duration: YOUR_TURN, ...remind("Speed 0.") },

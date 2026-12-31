@@ -116,6 +116,7 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:vitality of the tree|barbarian|xphb|world tree|xphb|3|xphb": [byClass(6, [[3, 2], [9, 3], [16, 4]], { label: "Life-Giving Force" })],
   "subclassFeature:storm aura|barbarian|phb|storm herald|xge|3|xge": [dc(["con"])],
   "subclassFeature:sea|barbarian|phb|storm herald|xge|3|xge": [byClass(6, [[3, 1], [10, 2], [15, 3], [20, 4]]), dc(["con"])],
+  "subclassFeature:sea|barbarian|phb|storm herald|xge|14|xge": [dc(["con"])],
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|14|xge": [dc(["con"])],
   "subclassFeature:infectious fury|barbarian|phb|beast|tce|10|tce": [dc(["con"])],
   "subclassFeature:wild surge|barbarian|phb|wild magic|tce|3|tce": [dc(["con"])],
