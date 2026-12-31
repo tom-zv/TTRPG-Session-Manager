@@ -312,6 +312,9 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   "subclassFeature:spell thief|rogue|phb|arcane trickster|phb|17|phb": [use("spell-thief", "Spell Thief")],
   // XGE: "can't capture another one" until a Short or Long Rest.
   "subclassFeature:mantle of whispers|bard|phb|whispers|xge|6|xge": [use("mantle-of-whispers", "Mantle of Whispers", once, shortOrLong)],
+  // XPHB: a slot of level 3 or higher also restores it, by hand.
+  "subclassFeature:mantle of majesty|bard|xphb|glamour|xphb|6|xphb": [use("mantle-of-majesty", "Mantle of Majesty")],
+  "subclassFeature:mantle of majesty|bard|phb|glamour|xge|6|xge": [use("mantle-of-majesty", "Mantle of Majesty")],
   // PHB: "until you finish a rest".
   "subclassFeature:the third eye|wizard|phb|divination|phb|10|phb": [use("the-third-eye", "The Third Eye", once, shortOrLong)],
   // XPHB: casting a spell with a slot also restores it, by hand.
