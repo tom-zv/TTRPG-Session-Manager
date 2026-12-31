@@ -19,10 +19,9 @@ export async function payForDruid(
     || member.currentHp !== authority.vitals.currentHp || (member.tempHp ?? 0) !== authority.vitals.tempHp) {
     throw new Error("The Druid's form or board changed. Review the action.");
   }
-  const { currentHp, tempHp, reaction } = druidVitals;
+  const { tempHp, reaction } = druidVitals;
   const events: DnD5eEncounterEvent[] = [];
   if (tempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp } });
-  if (currentHp !== undefined) events.push({ type: "heal", values: { targetId, amount: currentHp - member.currentHp } });
   if (reaction) events.push({ type: "setSpend", values: { targetId, kind: "reaction", used: true } });
   const pools: PoolFact[] = [];
   for (const pool of input.calculated.pools) {

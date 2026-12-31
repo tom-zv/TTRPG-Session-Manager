@@ -279,7 +279,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   }, [client, viewer, userId, isGm, campaignId, templateId, scope, drop]);
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
-  const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction && reaction.turn !== undefined, reaction?.spent);
+  const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction?.spent);
   const { hunt, sendMark } = reaction ?? {};
   const { resolve } = useSpellResolver({
     enabled: !!data && (!!hunt?.marked || !!activeWizardForm(data.build, data.play)) && data.calculated.spells.some(row => !row.details),

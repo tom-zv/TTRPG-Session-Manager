@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import type { PcSpellId, PcSpellView } from "shared/DTO/pcSheets/types.js";
-import { canSing, trackedSpell } from "shared/domain/encounters/dnd5e/pcWizard/bonuses.js";
+import { canSing } from "shared/domain/encounters/dnd5e/pcWizard/bonuses.js";
 import { inBook } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { CastPopover } from "../play/CastPopover.js";
 import { Group, NumberField, PaySlot, Use, type WizardPanel } from "./controls.js";
@@ -52,8 +52,7 @@ export function WarMagic({ panel }: { panel: WizardPanel }) {
   const [save, change] = useState(10);
   const cast = spells.find(row => row.id === state.cast?.spell);
   const authority = sheet.context.authority;
-  const tracked = trackedSpell(sheet.play);
-  const concentrating = tracked || (authority.kind === "live" ? authority.combat.isConcentrating : state.concentrating);
+  const concentrating = authority.kind === "live" ? authority.combat.isConcentrating : state.concentrating;
   const force = Math.floor(entry.level / 2);
   return <>
     <Group title="Arcane Deflection · Reaction">
@@ -78,7 +77,7 @@ export function WarMagic({ panel }: { panel: WizardPanel }) {
     </Group>}
     {has("durableMagic") && <Group title="Durable Magic">
       <p>{concentrating ? "Active · +2 AC and saving throws included." : "Concentrate on a spell to gain +2 AC and saving throws."}</p>
-      {tracked ? <p>Manage this spell in your {tracked} controls.</p> : authority.kind === "persistent" && <Button disabled={locked} onClick={() => void run({ kind: "concentrate", active: !concentrating }, "Concentration updated.")}>
+      {authority.kind === "persistent" && <Button disabled={locked} onClick={() => void run({ kind: "concentrate", active: !concentrating }, "Concentration updated.")}>
         {concentrating ? "End" : "Start"} concentration
       </Button>}
     </Group>}

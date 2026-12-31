@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
 import type { PcDruidAction, PcDruidActor, PcDruidBeast } from "shared/DTO/pcSheets/druid.js";
-import { validatePcSheetCommand } from "../pcSheetValidation.js";
 import { beastLimit, currentBeastUse, familiarAction } from "./beastUses.js";
 import { reconcileDruidPlay } from "./rules.js";
 import { beast, druidAction, druidFixture, plan, rest, run, use } from "./fixture.testSupport.js";
@@ -10,8 +9,8 @@ const ink = { name: "Ink Cloud (1/Day)", actionType: "reaction", description: "R
 const spider: PcDruidBeast = { ...beast, name: "Giant Spider", cr: 1, actions: [web] };
 const octopus: PcDruidBeast = { ...beast, name: "Octopus", cr: 0, actions: [ink] };
 const ready = () => druidFixture(8, "land", { known: [spider, octopus] });
-const part = (actor: PcDruidActor = "form", recharge?: number): Extract<PcDruidAction, { kind: "beastUse" }> =>
-  ({ kind: "beastUse", actor, part: "action", index: 0, ...(recharge !== undefined && { recharge }) });
+const part = (actor: PcDruidActor = "form", recharge?: true): Extract<PcDruidAction, { kind: "beastUse" }> =>
+  ({ kind: "beastUse", actor, part: "action", index: 0, ...(recharge && { recharge }) });
 
 test("only printed daily and rest or d6 limits get controls, and a familiar keeps its non-attacks", () => {
   expect(beastLimit("Rock (Recharge 6)")).toEqual({ max: 1, recharge: 6 });
@@ -23,20 +22,13 @@ test("only printed daily and rest or d6 limits get controls, and a familiar keep
   expect(familiarAction({ ...web, name: "Bite", description: "Melee Attack Roll: +4, reach 5 ft. Hit: 1 Piercing damage." })).toBe(false);
 });
 
-test("Web requires one eligible roll at each turn start and recharges on a Short Rest", () => {
+test("Web is spent once and comes back with a recharge or a Short Rest", () => {
   const active = use(ready(), { kind: "shape", form: 0 });
-  expect(plan(active, druidAction(part("form", 6))).ok).toBe(false);
+  expect(plan(active, druidAction(part("form", true))).ok).toBe(false);
   const spent = use(active, part());
   expect(plan(spent, druidAction(part())).ok).toBe(false);
-  expect(plan(spent, druidAction(part("form", 5))).ok).toBe(false);
-  const next = use(spent, { kind: "newTurn" });
-  expect(validatePcSheetCommand({ kind: "druid", action: part("form", 7), expected: next.revisions }).ok).toBe(false);
-  const failed = use(next, part("form", 4));
-  expect(plan(failed, druidAction(part("form", 5))).ok).toBe(false);
-  const recharged = use(use(failed, { kind: "newTurn" }), part("form", 5));
-  expect(recharged.play.druid?.beastUses).toBeUndefined();
-  expect(plan(recharged, druidAction(part())).ok).toBe(true);
-  expect(plan(run(failed, rest("short")), druidAction(part())).ok).toBe(true);
+  expect(plan(use(spent, part("form", true)), druidAction(part())).ok).toBe(true);
+  expect(plan(run(spent, rest("short")), druidAction(part())).ok).toBe(true);
 });
 
 test("daily limits survive switching bodies and a Short Rest, release at a Long Rest and follow Undo’s reindexing", () => {
@@ -52,16 +44,16 @@ test("daily limits survive switching bodies and a Short Rest, release at a Long 
   expect(currentBeastUse(undone, part())?.remaining).toBe(0);
 });
 
-test("the four summons use separate resources and turns even if their summoner is down", () => {
+test("the four summons use separate resources even if their summoner is down", () => {
   const sheet = druidFixture(14, "shepherd", { hp: 0, play: {
     druid: { classId: ready().build.classes[0].id, known: [], summons: Array.from({ length: 4 }, () => ({ beast: spider, hp: 10 })) },
   } });
   const spent = use(sheet, part(0));
   expect(currentBeastUse(spent.play.druid!, part(1))?.remaining).toBe(1);
-  expect(plan(use(spent, { kind: "newTurn" }), druidAction(part(0, 6))).ok).toBe(false);
-  const turn = use(use(spent, part(1)), { kind: "summonTurn", index: 0 });
-  expect(currentBeastUse(use(turn, part(0, 6)).play.druid!, part(0))?.remaining).toBe(1);
-  expect(plan(turn, druidAction(part(1, 6))).ok).toBe(false);
+  const turn = use(spent, part(1));
+  const recharged = use(turn, part(0, true)).play.druid!;
+  expect(currentBeastUse(recharged, part(0))?.remaining).toBe(1);
+  expect(currentBeastUse(recharged, part(1))?.remaining).toBe(0);
   expect(plan(use(turn, { kind: "summonHp", index: 2, hp: 0 }), druidAction(part(2))).ok).toBe(false);
   expect(plan(use(turn, { kind: "endSummons" }), druidAction(part(3))).ok).toBe(false);
 });

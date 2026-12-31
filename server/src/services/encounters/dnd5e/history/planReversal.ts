@@ -22,12 +22,11 @@ import { wizardConsequence, type wizardStands } from "./wizardHistory.js";
 import { planWizardChanges } from "./wizardReplay.js";
 import { reconcileWizardForms, wizardLinkDependency } from "./wizardReconciliation.js";
 import { onlyPrivateSince } from "./privateWork.js";
-import { type druidStands, removedGuardianGrant } from "./druidHistory.js";
+import type { druidStands } from "./druidHistory.js";
 import { FieldReplay } from "./fieldReplay.js";
 import { planPools } from "./sheetPayments.js";
 import { planDruidChanges } from "./druidReplay.js";
-import { appendRepairs, originalSteps } from "./boardRepairs.js";
-import { guardianLinkDependency, reconcileForms } from "./druidReconciliation.js";
+import { appendRepairs, originalSteps, type BoardRepair } from "./boardRepairs.js";
 import { planBeastChanges, type beastStands } from "./beastHistory.js";
 
 export interface ReversalContext extends ActionRun {
@@ -104,7 +103,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     const prior = events[index - 1];
     if (event.type === "stabilize" && prior?.type === "setDeathSaves" && prior.values.targetId === event.values.targetId &&
         prior.values.successes === 3 && prior.values.failures < 3) return false;
-    return event.type !== "remindersDue" && !removedGuardianGrant(action, index) && !wizardConsequence(action, index);
+    return event.type !== "remindersDue" && !wizardConsequence(action, index);
   });
   const entity = (id: number) => board.entityStates.find(row => row.instanceId === id);
   const profile = (id: number) => {
@@ -261,8 +260,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (barrier) return refuse("boundary", barrier);
   const handoff = targets.find(action => !bindingUnchanged(action, context.bindings));
   if (handoff) return refuse("handoff", handoff);
-  const blocker = firstBlocker(history, targets, redo, (earlier, later, forward) =>
-    guardianLinkDependency(earlier, later, forward) || wizardLinkDependency(earlier, later, forward));
+  const blocker = firstBlocker(history, targets, redo, wizardLinkDependency);
   if (blocker) return refuse("dependency", blocker);
   const replay = new FieldReplay(kind, previous);
   const ordered = redo ? targets : [...targets].reverse();
@@ -298,7 +296,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   };
   let restored = restoreCombat(state, restore);
   if (!restored) return refuse("mismatch");
-  const changes = reconcileForms(ordered, restore, restored, context.druids, druids, walk.crossed);
+  const changes: BoardRepair[] = [];
   reconcileWizardForms(ordered, restore, restored, context.wizards, wizards, changes);
   const { repairs, boardReview } = appendRepairs(restore, restored, changes);
   if (repairs.length) {

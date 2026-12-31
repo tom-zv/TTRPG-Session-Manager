@@ -30,63 +30,6 @@ test("the Moon summary agrees with the Hardy Wild Shape award", async () => {
   expect(screen.getByText(/Wild Shape · through CR 6.*80 temporary HP/)).toBeVisible();
 });
 
-test("Pounce rolls with Advantage, and Primal Wrath keeps the paid rank after the last slot is gone", async () => {
-  const user = userEvent.setup();
-  const old = use(druidFixture(18, "moon", { warcraft: true }), { kind: "shape", form: "cat" });
-  const rolls = [2, 17];
-  const { recorder } = renderSheet(<DruidActions />, { sheet: old, rollDie: () => rolls.shift() ?? 1 });
-  await user.click(button(/Wild Shape ·/));
-  await user.click(screen.getByLabelText("Pounce with Advantage"));
-  await user.click(button("Pounce 1d20+10 with Advantage"));
-  expect(screen.getByText("2, 17 → 17+10 = 27")).toBeVisible();
-  expect(button("Extra Slashing 6d6")).toBeEnabled();
-  await user.selectOptions(screen.getByLabelText(/Primal Wrath/), "slot:9");
-  await user.click(button(/Slash · 18d6/));
-  expect(recorder.runs[0]).toMatchObject({ action: { kind: "primalWrath", slot: "slot:9" } });
-  await user.click(button("Primal Wrath · Slashing 18d6+4"));
-  expect(screen.getByText(/1\+4 = 22/)).toBeVisible();
-});
-
-test("the Bear distinguishes a paid regeneration from replacing a larger grant", async () => {
-  const user = userEvent.setup();
-  const sheet = use(druidFixture(9, "moon", { warcraft: true }), { kind: "shape", form: "bear" });
-  const { recorder } = renderSheet(<DruidActions />, { sheet });
-  await user.click(button(/Wild Shape ·/));
-  await user.click(button("Spend slot 1 · keep 27 temporary HP"));
-  expect(recorder.runs[0]).toMatchObject({ action: { kind: "regenerate", keepTemp: true, slot: "slot:1" } });
-});
-
-test("spreading spores leaves infestation available and the risen Zombie has one melee attack", async () => {
-  const user = userEvent.setup();
-  const sheet = use(use(druidFixture(14, "spores"), { kind: "symbiosis" }), { kind: "spread" });
-  renderSheet(<DruidActions />, { sheet, rollDie: () => 3 });
-  await user.click(button("Spores"));
-  expect(screen.queryByRole("button", { name: /Use Halo/ })).toBeNull();
-  await user.click(button("Raise Zombie · 1 HP"));
-  await user.click(screen.getByText(/Zombie · 1 HP · AC 8/));
-  expect(button("Slam · reach 5 ft. 1d20+3")).toBeVisible();
-  await user.click(button("Critical Bludgeoning"));
-  expect(screen.getByText("Critical · 3 + 3+1 = 7")).toBeVisible();
-  expect(button("Undead Fortitude 1d20+3")).toBeEnabled();
-  expect(screen.getByText(/Spreading Spores 1 min/)).toBeVisible();
-  await user.click(button("Advance effects"));
-  expect(screen.getByText(/Symbiotic Entity 9 min · Zombie 59 min/)).toBeVisible();
-  expect(button(/Use Halo/)).toBeEnabled();
-});
-
-test("Cauterizing Flames can heal the caster using a rolled value or a legal table total", async () => {
-  const user = userEvent.setup();
-  const sheet = druidFixture(10, "wildfire", { hp: 27 });
-  const { recorder } = renderSheet(<DruidActions />, { sheet, rollDie: () => 3 });
-  await user.click(button("Wildfire"));
-  await user.click(screen.getByLabelText("Apply healing to me"));
-  expect(button(/Use reaction · heal/)).toBeDisabled();
-  await user.click(button("Heal 2d10+4"));
-  expect(screen.getByLabelText("Total rolled")).toHaveValue(10);
-  await user.click(button(/Use reaction · heal/));
-  expect(recorder.runs[0]).toMatchObject({ action: { kind: "cauterize", healing: 10 } });
-});
-
 test("the full sheet routes equal Guardian replacements to the board and permits keeping the live HP", async () => {
   const user = userEvent.setup();
   const base = withHide(3);
@@ -118,7 +61,7 @@ test("the Shifter rolls Beasthide before choosing whether to replace existing HP
   expect(recorder.runs[0]).not.toMatchObject({ action: { keepTemp: true } });
 });
 
-test("Guardian Polymorph pays from the armor, adds its melee bonus once to a critical hit and can end concentration", async () => {
+test("Guardian Polymorph pays from the armor, adds its melee bonus once to a critical hit and can be ended", async () => {
   const user = userEvent.setup();
   const sheet = withHide(3);
   const { recorder } = renderSheet(<DruidActions />, { sheet, rollDie: () => 2, run: (command, current) => {
@@ -134,9 +77,8 @@ test("Guardian Polymorph pays from the armor, adds its melee bonus once to a cri
   expect(button("piercing 1d10+9")).toBeEnabled();
   await user.click(button("Critical piercing"));
   expect(screen.getByText("Critical · 2 + 2+9 = 13")).toBeVisible();
-  expect(screen.queryByLabelText(/Deal Radiant/)).toBeNull();
-  expect(screen.getByText(/removes its remaining 66 temporary HP/)).toBeVisible();
-  await user.click(button("End concentration"));
+  expect(screen.getByText(/removes your 66 temporary HP/)).toBeVisible();
+  await user.click(button("End Polymorph"));
   expect(await screen.findByText(/can cast Polymorph again at dawn/)).toBeVisible();
 });
 
@@ -256,23 +198,16 @@ test("a stowed Star Map separates its grant from an ordinary copy in Spells", ()
   expect(screen.getAllByRole("button", { name: "Cast Cure Wounds" })).toHaveLength(1);
 });
 
-test("the one Wild Shape remaining cannot power two emanations, and using it unlocks slot exchange", async () => {
+test("the last Wild Shape use unlocks slot exchange", async () => {
   const user = userEvent.setup();
-  const sheet = run(druidFixture(14, "sea"), { kind: "spendPool", amount: 2, poolId: ws });
+  const sheet = run(druidFixture(14, "sea"), { kind: "spendPool", amount: 3, poolId: ws });
   const { recorder } = renderSheet(<DruidActions />, { sheet });
-  await user.click(button("Sea"));
-  const target = screen.getByRole("combobox", { name: /Oceanic Gift/ });
-  await user.selectOptions(target, "both");
-  expect(button("Manifest · 2 Wild Shape uses")).toBeDisabled();
-  await user.selectOptions(target, "self");
-  await user.click(button("Manifest · 1 Wild Shape use"));
-  await user.keyboard("{Escape}");
   await user.click(button("Fury & slots"));
   await user.click(button("Regain 1 Wild Shape"));
-  expect(recorder.runs).toMatchObject([{ action: { kind: "sea", target: "self" } }, { action: { kind: "resurgence", slot: "slot:1" } }]);
+  expect(recorder.runs).toMatchObject([{ action: { kind: "resurgence", slot: "slot:1" } }]);
 });
 
-test("Long Rest sets the selected omen, then the player can spend a use", async () => {
+test("Long Rest sets the selected omen", async () => {
   const user = userEvent.setup();
   const sheet = use(druidFixture(10, "stars"), { kind: "starMap", held: true, form: 5 });
   const { recorder } = renderSheet(<PcSheetFrame layout="wide" tab="play" onTabChange={() => {}} />, { sheet, rollDie: () => 3 });
@@ -281,8 +216,8 @@ test("Long Rest sets the selected omen, then the player can spend a use", async 
   expect(screen.getByText("Woe (−1d6)")).toBeVisible();
   await user.click(button("Finish long rest"));
   await user.click(button("Stars"));
-  await user.click(button("Use Woe"));
-  expect(recorder.runs).toMatchObject([{ rest: { druidOmen: "woe" } }, { action: { kind: "omen" } }]);
+  expect(screen.getByText(/Woe, −1d6/)).toBeVisible();
+  expect(recorder.runs).toMatchObject([{ rest: { druidOmen: "woe" } }]);
 });
 test("a familiar can use Ink Cloud independently, but Tentacles never becomes an attack control", async () => {
   const user = userEvent.setup();
@@ -301,7 +236,7 @@ test("a familiar can use Ink Cloud independently, but Tentacles never becomes an
   expect(screen.getByText("Ink Cloud returns on a Long Rest.")).toBeVisible();
 });
 
-test("a board restriction blocks the Druid’s reactions but leaves a familiar’s reaction and Wild Shape available", async () => {
+test("a board restriction on the Druid’s reactions leaves a familiar’s reaction available", async () => {
   const user = userEvent.setup();
   const base = druidFixture(6, "spores");
   const familiar = { ...beast, name: "Octopus", actions: [{ name: "Ink Cloud (1/Day)", actionType: "reaction", description: "Release ink." }] };
@@ -316,81 +251,19 @@ test("a board restriction blocks the Druid’s reactions but leaves a familiar�
   renderSheet(adapter => <PcSheetAdapterContext.Provider value={{ ...adapter, reactions, druidBoard: true }}>
     <DruidActions />
   </PcSheetAdapterContext.Provider>, { sheet });
-  await user.click(button("Spores"));
-  expect(button("Use Halo reaction")).toBeDisabled();
-  expect(button(/Awaken spores/)).toBeEnabled();
-  await user.keyboard("{Escape}");
   await user.click(button("Octopus"));
   expect(button("Use Ink Cloud · 1/1")).toBeEnabled();
 });
 
-test("a spent Web permits only one recharge attempt at turn start and supports a table d6", async () => {
+test("a spent Web offers its recharge", async () => {
   const user = userEvent.setup();
   const spider = { ...beast, name: "Giant Spider", actions: [
     { name: "Web (Recharge 5-6)", actionType: "action", description: "DEX save." },
   ] };
   const sheet = use(druidFixture(8, "land", { known: [spider] }), { kind: "shape", form: 0 });
-  renderSheet(<DruidActions />, { sheet, rollDie: () => 3 });
+  renderSheet(<DruidActions />, { sheet });
   await user.click(button(/^Wild Shape ·/));
   await user.click(button("Use Web · 1/1"));
-  expect(screen.queryByLabelText("Recharge roll")).not.toBeInTheDocument();
-  await user.click(button("Start next turn"));
-  await user.click(button("Recharge Web 1d6"));
-  await user.click(button("Record failed recharge"));
-  expect(screen.queryByLabelText("Recharge roll")).not.toBeInTheDocument();
-  await user.click(button("Start next turn"));
-  await user.type(screen.getByLabelText("Recharge roll"), "5");
-  await user.click(button("Restore Web"));
+  await user.click(button("Recharge Web · d6 of 5+"));
   expect(button("Use Web · 1/1")).toBeEnabled();
-});
-test("Pounce spends one Step and ends Feral Prowl after rolling with Advantage, preserving that hit's dice", async () => {
-  const user = userEvent.setup();
-  const ready = druidFixture(18, "moon", { warcraft: true, play: { exhaustion: 1 } });
-  const prowling = use(ready, { kind: "shape", form: "cat", spell: { spellId: id("prowl"), slot: "slot:2" } });
-  const sheet = use(prowling, { kind: "step" });
-  const rolls = [9, 16, 5];
-  const { recorder } = renderSheet(<DruidActions />, { sheet, rollDie: () => rolls.shift() ?? 1 });
-  await user.click(button(/Wild Shape ·/));
-  expect(screen.getByText("The roll ends Moonlight Step Advantage and Feral Prowl.")).toBeVisible();
-  await user.click(button("Pounce 1d20+8 with Advantage"));
-  expect(recorder.runs).toMatchObject([{ kind: "druid", action: { kind: "stepAttack" } }]);
-  expect(screen.getByText("9, 16 → 16+8 = 24")).toBeVisible();
-  expect(screen.queryByText(/Invisible for up to 1 minute/)).toBeNull();
-  expect(button("Extra Slashing 6d6")).toBeEnabled();
-  await user.click(button("Pounce 1d20+8"));
-  expect(screen.getByText("5+8 = 13")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Extra Slashing/ })).toBeNull();
-  expect(recorder.runs).toHaveLength(1);
-});
-
-test("an enemy who can see the prowling Cat denies Advantage, but the attack still ends Invisibility", async () => {
-  const user = userEvent.setup();
-  const sheet = use(druidFixture(10, "moon", { warcraft: true }),
-    { kind: "shape", form: "cat", spell: { spellId: id("prowl"), slot: "slot:2" } });
-  const { recorder } = renderSheet(<DruidActions />, { sheet, rollDie: () => 4 });
-  await user.click(button(/Wild Shape ·/));
-  expect(button("Pounce 1d20+8 with Advantage")).toBeEnabled();
-  await user.click(screen.getByLabelText("Target can see me"));
-  await user.click(button("Pounce 1d20+8"));
-  expect(recorder.runs).toMatchObject([{ kind: "druid", action: { kind: "endSpell" } }]);
-  expect(screen.getByText("4+8 = 12")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Extra Slashing/ })).toBeNull();
-  expect(screen.queryByLabelText("Target can see me")).toBeNull();
-});
-
-test("a Beast attack consumes Moonlight Step even if Disadvantage cancels the extra die", async () => {
-  const user = userEvent.setup();
-  const wolf = { ...beast, actions: [
-    { name: "Bite", actionType: "action", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 5 (1d6 + 2) Piercing damage." },
-  ] };
-  const sheet = use(use(druidFixture(14, "moon", { known: [wolf] }), { kind: "shape", form: 0 }), { kind: "step" });
-  const { recorder } = renderSheet(<DruidActions />, { sheet, rollDie: () => 4 });
-  await user.click(button(/Wild Shape ·/));
-  const current = within(screen.getByLabelText("Current Wild Shape"));
-  expect(current.getByRole("button", { name: "Bite attack 1d20+5 with Advantage" })).toBeEnabled();
-  await user.click(current.getByLabelText("Disadvantage on this attack"));
-  await user.click(current.getByRole("button", { name: "Bite attack 1d20+5" }));
-  expect(recorder.runs).toMatchObject([{ kind: "druid", action: { kind: "stepAttack" } }]);
-  expect(current.getByText("4+5 = 9")).toBeVisible();
-  expect(current.queryByText(/Moonlight Step Advantage/)).toBeNull();
 });

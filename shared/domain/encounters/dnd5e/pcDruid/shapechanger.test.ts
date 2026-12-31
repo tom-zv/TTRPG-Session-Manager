@@ -52,14 +52,11 @@ describe("Boon of Fluid Forms", () => {
   });
 
   test("the cost of Wild Shape does not identify transformations, including spell-granted forms", () => {
-    expect(use(acquired(druidFixture(19, "spores")), { kind: "symbiosis" }).vitals.tempHp).toBe(76);
     expect(use(acquired(druidFixture(19, "wildfire")), { kind: "wildfire" }).vitals.tempHp).toBe(0);
-    expect(use(acquired(druidFixture(19, "stars")), { kind: "stars", constellation: "dragon" }).vitals.tempHp).toBe(0);
     const wow = acquired(druidFixture(19, "moon", { warcraft: true }));
     const prowl = use(wow, { kind: "shape", form: "cat", spell: { spellId: id("prowl"), slot: "slot:2" } });
     expect(prowl.vitals.tempHp).toBe(77);
     expect(pool(prowl, ws).spent).toBe(0);
-    expect(use(wow, { kind: "tree", spellId: id("tree"), slot: "slot:8" }).vitals.tempHp).toBe(30);
   });
 
   test("a different class can take the Magic action, cast with its own slots, lose the form or revert, and recharge only after a Long Rest", () => {

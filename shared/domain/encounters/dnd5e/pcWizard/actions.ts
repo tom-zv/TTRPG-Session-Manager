@@ -6,7 +6,7 @@ import { wizardWriting } from "./writing.js";
 import { wizardFeature, type WizardFeature } from "./features.js";
 import { inBook, insufficient, unavailable, wizardSpells, wizardState, withWizard, type WizardPlan } from "./state.js";
 import { wardPool, wizardPool, wizardSlots, wizardSpend, type WizardCounter } from "./pools.js";
-import { canSing, trackedSpell } from "./bonuses.js";
+import { canSing } from "./bonuses.js";
 import { divinationSlots, isCounter, memoryLimit, paidCast, slottedCast, spentSlot } from "./cast.js";
 
 export const wizardRecharge = {
@@ -145,7 +145,7 @@ export function wizardAction(sheet: PcSheet, entry: PcClass, action: WizardActio
     case "endDeflection":
       return has("deflection") && state.deflection ? save({ deflection: undefined, deflectionAt: undefined, deflectionTurn: undefined, deflectionBuried: undefined }) : unavailableNow();
     case "concentrate":
-      if (!persistent || trackedSpell(play)) return unavailable("End the spell where its Concentration is tracked.");
+      if (!persistent) return unavailable("End the spell where its Concentration is tracked.");
       return has("durableMagic") ? save({ concentrating: action.active || undefined }) : unavailableNow();
     case "surge":
       if (state.usedThisTurn || !has("surge") || !state.surges || !state.cast || !spell?.magic?.damage.length || !wizardSpells(sheet, entry).some(row => row.id === spell.id)) {

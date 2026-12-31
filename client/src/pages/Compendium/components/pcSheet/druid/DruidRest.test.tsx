@@ -17,16 +17,15 @@ beforeEach(() => {
 const button = (name: string) => screen.getByRole("button", { name });
 const preview = () => within(screen.getByRole("region", { name: "Changes" }));
 
-test("Short Rest names a departing dinosaur and Tree of Life, but retains Innervate until a Long Rest", async () => {
+test("Short Rest names a departing dinosaur, but retains Innervate until a Long Rest", async () => {
   const user = userEvent.setup();
   const ready = summonerFixture(druidFixture(20, "moon", { warcraft: true }));
-  const tree = use(use(ready, { kind: "receiveInnervate", confirmed: true }), { kind: "tree", spellId: id("tree"), slot: "slot:8" });
-  const sheet = run({ ...tree, druidCalls: ready.druidCalls }, { kind: "cast", sourceId: src, spellId: id("dinosaur"),
+  const gifted = use(ready, { kind: "receiveInnervate", confirmed: true });
+  const sheet = run({ ...gifted, druidCalls: ready.druidCalls }, { kind: "cast", sourceId: src, spellId: id("dinosaur"),
     druidChoice: 2, payment: { kind: "slot", poolId: "slot:7" } });
   renderSheet(<PcSheetFrame layout="compact" tab="play" onTabChange={() => {}} />, { sheet });
   await user.click(button("Short rest"));
   expect(preview().getByText("Summon Dinosaur")).toBeVisible();
-  expect(preview().getByText("Tree of Life")).toBeVisible();
   expect(preview().queryByText(/Innervate/)).toBeNull();
   await user.click(button("Finish short rest"));
   expect(screen.queryByRole("button", { name: /Summon Dinosaur ·/ })).toBeNull();
@@ -35,7 +34,7 @@ test("Short Rest names a departing dinosaur and Tree of Life, but retains Innerv
   expect(preview().getByText("1 unused level 4 slot")).toBeVisible();
 });
 
-test("the Polymorph preview tracks the chosen dawn and restores a longer Wild Shape after a short rest", async () => {
+test("the Polymorph preview tracks the chosen dawn", async () => {
   const user = userEvent.setup();
   const sheet = use(withHide(3, druidFixture(20)), { kind: "shape", form: 0, worn: ["hide"] });
   const result = applyPcSheetCommand(sheet, {
@@ -47,11 +46,9 @@ test("the Polymorph preview tracks the chosen dawn and restores a longer Wild Sh
   renderSheet(<PcSheetFrame layout="wide" tab="play" onTabChange={() => {}} />, { sheet: active });
   await user.click(button("Short rest"));
   expect(preview().getByText("Polymorph ends")).toBeVisible();
-  expect(preview().getByText("Wild Shape resumes")).toBeVisible();
-  expect(preview().getByText("9 h")).toBeVisible();
   await user.click(button("Cancel"));
   await user.click(button("Long rest"));
-  expect(preview().getByText("Wild Shape ends")).toBeVisible();
+  expect(preview().getByText("Polymorph ends")).toBeVisible();
   expect(preview().getByText("Feral Guardian · Polymorph")).toBeVisible();
   expect(preview().getAllByText(/Feral Guardian/)).toHaveLength(1);
   await user.click(screen.getByLabelText("The rest lasts past dawn"));

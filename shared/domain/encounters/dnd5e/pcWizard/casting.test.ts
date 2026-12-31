@@ -1,111 +1,15 @@
 import { expect, test } from "vitest";
 import type { PcBuild, PcSheet, PcSheetCommand, PcSpell } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand, previewPcSheetCommand } from "../pcResources.js";
-import { cast, counter, druidFixture, id, run, src, summonerFixture } from "../pcDruid/fixture.testSupport.js";
+import { counter, id, run, src } from "../pcDruid/fixture.testSupport.js";
 import { changed } from "../pcMonk/monk.testSupport.js";
 import { replacesConcentration } from "../pcCastingTime.js";
-import { commandCastingTime, concentrationWarning } from "../pcConcentration.js";
+import { commandCastingTime } from "../pcConcentration.js";
 import { INNERVATE_SLOT } from "../pcDruid/innervate.js";
 import { SPELL_RECALL_MARK } from "../pcSpellRecall.js";
-import { pcBoardArmor } from "../pcBoardArmor.js";
 import { wizardCastingTime } from "./cast.js";
 import { classId, wizardBuild, wizardPlay, wizardSheet, wolf } from "./fixtures.testSupport.js";
 import { requiresWizardBoard } from "./live.js";
-import { wardPool } from "./pools.js";
-
-function combine(build: PcBuild, ...others: PcBuild[]) {
-  for (const other of others) {
-    build.classes.push(...other.classes);
-    build.features.push(...other.features);
-    build.pools.push(...other.pools);
-    build.spellSources.push(...other.spellSources);
-  }
-  return build;
-}
-
-function mixedCaster(build: PcBuild, wizard: Parameters<typeof wizardPlay>[0] = {}, input: Parameters<typeof wizardSheet>[2] = {}) {
-  const druid = summonerFixture(druidFixture(3));
-  const sheet = wizardSheet(combine(build, druid.build), wizardPlay(wizard, {
-    tempHp: 60, druid: druid.play.druid, spent: { [counter("arcane-ward")]: 1 },
-  }), input, ["cast", "druid", "wizard", "wizardVolume", "damage"]);
-  return { ...sheet, druidCalls: druid.druidCalls };
-}
-const summon = (sheet: PcSheet) => run(sheet, cast("beast", { kind: "slot", poolId: "slot:2" }));
-
-test("Ward precedes each Druid concentration check, including damage to temporary HP", () => {
-  const start = mixedCaster(wizardBuild("abjurer", ["ward", "arcane-ward", 1]));
-  const saves = ({ play }: PcSheet) => play.druid?.call?.concentrationSaves;
-  const active = summon(start);
-  const ward = (sheet: PcSheet) => wardPool(sheet, start.build.classes[0])?.current;
-  expect(ward(active)).toBe(32);
-  const stopped = run(active, { kind: "damage", amount: 5 });
-  expect(ward(stopped)).toBe(27);
-  expect(stopped.vitals.tempHp).toBe(60);
-  expect(saves(stopped)).toBeUndefined();
-  const hit = run(stopped, { kind: "damage", amount: 52 });
-  expect(ward(hit)).toBe(0);
-  expect(hit.vitals.tempHp).toBe(35);
-  expect(saves(hit)).toEqual([12]);
-  expect(saves(run(hit, { kind: "damage", amount: 30 }))).toEqual([12, 15]);
-});
-
-test("Switching from a summon to density to another summon retires each former owner", () => {
-  const start = mixedCaster(wizardBuild("graviturgy", "density"));
-  const called = summon(start);
-  expect(called.play.druid?.call?.kind).toBe("beast");
-  const dense = run(called, { kind: "wizard", classId, action: { kind: "density", effect: "heavy" } });
-  expect(dense.play.wizards?.[0]?.density).toBe("heavy");
-  expect(dense.play.druid?.call).toBeUndefined();
-  expect(dense.play.druid?.clocks?.some(clock => clock.effect === "call")).toBeFalsy();
-  const next = summon({ ...dense, druidCalls: start.druidCalls });
-  expect(next.play.wizards?.[0]?.density).toBeUndefined();
-  expect(next.play.druid?.call?.kind).toBe("beast");
-});
-
-test("a second Overchannel checks the remaining Druid spell once after backlash", () => {
-  const build = wizardBuild("evoker", "overchannel");
-  const sourceId = "wizard-book" as typeof src;
-  const spellId = id("missile");
-  build.classes[0].spellcasting = "full";
-  build.spellSources.push({ id: sourceId, classId, origin: build.classes[0].origin, ability: "int", spells: [{
-    name: "Magic Missile", source: "XPHB", id: spellId, spellId: 233, level: 1, availability: "alwaysPrepared", inSpellbook: true,
-    magic: { school: "evocation", damage: ["force"], castingUnit: "action" },
-  }] });
-  const start = mixedCaster(build);
-  const active = summon(start);
-  const channel = (sheet: PcSheet) => changed(sheet, applyPcSheetCommand(sheet, {
-    kind: "cast", sourceId, spellId, payment: { kind: "slot", poolId: "slot:1" }, expected: sheet.revisions,
-    wizard: { classId, overchannel: true },
-  }, { rollDie: sides => sides }));
-  const first = channel(active);
-  expect(first.vitals.tempHp).toBe(60);
-  const second = channel(first);
-  expect(second.vitals.tempHp).toBe(36);
-  expect(second.play.druid?.call?.concentrationSaves).toEqual([12]);
-});
-
-test("Durable Magic follows the actual Druid spell through dismissal, with no second concentration flag", () => {
-  const sheet = mixedCaster(wizardBuild("war", "durableMagic"));
-  const active = summon(sheet);
-  const values = ({ calculated }: PcSheet) => [calculated.ac.total, calculated.saves.wis.derived];
-  expect(values(active)).toEqual(values(sheet).map(n => n + 2));
-  expect(pcBoardArmor(active)).toBe(active.calculated.ac.total);
-  expect(active.play.wizards?.[0]?.concentrating).toBeUndefined();
-  // The spell still owns its checks before a public link exists. A legacy
-  // manual marker must neither replace its warning nor supply the bonus.
-  const live = wizardSheet(active.build, { ...active.play, wizards: [{ classId, concentrating: true }] }, {
-    context: { ...active.context, authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 2,
-      vitals: active.vitals, combat: { reactionSpent: false, conditions: [], deathSaveSuccesses: 0,
-        deathSaveFailures: 0, isConcentrating: false } } },
-  });
-  expect(values(live)).toEqual(values(active));
-  expect(concentrationWarning(live)).toBe("Ends Summon Beast");
-  const manual = { kind: "wizard", classId, action: { kind: "concentrate", active: false }, expected: active.revisions } as const;
-  expect(applyPcSheetCommand(active, manual).ok).toBe(false);
-  const ended = run(active, { kind: "druid", action: { kind: "endCall" } });
-  expect(values(ended)).toEqual(values(sheet));
-  expect(pcBoardArmor(ended)).toBeUndefined();
-});
 
 test("Arcane Deflection restricts paid class casts and scrolls without blocking recorded cantrips", () => {
   const build = wizardBuild("war", "deflection");
@@ -186,19 +90,17 @@ test.each([
   const spell: PcSpell = { ...ritual, name, level, ritual: !concentration };
   const build = addBook(wizardBuild("war", "durableMagic"), spell);
   const rowId = "tongue";
-  const active = summon(mixedCaster(build, { volumes: [{ rowId, spells: [spell.id] }] }, { inventory: [{
+  const active = wizardSheet(build, wizardPlay({ volumes: [{ rowId, spells: [spell.id] }] }), { inventory: [{
     rowId, itemId: 37, name: "Tome of the Stilled Tongue", quantity: 1, equipped: true,
     rules: { wizardBook: "tongue" }, copy: { attuned: true },
-  }] }));
+  }] }, ["wizardVolume"]);
   const rules = { catalog: () => ({ castingTime, concentration }) };
   const request = { kind: "wizardVolume", classId, rowId, expected: active.revisions, action: { kind: "tome", spell: spell.id } } as const;
   const result = applyPcSheetCommand(active, request, { castRules: rules });
   expect(previewPcSheetCommand(active, request, rules)).toEqual(result);
   const next = changed(active, result);
   expect(next.play.wizards?.[0]?.volumes?.[0].usedTongue).toBe(true);
-  expect(!!next.play.druid?.call).toBe(!concentration);
   expect(!!next.play.wizards?.[0]?.concentrating).toBe(concentration);
-  expect(next.calculated.ac.total).toBe(active.calculated.ac.total);
 });
 
 test("a completed Short Rest grants Walker timing even when a Long Rest was interrupted, but a failed portal casts nothing", () => {
@@ -250,7 +152,7 @@ test.each([
   ["Action", false, false], ["Action", true, true], ["1 minute", false, true],
 ] as const)("a paid Scribes ritual with linked time %s and concentration %s checks the spell's own timing", (castingTime, concentration, ends) => {
   const build = addBook(wizardBuild("scribes", ["awakened", "awakened-spellbook", 1]), ritual);
-  const sheet = summon(mixedCaster(build));
+  const sheet = wizardSheet(build, wizardPlay({}));
   const rules = { catalog: () => ({ castingTime, concentration }) };
   const command = { kind: "cast", spellId: ritual.id, sourceId: src, payment, wizard, expected: sheet.revisions } as const;
   const spell = sheet.calculated.spells.find(row => row.id === ritual.id)!;
@@ -260,7 +162,6 @@ test.each([
   const result = applyPcSheetCommand(sheet, command, { castRules: rules });
   expect(preview).toEqual(result);
   const after = changed(sheet, result);
-  expect(!!after.play.druid?.call).toBe(!ends);
   expect(after.play.spent[counter("awakened-spellbook")]).toBe(1);
   expect(wizardCastingTime(after, spell, payment, wizard, rules).longCast).toBe(true);
   expect(applyPcSheetCommand(after, { ...command, expected: after.revisions }, { castRules: rules }).ok).toBe(false);

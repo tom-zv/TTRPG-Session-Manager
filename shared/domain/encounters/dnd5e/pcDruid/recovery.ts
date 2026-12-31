@@ -1,10 +1,8 @@
 import type { PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type { PcPlayState, PcPoolId, PcRest, PcSheet, PcVitals } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityState } from "../entity.js";
-import { druidState, expireDruidBenefits, INNERVATE_SLOT, pcFormUser } from "./rules.js";
+import { druidFormHours, druidState, INNERVATE_SLOT, pcFormUser } from "./rules.js";
 import { guardianPool } from "./guardian.js";
-import { retainDruidClocks } from "./timing.js";
-import { druidDamage } from "./concentration.js";
 import { setBeastUses } from "./beastUses.js";
 import { pcIncapacitated } from "../pcConditions.js";
 import { setPoolSpent, setSpentCount } from "../pcPoolCounts.js";
@@ -24,11 +22,11 @@ export function restDruid(sheet: PcSheet, rest: Rest, rested: PcPlayState, spent
     setPoolSpent(spent, guardianPool(row, sheet.play), 0);
   }
   const requested = rest.kind === "long" ? rest.druidOmen || rest.druidLand : rest.naturalRecovery || rest.walkerInDreams;
-  if (!druid || (druid.level < 2 && (requested || (!druid.fluid && !guardian && !sheet.play.druid?.strikes)))) {
+  if (!druid || (druid.level < 2 && (requested || (!druid.fluid && !guardian)))) {
     return requested ? "The Druid feature is unavailable." : undefined;
   }
   const state = druidState(druid, sheet.play);
-  if (state.shape?.guardianTemp) rested.tempHp = 0;
+  if (guardian) rested.tempHp = 0;
   const next: PcDruidPlay = { classId: state.classId, known: state.known };
   if (state.starMap) next.starMap = state.starMap;
   if (state.dropped) next.dropped = state.dropped;
@@ -42,18 +40,14 @@ export function restDruid(sheet: PcSheet, rest: Rest, rested: PcPlayState, spent
     rested.druid = next;
     return;
   }
-  // A completed Short Rest takes at least an hour. Shorter durations expire, including Starry Form and spirits.
+  // A completed Short Rest takes at least an hour. Shorter durations expire, including spirits.
   for (const key of ["replace", "resurgenceSlot", "magicianSlot", "familiar", "omen"] as const) {
     if (state[key]) Object.assign(next, { [key]: state[key] });
   }
   setBeastUses(next, state.beastUses?.filter(use => use.daily &&
     (use.actor === "familiar" && state.familiar || typeof use.form === "number")));
-  const shape = guardian ? state.covered : state.shape;
-  if (shape && shape.hours > 1) {
-    next.shape = { form: shape.form, worn: shape.worn, hours: shape.hours - 1 };
-    const clock = state.clocks?.find(row => row.effect === "shape");
-    if (clock && clock.rounds > 600) next.clocks = [{ effect: "shape", rounds: clock.rounds - 600 }];
-  }
+  // Polymorph and Shapechanger last an hour, as does Wild Shape before Druid level 4.
+  if (state.shape && !guardian && state.shape.form !== "fluid" && druidFormHours(druid.level) > 1) next.shape = state.shape;
   const { calculated } = sheet;
   const pay = (id: PcPoolId | undefined) => {
     const pool = calculated.pools.find(counter => counter.id === id);
@@ -96,66 +90,37 @@ export function restDruid(sheet: PcSheet, rest: Rest, rested: PcPlayState, spent
   if (sheet.play.druid) rested.druid = next;
   if (castsSpell) return { castsSpell: true as const };
 }
-/** Live and persistent changes both pass here. Replacing the temporary HP also loses the spores they sustained. */
-export function afterDruidVitals(play: PcPlayState, incapacitated: boolean, lostTemp: boolean, endFluid = lostTemp, died = false) {
+/** Live and persistent changes both pass here. */
+export function afterDruidVitals(play: PcPlayState, incapacitated: boolean, noTemp: boolean, died = false) {
   const old = play.druid;
-  if (!old || !(incapacitated && (old.shape || old.sea || old.constellation || old.sanctuary || old.totem || old.call)
-    || died && old.spiritHp || lostTemp && (old.symbiosis || old.shape?.guardianTemp)
-    || endFluid && (old.shape?.form === "fluid" || old.shape?.form === "guardian"))) return play;
+  const form = old?.shape?.form;
+  const borrowed = form === "fluid" || form === "guardian";
+  const ends = form !== undefined && (borrowed && noTemp || incapacitated && form !== "fluid");
+  if (!old || !ends && !(died && old.spiritHp)) return play;
   const state = { ...old };
-  expireDruidBenefits(state, incapacitated, lostTemp, endFluid);
+  if (ends) delete state.shape;
   if (died) delete state.spiritHp;
-  retainDruidClocks(state);
-  if (lostTemp && state.shape?.guardianTemp) {
-    state.shape = { ...state.shape };
-    delete state.shape.guardianTemp;
-  }
   return { ...play, druid: state };
 }
 
-/** Projecting a live copy and committing the board must end the same effects. */
+/** Projecting a live copy and committing the board must end the same forms. */
 export function afterLiveDruidVitals(
-  play: PcPlayState, vitals: PcVitals, combat: Pick<DnD5eEntityState, "conditions" | "deathSaveFailures">, replaced = false,
+  play: PcPlayState, vitals: PcVitals, combat: Pick<DnD5eEntityState, "conditions" | "deathSaveFailures">,
 ) {
   const conditions = combat.conditions ?? [];
   const died = combat.deathSaveFailures >= 3 || vitals.exhaustion >= 6
     || [...vitals.conditions, ...conditions].some(({ name }) => /^dead$/i.test(name.trim()));
-  return afterDruidVitals(play, died || pcIncapacitated(vitals, conditions), !vitals.tempHp || replaced, !vitals.tempHp || died, died);
+  return afterDruidVitals(play, died || pcIncapacitated(vitals, conditions), !vitals.tempHp || died, died);
 }
 
 export function afterDruidCommand(
   sheet: PcSheet, command: import("shared/DTO/pcSheets/types.js").PcSheetCommand,
   change: Extract<import("../pcResources.js").PcCommandResult, { ok: true }>["change"],
 ) {
-  if (!sheet.play.druid) return;
-  // The new temporary HP can have exactly the same total and may have been granted by another class.
-  // Losing the spores' own grant differs from dropping to zero for Polymorph.
-  // grantTemp already retired the old source for Druid actions, including when this casting created a new one.
-  if (command.kind === "druid") return;
-  if (change.replacedTempHp && (sheet.play.druid.symbiosis || sheet.play.druid.shape?.guardianTemp)) {
-    change.play = afterDruidVitals(change.play ?? sheet.play, false, true, false);
-  }
-  const play = change.play ?? sheet.play;
-  const old = play.druid;
-  if ((command.kind === "cast" || ("castsSpell" in change && change.castsSpell)) && old?.shape?.spell === "prowl") {
-    const druid = { ...old, shape: { ...old.shape, spell: undefined } };
-    retainDruidClocks(druid);
-    change.play = { ...play, druid };
-  }
+  if (!sheet.play.druid || command.kind === "druid") return;
   if (sheet.context.authority.kind !== "persistent" || (!change.play && change.currentHp === undefined)) return;
-  const vitals = { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp, tempHp: play.tempHp,
-    conditions: command.kind === "setConditions" ? play.conditions : sheet.vitals.conditions, exhaustion: play.exhaustion };
-  const incapacitated = pcIncapacitated(vitals);
-  const died = vitals.exhaustion >= 6 || vitals.conditions.some(condition => /^dead$/i.test(condition.name.trim()));
-  const updated = afterDruidVitals(change.play ?? play, incapacitated,
-    play.tempHp === 0 || command.kind === "setTempHp",
-    play.tempHp === 0 || died, died);
-  if (incapacitated && play.druid?.shape?.guardianTemp) {
-    change.play = { ...updated, tempHp: 0 };
-  } else if ((change.damageTaken || command.kind === "damage" && command.amount > 0) && !incapacitated) {
-    // A ward can absorb part or all of the original hit before any of it reaches the caster.
-    const taken = change.damageTaken ?? ((sheet.vitals.currentHp - vitals.currentHp) + (sheet.vitals.tempHp - vitals.tempHp));
-    const checked = druidDamage(updated, taken);
-    if (checked !== play) change.play = checked;
-  } else if (updated !== play) change.play = updated;
+  const play = change.play ?? sheet.play;
+  const next = afterLiveDruidVitals(play, { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp,
+    tempHp: play.tempHp, conditions: play.conditions, exhaustion: play.exhaustion }, { conditions: [], deathSaveFailures: 0 });
+  if (next !== play) change.play = next;
 }

@@ -15,7 +15,6 @@ import { deflectionIssue, heldWizardConcentration } from "shared/domain/encounte
 import { castNeedsConcentration, chosenCasting, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
-import { DruidCallChoice } from "../druid/DruidCallChoice.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -197,8 +196,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
-  // A Wizard's or Druid's effect, a mark and a quarry each have their own words for what ends.
-  const reminder = !wizardHeld && !sheet.play.druid?.call && !markBoard?.marked && !quarry ? warning : undefined;
+  // A Wizard's effect, a mark and a quarry each have their own words for what ends.
+  const reminder = !wizardHeld && !markBoard?.marked && !quarry ? warning : undefined;
   const castingFacts = details ?? catalog?.(spell);
   const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
   const casting = [
@@ -239,7 +238,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     const request: Extract<PcSheetCommand, { kind: "cast" }> =
       { kind: "cast", sourceId, spellId, payment, ...chosen, ...(winter?.casting && { winter: winter.casting }), ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
         ...artificer && { artificer: artificer.input },
-        ...cauldron && { potionId: cauldron.potionId }, ...(forms?.length && { druidChoice }),
+        ...cauldron && { potionId: cauldron.potionId }, ...(forms && { druidChoice }),
         expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } };
     const mark = quarry?.cast;
     const outcome = await command.submit(
@@ -304,7 +303,12 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
         {!quarry?.elsewhere && winter?.control}
         {artificer?.control}
         {cauldron?.control}
-        <DruidCallChoice call={call} choice={druidChoice} choose={setDruidChoice} spell={spell} options={options} brief={rules?.brief} />
+        {forms && <label className={styles.mode}>
+          {call === "fey" ? "Mood" : call === "elemental" ? "Element" : "Form"}
+          <select value={druidChoice} onChange={event => setDruidChoice(Number(event.target.value))}>
+            {forms.map((name, index) => <option key={name} value={index}>{name}</option>)}
+          </select>
+        </label>}
         {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
         {blocked || quarry?.elsewhere ? <p role="status" className={styles.empty}>{blocked || quarry?.elsewhere}</p>
           : desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />

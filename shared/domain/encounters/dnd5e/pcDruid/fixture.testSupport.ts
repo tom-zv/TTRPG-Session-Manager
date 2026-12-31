@@ -73,7 +73,7 @@ export function druidFixture(level = 8, circle: keyof typeof circles = "moon", o
       spell("costly", "Chromatic Orb", 1, { details: { ...detail, materialCost: "worth 50 GP" } }),
       spell("wisp", "Starry Wisp", 0), spell("prowl", "Feral Prowl", 2, { source: "WoW" }),
       spell("roar", "Roar of Ursoc", 2, { source: "WoW" }),
-      spell("tree", "Tree of Life", 8, { source: "WoW" }), spell("innervate", "Innervate", 5, { source: "WoW" }),
+      spell("innervate", "Innervate", 5, { source: "WoW" }),
     ] }],
     features: level >= 7 ? [feature] : [],
     pools: keys.map(key => ({
@@ -109,10 +109,9 @@ export const rest = (kind: "short" | "long"): Body => ({ kind: "rest", rest: { k
 
 export function summonerFixture(ready = druidFixture(18, "shepherd")) {
   const [source] = ready.build.spellSources;
-  const spells = Object.entries(druidCalls).filter(([, profile]) => profile.source !== "WoW" || source.origin.book === "WoW")
-    .map(([key, { name, level, source: book, minutes }], index): PcSpell => ({
+  const spells = Object.entries(druidCalls).map(([key, { name, level, source: book }], index): PcSpell => ({
     name, level, source: book, spellId: 200 + index, id: id(key), availability: "alwaysPrepared",
-    details: { castingTime: "Action", components: "V, S", range: "90 feet", duration: `${minutes} minutes`,
+    details: { castingTime: "Action", components: "V, S", range: "90 feet", duration: "1 hour",
       concentration: true, paragraphs: [] },
   }));
   const others = [
@@ -124,13 +123,6 @@ export function summonerFixture(ready = druidFixture(18, "shepherd")) {
     name, level, id: id(key), source: "XPHB", spellId: 220 + index, availability: "alwaysPrepared", ritual,
     details: { castingTime, components: "V, S", range: "Touch", duration: "Instantaneous", concentration, paragraphs: [] },
   }));
-  if (source.origin.book === "WoW") {
-    for (const [name, level] of [["Wrath", 0], ["Moonfire", 1], ["Starfall", 4]] as const) {
-      spells.push({ name, level, id: id(name.toLowerCase()), spellId: 230 + level, source: "WoW", availability: "alwaysPrepared",
-        details: { castingTime: level === 1 ? "Bonus Action" : "Action", range: level === 4 ? "120 ft." : "60 ft.",
-          components: "V", duration: level ? "1 round" : "Instantaneous", paragraphs: [] } });
-    }
-  }
   const build = { ...ready.build, spellSources: [{ ...source, spells: [...source.spells, ...spells, ...more] }] };
   return { ...projectPcSheet({ ...ready, build, currentHp: ready.vitals.currentHp, inventory: [] }), druidCalls: spells.map(entry => entry.id) };
 }

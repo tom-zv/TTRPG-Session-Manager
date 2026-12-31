@@ -393,14 +393,8 @@ describe("Hunter's Mark on the board", () => {
     expect(values).not.toHaveProperty("quarryId");
   });
 
-  test("a pick made before the sheet's own focus or the creature changed is dropped, not kept in hiding", async () => {
-    const base = rangerFixture(5);
-    const druid = druidFixture(3);
-    base.build.classes.push(...druid.build.classes);
+  test("a pick made before the creature was hidden is dropped, not kept in hiding", async () => {
     liveRanger();
-    const { huntersMarks } = served;
-    const calm = { ...reprojectSheet(base, { entity: neris, ranger: base.ranger, context: liveContext() }), huntersMarks };
-    served = calm;
     const user = userEvent.setup();
     socket().autoAck("encounter:request", () => ({ success: true }));
     await openPlayerBoard();
@@ -408,24 +402,6 @@ describe("Hunter's Mark on the board", () => {
     const dialog = await castDialog(user, "Hunter's Mark");
     const quarry = dialog.getByRole("combobox", { name: /Quarry/ });
     await user.selectOptions(quarry, "Goblin");
-    // Someone else who runs this character summons a spirit.
-    const summoned = (boardLink: number | undefined, play: number) => ({ ...reprojectSheet(calm, {
-      play: { ...calm.play, druid: { ...druid.play.druid!, call: { kind: "beast", choice: 0, rank: 2, attack: 6, dc: 14, modifier: 3, proficiency: 3, at: 9, boardLink } } },
-      revisions: { ...calm.revisions, play } }), huntersMarks });
-    served = summoned(undefined, calm.revisions.play + 1);
-    await sheetSignal("sheet");
-    expect(await dialog.findByRole("alert")).toHaveTextContent("Concentration changed. Choose again. Nothing was spent.");
-    expect(dialog.getByText("Ends Summon Beast.")).toBeVisible();
-    expect(quarry).toHaveValue("");
-    await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
-    await user.selectOptions(quarry, "Goblin");
-    expect(dialog.queryByRole("alert")).toBeNull();
-    // Linking it to the board changes nothing that was agreed to.
-    const reads = sheetReads.length;
-    served = summoned(4, calm.revisions.play + 2);
-    await sheetSignal("sheet");
-    await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads));
-    expect(quarry).toHaveValue("1");
     deliver(operation(5, [{ type: "setHidden", values: { targetId: 1, hidden: true } }]));
     expect(await dialog.findByRole("alert")).toHaveTextContent("That creature is no longer available.");
     deliver(operation(6, [{ type: "setHidden", values: { targetId: 1, hidden: false } }]));
@@ -743,31 +719,6 @@ describe("encounter quick sheet", () => {
       } }] },
     ]));
     expect(commands).toHaveLength(0);
-  });
-
-  test.each([true, false])("a Druid accepts an equal live grant on the board and keeps the old one on the sheet (replace %s)", async replace => {
-    const user = userEvent.setup();
-    const context = liveContext();
-    context.capabilities.commands = [...COMMANDS, "druid"];
-    served = reprojectSheet(druidFixture(3, "spores"), { entity: neris, context });
-    joinState.entityStates[0].tempHp = 12;
-    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
-      commands.push(await request.json() as PcSheetCommand);
-      return json(served);
-    }));
-    socket().autoAck("encounter:request", () => ({ success: true }));
-    await openPlayerBoard();
-    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
-    await user.click(await within(panel()).findByRole("button", { name: "Spores" }));
-    const keep = screen.getByLabelText("Keep 12 temporary HP instead of taking 12");
-    if (!replace) await user.click(keep);
-    await user.click(screen.getByRole("button", { name: replace ? "Awaken spores · 1 Wild Shape" : "Spend 1 Wild Shape without activating benefits" }));
-    const events = () => socket().emitsOf("encounter:request").map(args => args[0]);
-    await waitFor(() => expect(events().length + commands.length).toBe(1));
-    expect(events()).toMatchObject(replace ? [{ baseVersion: 4, requestedEvents: [{ type: "useDruid", values: {
-      targetId: 0, command: { kind: "druid", action: { kind: "symbiosis" } },
-    } }] }] : []);
-    expect(commands).toMatchObject(replace ? [] : [{ kind: "druid", action: { kind: "symbiosis", keepTemp: true } }]);
   });
 
   test("one tap opens the player's sheet over the board, and Escape leaves the board exactly as it was", async () => {

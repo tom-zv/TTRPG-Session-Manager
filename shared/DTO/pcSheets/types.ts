@@ -838,8 +838,6 @@ export type PcSheetAuthority =
       operationVersion: number;
       /** The current board round when an action starts a timed effect. */
       currentRound?: number;
-      /** Only the bound character's timing, never another combatant's identity. */
-      druidTurn?: boolean;
       vitals: PcVitals;
       combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "stable" | "isConcentrating">
         & { reactionSpent: boolean };

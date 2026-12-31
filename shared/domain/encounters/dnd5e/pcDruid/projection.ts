@@ -17,11 +17,11 @@ import { druidSpellEffects, druidSpellOwners } from "./spells.js";
 
 type Calculate = typeof import("../pcSheet.js").calculatePcSheet;
 
-/** A different body, a Tree spell or gear left on the ground can change the
+/** A different body or gear left on the ground can change the
  * bound combatant's AC while the original template and other copies stay put. */
 export function druidArmor(sheet: PcSheet) {
   const state = sheet.play.druid;
-  return sheet.calculated.druidForm || state?.tree || state?.dropped?.length ? sheet.calculated.ac.total : undefined;
+  return sheet.calculated.druidForm || state?.dropped?.length ? sheet.calculated.ac.total : undefined;
 }
 
 export function druidForm(state: PcDruidPlay) {
@@ -148,7 +148,7 @@ function wildShape(
   return sheet;
 }
 
-function circleEffects(sheet: PcCalculatedSheet, druid: PcDruid, state: PcDruidPlay) {
+function circleEffects(sheet: PcCalculatedSheet, druid: PcDruid) {
   const { circle, level } = druid;
   if (circle === "land" && level >= 10) {
     const terrain = druidTerrain(druid);
@@ -158,24 +158,10 @@ function circleEffects(sheet: PcCalculatedSheet, druid: PcDruid, state: PcDruidP
   if (circle === "sea" && level >= 6) {
     const { speeds } = sheet;
     speeds.swim = Math.max(speeds.swim ?? 0, speeds.walk ?? 0);
-    if (level >= 10 && (state.sea === "self" || state.sea === "both")) {
-      speeds.fly = Math.max(speeds.fly ?? 0, speeds.walk ?? 0);
-      addDefense(sheet, "resist", "cold", "lightning", "thunder");
-    }
-  }
-  if (circle === "stars" && state.constellation) {
-    if (state.constellation === "dragon" && level >= 10) sheet.speeds.fly = Math.max(20, sheet.speeds.fly ?? 0);
-    if (level >= 14) addDefense(sheet, "resist", "bludgeoning", "piercing", "slashing");
   }
   if (circle === "spores" && level >= 14) {
     addDefense(sheet, "conditionImmune", "blinded", "deafened", "frightened", "poisoned");
     sheet.criticalProtection = "fungalBody";
-  }
-  if (state.tree) {
-    sheet.size = "large";
-    sheet.speeds.walk = 10;
-    sheet.ac.total += 2;
-    addDefense(sheet, "conditionImmune", "paralyzed", "restrained");
   }
 }
 
@@ -205,7 +191,7 @@ export function calculateDruidSheet(
   entity: DnD5eEntityDetails, build: PcBuild, stored: PcPlayState, items: readonly PcInventoryRow[], calculate: Calculate,
   authority: PcSheetAuthority, otherBody?: PcCalculatedSheet,
 ) {
-  const { play, worn, druid, state, form, fluid, guardian, hide } = druidBody(build, stored, otherBody ? [] : items, authority);
+  const { play, worn, druid, form, fluid, guardian, hide } = druidBody(build, stored, otherBody ? [] : items, authority);
   const normal = otherBody ?? calculate(entity, build, play, items);
   if (!druid) return { calculated: withInnervate(normal, play), worn };
   const sheet = otherBody ?? (form ? wildShape(entity, build, play, worn, calculate, druid, form)
@@ -213,12 +199,9 @@ export function calculateDruidSheet(
   sheet.hp = normal.hp;
   sheet.attunement = normal.attunement;
   if (hide) sheet.pools.push(guardianPool(hide, play));
-  if (!fluid && !guardian) circleEffects(sheet, druid, state);
-  if (druid.warcraft && state.call?.kind === "tranquility" && state.call.choice === 1) {
-    addDefense(sheet, "resist", "bludgeoning", "piercing", "slashing");
-  }
+  if (!fluid && !guardian) circleEffects(sheet, druid);
   druidSpellOwners(build, sheet.spells, play);
-  if (!fluid && !guardian) druidSpellEffects(build, play, sheet.spells, sheet.abilities.wis.modifier);
+  if (!fluid && !guardian) druidSpellEffects(build, sheet.spells, sheet.abilities.wis.modifier);
   for (const attack of sheet.attacks) {
     const { roll } = attack;
     if (roll.kind !== "spell") continue;

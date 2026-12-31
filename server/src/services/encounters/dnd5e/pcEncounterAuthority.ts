@@ -21,7 +21,6 @@ import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReac
 import { restoreArtificerReactions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { setSpentCount } from "shared/domain/encounters/dnd5e/pcPoolCounts.js";
-import { classTurn, replacesTempHp } from "./classBoard.js";
 import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { isStable, type DnD5eEntityDetails, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -35,11 +34,8 @@ import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/dom
 import { restoreWizardState, wizardChange, type WizardChange } from "./history/wizardHistory.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
-import { bindGuardian, bindSymbiosis, druidBoardArmor, druidBoardEffects } from "./druidBoard.js";
-import { enterDruidRound } from "shared/domain/encounters/dnd5e/pcDruid/timing.js";
-import { pcDruid } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
+import { afterDruidVitals, afterLiveDruidVitals } from "shared/domain/encounters/dnd5e/pcDruid/recovery.js";
 
 interface LivePc {
   campaignId: number;
@@ -85,13 +81,11 @@ function combatProjection(snapshot: Pick<DnD5eEncounterState, "spends">, instanc
   return { conditions, deathSaveSuccesses, deathSaveFailures, ...(isStable(instance) && { stable: true as const }), reactionSpent: isSpent(snapshot, instance, "reaction"), isConcentrating };
 }
 
+/** Only the body and equipment in use can change the visible armor of a copy already on the board. */
 function boardArmor(row: PcSheetRow) {
+  const { shape, dropped } = row.play?.druid ?? {};
   const wizard = row.play?.wizards?.flatMap(state => state.singing || state.form ? [[state.classId, state.singing, state.form?.at]] : []);
-  return [druidBoardArmor(row), wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
-}
-
-function boundTurn(snapshot: DnD5eEncounterState, instanceId: number) {
-  return currentSlot(rosterState(snapshot))?.memberIds.includes(instanceId) ?? false;
+  return [(shape || dropped?.length) && [row.binding, shape, dropped], wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
 }
 
 /** Read the actual recipient's board HP and conditions, even when the same template has several copies. */
@@ -129,7 +123,6 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
       ...authority,
       currentRound: snapshot.currentRound,
       encounterName: live.encounterName,
-      ...(row.build && pcDruid(row.build) && { druidTurn: boundTurn(snapshot, instance.instanceId) }),
     },
     liveActions: !instance.inReserve && (viewer.isGm || !instance.inGrave),
   };
@@ -188,14 +181,7 @@ function advance(value: number): number {
  * No default for `reset`: a caller says whether the board's vitals are discarded (Reset) or kept (bind, end of combat).
  * A binding whose board is gone has no copy to carry from, so the sheet keeps what it held before combat, as on Reset.
  */
-interface BindingTransition {
-  reset: boolean;
-  /** The board's round, when binding to a live board. */
-  round?: number;
-}
-
-function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: BindingTransition) {
-  const { reset, round } = options;
+function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], { reset }: { reset: boolean }) {
   if (!binding && pc.row.play) {
     const play = releaseCompanion(pc.row.play, reset);
     if (play !== pc.row.play) {
@@ -203,20 +189,19 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: Bindi
       pc.playChanged = true;
     }
   }
-  if (bindSymbiosis(pc.row, !!binding, reset)) pc.playChanged = true;
-  if (bindGuardian(pc.row, !!binding, reset)) pc.playChanged = true;
-  if (pc.row.play?.wizards?.length) {
-    const play = bindWizard(pc.row.play, !!binding, reset);
-    if (play.tempHp !== pc.row.play.tempHp) pc.row.carryRevision = advance(pc.row.carryRevision);
+  if (reset && pc.row.play && !pc.row.play.tempHp) {
+    // The HP from before the fight are back. A body borrowed during it has none of its own left.
+    const play = afterDruidVitals(pc.row.play, false, true);
     if (play !== pc.row.play) {
       pc.row.play = play;
       pc.playChanged = true;
     }
   }
-  if (pc.row.play?.druid) {
-    const next = enterDruidRound(pc.row.play, round);
-    if (next !== pc.row.play) {
-      pc.row.play = next;
+  if (pc.row.play?.wizards?.length) {
+    const play = bindWizard(pc.row.play, !!binding, reset);
+    if (play.tempHp !== pc.row.play.tempHp) pc.row.carryRevision = advance(pc.row.carryRevision);
+    if (play !== pc.row.play) {
+      pc.row.play = play;
       pc.playChanged = true;
     }
   }
@@ -297,7 +282,6 @@ export class PcEncounterAuthority {
   readonly artificerFields: ArtificerFieldChange[] = [];
   readonly druidChanges: DruidChange[] = [];
   private readonly wizardEvents = new WeakMap<DnD5eEncounterEvent, { change: WizardChange; cause: DnD5eEncounterEvent }>();
-  private readonly removedGrants = new WeakMap<DnD5eEncounterEvent, { change: DruidChange; cause: DnD5eEncounterEvent }>();
   private journalLength = 0;
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
 
@@ -398,39 +382,24 @@ export class PcEncounterAuthority {
     }
   }
 
-  updateDruids(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {
-    const expired: DnD5eEncounterEvent[] = [];
-    if (state.phase !== "running" || this.selection !== state.id) return expired;
-    const after = rosterState(state);
-    const turn = classTurn(before, after, applied);
+  /** A form ends with its owner's consciousness, and a borrowed body with its temporary HP. */
+  updateDruids(state: DnD5eEncounterState) {
+    if (state.phase !== "running" || this.selection !== state.id) return;
     for (const member of state.entityStates) {
       const { templateId, instanceId } = member;
       const pc = this.pcs.get(templateId);
       if (!pc?.row.play?.druid || this.written.has(templateId) || !this.isBound(templateId, instanceId)) continue;
-      const next = druidBoardEffects(pc.row.play, member, applied, turn, { before, after });
-      if (next === pc.row.play) continue;
-      let source = pc.row.symbiosisOnReset;
-      if (source && member.tempHp && pc.row.play.druid.symbiosis && turn && !replacesTempHp(applied, instanceId)) {
-        if (!next.druid?.symbiosis) source = undefined;
-        else if (source === "cube" && next.druid.symbiosis === "halo") source = "halo";
-      }
-      const change = druidChange(templateId, instanceId, pc.row, { play: next, symbiosisOnReset: source });
+      const next = afterLiveDruidVitals(pc.row.play, {
+        currentHp: member.currentHp, maxHp: member.maxHp, tempHp: member.tempHp ?? 0, conditions: [],
+        exhaustion: member.exhaustion ?? pc.row.play.exhaustion,
+      }, member);
+      const change = druidChange(templateId, instanceId, pc.row, { play: next });
       if (!change) continue;
-      if (pc.row.play.druid.shape?.guardianTemp && next.druid?.shape?.form !== "guardian" && member.tempHp
-        && !replacesTempHp(applied, instanceId)) {
-        const event: DnD5eEncounterEvent = { type: "setTempHp", values: { targetId: instanceId, tempHp: 0 } };
-        const cause = applied.find(row => row.type === "effectChange" && [...row.values.affectedIds, ...row.values.references].includes(instanceId))
-          ?? applied.find(row => row.type === "nextTurn") ?? applied[0];
-        if (cause) this.removedGrants.set(event, { change, cause });
-        expired.push(event);
-      }
       this.druidChanges.push(change);
-      pc.row.symbiosisOnReset = source;
       pc.row.play = next;
       if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
       pc.playChanged = true;
     }
-    return expired;
   }
 
   /** Resolve by object identity after all hits have been flattened and any pre-Reset prefix removed.
@@ -448,12 +417,6 @@ export class PcEncounterAuthority {
         if (trigger >= 0 && trigger < position) {
           (generated.change.generated ??= []).push({ index, cause: index - position + trigger, type: generated.cause.type });
         }
-      }
-      const pair = this.removedGrants.get(event);
-      if (!pair) return;
-      const trigger = events.indexOf(pair.cause);
-      if (trigger >= 0 && trigger < position) {
-        pair.change.removedGrant = { index, cause: index - position + trigger, type: pair.cause.type };
       }
     });
   }
@@ -476,7 +439,6 @@ export class PcEncounterAuthority {
     const spent = { ...play.spent };
     for (const [poolId, stand] of stands) setSpentCount(spent, poolId, stand.spent);
     row.play = { ...play, spent };
-    if (druid) row.symbiosisOnReset = druid.symbiosisOnReset;
     pc.restoredStamps = new Map([...stands].map(([poolId, { at }]) => [poolId, at]));
     pc.playChanged = true;
     if (pc.original.playRevision === row.playRevision) row.playRevision = advance(row.playRevision);
@@ -569,7 +531,7 @@ export class PcEncounterAuthority {
     for (const pc of pcs.values()) {
       if (pc.row.binding && !pc.live) setBinding(pc, null, { reset: true });
       if (!pc.row.binding && pc.live?.snapshot.id === boardId) {
-        setBinding(pc, { encounterId: boardId, instanceId: pc.live.instance.instanceId }, { reset: false, round: pc.live.snapshot.currentRound });
+        setBinding(pc, { encounterId: boardId, instanceId: pc.live.instance.instanceId }, { reset: false });
       }
     }
     return authority;
@@ -791,7 +753,7 @@ export class PcEncounterAuthority {
     if (pc.row.binding || pc.live) {
       return [{ type: "markSecondaryPc", values: { templateId: pc.entityId } }];
     }
-    setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId }, { reset: false, round: state.currentRound });
+    setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId }, { reset: false });
     this.transitions.push({ kind: "claim", entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId });
     const seed = this.startingSeed(pc, instance, added);
     if (openingHp !== undefined) {
@@ -844,9 +806,7 @@ export class PcEncounterAuthority {
       if (pc.maxHpChanged) await storePcBuildRevision(db, entityId, row.buildRevision);
       if (pc.playChanged || row.carryRevision !== original.carryRevision) {
         await storePcPlay(db, entityId, pc.playChanged ? row.play : null, {
-          play: row.playRevision, carry: row.carryRevision, symbiosisOnReset: row.symbiosisOnReset ?? null,
-          guardianOnReset: row.guardianOnReset ?? null,
-          sporeClocksOnReset: row.sporeClocksOnReset ?? null,
+          play: row.playRevision, carry: row.carryRevision,
         }, pc.restoredStamps);
       }
       if (pc.bindingChanged) {
@@ -863,7 +823,6 @@ export class PcEncounterAuthority {
         if (!instance) continue;
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
           instance.inReserve !== previous.inReserve ? "sheet" :
-          !(row.build && pcDruid(row.build) && boundTurn(next, instance.instanceId) !== boundTurn(pc.live.snapshot, instance.instanceId)) &&
           sameJson(combatProjection(next, instance), combatProjection(pc.live.snapshot, previous)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";

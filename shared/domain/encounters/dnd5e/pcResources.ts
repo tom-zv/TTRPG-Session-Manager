@@ -152,7 +152,7 @@ interface PcCommandChange {
   winterTempHp?: number;
   /** Planner only. The payment of Frozen Haunt, taken after the cast's own. */
   winterHaunt?: PcPoolId;
-  druidVitals?: { currentHp?: number; tempHp?: number; reaction?: true };
+  druidVitals?: { tempHp?: number; reaction?: true };
   /** A spell was cast by a class action without a slot or a standalone spell receipt. Never persisted. */
   castsSpell?: true;
   /** Dedicated class casts without a local spell row supply the single slot they paid.
@@ -1062,7 +1062,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   const { change } = result;
   rememberMageCast(resolved, command, result, options.mageItemSpell);
   if (result.cast && command.kind === "cast") {
-    const issue = afterDruidCast(resolved, result.cast, command.druidChoice, change, timing);
+    const issue = afterDruidCast(resolved, result.cast, command.druidChoice, change);
     if (issue) return conflict("eligibility", issue, "play");
   }
   settleConcentration(resolved, command, result, timing);

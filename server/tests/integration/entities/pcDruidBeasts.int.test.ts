@@ -60,7 +60,7 @@ describe.skipIf(!existsSync(pinnedData))('the printed actions of a Wild Shape an
     expect(await uses()).toEqual(['familiar', 'form']);
   });
 
-  test('the imported Web needs a qualifying recharge at a turn boundary and the next Short Rest restores it', async () => {
+  test('a recharge or the next Short Rest restores the imported Web', async () => {
     const app = await world();
     await app.use({ kind: 'learn', beastId: app.idOf('Giant Spider') });
     const shifted = await app.use(shape);
@@ -68,12 +68,9 @@ describe.skipIf(!existsSync(pinnedData))('the printed actions of a Wild Shape an
     expect(index).toBeGreaterThanOrEqual(0);
     const web = { kind: 'beastUse', actor: 'form', part: 'action', index } as const;
     await app.use(web);
-    await app.use({ ...web, recharge: 5 }, 409);
-    await app.use({ kind: 'newTurn' });
-    await app.use({ ...web, recharge: 4 });
     await app.use(web, 409);
-    await app.use({ kind: 'newTurn' });
-    await app.use({ ...web, recharge: 6 });
+    await app.use({ ...web, recharge: true });
+    await app.use({ ...web, recharge: true }, 409);
     const spent = await app.use(web);
     await app.command({ kind: 'rest', rest: { kind: 'short', completed: true }, expected: spent.revisions }).expect(200);
     expect((await app.read()).play.druid?.beastUses).toBeUndefined();

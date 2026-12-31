@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
-import type { PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet, PcSheetCommand, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { druidFixture, use } from "./pcDruid/fixture.testSupport.js";
 import { pcRangerGrants } from "./pcRanger.js";
 import { favored, printed, rangerFixture, tireless } from "./pcRanger.testSupport.js";
 import { pcSpellMark } from "./pcSpellGrants.js";
-import { applyPcSheetCommand, previewPcSheetCommand, type PcCommandOptions } from "./pcResources.js";
+import { applyPcSheetCommand, previewPcSheetCommand } from "./pcResources.js";
 import { projectPcSheet } from "./pcSheet.js";
 import { validatePcSheetCommand } from "./pcSheetValidation.js";
 
@@ -113,35 +113,17 @@ test("Wild Shape still blocks a free mark without touching its payment", () => {
   expect(sheet.play.spent[favored]).toBeUndefined();
 });
 
-/** The mark's row stands in for an awarded Summon Fey beside another concentration spell. */
-function summoner(source: "XPHB" | "TCE" = "XPHB") {
+/** The mark's row stands in for an awarded Summon Fey. */
+function summoner() {
   const sheet = rangerFixture(11);
   const spell = sheet.build.spellSources[0].spells[0];
-  Object.assign(spell, { name: "Summon Fey", source, level: 3,
+  Object.assign(spell, { name: "Summon Fey", source: "XPHB", level: 3,
     details: { ...spell.details!, castingTime: "1 action", concentration: true } });
-  const druid = "druid" as PcClassId;
-  sheet.build.classes.push({ id: druid, origin: { name: "Druid", applied: ["effect.druid=XPHB"] }, level: 7, hitDie: 8 });
-  sheet.play.druid = { classId: druid, known: [], call: { kind: "minor", choice: 0, rank: 4, attack: 6, dc: 14, modifier: 3, proficiency: 3, boardLink: 4 } };
   const pc = resolve(sheet);
   const { id, sourceId } = pc.calculated.spells[0];
   const command = { kind: "cast", spellId: id, sourceId, payment: { kind: "slot", poolId: "slot:3" }, expected: pc.revisions } as const;
   return { pc, command };
 }
-
-test.each(["XPHB", "TCE"] as const)("an awarded %s Summon Fey keeps the held concentration only for the one-minute choice", source => {
-  const { pc, command } = summoner(source);
-  const earned = { rangerGrant: "reinforcements" } as const;
-  const paid = (request: PcSheetCommand, options: PcCommandOptions) => {
-    const result = applyPcSheetCommand(pc, request, options);
-    if (!result.ok) throw new Error(JSON.stringify(result.issue));
-    return result.change.play!;
-  };
-  // The printing the server looks up still says Concentration.
-  const short = paid({ ...command, feyMinute: true }, earned);
-  expect(short.druid).toEqual(pc.play.druid);
-  expect(short.spent).toEqual({ "slot:3": 1 });
-  expect(paid(command, earned).druid?.call).toBeUndefined();
-});
 
 test("the one-minute choice needs the server's own grant and takes no other value", () => {
   const { pc, command } = summoner();

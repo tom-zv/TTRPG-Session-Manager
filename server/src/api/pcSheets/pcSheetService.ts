@@ -882,14 +882,8 @@ export async function commandOnLockedSheet(
       playRevision: outcome.revisions.play,
       carryRevision: Math.max(row.carryRevision, locked.row.carryRevision + Number(carried)),
     };
-    // Wild Shape itself ends the original spores even when the player keeps the old HP and later reverts.
-    if (row.symbiosisOnReset && chosen.kind === "druid") {
-      const { kind } = chosen.action;
-      if (kind === "shape" || kind === "endSpores") delete row.symbiosisOnReset;
-      else if (kind === "spread" || kind === "stopSpread") row.symbiosisOnReset = row.play?.druid?.symbiosis;
-    }
     if (!live) await storePcPlay(connection, entityId, change.play ?? null, {
-      play: row.playRevision, carry: row.carryRevision, symbiosisOnReset: row.symbiosisOnReset ?? null,
+      play: row.playRevision, carry: row.carryRevision,
     });
     if (change.currentHp !== undefined) {
       // Planned against the maximum before the inventory write: full is full of the one it leaves.

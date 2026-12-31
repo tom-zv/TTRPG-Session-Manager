@@ -123,15 +123,13 @@ test("merged gear stops working, approved worn gear applies once, and dropped ge
   expect(plan(sheet, druidAction({ kind: "shape", form: 0, worn: ["ring"], drop: ["ring"] })).ok).toBe(false);
 });
 
-test("a Warcraft Druid can pay with a prepared shape spell and use the form's own slot action, while another circle cannot", () => {
+test("a Warcraft Druid can pay with a prepared shape spell, while another circle cannot", () => {
   const ready = druidFixture(15, "moon", { warcraft: true });
   const spell = ready.calculated.spells.find(row => row.name === "Feral Prowl")!;
   const bear = use(ready, { kind: "shape", form: "bear", spell: { spellId: spell.id, slot: "slot:2" } });
   expect(bear.calculated).toMatchObject({ abilities: { str: { score: 18 }, dex: { score: 18 }, con: { score: 14 } }, ac: { total: 19 } });
   expect(pool(bear, ws).spent).toBe(0);
   expect(pool(bear, "slot:2").spent).toBe(1);
-  expect(use(bear, { kind: "regenerate", slot: "slot:3" }).vitals.tempHp).toBe(15);
-  expect(plan(bear, druidAction({ kind: "primalWrath", slot: "slot:1" })).ok).toBe(false);
   expect(plan(druidFixture(15), druidAction({ kind: "shape", form: "bear" })).ok).toBe(false);
   expect(plan(druidFixture(15, "stars", { warcraft: true }), druidAction({ kind: "shape", form: "cat" })).ok).toBe(false);
 });

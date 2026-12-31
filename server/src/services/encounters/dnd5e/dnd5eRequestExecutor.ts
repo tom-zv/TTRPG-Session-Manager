@@ -721,11 +721,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // Each reviewed hit, and each step of a use, already came through this method. Its settlement only records
         // the outcomes. Running this pass on the outer request would add a second save.
         if (processConsequences) {
-            if (before) for (const expired of this.pcAuthority?.updateDruids(this.state, applied, before) ?? []) {
-                this.applyEvent(expired);
-                applied.push(expired);
-            }
-            // After the Druid pass, whose expiry can itself clear the temporary HP a Defensive Field gave.
+            this.pcAuthority?.updateDruids(this.state);
             this.pcAuthority?.updateArtificers(this.state, applied);
             if (before) this.pcAuthority?.updateBeasts(this.state);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));

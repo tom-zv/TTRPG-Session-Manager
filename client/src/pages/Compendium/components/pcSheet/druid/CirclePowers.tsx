@@ -1,20 +1,16 @@
 import { useState } from "react";
-import type { PcDruidConstellation, PcDruidEmanation } from "shared/DTO/pcSheets/druid.js";
 import { druidTerrain } from "shared/domain/encounters/dnd5e/pcDruid/land.js";
-import { druidTempHp } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
-import { Pool, SlotChoice, Use, useDruid } from "./DruidControls.js";
-import { bonus, DruidAttack, Roll } from "./DruidRoll.js";
-import { Dreams, Shepherd, Spores, Wildfire } from "./LegacyCircles.js";
+import { druidSummonHp, druidTempHp, druidUnableToAct, wildfireHp } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
+import { BeastDetails, SummonChoices } from "./BeastChoices.js";
+import { CompanionHealth, Pool, SlotChoice, Use, useDruid } from "./DruidControls.js";
+import { bonus, Roll } from "./DruidRoll.js";
 import styles from "./Druid.module.css";
 
 function Land() {
-  const { druid, state, sheet, dc } = useDruid();
+  const { druid, sheet, dc } = useDruid();
   const terrain = druidTerrain(druid);
   const { level } = druid;
-  const dice = `${level >= 14 ? 4 : level >= 10 ? 3 : 2}d6`;
   const spells = sheet.calculated.spells.filter(spell => spell.druidGrant === "circle" && spell.eligible);
-  const [self, setSelf] = useState(false);
-  const [healing, setHealing] = useState("");
   return <>
     <section className={styles.stack}>
       <h3>{terrain ? `${terrain.name} Land` : "Choose land"}</h3>
@@ -22,95 +18,48 @@ function Land() {
       <p className={styles.note}>Change terrain in Long rest to replace these spells{level >= 10 && " and your resistance"}.</p>
       {level >= 10 && <p>Nature’s Ward · immune to Poisoned{terrain && ` · ${terrain.resistance} resistance`}</p>}
     </section>
-    <section className={styles.stack}>
-      <h3>Land’s Aid</h3>
-      <p>Magic action · 10 ft. sphere within 60 ft. Chosen creatures save CON {dc} for half damage. Heal one creature in the sphere.</p>
-      <Roll name="Necrotic" dice={dice} /><Roll name="Healing" dice={dice} onRoll={n => setHealing(String(n))} />
-      <label className={styles.check}><input type="checkbox" checked={self} onChange={event => setSelf(event.target.checked)} />Heal me</label>
-      {self && <label className={styles.field}>Healing rolled
-        <input type="number" value={healing} min={Number(dice[0])} max={6 * Number(dice[0])} onChange={event => setHealing(event.target.value)} />
-      </label>}
-      <Use action={{ kind: "landAid", ...self && { healing: Number(healing) } }}>Use Land’s Aid · 1 Wild Shape</Use>
-    </section>
+    <p>Land’s Aid · 1 Wild Shape · {level >= 14 ? 4 : level >= 10 ? 3 : 2}d6 Necrotic, CON {dc} for half, and the same dice of healing for one creature.</p>
     {level >= 6 && <section className={styles.stack}>
       <h3>Natural Recovery</h3>
       <p>Cast one circle spell for free from Spells · <Pool name="natural-recovery-free-cast" /></p>
       <p>Short Rest · recover up to {Math.ceil(level / 2)} slot levels · <Pool name="natural-recovery" /></p>
     </section>}
-    {level >= 14 && <section className={styles.stack}>
-      <h3>Nature’s Sanctuary</h3>
-      <p>Magic action · 15 ft. cube on ground within 120 ft. Lasts 1 minute or until incapacitated.</p>
-      {state.sanctuary && <p>Half Cover for your party inside. Allies gain {terrain?.resistance ?? "your Ward’s"} resistance. Move it up to 60 ft. within range as a Bonus Action.</p>}
-      <div className={styles.row}>
-        <Use action={{ kind: "sanctuary" }}>Create sanctuary · 1 Wild Shape</Use>
-        {state.sanctuary && <Use action={{ kind: "endSanctuary" }}>End sanctuary</Use>}
-      </div>
-    </section>}
+    {level >= 14 && <p>Nature’s Sanctuary · 1 Wild Shape · Half Cover and {terrain?.resistance ?? "your Ward’s"} resistance for allies inside.</p>}
   </>;
 }
 
 function Moon() {
-  const { druid, state, sheet } = useDruid();
+  const { druid, sheet } = useDruid();
   const { level } = druid;
-  const [other, setOther] = useState(false);
   return <>
     <p>Wild Shape · through CR {Math.floor(level / 3)} · AC at least {13 + sheet.calculated.abilities.wis.modifier} · {druidTempHp(druid)} temporary HP.</p>
     <p>Cast in your form · {sheet.calculated.spells.filter(spell => spell.druidGrant === "circle" && spell.prepared).map(spell => spell.name).join(" · ") || "Add your circle spells in Build"}</p>
     {level >= 6 && <p>Wild Shape offers Radiant damage per hit and includes your positive WIS modifier on CON saves.</p>}
     {level >= 10 && <section className={styles.stack}>
       <h3>Moonlight Step <Pool name="moonlight-step" /></h3>
-      <p>Bonus Action · teleport up to 30 ft. to a visible vacant space. Advantage on your next attack this turn.</p>
-      {level >= 14 && <label className={styles.check}><input type="checkbox" checked={other} onChange={event => setOther(event.target.checked)} />
-        Take a willing creature within 10 ft. to a visible vacant space within 10 ft. of your destination
-      </label>}
-      <div className={styles.row}>
-        <Use action={{ kind: "step" }}>{other ? "Share Moonlight Step" : "Use Moonlight Step"}</Use>
-        {state.step && <Use action={{ kind: "stepAttack" }}>Used Advantage</Use>}
-      </div>
+      <p>Teleport up to 30 ft.{level >= 14 && " A willing creature within 10 ft. can come along."}</p>
       <SlotChoice label="Restore a use" min={2}>{slot =>
         <Use action={{ kind: "restoreStep", slot: slot.id }}>{`Trade level ${slot.slotLevel} slot`}</Use>}
       </SlotChoice>
     </section>}
-    {level >= 14 && <section className={styles.stack}>
-      <h3>Improved Lunar Radiance</h3>
-      <p>Once per turn, on a hit with a form’s attack.</p>
-      {state.lunar ? <Roll name="Extra Radiant" dice="2d10" critical /> : <Use action={{ kind: "lunar" }}>Add 2d10 Radiant</Use>}
-    </section>}
+    {level >= 14 && <p>Improved Lunar Radiance · +2d10 Radiant once per turn on a form’s hit.</p>}
   </>;
 }
 
 function Sea() {
-  const { druid: { level }, state, wisdom, dc } = useDruid();
-  const [target, setTarget] = useState<PcDruidEmanation>("self");
-  const radius = level >= 6 ? 10 : 5;
-  return <section className={styles.stack}>
-    <h3>Wrath of the Sea</h3>
-    <p>Bonus Action · {radius} ft. emanation · 10 minutes.</p>
-    {level >= 14 && <label className={styles.field}>Oceanic Gift
-      <select value={target} onChange={event => setTarget(event.target.value as PcDruidEmanation)}>
-        <option value="self">Me</option>
-        <option value="ally">A willing creature within 60 ft.</option>
-        <option value="both">Both of us</option>
-      </select>
-    </label>}
-    <Use action={{ kind: "sea", target }}>{`Manifest · ${target === "both" ? "2 Wild Shape uses" : "1 Wild Shape use"}`}</Use>
-    {state.sea && <section className={styles.active}>
-      <h3>Active · {state.sea === "ally" ? "ally" : state.sea === "both" ? "both of you" : "you"}</h3>
-      <p>On activation and as a Bonus Action on later turns, choose one other visible creature in the spray. On a failed CON {dc} save it takes Cold damage. Push Large or smaller targets up to 15 ft.</p>
-      <Roll name="Cold" dice={`${Math.max(1, wisdom)}d6`} />
-      {level >= 10 && <p>Flight equal to Speed and resistance to Cold, Lightning and Thunder for each carrier.</p>}
-      <Use action={{ kind: "endSea" }}>Dismiss emanation</Use>
-    </section>}
-  </section>;
+  const { druid: { level }, wisdom, dc } = useDruid();
+  return <>
+    <p>Wrath of the Sea · 1 Wild Shape · {level >= 6 ? 10 : 5} ft. · {Math.max(1, wisdom)}d6 Cold on a failed CON {dc} save.</p>
+    {level >= 10 && <p>While it lasts · Fly Speed equal to your Speed and resistance to Cold, Lightning and Thunder.</p>}
+    {level >= 14 && <p>Oceanic Gift · give it to a willing creature within 60 ft., or to both of you for 2 Wild Shape uses.</p>}
+  </>;
 }
 
 function Stars() {
-  const { druid: { level }, state, sheet, attack, wisdom } = useDruid();
-  const [pick, setPick] = useState<PcDruidConstellation>("archer");
+  const { druid: { level }, state, attack, wisdom } = useDruid();
   const [map, setMap] = useState(state.starMap?.form ?? 1);
   const held = state.starMap?.held !== false;
   const dice = `${level >= 10 ? 2 : 1}d8${bonus(wisdom)}`;
-  const save = sheet.calculated.saves.con;
   return <>
     <section className={styles.stack}>
       <h3>Star Map · {held ? "held" : "not held"}</h3>
@@ -126,49 +75,90 @@ function Stars() {
       </div>
     </section>
     <section className={styles.stack}>
-      <h3>Starry Form</h3>
-      <p>Bonus Action · 10 minutes · bright light 10 ft., dim light another 10 ft.</p>
-      <div className={styles.row}>
-        <label className={styles.field}>Constellation
-          <select value={pick} onChange={event => setPick(event.target.value as PcDruidConstellation)}>
-            <option value="archer">Archer · ranged attack</option>
-            <option value="chalice">Chalice · extra healing</option>
-            <option value="dragon">Dragon · checks and concentration</option>
-          </select>
-        </label>
-        {level >= 10 && state.constellation && state.constellation !== pick &&
-          <Use action={{ kind: "switchStars", constellation: pick }}>Switch at turn start</Use>}
-        <Use action={{ kind: "stars", constellation: pick }}>Activate · 1 Wild Shape</Use>
-      </div>
-      {state.constellation && <section className={styles.active}>
-        <h3>{state.constellation}</h3>
-        {state.constellation === "archer" && <>
-          <p>When you activate this form and as a Bonus Action on later turns, attack a target within 60 ft.</p>
-          <DruidAttack name="Arrow" modifier={attack} /><Roll name="Radiant" dice={dice} critical />
-        </>}
-        {state.constellation === "chalice" && <>
-          <p>When a slotted spell heals, restore extra HP to yourself or a creature within 30 ft.</p>
-          <Roll name="Healing" dice={dice} />
-        </>}
-        {state.constellation === "dragon" && <>
-          <p>Raise d20 results below 10 to 10 for INT and WIS checks or CON saves for concentration.{level >= 10 && " Hover at 20 ft."}</p>
-          <Roll name="Concentration" dice={`1d20${bonus((typeof save.total === "number" ? save.total : save.derived) - 2 * sheet.vitals.exhaustion)}`} floor={10} />
-          <Roll name="Check before modifiers" dice="1d20" floor={10} />
-        </>}
-        {level >= 14 && <p>Resistant to Bludgeoning, Piercing and Slashing.</p>}
-        <Use action={{ kind: "endStars" }}>Dismiss Starry Form</Use>
+      <h3>Starry Form · 1 Wild Shape</h3>
+      <p>Archer · spell attack {bonus(attack) || 0} for {dice} Radiant.</p>
+      <p>Chalice · {dice} extra healing when a slotted spell heals.</p>
+      <p>Dragon · a d20 below 10 counts as 10 on INT and WIS checks and concentration saves.{level >= 10 && " Fly Speed 20 ft."}</p>
+      {level >= 14 && <p>In any constellation · resistance to Bludgeoning, Piercing and Slashing.</p>}
+    </section>
+    {level >= 6 && <p>Cosmic Omen <Pool name="cosmic-omen" /> · {state.omen ? `${state.omen === "weal" ? "Weal, +" : "Woe, −"}1d6 to a D20 Test within 30 ft.`
+      : "consult your map in the Long Rest dialog."}</p>}
+  </>;
+}
+
+function Dreams() {
+  const { druid: { level } } = useDruid();
+  return <>
+    <p>Balm of the Summer Court <Pool name="balm-of-the-summer-court" /> · spend up to {Math.floor(level / 2)}d6 at once to heal within 120 ft. · 1 temporary HP per die.</p>
+    {level >= 6 && <p>Hearth of Moonlight and Shadow · during rests, allies in your sheltered area gain +5 to Stealth and Perception.</p>}
+    {level >= 10 && <p>Hidden Paths <Pool name="hidden-paths" /> · teleport yourself 60 ft. or a willing creature 30 ft.</p>}
+    {level >= 14 && <p>Walker in Dreams · choose a free spell at the end of a Short Rest.</p>}
+  </>;
+}
+
+function Shepherd() {
+  const { druid, state, sheet } = useDruid();
+  const { level } = druid;
+  return <>
+    <p>Speech of the Woods · Sylvan and limited two-way communication with Beasts.</p>
+    <section className={styles.stack}>
+      <h3>Spirit Totem <Pool name="spirit-totem" /></h3>
+      <p>30 ft. aura within 60 ft.</p>
+      <p>Bear · {level + 5} temporary HP. Hawk · Advantage on Perception checks. Unicorn · {level} HP to creatures inside when a slotted spell heals.</p>
+      {level >= 10 && <p>Guardian Spirit · Beast and Fey allies from your spells regain {Math.floor(level / 2)} HP when ending their turn inside.</p>}
+    </section>
+    {level >= 6 && <p>Mighty Summoner · your spells’ Beasts and Fey gain 2 HP per Hit Die. Their natural weapons count as magical. Companion HP includes this bonus.</p>}
+    {level >= 14 && <section className={styles.stack}>
+      <h3>Faithful Summons <Pool name="faithful-summons" /></h3>
+      <p>Immediately on dropping to 0 HP or involuntary incapacitation · within 20 ft. · 1 hour, no concentration.</p>
+      {state.summons ? <>
+        {state.summons.map(({ beast, hp }, index) => <details key={index}>
+          <summary>{index + 1} · {beast.name} · {hp} HP</summary>
+          {hp > 0 && <>
+            <CompanionHealth name={beast.name} hp={hp} max={druidSummonHp(druid, beast)} update={value => ({ kind: "summonHp", index, hp: value })} />
+            <BeastDetails beast={beast} summon={index} />
+          </>}
+        </details>)}
+        <Use action={{ kind: "endSummons" }}>End summons</Use>
+      </> : druidUnableToAct(sheet) && <SummonChoices />}
+    </section>}
+  </>;
+}
+
+function Spores() {
+  const { druid: { level }, dc } = useDruid();
+  const die = level >= 14 ? 10 : level >= 10 ? 8 : level >= 6 ? 6 : 4;
+  return <>
+    <p>Halo of Spores · Reaction · 1d{die} Necrotic within 10 ft., CON {dc} negates.</p>
+    <p>Symbiotic Entity · 1 Wild Shape · {level * 4} temporary HP. While they last, the Halo deals 2d{die} and melee weapon hits +1d6 Necrotic.</p>
+    {level >= 6 && <p>Fungal Infestation <Pool name="fungal-infestation" /> · raise a Small or Medium Beast or Humanoid as a Zombie with 1 HP for 1 hour.</p>}
+    {level >= 10 && <p>Spreading Spores · the Halo’s damage in a 10 ft. cube within 30 ft. for 1 minute.</p>}
+    {level >= 14 && <p>Fungal Body · while capable, a Critical Hit against you becomes a normal hit. Immune to Blinded, Deafened, Frightened and Poisoned.</p>}
+  </>;
+}
+
+function Wildfire() {
+  const { druid: { level }, state, sheet, attack, wisdom, dc } = useDruid();
+  const damage = `1d6${bonus(sheet.calculated.proficiency)}`;
+  return <>
+    <section className={styles.stack}>
+      <h3>Wildfire Spirit</h3>
+      <p>Summon within 30 ft. Others within 10 ft. take 2d6 Fire on a failed DEX {dc} save. Lasts 1 hour.</p>
+      <Use action={{ kind: "wildfire" }}>{state.spiritHp ? "Resummon · 1 Wild Shape" : "Summon · 1 Wild Shape"}</Use>
+      {state.spiritHp !== undefined && <section className={styles.active}>
+        <CompanionHealth name="Spirit" hp={state.spiritHp} max={wildfireHp(level)} update={hp => ({ kind: "spiritHp", hp })} />
+        <p>Small Elemental · AC 13 · walk and hover 30 ft. · Darkvision 60 ft. · passive Perception 12</p>
+        <p>STR 10 · DEX 14 · CON 14 · INT 13 · WIS 15 · CHA 11</p>
+        <p>Immune to Fire, Charmed, Frightened, Grappled, Prone and Restrained. Understands your languages.</p>
+        <Roll name="Flame Seed · 60 ft." dice={`1d20${bonus(attack)}`} />
+        <Roll name="Fire" dice={damage} critical />
+        <p>Fiery Teleportation · 15 ft. with willing creatures within 5 ft. · {damage} Fire around the space it left, DEX {dc} negates.</p>
+        {level >= 6 && <p>Enhanced Bond · +1d8 to one Fire or healing roll per spell.</p>}
+        <Use action={{ kind: "endWildfire" }}>End summon</Use>
       </section>}
     </section>
-    {level >= 6 && <section className={styles.stack}>
-      <h3>Cosmic Omen <Pool name="cosmic-omen" /></h3>
-      {state.omen ? <>
-        <p>React before a visible creature within 30 ft. makes a D20 Test.</p>
-        <div className={styles.row}>
-          <Use action={{ kind: "omen" }}>{state.omen === "weal" ? "Use Weal" : "Use Woe"}</Use>
-          <Roll name={state.omen === "weal" ? "Add" : "Subtract"} dice="1d6" />
-        </div>
-      </> : <p>Consult your map in the Long Rest dialog.</p>}
-    </section>}
+    {level >= 10 && <p>Cauterizing Flames <Pool name="cauterizing-flames" /> · Reaction · 2d10{bonus(wisdom)} healing or Fire damage.</p>}
+    {level >= 14 && <p>Blazing Revival <Pool name="blazing-revival" /> · at 0 HP, sacrifice the spirit within 120 ft. and stand at {Math.floor(sheet.vitals.maxHp / 2)} HP.</p>}
   </>;
 }
 

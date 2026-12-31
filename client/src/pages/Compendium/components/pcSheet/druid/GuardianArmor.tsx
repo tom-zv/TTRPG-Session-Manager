@@ -16,11 +16,10 @@ export function GuardianArmor() {
   if (form) return <section className={styles.active} aria-label="Current Polymorph">
     <div className={styles.row}>
       <h3>{form.name} · AC {calculated.ac.total}</h3>
-      <Use action={{ kind: "leave" }} result={state.shape?.guardianTemp
-        ? "Polymorph ended. Its remaining temporary HP vanished." : "Polymorph ended. Your other temporary HP remain."}>End concentration</Use>
+      <Use action={{ kind: "leave" }} result="Polymorph ended. Its temporary HP vanished.">End Polymorph</Use>
     </div>
     <p>{form.size} · {movement(calculated.speeds)} · Concentration, up to 1 hour</p>
-    {state.shape?.guardianTemp && <p>Ending this spell removes its remaining {sheet.vitals.tempHp} temporary HP.</p>}
+    {sheet.vitals.tempHp > 0 && <p>Ending this spell removes your {sheet.vitals.tempHp} temporary HP.</p>}
     <p>Ends when you run out of temporary HP. You keep INT, WIS and CHA. You can’t speak or cast spells.</p>
     <BeastDetails beast={form} active />
   </section>;

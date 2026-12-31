@@ -74,7 +74,7 @@ export async function readRosterArmor(db: SqlExecutor, board: DnD5eEncounterStat
   const concentrating = new Set(visible.filter(row => row.isConcentrating).map(row => row.templateId));
   for (const [id, row] of sheets) {
     const state = row.play?.druid;
-    if (!state?.shape && !state?.tree && !state?.dropped?.length
+    if (!state?.shape && !state?.dropped?.length
       && !hasWizardArmor(row.build, row.play, concentrating.has(id))) sheets.delete(id);
   }
   if (!sheets.size) return result;

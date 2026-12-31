@@ -66,7 +66,6 @@ export function druidWarcraftSpell(spell: PcSpellView) {
     case "feral prowl": return "prowl";
     case "roar of ursoc": return "roar";
     case "innervate": return "innervate";
-    case "tree of life": return "tree";
   }
 }
 
@@ -77,13 +76,11 @@ export function potentRange(range: string | undefined) {
 }
 
 /** Enrich only the play view, never the spell snapshot or another class's cantrip. */
-export function druidSpellEffects(build: PcBuild, play: PcPlayState, spells: PcSpellView[], wisdom: number) {
+export function druidSpellEffects(build: PcBuild, spells: PcSpellView[], wisdom: number) {
   const druid = pcDruid(build);
   if (!druid) return;
-  const state = druidState(druid, play);
   for (const spell of spells) {
     if (!druidSpellSource(build, druid, spell)) continue;
-    if (state.tree && spell.dc !== undefined) spell.dc++;
     if (spell.level !== 0 || druid.fury !== "Potent Spellcasting") continue;
     spell.potentSpellcasting = wisdom;
     if (druid.level < 15) continue;

@@ -1,4 +1,4 @@
-import type { PcDruidCall } from "shared/DTO/pcSheets/druid.js";
+import type { PcDruidCalled } from "shared/DTO/pcSheets/druid.js";
 import { calledHp, druidCalls } from "./calls.js";
 
 export interface CalledAttack {
@@ -30,10 +30,9 @@ interface CalledCreature {
 }
 
 /** The slot level sets the statistics. Only the Druid's actual spell modifier and DC are used on attacks and riders. */
-export function calledCreature(call: PcDruidCall): CalledCreature | undefined {
+export function calledCreature(call: PcDruidCalled): CalledCreature {
   const { kind, choice, rank, dc } = call;
   const max = calledHp(call);
-  if (!max) return;
   const form = druidCalls[kind].choices[choice];
   const ac = rank + 11;
   const senses = "Darkvision 60 ft.";

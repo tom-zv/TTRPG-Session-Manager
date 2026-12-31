@@ -29,7 +29,7 @@ function creature(state: PcDruidPlay, actor: PcDruidActor) {
     return typeof key === "number" ? state.known[key] : undefined;
   }
   const summon = state.summons?.[actor];
-  return summon?.hp && !state.summonsExpired ? summon.beast : undefined;
+  return summon?.hp ? summon.beast : undefined;
 }
 
 export function currentBeastUse(state: PcDruidPlay, { actor, part, index }: PcDruidPart) {
@@ -51,28 +51,20 @@ export function setBeastUses(state: PcDruidPlay, uses: PcDruidBeastUse[] | undef
   else delete state.beastUses;
 }
 
-/** The PC and each summoned ally have separate turns and separate reactions. */
-export function startBeastTurn(state: PcDruidPlay, actor: PcDruidActor) {
-  if (!state.beastUses?.some(use => use.actor === actor && use.wait)) return false;
-  state.beastUses = state.beastUses.map(use => use.actor === actor && use.wait ? { ...use, wait: undefined } : use);
-  return true;
-}
-
 export function spendBeastUse(state: PcDruidPlay, command: Extract<PcDruidAction, { kind: "beastUse" }>) {
   const held = currentBeastUse(state, command);
   if (!held) return;
   const { old, form, daily, remaining, reaction } = held;
   const { actor, part, index, recharge } = command;
   const others = state.beastUses?.filter(row => row !== old) ?? [];
-  if (recharge !== undefined) {
-    if (!held.recharge || !old || old.wait || !Number.isInteger(recharge) || recharge < 1 || recharge > 6) return;
-    setBeastUses(state, recharge >= held.recharge ? others : [...others, { ...old, wait: true }]);
+  if (recharge) {
+    if (!held.recharge || !old) return;
+    setBeastUses(state, others);
     return { reaction: false };
   }
   if (remaining <= 0) return;
   setBeastUses(state, [...others, {
     actor, part, index, ...(form !== undefined && { form }), spent: (old?.spent ?? 0) + 1, daily,
-    ...(held.recharge && { wait: true as const }),
   }]);
   return { reaction };
 }

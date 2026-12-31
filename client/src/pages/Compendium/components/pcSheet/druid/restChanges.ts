@@ -1,8 +1,8 @@
 import type { PcPlayState, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
+import { druidForm } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { guardianPool } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { unusedInnervate } from "shared/domain/encounters/dnd5e/pcDruid/innervate.js";
-import { remainingDruidTime } from "./DruidTime.js";
 
 /** Describe the planner's actual result, including awards a non-Druid can hold. */
 export function druidRestChanges(sheet: PcSheet, play: PcPlayState, rest: PcRest) {
@@ -25,35 +25,17 @@ export function druidRestChanges(sheet: PcSheet, play: PcPlayState, rest: PcRest
   }
   if (!prior) return changes;
   if (prior.familiar && !next?.familiar) changes.push({ label: "Wild Companion leaves", ends: prior.familiar.beast.name });
-  if (prior.call && !next?.call) changes.push({ label: "Concentration ends", ends: druidCalls[prior.call.kind].name });
-  const guardian = prior.shape?.form === "guardian";
-  const shape = guardian ? prior.covered : prior.shape;
-  if (guardian && next?.shape?.form !== "guardian") changes.push({ label: "Polymorph ends", ends: sheet.calculated.druidForm?.name ?? "Beast" });
+  if (prior.called && !next?.called) changes.push({ label: "Spirit leaves", ends: druidCalls[prior.called.kind].name });
+  const { shape } = prior;
   if (shape && !next?.shape) {
-    const label = shape.form === "fluid" ? "Shapechanger ends" : "Wild Shape ends";
-    const name = typeof shape.form === "number" ? prior.known[shape.form]?.name
-      : shape.form === "cat" ? "Cat Form" : shape.form === "bear" ? "Bear Form" : prior.fluid?.beast.name;
-    changes.push({ label, ends: name ?? "Beast" });
-  } else if (shape && next?.shape && shape.hours !== next.shape.hours) {
-    const rounds = next.clocks?.find(clock => clock.effect === "shape")?.rounds ?? next.shape.hours * 600;
-    changes.push({ label: guardian ? "Wild Shape resumes" : "Wild Shape remaining", ends: remainingDruidTime(rounds) });
+    const label = shape.form === "guardian" ? "Polymorph ends" : shape.form === "fluid" ? "Shapechanger ends" : "Wild Shape ends";
+    const form = druidForm(prior);
+    changes.push({ label, ends: typeof form === "object" ? form.name : form === "cat" ? "Cat Form" : form === "bear" ? "Bear Form" : "Beast" });
   }
   const effects = [
-    prior.tree && !next?.tree && "Tree of Life",
-    shape?.spell === "prowl" && !next?.shape?.spell && "Feral Prowl",
-    shape?.spell === "roar" && !next?.shape?.spell && "Roar of Ursoc",
-    prior.constellation && !next?.constellation && "Starry Form",
-    prior.sea && !next?.sea && "Wrath of the Sea",
-    prior.sanctuary && !next?.sanctuary && "Nature’s Sanctuary",
-    prior.totem && !next?.totem && "Spirit Totem",
-    prior.symbiosis && !next?.symbiosis && "Symbiotic Entity",
-    prior.zombies && !next?.zombies && "Fungal Infestation",
     prior.spiritHp && !next?.spiritHp && "Wildfire Spirit",
-    prior.summons && !prior.summonsExpired && !next?.summons && "Faithful Summons",
+    prior.summons && !next?.summons && "Faithful Summons",
     prior.omen && !next?.omen && "Cosmic Omen",
-    prior.strikes?.wrath && !next?.strikes?.wrath && "Wrath",
-    prior.strikes?.moonfire && !next?.strikes?.moonfire && "Moonfire",
-    prior.strikes?.starfall && !next?.strikes?.starfall && "Starfall",
   ].filter(Boolean);
   if (effects.length) changes.push({ label: effects.length === 1 ? "Effect ends" : "Effects end", ends: effects.join(" · ") });
   return changes;

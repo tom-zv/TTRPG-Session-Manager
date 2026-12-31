@@ -3,10 +3,8 @@ import { sameJson } from "shared/domain/sameJson.js";
 import type { PcBuild, PcClass, PcOrigin, PcPlayState, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { PcDruidBeast, PcDruidBeastChoice, PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import { EFA_SHIFTER_MARK, FLUID_FORMS_MARK, fluidFormsPool, fluidSnapshot, isBeast, shiftingHp } from "./shapechanger.js";
-import { endGuardian, guardianSnapshot } from "./guardian.js";
+import { guardianSnapshot } from "./guardian.js";
 import { reconcileInnervate } from "./innervate.js";
-import { retainDruidClocks } from "./timing.js";
-import { finishDruidStrike } from "./warcraft.js";
 import { setBeastUses } from "./beastUses.js";
 import { pcIncapacitated } from "../pcConditions.js";
 
@@ -138,20 +136,6 @@ export function druidSlots(build: PcBuild, play: PcPlayState, created: ReadonlyM
   return slots;
 }
 
-export function expireDruidBenefits(state: PcDruidPlay, incapacitated: boolean, lostTemp: boolean, endFluid = lostTemp) {
-  if (incapacitated || endFluid) endGuardian(state);
-  if (endFluid && state.shape?.form === "fluid") delete state.shape;
-  if (incapacitated) {
-    if (state.shape?.form !== "fluid") delete state.shape;
-    delete state.sea;
-    delete state.constellation;
-    delete state.sanctuary;
-    delete state.totem;
-    delete state.call;
-  }
-  if (lostTemp) delete state.symbiosis;
-}
-
 /** Build edits, refreshed choices and Undo pass through the same reconciliation. Avoid moving a revision for a no-op. */
 export function reconcileDruidPlay(build: PcBuild, play: PcPlayState): PcPlayState {
   if (play.innervate) play = reconcileInnervate(play, pcDruid(build));
@@ -160,51 +144,34 @@ export function reconcileDruidPlay(build: PcBuild, play: PcPlayState): PcPlaySta
   const guardian = guardianSnapshot(old);
   const druid = pcFormUser(build, !!guardian);
   const next = { ...play };
-  if (!druid || druid.entry.id !== old.classId || (druid.level < 2 && !druid.fluid && !guardian && !(old.strikes && druid.warcraft))) delete next.druid;
+  if (!druid || druid.entry.id !== old.classId || (druid.level < 2 && !druid.fluid && !guardian)) delete next.druid;
   else {
     const { level, circle } = druid;
     const known = old.known.filter(beast => eligibleForm(druid, beast)).slice(0, druid.knownLimit);
     const state = { ...old, known };
     if (!druid.fluid) delete state.fluid;
-    if (!druid.warcraft) delete state.strikes;
-    else if (level < 7 && state.strikes?.starfall) finishDruidStrike(state, "starfall");
-    if (level < 2) { delete state.familiar; delete state.replace; delete state.call; }
-    if ((state.call?.kind === "regrowth" && (!druid.warcraft || level < 5))
-      || (state.call?.kind === "tranquility" && (!druid.warcraft || level < 11))) delete state.call;
+    if (level < 2) { delete state.familiar; delete state.replace; delete state.called; }
     if (old.shape?.form === "guardian") {
       if (!guardian || guardian.cr > build.classes.reduce((sum, entry) => sum + entry.level, 0)) {
         delete state.shape;
         delete state.guardian;
-        delete state.covered;
-      } else if (state.covered) {
-        const under = reconcileDruidPlay(build, { ...play, druid: { ...old, guardian: undefined, covered: undefined, shape: state.covered } });
-        state.covered = under.druid?.shape;
+        next.tempHp = 0;
       }
     } else if (old.shape?.form === "fluid") {
       if (!fluidSnapshot(state)) delete state.shape;
     } else if (old.shape) {
-      const { form, hours } = old.shape;
+      const { form } = old.shape;
       const retained = typeof form === "number" ? known.indexOf(old.known[form]) : druid.warcraft && circle === "moon" ? form : -1;
       if (retained === -1) delete state.shape;
-      else state.shape = { ...old.shape, form: retained, hours: Math.min(hours, druidFormHours(level)) };
+      else state.shape = { ...old.shape, form: retained };
     }
-    if (level < 5) { delete state.resurgenceUsed; delete state.resurgenceSlot; }
+    if (level < 5) delete state.resurgenceSlot;
     if (level < 20) delete state.magicianSlot;
-    if (!druid.warcraft || level < 15) delete state.tree;
-    if (druid.fury !== "Primal Strike") delete state.primalStrike;
-    if (circle !== "sea" || (level < 14 && state.sea !== "self")) delete state.sea;
-    if (circle !== "stars") { delete state.constellation; delete state.starMap; }
+    if (circle !== "stars") delete state.starMap;
     if (circle !== "stars" || level < 6) delete state.omen;
-    if (circle !== "land" || level < 14) delete state.sanctuary;
-    if (circle !== "moon" || level < 10) delete state.step;
-    if (circle !== "moon" || level < 14) delete state.lunar;
-    if (circle !== "spores") delete state.symbiosis;
-    if (circle !== "spores" || level < 6) delete state.zombies;
-    if (level < 10 && state.symbiosis === "cube") state.symbiosis = "halo";
     if (circle !== "wildfire") delete state.spiritHp;
     else if (state.spiritHp) state.spiritHp = Math.min(state.spiritHp, wildfireHp(level));
-    if (circle !== "shepherd") delete state.totem;
-    if (circle !== "shepherd" || level < 14) { delete state.summons; delete state.summonsExpired; }
+    if (circle !== "shepherd" || level < 14) delete state.summons;
     if (state.familiar && state.familiar.hp > druidSummonHp(druid, state.familiar.beast)) {
       state.familiar = { ...state.familiar, hp: druidSummonHp(druid, state.familiar.beast) };
     }
@@ -216,11 +183,9 @@ export function reconcileDruidPlay(build: PcBuild, play: PcPlayState): PcPlaySta
       if (typeof use.actor === "number" && !state.summons?.[use.actor] || use.actor === "familiar" && !state.familiar) return [];
       return [use];
     }));
-    retainDruidClocks(state);
     if (sameJson(old, state)) return play;
     next.druid = state;
   }
-  if (old.shape?.guardianTemp && !next.druid?.shape?.guardianTemp) next.tempHp = 0;
   // Retiring a spent temporary slot must not leave a phantom debit on the normal pool.
   for (const [rank, before, after] of [[1, Number(!!old.resurgenceSlot), Number(!!next.druid?.resurgenceSlot)],
     [old.magicianSlot ?? 0, Number(!!old.magicianSlot), Number(!!next.druid?.magicianSlot)]]) {

@@ -3,7 +3,6 @@ import type { PcDruidAction, PcDruidBeast, PcDruidBeastChoice } from "shared/DTO
 import type { PcBuild, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { pcDruid } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { druidCallKind } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
-import { druidStrikeKind } from "shared/domain/encounters/dnd5e/pcDruid/warcraft.js";
 import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { fluidFormsPool } from "shared/domain/encounters/dnd5e/pcDruid/shapechanger.js";
 import { guardianForm, type GuardianRank } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
@@ -18,7 +17,7 @@ export async function readDruidCalls(db: PoolConnection, campaignId: number, bui
   if (!druid) return;
   const copies = build.spellSources.filter(source => source.classId === druid.entry.id).flatMap(source =>
     source.spells.flatMap(spell => (!only || only === spell.id) && spell.spellId && (spell.source !== "WoW" || druid.warcraft)
-      && (druidCallKind(spell) || druidStrikeKind(spell))
+      && druidCallKind(spell)
       ? [{ local: spell.id, id: spell.spellId, key: spellKey(spell.name, spell.source) }] : []));
   if (!copies.length) return;
   const visible = await readVisibleSpellIds(db, copies.map(copy => copy.id), { campaignId, isGm: false });

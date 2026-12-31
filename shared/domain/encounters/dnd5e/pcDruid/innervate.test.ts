@@ -113,7 +113,4 @@ test("only eligible prepared spells of levels 1–4, including a dedicated shape
   const shaped = run(ready, cat);
   expect(pool(shaped, gift)).toBeUndefined();
   expect(pool(shaped, "slot:4").spent).toBe(0);
-  const ordinaryCat = use(ready, { kind: "shape", form: "cat" });
-  expect(plan(ordinaryCat, druidAction({ kind: "primalWrath", slot: gift })).ok).toBe(false);
-  expect(pool(ordinaryCat, gift).current).toBe(1);
 });

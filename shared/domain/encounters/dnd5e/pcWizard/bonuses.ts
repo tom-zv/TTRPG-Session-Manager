@@ -1,7 +1,6 @@
 import type {
   PcAbility, PcBuild, PcCalculatedAttack, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheetAuthority, PcVitals,
 } from "shared/DTO/pcSheets/types.js";
-import { druidConcentration } from "../pcDruid/concentration.js";
 import { pcWornArmor } from "../pcItemEffects.js";
 import { pcWornRows } from "../pcTypedArmor.js";
 import { pcMarkedWeaponAttack } from "../pcWeaponRules.js";
@@ -57,22 +56,17 @@ function bladework<T extends PcCalculatedAttack>(attack: T, modifiers: Record<Pc
   return { ...attack, ...marked, damageValues, rollValue: attack.rollValue + modifiers.int - modifiers[roll.ability] };
 }
 
-/** Use the casting that owns the saves, including before a public link is added. */
-export function trackedSpell(play: PcPlayState) {
-  if (play.druid && druidConcentration(play.druid)) return "Druid";
-}
-
 /** Apply temporary rules to the Play projection, never the permanent stat block used by Build. */
 export function wizardBonuses(
   calculated: PcCalculatedSheet, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], vitals: PcVitals, authority: PcSheetAuthority,
 ): PcCalculatedSheet {
-  if (!play.wizards?.length && authority.kind !== "live" && !trackedSpell(play)) return calculated;
+  if (!play.wizards?.length && authority.kind !== "live") return calculated;
   for (const entry of build.classes.filter(isWizard)) {
     const state = wizardState(play, entry);
     const singing = !!state.singing && wizardFeature(build, entry, "bladesong") && canSing(build, items, vitals)
       && !(authority.kind === "live" && authority.combat.conditions?.some(isIncapacitatingCondition));
-    const concentration = trackedSpell(play) || (authority.kind === "live" ? authority.combat.isConcentrating
-      : authority.kind === "persistent" && state.concentrating);
+    const concentration = authority.kind === "live" ? authority.combat.isConcentrating
+      : authority.kind === "persistent" && state.concentrating;
     const durable = !!concentration && wizardFeature(build, entry, "durableMagic");
     const density = state.density && wizardFeature(build, entry, "density") ? state.density : undefined;
     if (singing) {

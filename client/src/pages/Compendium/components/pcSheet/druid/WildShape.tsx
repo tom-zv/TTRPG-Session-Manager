@@ -15,44 +15,20 @@ function ClassicForm({ form, active }: { form: "cat" | "bear"; active?: boolean 
   const { druid: { level }, attack, wisdom, dc, sheet, state } = useDruid();
   const extra = guardianBonus(sheet.inventory.items, state);
   const dice = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
-  const [advantage, setAdvantage] = useState(false);
-  const [pounced, setPounced] = useState<boolean>();
-  const [radiant, setRadiant] = useState(false);
-  const [wrath, setWrath] = useState<number>();
   const cat = form === "cat";
   if (!active) return <p>{cat ? "Medium · walk 40 ft. · Stealth" : "Large · walk 30 ft."} · AC {(cat ? 13 : 15) + wisdom} · Darkvision 60 ft. · STR and DEX equal WIS.</p>;
   return <div className={styles.stack}>
     <p>Multiattack · {cat ? "Pounce and Prowl" : "two Mangle attacks"} · reach 5 ft.</p>
-    {cat && <label className={styles.check}><input type="checkbox" checked={advantage} onChange={event => {
-      setAdvantage(event.target.checked);
-      setPounced(undefined);
-    }} />Pounce with Advantage</label>}
-    <DruidAttack name={cat ? "Pounce" : "Mangle"} modifier={attack + extra} advantage={cat && advantage} onAttack={setPounced} />
-    {level >= 6 && <label className={styles.check}><input type="checkbox" checked={radiant} onChange={event => setRadiant(event.target.checked)} />Lunar Radiance on this hit</label>}
-    <Roll name={radiant ? "Radiant" : "Slashing"} dice={`${dice}d${cat ? 10 : 8}${bonus(wisdom + extra)}`} critical />
+    <DruidAttack name={cat ? "Pounce" : "Mangle"} modifier={attack + extra} />
+    <Roll name="Slashing" dice={`${dice}d${cat ? 10 : 8}${bonus(wisdom + extra)}`} critical />
     {cat ? <>
-      {(pounced ?? advantage) && <>
-        <Roll name={radiant ? "Extra Radiant" : "Extra Slashing"} dice={`${Math.min(6, Math.floor(level / 3))}d6`} critical />
-        <p>Large and smaller targets fall Prone.</p>
-      </>}
+      <Roll name="Extra Slashing with Advantage" dice={`${Math.min(6, Math.floor(level / 3))}d6`} critical />
+      <p>Pounce with Advantage also knocks Large and smaller targets Prone.</p>
       <p>Prowl · move up to half Speed without Opportunity Attacks, then you may Hide.</p>
-      <SlotChoice label="Primal Wrath">{slot =>
-        <Use action={{ kind: "primalWrath", slot: slot.id }} after={() => setWrath(slot.slotLevel)}
-          result={`Within 5 ft. · chosen targets fail DEX ${dc} for ${2 * slot.slotLevel!}d6${bonus(wisdom)} Slashing.`}>
-          {`Slash · ${2 * slot.slotLevel!}d6${bonus(wisdom)} · DEX ${dc}`}
-        </Use>}
-      </SlotChoice>
-      {wrath !== undefined && <Roll name="Primal Wrath · Slashing" dice={`${2 * wrath}d6${bonus(wisdom)}`} />}
+      <p>Primal Wrath · spell slot · 2d6 per slot level{bonus(wisdom)} Slashing within 5 ft., DEX {dc}.</p>
     </> : <>
       <p>Growl · react when a visible creature attacks another target next to you. Attacks against that target have Disadvantage until your next turn while you stay within 5 ft.</p>
-      <Use action={{ kind: "growl" }}>Use Growl</Use>
-      <SlotChoice label="Frenzied Regeneration">{slot =>
-        <TempChoice amount={5 * slot.slotLevel!}>{keepTemp =>
-          <Use action={{ kind: "regenerate", slot: slot.id, keepTemp }}>
-            {keepTemp ? `Spend slot ${slot.slotLevel} · keep ${sheet.vitals.tempHp} temporary HP` : `Gain ${5 * slot.slotLevel!} temporary HP`}
-          </Use>}
-        </TempChoice>}
-      </SlotChoice>
+      <p>Frenzied Regeneration · spell slot · 5 temporary HP per slot level.</p>
     </>}
   </div>;
 }
@@ -68,15 +44,10 @@ export function CurrentForm() {
         <h3>{view.druidForm.name} · AC {view.ac.total}</h3>
         <Use action={{ kind: "leave" }} result="Returned to normal form. Temporary HP remain.">Revert</Use>
       </div>
-      <p>{view.size} · {movement(view.speeds)} · up to {state.shape.hours} h</p>
+      <p>{view.size} · {movement(view.speeds)} · up to {druidFormHours(druid.level)} h</p>
       <p className={styles.stats}>{(["str", "dex", "con"] as const).map(key => <span key={key}>{key.toUpperCase()} <b>{view.abilities[key].score}</b></span>)}</p>
       <p>You can speak and concentrate. {druid.level >= 18 ? "Cast spells without priced or consumed materials."
         : druid.circle === "moon" ? "Only Moon spells can be cast." : "Revert before casting spells."}</p>
-      {state.shape.spell && <>
-        <p>{state.shape.spell === "prowl" ? "Invisible for up to 1 minute. Attack rolls here and casts end the spell. End it for other attacks or damage dealt."
-          : "Until your next turn, creatures starting within 5 ft. have Disadvantage to attack anyone else."}</p>
-        <Use action={{ kind: "endSpell" }}>End spell effect</Use>
-      </>}
       {sheet.vitals.exhaustion > 0 && <small>Exhaustion · −{2 * sheet.vitals.exhaustion} included on your attack rolls.</small>}
       {druid.circle === "moon" && druid.level >= 6 && <p>Increased Toughness is included in your CON save. You choose Radiant on each hit.</p>}
       {typeof form === "object" ? <BeastDetails beast={form} active /> : <ClassicForm key={form} form={form} active />}
