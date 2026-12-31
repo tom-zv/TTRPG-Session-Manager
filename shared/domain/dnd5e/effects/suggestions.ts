@@ -128,7 +128,6 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   const abilities = new Set([...classAbilities.values(),
     ...visibleSources.map(source => source.ability)].filter(ability => ability !== undefined));
   const ability = abilities.size === 1 ? [...abilities][0] : undefined;
-  const printed = new Set<number>();
   const unclear = new Set<number>();
   const { dc: bonus } = pcSpellItemBonuses(calculated.itemModifiers);
   for (const row of inventory.items) {
@@ -144,8 +143,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     const dc = ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus;
     for (const { spellId, saveDc } of casting.spells) {
       if (spellId === undefined) continue;
-      if (saveDc !== undefined) printed.add(spellId);
-      else if (abilities.size > 1) {
+      if (saveDc === undefined && abilities.size > 1) {
         unclear.add(spellId);
         continue;
       }
@@ -153,10 +151,8 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
       add(actor.spells, spellId, { ability, dc: saveDc ?? dc });
     }
   }
-  // Another item casts the same spell with a DC that cannot be told, so neither is certain.
-  for (const spellId of printed) {
-    if (unclear.has(spellId)) actor.spells.set(spellId, null);
-  }
+  // An item casts it with a DC that cannot be told, so no other grant's DC is certain either.
+  for (const spellId of unclear) actor.spells.set(spellId, null);
   return actor;
 }
 

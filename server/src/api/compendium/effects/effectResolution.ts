@@ -1,10 +1,11 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { EffectRef } from "shared/DTO/effects/library.js";
-import type { EffectContext, EffectSource } from "shared/DTO/effects/types.js";
+import type { EffectContext, EffectOverrides, EffectSource } from "shared/DTO/effects/types.js";
 import { effectContext, spellContext } from "shared/domain/dnd5e/effects/suggestions.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { getEncounterDetailsById } from "src/api/encounters/encounterModel.js";
+import { ValidationError } from "src/api/HttpErrors.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 import { fetchSpellById } from "../spells/spellModel.js";
@@ -22,27 +23,37 @@ function isConnection(db: SqlExecutor): db is PoolConnection {
   return "query" in db && "release" in db && "commit" in db;
 }
 
-const unavailable = () => new Error("Effect unavailable. Review the preset and source and try again.");
+const unavailable = () => new ValidationError("Effect unavailable. Review the preset and source and try again.");
 
 /** How a request or a stored composition wants an effect. `castLevel` is for a spell, its own when omitted. */
 export interface EffectWanted { effect: EffectRef; castLevel?: number; variantKey?: string }
 
-/** `row` only for a library effect. */
-export type ResolvedEffect = Application & { origin: EffectRef; row?: EffectRow };
+export interface ResolvedEffect {
+  /** With the present revision, which can differ from the one asked for. */
+  origin: EffectRef;
+  /** What it puts on the board. Absent when the spell has no such effect, variant or slot level. */
+  applied?: Application;
+  /** Only for a library effect. */
+  row?: EffectRow;
+}
 
-/** The one reading of a reference: what it puts on the board now, as this viewer may read it. Its revision can differ from the one asked for. */
+/** The one reading of a reference, as this viewer may read it. Null when they cannot. */
 export async function resolveEffect(
   db: PoolConnection, viewer: EffectViewer, { effect: { kind, id }, castLevel, variantKey }: EffectWanted, lock = true,
 ): Promise<ResolvedEffect | null> {
   if (kind === "spell") {
     const found = await fetchSpellById(db, id, viewer);
-    if (!found || (castLevel !== undefined && castLevel < found.spell.level)) return null;
-    return spellApplication(spellDbToDomain(found.spell, found.tags, viewer), { castLevel, variant: variantKey }) ?? null;
+    if (!found) return null;
+    const spell = spellDbToDomain(found.spell, found.tags, viewer);
+    return { origin: { kind, id, revision: spell.revision },
+      applied: castLevel !== undefined && castLevel < spell.level ? undefined : spellApplication(spell, { castLevel, variant: variantKey }) };
   }
   if (castLevel !== undefined) return null;
   if (lock) await lockEffect(db, id);
   const [row] = await fetchEffects(db, viewer, id);
-  return row ? { preset: row.preset, origin: { kind, id, revision: row.revision }, variantKey, row } : null;
+  if (!row) return null;
+  const origin = { kind, id, revision: row.revision };
+  return { origin, applied: { preset: row.preset, origin, variantKey }, row };
 }
 
 /** The text and rules of a library effect that the table can keep, and the casting that its links give the source. */
@@ -78,6 +89,27 @@ async function projectRow(db: PoolConnection, viewer: EffectAccess, row: EffectR
   return { preset, context };
 }
 
+/**
+ * An effect as this source leaves it, or a refusal. `acting` is the template of the source, null when nobody is.
+ * Asked when a composition is saved and whenever an effect is applied, so that what was saved can also be used.
+ */
+export async function effectFrom(
+  db: PoolConnection, viewer: EffectAccess, { row, applied }: ResolvedEffect, acting: number | null,
+  { targets, overrides }: { targets: readonly { overrides?: EffectOverrides }[]; overrides?: EffectOverrides },
+) {
+  if (!applied) throw unavailable();
+  const actor = acting === null ? undefined : await readSuggestionActor(db, viewer, acting);
+  if (actor === null) throw unavailable();
+  const { preset, context } = row ? await projectRow(db, viewer, row, actor)
+    : { preset: applied.preset, context: actor && spellContext(actor, applied.origin!.id) };
+  // Anybody can hand out a spell's effect, also from someone who has no such spell. Then whoever applies it enters the DC.
+  if (!row && actor && context?.sourceDC === undefined && targets.some(target =>
+    (target.overrides?.saves ?? overrides?.saves ?? preset.saves)?.some(({ dc }) => dc.kind === "sourceDC" && dc.fallback === undefined))) {
+    throw new ValidationError("The source has no save DC for this effect. Enter a fixed DC.");
+  }
+  return { applied: { ...applied, preset }, context, actor };
+}
+
 /** The caller has locked the campaign, templates and sheets and checked control of the acting instance. */
 export async function resolvePreset(
   db: SqlExecutor, encounterId: number, user: UserDB,
@@ -92,16 +124,11 @@ export async function resolvePreset(
   const found = await resolveEffect(db, viewer, intent);
   if (!found || found.origin.revision !== intent.effect.revision) throw unavailable();
 
-  const acts = typeof intent.source === "number";
-  const actor = acts && templateId !== undefined ? await readSuggestionActor(db, { ...viewer, campaignId }, templateId) ?? undefined : undefined;
-  if (acts && !actor) throw unavailable();
-  const { row, ...applied } = found;
   const { source, targets, overrides, concentration } = intent;
-  const { preset, context } = row ? await projectRow(db, viewer, row, actor)
-    : { preset: applied.preset, context: actor && spellContext(actor, applied.origin.id) };
-  // Anybody can hand out a spell's effect, also from someone who has no such spell. Then whoever applies it enters
-  // the DC. A DC that was known in their review and is not any more must not go missing without a word.
-  if (!row && actor && context?.sourceDC === undefined && targets.some(target =>
-    (target.overrides?.saves ?? overrides?.saves ?? preset.saves)?.some(({ dc }) => dc.kind === "sourceDC" && dc.fallback === undefined))) throw unavailable();
-  return { change: { type: "apply", ...applied, preset, source, targets, overrides, concentration }, context };
+  const acts = typeof source === "number";
+  if (acts && templateId === undefined) throw unavailable();
+  const { applied: { cast, ...applied }, context, actor } = await effectFrom(db, viewer, found, acts ? templateId! : null, intent);
+  // What the engine enforces for a spell comes with a player's hand only from a character that has the spell.
+  const rides = cast && (user.is_gm || actor?.spells.has(intent.effect.id));
+  return { change: { type: "apply", ...applied, ...(rides && { cast }), source, targets, overrides, concentration }, context };
 }

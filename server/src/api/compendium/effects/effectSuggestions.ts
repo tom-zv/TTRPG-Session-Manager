@@ -42,8 +42,11 @@ async function linkItemSpells(db: PoolConnection, viewer: PcSheetViewer, sources
 
 /** The campaign has already been checked in this snapshot. Encounter control never
  * substitutes for a sheet read, even when the PC's template is browsable. */
-export async function readSuggestionActor(db: PoolConnection, viewer: PcSheetViewer, entityId: number): Promise<SuggestionActor | null> {
-  if (await canRead(db, entityId, viewer)) {
+export async function readSuggestionActor(db: PoolConnection, { userId, isGm, campaignId }: Omit<PcSheetViewer, "campaignId"> & { campaignId: number | null },
+  entityId: number): Promise<SuggestionActor | null> {
+  // A sheet is read in a campaign. Without one there are only the creatures of the whole Compendium.
+  const viewer = campaignId === null ? null : { userId, isGm, campaignId };
+  if (viewer && await canRead(db, entityId, viewer)) {
     const entity = await entityModel.readEntity(db, entityId);
     if (entity?.role !== "pc") return null;
     const inventory = await readInventory(db, entityId, inventoryViewer(viewer));
@@ -59,7 +62,7 @@ export async function readSuggestionActor(db: PoolConnection, viewer: PcSheetVie
     const itemSpells = await linkItemSpells(db, viewer, sheet.calculated.itemSpells);
     return pcEffectSources({ ...sheet, calculated: { ...sheet.calculated, itemSpells } }, hiddenGrants);
   }
-  const summary = await entityModel.getEntitySummaryById(viewer, entityId, db);
+  const summary = await entityModel.getEntitySummaryById({ isGm, campaignId }, entityId, db);
   if (!summary || summary.role === "pc") return null;
   const entity = await entityModel.readEntity(db, entityId);
   if (!entity || entity.role === "pc") return null;

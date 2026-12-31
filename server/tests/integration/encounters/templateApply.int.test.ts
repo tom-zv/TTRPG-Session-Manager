@@ -349,8 +349,11 @@ test("A denied actor rolls back the PC claim, then one guarded claim and release
   const effect: StartingEffect = { type: "preset", effect: { kind: "library", id: preset.id, revision: 1 },
     source: { key: pc.key }, targets: [{ key: scout.key }] };
   const data = { ...squad, members: [pc, scout] };
-  const wrongActor = await save({ ...data, effects: [effect] });
-  expect(await host.prep.applyComposition(2, wrongActor)).toBe(false);
+  // The save refuses an actor without the grant. An entry from before it did is still refused when it is used.
+  const wrongActor = { ...data, effects: [effect] };
+  await send("post", library + scope, wrongActor).expect(400);
+  const id = await insertComposition(dnd5ePool, campaign.id, wrongActor);
+  expect(await host.prep.applyComposition(2, { id, revision: 1 })).toBe(false);
   const saved = await save({ ...data, effects: [{ ...effect, source: { key: scout.key } }] });
   await send("put", `/entities/${pc.templateId}/campaigns${scope}`, { campaignIds: [other.id] }).expect(200);
   await joinParty(pc.templateId);
@@ -690,4 +693,56 @@ test("Twice saved, applied and revealed, an old automatic scout keeps its icon a
     await reveal(0, { hidden: true });
     from = host.id;
   }
+});
+
+const wisSave = { ability: "wis", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end", onSuccess: "endRecipient", onFailure: "continue" } as const;
+const minute = { kind: "minutes", count: 1, anchor: "source", boundary: "start" } as const;
+const leaving = (level: number, effect?: object) => ({
+  name: "Grip", source: "HB", level, school: "enchantment", ritual: false, concentration: true,
+  castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
+  materialConsumed: false, duration: "1 minute", description: "Held.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
+  cast: { steps: effect ? [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }] : [], ...(effect && { effect }) },
+});
+
+test("a spell that lost what a template uses reads as changed, and the template can still be corrected or deleted", async () => {
+  const { squad, save, send, scope } = await table();
+  const { id } = (await send("post", "/spells", { ...leaving(1, { duration: minute, variants: [{ key: "tight", name: "Tight", rules: {} }],
+    bySlot: [{ from: 3, duration: { ...minute, count: 10 } }] }), placement: { campaignIds: null, hidden: false } }).expect(201)).body.spell as { id: number };
+  const effect: StartingEffect = { type: "preset", effect: { kind: "spell", id, revision: 1 }, variantKey: "tight", castLevel: 3,
+    source: { key: "a" }, targets: [{ key: "a" }] };
+  const [saved, second] = [await save({ ...squad, effects: [effect] }), await save({ ...squad, effects: [effect] })];
+  const read = async () => (await send("get", library + scope).expect(200)).body as EncounterComposition[];
+  const url = `${library}/${saved.id}${scope}`;
+  const patch = (next: StartingEffect) => send("put", url, { revision: 1, patch: { effects: [next] } });
+  // The variant goes and the level rises above the stored slot. Later the whole effect goes.
+  await send("put", `/spells/${id}${scope}`, leaving(5, { duration: minute })).expect(200);
+  expect((await read()).map(row => row.changed)).toEqual([true, true]);
+  await patch(effect).expect(409);
+  await patch({ ...effect, effect: { kind: "spell", id, revision: 2 } }).expect(400);
+  await patch({ type: "preset", effect: { kind: "spell", id, revision: 2 }, source: { key: "a" }, targets: [{ key: "a" }] }).expect(200);
+  await send("put", `/spells/${id}${scope}`, leaving(5)).expect(200);
+  expect((await read()).map(row => row.changed)).toEqual([true, true]);
+  await send("delete", `${library}/${second.id}${scope}`, { revision: 1 }).expect(204);
+  await send("put", `/spells/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  expect(await read()).toHaveLength(1);
+});
+
+test("a starting effect needs a save DC from its source or by hand, when it is saved and again when it is used", async () => {
+  const { squad, scout, save, send, scope, create, join } = await table();
+  const { id } = (await send("post", "/spells", { ...leaving(2, { duration: minute, saves: [wisSave] }),
+    placement: { campaignIds: null, hidden: false } }).expect(201)).body.spell as { id: number };
+  const effect: StartingEffect = { type: "preset", effect: { kind: "spell", id, revision: 1 }, source: { key: "a" }, targets: [{ key: "a" }] };
+  const refused = await send("post", library + scope, { ...squad, effects: [effect] }).expect(400);
+  expect(refused.body.message).toMatch(/no save DC/);
+  const fixed = await save({ ...squad, effects: [{ ...effect, overrides: { saves: [{ ...wisSave, dc: { kind: "fixed", value: 13 } }] } }] });
+  const casts = (spellcasting: object[]) => send("put", `/entities/${scout.templateId}`, { data: { spellcasting } }).expect(200);
+  await casts([{ name: "Spellcasting", descriptions: ["Cast."], ability: "cha", saveDc: 15, levels: [{ level: 2, spells: [{ name: "Grip", spellId: id }] }] }]);
+  const own = await save({ ...squad, effects: [effect] });
+  const host = await join(await create());
+  expect(await host.prep.applyComposition(0, fixed)).toBe(true);
+  expect(await host.prep.applyComposition(1, own)).toBe(true);
+  expect((await host.stored()).effects!.applications.map(app => app.snapshot.saves[0].dc)).toEqual([13, 15]);
+  await casts([]);
+  expect(await host.prep.applyComposition(2, own)).toBe(false);
+  expect(await host.prep.applyComposition(2, fixed)).toBe(true);
 });

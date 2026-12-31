@@ -92,7 +92,10 @@ test("an item's printed save DC replaces the wearer's, even with several abiliti
   expect(held(build, holding("own"))?.dc).toBe(14);
   expect(held(build, holding("staff", 12))?.dc).toBe(12);
   expect(held(two, holding("staff", 12))?.dc).toBe(12);
-  expect(held(two, holding("own"))).toBeUndefined();
+  // Two abilities and no printed DC: the wearer still has the spell, and a class that grants it says nothing about the item's DC.
+  expect(held(two, holding("own"))).toBeNull();
+  expect(sources(two).spells.get(20)?.dc).toBe(14);
+  expect(sources(two, [holding("own", undefined, 20)]).spells.get(20)).toBeNull();
 
   // The class grants spell 20 at DC 14. Another item can cast with the wearer's own DC.
   expect(sources(build, [holding("staff", 12, 20)]).spells.get(20)).toBeNull();

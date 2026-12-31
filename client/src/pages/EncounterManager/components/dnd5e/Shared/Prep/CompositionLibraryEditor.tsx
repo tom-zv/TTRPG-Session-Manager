@@ -173,6 +173,9 @@ function Policy({ label, value, change, rollable }: {
   </>;
 }
 
+/** The stored slot, unless the spell as it is now has no use for it. */
+const slotOf = (offer: EffectOffer, castLevel?: number) =>
+  castLevel !== undefined && offer.kind === "spell" && offer.bySlot?.length && castLevel >= offer.level ? castLevel : undefined;
 const refOf = ({ kind, id, revision }: EffectOffer) => ({ kind, id, revision });
 
 /** Why the effect picker offers nothing but Manual. */
@@ -206,11 +209,12 @@ export function EffectEditor({ effect, members, presets, readonly, change, remov
           : { type: "manual", name: "", source, targets, overrides });
       }}>
         <option value="">Manual</option>
+        {effect.type === "preset" && !offer && <option disabled value={effectKey(effect.effect)}>Unavailable</option>}
         {presets.map(p => <option key={effectKey(p)} value={effectKey(p)}>{p.preset.name} · {p.kind === "spell" ? p.source : `#${p.id}`}</option>)}
       </select></label>
       {effect.type === "manual" ? <label>Effect name<input required maxLength={128} value={effect.name}
         onChange={e => change({ ...effect, name: e.target.value })} /></label> : <>
-        {offer && effect.effect.revision !== offer.revision && <Button onClick={() => change({ ...effect, effect: refOf(offer) })}>
+        {offer && effect.effect.revision !== offer.revision && <Button onClick={() => change({ ...effect, effect: refOf(offer), castLevel: slotOf(offer, effect.castLevel) })}>
           Accept revision {offer.revision} (was {effect.effect.revision})
         </Button>}
         <label>Variant<select value={effect.variantKey ?? ""} onChange={e => change({ ...effect, variantKey: e.target.value || undefined })}>

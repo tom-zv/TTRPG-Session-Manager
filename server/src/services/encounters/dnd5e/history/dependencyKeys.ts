@@ -31,9 +31,9 @@ export const anchorKeys = {
   numeric: (id: number) => `linkEdit:anchorNumeric:${id}`,
 };
 
-/** A Death Ward cast through Use, whatever its preset is called, or one applied by hand, an item's included. */
-export const isDeathWard = ({ cast, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
-  /(?:^|—\s*)death ward$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|death%20ward");
+/** A Death Ward. What comes from a spell says so itself, whatever it is called. An item's, a one-off and an older one go by name or link. */
+export const isDeathWard = ({ cast, preset, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
+  preset?.kind !== "spell" && (/(?:^|—\s*)death ward$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|death%20ward"));
 
 /** Whether a creature is dead. Written only by what changes that, so nothing else about its state stands in a heal's way. */
 export const deadKey = (target: number) => `dead:${target}`;

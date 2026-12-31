@@ -343,6 +343,23 @@ test("a first added effect reads the presets, and a failed read keeps the draft 
   await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { name: "Patrol two", effects: [misty] } }]));
 });
 
+test("accepting a changed spell drops a slot that it has no use for any more", async () => {
+  const user = userEvent.setup();
+  const rest = { type: "preset", source: "manual", targets: [{ key: "a" }] };
+  const effect = { ...rest, effect: { kind: "spell", id: 9, revision: 1 }, castLevel: 4 };
+  const writes: unknown[] = [];
+  server.use(http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
+  server.use(http.get(api, () => json([{ ...row, effects: [effect] }])));
+  readPresets(() => json([{ kind: "spell", id: 9, revision: 2, origin: "edited", source: "HB", level: 1, preset: { name: "Grip" } }]));
+  renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  await user.click(await button("Squads"));
+  await user.click(await button("Edit"));
+  await user.click(await button(/Accept revision 2/));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save library entry" })).toBeEnabled());
+  await user.click(await button("Save library entry"));
+  await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { effects: [{ ...rest, effect: { kind: "spell", id: 9, revision: 2 } }] } }]));
+});
+
 test("a destination changed during a slow read offers only that destination's presets and keeps the draft", async () => {
   const user = userEvent.setup();
   const slow = Promise.withResolvers<void>();

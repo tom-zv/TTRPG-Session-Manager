@@ -338,8 +338,8 @@ test("A library preset replaces the named concentration from an older board and 
   expect(await journal()).toHaveLength(actions);
 });
 
-test("A book spell applied by hand keeps what the engine works out for it, follows the slot, and is listed only to who can read it", async () => {
-  const { player, send, scope, start, host, stored, refuse } = await table();
+test("A book spell applied by hand follows the slot, is listed only to who can read it, and is enforced only for the GM or a character that has it", async () => {
+  const { player, pc, send, scope, sheet, start, host, stored, refuse } = await table();
   const { results } = await import5eToolsSpells([{
     name: "Hex", source: "XPHB", level: 1, school: "E", time: [{ number: 1, unit: "bonus" }],
     range: { type: "point", distance: { type: "feet", amount: 90 } }, components: { v: true, s: true },
@@ -352,12 +352,19 @@ test("A book spell applied by hand keeps what the engine works out for it, follo
   const client = await start();
   const command = { type: "preset", source: 0, effect: { kind: "spell", id, revision: offered.revision }, targets: [targets[1]] } satisfies ApplicationIntent;
   await refuse(client, { ...command, castLevel: 10 });
-  // The guard has no such spell, and the GM hands it out all the same.
+  // Neither has the spell. A player only tracks it then, and the GM hands it out in full.
   await client.send(effect(command));
   await host.send(effect({ ...command, source: 2, castLevel: 5 }));
   const [mine, higher] = (await stored()).effects!.applications;
-  expect(mine).toMatchObject({ preset: command.effect, cast: { name: "hex", printing: "revised" }, clock: { remaining: 600 } });
+  expect(mine).toMatchObject({ preset: command.effect, clock: { remaining: 600 } });
+  expect(mine).not.toHaveProperty("cast");
   expect(higher).toMatchObject({ preset: command.effect, cast: { name: "hex", printing: "revised" }, clock: { remaining: 14400 } });
+  const { build, revisions } = await sheet();
+  await send("put", `/entities/${pc}/pc-sheet/build${scope}`, { expectedRevision: revisions.build, build: { ...build, spellSources: [
+    { id: "book", origin: { name: "Book" }, ability: "cha", spells: [{ id: "own", name: "Hex", spellId: id, level: 1, availability: "alwaysPrepared" }] },
+  ] } }, player.token).expect(200);
+  await client.send(effect({ ...command, overrides: { concentration: false } }));
+  expect((await stored()).effects!.applications.at(-1)).toMatchObject({ source: 0, cast: { name: "hex", printing: "revised" } });
 
   await send("put", `/spells/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   expect(await offers(player.token)).toEqual([]);

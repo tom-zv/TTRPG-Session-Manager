@@ -14,8 +14,9 @@ import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { effectAccess } from "src/api/compendium/effects/effectAccess.js";
 import { hasCampaignAccess } from "src/api/compendium/effects/effectModel.js";
-import { resolveEffect, type ResolvedEffect } from "src/api/compendium/effects/effectResolution.js";
+import { effectFrom, resolveEffect } from "src/api/compendium/effects/effectResolution.js";
 import { isEffectRef, validCastLevel } from "shared/domain/dnd5e/effects/effectRef.js";
+import type { Application } from "src/api/compendium/effects/spellApplication.js";
 import { matches } from "src/api/compendium/effects/effectSuggestions.js";
 import type { UserDB } from "src/api/users/types.js";
 import { dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
@@ -108,7 +109,7 @@ export function definition(input: unknown): CompositionDefinition {
   return data;
 }
 
-function checkRules(effect: StartingEffect, { preset, variantKey }: Pick<ResolvedEffect, "preset" | "variantKey">, concentrating: Set<string>) {
+function checkRules(effect: StartingEffect, { preset, variantKey }: Pick<Application, "preset" | "variantKey">, concentrating: Set<string>) {
   const hasSource = typeof effect.source === "object";
   function resolve(overrides?: EffectOverrides) {
     const result = resolveEffectSnapshot(preset, { variantKey, overrides });
@@ -170,7 +171,16 @@ async function dependencies(db: PoolConnection, user: User, campaignId: number |
       if (bindings.length > 1 || !await viewer.canReadSource?.(db, viewer, source, bindings[0])) return "missing";
     }
     if (effect.effect.revision !== found.origin.revision) changed = true;
-    else if (validate) checkRules(effect, found, concentrating);
+    else if (!found.applied) {
+      if (validate) throw invalid();
+      changed = true;
+    } else if (validate) {
+      checkRules(effect, found.applied, concentrating);
+      const { source } = effect;
+      const acting = typeof source === "object" ? data.members.find(member => member.key === source.key)! : undefined;
+      // Without a campaign a character has no sheet to ask. Every use asks again in its own.
+      if (campaignId !== null || acting?.role !== "pc") await effectFrom(db, viewer, found, acting?.templateId ?? null, effect);
+    }
   }
   if (validate) {
     for (const effect of effects) if (effect.type === "manual") checkRules(effect, { preset: { name: effect.name } }, concentrating);

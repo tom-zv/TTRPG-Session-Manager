@@ -159,7 +159,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
 
   function leave(effect: LeftEffect, rows: readonly ResolvedRow[]) {
     const applied: Application | undefined = effect.kind === "spell" ? use.spell && spellApplication(use.spell, { castLevel: use.castLevel, variant: effect.variant })
-      : { preset: { name: use.name, category: "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
+      : { ...(use.spell && { origin: { kind: "spell", id: use.spell.id, revision: use.spell.revision } }),
+        preset: { name: use.name, category: "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
     if (!applied) throw new ConflictError("This spell leaves no such effect.");
     const { preset } = applied;
     const { conditions = [] } = preset;
