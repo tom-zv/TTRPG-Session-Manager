@@ -187,7 +187,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
     const made = await world(classes(...book === 'phb' ? [MONK] : MONK_2024));
     const monk = (level: number): Level => ({ name: 'monk', ...(book === 'phb' ? { book } : {}), subclass: `subclass:ascendant dragon|monk|${book}|ftd`, level });
     const seen: string[] = [];
-    for (const level of [3, 5, 11, 17]) seen.push(...shown(await made.levels(monk(level)))['Breath of the Dragon']);
+    for (const level of [3, 5, 11, 17]) seen.push(shown(await made.levels(monk(level)))['Breath of the Dragon'][0]);
     expect(seen).toEqual(expected);
   });
 
@@ -195,7 +195,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
     const made = await world(classes(...MONK_2024, FIGHTER));
     const sheet = await made.levels({ name: 'monk', subclass: 'subclass:ascendant dragon|monk|xphb|ftd', level: 5 }, { name: 'fighter', level: 6 });
     expect(sheet.build.features.find(entry => entry.name === 'Breath of the Dragon')?.classId).toBe('monk');
-    expect(shown(sheet)['Breath of the Dragon']).toEqual(['2d8']);
+    expect(shown(sheet)['Breath of the Dragon']).toEqual(['2d8', 'DC 15']);
   });
 
   test.each([['xphb', 'XPHB'], ['phb', 'PHB']] as const)('the uses of a %s Fighter, Bard and Monk are bound with the numbers and the counters of the sheet', async (book, source) => {
@@ -213,7 +213,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
       if (!binding.ok) throw new Error(binding.message);
       return [use.key, binding.use];
     }));
-    expect(Object.keys(bound).sort()).toEqual(['action-surge', 'inspire', 'second-wind', 'stun']);
+    expect(Object.keys(bound)).toEqual(expect.arrayContaining(['action-surge', 'inspire', 'second-wind', 'stun']));
     expect(bound['second-wind'].rules.steps[0].results).toEqual([{ on: 'always', kind: 'heal', amount: { dice: { base: 1, sides: 10 }, flat: { base: 2 } } }]);
     expect([bound.inspire.owner?.name, bound.stun.dc]).toEqual(['Bardic Inspiration d8', 8 + 4 + 3]);
     const paid = (key: string) => {

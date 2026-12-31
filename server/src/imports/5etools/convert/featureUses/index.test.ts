@@ -55,6 +55,7 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
         return [...valid.ok ? [] : [`${key}: ${JSON.stringify(valid)}`], ...lists.length ? [] : [`${key}: nobody holds it`], ...unpaid, ...unshown(key, content.metadata)];
       }
       // `classFeature:turn undead|cleric|xphb|2|xphb`: whatever that class prints, with its counters and its other uses.
+      // A subclass feature may also name what its own subclass has.
       const [, ...family] = /\|([^|]+)\|([^|]+)\|/.exec(key)!;
       const classRows = (of: string) => rows.filter(row => row.key === `class:${of}` || row.key.startsWith("classFeature:") && row.key.includes(`|${of}|`));
       const kin = classRows(family.join("|"));

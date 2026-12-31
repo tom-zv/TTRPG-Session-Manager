@@ -136,7 +136,7 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:raging elements|barbarian|xphb|elements|wow|3|wow": [dc(["con"], "Raging Elements"), attack(["con"], "Icefury")],
   // FTD p. 13: two rolls of the Martial Arts die, three from level 11. The PHB and the XPHB Monk both take it.
   "subclassFeature:breath of the dragon|monk|phb|ascendant dragon|ftd|3|ftd": [
-    { kind: "dice", by: "classLevel", facesFrom: "martialArts", steps: [{ level: 3, count: 2 }, { level: 11, count: 3 }] }],
+    { kind: "dice", by: "classLevel", facesFrom: "martialArts", steps: [{ level: 3, count: 2 }, { level: 11, count: 3 }] }, dc(["wis"])],
   "classFeature:divine spark|cleric|xphb|2|xphb": [byClass(8, [[2, 1], [7, 2], [13, 3], [18, 4]], { plus: "wis" }), spellDc("wis")],
   "classFeature:turn undead|cleric|xphb|2|xphb": [spellDc("wis")],
   "classFeature:channel divinity: turn undead|cleric|phb|2|phb": [spellDc("wis")],
@@ -240,7 +240,8 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "classFeature:monk's focus|monk|xphb|2|xphb": [dc(["wis"])],
   "classFeature:ki|monk|phb|2|phb": [dc(["wis"])],
   "subclassFeature:tranquility|monk|phb|open hand|phb|11|phb": [dc(["wis"])],
-  "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow": [dc(["wis"])],
+  "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow": [
+    { kind: "dice", label: "Cinnamon Dragon", by: "classLevel", facesFrom: "martialArts", steps: [{ level: 6, count: 4 }] }, dc(["wis"])],
   "classFeature:cunning strike|rogue|xphb|5|xphb": [dc(["dex"])],
   // Each effect of a Cunning Strike has its own record, and saves against the DC of that feature.
   "classFeature:poison (cost: 1d6)|rogue|xphb|5|xphb": [dc(["dex"])],

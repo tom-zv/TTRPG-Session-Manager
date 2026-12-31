@@ -654,6 +654,55 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "redirect",
+     "cost": {
+      "pool": "focus-points",
+      "amount": 1
+     },
+     "name": "Redirect the Attack",
+     "note": "After Deflect Attacks left no damage. Within 5 feet for a melee attack, else within 60 feet and not behind Total Cover. The type is the attack's.",
+     "steps": [
+      {
+       "test": {
+        "kind": "save",
+        "ability": "dex"
+       },
+       "results": [
+        {
+         "on": "landed",
+         "kind": "damage",
+         "amount": {
+          "printed": true
+         },
+         "damageTypes": [
+          "acid",
+          "bludgeoning",
+          "cold",
+          "fire",
+          "force",
+          "lightning",
+          "necrotic",
+          "piercing",
+          "poison",
+          "psychic",
+          "radiant",
+          "slashing",
+          "thunder"
+         ]
+        }
+       ],
+       "targets": {
+        "who": "creatures",
+        "count": {
+         "base": 1
+        }
+       }
+      }
+     ]
+    }
+   ],
    "monkRule": "deflect",
    "featureValues": [
     {
@@ -1243,6 +1292,48 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "patient",
+     "cost": {
+      "pool": "focus-points",
+      "amount": 1
+     },
+     "name": "Patient Defense",
+     "note": "Disengage and Dodge. Without Focus it is Disengage alone.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "self"
+       }
+      }
+     ],
+     "effect": {
+      "duration": {
+       "kind": "nextTurn",
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "endsWhen": [
+       "sourceIncapacitated"
+      ],
+      "reminders": [
+       {
+        "text": "Dodge: attack rolls against you have Disadvantage if you see the attacker, and your Dexterity saves have Advantage. Lost at Speed 0.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "consumes": [
     {
      "amount": 1,

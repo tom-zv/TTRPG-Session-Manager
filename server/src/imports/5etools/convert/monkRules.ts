@@ -36,7 +36,8 @@ const values: Partial<Record<PcMonkRule, PcCatalogFeatureValue[]>> = {
   oldHealing: [dice(3, 1, "wis")], oldHarm: [dice(3, 1, "wis")], oldRevive: [revival],
   arms: [dice(3, 2), dc], blade: [{ ...dice(6, 1), label: "Deft Strike" }], reaping: [dc], longDeath: [dc],
   bolt: [dice(3, 1, "dex")], arc: [dc], sunburst: [dc], quickened: [dice(4, 1, "proficiency")],
-  oldTechnique: [dc], oldPalm: [dc], wyrm: [dc],
+  oldTechnique: [dc], oldPalm: [dc], wyrm: [dc], ascendant: [dc], focused: [dc], frenzy: [dc],
+  heightened: [{ ...dice(10, 2), label: "Patient Defense" }], healingFlurry: [dice(11, 1, "wis")], epitome: [dice(17, 1)],
 };
 
 export function applyMonkRules(row: PcCatalogImportRow, weapons: WeaponPools): void {
