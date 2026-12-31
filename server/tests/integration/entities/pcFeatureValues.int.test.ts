@@ -213,14 +213,14 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
       if (!binding.ok) throw new Error(binding.message);
       return [use.key, binding.use];
     }));
-    expect(Object.keys(bound).sort()).toEqual(['inspire', 'second-wind', 'stun']);
+    expect(Object.keys(bound).sort()).toEqual(['action-surge', 'inspire', 'second-wind', 'stun']);
     expect(bound['second-wind'].rules.steps[0].results).toEqual([{ on: 'always', kind: 'heal', amount: { dice: { base: 1, sides: 10 }, flat: { base: 2 } } }]);
     expect([bound.inspire.owner?.name, bound.stun.dc]).toEqual(['Bardic Inspiration d8', 8 + 4 + 3]);
     const paid = (key: string) => {
       const { command } = bound[key];
       return command?.kind === 'spendPool' ? [sheet.build.pools.find(pool => pool.id === command.poolId)?.resourceKey, command.amount] : undefined;
     };
-    expect(['second-wind', 'inspire', 'stun'].map(paid)).toEqual([['second-wind', 1], ['bardic-inspiration', 1], [book === 'phb' ? 'ki-points' : 'focus-points', 1]]);
+    expect(['second-wind', 'action-surge', 'inspire', 'stun'].map(paid)).toEqual([['second-wind', 1], ['action-surge', 1], ['bardic-inspiration', 1], [book === 'phb' ? 'ki-points' : 'focus-points', 1]]);
   });
 
   test.each([['xphb', 'XPHB'], ['phb', 'PHB']] as const)('a %s Cleric and Paladin pays each use from the counter of its own class, and the better touch comes with its level', async (book, source) => {
