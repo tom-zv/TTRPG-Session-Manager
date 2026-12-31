@@ -34,10 +34,28 @@ vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/cho
 
 const cached = existsSync(join(pinnedData, "class/index.json"));
 
-/** What an import key says of its owner: `subclassFeature:name|class|book|subclass|its book|level|book`, a class feature without the subclass. */
+interface OptionRecord { name: string; source: string; featureType: string[]; prerequisite?: { level?: { level: number } }[] }
+const optionRecords = cached ? (JSON.parse(readFileSync(join(pinnedData, "optionalfeatures.json"), "utf8")) as { optionalfeature: OptionRecord[] }).optionalfeature : [];
+/** The subclass that takes options of a family, by the book of the option. */
+const TAKERS: { [family: string]: { [book: string]: string } } = {
+  "MV:B": { phb: "phb|battle master|phb", tce: "phb|battle master|phb", xphb: "xphb|battle master|xphb", wow: "xphb|battle master|xphb" },
+  RN: { tce: "phb|rune knight|tce" }, AS: { xge: "phb|arcane archer|xge", au: "xphb|arcane archer|au" },
+};
+
+/**
+ * What an import key says of its owner: `subclassFeature:name|class|book|subclass|its book|level|book`, a class feature without the subclass.
+ * An option (`optionalFeature:name|book`) names none: a Fighter takes it at the first level it can be had.
+ */
 interface Wanted { key: string; klass: string; book: string; subclass?: string; level: number }
 function wanted(key: string): Wanted {
   const [kind, rest] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1).split("|").map(decodeURIComponent)];
+  if (kind === "optionalFeature") {
+    const record = optionRecords.find(row => row.name.toLowerCase() === rest[0] && row.source.toLowerCase() === rest[1]);
+    const taker = record?.featureType.map(family => TAKERS[family]?.[rest[1]]).find(found => found);
+    if (cached && !taker) throw new Error(`${key}: this test knows nobody who takes it.`);
+    const [book, ...subclass] = (taker ?? "").split("|");
+    return { key, klass: "fighter", book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? 3 };
+  }
   if (kind !== "classFeature" && kind !== "subclassFeature") throw new Error(`${key}: this test makes no character that holds a ${kind}.`);
   const [, klass, book, ...more] = rest;
   return { key, klass, book, level: Number(more.at(-2)), ...(kind === "subclassFeature" && { subclass: `${more[0]}|${more[1]}` }) };
@@ -67,7 +85,8 @@ const HERO = 0;
 
 async function importedClass(wantedOne: Wanted) {
   const { file, record, subclass } = printed(wantedOne);
-  const app = await classWorld(() => pinnedClasses([file, record.source, ...subclass ? [`${subclass.shortName}|${subclass.source}`] : []]));
+  const app = await classWorld(() => pinnedClasses([file, record.source, ...subclass ? [`${subclass.shortName}|${subclass.source}`] : []]), undefined,
+    optionRecords.filter(row => row.featureType.some(family => Object.hasOwn(TAKERS, family))));
   const klass = await app.named("class", record.name, record.source);
   const own = subclass && await app.named("subclass", subclass.name, subclass.source);
   const { templateId } = ((await asToken(app.http.post("/api/dnd5e/entities"), app.gm.token)
@@ -79,9 +98,10 @@ async function importedClass(wantedOne: Wanted) {
 async function chosen({ options }: Awaited<ReturnType<typeof importedClass>>, uses: readonly Wanted[]) {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id, import_key FROM dnd5e.pc_catalog_options");
   const ids = new Map((rows as { id: number; import_key: string }[]).map(row => [row.import_key, row.id]));
-  return uses.flatMap(({ key }) => {
+  return uses.flatMap(({ key, level }) => {
     const id = ids.get(key), target = id === undefined ? undefined : options.get(id);
-    const [asked] = [...options.values()].flatMap(owner => owner.choices.flatMap(choice => choice.kind === "catalog" && choice.options.some(row => row.id === id) ? [{ owner, choice }] : []));
+    const [asked] = [...options.values()].flatMap(owner => owner.choices.flatMap(choice => choice.kind === "catalog" && choice.options.some(row => row.id === id)
+      || choice.kind === "optionalFeature" && choice.level === level && choice.filter.families.some(family => target?.families?.includes(family)) ? [{ owner, choice }] : []));
     return asked && target ? [{ key, target, ...asked }] : [];
   });
 }

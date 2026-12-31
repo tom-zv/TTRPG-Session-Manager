@@ -18,9 +18,9 @@ export type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
 type Item = { option: PcCatalogOptionDetail; featureId?: string; editChoices?: boolean };
 
 /** Imports the classes the case takes and saves the choices through the client's real preview. */
-export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1]) {
+export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1], optionalFeatures: object[] = []) {
   const classFile = classes();
-  const made = await pinnedWorld({ classFile }, earlier);
+  const made = await pinnedWorld({ classFile, optionalFeatures }, earlier);
   /** What the last preview said its save removes. */
   const removed: string[] = [];
   const options = new Map<number, PcCatalogOptionDetail>();
@@ -31,7 +31,7 @@ export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>
   await readAll();
   /** Imports the classes as they are now, over what `earlier` gave. */
   const reimport = async () => {
-    await made.load({ classFile });
+    await made.load({ classFile, optionalFeatures });
     await readAll();
   };
   const held = (sheet: PcSheet) => sheet.build.features.map(feature => feature.name);

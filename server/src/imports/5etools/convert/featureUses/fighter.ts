@@ -1,5 +1,8 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import type { ClassUses } from "./shared.js";
+import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
+import { defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
+import { effect, gives, saves, self, some } from "./martial.js";
+import { one, type ClassUses } from "./shared.js";
 
 const secondWind: FeatureUse = {
   key: "second-wind", name: "Second Wind", timing: "bonus action", cost: { pool: "second-wind", amount: 1 },
@@ -11,10 +14,181 @@ const actionSurge = (note: string): FeatureUse => ({
   steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "extraAction" }] }],
 });
 
+type Effect = NonNullable<FeatureUse["effect"]>;
+const YOUR_TURN = next("source", "start");
+const YOUR_NEXT = next("source", "end");
+const printed = { printed: true } as const;
+const once = (text: string, duration = YOUR_TURN): Effect => ({ duration, ...remind(`${text} End this once it is rolled.`) });
+
+const rally: FeatureUse = {
+  key: "heroic-rally", name: "Heroic Rally", limit: "turn", note: "At the start of your turn, with 1 Hit Point or more and at most half of them. 5 plus your Constitution modifier.",
+  steps: [gives(self, { kind: "heal", amount: "byHand" })],
+};
+const eldritchStrike: FeatureUse = {
+  key: "eldritch-strike", name: "Eldritch Strike", note: "On a hit with a weapon.",
+  steps: [gives(one, effect)], effect: once("Disadvantage on its next save against a spell that the Fighter casts.", YOUR_NEXT),
+};
+
+const psiDie = { pool: "psionic-energy-dice", amount: 1 };
+const psionicStrike: FeatureUse = {
+  key: "psionic-strike", name: "Psionic Strike", cost: psiDie, limit: "turn", note: "On your turn, right after a weapon attack of yours damages a creature within 30 feet.",
+  steps: [gives(one, { kind: "damage", damageTypes: ["force"], amount: printed })],
+};
+const thrust: FeatureUse = {
+  key: "thrust", name: "Telekinetic Thrust", with: "psionic-strike", note: "Or move it up to 10 feet along the ground instead: then end the effect.",
+  steps: [saves("str", { who: "affected" }, effect)], effect: { duration: manual, ...impose("prone") },
+};
+const guardedMind: FeatureUse = {
+  key: "guarded-mind", name: "Guarded Mind", cost: psiDie, note: "At the start of your turn. End every effect that charms or frightens you.",
+  steps: [gives(self, { kind: "end", conditions: ["charmed", "frightened"] })],
+};
+const bulwark: FeatureUse = {
+  key: "bulwark", name: "Bulwark of Force", timing: "bonus action", cost: { pool: "bulwark-of-force", amount: 1 },
+  note: "As many within 30 feet as your Intelligence modifier, at least one. You can be one of them.",
+  steps: [gives(some, effect)], effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind("Half Cover.") },
+};
+
+/** A maneuver costs one die. That of a hit goes into the attack's damage. */
+const maneuver = (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "timing" | "note" | "effect">): FeatureUse =>
+  ({ key, name, cost: { pool: "superiority-dice", amount: 1 }, ...more, steps });
+const HIT = "On a hit. Add the die to the attack's damage.";
+const trip = maneuver("trip", "Trip Attack", [saves("str", one, effect)], { note: `${HIT} Large or smaller.`, effect: { duration: manual, ...impose("prone") } });
+const menacing = maneuver("menacing", "Menacing Attack", [saves("wis", one, effect)], { note: HIT, effect: { duration: YOUR_NEXT, ...impose("frightened") } });
+const goading = maneuver("goading", "Goading Attack", [saves("wis", one, effect)],
+  { note: HIT, effect: { duration: YOUR_NEXT, ...remind("Disadvantage on attack rolls against anybody but the Fighter.") } });
+const distracting = maneuver("distracting", "Distracting Strike", [gives(one, effect)],
+  { note: HIT, effect: once("Advantage on the next attack roll against it by anybody but the Fighter.") });
+const baitAndSwitch = maneuver("bait", "Bait and Switch", [gives(one, effect)], {
+  note: "On your turn, for 5 feet of movement: swap places with a willing creature within 5 feet that is not Incapacitated. Choose which of you two gets the AC.",
+  effect: { duration: YOUR_TURN, ...remind("AC higher by the die that was rolled.") } });
+
+/** One Arcane Shot a turn, whichever it is. */
+const shot = (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "note" | "effect"> = {}): FeatureUse =>
+  ({ key, name, cost: { pool: "arcane-shot", amount: 1 }, limit: "turn", ...more, note: `On a hit. One Arcane Shot a turn.${more.note ? ` ${more.note}` : ""}`, steps });
+const hurts = (type: string) => ({ on: "always", kind: "damage", damageTypes: [type], amount: printed } satisfies UseResult);
+/** The hit's own extra damage, which no save lessens, and what a failed save adds. */
+const pierced = (type: string, ability: "str" | "con" | "wis" | "cha"): UseStep =>
+  ({ targets: one, test: { kind: "save", ability }, results: [hurts(type), { on: "landed", ...effect }] });
+const banished: Effect = { duration: next("target", "end"), ...impose("incapacitated"), ...remind("Banished, Speed 0. Comes back to its space or the nearest free one when this ends.") };
+const beguiled: Effect = { duration: YOUR_TURN, ...impose("charmed"), ...remind("Ends if the one who charms it attacks it, damages it or makes it roll a save.") };
+const CHARMER = "Choose who charms it:";
+
+const rune = (key: string, name: string, more: Pick<FeatureUse, "timing" | "note" | "effect">, steps: UseStep[] = [gives(self, effect)]): FeatureUse =>
+  ({ key, name, cost: { pool: key, amount: 1 }, ...more, steps });
+
 export const fighter: ClassUses = {
   "classFeature:second wind|fighter|xphb|1|xphb": [secondWind],
   "classFeature:second wind|fighter|phb|1|phb": [secondWind],
   "classFeature:second wind|warrior sidekick|tce|2|tce": [secondWind],
   "classFeature:action surge|fighter|xphb|2|xphb": [actionSurge("On your turn, and once a turn. Not for the Magic action.")],
   "classFeature:action surge|fighter|phb|2|phb": [actionSurge("On your turn, and once a turn.")],
+
+  "subclassFeature:survivor|fighter|xphb|champion|xphb|18|xphb": [rally],
+  "subclassFeature:survivor|fighter|phb|champion|phb|18|phb": [rally],
+  "subclassFeature:eldritch strike|fighter|xphb|eldritch knight|xphb|10|xphb": [eldritchStrike],
+  "subclassFeature:eldritch strike|fighter|phb|eldritch knight|phb|10|phb": [eldritchStrike],
+
+  "subclassFeature:psionic strike|fighter|xphb|psi warrior|xphb|3|xphb": [psionicStrike],
+  "subclassFeature:psionic strike|fighter|phb|psi warrior|tce|3|tce": [psionicStrike],
+  "subclassFeature:telekinetic thrust|fighter|xphb|psi warrior|xphb|7|xphb": [thrust],
+  "subclassFeature:telekinetic thrust|fighter|phb|psi warrior|tce|7|tce": [thrust],
+  "subclassFeature:guarded mind|fighter|xphb|psi warrior|xphb|10|xphb": [guardedMind],
+  "subclassFeature:guarded mind|fighter|phb|psi warrior|tce|10|tce": [guardedMind],
+  "subclassFeature:bulwark of force|fighter|xphb|psi warrior|xphb|15|xphb": [bulwark],
+  "subclassFeature:bulwark of force|fighter|phb|psi warrior|tce|15|tce": [{ ...bulwark, note: `${bulwark.note} You must see the others.` }],
+
+  "subclassFeature:group recovery|fighter|xphb|banneret|frhof|3|frhof": [{
+    key: "group-recovery", name: "Group Recovery", cost: { pool: "group-recovery", amount: 1 },
+    note: "As Second Wind heals you. As many allies within 30 feet, from Fighter level 18 within 60, as your Charisma modifier, at least one.",
+    steps: [gives(some, { kind: "heal", amount: printed })],
+  }],
+  "subclassFeature:team tactics|fighter|xphb|banneret|frhof|7|frhof": [{
+    key: "team-tactics", name: "Team Tactics", with: "group-recovery", steps: [gives({ who: "affected" }, effect)],
+    effect: { duration: YOUR_TURN, ...remind("Advantage on attack rolls, ability checks and saves.") },
+  }],
+  "subclassFeature:rallying cry|fighter|phb|purple dragon knight (banneret)|scag|3|scag": [{
+    key: "rallying-cry", name: "Rallying Cry", with: "second-wind", note: "Up to three allies within 60 feet who see or hear you. As many as your Fighter level.",
+    steps: [gives({ who: "creatures", count: { base: 3 } }, { kind: "heal", amount: "byHand" })],
+  }],
+  "subclassFeature:reclaim potential|fighter|phb|echo knight|egw|15|egw": [{
+    key: "reclaim", name: "Reclaim Potential", cost: { pool: "reclaim-potential", amount: 1 }, note: "When damage destroys your echo and you have no temporary Hit Points.",
+    steps: [gives(self, { kind: "tempHp", amount: printed })],
+  }],
+  "subclassFeature:fighting spirit|fighter|phb|samurai|xge|3|xge": [{
+    key: "fighting-spirit", name: "Fighting Spirit", timing: "bonus action", cost: { pool: "fighting-spirit", amount: 1 },
+    note: "Advantage on your weapon attack rolls this turn. 5 temporary Hit Points, at Fighter level 10 10 and at 15 15.",
+    steps: [gives(self, { kind: "tempHp", amount: "byHand" })],
+  }],
+  "subclassFeature:unwavering mark|fighter|phb|cavalier|xge|3|xge": [{
+    key: "mark", name: "Unwavering Mark", note: "On a hit with a melee weapon.", steps: [gives(one, effect)],
+    effect: { duration: YOUR_NEXT, endsWhen: ["sourceDead", "sourceIncapacitated"], reminders: [
+      { context: "active", text: "Within 5 feet of the Cavalier: Disadvantage on attack rolls against anybody else. Ends when somebody else marks it." },
+      { context: "active", text: "If it damages anybody but the Cavalier, they can make their special attack with a Bonus Action on their next turn." }] },
+  }],
+  "subclassFeature:ferocious charger|fighter|phb|cavalier|xge|15|xge": [{
+    key: "charge", name: "Ferocious Charger", limit: "turn", note: "On your turn, on a hit right after 10 feet or more in a straight line.",
+    steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") },
+  }],
+
+  "subclassFeature:giant's might|fighter|phb|rune knight|tce|3|tce": [{
+    key: "giants-might", name: "Giant's Might", timing: "bonus action", cost: { pool: "giant-s-might", amount: 1 }, steps: [gives(self, effect)],
+    effect: { duration: minutes(1), reminders: [
+      { context: "active", text: "Large if there is room. From Fighter level 18 it can be Huge, with 5 feet more reach." },
+      { context: "active", text: "Advantage on Strength checks and saves. Once on each of your turns a hit with a weapon or Unarmed Strike deals 1d6 more, at Fighter level 10 1d8 and at 18 1d10." }] },
+  }],
+  "optionalFeature:fire rune|tce": [rune("fire-rune", "Fire Rune", { note: "On a hit with a weapon.",
+    effect: { duration: minutes(1), ...impose("restrained"), ...repeat("str"), ...remind("2d6 Fire damage at the start of its turn.", "start") } }, [
+    { targets: one, test: { kind: "save", ability: "str" }, results: [{ on: "always", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }, { on: "landed", ...effect }] },
+    { when: ["targetTurnStart"], ...gives({ who: "affected" }, { kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }) },
+  ])],
+  "optionalFeature:frost rune|tce": [rune("frost-rune", "Frost Rune", { timing: "bonus action",
+    effect: { duration: minutes(10), ...remind("+2 on Strength and Constitution checks and saves.") } })],
+  "optionalFeature:hill rune|tce": [rune("hill-rune", "Hill Rune", { timing: "bonus action", effect: { duration: minutes(1), ...defend({ resist: WEAPON_DAMAGE }) } })],
+  "optionalFeature:stone rune|tce": [rune("stone-rune", "Stone Rune", { timing: "reaction", note: "When a creature you see ends its turn within 30 feet.",
+    effect: { duration: minutes(1), ...impose("charmed", "incapacitated"), ...repeat("wis"), ...remind("Speed 0.") } }, [saves("wis", one, effect)])],
+  "optionalFeature:storm rune|tce": [rune("storm-rune", "Storm Rune", { timing: "bonus action", effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"],
+    ...remind("Reaction: an attack roll, save or ability check of yours, or of somebody you see within 60 feet, gets Advantage or Disadvantage.") } })],
+
+  "optionalFeature:trip attack|xphb": [trip],
+  "optionalFeature:trip attack|phb": [trip],
+  "optionalFeature:menacing attack|xphb": [menacing],
+  "optionalFeature:menacing attack|phb": [menacing],
+  "optionalFeature:goading attack|xphb": [goading],
+  "optionalFeature:goading attack|phb": [goading],
+  "optionalFeature:distracting strike|xphb": [distracting],
+  "optionalFeature:distracting strike|phb": [distracting],
+  "optionalFeature:bait and switch|xphb": [baitAndSwitch],
+  "optionalFeature:bait and switch|tce": [baitAndSwitch],
+  "optionalFeature:evasive footwork|xphb": [maneuver("footwork", "Evasive Footwork", [gives(self, effect)], { timing: "bonus action", note: "Disengage is part of it.",
+    effect: { duration: YOUR_TURN, ...remind("AC higher by the die that was rolled.") } })],
+  "optionalFeature:rally|xphb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: "byHand" })], { timing: "bonus action",
+    note: "An ally within 30 feet who sees or hears you. The die plus half your Fighter level, rounded down." })],
+  "optionalFeature:rally|phb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: printed })], { timing: "bonus action", note: "A friendly creature that sees or hears you." })],
+  "optionalFeature:battle shout|wow": [maneuver("battle-shout", "Battle Shout", [gives(some, effect)], { timing: "bonus action", note: "Allies within 30 feet who hear you.",
+    effect: { duration: YOUR_TURN, ...remind("Its next melee hit deals one Superiority Die more. End this once it is rolled.") } })],
+  "optionalFeature:demoralizing shout|wow": [maneuver("demoralizing-shout", "Demoralizing Shout", [gives(some, effect)], { timing: "bonus action", note: "Enemies within 30 feet who hear you.",
+    effect: { duration: YOUR_NEXT, ...remind("Its next melee hit on anybody but the one who shouted deals one Superiority Die less. End this once it is rolled.") } })],
+  "optionalFeature:mortal strike|wow": [maneuver("mortal-strike", "Mortal Strike", [gives(one, effect)], { note: HIT, effect: { duration: YOUR_NEXT, ...remind("Regains no Hit Points.") } })],
+  "optionalFeature:heroic leap|wow": [maneuver("heroic-leap", "Heroic Leap", [saves("str", some, { kind: "damage", damageTypes: ["bludgeoning"], amount: printed, half: true })],
+    { timing: "bonus action", note: "Jump as many feet as your Strength score. Everybody within 5 feet of where you land." })],
+
+  "optionalFeature:banishing arrow|xge": [shot("banishing", "Banishing Arrow", [saves("cha", one, effect)], { note: "From Fighter level 18 the hit deals 2d6 Force damage more.", effect: banished })],
+  "optionalFeature:beguiling arrow|xge": [shot("beguiling", "Beguiling Arrow", [pierced("psychic", "wis")], { note: `${CHARMER} an ally within 30 feet of it.`, effect: beguiled })],
+  "optionalFeature:bursting arrow|xge": [shot("bursting", "Bursting Arrow", [gives(some, hurts("force"))], { note: "The target and everybody else within 10 feet of it." })],
+  "optionalFeature:enfeebling arrow|xge": [shot("enfeebling", "Enfeebling Arrow", [pierced("necrotic", "con")], { effect: { duration: YOUR_TURN, ...remind("Its weapon attacks deal half damage.") } })],
+  "optionalFeature:grasping arrow|xge": [shot("grasping", "Grasping Arrow", [
+    { targets: one, test: null, results: [hurts("poison"), { on: "always", ...effect }] },
+    { when: ["trigger"], ...gives({ who: "affected" }, { kind: "damage", damageTypes: ["slashing"], amount: printed }) },
+  ], { effect: { duration: minutes(1), reminders: [
+    { context: "active", text: "Speed 10 feet lower. The first time on each turn that it moves without teleporting it takes the Slashing damage. Ends when the archer uses this option again." },
+    { context: "active", text: "An action of it or of anybody who reaches it: Strength (Athletics) against the Arcane Shot DC to end this." }] } })],
+  "optionalFeature:shadow arrow|xge": [shot("shadow", "Shadow Arrow", [pierced("psychic", "wis")], { effect: { duration: YOUR_TURN, ...remind("Sees nothing farther than 5 feet away.") } })],
+  "optionalFeature:banishing shot|au": [shot("banishing", "Banishing Shot", [pierced("psychic", "cha")], { effect: banished })],
+  "optionalFeature:beguiling shot|au": [shot("beguiling", "Beguiling Shot", [pierced("psychic", "wis")], { note: `${CHARMER} you or an ally within 30 feet of it.`, effect: beguiled })],
+  "optionalFeature:bursting shot|au": [shot("bursting", "Bursting Shot", [gives(some, hurts("force"))], { note: "The target and everybody within 10 feet of it." })],
+  "optionalFeature:enfeebling shot|au": [shot("enfeebling", "Enfeebling Shot", [pierced("necrotic", "con")], {
+    effect: { duration: next("target", "end"), ...impose("poisoned"), ...remind("Its hits deal less damage, by one roll of the Arcane Shot Die each.") } })],
+  "optionalFeature:grasping shot|au": [shot("grasping", "Grasping Shot", [pierced("slashing", "str")], { effect: { duration: minutes(1), ...impose("restrained"), reminders: [
+    { context: "active", text: "An action of it or of anybody who reaches it: Strength (Athletics) against the Arcane Shot DC to end this. Ends when the archer uses this option again." }] } })],
+  "optionalFeature:shadow shot|au": [shot("shadow", "Shadow Shot", [pierced("psychic", "wis")], { effect: { duration: next("target", "end"), ...impose("blinded") } })],
 };

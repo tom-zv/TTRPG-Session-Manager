@@ -71,6 +71,17 @@ const DICE_TABLES: Readonly<Record<string, PcCatalogDice[]>> = {
   "classFeature:inspiring help|expert sidekick|tce|11|tce": table([11, 1, 6], [20, 2, 6]),
 };
 
+/** A die of one size that grows, with an addend. */
+const growing = (steps: Array<[level: number, faces: Faces]>, extras?: ValueExtras): PcCatalogFeatureValue =>
+  ({ kind: "dice", by: "classLevel", steps: steps.map(([level, faces]) => ({ level, count: 1, faces })), ...extras });
+// The Superiority Die, the Psionic Energy Die and the Arcane Shot Die where a feature deals or gives what they show.
+const SUPERIORITY: Array<[number, Faces]> = [[3, 8], [10, 10], [18, 12]];
+const psionicStrike = [growing([[3, 6], [5, 8], [11, 10], [17, 12]], { plus: "int" })];
+const arrow = [byClass(6, [[3, 2], [18, 4]])];
+const arcaneDice = (count: number): PcCatalogFeatureValue =>
+  ({ kind: "dice", by: "classLevel", steps: ([[3, 6], [10, 8], [15, 10], [18, 12]] as const).map(([level, faces]) => ({ level, count, faces })) });
+const intDc = dc(["int"]), maneuverDc = dc(["str", "dex"]);
+
 const plusLevel = (level: number) => [byClass(10, [[level, 1]], { plus: "classLevel" })];
 const starForm = (level: number) => [byClass(8, [[level, 1], [10, 2]], { plus: "wis" })];
 const breath = (faces: Faces, steps: Steps) => [byCharacter(faces, steps, { label: "Breath Weapon" }), dc(["con"], "Breath Weapon")];
@@ -133,6 +144,32 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "classFeature:second wind|warrior sidekick|tce|2|tce": plusLevel(2),
   "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb": combatSuperiority,
   "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb": combatSuperiority,
+  "subclassFeature:psionic strike|fighter|xphb|psi warrior|xphb|3|xphb": psionicStrike,
+  "subclassFeature:psionic strike|fighter|phb|psi warrior|tce|3|tce": psionicStrike,
+  "subclassFeature:group recovery|fighter|xphb|banneret|frhof|3|frhof": [byClass(4, [[3, 1]], { plus: "classLevel" })],
+  "subclassFeature:reclaim potential|fighter|phb|echo knight|egw|15|egw": [byClass(6, [[15, 2]], { plus: "con" })],
+  "optionalFeature:trip attack|xphb": [maneuverDc],
+  "optionalFeature:trip attack|phb": [maneuverDc],
+  "optionalFeature:menacing attack|xphb": [maneuverDc],
+  "optionalFeature:menacing attack|phb": [maneuverDc],
+  "optionalFeature:goading attack|xphb": [maneuverDc],
+  "optionalFeature:goading attack|phb": [maneuverDc],
+  "optionalFeature:heroic leap|wow": [growing(SUPERIORITY), maneuverDc],
+  "optionalFeature:rally|phb": [growing(SUPERIORITY, { plus: "cha" })],
+  "optionalFeature:fire rune|tce": [dc(["con"])],
+  "optionalFeature:stone rune|tce": [dc(["con"])],
+  "optionalFeature:banishing arrow|xge": [intDc],
+  "optionalFeature:beguiling arrow|xge": [...arrow, intDc],
+  "optionalFeature:bursting arrow|xge": arrow,
+  "optionalFeature:enfeebling arrow|xge": [...arrow, intDc],
+  "optionalFeature:grasping arrow|xge": [...arrow, intDc],
+  "optionalFeature:shadow arrow|xge": [...arrow, intDc],
+  "optionalFeature:banishing shot|au": [arcaneDice(1), intDc],
+  "optionalFeature:beguiling shot|au": [arcaneDice(2), intDc],
+  "optionalFeature:bursting shot|au": [arcaneDice(2)],
+  "optionalFeature:enfeebling shot|au": [arcaneDice(2), intDc],
+  "optionalFeature:grasping shot|au": [arcaneDice(1), intDc],
+  "optionalFeature:shadow shot|au": [arcaneDice(1), intDc],
   "subclassFeature:telekinetic thrust|fighter|xphb|psi warrior|xphb|7|xphb": [dc(["int"])],
   "subclassFeature:telekinetic thrust|fighter|phb|psi warrior|tce|7|tce": [dc(["int"])],
   "subclassFeature:rune carver|fighter|phb|rune knight|tce|3|tce": [dc(["con"])],

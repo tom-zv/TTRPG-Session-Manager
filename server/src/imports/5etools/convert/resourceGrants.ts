@@ -760,6 +760,8 @@ export function consumption(
     unsupported(`Unresolved resource "${raw.name}" stays manual.`);
     return undefined;
   }
+  // Both Arcane Archers count it under this key. No other class has it.
+  if (key.startsWith("optionalFeature:") && Array.isArray(featureType) && featureType.includes("AS") && name === "arcane shot") return [{ resourceKey: "arcane-shot", amount }];
   const matches = resources.filter(resource => {
     const label = resource.label.toLowerCase();
     return label === name || aliases.get(name) === label || aliases.get(label) === name;

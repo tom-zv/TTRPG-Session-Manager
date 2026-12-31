@@ -2382,7 +2382,7 @@ describe("defenses and senses", () => {
     }, createSourceFilter({ only: ["XPHB", "BGG", "TCE"] }));
     expect(byName(rows, "Blind Fighting").content.metadata.senses).toEqual({ blindsight: 10 });
     expect(byName(rows, "Keenness of the Stone Giant").content.metadata.senseEffects).toEqual([{ sense: "darkvision", mode: "add", distance: 60 }]);
-    expect(byName(rows, "Stone Rune").content.metadata).toEqual({ senseEffects: [
+    expect(byName(rows, "Stone Rune").content.metadata).toMatchObject({ senseEffects: [
       { sense: "darkvision", mode: "absolute", distance: 120, conditionNote: expect.stringMatching(/wearing or carrying/) },
     ], resources: [expect.objectContaining({ key: "stone-rune" })] });
   });

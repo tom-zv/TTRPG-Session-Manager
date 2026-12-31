@@ -524,7 +524,7 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     expect(withManeuver.build.features.at(-1)?.poolIds).toEqual([superiorityPool.id]);
     expect(withManeuver.build.features.find(feature => feature.id === dice.id)?.poolIds).toEqual([superiorityPool.id]);
     expect(withManeuver.build.pools).toEqual(sheet.build.pools);
-    expect(withManeuver.build.features.at(-1)?.source.applied).toEqual(['consumes.superiority-dice']);
+    expect(withManeuver.build.features.at(-1)?.source.applied).toContain('consumes.superiority-dice');
 
     for (const pool of withManeuver.build.pools) {
       await made.command({ kind: 'spendPool', expected: expected(await made.read()), poolId: pool.id, amount: pool.resourceKey === 'second-wind' ? 4 : 1 }).expect(200);
@@ -563,7 +563,7 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     expect(byOption(sheet, superiority)).toEqual([expect.objectContaining({ classId: ID, poolIds: [pool.id] })]);
     for (const option of [ambush, trip]) {
       expect(byOption(sheet, option)).toEqual([expect.objectContaining({ classId: ID, from: { ref: `subclass:${ID}`, choice: maneuverKey },
-        poolIds: [pool.id], source: expect.objectContaining({ applied: ['consumes.superiority-dice'] }) })]);
+        poolIds: [pool.id], source: expect.objectContaining({ applied: expect.arrayContaining(['consumes.superiority-dice']) }) })]);
     }
     expect(sheet.calculated.pools.find(entry => entry.id === pool.id)).toMatchObject({ capacity: 4, current: 4 });
 
