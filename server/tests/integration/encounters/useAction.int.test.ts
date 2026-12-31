@@ -76,6 +76,22 @@ test("each use of a feature takes its own price from the counter, applies and is
   expect([await t.effects(), await t.left("breath")]).toEqual([[], 4]);
 });
 
+test("an amount by class level is saved in the Compendium, heals by the sheet's level, and stays as it was in the effect's later step", async () => {
+  const t = await useTable();
+  await t.send({ type: "setCurrentHp", values: { targetId: LIN, hp: 5 } });
+  const { featureCatalog, build } = await t.sheet(), stored = Object.values(featureCatalog ?? {}).flatMap(entry => entry?.uses ?? []).find(({ key }) => key === "vigor");
+  expect(stored?.steps[0].results[0]).toMatchObject({ amount: { plus: [{ of: "classLevel", times: 2 }] } });
+  const { level } = build.classes[0];
+  const vigor = await t.accept(t.use("vigor", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 2 * level }], effect: { kind: "own" } }));
+  expect([level, (await t.member(LIN)).currentHp, await t.left("breath")]).toEqual([5, 15, 3]);
+  const [{ id: applicationId, active }] = (await t.stored()).effects!.applications;
+  expect(active!.rules.steps.map(({ results: [result] }) => "amount" in result && result.amount)).toEqual([{ flat: { base: 10 } }, { flat: { base: 3 } }]);
+  await rebuild(t.lin, ({ classes }) => { classes[0].level = 4; });
+  await t.accept(t.request({ source: { kind: "laterStep", applicationId, moment: "casterTurnStart" }, payment: { kind: "none" }, rows: [t.row(LIN, undefined, { step: 1 })], totals: [{ step: 1, result: 0, amount: 3 }] }));
+  expect((await t.member(LIN)).tempHp).toBe(3);
+  expect(await t.undo(vigor)).toMatchObject({ ok: false });
+});
+
 test("a player's request with a feature waits for the GM and is paid once, and one from an older edition of it is refused", async () => {
   const t = await useTable();
   const stun = t.use("stun", { rows: [t.row(CAPTAIN)], effect: { kind: "own" } });

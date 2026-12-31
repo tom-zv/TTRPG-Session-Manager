@@ -1,4 +1,4 @@
-import type { EffectPreset } from "../../../../DTO/effects/types.js";
+import type { EffectPreset, EffectRules } from "../../../../DTO/effects/types.js";
 import type { LaterMoment, UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
 import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
 import type { UseOwner } from "../combat/effectsState.js";
@@ -127,15 +127,25 @@ export const stepsOf = ({ steps }: UseRules, source: UseSource) =>
 export const laterMoments = ({ steps }: UseRules): LaterMoment[] =>
   LATER_MOMENTS.filter(moment => steps.some(({ when }) => when?.includes(moment)));
 
+export interface VariantChoice { variants: { key: string; name: string }[]; asked: boolean; itself: boolean }
+/** How long it lasts and what ends it is nothing to tell the table. */
+const saysSomething = ({ conditions, changes, extraAction, saves, reminders }: EffectRules) =>
+  !!extraAction || [conditions, changes, saves, reminders].some(rows => rows?.length);
+
 /**
  * The variants the table chooses from beside the effect itself. None where the results name their own parts.
  * `asked`: the effect alone says too little to be meant by default. One that imposes a condition is.
- * An effect applied by hand has no steps, so there the table names every part itself.
+ * `itself`: the effect alone says something, so it is one of the choices. Without that, only the variants are.
+ * An effect applied by hand has no steps, so there the table names every part itself, and the bare one can be what its caster holds.
  */
-export function variantsOf({ steps, effect }: Pick<UseRules, "steps"> & { effect?: Pick<EffectPreset, "conditions" | "variants"> }): { variants: { key: string; name: string }[]; asked: boolean } | undefined {
+export function variantsOf({ steps, effect }: Pick<UseRules, "steps"> & { effect?: EffectRules & Pick<EffectPreset, "variants"> }): VariantChoice | undefined {
   const named = steps.some(({ results }) => results.some(row => row.kind === "effect" && row.variant !== undefined));
-  return !effect?.variants || named ? undefined : { variants: effect.variants, asked: !effect.conditions?.length };
+  return !effect?.variants || named ? undefined : { variants: effect.variants, asked: !effect.conditions?.length, itself: saysSomething(effect) };
 }
+
+/** Whether the table still has to say which part it is. */
+export const isUnchosen = (choice: VariantChoice | undefined, variant: string | null | undefined) =>
+  !!choice?.asked && (variant === undefined || variant === null && !choice.itself);
 
 /** The steps and the effect of one extra, or with -1 of the use itself. */
 export function partOf(rules: WholeRules, extra: number): UseRules {
@@ -188,7 +198,7 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
         const extra = extraAt(rules, row.step), part = rules.extras?.[extra];
         const effect: UseEffect | null = part ? { kind: "own", variant: part.variant } : intent.effect;
         if (!effect) break;
-        if (effect.kind === "own" && effect.variant === undefined && variantsOf(partOf(rules, extra))?.asked) open.push({ kind: "variant", step: row.step });
+        if (effect.kind === "own" && isUnchosen(variantsOf(partOf(rules, extra)), effect.variant)) open.push({ kind: "variant", step: row.step });
         resolved.effects.push({ ...leftEffect(effect, entry.variant), ...(part && { extra }), ...(own?.applies && { forced: true as const }) });
       }
     }

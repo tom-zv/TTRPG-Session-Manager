@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { validateSpellCast, type SpellCast, type SpellEffect } from "shared/domain/dnd5e/spellCast.js";
-import type { UseStep } from "shared/domain/dnd5e/useRules.js";
+import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
 import { validateFeatureUses, type FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { effectDuration, placeEffect, placeStep, removeEffect, STEP_SHAPES, stepToForm } from "./rulesForm.js";
+import { effectDuration, formToStep, placeEffect, placeStep, removeEffect, STEP_SHAPES, stepToForm } from "./rulesForm.js";
 
 const effect: SpellEffect = {
   duration: { kind: "manual" },
@@ -77,4 +77,25 @@ test("the printed number of a feature is a word in its form, and only a feature 
   };
   expect(placeStep(use, 0, form, { duration: "", validate })).toEqual({ ok: true, rules: use });
   expect(placeStep({ steps: use.steps }, 0, form, by())).toMatchObject({ ok: false, issues: [{ path: "results.0.amount.printed" }] });
+});
+
+const healing = (text: string) => formToStep({ ...STEP_SHAPES.healing, results: [{ ...STEP_SHAPES.healing.results[0], amount: text }] });
+
+test.each<[string, Amount, string]>([
+  ["Level", { plus: [{ of: "classLevel" }] }, "class level"],
+  ["1d8 + half level", { dice: { base: 1, sides: 8 }, plus: [{ of: "classLevel", times: 0.5 }] }, "1d8 + half class level"],
+  ["5 + 4x level + con", { flat: { base: 5 }, plus: [{ of: "classLevel", times: 4 }, { of: "con" }] }, "5 + 4 × class level + Constitution modifier"],
+  ["printed + Wisdom mod + proficiency", { printed: true, plus: [{ of: "wis" }, { of: "proficiency" }] }, "printed + Wisdom modifier + Proficiency Bonus"],
+])("a feature's amount is read as typed, and comes back from its own words: %s", (typed, amount, shown) => {
+  const step = healing(typed);
+  expect(step.results).toEqual([{ on: "always", kind: "heal", amount }]);
+  const text = stepToForm(step).results[0].amount;
+  expect(text).toBe(shown);
+  expect(healing(text)).toEqual(step);
+});
+
+test.each(["half fighter", "character level"])("an amount with an unknown number in it is not read: %s", typed => {
+  const step = healing(typed);
+  expect(step.results).toEqual([{ on: "always", kind: "heal", amount: {} }]);
+  expect(stepToForm(step).results[0].amount).toBe("0");
 });

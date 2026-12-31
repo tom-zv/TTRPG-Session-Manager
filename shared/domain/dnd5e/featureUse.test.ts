@@ -73,3 +73,19 @@ test("an extra leaves the turn, the later moments and the end to its use, and ca
 test("the terms of a use are said in a few words", () => {
   expect(termsOfUse({ ...touch, limit: "turn", replaces: "old-touch" })).toEqual(["1 for each Hit Point, 5 for each condition of breath", "once per turn", "replaces old touch"]);
 });
+
+test("an amount can add numbers of its holder to dice, a number or the printed dice, each once and only for a feature", () => {
+  const plus = (...added: object[]) => ({ plus: added }), here = "uses.0.steps.0.results.0.amount";
+  expect(paths(amount(plus({ of: "classLevel", times: 4 }, { of: "cha" })))).toEqual([]);
+  expect(paths(amount({ printed: true, ...plus({ of: "classLevel", times: 0.5 }) }))).toEqual([]);
+  expect(paths(amount({ dice: { base: 1, sides: 6 }, flat: { base: 5 }, ...plus({ of: "proficiency" }) }))).toEqual([]);
+  expect(paths(amount({ printed: true, dice: { base: 1, sides: 6 }, ...plus({ of: "wis" }) }))).toEqual([here]);
+  expect(paths(amount(plus()))).toEqual([`${here}.plus`]);
+  expect(paths(amount(plus({ of: "wis" }, { of: "wis", times: 2 })))).toEqual([`${here}.plus.1`]);
+  expect(paths(amount(plus({ of: "characterLevel" })))).toEqual([`${here}.plus.0.of`]);
+  for (const times of [0, 1, 0.25, 1.5, 21]) expect(paths(amount(plus({ of: "classLevel", times })))).toEqual([`${here}.plus.0.times`]);
+  const spell = validateSpellCast({ steps: amount(plus({ of: "classLevel" })).steps });
+  expect(spell.ok ? [] : spell.issues.map(issue => issue.path)).toEqual(["steps.0.results.0.amount.plus"]);
+  // Known before anybody enters it, so it can be paid for by the Hit Point.
+  expect(paths({ ...amount(plus({ of: "classLevel" })), cost: { pool: "breath", per: { hp: 1 } } })).toEqual([]);
+});

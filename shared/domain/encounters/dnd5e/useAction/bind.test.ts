@@ -1,9 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { PcFeatureId, PcManualPoolId, PcSheet } from "../../../../DTO/pcSheets/types.js";
+import type { FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
+import type { Amount } from "../../../dnd5e/useRules.js";
 import { calculatePcSheetPreview } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
-import { bindCreature, bindLaterStep, bindUse, paymentOptions } from "./bind.js";
+import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
+import { activeUse, bindCreature, bindLaterStep, bindUse, paymentOptions } from "./bind.js";
 import type { UseIntent } from "./types.js";
 
 const actor = { instanceId: 1, templateId: 7 };
@@ -102,4 +105,53 @@ test("a counter without a limit pays any price, one with a limit no more than it
   expect(priced(5, "bonus action")).toMatchObject({ ok: true, use: { spends: "bonus" } });
   expect(priced(5, "bonus action", true)).toMatchObject({ ok: true, use: { command: null, spends: null } });
   expect(priced()).toMatchObject({ ok: false, message: expect.stringContaining("takes 2 of Runes") as string });
+});
+
+describe("an amount that follows its holder", () => {
+  /** A level 7 character: 5 levels in the class of the fixture and 2 in another. */
+  const held = (amount: Amount, by: 0 | 1 | null = 0, more: Partial<FeatureUse> = {}) => {
+    const sheet = pcCastingFixture("shadow"), { build } = sheet;
+    build.classes = [{ ...build.classes[0], level: 5 }, { ...build.classes[0], id: "second" as never, level: 2 }];
+    build.features.push({ id: "rally" as PcFeatureId, name: "Rally", category: "class", ...(by !== null && { classId: build.classes[by].id }), choices: [], paragraphs: [],
+      source: { name: "Rally", catalogId: 7, applied: [pcFeatureValueMark({ kind: "dice", by: "characterLevel", steps: [{ level: 1, count: 1, faces: 8 }] })] } });
+    const calculated = calculatePcSheetPreview(sheet);
+    const abilities = { ...calculated.abilities, wis: { score: 16, modifier: 3 }, cha: { score: 6, modifier: -2 } };
+    const uses: FeatureUse[] = [{ key: "rally", name: "Rally", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount }] }], ...more }];
+    const next = { ...sheet, calculated: { ...calculated, level: 7, proficiency: 3, abilities } };
+    return bindUse(next, intent(next, { kind: "none" }, { source: { kind: "feature", featureId: "rally" as PcFeatureId, use: "rally", option: { id: 7, revision: 1 } } }), { options: [{ id: 7, revision: 1, uses }] });
+  };
+  const amountOf = (...args: Parameters<typeof held>) => {
+    const bound = held(...args);
+    if (!bound.ok) throw new Error(bound.message);
+    const [result] = bound.use.rules.steps[0].results;
+    return "amount" in result ? result.amount : undefined;
+  };
+  const flat = (base: number) => ({ flat: { base } });
+
+  test("takes the level of the class that holds the feature, not the other one and not the character's", () => {
+    expect([amountOf({ plus: [{ of: "classLevel" }] }), amountOf({ plus: [{ of: "classLevel" }] }, 1)]).toEqual([flat(5), flat(2)]);
+    expect(held({ plus: [{ of: "classLevel" }] }, null)).toEqual({ ok: false, message: expect.stringContaining("Choose the class it follows") as string });
+    expect(held({ plus: [{ of: "wis" }] }, null).ok).toBe(true);
+  });
+
+  test("counts it several times or half of it rounded down, beside a number, a modifier and dice", () => {
+    expect(amountOf({ plus: [{ of: "classLevel", times: 4 }] })).toEqual(flat(20));
+    expect(amountOf({ plus: [{ of: "classLevel", times: 0.5 }] })).toEqual(flat(2));
+    expect(amountOf({ flat: { base: 5 }, plus: [{ of: "wis" }, { of: "proficiency" }] })).toEqual(flat(11));
+    expect(amountOf({ dice: { base: 2, sides: 6 }, plus: [{ of: "classLevel" }] })).toEqual({ dice: { base: 2, sides: 6 }, ...flat(5) });
+    expect(amountOf({ printed: true, plus: [{ of: "classLevel", times: 0.5 }] })).toEqual({ dice: { base: 1, sides: 8 }, ...flat(2) });
+  });
+
+  test("is at least 1 without dice, and lowers dice by a low modifier", () => {
+    expect(amountOf({ plus: [{ of: "cha" }] })).toEqual(flat(1));
+    expect(amountOf({ dice: { base: 1, sides: 6 }, plus: [{ of: "cha" }] })).toEqual({ dice: { base: 1, sides: 6 }, ...flat(-2) });
+  });
+
+  test("stays the number of that moment in what the effect keeps for later", () => {
+    const amount: Amount = { plus: [{ of: "classLevel" }] };
+    const bound = held(amount, 0, { effect: { duration: { kind: "manual" } }, steps: [
+      { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] },
+      { when: ["casterTurnStart"], targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount }] }] });
+    expect(bound.ok && activeUse(bound.use)?.rules.steps[1].results).toEqual([{ on: "always", kind: "tempHp", amount: flat(5) }]);
+  });
 });

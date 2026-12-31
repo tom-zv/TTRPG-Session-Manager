@@ -62,14 +62,27 @@ export type UseResult = { on: "always" | "landed" | "resisted" } & (
   | { kind: "extraAction" }
 );
 
+export const USE_ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
+export type UseAbility = typeof USE_ABILITIES[number];
+
 export interface Amount {
   /** `orSides`: a bigger die that takes its place at times. The spell's note says when. */
   dice?: Growing & { sides: number; orSides?: number };
   flat?: Growing;
   /** A spell's: adds the caster's spellcasting ability modifier. */
   modifier?: true;
-  /** A feature's: the number its card shows, alone. */
+  /** A feature's: the dice its card shows, in place of dice and a number of its own. */
   printed?: true;
+  /** A feature's: numbers of its holder, added to the rest. Without dice the whole is never less than 1. */
+  plus?: AddedNumber[];
+}
+
+/** An ability is its modifier. The class is the one the feature is held by, never the character. */
+export const ADDED_NUMBERS = ["classLevel", "proficiency", ...USE_ABILITIES] as const;
+export interface AddedNumber {
+  of: typeof ADDED_NUMBERS[number];
+  /** Absent: once. 0.5 is half of it, rounded down. */
+  times?: number;
 }
 
 /** A number and what each slot level above the spell's own adds. A cantrip adds it at character levels 5, 11 and 17. */
@@ -97,8 +110,6 @@ export function lyingRules({ bySlot: _bySlot, shows: _shows, endsWithoutTempHp: 
 }
 
 export type LastingRules = Pick<EffectRules, "duration" | "conditions" | "changes" | "extraAction" | "saves" | "endsWhen" | "reminders">;
-export const USE_ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
-export type UseAbility = typeof USE_ABILITIES[number];
 
 /**
  * `enters`: a creature comes into the area or the area comes over it. `trigger`: another moment the text names.
@@ -163,7 +174,7 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check; fitEx
   const amount = object({ dice: optional(growing(1, { sides: whole(2), orSides: optional(whole(3)) })), flat: optional(growing(0)), ...own.amount },
     (value, path) => {
       const { dice } = value as Amount;
-      return [...when(Object.keys(value).length > 0, path, "Expected dice, a number or the modifier."),
+      return [...when(Object.keys(value).length > 0, path, "Expected dice, a number or what is added to it."),
         ...when(dice?.orSides === undefined || dice.orSides > dice.sides, at(at(path, "dice"), "orSides"), "Expected a bigger die.")];
     });
   const recovery: Check = (value, path) => value === "full" || value === "byHand" ? [] : amount(value, path);

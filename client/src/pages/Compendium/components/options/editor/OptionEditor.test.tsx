@@ -185,6 +185,23 @@ describe("Option editor", () => {
       { key: "glow", name: "Glow", with: "touch", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: { flat: { base: 3 } } }] }] }]);
   });
 
+  test("a homebrew amount follows the level of the class and a modifier", async () => {
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      kind: "classFeature", name: "Warm Hands", source: "TEST", sections: [{ text: "Touch." }], choices: [], references: [], metadata: { uses: [{ key: "glow", name: "Glow", steps: [] }] },
+    });
+    await user.click(group("Glow").getByRole("button", { name: "+ healing" }));
+    const step = within(screen.getByRole("dialog")), healing = step.getByRole("combobox", { name: "Healing" });
+    await user.type(healing, "1d6 + half levels");
+    await user.click(step.getByRole("button", { name: "Done" }));
+    expect(healing).toBeInvalid();
+    await user.type(healing, "{Backspace} + wis");
+    await user.click(step.getByRole("button", { name: "Done" }));
+    expect(group("Glow").getByText("1 creature · Heals 1d6 + half class level + Wisdom modifier Hit Points")).toBeVisible();
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ key: "glow", name: "Glow", steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null,
+      results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 6 }, plus: [{ of: "classLevel", times: 0.5 }, { of: "wis" }] } }] }] }]);
+  });
+
   test("a use with a save lacks its DC until the feature has an ability for it, and the card's other numbers stay", async () => {
     const steps: FeatureUse["steps"] = [{ targets: { who: "creatures", count: { base: 1 } }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", amount: { flat: { base: 5 } }, damageTypes: ["psychic"] }] }];
     const number = { kind: "number" as const, by: "classLevel" as const, steps: [{ level: 1, value: 2 }] };

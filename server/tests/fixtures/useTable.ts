@@ -90,6 +90,10 @@ const USES = {
   brand: { name: "Brand", with: "lash", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } },
   strike: { name: "Quick Strike", limit: "turn", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] },
   surge: { name: "Surge", cost: { pool: "breath", amount: 1 }, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "extraAction" }] }] },
+  vigor: { name: "Vigor", cost: { pool: "breath", amount: 1 }, steps: [
+    { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { plus: [{ of: "classLevel", times: 2 }] } }, { on: "always", kind: "effect" }] },
+    { when: ["casterTurnStart"], targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 1 }, plus: [{ of: "classLevel", times: 0.5 }] } }] },
+  ], effect: { duration: { kind: "manual" } } },
 } satisfies Record<string, Omit<FeatureUse, "key">>;
 export type UseName = keyof typeof USES;
 const usesOf = (names = Object.keys(USES) as UseName[]): FeatureUse[] => names.map(key => ({ key, ...USES[key] }));

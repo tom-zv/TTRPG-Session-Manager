@@ -3,7 +3,7 @@ import { Fragment, useContext, type KeyboardEvent } from "react";
 import { FiCheck, FiSend } from "react-icons/fi";
 import { lastingText, momentName } from "shared/domain/dnd5e/useRulesText.js";
 import { spendLabel, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { isUnchosen, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UsePayment } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
@@ -55,7 +55,7 @@ function Extras({ form }: { form: Form }) {
       const choice = chosen && variantsOf({ steps: held.use.steps, effect: held.use.effect }), { name } = held.use;
       return <Fragment key={`${extra.featureId}:${extra.use}`}>
         <label className={s.tick}><input type="checkbox" checked={!!chosen} onChange={event => chooseExtra(extra, event.target.checked ? {} : undefined)} />With {name}</label>
-        {choice && <select aria-label={name} value={chosen.variant === undefined && choice.asked ? "" : String(choice.variants.findIndex(({ key }) => key === chosen.variant))}
+        {choice && <select aria-label={name} value={isUnchosen(choice, chosen.variant) ? "" : String(choice.variants.findIndex(({ key }) => key === chosen.variant))}
           onChange={event => chooseExtra(extra, { variant: choice.variants.at(Number(event.target.value))?.key })}>
           {choice.asked ? <option value="" disabled>Choose…</option> : <option value="-1">{name}</option>}
           {choice.variants.map(({ key, name: part }, index) => <option key={key} value={index}>{part}</option>)}
@@ -77,7 +77,7 @@ function Takes({ form: { takes, refusal, edit } }: { form: Form }) {
 /** What stays on them and for how long, and the concentration that it takes. */
 function Leaves({ form }: { form: Form }) {
   const { left, choice, scale, ends, use } = form;
-  const unchosen = choice?.asked && use.variant === undefined;
+  const unchosen = isUnchosen(choice, use.variant);
   const text = left?.duration && lastingText({ ...rulesOf(left), duration: left.duration }, form.owner?.kind);
   return <>
     {left && <div className={s.leaves}>
@@ -85,7 +85,7 @@ function Leaves({ form }: { form: Form }) {
       {choice && <select aria-label="Effect" value={unchosen ? "" : String(choice.variants.findIndex(({ key }) => key === use.variant))}
         onChange={event => form.edit({ variant: choice.variants.find((_, index) => index === Number(event.target.value))?.key ?? null })}>
         {unchosen && <option value="" disabled>Choose…</option>}
-        <option value="-1">{scale.name}</option>
+        {choice.itself && <option value="-1">{scale.name}</option>}
         {choice.variants.map(({ key, name }, index) => <option key={key} value={index}>{name}</option>)}
       </select>}
     </div>}

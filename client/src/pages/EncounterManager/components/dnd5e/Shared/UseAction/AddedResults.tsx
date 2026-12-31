@@ -1,6 +1,7 @@
 import { FiPlus, FiX } from "react-icons/fi";
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
+import { partOf, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseEffect } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
@@ -31,6 +32,8 @@ export function AddedResults({ form }: { form: Form }) {
     form.edit({ added });
   };
   const resolved = form.rowsAt(form.addedIndex);
+  /** An effect that is only a choice between its parts is not offered by itself. */
+  const itself = variantsOf(partOf(form.rules, -1))?.itself ?? true;
   return <>
     {use.added.map((group, index) => {
       const active = use.active === addedSlot(index);
@@ -59,7 +62,7 @@ export function AddedResults({ form }: { form: Form }) {
         </select></div>}
         {group.kind === "effect" && <div className={s.line}><select aria-label="Effect or condition" value={effectKey(group.effect)} onChange={event => change(index, { effect: effectAt(event.target.value) })}>
           <option value="" disabled>Choose…</option>
-          {own && [{ key: "", name: form.owner!.name }, ...own.variants ?? []].map(({ key, name }) => <option key={key} value={`own:${key}`}>{name}</option>)}
+          {own && [...itself ? [{ key: "", name: form.owner!.name }] : [], ...own.variants ?? []].map(({ key, name }) => <option key={key} value={`own:${key}`}>{name}</option>)}
           {CONDITIONS.map(name => <option key={name} value={`condition:${name}`}>{titleCase(name)}</option>)}
         </select></div>}
         {standing.length < (group.ends?.length ?? 0) && <p className={s.warn} role="alert">What this was to end has changed. <Button size="sm" variant="ghost" onClick={() => change(index, { ends: standing })}>Choose again</Button></p>}

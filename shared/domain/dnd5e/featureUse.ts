@@ -1,7 +1,7 @@
 import type { PcTiming } from "../../DTO/pcSheets/types.js";
 import { at, list, object, oneOf, optional, when, whole, type Check } from "../shapeChecks.js";
 import type { WriteValidation } from "../writeValidation.js";
-import { rulesFormat, type LastingEffect, type UseRules } from "./useRules.js";
+import { ADDED_NUMBERS, rulesFormat, type AddedNumber, type Amount, type LastingEffect, type UseRules } from "./useRules.js";
 
 /**
  * One thing a class, species or other feature lets its holder do: `uses` of a catalog option. It says what happens in the
@@ -33,17 +33,25 @@ export interface FeatureEffect extends LastingEffect {
   shows?: "printed";
 }
 
-export const FEATURE_USE_LIMITS = { uses: 20, key: 64, name: 80, amount: 99 } as const;
+export const FEATURE_USE_LIMITS = { uses: 20, key: 64, name: 80, amount: 99, times: 20 } as const;
 
-const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
+const times: Check = (value, path) => when(value === 0.5 || whole(2, FEATURE_USE_LIMITS.times)(value, path).length === 0, path, `Expected a half, or a whole number from 2 to ${FEATURE_USE_LIMITS.times}.`);
+const plus: Check = (value, path) => {
+  const issues = list(object({ of: oneOf(...ADDED_NUMBERS), times: optional(times) }), 1)(value, path);
+  if (issues.length > 0) return issues;
+  const named = (value as AddedNumber[]).map(({ of }) => of);
+  return named.flatMap((of, index) => when(named.indexOf(of) === index, at(path, index), "Name each number once."));
+};
+
+const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)), plus: optional(plus) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
 
 const key: Check = (value, path) => when(typeof value === "string" && value.length <= FEATURE_USE_LIMITS.key && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), path, "Expected a key of lower-case words joined by hyphens.");
 const text = (max: number): Check => (value, path) => when(typeof value === "string" && value !== "" && value.length <= max && value === value.trim(), path, `Expected a trimmed text of 1 to ${max} characters.`);
 
-/** A printed amount is all of it: the card's number has its own addend. */
+/** The card's dice stand in place of others, and only a number of the holder is added to them. */
 const printedAlone: Check = (value, path) => (value as unknown as FeatureUse).steps.flatMap(({ results }, step) => results.flatMap((result, place) =>
   "amount" in result && typeof result.amount === "object" && result.amount.printed
-    ? when(Object.keys(result.amount).length === 1, at(at(at(at(at(path, "steps"), step), "results"), place), "amount"), "The printed number stands alone.") : []));
+    ? when(result.amount.dice === undefined && result.amount.flat === undefined, at(at(at(at(at(path, "steps"), step), "results"), place), "amount"), "The printed dice take the place of others.") : []));
 
 const price = whole(1, FEATURE_USE_LIMITS.amount);
 const cost = object({ pool: text(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price) })) },
@@ -101,11 +109,17 @@ export function termsOfUse({ cost, limit, with: main, replaces }: FeatureUse): s
     ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];
 }
 
+const amountsOf = ({ steps }: Pick<UseRules, "steps">): Amount[] =>
+  steps.flatMap(({ results }) => results.flatMap(result => "amount" in result && typeof result.amount === "object" ? [result.amount] : []));
+
+/** Whether an amount follows the level of the class that the feature is held by. */
+export const needsClassLevel = (use: Pick<UseRules, "steps">) => amountsOf(use).some(({ plus: added }) => added?.some(({ of }) => of === "classLevel"));
+
 /** Whether a use rests on a number of its card: one to roll or to show, or the DC or bonus of its tests. */
 export function printedNeeds({ steps, effect }: UseRules & { effect?: FeatureEffect }): { dice: boolean; dc: boolean; attack: boolean } {
   const tests = steps.flatMap(step => step.test ?? []);
   return {
-    dice: effect?.shows === "printed" || steps.some(({ results }) => results.some(result => "amount" in result && typeof result.amount === "object" && !!result.amount.printed)),
+    dice: effect?.shows === "printed" || amountsOf({ steps }).some(({ printed }) => printed),
     dc: tests.some(({ kind }) => kind === "save") || [effect, ...effect?.variants?.map(row => row.rules) ?? []].some(rules => rules?.saves?.some(save => save.dc.kind === "sourceDC")),
     attack: tests.some(({ kind }) => kind === "attack"),
   };

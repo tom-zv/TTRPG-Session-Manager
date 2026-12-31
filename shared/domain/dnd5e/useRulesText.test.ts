@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { SpellCast, SpellEffect } from "./spellCast.js";
-import type { UseStep } from "./useRules.js";
+import type { Amount, UseStep } from "./useRules.js";
 import { addedSpellTags, castTags } from "./spellTags.js";
 import { lastingText, stepText } from "./useRulesText.js";
 
@@ -78,4 +78,12 @@ test("the rules of a feature speak of its user, and name the printed dice", () =
     results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { printed: true } }] };
   expect(stepText(breath, { level: 0, owner: "feature" })).toBe("On the use or at the start of the user’s turn · 1 creature · Melee attack · printed dice fire");
   expect(lastingText({ duration: { kind: "nextTurn", anchor: "source", boundary: "start" } }, "feature")).toMatch(/user’s next turn/);
+});
+
+test("what a feature adds is said as its rule, with the class where that is known", () => {
+  const step = (amount: Amount): UseStep => ({ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount }] });
+  const text = (amount: Amount, className?: string) => stepText(step(amount), { level: 0, owner: "feature", className });
+  expect(text({ printed: true, plus: [{ of: "classLevel", times: 0.5 }] }, "Fighter")).toBe("Self · Heals printed dice + half Fighter level Hit Points");
+  expect(text({ plus: [{ of: "classLevel", times: 4 }] })).toBe("Self · Heals 4 × class level Hit Points");
+  expect(text({ flat: { base: 5 }, plus: [{ of: "con" }, { of: "proficiency" }] })).toBe("Self · Heals 5 + Constitution modifier + Proficiency Bonus Hit Points");
 });

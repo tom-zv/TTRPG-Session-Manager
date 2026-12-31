@@ -1,4 +1,4 @@
-import type { Amount, Growing, UseRules, UseStep } from "../../../dnd5e/useRules.js";
+import type { AddedNumber, Amount, Growing, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
 export interface UseScale {
@@ -26,6 +26,20 @@ export interface Dice {
 export function grown({ base, perLevel = 0 }: Growing, { level, castLevel, characterLevel }: UseScale): number {
   const steps = level === 0 ? [5, 11, 17].filter(at => characterLevel >= at).length : Math.max(0, castLevel - level);
   return base + perLevel * steps;
+}
+
+/** What a feature's card and its holder give an amount. */
+export interface HolderNumbers {
+  dice?: { count: number; faces: number; plus: number };
+  number: (of: AddedNumber["of"]) => number;
+}
+
+/** A feature's amount in plain dice and a number. */
+export function plainAmount({ printed, plus, ...own }: Amount, { dice: card, number }: HolderNumbers): Amount {
+  const dice = printed && card ? { base: card.count, sides: card.faces } : own.dice;
+  const added = (own.flat?.base ?? 0) + (printed && card ? card.plus : 0) + (plus ?? []).reduce((sum, { of, times = 1 }) => sum + Math.floor(number(of) * times), 0);
+  const flat = plus && !dice ? Math.max(1, added) : added;
+  return { ...own, ...(dice && { dice }), ...((flat || own.flat) && { flat: { base: flat } }) };
 }
 
 /** What to roll. A critical hit doubles the dice and nothing else. */

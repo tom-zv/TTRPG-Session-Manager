@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { RUN, PC, GOBLIN, ORC, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
@@ -435,4 +436,41 @@ test("a condition kept on the sheet is offered and priced like one from an effec
   expect(form.getByText("Poisoned: 1 point")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ results: [{ ends: [{ conditions: ["poisoned"] }] }] }] } }]));
+});
+
+test("the picker says what a use without a time costs, and the form gives the number of the class level without asking", async () => {
+  table.sheet = trained([
+    { key: "bloom", name: "Bloom", cost: { pool: "breath", amount: 1 }, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { plus: [{ of: "classLevel", times: 0.5 }] } }] }] },
+    { key: "hum", name: "Training", steps: [] },
+  ]);
+  const { build, featureCatalog } = table.sheet;
+  table.sheet = { ...reprojectSheet(table.sheet, { build: { ...build, pools: build.pools.map(pool => ({ ...pool, label: "Breath Dice" })) } }), featureCatalog };
+  const { user } = open("phone");
+  await user.click(await within(await screen.findByRole("region", { name: "My Sheet" })).findByRole("button", { name: "Use" }));
+  expect(await screen.findByRole("button", { name: /^Bloom/ })).toHaveTextContent("Bloom1 Breath Die · Training");
+  // It is free and named as its feature, so there is nothing more to say.
+  expect(screen.getByRole("button", { name: /^Training/ })).toHaveTextContent(/^Training$/);
+  await user.click(screen.getByRole("button", { name: /^Bloom/ }));
+  const form = await formOf("Bloom"), healed = Math.floor(table.sheet.build.classes[0].level / 2);
+  expect(form.queryByRole("textbox")).toBeNull();
+  expect(form.getByText(new RegExp(`^\\+${healed} HP`))).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { totals: [{ step: 0, result: 0, amount: healed }] } }]));
+});
+
+test("an effect that is only a choice offers its variants and never itself", async () => {
+  table.sheet = trained([{ key: "stars", name: "Stars", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, variants: ["Archer", "Dragon"].map(name => ({ key: name.toLowerCase(), name, rules: { reminders: [{ context: "active", text: `${name} shines.` }] } })) } }]);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Stars");
+  const effect = form.getByRole("combobox", { name: "Effect" });
+  expect(within(effect).getAllByRole("option").map(option => option.textContent)).toEqual(["Choose…", "Archer", "Dragon"]);
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.click(form.getByRole("button", { name: "Add result" }));
+  await user.selectOptions(form.getByRole("combobox", { name: "Kind of added result" }), "Effect or condition");
+  expect(within(form.getByRole("combobox", { name: "Effect or condition" })).queryByRole("option", { name: "Stars" })).toBeNull();
+  await user.click(form.getByRole("button", { name: "Remove added result" }));
+  await user.selectOptions(effect, "Dragon");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { effect: { kind: "own", variant: "dragon" } } }]));
 });

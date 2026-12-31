@@ -1,6 +1,7 @@
-import type { Amount, Growing, Moment, UseResult, UseStep, UseTest } from "shared/domain/dnd5e/useRules.js";
+import { USE_ABILITIES, type AddedNumber, type Amount, type Growing, type Moment, type UseResult, type UseStep, type UseTest } from "shared/domain/dnd5e/useRules.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { EffectDuration } from "shared/DTO/effects/types.js";
+import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { amountText } from "shared/domain/dnd5e/useRulesText.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import type { EditedEffect, EditedRules, RulesEdit } from "./RulesEdit.js";
@@ -16,7 +17,7 @@ export interface ResultForm {
   on: UseResult["on"];
   kind: UseResult["kind"];
   damageTypes: string[];
-  /** "8d6", "2d8 + modifier", "20"; for healing also "all" or "by hand", and for a feature "printed". */
+  /** "8d6", "2d8 + modifier", "20"; for healing also "all" or "by hand", and for a feature "printed", "half level", "1d6 + Wisdom". */
   amount: string;
   /** What each level adds: "1d6", "5". */
   growth: string;
@@ -65,7 +66,16 @@ export const canHalve = (test: TestChoice, { kind, on }: Pick<ResultForm, "kind"
 const toNumber = (text: string) => text.trim() ? Number(text) : NaN;
 const growing = (base: string, growth: string): Growing => ({ base: toNumber(base), ...(growth.trim() && { perLevel: toNumber(growth) }) });
 
-interface Roll { count?: number; sides?: number; orSides?: number; flat?: number; modifier?: true }
+interface Roll { count?: number; sides?: number; orSides?: number; flat?: number; modifier?: true; printed?: true; plus?: AddedNumber[] }
+
+/** "level", "half class level", "4 × level", "Wisdom modifier", "con", "Proficiency Bonus". */
+function readAdded(term: string): AddedNumber | undefined {
+  const [, half, times, name] = /^(?:(half)\s+|(\d+)\s*[x×*]\s*)?(\S.*)$/.exec(term) ?? [];
+  if (!name) return undefined;
+  const of = /^(?:class )?level$/.test(name) ? "classLevel" : /^proficiency(?: bonus)?$/.test(name) ? "proficiency"
+    : USE_ABILITIES.find(ability => [ability, ABILITY_NAMES[ability].toLowerCase()].includes(name.replace(/ mod(?:ifier)?$/, "")));
+  return of && { of, ...(half ? { times: 0.5 } : times && Number(times) !== 1 && { times: Number(times) }) };
+}
 
 /** "2d8 + 3 + modifier", or "1d8 or 1d12", in its parts, each at most once. Undefined when it says anything else. */
 function readRoll(text: string): Roll | undefined {
@@ -76,23 +86,27 @@ function readRoll(text: string): Roll | undefined {
     if (sides && roll.sides === undefined && (!orSides || count === or)) Object.assign(roll, { count: Number(count || 1), sides: Number(sides), ...(orSides && { orSides: Number(orSides) }) });
     else if (/^\d+$/.test(term) && roll.flat === undefined) roll.flat = Number(term);
     else if (/^mod(ifier)?$/.test(term) && !roll.modifier) roll.modifier = true;
-    else return undefined;
+    else if (/^printed(?: dice)?$/.test(term) && !roll.printed) roll.printed = true;
+    else {
+      const added = readAdded(term);
+      if (!added) return undefined;
+      roll.plus = [...roll.plus ?? [], added];
+    }
   }
   return roll;
 }
 
 /** An amount that cannot be read is an empty one, and growth that does not fit it is no number. */
 function readAmount(text: string, growth: string): Amount {
-  if (isPrinted(text)) return { printed: true };
   const roll = readRoll(text);
   if (!roll) return {};
   const more = growth.trim() ? readRoll(growth) : {};
-  const added = !more || more.modifier || more.sides !== undefined && more.sides !== roll.sides ? { count: NaN, flat: NaN } : more;
+  const added = !more || more.modifier || more.printed || more.plus || more.sides !== undefined && more.sides !== roll.sides ? { count: NaN, flat: NaN } : more;
   const perLevel = (value: number | undefined) => value === undefined ? {} : { perLevel: value };
   return {
     ...(roll.count !== undefined && roll.sides !== undefined && { dice: { base: roll.count, sides: roll.sides, ...(roll.orSides !== undefined && { orSides: roll.orSides }), ...perLevel(added.count) } }),
     ...((roll.flat ?? added.flat) !== undefined && { flat: { base: roll.flat ?? 0, ...perLevel(added.flat) } }),
-    ...(roll.modifier && { modifier: true as const }),
+    ...(roll.modifier && { modifier: true as const }), ...(roll.printed && { printed: true as const }), ...(roll.plus && { plus: roll.plus }),
   };
 }
 
@@ -101,7 +115,6 @@ export const BY_HAND = "by hand";
 /** The dice of the feature's card. */
 export const PRINTED = "printed";
 export const isWord = (amount: string) => [WHOLE, BY_HAND].includes(amount.trim().toLowerCase());
-export const isPrinted = (amount: string) => amount.trim().toLowerCase() === PRINTED;
 
 // ─── Step ↔ form ──────────────────────────────────────────────────────────────
 
@@ -114,7 +127,7 @@ function resultToForm(result: UseResult): ResultForm {
       const { amount } = result;
       return {
         ...form,
-        amount: amount === "full" ? WHOLE : amount === "byHand" ? BY_HAND : amount.printed ? PRINTED : amountText(amount),
+        amount: amount === "full" ? WHOLE : amount === "byHand" ? BY_HAND : amountText(amount).replace("printed dice", PRINTED),
         growth: typeof amount === "object" ? amountText(amount, "perLevel") : "",
         ...(result.kind === "damage" ? { damageTypes: result.damageTypes, half: result.half === true } : { shared: result.shared === true }),
       };

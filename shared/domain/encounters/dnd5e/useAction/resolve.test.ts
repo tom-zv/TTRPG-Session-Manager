@@ -5,7 +5,7 @@ import { carryReview } from "./carry.js";
 import { isUseIntent } from "./intent.js";
 import { useNotes } from "./notes.js";
 import { priceOf, priceText } from "./price.js";
-import { appliesDirectly, playerMaySend, resolveUse, type WholeRules } from "./resolve.js";
+import { appliesDirectly, isUnchosen, playerMaySend, resolveUse, variantsOf, type WholeRules } from "./resolve.js";
 import type { UseIntent, UseMember } from "./types.js";
 
 const member = (instanceId: number): UseMember => ({ instanceId, templateId: 10 + instanceId });
@@ -86,14 +86,14 @@ test("a result without a part leaves the effect itself when others name theirs",
   expect(steps.map(step => step.rows.map(row => row.effects))).toEqual([[[{ kind: "own" }]], [[{ kind: "own", variant: "caught" }], []]]);
 });
 
-test("the effect itself can always be chosen over its variants, and is meant by default when it imposes a condition", () => {
+test("an effect that says something can be chosen over its variants, and is meant by default when it imposes a condition", () => {
   const variants = [{ key: "asleep", name: "Asleep", rules: { conditions: [{ name: "unconscious" as const }] } }];
   const steps: UseStep[] = [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }];
   const left = (kept: UseRules["effect"], variant?: string | null) => {
     const { steps: resolved, open } = rowsOf({ steps, effect: kept }, intent({ rows: [{ step: 0, target: caster }], effect: { kind: "own", ...(variant !== undefined && { variant }) } }));
     return { effects: resolved[0].rows[0].effects, open: open.map(({ kind }) => kind) };
   };
-  const imposes = { duration: { kind: "manual" as const }, conditions: [{ name: "incapacitated" as const }], variants }, says = { duration: { kind: "manual" as const }, variants };
+  const imposes = { duration: { kind: "manual" as const }, conditions: [{ name: "incapacitated" as const }], variants }, says = { duration: { kind: "manual" as const }, reminders: [{ context: "active" as const, text: "Drowsy." }], variants };
   expect(left(imposes)).toEqual({ effects: [{ kind: "own" }], open: [] });
   expect(left(says)).toEqual({ effects: [{ kind: "own" }], open: ["variant"] });
   for (const effect of [imposes, says]) {
@@ -240,4 +240,16 @@ test("a creature met by one step of an effect is not noted at another, and its u
   const noted = (steps: number[]) => useNotes({ ...scale(), name: "Glow", rules, concentration: false, command: null, spends: null }, met, rowsOf(rules, met).steps,
     [caster, friend, foe].map(({ instanceId }) => ({ instanceId, name: `C${instanceId}`, effects: [], met: steps })), []).flatMap(({ text }) => text.includes("already met") ? [text] : []);
   expect([noted([0]), noted([1])]).toEqual([[], ["C1 already met this in this turn.", "C3 already met this in this turn."]]);
+});
+
+test("an effect that says nothing itself is only a choice between its variants, and one that says something is a choice too", () => {
+  const steps: UseStep[] = [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }];
+  const variants = [{ key: "archer", name: "Archer", rules: {} }, { key: "dragon", name: "Dragon", rules: {} }];
+  const bare = { duration: { kind: "manual" }, endsWhen: ["sourceIncapacitated"], variants } satisfies UseRules["effect"];
+  const speaks = { ...bare, reminders: [{ context: "active", text: "Glows." }] } satisfies UseRules["effect"];
+  const openFor = (left: UseRules["effect"], variant?: string | null) => rowsOf({ steps, effect: left }, intent({ rows: [{ step: 0, target: caster }], effect: { kind: "own", variant } })).open;
+  expect([variantsOf({ steps, effect: bare })?.itself, variantsOf({ steps, effect: speaks })?.itself]).toEqual([false, true]);
+  expect([openFor(bare), openFor(bare, null), openFor(speaks)]).toEqual(Array(3).fill([{ kind: "variant", step: 0 }]));
+  expect([openFor(bare, "archer"), openFor(speaks, null)]).toEqual([[], []]);
+  expect(isUnchosen(variantsOf({ steps, effect: { ...bare, conditions: [{ name: "prone" }] } }), undefined)).toBe(false);
 });

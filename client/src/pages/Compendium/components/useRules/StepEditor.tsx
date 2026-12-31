@@ -36,7 +36,7 @@ const kindOptions = (owner: Owner) => options<ResultForm["kind"]>({
 const CONDITIONS = STANDARD_CONDITIONS.map(value => ({ value, label: capitalize(value) }));
 /** What may stand in place of a roll. */
 const wordsFor = (owner: Owner, recovery: boolean) => {
-  const words = [...owner === "feature" ? [PRINTED] : [], ...recovery ? [WHOLE, BY_HAND] : []];
+  const words = [...owner === "feature" ? [PRINTED, "level", "half level"] : [], ...recovery ? [WHOLE, BY_HAND] : []];
   return words.length ? words.map(value => ({ value, label: value })) : undefined;
 };
 
@@ -131,7 +131,7 @@ const ResultFields: React.FC<ResultProps> = ({ result, index, test, owner, level
   const outcomes = test === "none" ? undefined : OUTCOME_NAMES[test.split(".")[0] as UseTest["kind"]];
   const amount = (label: string, recovery = false) => (
     <GrowingField label={label} path={`${at}.amount`} base={result.amount} growth={result.growth} level={level} problems={problems}
-      placeholder={owner === "feature" ? recovery ? "printed, 2d8, all" : "printed, 1d10, 20" : recovery ? "2d8 + modifier, all, by hand" : "8d6, 1d10 + modifier, 20"} suggestions={wordsFor(owner, recovery)}
+      placeholder={owner === "feature" ? recovery ? "printed, 1d10 + level, all" : "printed, 1d10 + level, 20" : recovery ? "2d8 + modifier, all, by hand" : "8d6, 1d10 + modifier, 20"} suggestions={wordsFor(owner, recovery)}
       onChange={({ base, growth }) => change({ ...(base !== undefined && { amount: base }), ...(growth !== undefined && { growth }) })} />
   );
   return (

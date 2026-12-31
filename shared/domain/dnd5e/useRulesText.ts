@@ -1,5 +1,5 @@
 import type { EffectTiming } from "../../DTO/effects/types.js";
-import type { Amount, UseResult, UseStep, UseTargets, UseTest, Growing, LaterMoment, Moment, LastingEffect } from "./useRules.js";
+import type { AddedNumber, Amount, UseResult, UseStep, UseTargets, UseTest, Growing, LaterMoment, Moment, LastingEffect } from "./useRules.js";
 import type { SpellEffect } from "./spellCast.js";
 import { ABILITY_NAMES, durationLength } from "./effects/words.js";
 import { grantTexts } from "./effects/spec.js";
@@ -57,11 +57,15 @@ const names = (values: readonly string[]) => values.map(capitalize);
 /** What a number grows by: a slot level, or for a cantrip (level 0) the character levels that improve it. */
 export const growthNote = (level: number) => level === 0 ? "at levels 5, 11 and 17" : "per slot level";
 
-/** Its own dice and number, or with `perLevel` what each level adds: "2d8 + modifier", "1d6". Empty when that is nothing. */
-export function amountText({ dice, flat, modifier, printed }: Amount, key: keyof Growing = "base"): string {
-  if (printed) return key === "base" ? "printed dice" : "";
-  return [dice?.[key] && [dice.sides, dice.orSides].filter(Boolean).map(sides => `${dice[key]}d${sides}`).join(" or "), flat?.[key], key === "base" && modifier && "modifier"].filter(Boolean).join(" + ")
-    || (key === "base" ? "0" : "");
+/** "half Fighter level", "4 × class level", "Wisdom modifier". */
+const addedText = ({ of, times = 1 }: AddedNumber, className = "class") => `${times === 0.5 ? "half " : times > 1 ? `${times} × ` : ""}${
+  of === "classLevel" ? `${className} level` : of === "proficiency" ? "Proficiency Bonus" : `${ABILITY_NAMES[of]} modifier`}`;
+
+/** Its own dice and number, or with `perLevel` what each level adds: "2d8 + modifier", "1d6". Empty when that is nothing. `className`: of the class that has the feature. */
+export function amountText({ dice, flat, modifier, printed, plus = [] }: Amount, key: keyof Growing = "base", className?: string): string {
+  const own = key === "base";
+  return [own && printed && "printed dice", dice?.[key] && [dice.sides, dice.orSides].filter(Boolean).map(sides => `${dice[key]}d${sides}`).join(" or "), flat?.[key], own && modifier && "modifier", ...own ? plus.map(added => addedText(added, className)) : []].filter(Boolean).join(" + ")
+    || (own ? "0" : "");
 }
 
 export const testText = (test: UseTest, owner: Owner = "spell"): string => test.kind === "attack" ? `${capitalize(test.reach)} ${owner === "spell" ? "spell " : ""}attack`
@@ -98,12 +102,12 @@ function leftText(effect: LastingEffect | undefined, key: string | undefined, be
   return leaves + (name ?? ((effect?.variants?.length ?? 0) > 1 ? "one of its effects" : "its effect"));
 }
 
-function resultText(result: UseResult, effect: LastingEffect | undefined, beside: readonly UseResult[]): string {
+function resultText(result: UseResult, effect: LastingEffect | undefined, beside: readonly UseResult[], className?: string): string {
   switch (result.kind) {
-    case "damage": return `${amountText(result.amount)} ${any.format(result.damageTypes)}`;
+    case "damage": return `${amountText(result.amount, "base", className)} ${any.format(result.damageTypes)}`;
     case "heal":
     case "tempHp": {
-      const amount = typeof result.amount === "object" ? amountText(result.amount) : result.amount;
+      const amount = typeof result.amount === "object" ? amountText(result.amount, "base", className) : result.amount;
       const points = `${result.shared ? "shared " : ""}${result.kind === "heal" ? "" : "temporary "}Hit ${amount === "1" ? "Point" : "Points"}`;
       return `${result.kind === "heal" ? "heals" : "gives"} ${amount === "full" ? `all ${points}` : amount === "byHand" ? `${points} entered by hand` : `${amount} ${points}`}`;
     }
@@ -135,8 +139,8 @@ function growthTexts({ targets, results }: UseStep, level: number): string[] {
   ];
 }
 
-/** One line for one step: "Area · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level". `level` is the spell's own. */
-export function stepText(step: UseStep, { level, effect, owner }: { level: number; effect?: LastingEffect; owner?: Owner }): string {
+/** One line for one step: "Area · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level". `level` is the spell's own, `className` the class that has the feature. */
+export function stepText(step: UseStep, { level, effect, owner, className }: { level: number; effect?: LastingEffect; owner?: Owner; className?: string }): string {
   const { when, targets, test, results } = step;
   const moments = when?.map(moment => momentName(moment, owner)).map(name => name.charAt(0).toLowerCase() + name.slice(1));
   const outcomes: { on: string; together: UseResult[] }[] = [];
@@ -149,7 +153,7 @@ export function stepText(step: UseStep, { level, effect, owner }: { level: numbe
     ...(moments ? [capitalize(any.format(moments))] : []),
     targetsText(targets, when),
     ...(test ? [testText(test, owner)] : []),
-    ...outcomes.map(({ on, together }) => all.format(together.map(result => resultText(result, effect, together.filter(other => other !== result)))) + on),
+    ...outcomes.map(({ on, together }) => all.format(together.map(result => resultText(result, effect, together.filter(other => other !== result), className))) + on),
     ...growthTexts(step, level),
   ].map((part, index) => index === 0 ? part : part.replace(/^(heals|gives|ends|leaves|its|one)\b/, capitalize)).join(" · ");
 }

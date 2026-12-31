@@ -73,7 +73,7 @@ export function OptionReader({ detail, catalog }: Reader) {
       {mayHaveSpellList(detail) && <SpellList key={detail.id} catalog={catalog} id={detail.id} />}
       {detail.metadata.uses?.map(use => (
         <Part key={use.key} title={use.name} mark={<span className={styles.meta}>{["Use in a fight", use.timing, ...termsOfUse(use)].filter(Boolean).join(" · ")}</span>}>
-          <UseRulesLines rules={use} owner="feature" />
+          <UseRulesLines rules={use} owner="feature" className={[detail, detail.parent].find(option => option?.kind === "class")?.name} />
         </Part>
       ))}
       {page.choices.length > 0 && (

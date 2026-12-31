@@ -1,6 +1,6 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastingPayment, PcFeature, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
-import { printedNeeds, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
+import { needsClassLevel, printedNeeds, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
@@ -16,7 +16,7 @@ import { pcCastTiming } from "../pcCastingTime.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
-import type { UseScale } from "./amounts.js";
+import { plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
 import { priceOf } from "./price.js";
 import { laterMoments, ownSteps, partOf, resolveUse, stepsOf, type ExtraPart, type ResolvedStep, type WholeRules } from "./resolve.js";
 import type { UseExtra, UseIntent, UsePayment, UseSource } from "./types.js";
@@ -182,12 +182,11 @@ export const extrasOf = (sheet: HeldSheet, main: Pick<HeldUse, "feature" | "use"
 /** The die beside an effect's name: "d8", or in full "2d6+3". */
 const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) => `${count > 1 || plus ? count : ""}d${faces}${plus > 0 ? `+${plus}` : plus || ""}`;
 
-/** The rules with the card's dice in place of `printed`. */
-const withPrinted = ({ steps, effect, note }: FeatureUse, dice: PcFeaturePrint["dice"]): UseRules => ({
+/** The rules with every number of the card and its holder filled in. A later step keeps those of the use. */
+const withNumbers = ({ steps, effect, note }: FeatureUse, numbers: HolderNumbers): UseRules => ({
   ...(effect && { effect }), ...(note !== undefined && { note }),
-  steps: !dice ? steps : steps.map(step => ({ ...step, results: step.results.map(result =>
-    "amount" in result && typeof result.amount === "object" && result.amount.printed
-      ? { ...result, amount: { dice: { base: dice.count, sides: dice.faces }, ...(dice.plus && { flat: { base: dice.plus } }) } } : result) })),
+  steps: steps.map(step => ({ ...step, results: step.results.map(result =>
+    "amount" in result && typeof result.amount === "object" ? { ...result, amount: plainAmount(result.amount, numbers) } : result) })),
 });
 
 /** The counter that pays for a use. A better version is paid as the one that it replaces, whose feature brought the counter. */
@@ -208,9 +207,12 @@ function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<Use
   if (!use) return refuse("This feature changed in the Compendium. Open it again.");
   const print = pcFeaturePrint(feature, build, calculated), needs = printedNeeds(use);
   if ((["dice", "dc", "attack"] as const).some(kind => needs[kind] && print[kind] === undefined)) return refuse(`The sheet shows no number for ${use.name}. Update the feature on the sheet, or choose the class it follows.`);
+  const classLevel = build.classes.find(({ id }) => id === feature.classId)?.level;
+  if (classLevel === undefined && needsClassLevel(use)) return refuse(`${use.name} goes by the level of a class. Choose the class it follows on the sheet.`);
+  const number: HolderNumbers["number"] = of => of === "classLevel" ? classLevel ?? 0 : of === "proficiency" ? calculated.proficiency : calculated.abilities[of].modifier;
   const shown = use.effect?.shows && print.dice ? ` ${diceText(print.dice)}` : "";
   const owner: UseOwner = { kind: "feature", ...read, key, name: `${use.name}${shown}`, concentration: false };
-  return { ok: true, feature, use, print, needs, owner, rules: withPrinted(use, print.dice) } as const;
+  return { ok: true, feature, use, print, needs, owner, rules: withNumbers(use, { dice: print.dice, number }) } as const;
 }
 
 function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseIntent, options: readonly UsesOption[]): Binding {
