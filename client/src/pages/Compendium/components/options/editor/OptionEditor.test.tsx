@@ -203,6 +203,24 @@ describe("Option editor", () => {
     expect(catalog.calls.updates[0]?.input.metadata?.featureValues).toEqual([number, { kind: "dc", spell: true, abilities: ["wis"] }, { kind: "attack", abilities: ["dex"] }]);
   });
 
+  test("a DC whose last ability is taken off keeps its other fields for the next one, and is left out on save", async () => {
+    const shroud = { kind: "dc" as const, label: "Necrotic Shroud", from: 3, answeredBy: "ability", abilities: ["cha" as const] };
+    const breath = { kind: "dc" as const, label: "Breath", abilities: ["con" as const] };
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      kind: "species", name: "Revelation", source: "TEST", sections: [{ text: "Reveal." }], choices: [], references: [],
+      metadata: { featureValues: [shroud, breath] },
+    });
+    const toggle = (ability: string) => screen.getByRole("button", { name: `${ability} Necrotic Shroud Save DC` });
+    await user.click(toggle("Charisma"));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(toggle("Charisma")).toHaveAttribute("aria-pressed", "true");
+    await user.click(toggle("Charisma"));
+    await user.click(toggle("Wisdom"));
+    await user.click(screen.getByRole("button", { name: "Constitution Breath Save DC" }));
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata?.featureValues).toEqual([{ ...shroud, abilities: ["wis"] }]);
+  });
+
   test("renaming the preset retains its key and refuses a second copy", async () => {
     const { user, catalog } = await open("/compendium?option=new");
     await user.type(field("Name"), "Tactics");

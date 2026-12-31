@@ -1,5 +1,5 @@
 import type {
-  PcCatalogChoiceInput, PcCatalogEquipmentSuggestion, PcCatalogKind, PcCatalogMetadata, PcCatalogOptionInput, PcCatalogSectionInput,
+  PcCatalogChoiceInput, PcCatalogEquipmentSuggestion, PcCatalogFeatureValue, PcCatalogKind, PcCatalogMetadata, PcCatalogOptionInput, PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
 
 /** Every metadata field the editor knows. They sit beside the option's own fields in the draft. */
@@ -77,9 +77,12 @@ export const isFilledRow = (row: PcCatalogSectionInput | PcCatalogEquipmentSugge
 
 const filled = <Row extends PcCatalogSectionInput | PcCatalogEquipmentSuggestion>(rows: Row[]): Row[] => rows.filter(isFilledRow);
 
+/** Whether a number of the feature's card goes into the write body. A DC or an attack bonus needs an ability. */
+export const isFilledValue = (value: PcCatalogFeatureValue): boolean => !("abilities" in value) || value.abilities.length > 0;
+
 /** The write body. Blank rows and absent fields stay out of it, and so do the armor rule and the alternative of a speed that was cleared. */
 export function draftToInput({ extraMetadata, ...draft }: OptionDraft): PcCatalogOptionInput {
-  const { sections, prerequisites, spellSuggestions, equipmentSuggestions, speeds, speedRestrictions, speedBranches } = draft;
+  const { sections, prerequisites, spellSuggestions, equipmentSuggestions, speeds, speedRestrictions, speedBranches, featureValues } = draft;
   const branched = Object.entries(speedBranches ?? {}).filter(([mode]) => speeds?.[mode] !== undefined);
   const restricted = speedRestrictions?.filter(({ mode }) => speeds?.[mode] !== undefined);
   const fields = {
@@ -88,6 +91,7 @@ export function draftToInput({ extraMetadata, ...draft }: OptionDraft): PcCatalo
     prerequisites: prerequisites?.some(isFilledRow) ? filled(prerequisites) : undefined,
     spellSuggestions: spellSuggestions && filled(spellSuggestions),
     equipmentSuggestions: equipmentSuggestions && filled(equipmentSuggestions),
+    featureValues: featureValues?.some(isFilledValue) ? featureValues.filter(isFilledValue) : undefined,
     speedRestrictions: restricted?.length ? restricted : undefined,
     speedBranches: branched.length ? Object.fromEntries(branched) : undefined,
   };

@@ -6,7 +6,7 @@ import { RulesEditContext, type RulesEdit } from "../../useRules/RulesEdit.js";
 import { UseRulesFields } from "../../useRules/UseRulesFields.js";
 import { AbilityToggles, Group, Line } from "./EditorParts.js";
 import { entryLens, lensField, newEntryKey, parseWhole, ruleFields, textField, withField } from "./model/optionFields.js";
-import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
+import { isFilledValue, type OptionDraft, type OptionModes } from "./model/optionDraft.js";
 import { useOptionEdit } from "./OptionEditContext.js";
 import styles from "./OptionEditor.module.css";
 
@@ -23,7 +23,7 @@ const priced = (use: FeatureUse) => {
 
 /** The numbers a use rests on that no card of this option can show, whoever holds it. */
 function missingNumbers(draft: OptionDraft, use: FeatureUse): string[] {
-  const needs = printedNeeds(use), prints = (kind: "dice" | "dc" | "attack") => draft.featureValues?.some(value => value.kind === kind);
+  const needs = printedNeeds(use), prints = (kind: "dice" | "dc" | "attack") => draft.featureValues?.some(value => value.kind === kind && isFilledValue(value));
   return [
     ...(needs.dice && !draft.featureDice?.length && !prints("dice")
       ? [`The card prints no dice. ${ruleFields(draft).includes("featureDice") ? "Enter them under Feature dice" : "Write the amount in the step instead"}.`] : []),
@@ -35,7 +35,7 @@ function missingNumbers(draft: OptionDraft, use: FeatureUse): string[] {
 type Bonus = Extract<PcCatalogFeatureValue, { kind: "dc" | "attack" }>;
 const BONUS = { dc: { label: "Save DC", sum: "8 + Proficiency +" }, attack: { label: "Attack bonus", sum: "Proficiency +" } };
 
-/** The save DC or the attack bonus that the feature's card prints and its uses rest on. It is there as long as it has an ability. */
+/** The save DC or the attack bonus that the feature's card prints and its uses rest on. Without an ability it is left out on save, and until then keeps what no field here shows. */
 function CardNumber({ kind }: { kind: Bonus["kind"] }) {
   const { draft: { uses, featureValues = [] }, commit } = useOptionEdit();
   const { label, sum } = BONUS[kind];
@@ -44,11 +44,8 @@ function CardNumber({ kind }: { kind: Bonus["kind"] }) {
   const rows: Bonus[] = stored.length ? stored : [{ kind, abilities: [] }];
   return rows.map((row, index) => {
     const id = `featureValues.${kind}.${index}`, name = row.label ? `${row.label} ${label}` : label;
-    const change = (next: Bonus) => {
-      const left = featureValues.flatMap(value => value !== row ? [value] : next.abilities.length ? [next] : []);
-      if (!stored.length) left.push(next);
-      return commit({ featureValues: left.length ? left : undefined });
-    };
+    const change = (next: Bonus) =>
+      commit({ featureValues: stored.length ? featureValues.map(value => value === row ? next : value) : [...featureValues, next] });
     return (
       <Line key={id} label={name}>
         <span className={styles.pair}>{sum}</span>
