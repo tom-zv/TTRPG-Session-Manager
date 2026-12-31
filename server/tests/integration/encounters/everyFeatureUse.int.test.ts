@@ -21,8 +21,8 @@ import encounterRateLimiter from "src/socket/namespaces/encounters/encounterRate
 import { addEntity } from "../../fixtures/encounters.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { asToken } from "../../support/http.js";
-import { classWorld } from "../../support/pcClassPreview.js";
-import { pinnedClasses, pinnedData } from "../../support/pinnedPcCatalog.js";
+import { classWorld, type Answers } from "../../support/pcClassPreview.js";
+import { picks, pinnedClasses, pinnedData } from "../../support/pinnedPcCatalog.js";
 import { useEvent } from "../../support/useIntent.js";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
 
@@ -72,7 +72,32 @@ async function importedClass(wantedOne: Wanted) {
   const own = subclass && await app.named("subclass", subclass.name, subclass.source);
   const { templateId } = ((await asToken(app.http.post("/api/dnd5e/entities"), app.gm.token)
     .send({ data: { name: "Ghoul", role: "creature", creatureType: "undead", hp: 200 }, placement: { campaignIds: null, hidden: false } }).expect(201)).body as { entity: { templateId: number } }).entity;
-  return { ...app, levelUp: (level: number) => app.level(klass, level, own), templateId };
+  return { ...app, levelUp: (level: number, answers?: Answers) => app.level(klass, level, own, answers), templateId };
+}
+
+/** The features of these that the character has to choose, each with who asks for it and how many it lets them take. */
+async function chosen({ options }: Awaited<ReturnType<typeof importedClass>>, uses: readonly Wanted[]) {
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id, import_key FROM dnd5e.pc_catalog_options");
+  const ids = new Map((rows as { id: number; import_key: string }[]).map(row => [row.import_key, row.id]));
+  return uses.flatMap(({ key }) => {
+    const id = ids.get(key), target = id === undefined ? undefined : options.get(id);
+    const [asked] = [...options.values()].flatMap(owner => owner.choices.flatMap(choice => choice.kind === "catalog" && choice.options.some(row => row.id === id) ? [{ owner, choice }] : []));
+    return asked && target ? [{ key, target, ...asked }] : [];
+  });
+}
+type Chosen = Awaited<ReturnType<typeof chosen>>;
+const answersOf = (taken: Chosen): Answers => [...groups(taken, ({ owner }) => String(owner.id)).values()].map(own => [own[0].owner,
+  [...groups(own, ({ choice }) => choice.key)].map(([key, rows]) => picks(key, ...rows.map(({ target }): [string, string, { catalogId: number }] => [`option:${target.id}`, target.name, { catalogId: target.id }])))]);
+/** The choices of one character after another, so that each feature is taken by one of them. A later choice can have to follow an earlier one of its name. */
+function characters(all: Chosen): Chosen[] {
+  const made: Chosen[] = [[]];
+  for (const one of all) {
+    const open = made.filter(taken => taken.filter(({ owner, choice }) => owner.id === one.owner.id && choice.key === one.choice.key).length < one.choice.count);
+    const room = open.find(taken => taken.some(({ target }) => target.name === one.target.name)) ?? open.at(0);
+    if (room) room.push(one);
+    else made.push([one]);
+  }
+  return made;
 }
 
 /** A fight of the character with two others, all of them hurt. The sheet cannot be levelled while it lasts. */
@@ -207,7 +232,7 @@ async function laterSteps(t: Table, { use }: HeldUse) {
 async function useAndUndo(t: Table, main: HeldUse, extras: HeldUse[] = []) {
   // Something for it to end.
   const ended = [main, ...extras].flatMap(({ use }) => use.steps).flatMap(({ results }) => results).find(result => result.kind === "end");
-  if (ended) await t.board.board.send({ type: "effect", values: { type: "apply", source: HERO, targets: t.members.slice(1).map(({ instanceId }) => ({ instanceId })),
+  if (ended) await t.board.board.send({ type: "effect", values: { type: "apply", source: HERO, targets: t.members.map(({ instanceId }) => ({ instanceId })),
     preset: { name: "Before", conditions: [{ name: ended.conditions?.[0] ?? "poisoned" }] } } });
   const before = await t.seen();
   for (const request of requests(t, await t.state(), await t.read(), main, extras)) {
@@ -218,27 +243,39 @@ async function useAndUndo(t: Table, main: HeldUse, extras: HeldUse[] = []) {
   }
 }
 
+/** Brings the character to each level at which the books give one of these, and tries it there. */
+async function tryAll(app: Awaited<ReturnType<typeof importedClass>>, uses: readonly Wanted[], answers: Answers, failed: { [use: string]: string }) {
+  for (const group of groups([...uses].sort((a, b) => a.level - b.level), ({ level }) => String(level)).values()) {
+    const sheet = await app.levelUp(group[0].level, answers), t = await fight(app);
+    for (const { key } of group) {
+      const own = await usesOf(sheet, key).catch((error: Error) => { failed[key] = error.message; return []; });
+      for (const held of own) {
+        try {
+          const mains = held.use.with === undefined ? [held] : offeredUses(sheet).filter(main => extrasOf(sheet, main).some(extra => extra.feature.id === held.feature.id && extra.use.key === held.use.key));
+          if (!mains.length) throw new Error(`not opened: the character has no use ${held.use.with} to choose it with`);
+          for (const main of mains) await useAndUndo(t, main, main === held ? [] : [held]);
+        } catch (error) {
+          failed[`${key} / ${held.use.key}`] = error instanceof Error ? error.message : String(error);
+        }
+      }
+    }
+    await t.end();
+  }
+}
+
 describe.skipIf(!cached)("every use of the imported features is offered, sent and undone", () => {
   test.each(holders)("%s", async (_, uses) => {
     // The test sends more in a second than a table may.
     vi.spyOn(encounterRateLimiter, "isRateLimited").mockReturnValue(false);
-    const app = await importedClass(uses[0]);
     const failed: { [use: string]: string } = {};
-    for (const group of groups([...uses].sort((a, b) => a.level - b.level), ({ level }) => String(level)).values()) {
-      const sheet = await app.levelUp(group[0].level), t = await fight(app);
-      for (const { key } of group) {
-        const own = await usesOf(sheet, key).catch((error: Error) => { failed[key] = error.message; return []; });
-        for (const held of own) {
-          try {
-            const mains = held.use.with === undefined ? [held] : offeredUses(sheet).filter(main => extrasOf(sheet, main).some(extra => extra.feature.id === held.feature.id && extra.use.key === held.use.key));
-            if (!mains.length) throw new Error(`not opened: the character has no use ${held.use.with} to choose it with`);
-            for (const main of mains) await useAndUndo(t, main, main === held ? [] : [held]);
-          } catch (error) {
-            failed[`${key} / ${held.use.key}`] = error instanceof Error ? error.message : String(error);
-          }
-        }
-      }
-      await t.end();
+    const app = await importedClass(uses[0]);
+    const choices = await chosen(app, uses), byChoice = new Set(choices.map(({ key }) => key));
+    const [first = [], ...others] = characters(choices);
+    const takes = (taken: Chosen) => ({ key }: Wanted) => taken.some(row => row.key === key);
+    await tryAll(app, uses.filter(one => !byChoice.has(one.key) || takes(first)(one)), answersOf(first), failed);
+    for (const taken of others) {
+      const own = uses.filter(takes(taken)), other = await importedClass(uses[0]);
+      await tryAll(other, own, answersOf(await chosen(other, own)), failed);
     }
     expect(failed).toEqual({});
   }, 60_000);
