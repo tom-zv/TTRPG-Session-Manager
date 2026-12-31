@@ -495,15 +495,20 @@ export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, optio
     : refuse("Choose an action on the sheet.");
 }
 
-/** Who owns the effect of a use or of one of its extras, and that effect. */
-export const effectSource = ({ owner, rules }: { owner?: UseOwner; rules: WholeRules }, extra?: number): { owner?: UseOwner; effect?: UseRules["effect"] } =>
-  extra === undefined ? { owner, effect: rules.effect } : { owner: rules.extras?.[extra]?.owner, effect: rules.extras?.[extra]?.effect };
+/**
+ * Who owns the effect of a use or of one of its extras, and that effect. A creature's leaves out what follows its end: every
+ * player reads the effect, and the notice of the end tells the GM.
+ */
+export function effectSource({ owner, rules, byCreature }: Pick<BoundUse, "owner" | "rules" | "byCreature">, extra?: number): { owner?: UseOwner; effect?: UseRules["effect"] } {
+  if (extra !== undefined) return { owner: rules.extras?.[extra]?.owner, effect: rules.extras?.[extra]?.effect };
+  return { owner, effect: byCreature && rules.effect ? { ...rules.effect, afterwards: undefined } : rules.effect };
+}
 
 /** What the effects of each owner are filed under. */
 export const OWNER_CATEGORY = { spell: "Spell", feature: "Feature", item: "Item", creature: "Monster" } as const satisfies Record<UseOwner["kind"], string>;
 
 /** What the use, or one of its extras, leaves for one variant, or nothing. */
-export function effectOf(use: Pick<BoundUse, "owner" | "rules">, variant?: string, extra?: number): EffectPreset | undefined {
+export function effectOf(use: Pick<BoundUse, "owner" | "rules" | "byCreature">, variant?: string, extra?: number): EffectPreset | undefined {
   const { owner, effect } = effectSource(use, extra);
   return owner && leftPreset({ ...owner, category: OWNER_CATEGORY[owner.kind] }, effect, variant);
 }

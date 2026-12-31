@@ -60,7 +60,7 @@ const SPELLS = {
   rush: { level: 3, concentration: true, cast: { steps: [
     { targets: some, test: null, results: [{ on: "always", kind: "effect" }] },
     { when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
-  ], effect: { duration: { kind: "manual" }, extraAction: true, variants: [{ key: "tired", name: "Tired", rules: { concentration: false, extraAction: false, conditions: [{ name: "incapacitated" }] } }] } } },
+  ], effect: { duration: { kind: "manual" }, extraAction: true, afterwards: "Weary.", variants: [{ key: "tired", name: "Tired", rules: { concentration: false, extraAction: false, conditions: [{ name: "incapacitated" }] } }] } } },
   Darkness: { level: 2, concentration: true, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } } },
   venom: { level: 1, cast: { steps: [

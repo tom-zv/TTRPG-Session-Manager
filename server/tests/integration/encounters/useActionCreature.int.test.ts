@@ -139,7 +139,7 @@ test("a player receives neither a counter nor the list it comes from, in the boa
 test("a player never receives what a creature's spell could still do, and what they were sent adds up to the board, also once the creature has left", async () => {
   const t = await useTable();
   // What follows the end of it is another outcome of the spell, which nobody has met yet.
-  const secret = /tired|incapacitated|byCreature/i;
+  const secret = /tired|weary|incapacitated|byCreature/i;
   const same = async () => {
     await Promise.all([t.player, t.table].map(async client => client.waitForVersion((await t.stored()).version)));
     const joined = await joinEncounter(t.player.socket, t.encounterId);

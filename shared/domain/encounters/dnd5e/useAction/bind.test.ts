@@ -212,6 +212,9 @@ test("what an action leaves goes on the attack or the save that its text prints,
   expect(shape(onSave)).toEqual([5, 13, [["attack", ["damage"]], ["save", ["damage", "effect"]]]]);
   expect(onSave).toMatchObject({ concentration: true, owner: { kind: "creature", id: 7, key: "action/Bite (Recharge 5–6)", name: "Bite" } });
   expect(effectOf(onSave)).toMatchObject({ name: "Bite", category: "Monster" });
+  // Every player reads the effect. Only the use behind it keeps what follows its end.
+  const ending = { ...onSave, byCreature: true as const, rules: { ...onSave.rules, effect: { ...effect, afterwards: "It wakes." } } };
+  expect([JSON.stringify(effectOf(ending)), JSON.stringify(activeUse(ending))]).toEqual([expect.not.stringContaining("wakes"), expect.stringContaining("wakes")]);
   // A step without its test in the text stands alone, and one that says its own damage takes the place of the printed one.
   expect(shape(bound({ steps: [{ targets: some, test: { kind: "attack", reach: "melee" }, results: [{ on: "landed", kind: "damage", damageTypes: ["acid"], amount: { flat: { base: 2 } } }] },
     { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect }))).toEqual([5, 13, [["attack", ["damage"]], [undefined, ["effect"]], ["save", ["damage"]]]]);
