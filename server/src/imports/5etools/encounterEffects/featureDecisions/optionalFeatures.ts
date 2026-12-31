@@ -72,6 +72,7 @@ export const optionalFeatures: Decisions = {
       "optionalfeature|goading%20attack",
       "optionalfeature|menacing%20attack",
       "optionalfeature|rally",
+      "optionalfeature|sweeping%20attack",
       "optionalfeature|trip%20attack",
     ] },
     { reason: REASONS.identity, ids: [
@@ -104,7 +105,6 @@ export const optionalFeatures: Decisions = {
       "optionalfeature|pushing%20attack",
       "optionalfeature|repelling%20blast",
       "optionalfeature|riposte",
-      "optionalfeature|sweeping%20attack",
       "optionalfeature|tactical%20assessment",
     ] },
     { reason: REASONS.casting, ids: [

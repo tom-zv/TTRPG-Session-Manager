@@ -156,6 +156,8 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "optionalFeature:goading attack|xphb": [maneuverDc],
   "optionalFeature:goading attack|phb": [maneuverDc],
   "optionalFeature:heroic leap|wow": [growing(SUPERIORITY), maneuverDc],
+  "optionalFeature:sweeping attack|xphb": [growing(SUPERIORITY)],
+  "optionalFeature:sweeping attack|phb": [growing(SUPERIORITY)],
   "optionalFeature:rally|phb": [growing(SUPERIORITY, { plus: "cha" })],
   "optionalFeature:fire rune|tce": [dc(["con"])],
   "optionalFeature:stone rune|tce": [dc(["con"])],

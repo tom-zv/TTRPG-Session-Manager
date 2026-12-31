@@ -110,7 +110,7 @@ export const barbarian: ClassUses = {
   "subclassFeature:frenzy|barbarian|phb|berserker|phb|3|phb": [whileRaging("frenzy", "Frenzy",
     remind("Bonus Action on each later turn: one melee weapon attack. When the Rage ends, one level of Exhaustion."))],
   "subclassFeature:mindless rage|barbarian|phb|berserker|phb|6|phb": [whileRaging("mindless", "Mindless Rage",
-    { ...defend({ conditionImmune: ["charmed", "frightened"] }), ...remind("What charmed or frightened you before the Rage comes back after it, if it still lasts.") })],
+    { ...defend({ conditionImmune: ["charmed", "frightened"] }), ...remind("What charmed or frightened you before the Rage does not count until it ends. Then it is back, if it still lasts.") })],
   "subclassFeature:intimidating presence|barbarian|phb|berserker|phb|10|phb": [{
     key: "intimidate", name: "Intimidating Presence", timing: "action",
     note: "You see it within 30 feet, and it sees or hears you. Nobody who made this save in the last 24 hours.",
@@ -128,9 +128,9 @@ export const barbarian: ClassUses = {
   "subclassFeature:ancestral protectors|barbarian|phb|ancestral guardian|xge|3|xge": [spirits("protectors", "Ancestral Protectors",
     "Disadvantage on attack rolls against anybody but the Barbarian. Whoever else it hits has Resistance to that damage. End this with the Rage.",
     { limit: "turn", note: "The first creature you hit on your turn while you rage." })],
-  "subclassFeature:sea|barbarian|phb|storm herald|xge|3|xge": stormAura("sea", "Sea", "Somebody else within 10 feet whom you see.",
+  "subclassFeature:sea|barbarian|phb|storm herald|xge|3|xge": stormAura("sea", "Sea", "Somebody else within 10 feet whom you see, not behind total cover.",
     [saves("dex", one, { kind: "damage", damageTypes: ["lightning"], amount: { printed: true }, half: true })]),
-  "subclassFeature:tundra|barbarian|phb|storm herald|xge|3|xge": stormAura("tundra", "Tundra", "Those you choose within 10 feet. 2 each, at Barbarian level 5 3, at 10 4, at 15 5 and at 20 6.",
+  "subclassFeature:tundra|barbarian|phb|storm herald|xge|3|xge": stormAura("tundra", "Tundra", "Those you choose within 10 feet, not behind total cover. 2 each, at Barbarian level 5 3, at 10 4, at 15 5 and at 20 6.",
     [gives(some, { kind: "tempHp", amount: "byHand" })]),
   "subclassFeature:sea|barbarian|phb|storm herald|xge|14|xge": [{
     key: "raging-sea", name: "Raging Storm: Sea", timing: "reaction", note: "On a hit against a creature in your Storm Aura.",
@@ -142,6 +142,10 @@ export const barbarian: ClassUses = {
   }],
   "subclassFeature:zealous presence|barbarian|phb|zealot|xge|10|xge": [zealousPresence("Others within 60 feet who hear you.")],
 
+  "subclassFeature:form of the beast|barbarian|phb|beast|tce|3|tce": [{
+    key: "bite", name: "Bite: heal", limit: "turn", note: "On your turn, when your Bite damages a creature and you had less than half your Hit Points as it hit. As many as your Proficiency Bonus.",
+    steps: [gives(self, { kind: "heal", amount: "byHand" })],
+  }],
   "subclassFeature:infectious fury|barbarian|phb|beast|tce|10|tce": [{
     key: "infect", name: "Infectious Fury", cost: { pool: "infectious-fury", amount: 1 },
     note: "While you rage, on a hit with a natural weapon. Instead of the damage you can make it use its Reaction for a melee attack on another creature that you choose and see.",
@@ -149,7 +153,7 @@ export const barbarian: ClassUses = {
   }],
   "subclassFeature:call the hunt|barbarian|phb|beast|tce|14|tce": [{
     key: "hunt", name: "Call the Hunt", cost: { pool: "call-the-hunt", amount: 1 },
-    note: "As you start to rage. As many willing others within 30 feet as your Constitution modifier, at least one. You get 5 for each.",
+    note: "As you start to rage. As many willing others that you see within 30 feet as your Constitution modifier, at least one. You get 5 for each.",
     steps: [gives(some, effect), gives(self, { kind: "tempHp", amount: "byHand" })],
     effect: { duration: manual, ...remind("Once on each of your turns: 1d6 more damage when you hit with an attack roll. End this with the Barbarian's Rage.") },
   }],

@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
+import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -39,8 +39,8 @@ const thrust: FeatureUse = {
   steps: [saves("str", { who: "affected" }, effect)], effect: { duration: manual, ...impose("prone") },
 };
 const guardedMind: FeatureUse = {
-  key: "guarded-mind", name: "Guarded Mind", cost: psiDie, note: "At the start of your turn. End every effect that charms or frightens you.",
-  steps: [gives(self, { kind: "end", conditions: ["charmed", "frightened"] })],
+  key: "guarded-mind", name: "Guarded Mind", cost: psiDie, note: "At the start of your turn. Choose every effect that charms or frightens you, and no other.",
+  steps: [gives(self, { kind: "end" })],
 };
 const bulwark: FeatureUse = {
   key: "bulwark", name: "Bulwark of Force", timing: "bonus action", cost: { pool: "bulwark-of-force", amount: 1 },
@@ -51,20 +51,29 @@ const bulwark: FeatureUse = {
 /** A maneuver costs one die. That of a hit goes into the attack's damage. */
 const maneuver = (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "timing" | "note" | "effect">): FeatureUse =>
   ({ key, name, cost: { pool: "superiority-dice", amount: 1 }, ...more, steps });
-const HIT = "On a hit. Add the die to the attack's damage.";
-const trip = maneuver("trip", "Trip Attack", [saves("str", one, effect)], { note: `${HIT} Large or smaller.`, effect: { duration: manual, ...impose("prone") } });
-const menacing = maneuver("menacing", "Menacing Attack", [saves("wis", one, effect)], { note: HIT, effect: { duration: YOUR_NEXT, ...impose("frightened") } });
-const goading = maneuver("goading", "Goading Attack", [saves("wis", one, effect)],
-  { note: HIT, effect: { duration: YOUR_NEXT, ...remind("Disadvantage on attack rolls against anybody but the Fighter.") } });
-const distracting = maneuver("distracting", "Distracting Strike", [gives(one, effect)],
-  { note: HIT, effect: once("Advantage on the next attack roll against it by anybody but the Fighter.") });
+const ADD = "Add the die to the attack's damage.";
+const HIT = `On a hit. ${ADD}`;
+const WEAPON_HIT = `On a hit with a weapon attack. ${ADD}`;
+const STRIKE_HIT = `On a hit with a weapon or an Unarmed Strike. ${ADD}`;
+const trip = (hit: string) => maneuver("trip", "Trip Attack", [saves("str", one, effect)], { note: `${hit} Large or smaller.`, effect: { duration: manual, ...impose("prone") } });
+const menacing = (hit: string) => maneuver("menacing", "Menacing Attack", [saves("wis", one, effect)], { note: hit, effect: { duration: YOUR_NEXT, ...impose("frightened") } });
+const goading = (hit: string) => maneuver("goading", "Goading Attack", [saves("wis", one, effect)],
+  { note: hit, effect: { duration: YOUR_NEXT, ...remind("Disadvantage on attack rolls against anybody but the Fighter.") } });
+const distracting = (hit: string) => maneuver("distracting", "Distracting Strike", [gives(one, effect)],
+  { note: hit, effect: once("Advantage on the next attack roll against it by anybody but the Fighter.") });
+/** The first attack's roll counts for the second creature too, so nobody rolls. */
+const sweeping = (hit: string) => maneuver("sweeping", "Sweeping Attack",
+  [gives(one, { kind: "damage", damageTypes: [...WEAPON_DAMAGE, ...allBut(...WEAPON_DAMAGE)], amount: printed })],
+  { note: `On a hit with ${hit}. Another creature within 5 feet of the first and within your reach, if that attack roll hits it too. The attack's damage type.` });
 const baitAndSwitch = maneuver("bait", "Bait and Switch", [gives(one, effect)], {
   note: "On your turn, for 5 feet of movement: swap places with a willing creature within 5 feet that is not Incapacitated. Choose which of you two gets the AC.",
   effect: { duration: YOUR_TURN, ...remind("AC higher by the die that was rolled.") } });
 
 /** One Arcane Shot a turn, whichever it is. */
-const shot = (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "note" | "effect"> = {}): FeatureUse =>
-  ({ key, name, cost: { pool: "arcane-shot", amount: 1 }, limit: "turn", ...more, note: `On a hit. One Arcane Shot a turn.${more.note ? ` ${more.note}` : ""}`, steps });
+const arcane = (hit: string) => (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "note" | "effect"> = {}): FeatureUse =>
+  ({ key, name, cost: { pool: "arcane-shot", amount: 1 }, limit: "turn", ...more, note: `${hit} One Arcane Shot a turn.${more.note ? ` ${more.note}` : ""}`, steps });
+const arrow = arcane("On a hit with an arrow from a shortbow or longbow in your Attack action.");
+const shot = arcane("When a ranged attack with an Ammunition weapon hits and deals damage.");
 const hurts = (type: string) => ({ on: "always", kind: "damage", damageTypes: [type], amount: printed } satisfies UseResult);
 /** The hit's own extra damage, which no save lessens, and what a failed save adds. */
 const pierced = (type: string, ability: "str" | "con" | "wis" | "cha"): UseStep =>
@@ -145,18 +154,20 @@ export const fighter: ClassUses = {
     effect: { duration: minutes(10), ...remind("+2 on Strength and Constitution checks and saves.") } })],
   "optionalFeature:hill rune|tce": [rune("hill-rune", "Hill Rune", { timing: "bonus action", effect: { duration: minutes(1), ...defend({ resist: WEAPON_DAMAGE }) } })],
   "optionalFeature:stone rune|tce": [rune("stone-rune", "Stone Rune", { timing: "reaction", note: "When a creature you see ends its turn within 30 feet.",
-    effect: { duration: minutes(1), ...impose("charmed", "incapacitated"), ...repeat("wis"), ...remind("Speed 0.") } }, [saves("wis", one, effect)])],
+    effect: { duration: minutes(1), conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }], ...repeat("wis"), ...remind("Speed 0 while Charmed.") } }, [saves("wis", one, effect)])],
   "optionalFeature:storm rune|tce": [rune("storm-rune", "Storm Rune", { timing: "bonus action", effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"],
     ...remind("Reaction: an attack roll, save or ability check of yours, or of somebody you see within 60 feet, gets Advantage or Disadvantage.") } })],
 
-  "optionalFeature:trip attack|xphb": [trip],
-  "optionalFeature:trip attack|phb": [trip],
-  "optionalFeature:menacing attack|xphb": [menacing],
-  "optionalFeature:menacing attack|phb": [menacing],
-  "optionalFeature:goading attack|xphb": [goading],
-  "optionalFeature:goading attack|phb": [goading],
-  "optionalFeature:distracting strike|xphb": [distracting],
-  "optionalFeature:distracting strike|phb": [distracting],
+  "optionalFeature:trip attack|xphb": [trip(STRIKE_HIT)],
+  "optionalFeature:trip attack|phb": [trip(WEAPON_HIT)],
+  "optionalFeature:menacing attack|xphb": [menacing(HIT)],
+  "optionalFeature:menacing attack|phb": [menacing(WEAPON_HIT)],
+  "optionalFeature:goading attack|xphb": [goading(HIT)],
+  "optionalFeature:goading attack|phb": [goading(WEAPON_HIT)],
+  "optionalFeature:distracting strike|xphb": [distracting(HIT)],
+  "optionalFeature:distracting strike|phb": [distracting(WEAPON_HIT)],
+  "optionalFeature:sweeping attack|xphb": [sweeping("a melee weapon or an Unarmed Strike")],
+  "optionalFeature:sweeping attack|phb": [sweeping("a melee weapon attack")],
   "optionalFeature:bait and switch|xphb": [baitAndSwitch],
   "optionalFeature:bait and switch|tce": [baitAndSwitch],
   "optionalFeature:evasive footwork|xphb": [maneuver("footwork", "Evasive Footwork", [gives(self, effect)], { timing: "bonus action", note: "Disengage is part of it.",
@@ -172,17 +183,17 @@ export const fighter: ClassUses = {
   "optionalFeature:heroic leap|wow": [maneuver("heroic-leap", "Heroic Leap", [saves("str", some, { kind: "damage", damageTypes: ["bludgeoning"], amount: printed, half: true })],
     { timing: "bonus action", note: "Jump as many feet as your Strength score. Everybody within 5 feet of where you land." })],
 
-  "optionalFeature:banishing arrow|xge": [shot("banishing", "Banishing Arrow", [saves("cha", one, effect)], { note: "From Fighter level 18 the hit deals 2d6 Force damage more.", effect: banished })],
-  "optionalFeature:beguiling arrow|xge": [shot("beguiling", "Beguiling Arrow", [pierced("psychic", "wis")], { note: `${CHARMER} an ally within 30 feet of it.`, effect: beguiled })],
-  "optionalFeature:bursting arrow|xge": [shot("bursting", "Bursting Arrow", [gives(some, hurts("force"))], { note: "The target and everybody else within 10 feet of it." })],
-  "optionalFeature:enfeebling arrow|xge": [shot("enfeebling", "Enfeebling Arrow", [pierced("necrotic", "con")], { effect: { duration: YOUR_TURN, ...remind("Its weapon attacks deal half damage.") } })],
-  "optionalFeature:grasping arrow|xge": [shot("grasping", "Grasping Arrow", [
+  "optionalFeature:banishing arrow|xge": [arrow("banishing", "Banishing Arrow", [saves("cha", one, effect)], { note: "From Fighter level 18 the hit deals 2d6 Force damage more.", effect: banished })],
+  "optionalFeature:beguiling arrow|xge": [arrow("beguiling", "Beguiling Arrow", [pierced("psychic", "wis")], { note: `${CHARMER} an ally within 30 feet of it.`, effect: beguiled })],
+  "optionalFeature:bursting arrow|xge": [arrow("bursting", "Bursting Arrow", [gives(some, hurts("force"))], { note: "The target and everybody else within 10 feet of it." })],
+  "optionalFeature:enfeebling arrow|xge": [arrow("enfeebling", "Enfeebling Arrow", [pierced("necrotic", "con")], { effect: { duration: YOUR_TURN, ...remind("Its weapon attacks deal half damage.") } })],
+  "optionalFeature:grasping arrow|xge": [arrow("grasping", "Grasping Arrow", [
     { targets: one, test: null, results: [hurts("poison"), { on: "always", ...effect }] },
     { when: ["trigger"], ...gives({ who: "affected" }, { kind: "damage", damageTypes: ["slashing"], amount: printed }) },
   ], { effect: { duration: minutes(1), reminders: [
     { context: "active", text: "Speed 10 feet lower. The first time on each turn that it moves without teleporting it takes the Slashing damage. Ends when the archer uses this option again." },
     { context: "active", text: "An action of it or of anybody who reaches it: Strength (Athletics) against the Arcane Shot DC to end this." }] } })],
-  "optionalFeature:shadow arrow|xge": [shot("shadow", "Shadow Arrow", [pierced("psychic", "wis")], { effect: { duration: YOUR_TURN, ...remind("Sees nothing farther than 5 feet away.") } })],
+  "optionalFeature:shadow arrow|xge": [arrow("shadow", "Shadow Arrow", [pierced("psychic", "wis")], { effect: { duration: YOUR_TURN, ...remind("Sees nothing farther than 5 feet away.") } })],
   "optionalFeature:banishing shot|au": [shot("banishing", "Banishing Shot", [pierced("psychic", "cha")], { effect: banished })],
   "optionalFeature:beguiling shot|au": [shot("beguiling", "Beguiling Shot", [pierced("psychic", "wis")], { note: `${CHARMER} you or an ally within 30 feet of it.`, effect: beguiled })],
   "optionalFeature:bursting shot|au": [shot("bursting", "Bursting Shot", [gives(some, hurts("force"))], { note: "The target and everybody within 10 feet of it." })],

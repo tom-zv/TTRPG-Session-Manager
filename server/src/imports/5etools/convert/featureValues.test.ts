@@ -95,6 +95,8 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "optionalFeature:goading attack|xphb": ["DC str/dex"],
   "optionalFeature:goading attack|phb": ["DC str/dex"],
   "optionalFeature:heroic leap|wow": ["1d8@3 1d10@10 1d12@18", "DC str/dex"],
+  "optionalFeature:sweeping attack|xphb": ["1d8@3 1d10@10 1d12@18"],
+  "optionalFeature:sweeping attack|phb": ["1d8@3 1d10@10 1d12@18"],
   "optionalFeature:rally|phb": ["1d8@3 1d10@10 1d12@18 +cha"],
   "optionalFeature:fire rune|tce": ["DC con"],
   "optionalFeature:stone rune|tce": ["DC con"],

@@ -36,10 +36,10 @@ const wails = (key: string, count: number, note: string, more: Pick<FeatureUse, 
 });
 const WAILS = "Right after your Sneak Attack on your turn: a second creature that you see within 30 feet of the first.";
 const BOTH_WAIL = "Right after your Sneak Attack on your turn: its target, and a second creature that you see within 30 feet of it.";
-const spellThief = (step: FeatureUse["steps"][number], note: string): FeatureUse => ({
-  key: "spell-thief", name: "Spell Thief", timing: "reaction", cost: { pool: "spell-thief", amount: 1 }, note, steps: [step],
-  effect: { duration: minutes(480), ...remind("Cannot cast the stolen spell. The Rogue has it instead. Only a spell of level 1 or higher that the Rogue can cast is stolen.") },
-});
+const CAST_ON_YOU = "Right after a creature casts a spell on you or with you in its area.";
+/** What a stolen spell leaves on whoever cast it. */
+const theft = { name: "Spell Thief: Steal", steps: [gives(one, effect)],
+  effect: { duration: minutes(480), ...remind("Cannot cast the stolen spell. The Rogue has it instead.") } } satisfies Partial<FeatureUse>;
 
 export const rogue: ClassUses = {
   "classFeature:poison (cost: 1d6)|rogue|xphb|5|xphb": [strike("poison", "Poison", 1, "con", { duration: minutes(1), ...impose("poisoned"), ...repeat("con") }, KIT)],
@@ -55,11 +55,18 @@ export const rogue: ClassUses = {
     steps: [saves("con", one, VENOM, effect), { when: ["targetTurnEnd"], targets: { who: "affected" }, test: { kind: "save", ability: "con" },
       results: [VENOM, { on: "resisted", kind: "end" }] }],
   }],
-  "subclassFeature:spell thief|rogue|xphb|arcane trickster|xphb|17|xphb": [spellThief(saves("int", one, effect),
-    "Right after a creature casts a spell on you or with you in its area. On a failed save the spell does nothing to you.")],
-  // It saves with whatever ability it casts with, which only the table knows.
-  "subclassFeature:spell thief|rogue|phb|arcane trickster|phb|17|phb": [spellThief(gives(one, effect),
-    "Right after a creature casts a spell on you or with you in its area. It rolls a save with its own casting ability against your spell save DC. Only if it fails: the spell does nothing to you, and this applies.")],
+  // Only a theft costs the use, and a failed save against a cantrip is none.
+  "subclassFeature:spell thief|rogue|xphb|arcane trickster|xphb|17|xphb": [
+    { key: "spell-thief", name: "Spell Thief", timing: "reaction", steps: [saves("int", one)],
+      note: `${CAST_ON_YOU} On a failed save the spell does nothing to you. Not again after a theft until you finish a Long Rest.` },
+    { ...theft, key: "steal", cost: { pool: "spell-thief", amount: 1 }, note: "After that failed save, if the spell is of level 1 or higher and of a level you can cast." },
+  ],
+  // Every attempt costs the use. It saves with whatever ability it casts with, which only the table knows.
+  "subclassFeature:spell thief|rogue|phb|arcane trickster|phb|17|phb": [
+    { key: "spell-thief", name: "Spell Thief", timing: "reaction", cost: { pool: "spell-thief", amount: 1 }, steps: [],
+      note: `${CAST_ON_YOU} It rolls a save with its own casting ability against your spell save DC. If it fails, the spell does nothing to you.` },
+    { ...theft, key: "steal", with: "spell-thief", note: "Only on a failed save, if the spell is of level 1 or higher and of a level you can cast." },
+  ],
   "subclassFeature:psychic veil|rogue|xphb|soulknife|xphb|13|xphb": [psychicVeil],
   "subclassFeature:psychic veil|rogue|phb|soulknife|tce|13|tce": [psychicVeil],
   "subclassFeature:rend mind|rogue|xphb|soulknife|xphb|17|xphb": [rendMind],
@@ -80,7 +87,7 @@ export const rogue: ClassUses = {
     effect: { duration: minutes(1), variants: [
       { key: "hostile", name: "Hostile to you", rules: { reminders: [
         { context: "active", text: "Disadvantage on attack rolls against anybody but the Rogue, and no Opportunity Attacks on others." },
-        { context: "active", text: "Ends when a companion of the Rogue attacks it or casts a spell on it, or once it and the Rogue are more than 60 feet apart." }] } },
+        { context: "active", text: "Ends when a companion of the Rogue attacks it or affects it with a spell, or once it and the Rogue are more than 60 feet apart." }] } },
       { key: "other", name: "Not hostile", rules: { ...impose("charmed"), ...remind("Takes the Rogue for a friendly acquaintance. Ends as soon as the Rogue or a companion harms it.") } },
     ] },
   }],
