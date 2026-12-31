@@ -181,11 +181,12 @@ export function pcWithSpellPoolNames<T extends Pick<PcPoolDefinition, "label"> &
 export const paysFor = (key: string | undefined, cost: string) => key === cost || (cost === "ki-points" && key === "focus-points");
 
 /** The counter that pays a feature's printed price: the linked one of its class, which several classes can fill together, or a manual one when no other is linked.
- * Without it the feature cannot be used. It never becomes free. */
+ * The entry with the species' own text holds no links: the species gave its counters itself. Without a counter the feature cannot be used. It never becomes free. */
 export function linkedPayer(
-  { build, calculated }: { build: PcBuild; calculated: Pick<PcSheet["calculated"], "pools"> }, { poolIds, classId }: Pick<PcFeature, "poolIds" | "classId">, cost: string,
+  { build, calculated }: { build: PcBuild; calculated: Pick<PcSheet["calculated"], "pools"> }, { poolIds, classId, source: { catalogId } }: Pick<PcFeature, "poolIds" | "classId" | "source">, cost: string,
 ): PcPoolView | undefined {
-  const linked = build.pools.filter(pool => poolIds?.includes(pool.id) && paysFor(pool.resourceKey, cost));
+  const ofSpecies = catalogId !== undefined && catalogId === build.species?.catalogId;
+  const linked = build.pools.filter(pool => (poolIds?.includes(pool.id) || (ofSpecies && pool.source.catalogId === catalogId)) && paysFor(pool.resourceKey, cost));
   const own = linked.filter(pool => pool.scaling && (pool.scaling.classId === classId || poolClasses(pool.scaling).some(row => row.classId === classId)));
   const [payer, second] = own.length ? own : linked;
   return payer && !second && (own.length || !payer.scaling) ? calculated.pools.find(view => view.id === payer.id) : undefined;

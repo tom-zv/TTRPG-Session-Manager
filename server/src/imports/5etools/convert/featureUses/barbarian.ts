@@ -1,5 +1,5 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
+import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -56,6 +56,10 @@ export const barbarian: ClassUses = {
   ], { note: OLD_NOTE })],
   "classFeature:persistent rage|barbarian|phb|15|phb": [rage("rage-15", 1, [
     { context: "active", text: `${OLD_RAGE} Ends when Unconscious.` }], { replaces: "rage", note: OLD_NOTE })],
+  "classFeature:reckless attack|barbarian|xphb|2|xphb": [{
+    key: "reckless", name: "Reckless Attack", note: "With the first attack roll of your turn.", steps: [gives(self, effect)],
+    effect: { duration: YOUR_TURN, ...remind("Its attack rolls with Strength have Advantage, and so have attack rolls against it.") },
+  }],
   "subclassFeature:rage of the wilds|barbarian|xphb|wild heart|xphb|3|xphb": [{
     key: "wilds", name: "Rage of the Wilds", with: "rage",
     steps: [gives(self, effect)],

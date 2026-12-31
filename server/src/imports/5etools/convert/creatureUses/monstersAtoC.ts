@@ -1,4 +1,4 @@
-import { manual, minutes } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes } from "../effectRules.js";
 import { affected, always, dependent, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, save, self, shot, sourceEnd, sourceStart, targetEnd, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersAtoC: CreatureUses = {

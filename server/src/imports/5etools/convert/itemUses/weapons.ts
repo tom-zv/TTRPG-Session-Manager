@@ -1,5 +1,5 @@
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, held, on, only, save, self, tempHp } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 

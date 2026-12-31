@@ -83,7 +83,7 @@ async function board(gm = true, snapshot = fight()) {
   return { user: userEvent.setup(), queryClient };
 }
 
-const bless = { kind: "library", id: 42, revision: 3, origin: "homebrew", preset: { name: "Bless" } };
+const bless = { kind: "library", id: 42, revision: 3, preset: { name: "Bless" } };
 const button = (name: string) => screen.getByRole("button", { name });
 const requests = () => socket().emitsOf("encounter:request");
 
@@ -1196,7 +1196,7 @@ test("a library that cannot be refreshed keeps the chosen effect and what was ch
 });
 
 const wis = (dc: object) => ({ ability: "wis", dc, boundary: "end", anchor: "target", onSuccess: "endRecipient", onFailure: "continue" }) as const;
-const gaze = { kind: "library", id: 44, revision: 2, origin: "homebrew", preset: { name: "Gaze", conditions: [{ name: "frightened" }], saves: [wis({ kind: "sourceDC", fallback: 12 })],
+const gaze = { kind: "library", id: 44, revision: 2, preset: { name: "Gaze", conditions: [{ name: "frightened" }], saves: [wis({ kind: "sourceDC", fallback: 12 })],
   duration: { kind: "rounds", count: 4, anchor: "source", boundary: "start" }, variants: [{ key: "long", name: "Long", rules: { duration: { kind: "rounds", count: 9, anchor: "source", boundary: "start" } } }] } } as const;
 const suggest = (dc: number, choice?: object) => {
   const { value } = resolveEffectSnapshot(gaze.preset as never, { ...choice, context: { sourceDC: dc } } as never) as { value: object };

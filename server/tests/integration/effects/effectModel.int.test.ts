@@ -1,11 +1,11 @@
 import { expect, test } from "vitest";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
-import { dnd5ePool, withTransaction } from "src/db.js";
 import { removeMember } from "src/api/campaigns/campaignModel.js";
 import {
-  changeEffect, createHomebrewEffect, getEffect, getEffectChoice, listEffects, setEffectChoice,
-  setEffectCampaigns, upsertCatalogEffect, type EffectAccess,
+  changeEffect, createHomebrewEffect, deleteEffect, getEffect, getEffectChoice, listEffects, setEffectChoice,
+  setEffectCampaigns, type EffectAccess,
 } from "src/api/compendium/effects/effectService.js";
+import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 
@@ -15,15 +15,9 @@ const missing = { statusCode: 404 };
 const gaze = "2024|xmm|monster|serpent/action/gaze";
 const linked: EffectPreset = {
   name: "Ward", concentration: true, description: "Protected description", reference: "See gaze",
-  sources: [{ candidateId: gaze, disambiguator: "sleep", reference: "Secret" }, { candidateId: "2024|xphb|spell|sleep" }],
+  sources: [{ candidateId: gaze, reference: "Secret" }, { candidateId: "2024|xphb|spell|sleep" }],
   variants: [{ key: "brief", name: "Brief", rules: { concentration: false, saves: [], reference: "See also" } }],
 };
-
-function install(preset: EffectPreset, importRevision = "v1") {
-  return withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey: "core/ward", importRevision, preset, metadata: { digest: importRevision },
-  }));
-}
 
 test("a player reads their own homebrew and what a GM shares with the campaign, while a GM reads all of it", async () => {
   const [{ user: gm }, { user: a }, { user: b }, { user: c }] =
@@ -48,7 +42,7 @@ test("a player reads their own homebrew and what a GM shares with the campaign, 
   const shared = await changeEffect(admin, mine.id, mine.revision, share);
   expect(shared.sharing).toEqual({ campaign: true, characterIds: [] });
   expect(await listEffects(bob)).toEqual([
-    { kind: "library", id: mine.id, revision: shared.revision, preset: mine.preset, origin: "homebrew", maker: { id: a.id, name: a.username } }, theirs,
+    { kind: "library", id: mine.id, revision: shared.revision, preset: mine.preset, maker: { id: a.id, name: a.username } }, theirs,
   ]);
   expect(await listEffects(viewer(b, other.id))).toEqual([theirs]);
   await expect(getEffect(viewer(c, other.id), mine.id)).rejects.toMatchObject(missing);
@@ -92,67 +86,45 @@ test("redacted shared links and references survive an unrelated edit and a stale
   await expect(getEffect(limited, created.id)).rejects.toMatchObject(missing);
 });
 
-test("reinstall updates an untouched preset, preserves local edits and visibility, and resets to the latest baseline", async () => {
+test("an effect without a maker keeps its visibility through an edit, and only a GM may delete it", async () => {
   const [{ user: gm }, { user: player }] = await Promise.all([createGm(), createPlayer()]);
   const campaign = await createCampaign(gm, { members: [player] });
   const admin = { ...viewer(gm, campaign.id), canReadSource: async () => true };
   const reader = viewer(player, campaign.id);
-  const id = await install({ name: "First" });
-  expect(await install(linked, "v2")).toBe(id);
-  const current = await getEffect(admin, id);
-  expect(current.preset).toEqual(linked);
-  expect(await install(linked, "v2")).toBe(id);
-  expect(await getEffect(admin, id)).toEqual(current);
-  await expect(changeEffect(reader, id, current.revision, { kind: "reset" })).rejects.toMatchObject(missing);
-
-  const hidden = await changeEffect(admin, id, current.revision, {
-    kind: "visibility", change: { scope: "library", hidden: true },
-  });
-  const shown = await changeEffect(admin, id, hidden.revision, {
-    kind: "visibility", change: { scope: "campaign", hidden: false },
-  });
-  const edit = await changeEffect(admin, id, shown.revision, {
-    kind: "edit", patch: { name: "Local", concentration: false, reference: null },
-  });
-  const baseline = { ...linked, name: "Third" };
-  expect(await install(baseline, "v3")).toBe(id);
+  const id = await addUnownedEffect(linked);
+  const hidden = await changeEffect(admin, id, 1, { kind: "visibility", change: { scope: "library", hidden: true } });
+  await expect(getEffect(reader, id)).rejects.toMatchObject(missing);
+  const shown = await changeEffect(admin, id, hidden.revision, { kind: "visibility", change: { scope: "campaign", hidden: false } });
+  const edit = await changeEffect(admin, id, shown.revision, { kind: "edit", patch: { name: "Local", concentration: false, reference: null } });
   const fresh = await getEffect(admin, id);
-  expect(fresh.preset).toEqual(edit.preset);
+  expect(fresh).toEqual(edit);
   expect(fresh.preset).not.toHaveProperty("reference");
-  expect(fresh.revision).toBeGreaterThan(edit.revision);
-  expect(fresh.gm).toEqual({ hidden: false, overridden: true, libraryHidden: true, locallyEdited: true });
-  await changeEffect(admin, id, fresh.revision, { kind: "reset" });
-  const reset = await getEffect(admin, id);
-  expect(reset.preset).toEqual(baseline);
-  expect(reset.gm).toEqual({ ...fresh.gm, locallyEdited: false });
-  expect((await getEffect(reader, id)).preset.name).toBe("Third");
+  expect(fresh.gm).toEqual({ hidden: false, overridden: true, libraryHidden: true });
+  expect((await getEffect(reader, id)).preset.name).toBe("Local");
   expect(await listEffects(viewer(player, null))).toEqual([]);
-  await expect(withTransaction(dnd5ePool, async db => {
-    await upsertCatalogEffect(db, { importKey: "core/ward", importRevision: "v4", preset: { name: "Fourth" } });
-    await upsertCatalogEffect(db, { importKey: "core/bad", importRevision: "v4", preset: { name: "" } });
-  })).rejects.toMatchObject({ statusCode: 400 });
-  expect(await getEffect(admin, id)).toEqual(reset);
+  await expect(deleteEffect(reader, id, fresh.revision)).rejects.toMatchObject(missing);
+  await deleteEffect(admin, id, fresh.revision);
+  await expect(getEffect(admin, id)).rejects.toMatchObject(missing);
 });
 
-test("listing a catalog preset limits GM and player reads and keeps campaign flags across reimport", async () => {
+test("listing an effect without a maker limits GM and player reads and keeps its campaign flags", async () => {
   const [{ user: gm }, { user: player }] = await Promise.all([createGm(), createPlayer()]);
   const a = await createCampaign(gm, { members: [player] });
   const b = await createCampaign(gm, { members: [player] });
   const admin = viewer(gm, a.id);
-  const id = await install({ name: "Ward" });
+  const id = await addUnownedEffect({ name: "Ward" });
   expect(await listEffects(viewer(player, null))).toEqual([]);
   const hidden = await changeEffect(admin, id, 1, {
     kind: "visibility", change: { scope: "campaign", hidden: true },
   });
   expect(await setEffectCampaigns(viewer(gm, b.id), id, hidden.revision, { campaignIds: [a.id] })).toBeNull();
-  await install({ name: "New Ward" }, "v2");
   await expect(getEffect(viewer(gm, b.id), id)).rejects.toMatchObject(missing);
   await expect(getEffect(viewer(player, b.id), id)).rejects.toMatchObject(missing);
   await expect(getEffect(viewer(player, a.id), id)).rejects.toMatchObject(missing);
   const listed = await getEffect(admin, id);
-  expect(listed.gm).toEqual({ hidden: true, locallyEdited: false, campaignIds: [a.id] });
+  expect(listed.gm).toEqual({ hidden: true, campaignIds: [a.id] });
   await setEffectCampaigns(admin, id, listed.revision, { campaignIds: null });
-  expect((await getEffect(viewer(player, b.id), id)).preset.name).toBe("New Ward");
+  expect((await getEffect(viewer(player, b.id), id)).preset.name).toBe("Ward");
   await expect(getEffect(viewer(player, a.id), id)).rejects.toMatchObject(missing);
 });
 
@@ -179,7 +151,7 @@ test("character defaults keep explicit overrides separate from the master, other
   await joinParty(pc);
   await joinParty(other);
   await send("put", `/entities/${pc}/controllers`, { userIds: [player.user.id] }).expect(200);
-  const id = await install(linked);
+  const id = await addUnownedEffect(linked);
   const choice = { pinned: false, added: true, variantKey: "brief", overrides: { concentration: false, saves: [], reference: null } };
   await setEffectChoice(owner, pc, id, choice);
   expect(await getEffectChoice(owner, pc, id)).toEqual(choice);

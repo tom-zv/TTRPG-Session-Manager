@@ -1,14 +1,14 @@
 import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import type { Amount, LastingEffect, LastingRules, UseAbility, UseResult, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { manual, minutes, remind } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes, remind } from "../effectRules.js";
 import { always, creatures, dice, effect, held, save } from "../spellRule.js";
 import { effectOf, SPELL_RULES, variantKey } from "../spellRules.js";
 
 /** The uses of some items by import key. A family's are those of every item made from it. */
 export type ItemUses = Readonly<Record<string, ItemUse[]>>;
 
-// The words that item uses are written in, beside those of `spellRule.ts` and `spellVariants.ts`.
+// The words that item uses are written in, beside those of `spellRule.ts` and `effectRules.ts`.
 
 /** The key of a use comes from its name. */
 export const use = (name: string, rest: Omit<ItemUse, "key" | "name">): ItemUse => ({ key: variantKey(name), name, ...rest });

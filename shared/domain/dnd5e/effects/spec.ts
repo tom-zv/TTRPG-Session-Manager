@@ -118,8 +118,7 @@ export function validateEffectPreset(input: unknown): WriteValidation<EffectPres
     if (input[key] !== undefined && !text(input[key])) return invalid(key, "Expected non-empty text.");
   }
   if (input.sources !== undefined && !list(input.sources, s => record(s)
-    && only(s, ["candidateId", "disambiguator", "reference"]) && text(s.candidateId)
-    && (s.disambiguator === undefined || text(s.disambiguator))
+    && only(s, ["candidateId", "reference"]) && text(s.candidateId)
     && (s.reference === undefined || text(s.reference)))) return invalid("sources", "Invalid source identity.");
   const issue = input.damageTiming !== undefined && !damageTiming(input.damageTiming) ? "damageTiming" : invalidRule(input);
   if (issue) return invalid(issue, "Invalid effect rule.");

@@ -13,11 +13,10 @@ import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { capitalize } from "src/utils/text.js";
 import { itemScopeLine } from "../items/itemFormat.js";
-import { OriginBadge } from "../provenance/OriginBadge.js";
 import { EffectEmblem } from "./EffectIcon.js";
 import {
-  dcText, describeSource, durationText, ENDINGS, originNote, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS,
-  splitEffectName, timingText,
+  dcText, durationText, ENDINGS, originNote, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS,
+  timingText,
 } from "./effectText.js";
 import browser from "../browser/Browser.module.css";
 import styles from "./EffectReader.module.css";
@@ -130,8 +129,7 @@ export function EffectReader({ effect, onNavigate, compact = false, headerAction
 }
 
 function Header({ effect, action }: { effect: LibraryEffect; action: React.ReactNode }) {
-  const { preset, origin, gm, basedOn, sharing } = effect;
-  const { owner, title } = splitEffectName(preset.name);
+  const { preset, gm, basedOn, sharing } = effect;
   const user = useAuth().currentUser;
   const party = useCampaignParty(useSelectedCampaign()?.id ?? null, { enabled: !!sharing?.characterIds.length }).data;
   const campaigns = useCampaignList();
@@ -141,15 +139,9 @@ function Header({ effect, action }: { effect: LibraryEffect; action: React.React
     <header className={styles.header}>
       <EffectEmblem {...preset} condition={preset.conditions?.[0]?.name} large />
       <div className={styles.titles}>
-        <h2 className={styles.name}>
-          {owner && <span className={styles.owner}>{owner}<span className="visually-hidden"> — </span></span>}
-          {title}
-        </h2>
+        <h2 className={styles.name}>{preset.name}</h2>
         {preset.category && <p className={styles.subtitle}>{preset.category} effect</p>}
-        <p className={styles.origin}>
-          <OriginBadge origin={origin} />
-          {user && originNote(effect, user, id => party?.find(member => member.entityId === id)?.name ?? "a character")}
-        </p>
+        {user && <p className={styles.origin}>{originNote(effect, user, id => party?.find(member => member.entityId === id)?.name ?? "a character")}</p>}
         {basedOn && <p className={styles.origin}>Based on <Link to={`/compendium?effect=${basedOn.id}`}>{basedOn.name}</Link></p>}
         {scopeLine && <p className={styles.scope} role="status">{scopeLine}</p>}
       </div>
@@ -159,23 +151,18 @@ function Header({ effect, action }: { effect: LibraryEffect; action: React.React
 }
 
 const KIND_NAMES: Record<EffectSourceKind, string> = { spell: "spell", item: "item", option: "option", entity: "entity" };
-/** A weapon mastery comes from every weapon that has it: a couple of hundred. */
 const FIRST_SOURCES = 12;
 
 function Sources({ sources, links, onNavigate }: {
   sources: NonNullable<LibraryEffect["preset"]["sources"]>; links: LibraryEffect["sourceLinks"]; onNavigate?: () => void;
 }) {
   const [all, setAll] = useState(false);
-  // An effect links the record and each part of it that matters, which all open the same page.
-  const rows = new Map<string, { label: string; detail?: string; to?: string }>();
+  const rows = new Map<string, { label: string; to?: string }>();
   sources.forEach((source, index) => {
     const link = links?.[index];
-    const known = describeSource(source);
-    const label = source.reference ?? known?.name ?? (link ? `Open ${KIND_NAMES[link.kind]} #${link.id}` : source.candidateId);
-    const id = `${link ? `${link.kind}:${link.id}` : known ? `${known.name}|${known.detail}` : source.candidateId}|${source.reference ?? ""}`;
-    if (rows.has(id)) return;
-    rows.set(id, {
-      label, detail: source.reference ? undefined : known?.detail,
+    const label = source.reference ?? (link ? `Open ${KIND_NAMES[link.kind]} #${link.id}` : source.candidateId);
+    rows.set(`${source.candidateId}|${source.reference ?? ""}`, {
+      label,
       ...(link && { to: `/compendium?${link.kind}=${link.id}${link.kind === "entity" ? "&view=browse" : ""}` }),
     });
   });
@@ -185,10 +172,9 @@ function Sources({ sources, links, onNavigate }: {
     <section className={styles.section}>
       <h3>{rows.size === 1 ? "Comes from" : `Comes from ${rows.size} records`}</h3>
       <ul className={styles.sources}>
-        {shown.map(([id, { label, detail, to }]) => (
+        {shown.map(([id, { label, to }]) => (
           <li key={id}>
             {to ? <Link to={to} onClick={onNavigate}>{label}</Link> : label}
-            {detail && <span className={styles.sourceDetail}>{detail}</span>}
           </li>
         ))}
       </ul>

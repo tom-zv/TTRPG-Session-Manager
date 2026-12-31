@@ -2,10 +2,9 @@ import type { PcAbility } from "../pcSheets/types.js";
 import type { StandardCondition } from "../../domain/dnd5e/effects/conditionRules.js";
 import type { StatChange } from "../../domain/dnd5e/statChange.js";
 
-/** Opaque inventory identity, including parent and authored section for nested abilities. */
+/** What an effect belongs to: a record of this installation, by `localEffectCandidate`. */
 export interface EffectSource {
   candidateId: string;
-  disambiguator?: string;
   reference?: string;
 }
 

@@ -33,14 +33,13 @@ export type EffectWrite =
   | { action: "share"; id: number; input: EffectShareInput }
   | { action: "visibility"; id: number; input: EffectVisibilityInput }
   | { action: "campaigns"; id: number; input: EffectCampaignsInput }
-  | { action: "delete" | "reset"; id: number; input: EffectRevision };
+  | { action: "delete"; id: number; input: EffectRevision };
 
 export function writeEffect(campaignId: number | null, command: EffectWrite) {
   const { action, input } = command;
   const path = action === "create" ? base
     : action === "edit" || action === "delete" ? `${base}/${command.id}` : `${base}/${command.id}/${action}`;
-  const method = action === "delete" ? "DELETE"
-    : action === "create" || action === "duplicate" || action === "reset" ? "POST" : "PUT";
+  const method = action === "delete" ? "DELETE" : action === "create" || action === "duplicate" ? "POST" : "PUT";
   return requestJson<LibraryEffect | null | undefined>(inCampaign(path, campaignId), "Could not save effect.",
     { method, body: JSON.stringify(input) }, effectFailure);
 }

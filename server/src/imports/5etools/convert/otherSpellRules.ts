@@ -1,4 +1,4 @@
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../encounterEffects/spellVariants.js";
+import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,

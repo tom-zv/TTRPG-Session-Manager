@@ -9,7 +9,7 @@ import styles from "../sheetEditor/SheetEditor.module.css";
 type Sharing = Omit<EffectShareInput, "revision">;
 type Props = {
   name: string;
-  /** `campaign` is absent for an official effect, which every player already finds. */
+  /** `campaign` is absent for an effect without a maker, which every player already finds. */
   initial: Sharing;
   pending: boolean;
   error: Error | null;

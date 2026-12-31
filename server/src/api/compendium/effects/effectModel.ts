@@ -1,38 +1,11 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import type { EffectChoice, EffectSourceKind } from "shared/DTO/effects/library.js";
+import type { EffectChoice } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { CompendiumViewer } from "../compendiumScope.js";
 
 export interface EffectViewer extends CompendiumViewer {
   userId: number;
 }
-
-/** Verified by the installer. Nested candidates bind to their owning catalog record. */
-export interface SourceBinding {
-  candidateId: string;
-  disambiguator?: string;
-  kind: EffectSourceKind;
-  id: number;
-}
-
-const sourceTables = { spell: "spells", entity: "entities", item: "items", option: "pc_catalog_options" } as const;
-
-/** Import keys survive local renames. A homebrew namesake or deleted row cannot take over a link. */
-export async function findCatalogSource(db: PoolConnection, kind: EffectSourceKind, importKey: string) {
-  const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, import_key${kind === "option" ? ", edition" : ""} FROM dnd5e.${sourceTables[kind]}
-     WHERE import_key = ? AND deleted_at IS NULL FOR SHARE`,
-    [importKey],
-  );
-  if (!rows.length) return null;
-  const [row] = rows;
-  if (rows.length !== 1 || row.import_key !== importKey || (kind === "option" && row.edition !== "2024")) {
-    throw new Error(`Ambiguous or incompatible ${kind} source: ${importKey}`);
-  }
-  return row.id as number;
-}
-
-type EffectMetadata = Record<string, unknown> & { sourceBindings?: SourceBinding[] };
 
 export interface EffectRow extends RowDataPacket {
   id: number;
@@ -42,10 +15,6 @@ export interface EffectRow extends RowDataPacket {
   owner_is_gm: number | null;
   derived_from_id: number | null;
   preset: EffectPreset;
-  official: EffectPreset | null;
-  import_revision: string | null;
-  metadata: EffectMetadata;
-  locally_edited: number;
   availability: "all" | "listed";
   is_hidden: number;
   campaign_hidden: number | null;
@@ -138,14 +107,11 @@ export async function replaceCharacters(db: PoolConnection, id: number, among: n
 }
 
 export async function insertHomebrew(
-  db: PoolConnection, ownerId: number, preset: EffectPreset,
-  fork?: { id: number; sourceBindings: SourceBinding[] },
+  db: PoolConnection, ownerId: number, preset: EffectPreset, derivedFrom?: number,
 ) {
   const [result] = await db.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.effects (owner_id, preset, availability, derived_from_id, metadata)
-     VALUES (?, ?, 'listed', ?, ?)`,
-    [ownerId, JSON.stringify(preset), fork?.id ?? null,
-      JSON.stringify(fork ? { sourceBindings: fork.sourceBindings } : {})],
+    `INSERT INTO dnd5e.effects (owner_id, preset, availability, derived_from_id) VALUES (?, ?, 'listed', ?)`,
+    [ownerId, JSON.stringify(preset), derivedFrom ?? null],
   );
   return result.insertId;
 }
@@ -154,42 +120,8 @@ export async function softDeleteEffect(db: PoolConnection, id: number) {
   await db.execute("UPDATE dnd5e.effects SET deleted_at = NOW(), revision = revision + 1 WHERE id = ?", [id]);
 }
 
-export async function savePreset(db: PoolConnection, id: number, preset: EffectPreset, edited: boolean) {
-  await db.execute(
-    "UPDATE dnd5e.effects SET preset = ?, locally_edited = ?, revision = revision + 1 WHERE id = ?",
-    [JSON.stringify(preset), edited, id],
-  );
-}
-
-export interface CatalogEffect {
-  importKey: string;
-  importRevision: string;
-  preset: EffectPreset;
-  metadata?: EffectMetadata;
-}
-
-/** Claim the key even on concurrent first installs. Re-import does not resurrect a deletion. */
-export async function claimCatalogEffect(db: PoolConnection, entry: CatalogEffect) {
-  const json = JSON.stringify(entry.preset);
-  const [result] = await db.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.effects (import_key, import_revision, preset, official, metadata)
-     VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
-    [entry.importKey, entry.importRevision, json, json, JSON.stringify(entry.metadata ?? {})],
-  );
-  const [rows] = await db.execute<EffectRow[]>(
-    "SELECT * FROM dnd5e.effects WHERE id = ? FOR UPDATE", [result.insertId],
-  );
-  return rows[0];
-}
-
-export async function refreshCatalogEffect(db: PoolConnection, id: number, entry: CatalogEffect) {
-  const json = JSON.stringify(entry.preset);
-  await db.execute(
-    `UPDATE dnd5e.effects SET official = ?, import_revision = ?, metadata = ?,
-       preset = IF(locally_edited, preset, CAST(? AS JSON)), revision = revision + 1
-     WHERE id = ?`,
-    [json, entry.importRevision, JSON.stringify(entry.metadata), json, id],
-  );
+export async function savePreset(db: PoolConnection, id: number, preset: EffectPreset) {
+  await db.execute("UPDATE dnd5e.effects SET preset = ?, revision = revision + 1 WHERE id = ?", [JSON.stringify(preset), id]);
 }
 
 /** The caller moves the revision. */

@@ -12,7 +12,7 @@ import { Compendium } from "../Compendium.js";
 import { spellSummary } from "../pcSheet/testSupport/catalogFixtures.js";
 
 const base = "/api/dnd5e/effects";
-const ward: LibraryEffect = { kind: "library", id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Ward" } };
+const ward: LibraryEffect = { kind: "library", id: 7, revision: 1, maker: { id: 1, name: "tester" }, preset: { name: "Ward" } };
 const button = (name: string) => screen.findByRole("button", { name });
 
 beforeEach(() => {
@@ -95,7 +95,7 @@ test("a second writer can explicitly reapply a stale edit without replacing prot
 test("editing linked defaults preserves distinct sources and explicit empty and false variant overrides", async () => {
   const current: LibraryEffect = { ...ward, preset: {
     name: "Ward", category: "Old", conditions: [{ name: "prone" }],
-    sources: [{ candidateId: "import:ward", disambiguator: "staff", reference: "Staff" }],
+    sources: [{ candidateId: "import:ward", reference: "Staff" }],
     variants: [{ key: "stable", name: "Brief", rules: {} }],
   } };
   let body: unknown;
@@ -120,40 +120,22 @@ test("editing linked defaults preserves distinct sources and explicit empty and 
   await user.click(variant.getByRole("button", { name: "Prone", pressed: true }));
   await user.click(await button("Save effect"));
   await button("Edit effect");
-  expect(body).toEqual({ revision: 1, sourceProjection: '[["import:ward","staff"]]', patch: {
+  expect(body).toEqual({ revision: 1, sourceProjection: '["import:ward"]', patch: {
     category: null, concentration: true,
     sources: [...current.preset.sources!, { candidateId: "local:spell:11", reference: "Ward (Book)" }],
     variants: [{ key: "stable", name: "Brief", rules: { conditions: [], concentration: false } }],
   } });
 });
 
-test("a player can only copy an official effect", async () => {
-  open(() => ({ ...ward, origin: "imported", maker: undefined }));
+test("a player can only copy an effect without a maker", async () => {
+  open(() => ({ ...ward, maker: undefined }));
   await button("Make a copy");
   expect(screen.queryByText("Edit effect")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Options for/ })).toBeNull();
 });
 
-test("a GM can restore an edited official effect", async () => {
-  let current: LibraryEffect = { ...ward, origin: "edited", maker: undefined, gm: { hidden: false, locallyEdited: true } };
-  let body: unknown;
-  server.use(http.post(`${base}/7/reset`, async ({ request }) => {
-    body = await request.json();
-    current = { ...current, revision: 2, origin: "imported", preset: { name: "Official ward" }, gm: { hidden: false, locallyEdited: false } };
-    return json(current);
-  }));
-  const user = open(() => current, true);
-  await user.click(await button("Options for Ward"));
-  await user.click(await screen.findByRole("menuitem", { name: /Reset to official/ }));
-  await user.click(await button("Reset"));
-  await screen.findByRole("heading", { name: "Official ward" });
-  expect(body).toEqual({ revision: 1 });
-  await user.click(await button("Options for Official ward"));
-  expect(screen.queryByRole("menuitem", { name: /Reset to official/ })).toBeNull();
-});
-
 test("a GM losing the current campaign through availability clears the selected effect", async () => {
-  let current: LibraryEffect | null = { ...ward, origin: "imported", maker: undefined, gm: { hidden: false, locallyEdited: false } };
+  let current: LibraryEffect | null = { ...ward, maker: undefined, gm: { hidden: false } };
   let body: unknown;
   server.use(http.put(`${base}/7/campaigns`, async ({ request }) => {
     body = await request.json();
@@ -226,7 +208,7 @@ test.each([
   expect(screen.getByDisplayValue("Spell text")).toBeVisible();
   await user.click(await button("Save effect"));
   await button("Edit effect");
-  expect(writes[0]).toMatchObject({ revision: 1, sourceProjection: '[["local:item:4",null]]' });
+  expect(writes[0]).toMatchObject({ revision: 1, sourceProjection: '["local:item:4"]' });
   expect(writes[1]).toEqual({ revision, patch: { category: "Defense" } });
 });
 
@@ -256,7 +238,7 @@ test("declining discard after a conflict and failed refresh keeps the draft for 
 });
 
 test("a failed availability change keeps the checked campaigns through a delayed refresh and conflict", async () => {
-  let current: LibraryEffect = { ...ward, origin: "imported", maker: undefined, gm: { hidden: false, locallyEdited: false } };
+  let current: LibraryEffect = { ...ward, maker: undefined, gm: { hidden: false } };
   const writes: unknown[] = [];
   let release!: () => void;
   const refresh = new Promise<void>(resolve => { release = resolve; });
@@ -291,7 +273,7 @@ test("a failed availability change keeps the checked campaigns through a delayed
 });
 
 test("availability survives a failed refresh and canceled discard but closes on revocation", async () => {
-  const current: LibraryEffect = { ...ward, origin: "imported", maker: undefined, gm: { hidden: false, locallyEdited: false } };
+  const current: LibraryEffect = { ...ward, maker: undefined, gm: { hidden: false } };
   const user = open(() => current, true, true);
   await user.click(await button("Options for Ward"));
   await user.click(await screen.findByText("Available in…"));

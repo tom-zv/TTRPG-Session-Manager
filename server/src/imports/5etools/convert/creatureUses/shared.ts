@@ -2,7 +2,7 @@ import type { EffectCondition, EffectDuration, EffectEnding, EffectSave } from "
 import type { ActionUse } from "shared/domain/dnd5e/actionUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { Amount, LaterMoment, LastingEffect, LastingRules, UseAbility, UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { grappleEndings, manual, next, remind } from "../../encounterEffects/spellVariants.js";
+import { grappleEndings, manual, next, remind } from "../effectRules.js";
 
 /** By creature as the import names it, then by section and name of the row: "goblin|xmm", "action/Scimitar". */
 export type CreatureUses = Readonly<Record<string, Readonly<Record<string, ActionUse>>>>;

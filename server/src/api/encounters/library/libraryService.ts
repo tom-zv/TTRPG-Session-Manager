@@ -18,7 +18,6 @@ import { hasCampaignAccess } from "src/api/compendium/effects/effectModel.js";
 import { effectFrom, resolveEffect } from "src/api/compendium/effects/effectResolution.js";
 import { isEffectRef, validCastLevel } from "shared/domain/dnd5e/effects/effectRef.js";
 import type { Application } from "src/api/compendium/effects/spellApplication.js";
-import { matches } from "src/api/compendium/effects/effectSuggestions.js";
 import type { UserDB } from "src/api/users/types.js";
 import { dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
@@ -168,8 +167,7 @@ async function dependencies(db: PoolConnection, user: User, campaignId: number |
     if (!found) return "missing";
     const { row } = found;
     for (const source of row?.preset.sources ?? []) {
-      const bindings = row!.metadata.sourceBindings?.filter(binding => matches(source, binding)) ?? [];
-      if (bindings.length > 1 || !await viewer.canReadSource?.(db, viewer, source, bindings[0])) return "missing";
+      if (!await viewer.canReadSource?.(db, viewer, source)) return "missing";
     }
     // The GM says which part of a spell is meant, as in its form.
     const unchosen = !row && effect.variantKey === undefined && !!variantsOf({ steps: [], effect: found.applied?.preset })?.asked;

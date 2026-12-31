@@ -1,7 +1,6 @@
 import { capitalize } from "src/utils/text.js";
 import { BrowserToolbar, resultCountLabel } from "../browser/BrowserToolbar.js";
 import { SortSelect } from "../browser/SortSelect.js";
-import { OriginFilter } from "../provenance/OriginFilter.js";
 import {
   activeEffectFilters, EMPTY_EFFECT_FILTERS, isSearching, TRACKING_FILTERS,
   type collectEffectOptions, type EffectFilterState, type EffectSort,
@@ -59,7 +58,6 @@ export function EffectFilters({ filters, onChange, sort, onSortChange, options, 
           <option value="">Any tracking</option>
           {TRACKING_FILTERS.map(label => <option key={label}>{label}</option>)}
         </select>
-        <OriginFilter origin={filters.origin} onOriginChange={origin => update({ origin })} />
       </div>
     </BrowserToolbar>
   );

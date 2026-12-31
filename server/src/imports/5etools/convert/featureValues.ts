@@ -147,6 +147,13 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
     { kind: "dice", by: "classLevel", facesFrom: "martialArts", steps: [{ level: 3, count: 2 }, { level: 11, count: 3 }] }, dc(["wis"])],
   "classFeature:divine spark|cleric|xphb|2|xphb": [byClass(8, [[2, 1], [7, 2], [13, 3], [18, 4]], { plus: "wis" }), spellDc("wis")],
   "classFeature:turn undead|cleric|xphb|2|xphb": [spellDc("wis")],
+  "subclassFeature:beguiling magic|bard|xphb|glamour|xphb|3|xphb": [spellDc("cha")],
+  "subclassFeature:beguiling twist|ranger|xphb|fey wanderer|xphb|7|xphb": [spellDc("wis")],
+  "subclassFeature:stalker's flurry|ranger|xphb|gloom stalker|xphb|11|xphb": [spellDc("wis")],
+  "subclassFeature:steps of the fey|warlock|xphb|archfey|xphb|3|xphb": [spellDc("cha")],
+  "subclassFeature:misty escape|warlock|xphb|archfey|xphb|6|xphb": [spellDc("cha")],
+  "subclassFeature:hurl through hell|warlock|xphb|fiend|xphb|14|xphb": [spellDc("cha")],
+  "subclassFeature:clairvoyant combatant|warlock|xphb|great old one|xphb|6|xphb": [spellDc("cha")],
   "classFeature:channel divinity: turn undead|cleric|phb|2|phb": [spellDc("wis")],
   "classFeature:death coil|death knight|wow|1|wow": [byClass(8, [[1, 1]], { count: "cha" }), spellDc("cha")],
   "classFeature:improved death coil|death knight|wow|14|wow": [spellDc("cha")],
@@ -336,15 +343,15 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
 };
 
 /** The record a lineage's traits are reviewed under: its own entry, else its species'. */
-function reviewedKey(key: string): string {
-  if (Object.hasOwn(VALUES, key) || !key.startsWith("lineage:")) return key;
+export function reviewedKey(reviewed: object, key: string): string {
+  if (Object.hasOwn(reviewed, key) || !key.startsWith("lineage:")) return key;
   const [, species, source] = key.split("|");
   return `species:${species}|${source}`;
 }
 
 export function featureValueGrants(key: string, metadata: PcCatalogMetadata): void {
   if (Object.hasOwn(DICE_TABLES, key)) metadata.featureDice = DICE_TABLES[key].map(entry => ({ ...entry }));
-  const reviewed = reviewedKey(key);
+  const reviewed = reviewedKey(VALUES, key);
   if (Object.hasOwn(VALUES, reviewed)) metadata.featureValues = structuredClone(VALUES[reviewed]);
 }
 

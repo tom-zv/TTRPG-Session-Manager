@@ -7,7 +7,7 @@ import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
-import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createCampaign, createPlayer } from "../../support/factories.js";
@@ -324,8 +324,7 @@ test("a character lists the homebrew of whoever runs it and what a GM shares, ne
 
 test("a copy stands in for the effect it was made from until it no longer matches the character", async () => {
   const { gm, send, scope, suggest, pc, player, link } = await equipped();
-  const id = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey: "ward", importRevision: "v1", preset: { ...ward, sources: [link] } }));
+  const id = await addUnownedEffect({ ...ward, sources: [link] });
   const shown = async (token?: string) => (await suggest(pc, token)).map(({ effect }) => effect.preset.name);
   expect(await shown()).toEqual(["Ward"]);
   const copy = (await send("post", `/effects/${id}/duplicate${scope}`, { revision: 1, name: "My ward" }, player.token).expect(201)).body as LibraryEffect;

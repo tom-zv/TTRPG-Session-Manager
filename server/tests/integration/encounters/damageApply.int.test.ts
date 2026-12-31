@@ -10,12 +10,12 @@ import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
-import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
-import { dnd5ePool, withTransaction } from "src/db.js";
+import { dnd5ePool } from "src/db.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
 import { addEntity, damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
@@ -673,8 +673,7 @@ describe("Damage a turn asked for", () => {
 
   test("applies a player's saved effect without its timing on the source's turn when no combatant is its source", async () => {
     const t = await table();
-    const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, { importKey: "pack:ember", importRevision: "v1",
-      preset: { name: "Ember", damageTiming: { anchor: "source", boundary: "end" } } }));
+    const presetId = await addUnownedEffect({ name: "Ember", damageTiming: { anchor: "source", boundary: "end" } });
     const versions = [];
     for (const source of ["manual", "environment", MIRA] as const) {
       expect(await t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "preset", source, effect: { kind: "library", id: presetId, revision: 1 },

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FiX } from "react-icons/fi";
-import { localEffectCandidate, type EffectSourceKind } from "shared/DTO/effects/library.js";
+import { effectSourceRecord, localEffectCandidate, type EffectSourceKind } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
@@ -12,7 +12,6 @@ import { SpellApi } from "../../api/spellApi.js";
 import { canReadItems, type ItemViewer } from "../../api/query/itemKeys.js";
 import { EFFECT_KEYS } from "../../api/query/useEffectQueries.js";
 import { replaceAt } from "./effectDraft.js";
-import { describeSource } from "./effectText.js";
 import styles from "./EffectEditor.module.css";
 
 const kinds = { spell: "Spell", item: "Item", option: "Character option", entity: "Entity" };
@@ -57,14 +56,10 @@ export function SourcePicker({ viewer, preset: { sources = [] }, change }: Props
     </header>
     {shown.length > 0 && <ul className={styles.entries}>
       {shown.map((link, i) => {
-        const known = describeSource(link);
-        const [, type, id] = link.candidateId.split(":");
-        const local = link.candidateId.startsWith("local:") && Object.hasOwn(kinds, type)
-          ? `${kinds[type as EffectSourceKind]} #${id}` : undefined;
+        const record = effectSourceRecord(link);
         return <li key={i} className={styles.source}>
           <span title={link.candidateId}>
-            {known?.name ?? local ?? link.candidateId}
-            <small>{[known?.detail, link.disambiguator].filter(Boolean).join(" · ")}</small>
+            {record ? `${kinds[record.kind]} #${record.id}` : link.candidateId}
           </span>
           <label><span className="visually-hidden">Source reference</span>
             <input placeholder="Shown as (optional)" value={link.reference ?? ""} onChange={e => change({

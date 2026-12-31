@@ -7,17 +7,16 @@ export type EffectFilterState = {
   category: string;
   tracking: typeof TRACKING_FILTERS[number] | "";
   condition: string;
-  origin: EffectRow["origin"] | "";
 };
 export type EffectSort = "name" | "category";
 
-export const EMPTY_EFFECT_FILTERS: EffectFilterState = { search: "", category: "", tracking: "", condition: "", origin: "" };
+export const EMPTY_EFFECT_FILTERS: EffectFilterState = { search: "", category: "", tracking: "", condition: "" };
 
 /** Without a search or a filter the list is the viewer's characters. */
 export const isSearching = (filters: EffectFilterState) => activeEffectFilters(filters) > 0 || filters.search.trim() !== "";
 
-export const activeEffectFilters = ({ category, tracking, condition, origin }: EffectFilterState) =>
-  [category, tracking, condition, origin].filter(Boolean).length;
+export const activeEffectFilters = ({ category, tracking, condition }: EffectFilterState) =>
+  [category, tracking, condition].filter(Boolean).length;
 
 function tracks(tracked: EffectTracking, { tracking, condition }: EffectFilterState, search: string) {
   const kind = !tracking || (tracking === "Concentration" && tracked.concentration)
@@ -32,7 +31,7 @@ function tracks(tracked: EffectTracking, { tracking, condition }: EffectFilterSt
 export function filterEffects(rows: readonly EffectRow[], filters: EffectFilterState): EffectRow[] {
   const query = filters.search.trim().toLowerCase();
   return rows.filter(row => {
-    if ((filters.origin && row.origin !== filters.origin) || (filters.category && row.category !== filters.category)) return false;
+    if (filters.category && row.category !== filters.category) return false;
     const term = [row.name, row.category].some(value => value?.toLowerCase().includes(query)) ? "" : query;
     return tracks(row, filters, term) || row.variants?.some(variant =>
       tracks(variant, filters, variant.name.toLowerCase().includes(term) ? "" : term));

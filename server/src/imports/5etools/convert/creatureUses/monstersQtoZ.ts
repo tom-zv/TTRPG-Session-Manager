@@ -1,4 +1,4 @@
-import { manual, minutes } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes } from "../effectRules.js";
 import { affected, always, concentrate, dependent, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, until, use, type CreatureUses, halved } from "./shared.js";
 
 export const monstersQtoZ: CreatureUses = {

@@ -1,4 +1,4 @@
-import { defend, manual, minutes, remind } from "../../encounterEffects/spellVariants.js";
+import { defend, manual, minutes, remind } from "../effectRules.js";
 import { DAMAGE_TYPE_NAMES } from "shared/domain/dnd5e/statChange.js";
 import { always, creatures, damage, dice, effect, halved, heal, on, only, save, tempHp, affected } from "../spellRule.js";
 import { asSpell, bonusAction, day, drunk, hour, lasts, part, plus, target, use, usesOne, type ItemUses } from "./shared.js";

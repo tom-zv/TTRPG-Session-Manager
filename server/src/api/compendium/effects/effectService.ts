@@ -15,20 +15,15 @@ import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
 import { checkCampaigns } from "../compendiumScope.js";
 import { fetchSpellEffects } from "../spells/spellModel.js";
 import * as model from "./effectModel.js";
-import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
-import { effectProvenance, projectPreset, toLibraryEffect, toSpellOffer } from "./effectTransformer.js";
+import { matchSources, readSuggestionActor } from "./effectSuggestions.js";
+import { effectMaker, projectPreset, toLibraryEffect, toSpellOffer } from "./effectTransformer.js";
 
 /** Construct from the authenticated user. Unresolved sources stay private until
  * the caller supplies an access check against the current installation. */
 export interface EffectAccess extends model.EffectViewer {
-  canReadSource?: (db: PoolConnection, viewer: model.EffectViewer, source: EffectSource, binding?: model.SourceBinding) => Promise<boolean>;
+  canReadSource?: (db: PoolConnection, viewer: model.EffectViewer, source: EffectSource) => Promise<boolean>;
   /** The same answers as canReadSource for many links at once, in the links' order. Optional: without it each link is asked alone. */
-  readableSources?: (db: PoolConnection, viewer: model.EffectViewer, links: SourceLink[]) => Promise<boolean[]>;
-}
-
-export interface SourceLink {
-  source: EffectSource;
-  binding?: model.SourceBinding;
+  readableSources?: (db: PoolConnection, viewer: model.EffectViewer, links: EffectSource[]) => Promise<boolean[]>;
 }
 
 const missing = () => new NotFoundError("Effect not found.");
@@ -37,33 +32,22 @@ async function checkAccess(db: PoolConnection, viewer: EffectAccess, lock: boole
   if (viewer.campaignId !== null && !await model.hasCampaignAccess(db, viewer, lock)) throw missing();
 }
 
-/** Each preset as the viewer may see it. A link with more than one binding is never readable. */
-async function visiblePresets(db: PoolConnection, viewer: EffectAccess,
-  entries: { preset: EffectPreset; bindings?: model.SourceBinding[] }[]) {
-  const links: SourceLink[] = [];
-  const owners: number[] = [];
-  entries.forEach(({ preset, bindings = [] }, index) => {
-    for (const source of preset.sources ?? []) {
-      const found = bindings.filter(binding => matches(source, binding));
-      if (found.length > 1) continue;
-      links.push({ source, binding: found[0] });
-      owners.push(index);
-    }
-  });
+/** Each preset as the viewer may see it. */
+async function visiblePresets(db: PoolConnection, viewer: EffectAccess, presets: EffectPreset[]) {
+  const links = presets.flatMap(preset => preset.sources ?? []);
   const answers = links.length === 0 ? []
     : viewer.readableSources ? await viewer.readableSources(db, viewer, links)
-    : await Promise.all(links.map(({ source, binding }) => viewer.canReadSource?.(db, viewer, source, binding) ?? false));
-  const visible = entries.map((): EffectSource[] => []);
-  links.forEach((link, index) => { if (answers[index]) visible[owners[index]].push(link.source); });
-  return entries.map(({ preset }, index) => projectPreset(preset, visible[index]));
+    : await Promise.all(links.map(source => viewer.canReadSource?.(db, viewer, source) ?? false));
+  let at = 0;
+  return presets.map(preset => projectPreset(preset, (preset.sources ?? []).filter(() => answers[at++])));
 }
 
-async function visiblePreset(db: PoolConnection, viewer: EffectAccess, preset: EffectPreset, bindings: model.SourceBinding[] = []) {
-  return (await visiblePresets(db, viewer, [{ preset, bindings }]))[0];
+async function visiblePreset(db: PoolConnection, viewer: EffectAccess, preset: EffectPreset) {
+  return (await visiblePresets(db, viewer, [preset]))[0];
 }
 
 async function presentAll(db: PoolConnection, viewer: EffectAccess, rows: model.EffectRow[]) {
-  const shown = await visiblePresets(db, viewer, rows.map(row => ({ preset: row.preset, bindings: row.metadata.sourceBindings })));
+  const shown = await visiblePresets(db, viewer, rows.map(row => row.preset));
   // Named only to a viewer who can read the original: its name can tell what a renamed copy hides.
   const originals = new Map((await model.fetchEffects(db, viewer, [...new Set(rows.flatMap(row => row.derived_from_id ?? []))]))
     .map(row => [row.id, { id: row.id, name: row.preset.name }]));
@@ -104,7 +88,7 @@ export function listEffectRows(viewer: EffectAccess) {
   return withReadSnapshot(dnd5ePool, async db => {
     await checkAccess(db, viewer, false);
     const rows = await model.fetchEffects(db, viewer);
-    return rows.map(row => toEffectRow({ id: row.id, ...effectProvenance(row), preset: row.preset }));
+    return rows.map(row => toEffectRow({ id: row.id, maker: effectMaker(row), preset: row.preset }));
   });
 }
 
@@ -113,11 +97,9 @@ export function listLinkedEffects(viewer: EffectAccess, kind: EffectSourceKind, 
   return withReadSnapshot(dnd5ePool, async db => {
     await checkAccess(db, viewer, false);
     const candidate = localEffectCandidate(kind, sourceId);
-    const isSource = (link: { kind: EffectSourceKind; id: number } | null) => link?.kind === kind && link.id === sourceId;
     // As for suggestions, a possible link only earns the scoped read. The projected links decide.
-    const rows = (await model.fetchEffects(db, viewer)).filter(row => row.metadata.sourceBindings?.some(isSource)
-      || row.preset.sources?.some(source => source.candidateId === candidate));
-    return (await presentAll(db, viewer, rows)).filter(effect => effect.sourceLinks?.some(isSource));
+    const rows = (await model.fetchEffects(db, viewer)).filter(row => row.preset.sources?.some(source => source.candidateId === candidate));
+    return (await presentAll(db, viewer, rows)).filter(effect => effect.preset.sources?.some(source => source.candidateId === candidate));
   });
 }
 
@@ -147,11 +129,9 @@ export function suggestEffects(viewer: EffectAccess, entityId: number) {
       const given = !!row.character_ids?.includes(entityId);
       const manual = given || !!(choice?.added || choice?.pinned);
       if (!manual && !belongs(row)) continue;
-      const bindings = row.metadata.sourceBindings;
       // Avoid projecting thousands of unrelated presets. A possible link only
       // earns a scoped read. It cannot authorize a match or contribute a DC.
-      if (!manual && !row.preset.sources?.some(source => actor.grants.has(source.candidateId))
-        && !bindings?.some(binding => actor.grants.has(localEffectCandidate(binding.kind, binding.id)))) continue;
+      if (!manual && !row.preset.sources?.some(source => actor.grants.has(source.candidateId))) continue;
       candidates.push({ row, choice, given, manual });
     }
     const effects = await presentAll(db, viewer, candidates.map(candidate => candidate.row));
@@ -160,7 +140,7 @@ export function suggestEffects(viewer: EffectAccess, entityId: number) {
     const kept = new Set<number>();
     candidates.forEach(({ row, choice, given, manual }, index) => {
       const effect = effects[index];
-      const matched = matchSources(actor, effect.preset.sources, row.metadata.sourceBindings);
+      const matched = matchSources(actor, effect.preset.sources);
       if (!manual && !matched.length) return;
       if (manual) kept.add(row.id);
       if (matched.length && row.derived_from_id !== null) replaced.add(row.derived_from_id);
@@ -192,8 +172,8 @@ function validated(input: unknown) {
   return result.value;
 }
 
-async function checkSources(db: PoolConnection, viewer: EffectAccess, preset: EffectPreset, bindings?: model.SourceBinding[]) {
-  const shown = await visiblePreset(db, viewer, preset, bindings);
+async function checkSources(db: PoolConnection, viewer: EffectAccess, preset: EffectPreset) {
+  const shown = await visiblePreset(db, viewer, preset);
   if (shown.sources?.length !== preset.sources?.length) throw new ValidationError("Unavailable effect source.");
 }
 
@@ -210,12 +190,11 @@ export function createHomebrewEffect(viewer: EffectAccess, input: unknown) {
 type EffectChange =
   | ({ kind: "edit" } & Omit<EffectEditInput, "revision">)
   | { kind: "share" } & Omit<EffectShareInput, "revision">
-  | { kind: "visibility"; change: CompendiumVisibilityInput }
-  | { kind: "reset" };
+  | { kind: "visibility"; change: CompendiumVisibilityInput };
 
 async function edit(db: PoolConnection, viewer: EffectAccess, row: model.EffectRow,
   { patch, sourceProjection: opened }: Extract<EffectChange, { kind: "edit" }>) {
-  const shown = await visiblePreset(db, viewer, row.preset, row.metadata.sourceBindings);
+  const shown = await visiblePreset(db, viewer, row.preset);
   if (opened !== undefined && Object.keys(patch).some(isProtectedEffectField) && opened !== sourceProjection(shown)) {
     throw new ConflictError("Effect sources changed.", { revision: row.revision });
   }
@@ -231,8 +210,8 @@ async function edit(db: PoolConnection, viewer: EffectAccess, row: model.EffectR
     else next = { ...next, [key]: value };
   }
   const preset = validated(next);
-  if (patch.sources !== undefined && !redacted) await checkSources(db, viewer, preset, row.metadata.sourceBindings);
-  if (!isDeepStrictEqual(preset, row.preset)) await model.savePreset(db, row.id, preset, true);
+  if (patch.sources !== undefined && !redacted) await checkSources(db, viewer, preset);
+  if (!isDeepStrictEqual(preset, row.preset)) await model.savePreset(db, row.id, preset);
 }
 
 async function lockVisible(db: PoolConnection, viewer: EffectAccess, id: number) {
@@ -256,12 +235,10 @@ export function duplicateEffect(viewer: EffectAccess, id: number, revision: numb
   return withTransaction(dnd5ePool, async db => {
     const row = await lockVisible(db, viewer, id);
     checkRevision(row, revision);
-    // A copy gets only the viewer's projection, never the original's hidden links or baseline.
-    const shown = await visiblePreset(db, viewer, row.preset, row.metadata.sourceBindings);
+    // A copy gets only the viewer's projection, never the original's hidden links.
+    const shown = await visiblePreset(db, viewer, row.preset);
     const preset = name === undefined ? shown : validated({ ...shown, name });
-    const sourceBindings = (row.metadata.sourceBindings ?? []).filter(binding =>
-      preset.sources?.some(source => matches(source, binding)));
-    const copy = await model.insertHomebrew(db, viewer.userId, preset, { id, sourceBindings });
+    const copy = await model.insertHomebrew(db, viewer.userId, preset, id);
     return present(db, viewer, await requireEffect(db, viewer, copy));
   }, "READ COMMITTED");
 }
@@ -322,26 +299,9 @@ export function changeEffect(viewer: EffectAccess, id: number, revision: number,
         } else throw new ValidationError("A campaign is required.");
         break;
       }
-      case "reset":
-        if (homebrew || !row.official) throw missing();
-        await model.savePreset(db, id, row.official, false);
-        break;
     }
     return present(db, viewer, await requireEffect(db, viewer, id));
   }, "READ COMMITTED");
-}
-
-/** Trusted pack input only. The caller can install an entire pack in one transaction. */
-export async function upsertCatalogEffect(db: PoolConnection, entry: model.CatalogEffect) {
-  // Compare the JSON representation because undefined fields inherit and are absent on reload.
-  const preset: unknown = JSON.parse(JSON.stringify(validated(entry.preset)));
-  const row = await model.claimCatalogEffect(db, entry);
-  const metadata = { ...row.metadata, ...entry.metadata };
-  if (row.import_revision !== entry.importRevision || !isDeepStrictEqual(row.official, preset)
-    || !isDeepStrictEqual(row.metadata, metadata)) {
-    await model.refreshCatalogEffect(db, row.id, { ...entry, metadata });
-  }
-  return row.id;
 }
 
 async function choiceKey(db: PoolConnection, viewer: EffectAccess, entityId: number, effectId: number) {

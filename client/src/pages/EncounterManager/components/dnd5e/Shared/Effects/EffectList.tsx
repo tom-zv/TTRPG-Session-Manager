@@ -44,7 +44,7 @@ export function EffectList({ board, targets, actor, recipients, read, choose }: 
       </div>
       {authorized ? <label>Catalog effect <select value={effect?.id ?? ""} onChange={e => setSelected(Number(e.target.value))}>
         <option value="" disabled>Choose an effect…</option>
-        {library.filter(item => item.kind === "library").map(item => <option key={item.id} value={item.id}>{item.preset.name} · {item.origin} #{item.id}</option>)}
+        {library.filter(item => item.kind === "library").map(item => <option key={item.id} value={item.id}>{item.preset.name} #{item.id}</option>)}
       </select></label> : <p role="status">{loading ? "Checking access…" : "Character preferences unavailable."}</p>}
       {effect?.kind === "library" && <CustomizeEffects key={effect.id} viewer={viewer} entityId={actor.templateId} effect={effect} confirmed={authorized} />}
     </>;

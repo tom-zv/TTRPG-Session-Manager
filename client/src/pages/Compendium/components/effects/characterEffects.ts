@@ -35,7 +35,7 @@ export interface ListedEffect {
 function heldSection({ matchedSources, given }: EffectSuggestion, effect: LibraryEffect) {
   if (given) return GIVEN;
   const kinds = effect.preset.sources?.flatMap((source, index) => matchedSources.some(matched =>
-    matched.candidateId === source.candidateId && matched.disambiguator === source.disambiguator) ? effect.sourceLinks?.[index]?.kind ?? [] : []);
+    matched.candidateId === source.candidateId) ? effect.sourceLinks?.[index]?.kind ?? [] : []);
   return HELD_SECTIONS.find(section => kinds?.some(kind => kind !== "spell" && KIND_SECTIONS[kind] === section)) ?? BY_HAND;
 }
 
@@ -78,7 +78,7 @@ const nameHolders = (holders: readonly EffectCharacter[], characters: readonly E
   characters.length > 1 ? holders.map(holder => holder.name).join(", ") : undefined;
 
 /**
- * The list before a search: what these characters have, then the homebrew that is not on their sheets.
+ * The list before a search: what these characters have, then what was made at the table and is not on their sheets.
  * `rows` come sorted, and keep that order in each section.
  */
 export function characterList(rows: readonly EffectRow[], characters: readonly EffectCharacter[], viewer: ItemViewer, picked?: number): ListedEffect[] {
@@ -96,17 +96,17 @@ export function characterList(rows: readonly EffectRow[], characters: readonly E
     const holders = holdersOf(row.id, shown);
     const sections = holders.map(holder => holder.effects.get(row.id));
     const section = holders.length > 0 ? HELD_SECTIONS.find(entry => sections.includes(entry))
-      : row.origin === "homebrew" ? homebrewSection(row) : undefined;
+      : homebrewSection(row);
     return section ? [{ row, section, holders: nameHolders(holders, shown) || undefined }] : [];
   }));
 }
 
-/** Search results: the whole library, after what the characters have and what was made at the table. */
+/** Search results: the whole library, after what the characters have. */
 export function searchList(rows: readonly EffectRow[], characters: readonly EffectCharacter[], viewer: ItemViewer): ListedEffect[] {
   const held = characters.length === 1 ? characters[0].name : viewer.isGm ? "The party" : "Your characters";
-  return inOrder([held, "Homebrew", "Library"], rows.map(row => {
+  return inOrder([held, "Library"], rows.map(row => {
     const holders = holdersOf(row.id, characters);
     if (holders.length > 0) return { row, section: held, holders: nameHolders(holders, characters) };
-    return { row, section: row.origin === "homebrew" ? "Homebrew" : "Library" };
+    return { row, section: "Library" };
   }));
 }

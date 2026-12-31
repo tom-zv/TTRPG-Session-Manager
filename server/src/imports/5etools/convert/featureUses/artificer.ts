@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { minutes, next, remind } from "../../encounterEffects/spellVariants.js";
+import { minutes, next, remind } from "../effectRules.js";
 import { LEVEL, one, type ClassUses } from "./shared.js";
 
 /** As many as the note says. */

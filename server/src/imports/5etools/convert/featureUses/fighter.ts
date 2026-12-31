@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
+import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 

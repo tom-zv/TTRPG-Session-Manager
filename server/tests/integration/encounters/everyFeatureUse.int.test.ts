@@ -3,12 +3,13 @@ import { join } from "node:path";
 import type { RowDataPacket } from "mysql2/promise";
 import { describe, expect, test, vi } from "vitest";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { bindUse, extrasOf, heldUses, offeredUses, payerOf, type HeldUse, type UsesOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { landedOn, ownSteps, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { FEATURE_USE_KEYS, featureUseGrants } from "src/imports/5etools/convert/featureUses/index.js";
@@ -36,13 +37,20 @@ const optionRecords = cached ? (JSON.parse(readFileSync(join(pinnedData, "option
 const TAKERS: { [family: string]: { [book: string]: string } } = {
   "MV:B": { phb: "fighter|phb|battle master|phb", tce: "fighter|phb|battle master|phb", xphb: "fighter|xphb|battle master|xphb", wow: "fighter|xphb|battle master|xphb" },
   RN: { tce: "fighter|phb|rune knight|tce" }, AS: { xge: "fighter|phb|arcane archer|xge", au: "fighter|xphb|arcane archer|au" }, ED: { phb: "monk|phb|four elements|phb" },
+  EI: { xphb: "warlock|xphb" },
 };
+
+/** The records of the feats and species that hold uses, as printed. */
+interface OriginRecord { name: string; source: string }
+const originRecords = (file: string, field: string, keys: readonly string[]) => (JSON.parse(readFileSync(join(pinnedData, file), "utf8")) as { [field: string]: OriginRecord[] })[field]
+  .filter(row => keys.includes(`${row.name}|${row.source}`.toLowerCase()));
 
 /**
  * What an import key says of its owner: `subclassFeature:name|class|book|subclass|its book|level|book`, a class feature without the subclass.
  * An option (`optionalFeature:name|book`) names none: whoever `TAKERS` names takes it at the first level it can be had.
+ * A Fighter takes the feats (`feat:name|book`), all together, and each species and lineage (`lineage:name|species|its book|book`) alone.
  */
-interface Wanted { key: string; klass: string; book: string; subclass?: string; level: number }
+interface Wanted { key: string; klass: string; book: string; subclass?: string; level: number; origin?: string }
 /** A class whose subclass is fixed, so that it starts at that level, and the class whose features it has besides its own. */
 const FIXED: { [klass: string]: { subclass: string; level: number; lender: [file: string, book: string] } | undefined } = {
   "death knight": { subclass: "ebon blade|wow", level: 3, lender: ["paladin", "XPHB"] },
@@ -57,6 +65,7 @@ function wanted(key: string): Wanted {
     const [klass, book, ...subclass] = (taker ?? "||").split("|");
     return { key, klass, book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? 3 };
   }
+  if (kind === "feat" || kind === "species" || kind === "lineage") return { key, klass: "fighter", book: "xphb", level: 5, origin: kind === "feat" ? "feats" : key };
   if (kind !== "classFeature" && kind !== "subclassFeature") throw new Error(`${key}: this test makes no character that holds a ${kind}.`);
   const [, klass, book, ...more] = rest;
   const fixed = FIXED[klass];
@@ -68,8 +77,10 @@ function groups<T>(rows: readonly T[], keyOf: (row: T) => string) {
   for (const row of rows) made.set(keyOf(row), [...made.get(keyOf(row)) ?? [], row]);
   return made;
 }
+/** A lineage without its own uses: it has those of its species, and pays them as that would. */
+const HEIR = "lineage:dragonborn (red)|dragonborn|xphb|xphb";
 /** One case for each class and each subclass, so that a busy machine reaches no time limit. */
-const holders = [...groups(FEATURE_USE_KEYS.map(wanted), ({ klass, book, subclass }) => [klass, book, subclass].filter(Boolean).join(" "))];
+const holders = [...groups([...FEATURE_USE_KEYS, HEIR].map(wanted), ({ klass, book, subclass, origin }) => origin ?? [klass, book, subclass].filter(Boolean).join(" "))];
 
 type Record = { name: string; source: string; shortName: string; classSource: string };
 /** The file of a class, with the names of it and its subclass as they are printed. */
@@ -86,11 +97,11 @@ function printed({ klass, book, subclass: wantedOne }: Wanted) {
 
 const HERO = 0;
 
-async function importedClass(wantedOne: Wanted) {
+async function importedClass(wantedOne: Wanted, uses: readonly Wanted[]) {
   const { file, record, subclass } = printed(wantedOne);
   const lender = FIXED[wantedOne.klass]?.lender;
   const app = await classWorld(() => pinnedClasses([file, record.source, ...subclass ? [`${subclass.shortName}|${subclass.source}`] : []], ...lender ? [lender] : []), undefined,
-    optionRecords.filter(row => row.featureType.some(family => Object.hasOwn(TAKERS, family))));
+    { optionalFeatures: optionRecords.filter(row => row.featureType.some(family => Object.hasOwn(TAKERS, family))), ...originsOf(uses) });
   const klass = await app.named("class", record.name, record.source);
   const own = subclass && await app.named("subclass", subclass.name, subclass.source);
   const { templateId } = ((await asToken(app.http.post("/api/dnd5e/entities"), app.gm.token)
@@ -98,7 +109,34 @@ async function importedClass(wantedOne: Wanted) {
   // A counter by Intelligence can be empty without a bonus.
   const { revisions, build, entity } = await app.read();
   await app.save({ expectedRevision: revisions.build, build, entity: { abilityScores: { ...entity.abilityScores, int: 16 } } }).expect(200);
-  return { ...app, levelUp: (level: number, answers?: Answers) => app.level(klass, level, own, answers), templateId };
+  const levelUp = async (level: number, answers?: Answers) => {
+    const sheet = await app.level(klass, level, own, answers);
+    return wantedOne.origin ? takeOrigins(app, uses) : sheet;
+  };
+  return { ...app, levelUp, templateId };
+}
+
+/** The ability a feat raises, where its DC follows it. */
+const ABILITY: { [feat: string]: [value: string, label: string] | undefined } = { "feat:poisoner|xphb": ["int", "Intelligence"] };
+const recordOf = (key: string) => key.startsWith("lineage:") ? key.split("|").slice(1, 3).join("|") : key.slice(key.indexOf(":") + 1);
+function originsOf(uses: readonly Wanted[]) {
+  const keys = (feats: boolean) => uses.filter(({ key, origin }) => origin && key.startsWith("feat:") === feats).map(({ key }) => recordOf(key));
+  return { feats: originRecords("feats.json", "feat", keys(true)), races: originRecords("races.json", "race", keys(false)) };
+}
+/** Gives the character these feats, or the species with its lineage, as their choosers do. */
+async function takeOrigins(app: Awaited<ReturnType<typeof classWorld>>, uses: readonly Wanted[]) {
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id, import_key FROM dnd5e.pc_catalog_options");
+  const option = (key: string) => app.options.get((rows as { id: number; import_key: string }[]).find(row => row.import_key === key)!.id)!;
+  for (const { key } of uses) {
+    if (key.startsWith("feat:")) {
+      const feat = option(key), featureId = `feat-${feat.id}` as PcFeatureId;
+      await app.take([{ option: feat, featureId }], ABILITY[key] ? [[feat, [picks("ability-1", ABILITY[key])]]] : [], build => ({ ...build, features: [...build.features, { id: featureId, name: feat.name, source: pcCatalogOrigin(feat), category: "feat", choices: [], paragraphs: [] }] }));
+      continue;
+    }
+    const species = option(`species:${recordOf(key)}`), lineage = key.startsWith("lineage:") ? option(key) : undefined;
+    await app.take([{ option: species }], lineage && [[species, [picks("lineage", [`option:${lineage.id}`, lineage.name, { catalogId: lineage.id }])]]], build => ({ ...build, species: { ...pcCatalogOrigin(species), choices: [] } }));
+  }
+  return app.read();
 }
 
 /** The features of these that the character has to choose, each with who asks for it and how many it lets them take. */
@@ -226,13 +264,13 @@ describe.skipIf(!cached)("every use of the imported features is offered, sent an
     // The test sends more in a second than a table may.
     vi.spyOn(encounterRateLimiter, "isRateLimited").mockReturnValue(false);
     const failed: { [use: string]: string } = {};
-    const app = await importedClass(uses[0]);
+    const app = await importedClass(uses[0], uses);
     const choices = await chosen(app, uses), byChoice = new Set(choices.map(({ key }) => key));
     const [first = [], ...others] = characters(choices);
     const takes = (taken: Chosen) => ({ key }: Wanted) => taken.some(row => row.key === key);
     await tryAll(app, uses.filter(one => !byChoice.has(one.key) || takes(first)(one)), answersOf(first), failed);
     for (const taken of others) {
-      const own = uses.filter(takes(taken)), other = await importedClass(uses[0]);
+      const own = uses.filter(takes(taken)), other = await importedClass(uses[0], uses);
       await tryAll(other, own, answersOf(await chosen(other, own)), failed);
     }
     expect(failed).toEqual({});

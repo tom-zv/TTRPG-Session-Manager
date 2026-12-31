@@ -13,7 +13,7 @@ import { spellDbToDomain } from "../spells/spellTransformer.js";
 import { effectAccess } from "./effectAccess.js";
 import { fetchEffects, hasCampaignAccess, lockEffect, type EffectRow, type EffectViewer } from "./effectModel.js";
 import type { EffectAccess } from "./effectService.js";
-import { linksSpell, matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
+import { linksSpell, matchSources, readSuggestionActor } from "./effectSuggestions.js";
 import { projectPreset } from "./effectTransformer.js";
 import { spellApplication, type Application } from "./spellApplication.js";
 
@@ -59,22 +59,20 @@ export async function resolveEffect(
 
 /** The text and rules of a library effect that the table can keep, and the casting that its links give the source. */
 async function projectRow(db: PoolConnection, viewer: EffectAccess, row: EffectRow, actor?: Awaited<ReturnType<typeof readSuggestionActor>>) {
-  const bindings = row.metadata.sourceBindings ?? [];
   const visible: EffectSource[] = [];
   const audience = { ...viewer, isGm: false };
   let publicText = row.owner_id === null ? !(row.campaign_hidden ?? row.is_hidden) : row.campaign_hidden === 0;
   for (const source of row.preset.sources ?? []) {
-    const found = bindings.filter(binding => matches(source, binding));
-    if (found.length > 1 || !await viewer.canReadSource?.(db, viewer, source, found[0])) continue;
+    if (!await viewer.canReadSource?.(db, viewer, source)) continue;
     visible.push(source);
-    if (viewer.isGm && !await viewer.canReadSource?.(db, audience, source, found[0])) publicText = false;
+    if (viewer.isGm && !await viewer.canReadSource?.(db, audience, source)) publicText = false;
   }
 
   let context: EffectContext | undefined;
   if (actor) {
-    const grants = matchSources(actor, visible, bindings);
+    const grants = matchSources(actor, visible);
     // A stale suggestion must not silently become a manual application.
-    if (!grants.length && row.preset.sources?.some(source => !linksSpell(source, bindings))) throw unavailable();
+    if (!grants.length && row.preset.sources?.some(source => !linksSpell(source))) throw unavailable();
     context = effectContext(actor, grants);
   }
 

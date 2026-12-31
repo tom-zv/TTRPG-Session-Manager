@@ -1,5 +1,5 @@
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
-import { manual, minutes, next, remind } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes, next, remind } from "../effectRules.js";
 import { affected, always, area, creatures, damage, dice, effect, halved, held, heal, on, only, save, self } from "../spellRule.js";
 import { action, bonusAction, charges, dawn, forced, hour, lasts, part, plus, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 

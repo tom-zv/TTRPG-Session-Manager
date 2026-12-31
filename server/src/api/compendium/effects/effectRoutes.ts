@@ -22,7 +22,6 @@ router.post("/:id/duplicate", effectJson, trimBodyStrings, controller.duplicate)
 router.put("/:id/share", requireGm, effectJson, controller.share);
 router.put("/:id/visibility", requireGm, effectJson, controller.visibility);
 router.put("/:id/campaigns", requireGm, effectJson, controller.campaigns);
-router.post("/:id/reset", requireGm, effectJson, controller.reset);
 router.get("/:id/preferences/:entityId", controller.getChoice);
 router.put("/:id/preferences/:entityId", effectJson, trimBodyStrings, controller.setChoice);
 

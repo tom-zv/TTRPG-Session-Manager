@@ -34,14 +34,6 @@
   line-height: 1.2;
 }
 
-.owner {
-  display: block;
-  color: var(--text-secondary);
-  font-size: var(--fs-md);
-  font-weight: var(--fw-medium);
-  line-height: 1.4;
-}
-
 .subtitle {
   font-style: italic;
 }
@@ -250,11 +242,6 @@
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
   font-size: var(--fs-md);
-}
-
-.sources .sourceDetail {
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
 }
 
 @media (pointer: coarse) {

@@ -1,4 +1,4 @@
-import { manual, minutes, repeat } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes, repeat } from "../effectRules.js";
 import { area, effect, held, on, save } from "../spellRule.js";
 import { action, bonusAction, charges, day, hour, lasts, part, summons, use, usesOne, type ItemUses } from "./shared.js";
 

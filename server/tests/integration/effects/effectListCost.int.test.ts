@@ -2,10 +2,11 @@ import type { PoolConnection } from "mysql2/promise";
 import { expect, test, vi } from "vitest";
 import { localEffectCandidate, type EffectOffer } from "shared/DTO/effects/library.js";
 import type { EffectSourceKind } from "shared/DTO/effects/library.js";
-import type { EffectPreset } from "shared/DTO/effects/types.js";
+import type { EffectSource } from "shared/DTO/effects/types.js";
 import { effectAccess } from "src/api/compendium/effects/effectAccess.js";
-import { listEffects, upsertCatalogEffect, type SourceLink } from "src/api/compendium/effects/effectService.js";
+import { listEffects } from "src/api/compendium/effects/effectService.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
+import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createPlayer } from "../../support/factories.js";
 
@@ -29,13 +30,9 @@ async function sources() {
 
 let installed = 0;
 async function install(ids: Record<EffectSourceKind, number>, count: number) {
-  await withTransaction(dnd5ePool, async db => {
-    for (let index = 0; index < count; index++, installed++) {
-      const links = (["spell", "item", "option", "entity"] as const).map(kind => ({ candidateId: localEffectCandidate(kind, ids[kind]) }));
-      const preset: EffectPreset = { name: `Linked ${installed}`, sources: links };
-      await upsertCatalogEffect(db, { importKey: `cost/${installed}`, importRevision: "v1", preset });
-    }
-  });
+  for (let index = 0; index < count; index++, installed++) {
+    await addUnownedEffect({ name: `Linked ${installed}`, sources: (["spell", "item", "option", "entity"] as const).map(kind => ({ candidateId: localEffectCandidate(kind, ids[kind]) })) });
+  }
 }
 
 /** Every statement a list request sends on the connection it checks out. */
@@ -94,16 +91,13 @@ test("a viewer reads the same links through the batch as one by one: hidden, del
   await send("delete", `/pc-options/${deletedOption.id}${scope}`).expect(res => { if (res.status >= 300) throw new Error(String(res.status)); });
   await send("delete", `/entities/${deletedEntity.templateId}${scope}`).expect(res => { if (res.status >= 300) throw new Error(String(res.status)); });
   await send("delete", `/spells/${deletedSpell.id}${scope}`).expect(res => { if (res.status >= 300) throw new Error(String(res.status)); });
-  const links = (kind: EffectSourceKind, many: number[]) => many.map(id => ({ source: { candidateId: localEffectCandidate(kind, id) } }));
-  const bound = { candidateId: "2024|xmm|monster|bound", disambiguator: undefined };
-  const all: SourceLink[] = [
+  const links = (kind: EffectSourceKind, many: number[]) => many.map(id => ({ candidateId: localEffectCandidate(kind, id) }));
+  const all: EffectSource[] = [
     ...links("spell", [ids.spell, hiddenSpell.id, deletedSpell.id, 999_999]),
     ...links("item", [ids.item, hiddenItem.id, deletedItem.id, 999_999]),
     ...links("option", [ids.option, hiddenOption.id, deletedOption.id, 999_999]),
     ...links("entity", [ids.entity, hiddenEntity.templateId, deletedEntity.templateId, 999_999]),
-    { source: bound, binding: { candidateId: bound.candidateId, kind: "item" as const, id: hiddenItem.id } },
-    { source: bound, binding: { candidateId: bound.candidateId, kind: "item" as const, id: ids.item } },
-    { source: { candidateId: "2024|xmm|monster|unbound" } },
+    { candidateId: "2024|xmm|monster|unknown" },
   ];
   const viewers = [[gm.user, null], [gm.user, campaign.id], [player.user, campaign.id], [player.user, null], [(await createPlayer()).user, campaign.id]] as const;
   const seen = new Set<string>();
@@ -111,7 +105,7 @@ test("a viewer reads the same links through the batch as one by one: hidden, del
     const access = effectAccess(user, campaignId);
     const { batch, single } = await withTransaction(dnd5ePool, async db => ({
       batch: await access.readableSources!(db, access, all),
-      single: await Promise.all(all.map(({ source, binding }) => access.canReadSource!(db, access, source, binding))),
+      single: await Promise.all(all.map(source => access.canReadSource!(db, access, source))),
     }));
     expect(batch).toEqual(single);
     seen.add(batch.join());

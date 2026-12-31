@@ -1,9 +1,35 @@
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { channel, one, type ClassUses } from "./shared.js";
+import { minutes, remind } from "../effectRules.js";
+import { effect, gives, self } from "./martial.js";
+import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
 const undead: UseTargets = { who: "creatures", count: null, creatureTypes: ["undead"] };
 
+const duplicity = (key: string, text: string, more: Pick<FeatureUse, "replaces" | "steps">): FeatureUse => ({
+  key, name: "Invoke Duplicity", ...channel, timing: "bonus action", note: "An illusion of you in a free space you see within 30 feet.", ...more,
+  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"],
+    ...remind(`Can cast from the illusion's space. ${text} A Bonus Action moves it up to 30 feet, within 120 feet of the Cleric. Ends when dismissed.`) },
+});
+
 export const cleric: ClassUses = {
+  "subclassFeature:invoke duplicity|cleric|xphb|trickery|xphb|3|xphb": [
+    duplicity("duplicity", "Attack rolls have Advantage against a creature within 5 feet of both that sees it.", { steps: [gives(self, effect)] })],
+  "subclassFeature:improved duplicity|cleric|xphb|trickery|xphb|17|xphb": [
+    duplicity("duplicity-17", "The Cleric's and allies' attack rolls have Advantage against a creature within 5 feet of it.", { replaces: "duplicity", steps: [gives(self, effect),
+      { when: ["ends"], targets: one, test: null, results: [{ on: "always", kind: "heal", amount: LEVEL }] }] })],
+  "subclassFeature:improved warding flare|cleric|xphb|light|xphb|6|xphb": [{
+    key: "flare", name: "Improved Warding Flare", note: "With Warding Flare. Whoever was attacked.",
+    steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
+  }],
+  "subclassFeature:corona of light|cleric|xphb|light|xphb|17|xphb": [{
+    key: "corona", name: "Corona of Light", timing: "action", cost: { pool: "corona-of-light", amount: 1 }, steps: [gives(self, effect)],
+    effect: { duration: minutes(1), ...remind("Bright Light for 60 feet. Enemies in it have Disadvantage on saves against Radiance of the Dawn and spells that deal Fire or Radiant damage. Ends when dismissed.") },
+  }],
+  "classFeature:improved blessed strikes|cleric|xphb|14|xphb": [{
+    key: "vitality", name: "Improved Potent Spellcasting", note: "If you chose Potent Spellcasting. As a Cleric cantrip deals damage: you or somebody within 60 feet.",
+    steps: [gives(one, { kind: "tempHp", amount: { plus: [{ of: "wis", times: 2 }] } })],
+  }],
   "classFeature:divine spark|cleric|xphb|2|xphb": [
     { key: "spark-heal", name: "Divine Spark: heal", ...channel, note: "Somebody else within 30 feet whom you see.",
       steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },

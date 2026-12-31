@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind } from "../../encounterEffects/spellVariants.js";
+import { allBut, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
 const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };

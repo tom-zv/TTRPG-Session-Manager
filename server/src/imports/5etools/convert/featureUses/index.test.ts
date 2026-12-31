@@ -45,20 +45,32 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
   test("each is on a real record, valid, paid by a counter of the feature or its class, and rests on numbers its card shows", () => {
     const rows = pinnedRows();
     const byKey = new Map(rows.map(row => [row.key, row]));
-    expect(rows.filter(row => row.content.metadata.uses).map(row => row.key).sort()).toEqual([...FEATURE_USE_KEYS].sort());
-    const problems = FEATURE_USE_KEYS.flatMap(key => {
-      const { kind, name, level, content } = byKey.get(key)!;
+    const using = rows.filter(row => row.content.metadata.uses).map(row => row.key);
+    const speciesOf = (key: string) => `species:${key.split("|").slice(1, 3).join("|")}`;
+    // A lineage without its own entry has the uses of its species.
+    const taken = using.filter(key => key.startsWith("lineage:") && !FEATURE_USE_KEYS.includes(key));
+    expect(taken.filter(key => !FEATURE_USE_KEYS.includes(speciesOf(key)))).toEqual([]);
+    expect(using.filter(key => !taken.includes(key)).sort()).toEqual([...FEATURE_USE_KEYS].sort());
+    const problems = using.flatMap(key => {
+      const { kind, name, level, families, content } = byKey.get(key)!;
       const { uses = [], resources = [] } = content.metadata;
       const valid = validatePcCatalogOption({ kind, name, description: "Rules.", level, metadata: { uses } } as never);
+      if (kind === "feat" || kind === "species" || kind === "lineage") {
+        // Whoever has a lineage holds its species' counters too.
+        const counted = [...resources, ...kind === "lineage" ? byKey.get(speciesOf(key))!.content.metadata.resources ?? [] : []];
+        return [...valid.ok ? [] : [`${key}: ${JSON.stringify(valid)}`], ...unshown(key, content.metadata),
+          ...uses.filter(({ cost }) => cost && !counted.some(({ key: found }) => paysFor(found, cost.pool))).map(use => `${key}: no counter pays ${use.key}`)];
+      }
       if (kind === "optionalFeature") {
         // Whoever has a list it stands on can take it, and pays with its own counter or one of that subclass or its class.
         const lists = rows.filter(row => row.kind === "subclassFeature" && row.references.some(({ target }) => target.key === key));
+        const chosen = rows.some(owner => owner.kind === "class" && owner.content.choices.some(choice => choice.kind === "optionalFeature" && choice.filter.families.some(family => families.includes(family))));
         const unpaid = lists.flatMap(({ key: list }) => {
           const [, subclass, klass] = /^subclassFeature:[^|]+\|(([^|]+\|[^|]+)\|(?:[^|]+\|){2})/.exec(list)!;
           const counted = rows.filter(row => row.key === `class:${klass}` || row.kind === "subclassFeature" && row.key.includes(`|${subclass}`)).flatMap(row => row.content.metadata.resources ?? []);
           return uses.filter(({ cost }) => cost && ![...resources, ...counted].some(({ key: found }) => paysFor(found, cost.pool))).map(use => `${key}: ${list} has no counter for ${use.key}`);
         });
-        return [...valid.ok ? [] : [`${key}: ${JSON.stringify(valid)}`], ...lists.length ? [] : [`${key}: nobody holds it`], ...unpaid, ...unshown(key, content.metadata)];
+        return [...valid.ok ? [] : [`${key}: ${JSON.stringify(valid)}`], ...lists.length || chosen ? [] : [`${key}: nobody holds it`], ...unpaid, ...unshown(key, content.metadata)];
       }
       // `classFeature:turn undead|cleric|xphb|2|xphb`: whatever that class prints, with its counters and its other uses.
       const [, ...family] = /\|([^|]+)\|([^|]+)\|/.exec(key)!;

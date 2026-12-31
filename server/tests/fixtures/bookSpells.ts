@@ -1,6 +1,6 @@
-import { castSpells } from "src/imports/5etools/encounterEffects/castSpells.js";
-import type { Candidate } from "src/imports/5etools/encounterEffects/inventory.js";
-import { SPELL_RULES } from "src/imports/5etools/convert/spellRules.js";
+import { spellEffectPreset } from "shared/domain/dnd5e/spellEffect.js";
+import { needsConcentration } from "src/imports/5etools/convert/spell-converter.js";
+import { SPELL_RULES, spellCastOf } from "src/imports/5etools/convert/spellRules.js";
 
 /** The revised spells that need concentration. The rest of what they leave is in SPELL_RULES. */
 const CONCENTRATION = new Set([
@@ -29,23 +29,15 @@ const CONCENTRATION = new Set([
   "Wind Wall", "Witch Bolt", "Yolande's Regal Presence",
 ]);
 
-/** Spells without a written rule that something in a pack casts. They leave no effect. */
-const INSTANT = [
-  "Blight", "Burning Hands", "Circle of Death", "Cone of Cold", "Counterspell", "Create or Destroy Water", "Cure Wounds",
-  "Dimension Door", "Disintegrate", "Dispel Magic", "Fire Storm", "Fireball", "Flame Strike", "Heal", "Healing Word",
-  "Hellish Rebuke", "Ice Knife", "Identify", "Legend Lore", "Lesser Restoration", "Lightning Bolt", "Locate Animals or Plants",
-  "Magic Missile", "Mass Cure Wounds", "Misty Step", "Plane Shift", "Power Word Kill", "Purify Food and Drink", "Remove Curse",
-  "Scorching Ray", "Shatter", "Stone Shape", "Teleport", "Thunderwave", "Word of Recall",
-];
-
-/** Stand-ins for the records of the book. spellRules.test.ts holds them against the pinned one. */
+/** Stand-ins for the records of the book, with one spell that leaves nothing. spellRules.test.ts holds them against the pinned one. */
 export const spellRecords = [
   ...Object.keys(SPELL_RULES).map(name => ({ name, duration: [{ type: "timed", ...(CONCENTRATION.has(name) && { concentration: true }) }] })),
-  ...INSTANT.map(name => ({ name, duration: [{ type: "instant" }] })),
+  { name: "Lesser Restoration", duration: [{ type: "instant" }] },
 ].map(record => ({ ...record, source: "XPHB", level: 0 }));
 
-export const spellCandidates = spellRecords.map((record): Candidate => ({
-  id: `spell|${record.name}`, origin: "spell", name: record.name, source: record.source, edition: "2024", path: "fixture", record,
-}));
-
-export const castSpell = castSpells(spellCandidates);
+/** What a revised spell leaves when it is cast at a level, its own when omitted. Nothing when it leaves no effect. */
+export function castSpell(name: string, castLevel?: number) {
+  const record = spellRecords.find(row => row.name === name);
+  if (!record) throw new Error(`Unknown XPHB spell ${name}`);
+  return spellEffectPreset({ name, level: record.level, concentration: needsConcentration(record), cast: spellCastOf(record) }, { castLevel });
+}

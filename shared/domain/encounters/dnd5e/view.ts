@@ -151,7 +151,8 @@ export function withoutCreatureUses<T extends Pick<EffectsState, "applications" 
   if (!applications.some(ofCreature) && !followUps?.some(ofCreature)) return effects;
   return { ...effects, applications: applications.map(app => {
     if (!ofCreature(app)) return app;
-    const { active: _active, ...rest } = app;
+    const rest = { ...app };
+    delete rest.active;
     return rest;
   }), ...(followUps && { followUps: followUps.filter(row => !ofCreature(row)) }) };
 }

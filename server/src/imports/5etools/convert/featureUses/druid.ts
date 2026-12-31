@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { defend, minutes, remind, WEAPON_DAMAGE } from "../../encounterEffects/spellVariants.js";
+import { defend, minutes, remind, WEAPON_DAMAGE } from "../effectRules.js";
 import { LEVEL, one, type ClassUses } from "./shared.js";
 
 type DruidEffect = NonNullable<FeatureUse["effect"]>;

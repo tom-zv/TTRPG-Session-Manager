@@ -33,9 +33,9 @@ export const anchorKeys = {
   numeric: (id: number) => `linkEdit:anchorNumeric:${id}`,
 };
 
-/** A Death Ward. What comes from a spell says so itself, whatever it is called. An item's, a one-off and an older one go by name or link. */
-export const isDeathWard = ({ cast, preset, snapshot: { name, sources } }: EffectApplication) => cast?.name === "deathWard" ||
-  preset?.kind !== "spell" && (/(?:^|—\s*)death ward$/i.test(name.trim()) || sources.some(row => row.candidateId === "2024|xphb|spell|death%20ward"));
+/** A Death Ward. What comes from a spell says so itself, whatever it is called. An item's and a one-off go by name. */
+export const isDeathWard = ({ cast, preset, snapshot: { name } }: EffectApplication) => cast?.name === "deathWard" ||
+  preset?.kind !== "spell" && /(?:^|—\s*)death ward$/i.test(name.trim());
 
 /** What a paid Reaction was refused under, whatever its sender let it take. A mark by hand asks for none but the first, with its mark. */
 export const printedReactionKeys = (id: number) => [`linkEdit:armsOfHadar:${id}`, `conditions:${id}`, `linkEdit:canAct:${id}`];

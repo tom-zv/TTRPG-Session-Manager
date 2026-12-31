@@ -14,7 +14,7 @@ import { Compendium } from "../Compendium.js";
 
 const base = "/api/dnd5e/effects";
 const effect: LibraryEffect = {
-  kind: "library", id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" },
+  kind: "library", id: 7, revision: 1, maker: { id: 1, name: "tester" },
   preset: {
     name: "Frost", concentration: true, reference: "Private source",
     variants: [{ key: "ice", name: "Ice", rules: { conditions: [{ name: "restrained" }], concentration: false } }],
@@ -42,10 +42,9 @@ test("a player without a campaign finds a variant by condition and reads its ove
   });
   await screen.findByRole("listbox");
   await user.type(screen.getByRole("searchbox"), "Restrained");
-  await user.selectOptions(screen.getByLabelText("Tracking"), "Conditions");
-  await user.selectOptions(screen.getByLabelText("Origin"), "Official");
+  await user.selectOptions(screen.getByLabelText("Tracking"), "Timed");
   expect(screen.getByText("No effects match.")).toBeVisible();
-  await user.selectOptions(screen.getByLabelText("Origin"), "Homebrew");
+  await user.selectOptions(screen.getByLabelText("Tracking"), "Conditions");
   screen.getByRole("listbox").focus();
   await user.keyboard("{ArrowDown}{Enter}");
   const dialog = await screen.findByRole("dialog", { name: "Frost" });

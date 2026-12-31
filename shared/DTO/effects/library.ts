@@ -2,10 +2,10 @@ import type { CompendiumCampaignsInput, CompendiumGmState, CompendiumVisibilityI
 import type { SpellEffect } from "../../domain/dnd5e/spellCast.js";
 import type { EffectOverrides, EffectPreset, EffectRules, EffectSnapshot, EffectSource } from "./types.js";
 
-/** `imported`: as installed. `edited`: installed, then changed by a GM. `homebrew`: made in the app. */
+/** Where a spell comes from. `imported`: as installed. `edited`: installed, then changed by a GM. `homebrew`: made in the app. */
 export type EffectOrigin = "imported" | "edited" | "homebrew";
 
-/** Who made a homebrew effect. */
+/** Who made an effect of the library. */
 export interface EffectMaker {
   id: number;
   name: string;
@@ -43,16 +43,15 @@ export interface LibraryEffect extends EffectRef {
   kind: "library";
   preset: EffectPreset;
   /** Read-only destinations in projected sources order. Never part of a preset write. */
-  sourceLinks?: readonly ({ kind: EffectSourceKind; id: number } | null)[];
-  origin: EffectOrigin;
-  /** Homebrew only. */
+  sourceLinks?: readonly (EffectSourceRecord | null)[];
+  /** Nobody owns an effect that a GM changed while the library was installed. */
   maker?: EffectMaker;
   /** The effect this one was copied from, while the viewer can read that one too. */
   basedOn?: { id: number; name: string };
-  /** For a GM in a campaign. `campaign` is absent on an official effect, whose visibility is in `gm`. */
+  /** For a GM in a campaign. `campaign` is absent on an effect without a maker, whose visibility is in `gm`. */
   sharing?: { campaign?: boolean; characterIds: number[] };
-  /** A GM's view of an official effect. */
-  gm?: CompendiumGmState & { locallyEdited: boolean };
+  /** A GM's view of an effect without a maker. */
+  gm?: CompendiumGmState;
 }
 
 /** What the Compendium list filters and searches by. An absent flag is false; without `timed` the duration is manual. */
@@ -67,7 +66,6 @@ export interface EffectTracking {
 /** One line of the Compendium's effect list. The rules, sources and permissions come with the detail read. */
 export interface EffectRow extends EffectTracking, Pick<EffectPreset, "name" | "category" | "glyph" | "tint"> {
   id: number;
-  origin: EffectOrigin;
   maker?: EffectMaker;
   /** Each variant's tracking with the base rules it keeps. */
   variants?: (EffectTracking & { name: string })[];
@@ -81,10 +79,10 @@ const trackingOf = ({ concentration, saves, duration, conditions }: EffectRules)
 });
 
 /** Reads nothing that depends on which of the effect's sources the viewer may see. */
-export function toEffectRow({ id, origin, maker, preset }: Pick<LibraryEffect, "id" | "origin" | "maker" | "preset">): EffectRow {
+export function toEffectRow({ id, maker, preset }: Pick<LibraryEffect, "id" | "maker" | "preset">): EffectRow {
   const { name, category, glyph, tint, variants } = preset;
   return {
-    id, origin, ...(maker && { maker }), name, category, glyph, tint, ...trackingOf(preset),
+    id, ...(maker && { maker }), name, category, glyph, tint, ...trackingOf(preset),
     ...(variants?.length && {
       variants: variants.map(variant => ({ name: variant.name, ...trackingOf({ ...preset, ...variant.rules }) })),
     }),
@@ -117,11 +115,17 @@ export interface EffectSuggestion {
   snapshot: EffectSnapshot | null;
 }
 
-/** Links authored against this installation. Imported candidates keep their opaque inventory identity. */
+/** A link names a record of this installation. */
 export type EffectSourceKind = "spell" | "item" | "option" | "entity";
+export interface EffectSourceRecord { kind: EffectSourceKind; id: number }
 export const localEffectCandidate = (kind: EffectSourceKind, id: number) => `local:${kind}:${id}`;
+/** The record a link names, or null for one that names none here. */
+export function effectSourceRecord({ candidateId }: Pick<EffectSource, "candidateId">): EffectSourceRecord | null {
+  const [, kind, id] = /^local:(spell|item|option|entity):([1-9]\d*)$/.exec(candidateId) ?? [];
+  return kind ? { kind: kind as EffectSourceKind, id: Number(id) } : null;
+}
 
-/** Create takes an EffectPreset. Delete and reset take only the revision. */
+/** Create takes an EffectPreset. Delete takes only the revision. */
 export interface EffectRevision { revision: number }
 export interface EffectEditInput extends EffectRevision {
   patch: EffectPatch;
@@ -134,12 +138,12 @@ export const isProtectedEffectField = (key: string) =>
 
 // Access can change without advancing the revision. Compare only ordered, visible identities.
 export const sourceProjection = (preset: EffectPreset) =>
-  JSON.stringify((preset.sources ?? []).map(source => [source.candidateId, source.disambiguator]));
+  JSON.stringify((preset.sources ?? []).map(source => source.candidateId));
 
 export interface EffectDuplicateInput extends EffectRevision { name?: string }
 /** Replaces who a GM shares the effect with in one campaign: its players, or characters of its party. */
 export interface EffectShareInput extends EffectRevision {
-  /** Homebrew only. An official effect is shown or hidden through its visibility. */
+  /** Only with a maker. An effect without one is shown or hidden through its visibility. */
   campaign?: boolean;
   characterIds: number[];
 }

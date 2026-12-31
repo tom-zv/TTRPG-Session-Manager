@@ -5,7 +5,7 @@ import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcSheet } f
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { dnd5ePool } from 'src/db.js';
 import { ID } from './pcAcquireSetup.js';
-import { type pinnedClasses, pinnedWorld } from './pinnedPcCatalog.js';
+import { type pinnedClasses, type PinnedRecords, pinnedWorld } from './pinnedPcCatalog.js';
 
 const CLIENT = '../../../client/src/pages/Compendium/components/pcSheet';
 
@@ -18,9 +18,9 @@ export type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
 type Item = { option: PcCatalogOptionDetail; featureId?: string; editChoices?: boolean };
 
 /** Imports the classes the case takes and saves the choices through the client's real preview. */
-export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1], optionalFeatures: object[] = []) {
+export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1], more: Omit<PinnedRecords, 'classFile'> = {}) {
   const classFile = classes();
-  const made = await pinnedWorld({ classFile, optionalFeatures }, earlier);
+  const made = await pinnedWorld({ classFile, ...more }, earlier);
   /** What the last preview said its save removes. */
   const removed: string[] = [];
   const options = new Map<number, PcCatalogOptionDetail>();
@@ -31,7 +31,7 @@ export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>
   await readAll();
   /** Imports the classes as they are now, over what `earlier` gave. */
   const reimport = async () => {
-    await made.load({ classFile, optionalFeatures });
+    await made.load({ classFile, ...more });
     await readAll();
   };
   const held = (sheet: PcSheet) => sheet.build.features.map(feature => feature.name);
@@ -46,7 +46,7 @@ export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>
     const given = new Map(answers.map(([option, list]) => [option.id,
       Object.fromEntries(list.map(answer => [answer.key, { picks: answer.selections, dirty: true }])),
     ]));
-    const asked = items.map(({ option, featureId }) => ({ optionId: option.id, classId: ID, editing: true, ...(featureId ? { featureId } : {}) }));
+    const asked = items.map(({ option, featureId }) => ({ optionId: option.id, ...(!['feat', 'species'].includes(option.kind) && { classId: ID }), editing: true, ...(featureId ? { featureId } : {}) }));
     const choices: Record<string, object> = {};
     const preview = () => previewAcquire(base, asked, { ticks: {}, choices }, { options, failed: new Set() });
     // A choice may reveal a nested choice. Only preview again when an answer changed.

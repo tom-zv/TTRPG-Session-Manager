@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { minutes, next, remind } from "../../encounterEffects/spellVariants.js";
+import { minutes, next, remind } from "../effectRules.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
 const area: UseTargets = { who: "creatures", count: null };

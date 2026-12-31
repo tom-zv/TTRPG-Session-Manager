@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseAbility, UseResult } from "shared/domain/dnd5e/useRules.js";
-import { impose, minutes, next, remind, repeat } from "../../encounterEffects/spellVariants.js";
+import { impose, minutes, next, remind, repeat } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 

@@ -8,7 +8,7 @@ import { heldConcentration, projectEffects } from "shared/domain/encounters/dnd5
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { expectedPcCommandDomains } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
-import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import { addUnownedEffect } from "../../fixtures/libraryEffects.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -83,9 +83,7 @@ async function table() {
 
 test("One three-person application keeps the chosen rules across library changes, reconnect and player correction", async () => {
   const { id, scope, send, host, start, stored, journal, correction, refuse } = await table();
-  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey: "pack:ward", importRevision: "v7", preset: ward,
-  }));
+  const presetId = await addUnownedEffect(ward);
   const client = await start();
   const opening = client.state.version;
   const command = { type: "preset", source: 0, effect: { kind: "library", id: presetId, revision: 1 }, variantKey: "failed", targets: [
@@ -141,9 +139,7 @@ test("Reassigning the caster invalidates an open Redo even when the player still
   const { id, player, pc, guard, assign, start, correction, stored, journal } = await table();
   const other = await createPlayer();
   await assign(guard, [player.user.id]);
-  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey: "pack:ward", importRevision: "v7", preset: ward,
-  }));
+  const presetId = await addUnownedEffect(ward);
   const client = await start();
   await client.send(effect({ type: "preset", source: 0, effect: { kind: "library", id: presetId, revision: 1 }, variantKey: "area", targets: [targets[1]] }));
   const applied = await stored();
@@ -185,12 +181,8 @@ test("A spell's effect and a linked one recheck the acting PC's grant and contro
   build.spellSources[0].spells[0].spellId = spell.id;
   build.spellSources[0].dcOverride = 17;
   await withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, 1));
-  const link = { candidateId: "pack:animal-gift", disambiguator: "gift" };
-  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey: "pack:whisper", importRevision: "one",
-    preset: { ...ward, sources: [link], saves: [save] },
-    metadata: { sourceBindings: [{ ...link, kind: "option", id: gift.id }, { ...link, disambiguator: "other", kind: "option", id: gift.id }] },
-  }));
+  const link = { candidateId: `local:option:${gift.id}` };
+  const presetId = await addUnownedEffect({ ...ward, sources: [link], saves: [save] });
   const client = await start();
   const before = await sheet();
   expect(before.calculated.pools).toContainEqual(expect.objectContaining({ id: "slot:1", current: 4 }));
@@ -203,7 +195,7 @@ test("A spell's effect and a linked one recheck the acting PC's grant and contro
   const app = (await stored()).effects!.applications[0];
   expect(app.snapshot).toMatchObject({ concentration: false, sources: [], conditions: [], saves: [{ dc: 17 }] });
   expect(app.recipients[1].overrides.saves).toMatchObject([{ ability: "dex", dc: { kind: "fixed", value: 17 } }]);
-  expect(JSON.stringify((await journal()).at(-1)!.appliedEvents)).not.toMatch(/pinned|sourceBindings|pack:|Forest Gnome|spellSources|matchedSources/);
+  expect(JSON.stringify((await journal()).at(-1)!.appliedEvents)).not.toMatch(/pinned|local:|Forest Gnome|spellSources|matchedSources/);
   const hidden = (value: boolean) => send("put", `/pc-options/${gift.id}/visibility`, { hidden: value }).expect(200);
   await hidden(true);
   expect((await sheet()).calculated.spells[0].prepared).toBe(true);
@@ -316,9 +308,7 @@ test("Private links stay out of shared replay and invalid variants or recipients
 
 test("A library preset replaces the named concentration from an older board and refuses once it has changed", async () => {
   const { id, host, start, stored, journal } = await table();
-  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
-    importKey: "pack:ward", importRevision: "v7", preset: ward,
-  }));
+  const presetId = await addUnownedEffect(ward);
   const client = await start();
   const hold = { type: "apply", source: 0, preset: { name: "Hold", concentration: true }, targets: targets.slice(1) } as const;
   await host.send(effect(hold));

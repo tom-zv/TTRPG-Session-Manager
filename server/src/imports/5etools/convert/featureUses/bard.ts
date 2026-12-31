@@ -1,4 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import { impose, minutes, remind, repeat } from "../effectRules.js";
+import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
 const inspiration = (minutes: number, note: string, reminder: string): FeatureUse => ({
@@ -13,4 +15,20 @@ export const bard: ClassUses = {
     "Roll the die after a failed D20 Test and add it. End this once it is rolled.")],
   "classFeature:bardic inspiration|bard|phb|1|phb": [inspiration(10, "Somebody else within 60 feet who hears you. One die each.",
     "Add the die to one check, attack roll or save before its outcome is told. End this once it is rolled.")],
+  "subclassFeature:beguiling magic|bard|xphb|glamour|xphb|3|xphb": [{
+    key: "beguile", name: "Beguiling Magic", cost: { pool: "beguiling-magic", amount: 1 },
+    note: "Right after you cast an Enchantment or Illusion spell with a slot. A creature you see within 60 feet. One Bardic Inspiration gives the use back.",
+    steps: [saves("wis", one, effect)],
+    effect: { duration: minutes(1), ...repeat("wis"), variants: [
+      { key: "charmed", name: "Charmed", rules: impose("charmed") }, { key: "frightened", name: "Frightened", rules: impose("frightened") }] },
+  }],
+  "subclassFeature:mantle of inspiration|bard|xphb|glamour|xphb|3|xphb": [{
+    key: "mantle", name: "Mantle of Inspiration", timing: "bonus action", cost: { pool: "bardic-inspiration", amount: 1 },
+    note: "Others within 60 feet, as many as your Charisma modifier. Twice what the Bardic Inspiration die shows. Each can then move up to its Speed as a Reaction, without Opportunity Attacks.",
+    steps: [gives(some, { kind: "tempHp", amount: "byHand" })],
+  }],
+  "subclassFeature:unbreakable majesty|bard|xphb|glamour|xphb|14|xphb": [{
+    key: "majesty", name: "Unbreakable Majesty", timing: "bonus action", cost: { pool: "unbreakable-majesty", amount: 1 }, steps: [gives(self, effect)],
+    effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind("The first hit of each attacker on a turn misses if it fails a Charisma save against the Bard's spell save DC.") },
+  }],
 };

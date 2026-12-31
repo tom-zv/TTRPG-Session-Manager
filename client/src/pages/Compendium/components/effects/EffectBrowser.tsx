@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { MdContentCopy, MdDelete, MdEdit, MdGroups, MdRestore } from "react-icons/md";
+import { MdContentCopy, MdDelete, MdEdit, MdGroups } from "react-icons/md";
 import { isProtectedEffectField, sourceProjection, type EffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -15,7 +15,6 @@ import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
 import { BrowserListStatus } from "../browser/BrowserListStatus.js";
 import { RecordMenu } from "../browser/RowMenu.js";
-import { OriginBadge } from "../provenance/OriginBadge.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
 import { characterList, searchList, useCharacterEffects, type ListedEffect } from "./characterEffects.js";
@@ -26,7 +25,7 @@ import { EffectFilters } from "./EffectFilters.js";
 import { collectEffectOptions, EMPTY_EFFECT_FILTERS, filterEffects, isSearching, sortEffects, type EffectSort } from "./effectFilters.js";
 import { EffectEmblem } from "./EffectIcon.js";
 import { EffectReader } from "./EffectReader.js";
-import { makerText, splitEffectName } from "./effectText.js";
+import { makerText } from "./effectText.js";
 import { ShareDialog } from "./ShareDialog.js";
 import browser from "../browser/Browser.module.css";
 import spells from "../spells/SpellBrowser.module.css";
@@ -36,14 +35,11 @@ const NO_ROWS: EffectRow[] = [];
 const getId = ({ row }: ListedEffect) => row.id;
 const sectionOf = ({ section }: ListedEffect) => section;
 const renderEffect = ({ row, holders }: ListedEffect, userId: number) => {
-  const { name, category, concentration, conditions, saves, variants, glyph, tint, origin } = row;
-  const { owner, title } = splitEffectName(name);
+  const { name, category, concentration, conditions, saves, variants, glyph, tint } = row;
   return <>
     <span className={browser.rowName}>
       <EffectEmblem glyph={glyph} tint={tint} category={category} condition={conditions?.[0]} />
-      <span className={styles.name}>{owner && <span className={styles.owner}>{owner} — </span>}{title}</span>
-      {/* Nearly every effect is official: only the exceptions are marked. */}
-      {origin !== "imported" && <OriginBadge origin={origin} />}
+      <span className={styles.name}>{name}</span>
       {concentration && <abbr className={spells.badge} title="Concentration">C</abbr>}
     </span>
     <span className={browser.rowMeta}>
@@ -226,7 +222,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) 
             failed={list.isError ? { message: "Could not load effects.", onRetry: retry } : undefined}
             empty={!ready || rows.length > 0 || table.failed ? undefined
               : !list.data?.length ? { text: "No effects yet." }
-              : searching ? undefined : { text: `${nothingHere(viewer, characters.length)} Search or filter to find any effect in the library.` }}
+              : searching ? undefined : { text: "Nothing on this sheet has an effect yet. Search or filter to find any effect in the library." }}
             noMatch={ready && searching && !!list.data?.length && !rows.length} />
           {ready && rows.length > 0 && <BrowserList items={rows} getId={getId} renderRow={renderRow} sectionOf={sectionOf} label="Effects" idPrefix="effect-option"
             selectedId={draft && !draft.original ? null : selectedId} onSelect={select} onActivate={detailState.open} />}
@@ -248,11 +244,8 @@ export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) 
               }} />} />
           : <p role="status" className={browser.status}>Loading effect…</p>}
       />
-      {selected && (dialog === "delete" || dialog === "reset") && <ConfirmDialog isOpen danger
-        title={dialog === "delete" ? "Delete effect?" : "Reset to official?"}
-        message={dialog === "delete" ? deletionWarning(selected, userId)
-          : `Replace every change made to ${selected.preset.name} with the official version?`}
-        confirmLabel={dialog === "delete" ? "Delete" : "Reset"}
+      {selected && dialog === "delete" && <ConfirmDialog isOpen danger
+        title="Delete effect?" message={deletionWarning(selected, userId)} confirmLabel="Delete"
         onConfirm={() => {
           setDialog(undefined);
           submit({ action: dialog, id: selected.id, input: { revision: selected.revision } });
@@ -284,11 +277,6 @@ export function EffectBrowser({ viewer, selectedId, onSelect, session }: Props) 
 const atRevision = (draft: AccessDraft, revision: number): AccessDraft => draft.action === "share"
   ? { ...draft, input: { ...draft.input, revision } } : { ...draft, input: { ...draft.input, revision } };
 
-const nothingHere = ({ campaignId, isGm }: ItemViewer, characters: number) =>
-  characters > 0 ? "Nothing on these sheets has an effect yet."
-    : campaignId === null ? "Select a campaign to see its characters’ effects."
-    : isGm ? "This campaign’s party has no characters yet." : "You have no character in this campaign yet.";
-
 const deletionWarning = ({ preset, maker }: LibraryEffect, userId: number) => maker && maker.id !== userId
   ? `${preset.name} was made by ${maker.name}. It is deleted for them, and for everyone it is shared with.`
   : `${preset.name} is deleted for you, and for everyone it is shared with.`;
@@ -302,9 +290,9 @@ function EffectActions({ effect, viewer, pending, submit, onEdit, open }: {
   pending: boolean;
   submit: (command: ActionWrite) => void;
   onEdit: () => void;
-  open: (action: "delete" | "reset" | AccessDraft["action"]) => void;
+  open: (action: "delete" | AccessDraft["action"]) => void;
 }) {
-  const { id, revision, origin, sharing, gm, preset } = effect;
+  const { id, revision, sharing, gm, preset } = effect;
   const editable = canEdit(effect, viewer);
   const copy = () => submit({ action: "duplicate", id, input: { revision } });
   const items: ActionMenuItem[] = [
@@ -312,12 +300,11 @@ function EffectActions({ effect, viewer, pending, submit, onEdit, open }: {
     ...(sharing ? [{
       label: sharing.campaign === undefined ? "Give to a character…" : "Share…", icon: <MdGroups />, onSelect: () => open("share"),
     }] : []),
-    ...(origin === "edited" && gm ? [{ label: "Reset to official…", icon: <MdRestore />, onSelect: () => open("reset") }] : []),
     ...(gm ? campaignVisibilityActions({
       gm, campaignId: viewer.campaignId, onCampaigns: () => open("campaigns"),
       change: change => submit({ action: "visibility", id, input: { revision, ...change } }),
     }) : []),
-    ...(editable && origin === "homebrew" ? [{ label: "Delete…", icon: <MdDelete />, danger: true, ruleBefore: true, onSelect: () => open("delete") }] : []),
+    ...(editable ? [{ label: "Delete…", icon: <MdDelete />, danger: true, ruleBefore: true, onSelect: () => open("delete") }] : []),
   ];
   return <>
     {editable

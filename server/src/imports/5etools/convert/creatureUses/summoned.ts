@@ -1,4 +1,4 @@
-import { manual, minutes } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes } from "../effectRules.js";
 import { always, gain, hit, landed, left, onlyIf, save, self, shot, sourceEnd, sourceStart, targetEnd, targetStart, those, use, type CreatureUses } from "./shared.js";
 
 export const summoned: CreatureUses = {

@@ -1,5 +1,5 @@
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../../encounterEffects/spellVariants.js";
+import { defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, on, only, save, self } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, plus, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 

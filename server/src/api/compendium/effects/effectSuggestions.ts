@@ -1,5 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
-import { localEffectCandidate, type EffectSourceKind } from "shared/DTO/effects/library.js";
+import { effectSourceRecord } from "shared/DTO/effects/library.js";
 import type { EffectSource } from "shared/DTO/effects/types.js";
 import type { PcItemSpellSource } from "shared/DTO/pcSheets/types.js";
 import {
@@ -15,7 +15,6 @@ import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
 import { dnd5eEntityDbToDomain } from "../entities/dnd5e/dnd5eEntityTransformer.js";
 import { readInventory } from "../entities/dnd5e/dnd5eInventoryModel.js";
 import { fetchSpellRefIndex, readVisibleSpellIds } from "../spells/spellModel.js";
-import type { SourceBinding } from "./effectModel.js";
 
 export interface SuggestionActor extends ActorSources {
   /** A creature of the Compendium, not a character with a sheet. */
@@ -68,27 +67,17 @@ export async function readSuggestionActor(db: PoolConnection, { userId, isGm, ca
   return { ...monsterEffectSources(dnd5eEntityDbToDomain(entity)), isCreature: true };
 }
 
-export function matches(source: EffectSource, binding: SourceBinding) {
-  return binding.candidateId === source.candidateId && binding.disambiguator === source.disambiguator;
-}
-
-const LOCAL = /^local:(spell|item|option|entity):([1-9]\d*)$/;
-const kindOf = (source: EffectSource, bindings: SourceBinding[]) =>
-  bindings.find(binding => matches(source, binding))?.kind ?? LOCAL.exec(source.candidateId)?.[1] as EffectSourceKind | undefined;
-
 /** A link to a spell says where a homemade effect comes from. Whoever has the spell is offered the spell's own. */
-export const linksSpell = (source: EffectSource, bindings: SourceBinding[]) => kindOf(source, bindings) === "spell";
+export const linksSpell = (source: EffectSource) => effectSourceRecord(source)?.kind === "spell";
 
 /** Only match a viewer-projected preset. Hidden links must not influence
  * whether the remaining visible castings are ambiguous. */
-export function matchSources(actor: SuggestionActor, sources: EffectSource[] = [], bindings: SourceBinding[] = []): MatchedSource[] {
+export function matchSources(actor: SuggestionActor, sources: EffectSource[] = []): MatchedSource[] {
   const result: MatchedSource[] = [];
   for (const source of sources) {
-    const found = bindings.filter(binding => matches(source, binding));
-    const kind = kindOf(source, bindings);
-    if (found.length > 1 || !kind) continue;
-    const casting = actor.grants.get(found[0] ? localEffectCandidate(kind, found[0].id) : source.candidateId);
-    if (casting) result.push({ source, casting, kind });
+    const kind = effectSourceRecord(source)?.kind;
+    const casting = actor.grants.get(source.candidateId);
+    if (casting && kind) result.push({ source, casting, kind });
   }
   const casters = result.map(match => match.casting).filter(casting =>
     casting.ability !== undefined || casting.dc !== undefined);

@@ -780,7 +780,7 @@ describe("leaving a build editor with unsaved changes", () => {
     });
 
     test("an address waiting for an effect being saved asks about the draft next, once the save lands", async () => {
-      const effect = { id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Frost" } } as const;
+      const effect = { id: 7, revision: 1, maker: { id: 1, name: "tester" }, preset: { name: "Frost" } } as const;
       let finish = () => {};
       const saving = new Promise<void>(resolve => { finish = resolve; });
       server.use(
@@ -1249,7 +1249,7 @@ describe("leaving a build editor with unsaved changes", () => {
   });
 
   test("a link that would drop a changed effect and a kept Details draft asks about each, and goes on after both", async () => {
-    const effect = { id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Frost" } } as const;
+    const effect = { id: 7, revision: 1, maker: { id: 1, name: "tester" }, preset: { name: "Frost" } } as const;
     server.use(
       http.get("/api/dnd5e/effects/rows", () => json([toEffectRow(effect)])),
       http.get("/api/dnd5e/effects/7", () => json(effect)),

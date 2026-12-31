@@ -8,7 +8,7 @@ import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js
 import { reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { RUN, PC, GOBLIN, ORC, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
+import { RUN, PC, GOBLIN, ORC, blocks, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -308,6 +308,24 @@ test("nothing is rolled before the save DC is there, and another DC judges the r
   expect(mark(form, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "false");
   await type(user, dc, "60");
   expect(mark(form, "Goblin", "Failed")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("each save is judged by the DC of its own step, rolled alone or with the rest", async () => {
+  const save = (ability: string, dc: number) => ({ targets: { who: "creatures", count: null }, test: { kind: "save", ability }, dc, results: [{ on: "landed", kind: "effect" }] });
+  const glare = { name: "Fell Glare", description: "Text.", actionType: "action", use: { steps: [save("wis", 1), save("con", 60)], effect: { duration: { kind: "manual" }, conditions: [{ name: "prone" }] } } };
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: blocks.map(block => block.name === "Goblin" ? { ...block, actions: [glare] } : block) })));
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Goblin" }));
+  await user.click(await screen.findByRole("button", { name: "Use Fell Glare" }));
+  const form = await formOf("Fell Glare");
+  // The second step starts with the targets of the first.
+  for (const [name, label, ...picked] of [["Wisdom save", "Saved", "Orc", "Goblin"], ["Constitution save", "Failed"]]) {
+    const step = within(form.getByRole("region", { name }));
+    await choose(user, step, ...picked);
+    await user.click(step.getByRole("button", { name: "Roll d20 for Orc" }));
+    await user.click(step.getByRole("button", { name: /^Roll .* for the rest$/ }));
+    for (const target of ["Orc", "Goblin"]) expect(mark(step, target, label)).toHaveAttribute("aria-pressed", "true");
+  }
 });
 
 test("one tap gives back what the creature used, and the board's Use starts from the open stat block", async () => {

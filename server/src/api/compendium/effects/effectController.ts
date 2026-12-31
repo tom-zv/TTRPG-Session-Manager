@@ -144,13 +144,6 @@ async function campaigns(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-async function reset(req: Request, res: Response, next: NextFunction) {
-  try {
-    const { revision } = command(req);
-    res.json(await service.changeEffect(viewer(req), id(req.params.id), revision, { kind: "reset" }));
-  } catch (error) { next(error); }
-}
-
 async function remove(req: Request, res: Response, next: NextFunction) {
   try {
     const { revision } = command(req);
@@ -173,4 +166,4 @@ async function setChoice(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-export default { list, rows, linked, suggestions, detail, create, edit, duplicate, share, visibility, campaigns, reset, remove, getChoice, setChoice };
+export default { list, rows, linked, suggestions, detail, create, edit, duplicate, share, visibility, campaigns, remove, getChoice, setChoice };

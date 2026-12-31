@@ -1,7 +1,7 @@
 import type { LastingEffect, UseResult } from "shared/domain/dnd5e/useRules.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { EffectDuration } from "shared/DTO/effects/types.js";
-import { manual, minutes, remind, repeat } from "../../encounterEffects/spellVariants.js";
+import { manual, minutes, remind, repeat } from "../effectRules.js";
 import { affected, always, damage, dice, effect, halved, on, save } from "../spellRule.js";
 import { day, forced, hour, lasts, part, target, use, usesOne, type ItemUses } from "./shared.js";
 

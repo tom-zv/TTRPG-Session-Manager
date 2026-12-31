@@ -12,12 +12,12 @@ import { Compendium } from "../Compendium.js";
 const base = "/api/dnd5e/effects";
 const [gm, dana, alex] = [{ id: 1, name: "gm", isGm: true as const }, { id: 2, name: "Dana" }, { id: 3, name: "Alex" }];
 
-const official = (id: number, name: string, kind?: EffectSourceKind): LibraryEffect => ({
-  kind: "library", id, revision: 1, origin: "imported", preset: { name, ...(kind && { sources: [{ candidateId: `record:${id}` }] }) },
+const unowned = (id: number, name: string, kind?: EffectSourceKind): LibraryEffect => ({
+  kind: "library", id, revision: 1, preset: { name, ...(kind && { sources: [{ candidateId: `record:${id}` }] }) },
   ...(kind && { sourceLinks: [{ kind, id }] }),
 });
 const homebrew = (id: number, name: string, maker: LibraryEffect["maker"], kind?: EffectSourceKind): LibraryEffect =>
-  ({ ...official(id, name, kind), origin: "homebrew", maker });
+  ({ ...unowned(id, name, kind), maker });
 /** As the server suggests an effect: through the records on the sheet that grant it, or given by a GM. */
 const has = (effect: LibraryEffect, given?: true): EffectSuggestion =>
   ({ effect, matchedSources: given ? [] : effect.preset.sources ?? [], snapshot: null, ...(given && { given }) });
@@ -52,24 +52,24 @@ async function sections() {
 
 beforeEach(() => installLayoutApis());
 
-const rage = official(10, "Rage", "option");
+const rage = unowned(10, "Rage", "option");
 const copy = homebrew(12, "Faerie Fire", dana, "entity");
-const library = [official(11, "Faerie Fire", "entity"), rage, copy, homebrew(13, "Hangover", dana), homebrew(14, "Moonlit", gm),
-  homebrew(15, "Whispering curse", gm), official(16, "Fly", "entity")];
+const library = [unowned(11, "Faerie Fire", "entity"), rage, copy, homebrew(13, "Hangover", dana), homebrew(14, "Moonlit", gm),
+  homebrew(15, "Whispering curse", gm), unowned(16, "Fly", "entity")];
 const bram: Person = { id: 101, name: "Bram", runBy: dana, effects: [has(rage), has(copy), has(library[5], true)] };
 
 test("a player opens on what their character has and their homebrew, and a search reaches the whole library with those first", async () => {
   const user = open({ library, people: [bram], viewer: dana, phone: true });
   expect(await sections()).toEqual({
-    "Other": ["Faerie FireHomebrewYours"],
+    "Other": ["Faerie FireYours"],
     "Features": ["Rage"],
-    "Given by the GM": ["Whispering curseHomebrewby gm"],
-    "Your homebrew": ["HangoverHomebrewYours"],
-    "Shared by the GM": ["MoonlitHomebrewby gm"],
+    "Given by the GM": ["Whispering curseby gm"],
+    "Your homebrew": ["HangoverYours"],
+    "Shared by the GM": ["Faerie Fire", "Fly", "Moonlitby gm"],
   });
   await user.type(screen.getByRole("searchbox"), "f");
   await waitFor(async () => expect(await sections()).toEqual({
-    "Bram": ["Faerie FireHomebrewYours"],
+    "Bram": ["Faerie FireYours"],
     "Library": ["Faerie Fire", "Fly"],
   }));
   await user.clear(screen.getByRole("searchbox"));
@@ -81,12 +81,12 @@ test("a player's page for one character leaves out what a copy stands in for and
   const mine: LibraryEffect = { ...homebrew(19, "Lantern glow", dana, "item"), basedOn: { id: 18, name: "Lantern glow" } };
   const seren: Person = { id: 102, name: "Seren", runBy: dana, effects: [has(mine)] };
   const user = open({ library: [...library, shared, mine], people: [bram, seren], viewer: dana, phone: true });
-  expect(await sections()).toMatchObject({ "Items": ["Lantern glowHomebrewSerenYours"], "Shared by the GM": ["MoonlitHomebrewby gm"] });
+  expect(await sections()).toMatchObject({ "Items": ["Lantern glowSerenYours"], "Shared by the GM": ["Faerie Fire", "Fly", "Moonlitby gm"] });
   await user.click(screen.getByRole("button", { name: "Seren" }));
   expect(await sections()).toEqual({
-    "Items": ["Lantern glowHomebrewYours"],
-    "Your homebrew": ["Faerie FireHomebrewYours", "HangoverHomebrewYours"],
-    "Shared by the GM": ["MoonlitHomebrewby gm"],
+    "Items": ["Lantern glowYours"],
+    "Your homebrew": ["Faerie FireYours", "HangoverYours"],
+    "Shared by the GM": ["Faerie Fire", "Fly", "Moonlitby gm", "Rage"],
   });
 });
 
@@ -94,13 +94,13 @@ test("a GM sees who has what across the party, and one character without the oth
   const seren: Person = { id: 102, name: "Seren", runBy: alex, effects: [has(rage)] };
   open({ library: [...library, homebrew(17, "Sea legs", alex)], people: [bram, seren], viewer: { id: 1, isGm: true } });
   expect(await sections()).toEqual({
-    "Other": ["Faerie FireHomebrewBramby Dana"],
+    "Other": ["Faerie FireBramby Dana"],
     "Features": ["RageBram, Seren"],
-    "Given by the GM": ["Whispering curseHomebrewBramYours"],
-    "Homebrew": ["HangoverHomebrewby Dana", "MoonlitHomebrewYours", "Sea legsHomebrewby Alex"],
+    "Given by the GM": ["Whispering curseBramYours"],
+    "Homebrew": ["Faerie Fire", "Fly", "Hangoverby Dana", "MoonlitYours", "Sea legsby Alex"],
   });
   fireEvent.click(within(screen.getByRole("group", { name: "Character" })).getByRole("button", { name: "Seren" }));
-  expect(await sections()).toEqual({ "Features": ["Rage"], "Homebrew": ["Sea legsHomebrewby Alex"] });
+  expect(await sections()).toEqual({ "Features": ["Rage"], "Homebrew": ["Sea legsby Alex"] });
 });
 
 test("a character whose effects fail to load leaves the others listed and can be retried", async () => {
@@ -110,15 +110,13 @@ test("a character whose effects fail to load leaves the others listed and can be
   const failure = await screen.findByRole("alert");
   expect((await sections()).Features).toEqual(["RageBram"]);
   await user.click(within(failure).getByRole("button", { name: "Try again" }));
-  await waitFor(async () => expect((await sections()).Other).toEqual(["Faerie FireHomebrewBramYours", "FlySeren"]));
+  await waitFor(async () => expect((await sections()).Other).toEqual(["Faerie FireBramYours", "FlySeren"]));
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("a player without a character is told what would show and can still search", async () => {
-  const user = open({ library: [rage], people: [], viewer: dana, phone: true });
-  await screen.findByText(/You have no character in this campaign yet/);
-  await user.type(screen.getByRole("searchbox"), "rage");
-  expect(await screen.findByRole("option", { name: "Rage" })).toBeVisible();
+test("a player without a character still sees what the GM shares", async () => {
+  open({ library: [homebrew(14, "Moonlit", gm)], people: [], viewer: dana, phone: true });
+  expect(await sections()).toEqual({ "Shared by the GM": ["Moonlitby gm"] });
 });
 
 test("a GM edits, shares and deletes a player's homebrew", async () => {
@@ -154,8 +152,8 @@ test("a GM edits, shares and deletes a player's homebrew", async () => {
   await waitFor(() => expect(writes).toEqual([{ revision: 1, campaign: true, characterIds: [101] }, { revision: 2 }]));
 });
 
-test("a GM gives an official effect to a character without a campaign choice", async () => {
-  const fly: LibraryEffect = { ...library[6], sharing: { characterIds: [] }, gm: { hidden: true, locallyEdited: false } };
+test("a GM gives an effect without a maker to a character without a campaign choice", async () => {
+  const fly: LibraryEffect = { ...library[6], sharing: { characterIds: [] }, gm: { hidden: true } };
   let body: unknown;
   const user = open({ library: [fly], people: [bram], viewer: { id: 1, isGm: true } });
   server.use(http.put(`${base}/16/share`, async ({ request }) => {
