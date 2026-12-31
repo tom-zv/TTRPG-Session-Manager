@@ -17,5 +17,7 @@ export interface FiveEToolsEntityImportPayload {
   tags: EntityTagDB[];
   source?: string;
   page?: number;
+  /** Reactions it can take a round, where the book says a number. A setting of the creature, which stays the GM's. */
+  reactions?: number;
   warnings: string[];
 }

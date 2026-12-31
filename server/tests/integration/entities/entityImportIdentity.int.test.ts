@@ -2,6 +2,7 @@ import mysql, { type RowDataPacket } from 'mysql2/promise';
 import { expect, test } from 'vitest';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import { dbConfig } from 'src/config/server-config.js';
+import dnd5eEntityModel from 'src/api/compendium/entities/dnd5e/dnd5eEntityModel.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import type { FiveEToolsMonster } from 'src/imports/5etools/convert/types.js';
@@ -147,4 +148,18 @@ test('a re-import that waits on a deleting transaction inserts the entity again 
   const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM entities WHERE import_key = ?', ['storm goblin|mm']);
   expect(rows).toHaveLength(1);
   expect(rows[0].id).not.toBe(id);
+});
+
+test('an import fills in the printed number of reactions once, and what the GM set stays', async () => {
+  const { get } = await setup();
+  const id = await importedGoblinId();
+  const quick = { ...goblin, reactionHeader: ['It can take up to three reactions per round but only one per turn.'] };
+  const reactions = async () => (await get(id)).settings?.combat?.reactions;
+  expect(await reactions()).toBeUndefined();
+  expect(await importGoblin({}, quick)).toMatchObject({ status: 'updated', entityId: id });
+  expect(await reactions()).toBe(3);
+  expect(await importGoblin({}, quick)).toMatchObject({ status: 'unchanged' });
+  await dnd5eEntityModel.patchSettings(id, { combat: { reactions: 1 } });
+  expect(await importGoblin({ force: true }, quick)).toMatchObject({ status: 'unchanged' });
+  expect(await reactions()).toBe(1);
 });

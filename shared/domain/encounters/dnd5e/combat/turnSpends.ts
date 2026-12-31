@@ -1,5 +1,7 @@
 import type { DnD5eEncounterState } from "../encounter.js";
-import type { DnD5eEntityState } from "../entity.js";
+import type { DnD5eEntityDetails, DnD5eEntityState } from "../entity.js";
+import { ownReactions } from "../settings.js";
+import { recipientEffect } from "./applications.js";
 import type { RosterState } from "./rosterTypes.js";
 import { turnOccurrence } from "./turnSlots.js";
 
@@ -36,26 +38,38 @@ export interface SpendChoice {
   seen: SpendSeen;
 }
 
-type Board = Pick<DnD5eEncounterState, "spends">;
-type Member = Pick<DnD5eEntityState, "instanceId" | "lastStart">;
+/** What a use gave on a turn is filed like a spend, under a kind that nobody marks by hand. */
+export const EXTRA_ACTION = "extraAction";
 
-/** How many of a kind a combatant has from one start of their turn to the next. The only place that knows. */
-export function turnAllowance(_state: Board, _member: Member, _kind: string): number {
-  return 1;
+type Board = Pick<DnD5eEncounterState, "spends" | "effects">;
+/** A creature's own number of reactions comes with its `settings`. Without them it has one. */
+export type SpendMember = Pick<DnD5eEntityState, "instanceId" | "lastStart"> & Partial<Pick<DnD5eEntityDetails, "role" | "settings">>;
+
+/** The effects that give this combatant one more action now. Two of the same name give one. */
+const givingEffects = ({ effects }: Board, { instanceId }: SpendMember) => new Set(effects?.applications.flatMap(app =>
+  app.recipients.some(row => row.instanceId === instanceId && !row.dormant && recipientEffect(app, row).extraAction) ? [app.snapshot.name] : []));
+
+/**
+ * How many of a kind a combatant has from one start of their turn to the next: what they have by themselves, what an
+ * effect gives while it runs, and what was given on this turn. The only place that knows.
+ */
+export function turnAllowance(state: Board, member: SpendMember, kind: string): number {
+  if (kind === "reaction") return ownReactions(member);
+  return kind === "action" ? 1 + givingEffects(state, member).size + taken(state, member, EXTRA_ACTION).length : 1;
 }
 
 /**
  * A combatant as the turn being played counts for them, whoever takes it: for what is limited to once per turn. Every function
  * here takes it in place of the member, with any kind, such as the name of a use.
  */
-export const inThisTurn = (state: RosterState, { instanceId }: Pick<Member, "instanceId">): Member => ({ instanceId, lastStart: turnOccurrence(state)?.id ?? 0 });
+export const inThisTurn = (state: RosterState, { instanceId }: Pick<SpendMember, "instanceId">): SpendMember => ({ instanceId, lastStart: turnOccurrence(state)?.id ?? 0 });
 
 export interface SpendStatus extends SpendSeen {
   allowance: number;
   spent: boolean;
 }
 
-const keyOf = ({ instanceId, lastStart }: Member, kind: string, number: number) => `${instanceId}:${lastStart}:${kind}:${number}`;
+const keyOf = ({ instanceId, lastStart }: SpendMember, kind: string, number: number) => `${instanceId}:${lastStart}:${kind}:${number}`;
 
 /** The kind can be a name with a colon of its own. */
 export function spendParts(key: string) {
@@ -64,26 +78,26 @@ export function spendParts(key: string) {
 }
 
 /** The numbers taken, lowest first. An undone one leaves a gap. */
-const taken = ({ spends = {} }: Board, { instanceId, lastStart }: Member, kind: string) => Object.keys(spends).flatMap(key => {
+const taken = ({ spends = {} }: Board, { instanceId, lastStart }: SpendMember, kind: string) => Object.keys(spends).flatMap(key => {
   const parts = spendParts(key);
   return parts.instanceId === instanceId && parts.start === lastStart && parts.kind === kind ? [parts.number] : [];
 }).sort((a, b) => a - b);
 
-export function spendStatus(state: Board, member: Member, kind: string, allowance = turnAllowance(state, member, kind)): SpendStatus {
+export function spendStatus(state: Board, member: SpendMember, kind: string, allowance = turnAllowance(state, member, kind)): SpendStatus {
   const { length: count } = taken(state, member, kind);
   return { start: member.lastStart, count, allowance, spent: count >= allowance };
 }
 
-export const isSpent = (state: Board, member: Member, kind: string) => spendStatus(state, member, kind).spent;
+export const isSpent = (state: Board, member: SpendMember, kind: string) => spendStatus(state, member, kind).spent;
 
 /** What a sender is shown now. */
-export function spendSeen(state: Board, member: Member, kind: string): SpendSeen {
+export function spendSeen(state: Board, member: SpendMember, kind: string): SpendSeen {
   const { start, count } = spendStatus(state, member, kind);
   return { start, count };
 }
 
-/** "Bonus action already used: Healing Word". Nothing while there is one left. A mark by hand has no name. */
-export function spentText(state: Board, member: Member, kind: string): string | undefined {
+/** "Bonus action already used: Healing Word", after everything the marks went on. Nothing while there is one left. A mark by hand has no name. */
+export function spentText(state: Board, member: SpendMember, kind: string): string | undefined {
   if (!isSpent(state, member, kind)) return undefined;
   const label = spendLabel(kind), names = new Set(taken(state, member, kind).flatMap(number => state.spends?.[keyOf(member, kind, number)].on ?? []));
   names.delete(label);
@@ -91,7 +105,7 @@ export function spentText(state: Board, member: Member, kind: string): string | 
 }
 
 /** Takes the lowest free number, also past the allowance, so every spend is a record of its own. */
-export function spend(state: Board, member: Member, kind: string, on?: string): Spends {
+export function spend(state: Board, member: SpendMember, kind: string, on?: string): Spends {
   const used = taken(state, member, kind);
   let number = 1;
   while (used.includes(number)) number++;
@@ -99,7 +113,7 @@ export function spend(state: Board, member: Member, kind: string, on?: string): 
 }
 
 /** Gives the highest number back. */
-export function unspend(state: Board, member: Member, kind: string): Spends {
+export function unspend(state: Board, member: SpendMember, kind: string): Spends {
   const spends = { ...state.spends };
   const last = taken(state, member, kind).at(-1);
   if (last !== undefined) delete spends[keyOf(member, kind, last)];
@@ -119,7 +133,7 @@ export interface SpendMark {
 }
 
 /** The other state of what is shown. It names that state, so a late or repeated press never flips it back. */
-export function flipSpend(state: Board, member: Member, kind: string): SpendMark {
+export function flipSpend(state: Board, member: SpendMember, kind: string): SpendMark {
   const { start, count, spent } = spendStatus(state, member, kind);
   return { targetId: member.instanceId, kind, used: !spent, seen: { start, count } };
 }

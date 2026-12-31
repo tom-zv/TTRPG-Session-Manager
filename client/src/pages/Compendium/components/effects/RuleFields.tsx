@@ -203,6 +203,15 @@ export function RuleFields({ rules, change, base, owner, issue }: {
       </div>)}
     </RuleGroup>
 
+    <section className={styles.rule}>
+      <header><h4>Turn</h4></header>
+      <label className={browser.toggle}>
+        <input type="checkbox" checked={rules.extraAction ?? !!base?.extraAction}
+          onChange={e => change({ extraAction: base && e.target.checked === !!base.extraAction ? undefined : e.target.checked || (base ? false : undefined) })} />
+        Gives one more action a turn
+      </label>
+    </section>
+
     <RuleGroup {...group} title="Saves" field="saves" hint="Repeated while the effect lasts, not the first save against it">
       {saves.length > 0 && <ul className={styles.entries}>
         {saves.map((save, i) => <SaveFields key={i} save={save} change={next => change({ saves: replaceAt(saves, i, next) })}

@@ -67,7 +67,7 @@ export const testText = (test: UseTest, owner: Owner = "spell"): string => test.
   : test.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : `${test.atMost} Hit Points or fewer`;
 
 const RESULT_NAMES: Record<UseResult["kind"], string> = {
-  damage: "damage", heal: "healing", tempHp: "temporary Hit Points", effect: "effect", end: "effect to end", life: "recovery",
+  damage: "damage", heal: "healing", tempHp: "temporary Hit Points", effect: "effect", end: "effect to end", life: "recovery", extraAction: "action",
 };
 /** A step in a word or two, to tell it from the others of its cast: "Dexterity save", "ranged attack", "healing". */
 export const stepName = ({ test, results }: UseStep): string => test?.kind === "attack" ? `${test.reach} attack`
@@ -109,6 +109,7 @@ function resultText(result: UseResult, effect: LastingEffect | undefined, beside
     case "effect": return leftText(effect, result.variant, beside);
     case "end": return result.conditions ? `ends ${(result.one ? any : all).format(names(result.conditions))}` : "ends an effect";
     case "life": return LIFE_NAMES[result.becomes];
+    case "extraAction": return "gives one more action";
   }
 }
 
@@ -156,7 +157,7 @@ const turnText = ({ anchor, boundary }: EffectTiming, user: string) =>
   `the ${boundary} of ${anchor === "source" ? `the ${user}’s` : anchor === "target" ? "the target’s" : "a combatant’s"} turn`;
 
 /** One line for what the use leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
-export function lastingText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: LastingEffect & Pick<SpellEffect, "bySlot">, owner?: Owner): string {
+export function lastingText({ duration, conditions = [], extraAction, saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: LastingEffect & Pick<SpellEffect, "bySlot">, owner?: Owner): string {
   const user = byOwner("caster", owner);
   const changes = bySlot.filter(({ duration: longer, concentration }) => longer || concentration === false);
   const bands = changes.map(({ from, duration: longer, concentration }) =>
@@ -164,6 +165,7 @@ export function lastingText({ duration, conditions = [], saves = [], variants, b
   return [
     durationLength(duration, user),
     ...(conditions.length > 0 ? [all.format(names(conditions.map(({ name }) => name)))] : []),
+    ...(extraAction ? ["One more action a turn"] : []),
     ...saves.map(save => `${ABILITY_NAMES[save.ability]} save at ${turnText(save, user)}${save.onSuccess === "manual" ? "" : " ends it"}`),
     ...(variants ? [any.format(variants.map(({ name }) => name))] : []),
     ...(bands.length > 2 ? [`Longer from slot level ${changes[0].from}`] : bands),

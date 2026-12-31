@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
-import { inThisTurn, isSpent, metKind, spendSeen, spentText, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, isSpent, metKind, spendSeen, spendStatus, spentText, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -665,4 +666,72 @@ test("a condition kept on the sheet is cured for its price, comes back with Undo
   await t.accept(touch(["poisoned"]), t.table);
   await t.send(await reviewed(t.encounterId, "endCombat"));
   expect((await t.sheet()).vitals.conditions).toEqual([]);
+});
+
+/** How many of the kind there are, and how many are gone. */
+const has = async (t: Table, kind: string, who = LIN) => {
+  const { count, allowance } = spendStatus(await t.stored(), await t.member(who), kind);
+  return [count, allowance];
+};
+
+test("a use that gives one more action counts on its turn, only one of two devices takes it, and Undo leaves what it went on", async () => {
+  const t = await useTable();
+  await t.accept(t.cast("spark", { payment: atWill, spends: await taking(t, "action") }));
+  const surge = await t.accept(t.use("surge", { rows: [t.row(LIN)] }));
+  expect([await has(t, "action"), await t.left("breath")]).toEqual([[1, 2], 3]);
+  expect((await t.entry(surge))!.summary).toBe("Surge");
+  const seen = await taking(t, "action");
+  await t.accept(t.cast("spark", { payment: atWill, spends: seen }));
+  expect(await t.apply(t.cast("stride", { spends: seen }), t.table)).toEqual({ success: false, error: expect.stringMatching(/^Something else took the action meanwhile/) });
+  expect(spentText(await t.stored(), await t.member(LIN), "action")).toBe("Action already used: spark");
+
+  expect(await t.undo(surge)).toBe(true);
+  expect([await has(t, "action"), await t.left("breath")]).toEqual([[2, 1], 4]);
+  expect(await t.undo(surge)).toBe(true);
+  expect(await has(t, "action")).toEqual([2, 2]);
+  // Its next turn has one action, and nothing was cleared.
+  const { spends } = await t.stored();
+  for (let turn = 0; turn < 3; turn++) await t.advance();
+  expect(await has(t, "action")).toEqual([0, 1]);
+  expect((await t.stored()).spends).toEqual(spends);
+});
+
+test("an effect gives one more action while it runs, not what follows it, and a spend past the rest stays", async () => {
+  const t = await useTable();
+  await t.accept(t.cast("rush", { rows: [t.row(LIN)], effect: { kind: "own" }, spends: await taking(t, "action") }));
+  expect([await has(t, "action"), await has(t, "action", ORIN), await has(t, "bonus")]).toEqual([[1, 2], [0, 1], [0, 1]]);
+  await t.accept(t.cast("spark", { payment: atWill, spends: await taking(t, "action") }));
+  // A second one of the same name adds nothing.
+  const [{ id: applicationId, revision, snapshot }] = (await t.stored()).effects!.applications;
+  await t.send({ type: "effect", values: { type: "apply", source: ORIN, preset: { name: snapshot.name, extraAction: true }, targets: [{ instanceId: LIN }] } });
+  expect(await has(t, "action")).toEqual([2, 2]);
+  const twin = (await t.stored()).effects!.applications[1];
+  await t.send({ type: "effect", values: { type: "remove", applicationId: twin.id, revision: twin.revision } });
+
+  await t.send({ type: "effect", values: { type: "remove", applicationId, revision } });
+  expect(await has(t, "action")).toEqual([2, 1]);
+  const [{ id }] = (await t.stored()).effects!.followUps!;
+  await t.accept(t.request({ source: { kind: "laterStep", applicationId: id, moment: "ends" }, payment: { kind: "none" },
+    rows: [t.row(LIN, undefined, { step: 1 })], effect: { kind: "own" } }), t.table);
+  expect([(await t.effects()).map(row => row.name), await has(t, "action")]).toEqual([["rush: Tired"], [2, 1]]);
+});
+
+test("a creature with three reactions has them until its next turn, and its Undo says what is left", async () => {
+  const t = await useTable();
+  await asToken(t.http.patch(`/api/dnd5e/entities/${t.captain}/settings`), t.gm.token).send({ combat: { reactions: 10 } }).expect(400);
+  await asToken(t.http.patch(`/api/dnd5e/entities/${t.captain}/settings`), t.gm.token).send({ combat: { reactions: 3 } }).expect(200);
+  const { body } = await asToken(t.http.post("/api/dnd5e/entities/batch"), t.gm.token).send({ entityIds: [t.captain] }).expect(200);
+  const [details] = (body as { entities: DnD5eEntityDetails[] }).entities;
+  const status = async () => spendStatus(await t.stored(), { ...details, ...await t.member(CAPTAIN) }, "reaction");
+  const react = async () => t.send({ type: "setSpend", values: { targetId: CAPTAIN, used: true, ...await taking(t, "reaction", CAPTAIN) } });
+  await react();
+  await react();
+  expect(await status()).toMatchObject({ count: 2, allowance: 3, spent: false });
+  // One Undo of the second leaves a creature that still has some.
+  const [{ correction }] = await t.entries(t.gm);
+  expect(correction).toMatchObject({ ok: true, outcomes: [{ kind: "spend", before: false, after: false }] });
+  await react();
+  expect(await status()).toMatchObject({ count: 3, spent: true });
+  for (let turn = 0; turn < 4; turn++) await t.advance();
+  expect(await status()).toMatchObject({ count: 0, spent: false });
 });

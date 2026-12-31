@@ -71,6 +71,13 @@ describe("rules printed around a creature's entries", () => {
     expect(beast.warnings).toEqual([]);
   });
 
+  test("a number of reactions a round is read where the book says one, and a reaction on every turn is none", () => {
+    const reads = (rule: string) => transform5eToolsMonster({ name: "Beast", source: "XMM", trait: [{ name: "Reactive", entries: [rule] }] }).reactions;
+    expect(reads("It can take up to three reactions per round but only one per turn.")).toBe(3);
+    expect(reads("It can take one reaction on every turn in a combat.")).toBeUndefined();
+    expect(reads("It gets an extra reaction for each head beyond one.")).toBeUndefined();
+  });
+
   test("a section's own rule leads the section, unless a trait already prints it", () => {
     const reaction = [{ name: "Parry", entries: ["It parries."] }];
     const rule = "It can take up to three reactions per round but only one per turn.";

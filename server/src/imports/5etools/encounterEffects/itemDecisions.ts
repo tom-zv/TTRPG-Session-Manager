@@ -216,7 +216,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Black Sapphire", excluded: passive },
   { name: "Black velvet mask stitched with silver thread", excluded: mundane },
   { name: "Blackrazor", tracks: [
-    track("Haste", minutes(1), "Starts at the start of your turn without Concentration. The sword can end it only at the end of one of your turns. Apply lethargy when it ends."),
+    track("Haste", minutes(1), "Starts at the start of your turn without Concentration. The sword can end it only at the end of one of your turns. Apply lethargy when it ends.", { extraAction: true }),
     track("Lethargy", next("target", "end"), "After Haste ends, set Speed to zero.", { conditions: conditions("incapacitated") }),
     track("Devour Soul", manual, "Gain Temporary Hit Points equal to the slain creature's Hit Point maximum, but not for your own soul. After three days without a soul, check for conflict at sunset."),
   ], sections: { "devour soul": ["Devour Soul"], "haste": ["Haste"] }, skipped: ["destroying blackrazor", "personality", "sentience"] },
@@ -883,7 +883,7 @@ export const itemDecisions: ItemDecision[] = [
     track("Resistance", minutes(60), "Resist the named damage type."),
   ] },
   { name: "Potion of Speed", tracks: [
-    track("Speed", minutes(1), "Apply Haste bonuses and extra action. End cleanly without lethargy."),
+    track("Speed", minutes(1), "Apply Haste bonuses and extra action. End cleanly without lethargy.", { extraAction: true }),
   ] },
   { name: "Potion of Stone Giant Strength", tracks: [
     track("Giant Strength", minutes(60), "Strength 23 if higher than your own. Restore it at expiry."),

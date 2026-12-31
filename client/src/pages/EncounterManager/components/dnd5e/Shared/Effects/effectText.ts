@@ -66,11 +66,12 @@ export const outcomeText = ({ outcome }: DamageSettlement) => outcome.kind === "
 export function effectDetail(preset: EffectPreset, suggestion?: EffectSuggestion) {
   const { choice, snapshot } = suggestion ?? {};
   const rules = snapshot ?? { ...preset, ...preset.variants?.find(({ key }) => key === choice?.variantKey)?.rules, ...choice?.overrides };
-  const { conditions = [], concentration, duration, saves: [save] = [] } = rules;
+  const { conditions = [], concentration, duration, extraAction, saves: [save] = [] } = rules;
   const dc = typeof save?.dc === "number" ? save.dc : save?.dc?.kind === "fixed" ? save.dc.value : "save";
   return [
     ...conditions.map(({ name }) => titleCase(name)),
     save && `${save.ability.toUpperCase()} ${dc} at ${save.anchor === "source" ? "source’s " : ""}turn ${save.boundary}`,
+    extraAction && "One more action",
     concentration && "Concentration",
     duration && duration.kind !== "manual" && (duration.kind !== "nextTurn" ? counted(duration.count, duration.kind)
       : `${edge(duration)} of ${duration.anchor === "source" ? "source’s" : duration.anchor === "target" ? "target’s" : "a"} next turn`),

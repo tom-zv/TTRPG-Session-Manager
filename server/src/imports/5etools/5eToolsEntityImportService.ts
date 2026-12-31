@@ -15,6 +15,7 @@ import {
 } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
   entityImportKey,
+  fillReactions,
   findImportedEntity,
   isStoredEntityCurrent,
   lockImportedEntity,
@@ -83,6 +84,7 @@ interface WritePayload {
   entity: DnD5eEntityWriteDB;
   tags: EntityTagDB[];
   provenance: EntityProvenanceWrite;
+  reactions?: number;
 }
 
 type Written = Pick<FiveEToolsImportItemResult, "reason"> & { entityId: number; status: "inserted" | "updated" | "unchanged" | "skipped" };
@@ -131,6 +133,7 @@ export async function import5eToolsEntities(
         entity: transformed.entity,
         tags: transformed.tags.filter(tag => !PROVENANCE_TAG_TYPES.has(tag.tag_type)),
         provenance,
+        reactions: transformed.reactions,
       };
       const written = await retryRename(() =>
         withTransaction(corePool, async connection => {
@@ -226,6 +229,8 @@ async function writeMonster(
     await writeEntityProvenance(connection, entityId, provenance);
   }
 
+  const filled = payload.reactions !== undefined && await fillReactions(connection, entityId, payload.reactions);
+
   // Force replaces the stat block, but does not grant approval for an edited creature.
   const review = existing?.locallyEdited ? undefined : options.catalogReviews?.get(provenance.importKey);
   const live = review ? await readEntity(connection, entityId) : undefined;
@@ -233,7 +238,7 @@ async function writeMonster(
   if (change) await saveCatalog(connection, entityId, change);
 
   if (!existing) return { entityId, status: "inserted" };
-  return { entityId, status: current && !change ? "unchanged" : "updated" };
+  return { entityId, status: current && !change && !filled ? "unchanged" : "updated" };
 }
 
 /** A monster whose size, damage type or condition is not in the vocabulary registry fails, like an app write. */
@@ -299,7 +304,7 @@ async function updateImportedEntity(
 ): Promise<number> {
   await updateCoreEntity(connection, entityId, payload.entity);
   // The importer owns the stat block, not the GM's role: a forced import must not reset an NPC to
-  // "creature" (X3). Settings are left alone for the same reason; the transformer never sets them.
+  // "creature" (X3). Settings are left alone for the same reason; only `fillReactions` adds to them.
   await updateDnd5eEntity(connection, entityId, { ...asModelWriteData(payload.entity), role: undefined, settings: undefined });
   await replaceImportedEntityTags(connection, entityId, payload.tags);
 

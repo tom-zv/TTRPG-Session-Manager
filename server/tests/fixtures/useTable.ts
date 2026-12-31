@@ -54,7 +54,7 @@ const SPELLS = {
   rush: { level: 3, concentration: true, cast: { steps: [
     { targets: some, test: null, results: [{ on: "always", kind: "effect" }] },
     { when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
-  ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: { concentration: false, conditions: [{ name: "incapacitated" }] } }] } } },
+  ], effect: { duration: { kind: "manual" }, extraAction: true, variants: [{ key: "tired", name: "Tired", rules: { concentration: false, extraAction: false, conditions: [{ name: "incapacitated" }] } }] } } },
   Darkness: { level: 2, concentration: true, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } } },
   venom: { level: 1, cast: { steps: [
@@ -89,6 +89,7 @@ const USES = {
   lash: { name: "Lash", steps: [{ targets: some, test: null, results: hits }, { targets: some, test: null, results: hits }], effect: { duration: { kind: "manual" } } },
   brand: { name: "Brand", with: "lash", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } },
   strike: { name: "Quick Strike", limit: "turn", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] },
+  surge: { name: "Surge", cost: { pool: "breath", amount: 1 }, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "extraAction" }] }] },
 } satisfies Record<string, Omit<FeatureUse, "key">>;
 export type UseName = keyof typeof USES;
 const usesOf = (names = Object.keys(USES) as UseName[]): FeatureUse[] => names.map(key => ({ key, ...USES[key] }));

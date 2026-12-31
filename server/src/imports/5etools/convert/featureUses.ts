@@ -32,10 +32,17 @@ const layOnHands = (key: string, timing: "action" | "bonus action", conditions: 
 const channel = { timing: "action", cost: { pool: "channel-divinity", amount: 1 } } as const;
 const undead: UseTargets = { who: "creatures", count: null, creatureTypes: ["undead"] };
 
+const actionSurge = (note: string): FeatureUse => ({
+  key: "action-surge", name: "Action Surge", cost: { pool: "action-surge", amount: 1 }, note,
+  steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "extraAction" }] }],
+});
+
 const USES: Readonly<Record<string, FeatureUse[]>> = {
   "classFeature:second wind|fighter|xphb|1|xphb": [secondWind],
   "classFeature:second wind|fighter|phb|1|phb": [secondWind],
   "classFeature:second wind|warrior sidekick|tce|2|tce": [secondWind],
+  "classFeature:action surge|fighter|xphb|2|xphb": [actionSurge("On your turn, and once a turn. Not for the Magic action.")],
+  "classFeature:action surge|fighter|phb|2|phb": [actionSurge("On your turn, and once a turn.")],
   "classFeature:bardic inspiration|bard|xphb|1|xphb": [inspiration(60, "Somebody else within 60 feet who sees or hears you. One die each.",
     "Roll the die after a failed D20 Test and add it. End this once it is rolled.")],
   "classFeature:bardic inspiration|bard|phb|1|phb": [inspiration(10, "Somebody else within 60 feet who hears you. One die each.",

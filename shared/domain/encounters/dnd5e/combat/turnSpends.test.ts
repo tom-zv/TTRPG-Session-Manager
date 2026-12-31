@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { entity, state } from "../testSupport.js";
 import { rosterState } from "./rosterReplay.js";
-import { inThisTurn, spend, spendParts, spendStatus, spentText, unspend } from "./turnSpends.js";
+import { EXTRA_ACTION, flipSpend, inThisTurn, spend, spendParts, spendStatus, spentText, unspend } from "./turnSpends.js";
 
 const member = entity({ instanceId: 4, lastStart: 6 });
 
@@ -29,12 +29,12 @@ test("clearing gives one back at a time, and clearing nothing changes nothing", 
   expect(unspend(board, member, "action")).toEqual({});
 });
 
-test("the warning names everything it went on, once each, and says nothing while one is left", () => {
+test("the warning names what each of them went on, and says nothing while one is left", () => {
   const board = state(0);
   expect(spentText(board, member, "bonus")).toBeUndefined();
   board.spends = spend(board, member, "bonus");
   expect(spentText(board, member, "bonus")).toBe("Bonus action already used");
-  for (const name of ["Lay on Hands", "Healing Word", "Lay on Hands"]) board.spends = spend(board, member, "bonus", name);
+  for (const name of ["Lay on Hands", "Healing Word"]) board.spends = spend(board, member, "bonus", name);
   expect(spentText(board, member, "bonus")).toBe("Bonus action already used: Lay on Hands, Healing Word");
   expect(spentText(board, member, "action")).toBeUndefined();
 });
@@ -48,4 +48,27 @@ test("what a turn allows once counts on anybody's turn, and is free again on the
   expect(spentText({ spends }, inThisTurn(now, member), "Blow: hard")).toBe("Blow: hard already used");
   expect([inThisTurn(next, member), inThisTurn(now, { instanceId: 5 }), member].map(who => spendStatus({ spends }, who, "Blow: hard").count)).toEqual([0, 0, 0]);
   expect(spendStatus({ spends }, inThisTurn(now, member), "Blow").count).toBe(0);
+});
+
+test("a creature's own number counts for its reactions alone, and a player character has one", () => {
+  const board = state(0);
+  const settings = { combat: { reactions: 3 } };
+  const has = (role: "creature" | "pc", kind: string) => spendStatus(board, { ...member, role, settings }, kind).allowance;
+  expect([has("creature", "reaction"), has("creature", "action"), has("creature", "bonus"), has("pc", "reaction")]).toEqual([3, 1, 1, 1]);
+  // A tap takes the next one until none is left, and then gives one back.
+  const creature = { ...member, role: "creature" as const, settings };
+  const taps = [1, 2, 3, 4].map(() => {
+    const { used } = flipSpend(board, creature, "reaction");
+    board.spends = used ? spend(board, creature, "reaction") : unspend(board, creature, "reaction");
+    return used;
+  });
+  expect(taps).toEqual([true, true, true, false]);
+});
+
+test("an action given on a turn counts on that turn alone", () => {
+  const board = state(0);
+  board.spends = spend(board, member, EXTRA_ACTION);
+  expect(spendStatus(board, member, "action")).toMatchObject({ allowance: 2, count: 0, spent: false });
+  expect(spendStatus(board, { ...member, lastStart: 7 }, "action").allowance).toBe(1);
+  expect(spendStatus(board, member, "reaction").allowance).toBe(1);
 });

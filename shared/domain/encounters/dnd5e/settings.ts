@@ -41,6 +41,14 @@ export const ENTITY_SETTINGS = {
       label: "Use death saves",
       help: "Changes this NPC everywhere, including existing encounters.",
     },
+    reactions: {
+      type: "count",
+      min: 1,
+      max: 9,
+      defaultValue: 1,
+      label: "Reactions per round",
+      help: "Changes this creature everywhere, including existing encounters.",
+    },
   },
   compendium: {
     featured: {
@@ -90,6 +98,11 @@ export const resolveEncounterSettings = (value?: unknown): EncounterSettings => 
 /** Featured applies to NPCs only; the setting is kept when the role changes, but has no effect. */
 export function isFeaturedNpc(entity: { role: string; settings?: EntitySettings }): boolean {
   return entity.role === "npc" && entity.settings?.compendium?.featured === true;
+}
+
+/** How many reactions it has by itself from one start of its turn to the next. A player character has one. */
+export function ownReactions(entity: { role?: string; settings?: EntitySettings }): number {
+  return entity.role === "pc" ? 1 : entity.settings?.combat?.reactions ?? ENTITY_SETTINGS.combat.reactions.defaultValue;
 }
 
 /** PCs always use death saves, NPCs when enabled, creatures never. */

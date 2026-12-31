@@ -122,6 +122,7 @@ function resultToForm(result: UseResult): ResultForm {
     case "effect": return { ...form, variant: result.variant ?? "" };
     case "end": return { ...form, conditions: result.conditions ?? [], one: result.one === true };
     case "life": return { ...form, becomes: result.becomes };
+    case "extraAction": return form;
   }
 }
 
@@ -157,6 +158,7 @@ function formToResult(form: ResultForm, test: TestChoice): UseResult {
       on, kind: "end", ...(form.conditions.length > 0 && { conditions: form.conditions }), ...(form.one && form.conditions.length > 1 && { one: true }),
     };
     case "life": return { on, kind: "life", becomes: form.becomes };
+    case "extraAction": return { on, kind: "extraAction" };
   }
 }
 

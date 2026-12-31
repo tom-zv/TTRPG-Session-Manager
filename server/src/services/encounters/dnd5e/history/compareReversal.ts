@@ -8,10 +8,11 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
-import { isMetKind, spendLabel, spendParts, spendStatus } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { EXTRA_ACTION, isMetKind, spendLabel, spendParts, spendStatus, type SpendMember } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { currentSlot, turnOccurrence, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { isStable, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { playerIdentities, publicIdentities, publicIdentityOf, type IdentityProfile } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { controlsEntity, effectNameFor, hpDisplayFor, isVisibleTo, seesSpend, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
 import type { ActionRecord } from "./actionRecord.js";
@@ -35,11 +36,15 @@ interface Comparison {
   /** The whole run, for what stays settled. */
   history: readonly ActionRecord[];
   viewer: { userId: number | undefined; isGm: boolean };
-  profiles: ReadonlyMap<number, IdentityProfile & { controllerUserIds?: number[] }>;
+  profiles: ReadonlyMap<number, IdentityProfile & { controllerUserIds?: number[]; settings?: EntitySettings }>;
   pools?: readonly ReversedPool[];
   /** The name this viewer knows a combatant by. */
   nameOf: (member: DnD5eEntityState) => string;
 }
+
+/** A Hunter's Mark that went to another quarry, with the bonus action it took. */
+export const movesMark = ({ appliedEvents }: Pick<ActionRecord, "appliedEvents">) =>
+  appliedEvents.some(event => event.type === "effectChange" && event.values.kind === "moveMark");
 
 /** Everyone an action was recorded for, with or without a result. Never who only made it. */
 export function recipientsOf(action: ActionRecord): Set<number> {
@@ -47,7 +52,7 @@ export function recipientsOf(action: ActionRecord): Set<number> {
   for (const id of action.actionUse?.targets ?? []) recipients.add(id);
   for (const event of action.appliedEvents) {
     // What a use took of its actor's turn was not done to them.
-    if (event.type === "setSpend" && action.actionUse) continue;
+    if (event.type === "setSpend" && (action.actionUse || movesMark(action))) continue;
     if (isEntityEvent(event)) recipients.add(event.values.targetId);
     if (event.type === "removeEntity") recipients.add(event.values.instanceId);
     if (event.type === "effectChange") for (const id of event.values.affectedIds) recipients.add(id);
@@ -186,7 +191,7 @@ export function compareReversal({ before, after, targets, history, viewer, profi
           else unspoken(id);
       }
     }
-    for (const { kind, before: a, after: b, earlier } of compareSpends(before, was, after, is)) {
+    for (const { kind, before: a, after: b, earlier } of compareSpends(before, was, after, is, profiles.get(is.templateId))) {
       if (seesSpend(viewer, kind, profiles.get(is.templateId))) add("spend", id, a, b, `${spendLabel(kind)}${earlier ? " (earlier turn)" : ""}`);
       else unspoken(id);
     }
@@ -301,17 +306,18 @@ export function compareReversal({ before, after, targets, history, viewer, profi
 }
 
 /** What a combatant's turn has left on both sides, also a turn that is over. A spend past what there is changes nothing
- * about that, and is told all the same. */
-function compareSpends(before: RestoredState, was: DnD5eEntityState, after: RestoredState, is: DnD5eEntityState) {
+ * about that, and is told all the same. So is an action that was given or taken back. */
+function compareSpends(before: RestoredState, was: DnD5eEntityState, after: RestoredState, is: DnD5eEntityState,
+  { role, settings }: Pick<SpendMember, "role" | "settings"> = {}) {
   const keys = Object.keys({ ...before.spends, ...after.spends }).filter(key => {
     const { instanceId, kind } = spendParts(key);
     return instanceId === is.instanceId && !isMetKind(kind);
   });
-  const kinds = new Set(keys.map(key => spendParts(key).kind));
+  const kinds = new Set(keys.map(key => spendParts(key).kind).map(kind => kind === EXTRA_ACTION ? "action" : kind));
   const playing = turnOccurrence(rosterState(after))?.id;
   const compare = (old: DnD5eEntityState, now: DnD5eEntityState, earlier: boolean) => [...kinds].flatMap(kind => {
-    const a = spendStatus(before, old, kind), b = spendStatus(after, now, kind);
-    return a.count === b.count ? [] : [{ kind, before: a.spent, after: b.spent, earlier }];
+    const a = spendStatus(before, { ...old, role, settings }, kind), b = spendStatus(after, { ...now, role, settings }, kind);
+    return a.count === b.count && a.allowance === b.allowance ? [] : [{ kind, before: a.spent, after: b.spent, earlier }];
   });
   const current = compare(was, is, false);
   if (was.lastStart !== is.lastStart) return current;

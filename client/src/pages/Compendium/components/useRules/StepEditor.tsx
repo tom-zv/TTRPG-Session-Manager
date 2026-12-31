@@ -30,7 +30,7 @@ const testOptions = (owner: Owner): readonly FieldOption[] => [
 ];
 
 const kindOptions = (owner: Owner) => options<ResultForm["kind"]>({
-  damage: "Damage", heal: "Healing", tempHp: "Temporary Hit Points", effect: `The ${owner}’s effect`, end: "Ends a condition", life: "Life and death",
+  damage: "Damage", heal: "Healing", tempHp: "Temporary Hit Points", effect: `The ${owner}’s effect`, end: "Ends a condition", life: "Life and death", extraAction: "One more action",
 });
 
 const CONDITIONS = STANDARD_CONDITIONS.map(value => ({ value, label: capitalize(value) }));

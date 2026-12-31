@@ -58,6 +58,8 @@ export type UseResult = { on: "always" | "landed" | "resisted" } & (
   | { kind: "effect"; variant?: string }
   /** Ends these conditions, or one of them. Without a list it ends an effect that the table picks. */
   | { kind: "end"; conditions?: StandardCondition[]; one?: true }
+  /** Gives the user one more action on this turn. */
+  | { kind: "extraAction" }
 );
 
 export interface Amount {
@@ -94,7 +96,7 @@ export function lyingRules({ bySlot: _bySlot, shows: _shows, endsWithoutTempHp: 
   return rules;
 }
 
-export type LastingRules = Pick<EffectRules, "duration" | "conditions" | "saves" | "endsWhen" | "reminders">;
+export type LastingRules = Pick<EffectRules, "duration" | "conditions" | "extraAction" | "saves" | "endsWhen" | "reminders">;
 export const USE_ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 export type UseAbility = typeof USE_ABILITIES[number];
 
@@ -138,7 +140,7 @@ export const engineIssues = (rules: unknown, path: string) => {
   return checked.ok ? [] : checked.issues.map(issue => ({ ...issue, path: at(path, issue.path) }));
 };
 const anything: Check = () => [];
-const rules = { duration: optional(anything), conditions: optional(anything), saves: optional(anything), endsWhen: optional(anything), reminders: optional(anything) };
+const rules = { duration: optional(anything), conditions: optional(anything), extraAction: optional(anything), saves: optional(anything), endsWhen: optional(anything), reminders: optional(anything) };
 
 const note: Check = (value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.note && value === value.trim(),
   path, `Expected a trimmed text of 1 to ${LIMITS.note} characters.`);
@@ -179,6 +181,7 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check; fitEx
     end: object({ ...base, kind: oneOf("end"), conditions: optional(conditions), one: flag },
       (value, path) => when(!value.one || value.conditions !== undefined, at(path, "one"), "Name the conditions to choose from.")),
     life: object({ ...base, kind: oneOf("life"), becomes: oneOf("stable", "alive", "dead") }),
+    extraAction: object({ ...base, kind: oneOf("extraAction") }),
   });
 
   const step = object({
@@ -186,6 +189,8 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check; fitEx
   }, (value, path) => {
     const { test: asked, results } = value as unknown as UseStep;
     if (asked === null && results.length === 0) return [{ path: at(path, "results"), message: "A step needs a test or a result." }];
+    const given = results.findIndex(({ kind }) => kind === "extraAction");
+    if (given >= 0 && (value as unknown as UseStep).targets.who !== "self") return [{ path: at(at(path, "results"), given), message: "Only the user gets another action." }];
     return results.flatMap((entry, index) => asked === null
       ? when(entry.on === "always", at(at(at(path, "results"), index), "on"), "A result needs a test to depend on.")
       : when(!(entry.kind === "damage" && entry.half && asked.kind === "hp"), at(at(at(path, "results"), index), "half"), "Hit Points decide the whole amount."));

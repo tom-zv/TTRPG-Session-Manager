@@ -42,6 +42,8 @@ export interface EffectRules<DC = EffectValue> {
   concentration?: boolean;
   saves?: EffectSave<DC>[];
   conditions?: EffectCondition[];
+  /** Gives one more action a turn while it lasts. */
+  extraAction?: boolean;
   /** Absent means the effect outlasts its source, apart from concentration. */
   endsWhen?: EffectEnding[];
   reminders?: { context: "apply" | "start" | "end" | "damage" | "active"; text: string }[];

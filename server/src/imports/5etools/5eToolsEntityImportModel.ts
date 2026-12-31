@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { CreatureCatalog } from "shared/domain/encounters/dnd5e/catalog.js";
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { EntityTagDB } from "src/imports/5etools/convert/monster-converter.js";
 import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
@@ -131,6 +131,15 @@ export async function writeEntityProvenance(
      WHERE id = ?`,
     [provenance.importKey, provenance.source, provenance.page, provenance.revision, JSON.stringify(provenance.official), entityId]
   );
+}
+
+/** The book's number of reactions, for a creature without one. A number that is stored stays, whoever set it. Says whether it wrote. */
+export async function fillReactions(connection: PoolConnection, entityId: number, reactions: number): Promise<boolean> {
+  const [{ affectedRows }] = await connection.execute<ResultSetHeader>(
+    "UPDATE dnd5e.entities SET settings = JSON_MERGE_PATCH(JSON_OBJECT('combat', JSON_OBJECT('reactions', ?)), COALESCE(settings, JSON_OBJECT())) WHERE id = ? AND JSON_EXTRACT(settings, '$.combat.reactions') IS NULL",
+    [reactions, entityId],
+  );
+  return affectedRows > 0;
 }
 
 /** Records the revision that confirmed an unchanged entity. */

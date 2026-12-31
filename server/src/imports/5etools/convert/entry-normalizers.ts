@@ -106,3 +106,11 @@ export function normalizeNamedEntries(value: unknown, fieldName: string, text: R
     };
   }).filter(entry => entry.description.length > 0 || entry.name.length > 0);
 }
+
+const NUMBERS: Readonly<Record<string, number>> = { two: 2, three: 3, four: 4, five: 5 };
+
+/** "Can take up to three reactions per round", wherever the stat block says it. A reaction on every turn is no number. */
+export function printedReactions({ traits = [], actions = [] }: { traits?: EntityTraitDB[]; actions?: EntityActionDB[] }): { reactions?: number } {
+  const [, number] = /\bcan take (?:up to )?(two|three|four|five) reactions per round\b/i.exec([...traits, ...actions].map(row => row.description).join("\n")) ?? [];
+  return number ? { reactions: NUMBERS[number.toLowerCase()] } : {};
+}

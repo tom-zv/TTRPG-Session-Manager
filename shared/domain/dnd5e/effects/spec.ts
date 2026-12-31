@@ -52,7 +52,7 @@ function duration(value: unknown) {
     && (value.kind === "rounds" || (value.kind === "minutes" && positive(value.count * 10)));
 }
 
-const ruleKeys = ["duration", "concentration", "saves", "conditions", "endsWhen", "reminders", "reference"];
+const ruleKeys = ["duration", "concentration", "saves", "conditions", "extraAction", "endsWhen", "reminders", "reference"];
 /** Without null, which only an edit may use to switch it off. */
 function damageTiming(value: unknown) {
   return record(value) && only(value, ["anchor", "boundary"]) && (value.anchor === "source" || value.anchor === "target")
@@ -64,6 +64,7 @@ const endings = ["sourceDead", "sourceIncapacitated", "sourceConcentrationEnds"]
 function invalidRule(input: Fields, override = false): string | undefined {
   if (input.duration !== undefined && !duration(input.duration)) return "duration";
   if (input.concentration !== undefined && typeof input.concentration !== "boolean") return "concentration";
+  if (input.extraAction !== undefined && typeof input.extraAction !== "boolean") return "extraAction";
   if (input.reference !== undefined && !text(input.reference) && !(override && input.reference === null)) return "reference";
   if (input.conditions !== undefined && !list(input.conditions, c => record(c) && only(c, ["name", "dependsOn"])
     && isStandardCondition(c.name) && (c.dependsOn === undefined || isStandardCondition(c.dependsOn)))) return "conditions";

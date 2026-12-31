@@ -21,6 +21,7 @@ import {
   normalizeActions,
   normalizeNamedEntries,
   normalizeVariants,
+  printedReactions,
   withPrintedDice,
 } from "./entry-normalizers.js";
 import {
@@ -111,6 +112,7 @@ export function transform5eToolsMonster(
     tags: buildTags(monster, warnings),
     source,
     page,
+    ...printedReactions(entity),
     warnings,
   };
 }

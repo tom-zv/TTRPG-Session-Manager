@@ -6,6 +6,7 @@
 export type SettingDefinition = { label: string; help: string } & (
   | { type: "enum"; values: readonly string[]; defaultValue: string; valueLabels?: Readonly<Record<string, string>> }
   | { type: "boolean"; defaultValue: boolean }
+  | { type: "count"; min: number; max: number; defaultValue: number }
 );
 
 export type SettingsSchema = Record<string, Record<string, SettingDefinition>>;
@@ -13,6 +14,7 @@ export type SettingsSchema = Record<string, Record<string, SettingDefinition>>;
 type SettingValue<D> =
   D extends { type: "enum"; values: readonly (infer V)[] } ? V :
   D extends { type: "boolean" } ? boolean :
+  D extends { type: "count" } ? number :
   never;
 
 /** Every setting present, with defaults filled in. */
@@ -30,10 +32,15 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 }
 
 function isValidValue(definition: SettingDefinition, value: unknown): boolean {
-  return definition.type === "boolean"
-    ? typeof value === "boolean"
-    : typeof value === "string" && definition.values.includes(value);
+  switch (definition.type) {
+    case "boolean": return typeof value === "boolean";
+    case "count": return Number.isInteger(value) && (value as number) >= definition.min && (value as number) <= definition.max;
+    case "enum": return typeof value === "string" && definition.values.includes(value);
+  }
 }
+
+const expected = (definition: SettingDefinition): string => definition.type === "boolean" ? "a boolean"
+  : definition.type === "count" ? `a whole number from ${definition.min} to ${definition.max}` : `one of ${definition.values.join(", ")}`;
 
 /** Throws on unknown groups or settings and on values the schema does not allow. */
 export function validateSettingsPatch<S extends SettingsSchema>(schema: S, value: unknown): SettingsPatch<S> {
@@ -46,8 +53,7 @@ export function validateSettingsPatch<S extends SettingsSchema>(schema: S, value
       const definition = groupSchema[key];
       if (!definition) throw new Error(`Unsupported setting "${group}.${key}"`);
       if (!isValidValue(definition, setting)) {
-        const expected = definition.type === "boolean" ? "a boolean" : `one of ${definition.values.join(", ")}`;
-        throw new Error(`${group}.${key} must be ${expected}`);
+        throw new Error(`${group}.${key} must be ${expected(definition)}`);
       }
     }
   }

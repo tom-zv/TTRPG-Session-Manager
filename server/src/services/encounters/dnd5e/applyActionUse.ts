@@ -6,6 +6,7 @@ import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { EXTRA_ACTION } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { activeUse, effectSource, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -205,6 +206,9 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       run(board.damage(hit));
     }
     for (const row of rows) recover(row);
+    for (const { extraAction, target } of rows) {
+      if (extraAction) run(board.step({ type: "setSpend", values: { targetId: target.instanceId, kind: EXTRA_ACTION, used: true } }));
+    }
     for (const { applicationId, recipientId, conditions } of rows.flatMap(row => row.ends)) {
       // Checked against the opening board. An earlier part of this use may have ended it already.
       const found = () => {

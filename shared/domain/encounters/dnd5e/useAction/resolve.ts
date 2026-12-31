@@ -43,6 +43,7 @@ export interface ResolvedRow {
   /** Kept when the target has as many or more, unless the table says to replace them. */
   tempHp?: { amount: number; replace: boolean };
   life?: "stable" | "alive" | "dead";
+  extraAction?: true;
   effects: (LeftEffect & { forced?: true })[];
   ends: EffectPick[];
 }
@@ -181,6 +182,7 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
         else missing("amount");
         break;
       case "life": resolved.life = entry.becomes; break;
+      case "extraAction": resolved.extraAction = true; break;
       case "end": resolved.ends.push(...own?.ends ?? []); break;
       case "effect": {
         const extra = extraAt(rules, row.step), part = rules.extras?.[extra];

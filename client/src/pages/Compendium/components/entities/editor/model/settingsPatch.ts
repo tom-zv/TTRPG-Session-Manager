@@ -1,7 +1,7 @@
 import { ENTITY_SETTINGS, type EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 
 type Group = keyof typeof ENTITY_SETTINGS;
-type Leaves = Record<string, boolean | string | undefined>;
+type Leaves = Record<string, boolean | number | string | undefined>;
 
 const definitions = (group: Group): Record<string, { defaultValue: unknown }> => ENTITY_SETTINGS[group];
 
@@ -9,7 +9,7 @@ const leaf = (settings: EntitySettings | undefined, group: Group, key: string): 
   (settings?.[group] as Leaves | undefined)?.[key] ?? definitions(group)[key]?.defaultValue;
 
 /** The settings with one leaf set, for a draft commit. */
-export const withSetting = (settings: EntitySettings | undefined, group: Group, key: string, value: boolean): EntitySettings => ({
+export const withSetting = (settings: EntitySettings | undefined, group: Group, key: string, value: boolean | number): EntitySettings => ({
   ...settings,
   [group]: { ...(settings?.[group] as Leaves | undefined), [key]: value },
 });
@@ -24,7 +24,7 @@ export const changedSettings = (base: EntitySettings | undefined, draft: EntityS
   for (const group of Object.keys(ENTITY_SETTINGS) as Group[]) {
     for (const key of Object.keys(ENTITY_SETTINGS[group])) {
       const value = leaf(draft, group, key);
-      if (value !== leaf(base, group, key)) patch[group] = { ...patch[group], [key]: value as boolean };
+      if (value !== leaf(base, group, key)) patch[group] = { ...patch[group], [key]: value as boolean | number };
     }
   }
   return Object.keys(patch).length > 0 ? patch as EntitySettings : null;

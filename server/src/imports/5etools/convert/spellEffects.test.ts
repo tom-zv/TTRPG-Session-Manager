@@ -34,10 +34,10 @@ test("delayed effects use the affected turn and Haste never incapacitates during
     duration: { kind: "nextTurn", anchor: "target", boundary: "end" }, reminders: [{ context: "end" }],
   });
   expect(apply("Shield").duration).toEqual({ kind: "nextTurn", anchor: "source", boundary: "start" });
-  expect(apply("Haste").conditions).toEqual([]);
+  expect(apply("Haste")).toMatchObject({ conditions: [], extraAction: true });
   expect(apply("Haste", "lethargy")).toMatchObject({
     duration: { kind: "nextTurn", anchor: "target", boundary: "end" },
-    concentration: false, conditions: [{ name: "incapacitated" }],
+    concentration: false, conditions: [{ name: "incapacitated" }], extraAction: false,
   });
 });
 

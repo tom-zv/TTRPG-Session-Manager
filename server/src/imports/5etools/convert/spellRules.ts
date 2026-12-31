@@ -888,9 +888,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(1), effect("always"))],
       to: [always(creatures(1), effect("always")), on(["ends"], always(affected, effect("always", "lethargy")))],
     },
-    effect: { duration: minutes(1), ...remind("Speed doubled, +2 AC, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
+    effect: { duration: minutes(1), extraAction: true, ...remind("Speed doubled, +2 AC, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
     variants: [
-      { name: "Lethargy", rules: { duration: next("target", "end"), concentration: false, ...impose("incapacitated"), ...remind("Speed zero.") } },
+      { name: "Lethargy", rules: { duration: next("target", "end"), concentration: false, extraAction: false, ...impose("incapacitated"), ...remind("Speed zero.") } },
     ],
   },
   "Heat Metal": {

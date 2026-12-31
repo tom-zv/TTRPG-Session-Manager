@@ -49,6 +49,7 @@ export function resultLabel(result: UseResult): string {
     case "effect": return "Effect";
     case "end": return "Ends an effect";
     case "life": return result.becomes === "dead" ? "Death" : "Life";
+    case "extraAction": return "One more action";
   }
 }
 
