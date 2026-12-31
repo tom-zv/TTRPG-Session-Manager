@@ -183,7 +183,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const catalog = useCatalogCasting();
   const wizardHeld = heldWizardConcentration(sheet);
-  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!sheet.play.druid?.call || !!wizardHeld || !!markBoard?.marked);
+  const warning = concentrationWarning(sheet);
+  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!warning || !!markBoard?.marked);
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const growth = !desk && pcPlantGrowth(spell);
@@ -196,9 +197,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
-  // Each payment names a Wizard's or Druid's effect itself.
-  const ends = reinforcements && !feyMinute && !wizardHeld && !sheet.play.druid?.call && !markBoard?.marked
-    ? concentrationWarning(sheet) : undefined;
+  // A Wizard's or Druid's effect, a mark and a quarry each have their own words for what ends.
+  const reminder = !wizardHeld && !sheet.play.druid?.call && !markBoard?.marked && !quarry ? warning : undefined;
   const castingFacts = details ?? catalog?.(spell);
   const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
   const casting = [
@@ -291,7 +291,6 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
             <option value="hour">Up to 1 hour, concentration</option>
             <option value="minute">1 minute, no concentration</option>
           </select>
-          {ends && <span>{ends}.</span>}
         </label>}
         {growth && <label className={styles.mode}>
           Casting time
@@ -327,7 +326,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{[choiceLabel(option),
+                <span>{[choiceLabel(option), castNeedsConcentration(spell, option, rules) && reminder,
                   wizardHeld && castNeedsConcentration(spell, option, rules) && "Ends " + wizardHeld,
                   markBoard?.marked && !quarry && castNeedsConcentration(spell, option, rules) && "Ends " + markBoard.ends].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}

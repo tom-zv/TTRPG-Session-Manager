@@ -3,8 +3,8 @@ import { inactiveMysticSpells } from "./pcMonk/mysticSpells.js";
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellGrant, PcCatalogSuggestion, PcSpellAllowance } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
-  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcPoolId,
-  PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
+  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcPoolId, PcPoolView,
+  PcSheet, PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import { classCasting, spellcastingSlots, type PcClassCasting } from "./pcClassRules.js";
 
@@ -178,6 +178,17 @@ export function pcWithSpellPoolNames<T extends Pick<PcPoolDefinition, "label"> &
 
 /** An older option's Ki is paid from the Focus Points of a Monk that has those instead. */
 export const paysFor = (key: string | undefined, cost: string) => key === cost || (cost === "ki-points" && key === "focus-points");
+
+/** The counter that pays a feature's printed price: the linked one of its class, or a manual one when no other is linked.
+ * Without it the feature cannot be used. It never becomes free. */
+export function linkedPayer(
+  { build, calculated }: Pick<PcSheet, "build" | "calculated">, { poolIds, classId }: Pick<PcFeature, "poolIds" | "classId">, cost: string,
+): PcPoolView | undefined {
+  const linked = build.pools.filter(pool => poolIds?.includes(pool.id) && paysFor(pool.resourceKey, cost));
+  const own = linked.filter(pool => pool.scaling && pool.scaling.classId === classId);
+  const [payer, second] = own.length ? own : linked;
+  return payer && !second && (own.length || !payer.scaling) ? calculated.pools.find(view => view.id === payer.id) : undefined;
+}
 
 /** These costs all draw from the acquired class itself. A detached or ambiguous tracker cannot pay. */
 export function pcSpellResourcePool(build: PcBuild, binding: Extract<PcSpellBinding, { kind: "resource" }>) {

@@ -112,7 +112,7 @@ export async function prepareReversal(
   const { keptArtificer, keptArtificerFields, keptFields, repairs, suspendedRepairs } = plan;
   const redo = plan.preview.kind === "redo";
   const sequence = redo ? plan.targets : [...plan.targets].reverse();
-  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(), 
+  for (const entityId of new Set([...plan.pools.keys(), ...sheets.keys(), ...plan.artificerFields.keys(), ...plan.druids.keys(),
     ...plan.beasts.keys(), ...plan.wizards.keys(), ...plan.casts.keys()])) {
     const reactions = sequence.flatMap(({ operationId, sheetUse }) =>
       sheetUse?.entityId === entityId && sheetUse.artificer && !keptArtificer.has(operationId) ? [sheetUse.artificer] : []);

@@ -252,7 +252,7 @@ test("Spells warns of the concentration on the board only while Summon Fey needs
     await user.click(button("Cast Summon Fey"));
     const { popup, duration, [payment]: pay } = summoning();
     expect(duration).toHaveValue("hour"); // Closing the last dialog cleared its choice.
-    expect(popup.getByText(warning)).toBeVisible();
+    expect(pay).toHaveTextContent(warning);
     await user.selectOptions(duration, "minute");
     expect(popup.queryByText(warning)).toBeNull();
     await user.click(pay);
@@ -264,6 +264,22 @@ test("Spells warns of the concentration on the board only while Summon Fey needs
     { payment: { kind: "slot", poolId: "slot:3" } },
   ]);
   expect(recorder.runs[2]).not.toHaveProperty("feyMinute");
+});
+
+test("an ordinary concentration spell warns of the effect on the board on each payment, another spell does not", async () => {
+  const user = userEvent.setup();
+  const sheet = feyWanderer({ context: boundNeris.context });
+  delete sheet.calculated.spells[0].rangerGrant;
+  const { unmount } = renderSheet(spellsTab(), { sheet });
+  await user.click(button("Cast Summon Fey"));
+  for (const pay of within(screen.getByRole("group", { name: "Use" })).getAllByRole("button")) {
+    expect(pay).toHaveTextContent("End the previous concentration effect on the combat board");
+  }
+  unmount();
+  sheet.calculated.spells[0].details!.concentration = false;
+  renderSheet(spellsTab(), { sheet });
+  await user.click(button("Cast Summon Fey"));
+  expect(screen.getByRole("dialog", { name: "Cast Summon Fey" })).not.toHaveTextContent("End the previous");
 });
 
 test("a refused short cast keeps its duration for the other payment, and the warning on each payment follows it", async () => {

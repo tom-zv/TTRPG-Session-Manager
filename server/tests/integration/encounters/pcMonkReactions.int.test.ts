@@ -86,7 +86,7 @@ test("on a bound Monk, Deflect takes the reaction and no Focus, through Undo and
 
 test("a Focus reaction and a Wizard slot undo and redo separately on the same character", async () => {
   const t = await monkTable(({ build: wizard }) => {
-    const monk = held(6, "drunken", ["oldRedirect"]);
+    const monk = held(6, "drunken", [feature("oldRedirect", { poolIds: [focusId] })]);
     return { ...monk, classes: [...wizard.classes, ...monk.classes], spellSources: wizard.spellSources };
   });
   const start = await t.sheet();
@@ -104,4 +104,22 @@ test("a Focus reaction and a Wizard slot undo and redo separately on the same ch
   await t.apply("Used oldRedirect");
   await t.apply("Cast Shield");
   expect((await t.sheet()).play).toEqual(both.play);
+});
+
+test("Redirect Attack is paid from Focus the player tracks by hand, and refused once no Focus is linked", async () => {
+  const redirect = (linked: boolean) => {
+    const monk = held(6, "drunken", [feature("oldRedirect", { timing: "reaction", ...(linked && { poolIds: [focusId] }) })]);
+    delete monk.pools[0].scaling;
+    return monk;
+  };
+  const t = await monkTable(() => redirect(true));
+  expect(await t.use(t.client, { key: "oldRedirect" })).toMatchObject({ success: false });
+  expect(await t.use(t.client, { key: "oldRedirect", payment: focus })).toEqual({ success: true });
+  expect((await t.sheet()).play.spent[focusId]).toBe(1);
+  await t.apply("Used oldRedirect");
+  const { play, revisions } = await t.sheet();
+  expect(play.spent[focusId] ?? 0).toBe(0);
+  await withTransaction(dnd5ePool, connection => storePcBuild(connection, t.lin, redirect(false), revisions.build + 1));
+  for (const payment of [undefined, focus]) expect(await t.use(t.client, { key: "oldRedirect", payment })).toMatchObject({ success: false });
+  expect((await t.sheet()).play).toEqual(play);
 });

@@ -16,6 +16,10 @@ describe("Paladin reactions", () => {
   test("a missing pool can never mean free", () => {
     const pc = knight(3, "redemption");
     expect(namedReactions(pc)).toMatchObject([{ name: "Rebuke the Violent", costs: ["Channel Divinity"] }]);
+    // A manual counter still pays.
+    const channel = pc.build.pools.find(pool => pool.resourceKey === "channel-divinity")!;
+    delete channel.scaling;
+    expect(namedReactions(pc)).toMatchObject([{ costs: ["Channel Divinity"] }]);
     paladinOf(pc.build)!.traits.violent!.poolIds = [];
     expect(namedReactions(pc)).toEqual([]);
   });

@@ -1,6 +1,7 @@
 import type { PaladinState } from "shared/DTO/pcSheets/paladin.js";
 import type { PcBuild, PcPlayState, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "../pcLevels.js";
+import { linkedPayer } from "../pcSpellGrants.js";
 import { CANTRIP_STYLES, cantripLevel, deathKnight, paladinOf, type Paladin, type PaladinTrait } from "./traits.js";
 import { isIncapacitatingCondition } from "../pcConditions.js";
 
@@ -32,13 +33,12 @@ const poolKeys: Partial<Record<PaladinTrait, string>> = {
   gloriousDefense: "glorious-defense", runicMastery: "runic-mastery", rebuke: "elemental-rebuke", sentinel: "undying-sentinel",
 };
 
-/** A manual counter, another class's Channel Divinity, or a link the player removed cannot pay. */
+/** Another class's Channel Divinity, or a link the player removed, cannot pay. */
 export function paladinPool(sheet: Pick<PcSheet, "build" | "calculated">, paladin: Paladin, rule: PaladinTrait): PcPoolView | undefined {
-  const ids = paladin.traits[rule]?.poolIds;
+  const feature = paladin.traits[rule];
   const key = poolKeys[rule] ?? "channel-divinity";
   if (key === "channel-divinity" && !paladin.traits.channel) return;
-  const own = sheet.build.pools.find(pool => ids?.includes(pool.id) && pool.scaling?.classId === paladin.entry.id && pool.resourceKey === key);
-  return own && sheet.calculated.pools.find(pool => pool.id === own.id);
+  return feature && linkedPayer(sheet, feature, key);
 }
 
 export const steedMaximum = (rank: number) => 5 + 10 * rank;

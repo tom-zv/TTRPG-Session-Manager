@@ -9,6 +9,7 @@ import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcMonk } from 'shared/domain/encounters/dnd5e/pcMonk/grants.js';
+import { namedReactions } from 'shared/domain/encounters/dnd5e/pcPlayEntries.js';
 import { previewPcSheetCommand } from 'shared/domain/encounters/dnd5e/pcResources.js';
 import { pcSlotConversion } from 'shared/domain/encounters/dnd5e/pcSlotConversion.js';
 import { dnd5ePool } from 'src/db.js';
@@ -473,6 +474,13 @@ describe.skipIf(!existsSync(data))('Monk choices on pinned imported grants', () 
     const disciplines = (sheet: PcSheet) => [...pcMonk(sheet.build)!.features.values()].map(row => row.name).filter(name => /Fangs|Whip/.test(name));
     expect(disciplines(exchanged)).toEqual(['Water Whip']);
     expect(disciplines(await made.undoTo(6))).toEqual(['Fangs of the Fire Snake']);
+  });
+
+  test.each([['Drunken Master', 'xge', 'Redirect Attack', 'Focus Points'], ['Mystic Brews', 'wow', 'Redirect Attack', 'Focus Points'],
+    ['Ascendant Dragon', 'ftd', 'Draconic Disciple', 'Draconic Presence']])('an imported %s (%s) pays for %s from %s', async (subclass, source, name, cost) => {
+    const made = await world(['monk'], [subclass]);
+    const sheet = await made.levels({ id: ID, key: 'class:monk|xphb', subclass: `subclass:${subclass.toLowerCase()}|monk|xphb|${source}`, level: 6 });
+    expect(namedReactions(sheet)).toContainEqual(expect.objectContaining({ name, costs: [cost] }));
   });
 
   test.each([
