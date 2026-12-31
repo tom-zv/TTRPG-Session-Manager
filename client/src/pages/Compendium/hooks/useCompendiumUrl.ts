@@ -185,7 +185,7 @@ type HistoryEntry = { key: string; index: number | null };
  * The index BrowserRouter keeps for the current entry in `history.state.idx`, if that state is the
  * entry's (its `key`, or none for the first entry, which the router calls "default").
  */
-const routerIndex = (key: string): number | null => {
+export const routerIndex = (key: string): number | null => {
   const state: unknown = window.history.state;
   if (typeof state !== "object" || state === null) return null;
   const { key: stateKey, idx } = state as { key?: unknown; idx?: unknown };

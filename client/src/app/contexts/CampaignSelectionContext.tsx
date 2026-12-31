@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import { useLocation, useNavigate } from "react-router-dom";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useCampaigns } from "src/api/query/useCampaignQueries.js";
-import type { LeaveGuard } from "src/pages/Compendium/hooks/useCompendiumUrl.js";
+import { routerIndex, type LeaveGuard } from "src/pages/Compendium/hooks/useCompendiumUrl.js";
 import {
   encounterPaths,
   parseEncounterPath,
@@ -96,35 +96,43 @@ export const CampaignSelectionProvider: React.FC<{ userId: number; children: Rea
     if (storedId !== null) writeLastCampaign(userId, storedId);
   }, [storedId, userId]);
 
-  // Where the account was before a held address, which a no returns to.
-  const stayAt = useRef(location);
+  // The entry before a held address, which a no returns to.
+  const stayAt = useRef({ location, index: routerIndex(location.key) });
   useEffect(() => {
-    if (heldId === null) stayAt.current = location;
+    if (heldId === null) stayAt.current = { location, index: routerIndex(location.key) };
   }, [heldId, location]);
   useEffect(() => {
     if (heldId === null) return;
     const withdraw = ask.current?.(() => setAgreedId(heldId), () => {
-      const { state, ...address } = stayAt.current;
-      navigate(address, { replace: true, state });
+      // By a step through history, which keeps the entry that was reached: the next Back asks again.
+      const { location: { state, ...address }, index } = stayAt.current;
+      const at = routerIndex(location.key);
+      if (index !== null && at !== null && index !== at) navigate(index - at);
+      else navigate(address, { replace: true, state });
     });
     // Left for another address while it was asked: the question asks about nothing.
     return () => withdraw?.();
-  }, [heldId, navigate]);
+  }, [heldId, navigate, location.key]);
 
   const selectedId = resolution?.selectedId ?? null;
   const onEncounterSection = route !== null;
+  // A choice can be made or answered after the account moved on (a campaign still being joined).
+  const latest = useRef({ selectedId, onEncounterSection, navigate });
+  useLayoutEffect(() => {
+    latest.current = { selectedId, onEncounterSection, navigate };
+  }, [selectedId, onEncounterSection, navigate]);
   const select = useCallback((campaignId: number) => {
     const go = () => {
       // The URL outranks the stored choice, so the encounter section moves to the new campaign, which
       // then becomes the stored one.
-      if (onEncounterSection) {
+      if (latest.current.onEncounterSection) {
         setAgreedId(campaignId);
-        navigate(encounterPaths.campaign(campaignId));
+        latest.current.navigate(encounterPaths.campaign(campaignId));
       } else setStoredId(campaignId);
     };
-    if (ask.current && campaignId !== selectedId) ask.current(go);
+    if (ask.current && campaignId !== latest.current.selectedId) ask.current(go);
     else go();
-  }, [onEncounterSection, navigate, selectedId]);
+  }, []);
   const switchGuard = useMemo<SwitchGuard>(() => ({ setAsk: (next) => { ask.current = next; }, setKept }), []);
 
   const value = useMemo<CampaignSelection>(() => ({
