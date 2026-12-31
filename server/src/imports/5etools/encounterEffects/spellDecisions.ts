@@ -150,7 +150,7 @@ const REVIEWS: Record<string, Review> = {
   "Eyebite": { sections: {"Asleep": "entries", "Panicked": "entries", "Sickened": "entries"} },
   "Fabricate": { excluded: "Immediate change to objects or materials." },
   "Faerie Fire": {},
-  "False Life": { scaling: "slot" },
+  "False Life": { scaling: "slot", excluded: "Temporary Hit Points are the whole grant." },
   "Fear": {},
   "Feather Fall": {},
   "Feign Death": {},

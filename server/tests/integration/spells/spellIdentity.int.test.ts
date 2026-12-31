@@ -730,13 +730,31 @@ describe('official versions, copies and usage', () => {
   });
 
   test('a stored cast that the format no longer allows is refused on read, and a forced import replaces it', async () => {
-    const { get, read, list } = await setup();
+    const { get, post, put, read, list } = await setup();
     await importSpells();
     const [{ id }] = await list();
+    const text = { ...asInput(await read(id)), cast: undefined, description: 'Edited.' };
     await dnd5ePool.query('UPDATE spells SET cast_rules = \'{"steps":[],"later":[]}\', locally_edited = 1 WHERE id = ?', [id]);
     await expect(get(`/${id}`)).rejects.toThrow('500');
+    // No write saves it again or copies it.
+    await put(id, text).expect(409);
+    await post(`/${id}/duplicate`).expect(409);
+    await post(`/${id}/duplicate`, { ...input({ name: 'Rune Fire' }), placement: SHARED }).expect(409);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT revision FROM spells');
+    expect(rows).toEqual([{ revision: 1 }]);
     await importSpells([upstream()], { force: true });
     expect(await read(id)).toMatchObject({ revision: 2, cast: { steps: [] } });
+    // Nobody edited it, and the official version is as it was.
+    await dnd5ePool.query('UPDATE spells SET cast_rules = \'{"steps":[],"later":[]}\' WHERE id = ?', [id]);
+    await importSpells();
+    await expect(get(`/${id}`)).rejects.toThrow('500');
+    await importSpells([upstream()], { force: true });
+    expect(await read(id)).toMatchObject({ revision: 3, cast: { steps: [] } });
+    // A reset does not fall back to the live rules when the official version has none.
+    await put(id, text).expect(200);
+    await dnd5ePool.query("UPDATE spells SET official = JSON_REMOVE(official, '$.cast') WHERE id = ?", [id]);
+    await post(`/${id}/reset`).expect(409);
+    expect(await read(id)).toMatchObject({ revision: 4, description: 'Edited.' });
     await expect(dnd5ePool.query("UPDATE spells SET cast_rules = '{}' WHERE id = ?", [id])).rejects.toThrow('chk_spells_cast_rules');
   });
 

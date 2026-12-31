@@ -187,7 +187,7 @@ function laterTimes(sentence: string): Moment[] {
   // After a test only "when it ends its turn there" names the moment. Anything else is what the target then suffers.
   const words = found ? text.slice(0, found.index) + (/\b(?:when|whenever|if)\b.*/i.exec(text.slice(found.end))?.[0] ?? "") : text;
   const times = momentsIn(words);
-  return times.length === 0 && /^On each of your turns\b/.test(words) ? ["casterTurnStart"] : times;
+  return times.length === 0 && /^On each of your turns\b/.test(words) ? ["trigger"] : times;
 }
 
 /** A sentence that asks for the cast's own test or damage again. */
@@ -199,6 +199,8 @@ const REPEATED = /\brepeats? the sav|\banother \w+ saving throw|^(?:At the (?:en
 const AFTERWARDS = /\bthree\b[^.]*\b(?:sav|fail|success)|\bsecond save\b|\bkilled by\b|\bto 0 Hit Points\b|^When the spell ends|\b(?:was|were) \w+ing\b/i;
 /** More damage on somebody's own hits belongs to the effect. */
 const RIDER = /\bwhen(?:ever)? (?:it|you|the target) hits?\b|\bwhen you hit an?\b|\bwhen hitting with\b|\battacks? [^.]*\bdeals? (?:an )?extra|\bweapon [^.]*\bdeals? (?:an )?extra|\byou deal an extra|\bwith (?:its|your) \w+ (?:weapons|attacks)\b/i;
+/** Words for those the spell is on, not for whoever comes along. */
+const RECIPIENT = /\b(?:the|each|an?) (?:\w+ )?target\b|\baffected creature\b|\bof its next turn\b/i;
 /** What only happens if something else goes wrong. */
 const CONDITIONAL = /^(?:(?:In addition|However), )?(?:if|each time|whenever|when)\b/i;
 const AT_CAST = /\bwhen you cast (?:the|this) spell\b|\bappears\b|\bif the wall cuts\b/i;
@@ -228,8 +230,8 @@ function targetsIn(text: string, asked = false): Extract<CastTargets, { who: "cr
 /** `conditions`: what the text says the effect imposes there. They tell which part of the effect it is. */
 type ReadResult = CastResult & { conditions?: StandardCondition[] };
 type ReadStep = Omit<CastStep, "results" | "when"> & { results: ReadResult[] };
-/** `follows`: it comes from what the cast left on its targets. */
-type ReadLater = ReadStep & { when: Moment[]; follows?: true };
+/** `follows`: it comes from what the cast left on its targets. `named`: its words are about the target, whom an effect may be on. */
+type ReadLater = ReadStep & { when: Moment[]; follows?: true; named?: true };
 
 interface Draft {
   step: ReadStep;
@@ -268,7 +270,9 @@ function readClause(draft: Draft, clause: string, on: CastResult["on"], types: s
     if (moment && !draft.when) {
       const times = laterTimes(moment[0]);
       delayed.push({ when: times.length > 0 ? times : ["trigger"], follows: true, targets: { who: "creatures", count: null }, test: null, results: [{ on: "always", kind: "damage", damageTypes, amount }] });
-    } else if (on !== "resisted" || step.test?.kind === "hp") step.results.push({ on, kind: "damage", damageTypes, amount });
+    }
+    // Damage of its own for those who resist is named with them. After "half as much" a later roll is about something else.
+    else if (on !== "resisted" || RESISTED.test(clause)) step.results.push({ on, kind: "damage", damageTypes, amount });
   }
   for (const result of recoveryIn(clause)) step.results.push({ ...result, on });
   if (step.test?.kind === "hp" && /\bdies\b/i.test(clause)) step.results.push({ on, kind: "life", becomes: "dead" });
@@ -315,31 +319,43 @@ function readSentence(draft: Draft, sentence: string, types: string[]): ReadLate
 
 // ─── Higher slots ─────────────────────────────────────────────────────────────
 
+type Roll = { amount: Amount };
+
+/** The rolls the text names, or every one with that die where it names none. */
+function growDice(rolls: Roll[], count: number, sides: number, bases: string[] = []) {
+  const dice = rolls.flatMap(({ amount }) => amount.dice?.sides === sides ? [amount.dice] : []);
+  const printed = dice.filter(die => bases.includes(`${die.base}d${sides}`));
+  for (const die of printed.length > 0 ? printed : dice) die.perLevel = count;
+}
+
+function growFlat(rolls: Roll[], count: number) {
+  for (const { amount } of rolls) if (amount.flat) amount.flat.perLevel = count;
+}
+
 /** Adds what each slot level or cantrip tier gives to the amounts. */
 function scaleAmounts(steps: ReadStep[], higher: string) {
   const rolls = steps.flatMap(step => step.results).flatMap(result =>
     "amount" in result && typeof result.amount === "object" ? [{ result, amount: result.amount }] : []);
   for (const sentence of higher.split(/(?<=\.)\s+/)) {
-    const tag = /\[scale ([^/\]]*)\/([^/\]]*)\/(\d+)(?:d(\d+))?\]/.exec(sentence);
-    // "every two slot levels" has no place in the format, so such a spell keeps its base amount.
-    if (tag?.[2].includes(",")) continue;
+    const tags = Array.from(sentence.matchAll(/\[scale ([^/\]]*)\/([^/\]]*)\/(\d+)(?:d(\d+))?\]/g));
     const named = words(DAMAGE, sentence);
     const recovers = /healing|\bheal\b|Hit Points/i.test(sentence);
     const fits = rolls.filter(({ result }) => result.kind === "damage"
       ? named.length > 0 ? result.damageTypes.some(type => named.includes(type)) : !recovers || /damage/i.test(sentence)
       : recovers);
-    const [count, sides] = tag?.[4] ? [Number(tag[3]), Number(tag[4])]
-      : /increases? by \[(\d+)d(\d+)\]/.exec(sentence)?.slice(1).map(Number) ?? [];
-    if (count) {
-      const dice = fits.flatMap(({ amount }) => amount.dice?.sides === sides ? [amount.dice] : []);
-      const bases = tag?.[1].split(";").map(base => base.trim()) ?? [];
-      const printed = dice.filter(die => bases.includes(`${die.base}d${sides}`));
-      for (const die of printed.length > 0 ? printed : dice) die.perLevel = count;
-      continue;
+    for (const [, printed, levels, added, die] of tags) {
+      // "every two slot levels" has no place in the format, so such a spell keeps its base amount.
+      if (levels.includes(",")) continue;
+      if (!die) { growFlat(fits, Number(added)); continue; }
+      const bases = printed.split(";").map(base => base.trim());
+      growDice(fits, Number(added), Number(die), bases);
     }
-    if (/increases? by one die/i.test(sentence)) for (const { amount } of fits) if (amount.dice) amount.dice.perLevel = 1;
-    const flat = tag && !tag[4] ? tag[3] : /increases? by (\d+) for each|gain (\d+) additional Temporary/i.exec(sentence)?.slice(1).find(Boolean);
-    if (flat) for (const { amount } of fits) if (amount.flat) amount.flat.perLevel = Number(flat);
+    if (tags.length > 0) continue;
+    const [count, sides] = /increases? by \[(\d+)d(\d+)\]/.exec(sentence)?.slice(1).map(Number) ?? [];
+    if (count) growDice(fits, count, sides);
+    else if (/increases? by one die/i.test(sentence)) for (const { amount } of fits) if (amount.dice) amount.dice.perLevel = 1;
+    const flat = /increases? by (\d+) for each|gain (\d+) additional Temporary/i.exec(sentence)?.slice(1).find(Boolean);
+    if (flat) growFlat(fits, Number(flat));
   }
 }
 
@@ -431,8 +447,7 @@ function nameParts(steps: ReadStep[], effect: SpellEffect | undefined) {
     if (result.kind !== "effect") return [result];
     if (!effect) return [];
     const { on, conditions = [] } = result;
-    const parts = on === "resisted" ? variants.filter(({ name }) => /success|above/i.test(name))
-      : imposes(effect, conditions) ? [] : variants.filter(({ rules }) => imposes(rules, conditions));
+    const parts = imposes(effect, conditions) ? [] : variants.filter(({ rules }) => imposes(rules, conditions));
     return on === "resisted" && parts.length === 0 ? [] : [{ on, kind: "effect", ...(parts.length === 1 ? { variant: parts[0].key } : {}) }];
   });
   // One effect on the caster and on a target is the same effect twice, unless there are parts to choose from.
@@ -449,8 +464,7 @@ function folded(steps: ReadStep[], later: ReadLater[]): CastStep[] {
   const result: CastStep[] = [];
   const add = ({ targets, test, results }: ReadStep, when: Moment[]) => {
     if (test === null && results.length === 0) return;
-    const same = result.find(step => isDeepStrictEqual([step.test, step.results], [test, results]) && (isDeepStrictEqual(step.targets, targets)
-      || step.targets.who === "creatures" && targets.who === "creatures" && step.targets.count === null && targets.count === null));
+    const same = result.find(step => isDeepStrictEqual([step.targets, step.test, step.results], [targets, test, results]));
     if (!same) result.push({ ...(when[0] === "cast" ? {} : { when }), targets, test, results });
     else if (when[0] !== "cast") same.when = MOMENTS.filter(moment => when.includes(moment) || (same.when ?? ["cast"]).includes(moment));
   };
@@ -569,7 +583,7 @@ export function deriveSpellCast(spell: Record<string, unknown>, known?: SpellEff
   const later = [...drafts.flatMap(({ step, when, repeated, text: about }): ReadLater[] => {
     const hurts = step.results.some(result => result.kind === "damage" || result.kind === "heal");
     return when && matters(step) && (repeated ? hurts : step.results.length > 0 || steps.some(first => isDeepStrictEqual(first.test, step.test) && first.results.length === 0))
-      ? drained({ when, ...(repeated ? { follows: true as const } : {}), ...structuredClone(step) }, about) : [];
+      ? drained({ when, ...(repeated ? { follows: true as const } : RECIPIENT.test(about) ? { named: true as const } : {}), ...structuredClone(step) }, about) : [];
   }), ...delayed];
 
   if (lasting) {
@@ -609,8 +623,6 @@ export function deriveSpellCast(spell: Record<string, unknown>, known?: SpellEff
     steps.unshift({ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] });
   }
   const onTarget = steps.some(step => !onSelf(step) && effectsOf(step).length > 0) && !steps.some(step => onSelf(step) && effectsOf(step).length > 0);
-  for (const step of later) {
-    if (step.targets.who === "creatures" && (step.follows || onTarget && (step.test === null || step.when.every(time => time.startsWith("target"))))) step.targets = { who: "affected" };
-  }
+  if (effect) for (const step of later) if (step.targets.who === "creatures" && (step.follows || onTarget && step.named)) step.targets = { who: "affected" };
   return { steps: folded(steps, later), ...(effect ? { effect } : {}) };
 }

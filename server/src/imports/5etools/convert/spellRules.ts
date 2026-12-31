@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { spellEffectPreset } from "shared/domain/dnd5e/spellEffect.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { Amount, CastAbility, CastResult, CastStep, CastTargets, Moment, SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import { impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../encounterEffects/spellVariants.js";
 import { asString } from "./primitives.js";
@@ -29,7 +31,9 @@ type Creatures = Extract<CastTargets, { who: "creatures" }>;
 
 const creatures = (count: number | null, perLevel?: number): Creatures =>
   ({ who: "creatures", count: count === null ? null : { base: count, ...(perLevel ? { perLevel } : {}) } });
-const humanoids = (count: number | null): Creatures => ({ ...creatures(count), creatureTypes: ["humanoid"] });
+const only = (targets: Creatures, ...creatureTypes: string[]): Creatures => ({ ...targets, creatureTypes });
+const humanoids = (count: number | null) => only(creatures(count), "humanoid");
+const OUTSIDERS = ["celestial", "elemental", "fey", "fiend", "undead"];
 const area = creatures(null);
 const dice = (base: number, sides: number, perLevel?: number): Amount => ({ dice: { base, sides, ...(perLevel ? { perLevel } : {}) } });
 const always = (targets: CastTargets, ...results: CastResult[]): CastStep => ({ targets, test: null, results });
@@ -41,6 +45,9 @@ const effect = (on: CastResult["on"], variant?: string): CastResult => ({ on, ki
 const on = (when: Moment[], step: CastStep): CastStep => ({ when, ...step });
 /** The caster keeps the spell going. */
 const held = always({ who: "self" }, effect("always"));
+const affected: CastTargets = { who: "affected" };
+/** A later save that ends it. */
+const released: CastResult = { on: "resisted", kind: "end" };
 
 /** By printed name. A spell without a row leaves only what its text says. */
 export const SPELL_RULES: Record<string, SpellRule> = {
@@ -98,7 +105,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     steps: {
       page: 242,
       from: [save(creatures(1), "wis", effect("landed"))],
-      to: [always(creatures(1), effect("always")), on(["enters"], save(area, "wis", effect("landed")))],
+      to: [always(creatures(1), effect("always")), on(["enters"], save(area, "wis", effect("landed"), effect("resisted", "ending-the-effect")))],
     },
     effect: { duration: minutes(14400), ...remind("Creatures of the chosen kind are tested on coming within 120 feet of the target.") },
     variants: [
@@ -125,6 +132,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: next("target", "start"), ...remind("No reactions.") },
   },
   "Astral Projection": {
+    // The caster travels too.
+    steps: {
+      page: 243,
+      from: [held, always(creatures(9), effect("always", "resting-body"))],
+      to: [always({ who: "self" }, effect("always", "resting-body")), always(creatures(8), effect("always", "resting-body"))],
+    },
     effect: { duration: manual, ...remind("Track each sleeping body apart from its astral form. Either dropping to 0 HP ends the spell for that traveler, a Magic action by the caster ends it for all, and a cut silver cord kills both.") },
     variants: [
       { name: "Resting body", rules: { ...impose("unconscious"), ...remind("Clear when the traveler returns: body or astral form at 0 HP, or the caster dismisses the spell.") } },
@@ -142,6 +155,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("You and allies within 30 feet have Resistance to Poison damage and Advantage on saves to avoid or end Blinded, Charmed, Deafened, Frightened, Paralyzed, Poisoned or Stunned.") },
   },
   "Aura of Vitality": {
+    steps: {
+      page: 244,
+      from: [held, on(["casterTurnStart"], always(creatures(1), { on: "always", kind: "heal", amount: { dice: { base: 2, sides: 6 } } }))],
+      to: [held, on(["cast", "casterTurnStart"], always(creatures(1), { on: "always", kind: "heal", amount: dice(2, 6) }))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...remind("On casting and at the start of each of your turns, you can heal one creature within 30 feet.") },
   },
@@ -172,6 +190,14 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60) },
   },
   "Befuddlement": {
+    steps: {
+      page: 245,
+      from: [save(creatures(1), "int", halved(dice(10, 12), "psychic"), effect("landed"))],
+      to: [
+        save(creatures(1), "int", halved(dice(10, 12), "psychic"), effect("landed")),
+        on(["trigger"], save(affected, "int", released)),
+      ],
+    },
     effect: { duration: manual, ...remind("Can't cast spells or take the Magic action. Repeat the Intelligence save every 30 days, ending on success. Greater Restoration, Heal or Wish also ends it.") },
   },
   "Bestow Curse": {
@@ -270,6 +296,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Clone": {
+    steps: {
+      page: 251,
+      from: [held],
+      to: [always(creatures(1), effect("always"))],
+    },
     effect: { duration: manual, ...remind("Record maturation after 120 days and check vessel on death.") },
   },
   "Cloud of Daggers": {
@@ -304,6 +335,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60) },
   },
   "Compulsion": {
+    steps: {
+      page: 252,
+      from: [save(area, "wis", effect("landed"))],
+      to: [save(area, "wis", effect("landed")), on(["trigger"], save(affected, "wis", released))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("charmed"), ...remind("Choose direction and repeat Wisdom save after compelled movement.") },
   },
@@ -383,13 +419,19 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Record light source until dispelled.") },
   },
   "Control Water": {
+    // The whirlpool.
+    steps: {
+      page: 256,
+      from: [held],
+      to: [held, on(["enters", "targetTurnEnd"], save(area, "str", halved(dice(2, 8), "bludgeoning")))],
+    },
     concentration: true,
     effect: { duration: minutes(10) },
     variants: [
       { name: "Flood", rules: { ...remind("A wave repeats at the start of your next turn while the flood lasts. A Magic action switches or repeats the effect.") } },
       { name: "Part Water", rules: { ...remind("When it ends or you switch, the water refills the trench over one round. A Magic action switches or repeats the effect.") } },
       { name: "Redirect Flow", rules: { ...remind("Water in the area flows as directed until you switch with a Magic action.") } },
-      { name: "Whirlpool", rules: { ...remind("Creatures in water within 25 feet are pulled 10 feet. On first entering on a turn or ending one inside: Strength save, 2d8 Bludgeoning, half on success. Leaving takes an action and Athletics against your spell save DC.") } },
+      { name: "Whirlpool", rules: { ...remind("Creatures in water within 25 feet are pulled 10 feet. Creatures are tested on first entering on a turn or ending one inside. Leaving takes an action and Athletics against your spell save DC.") } },
     ],
   },
   "Control Weather": {
@@ -446,7 +488,16 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ] },
   },
   "Demiplane": {
+    // Those who leave as the door vanishes.
+    steps: {
+      page: 261,
+      from: [held],
+      to: [held, on(["trigger"], always(area, effect("always", "knocked-prone")))],
+    },
     effect: { duration: minutes(60), ...remind("When the door vanishes, creatures inside stay unless they take the chance to be shunted out, landing Prone beside the doorway.") },
+    variants: [
+      { name: "Knocked prone", rules: { duration: manual, ...impose("prone"), ...remind("Clear when standing.") } },
+    ],
   },
   "Destructive Wave": {
     effect: { duration: manual, ...impose("prone"), ...remind("Clear when the recipient stands.") },
@@ -464,6 +515,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10) },
   },
   "Detect Thoughts": {
+    // Probing deeper.
+    steps: {
+      page: 262,
+      from: [held],
+      to: [held, on(["action"], save(creatures(1), "wis"))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...remind("A Magic action on later turns activates either detection effect.") },
     variants: [
@@ -475,6 +532,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60) },
   },
   "Dispel Evil and Good": {
+    // Dismissal.
+    steps: {
+      page: 263,
+      from: [held],
+      to: [held, on(["action"], save(only(creatures(1), ...OUTSIDERS), "cha"))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...remind("Celestials, Elementals, Fey, Fiends and Undead have Disadvantage attacking you. Break Enchantment or Dismissal ends the spell early.") },
   },
@@ -499,16 +562,31 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Dominate Beast": {
+    steps: {
+      page: 265,
+      from: [save(only(creatures(1), "beast"), "wis", effect("landed"))],
+      to: [save(only(creatures(1), "beast"), "wis", effect("landed")), on(["trigger"], save(affected, "wis", released))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("charmed"), ...remind("Repeat Wisdom on damage and check caster reaction use.", "damage") },
     bySlot: [{ from: 5, duration: minutes(10) }, { from: 6, duration: minutes(60) }, { from: 7, duration: minutes(480) }],
   },
   "Dominate Monster": {
+    steps: {
+      page: 265,
+      from: [save(creatures(1), "wis", effect("landed"))],
+      to: [save(creatures(1), "wis", effect("landed")), on(["trigger"], save(affected, "wis", released))],
+    },
     concentration: true,
     effect: { duration: minutes(60), ...impose("charmed"), ...remind("Repeat Wisdom on damage and check caster reaction use.", "damage") },
     bySlot: [{ from: 9, duration: minutes(480) }],
   },
   "Dominate Person": {
+    steps: {
+      page: 266,
+      from: [save(humanoids(1), "wis", effect("landed"))],
+      to: [save(humanoids(1), "wis", effect("landed")), on(["trigger"], save(affected, "wis", released))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("charmed"), ...remind("Repeat Wisdom on damage and check caster reaction use.", "damage") },
     bySlot: [{ from: 6, duration: minutes(10) }, { from: 7, duration: minutes(60) }, { from: 8, duration: minutes(480) }],
@@ -528,9 +606,15 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Record sapphire and object. End on activation or dispelling.") },
   },
   "Dream": {
+    // The messenger is in the trance. The dreamer is tested only by a nightmare.
+    steps: {
+      page: 266,
+      from: [held, save(creatures(1), "wis", damage("landed", dice(3, 6), "psychic"))],
+      to: [always(creatures(1), effect("always")), on(["trigger"], save(creatures(1), "wis", effect("landed", "nightmare")))],
+    },
     effect: { duration: minutes(480), ...impose("incapacitated"), ...remind("Track the immobile messenger until the trance ends. For a nightmare, the save comes after the message.") },
     variants: [
-      { name: "Nightmare", rules: { duration: manual, conditions: [], ...remind("No benefit from this rest. The Psychic damage comes on waking, then clear.") } },
+      { name: "Nightmare", rules: { duration: manual, conditions: [], ...remind("No benefit from this rest and 3d6 Psychic damage on waking, then clear.") } },
     ],
   },
   "Druidcraft": {
@@ -594,7 +678,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     concentration: true,
     effect: { duration: minutes(1), ...remind("Mark difficult terrain. The caster is never caught.") },
     variants: [
-      { name: "Initial failure", rules: { ...impose("restrained"), ...remind("Keep difficult terrain. On a successful Strength (Athletics) action check against the spell DC, release only that recipient.") } },
+      { name: "Initial failure", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("restrained"), ...remind("Keep difficult terrain. On a successful Strength (Athletics) action check against the spell DC, release only that recipient.") } },
     ],
   },
   "Enthrall": {
@@ -619,19 +703,21 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     concentration: true,
     effect: { duration: minutes(1), ...remind("A Magic action on each later turn targets another creature within 60 feet, never one that already saved against this casting.") },
     variants: [
-      { name: "Asleep", rules: { ...impose("unconscious"), ...remind("Wakes on damage or when another creature uses an action to shake it.") } },
-      { name: "Panicked", rules: { ...impose("frightened"), ...remind("Each turn it must Dash away by the safest, shortest route. Ends once it is at least 60 feet away and can't see the caster.") } },
-      { name: "Sickened", rules: { ...impose("poisoned"), ...remind("Track poison for the remaining spell time.") } },
+      { name: "Asleep", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("unconscious"), ...remind("Wakes on damage or when another creature uses an action to shake it.") } },
+      { name: "Panicked", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("frightened"), ...remind("Each turn it must Dash away by the safest, shortest route. Ends once it is at least 60 feet away and can't see the caster.") } },
+      { name: "Sickened", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("poisoned"), ...remind("Track poison for the remaining spell time.") } },
     ],
   },
   "Faerie Fire": {
     concentration: true,
     effect: { duration: minutes(1), ...remind("Objects in the area and affected creatures shed Dim Light in 10 feet and gain nothing from being Invisible. Attackers who can see them have Advantage.") },
   },
-  "False Life": {
-    effect: { duration: manual, ...remind("Keep the old Temporary HP or take the new ones. The new grant ends when depleted, replaced or after a Long Rest.") },
-  },
   "Fear": {
+    steps: {
+      page: 271,
+      from: [save(area, "wis", effect("landed"))],
+      to: [save(area, "wis", effect("landed")), on(["targetTurnEnd"], save(affected, "wis", released))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("frightened"), ...remind("Drops what it holds. Each turn it Dashes away by the safest route unless it can't move. Ending a turn without line of sight to the caster, it makes a Wisdom save; success ends the spell on it.") },
   },
@@ -659,6 +745,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1440), ...remind("While on the same plane you know the distance and direction to the destination and the most direct path at each choice.") },
   },
   "Finger of Death": {
+    // A Humanoid it kills.
+    steps: {
+      page: 273,
+      from: [save(creatures(1), "con", halved({ ...dice(7, 8), flat: { base: 30 } }, "necrotic"))],
+      to: [save(creatures(1), "con", halved({ ...dice(7, 8), flat: { base: 30 } }, "necrotic")), on(["trigger"], always(humanoids(1), effect("always")))],
+    },
     effect: { duration: next("source", "start"), ...remind("Only a Humanoid killed by this spell rises, at the start of your next turn, as a Zombie that follows your verbal orders.") },
   },
   "Fire Shield": {
@@ -673,10 +765,21 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("A Magic action attacks with the blade. A released blade vanishes; a Bonus Action evokes it again.") },
   },
   "Flaming Sphere": {
+    // Rolling it into somebody, not walking into it.
+    steps: {
+      page: 275,
+      from: [held, on(["enters", "targetTurnEnd"], save(area, "dex", halved(dice(2, 6, 1), "fire")))],
+      to: [held, on(["targetTurnEnd", "bonusAction"], save(area, "dex", halved(dice(2, 6, 1), "fire")))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...remind("A Bonus Action moves it up to 30 feet; entering a creature's space forces its save and stops the sphere for the turn, even on a success. So does ending a turn within 5 feet. Unworn, uncarried flammables it touches burn.") },
   },
   "Flesh to Stone": {
+    steps: {
+      page: 275,
+      from: [save(creatures(1), "con", effect("landed"))],
+      to: [save(creatures(1), "con", effect("landed"), effect("resisted", "initial-success"))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("restrained"), ...repeat("con", "end", "manual", "manual"), ...remind("Count three successes or failures. At three failures switch to stone for remaining duration and check permanence.") },
     variants: [
@@ -694,6 +797,14 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Add twenty feet of radius per extra slot level. Check wind dispersal.") },
   },
   "Forbiddance": {
+    steps: {
+      page: 276,
+      from: [held, on(["enters", "targetTurnEnd"], always(area, damage("always", dice(5, 10), "radiant", "necrotic")))],
+      to: [
+        held,
+        on(["enters", "targetTurnEnd"], always(only(area, "aberration", ...OUTSIDERS), damage("always", dice(5, 10), "radiant", "necrotic"))),
+      ],
+    },
     effect: { duration: minutes(1440), ...remind("No teleporting, portals or planar travel into the area. Only chosen creature types take the damage, unless they spoke the password. Thirty daily castings make it last until dispelled.") },
   },
   "Forcecage": {
@@ -701,7 +812,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     steps: {
       page: 276,
       from: [save(area, "cha", effect("landed"))],
-      to: [held],
+      to: [held, on(["trigger"], save(creatures(1), "cha"))],
     },
     concentration: true,
     effect: { duration: minutes(60), ...remind("No nonmagical exit. A teleport or planar exit needs a Charisma save; failure wastes it. Dispel Magic has no effect.") },
@@ -724,6 +835,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Ignores Difficult Terrain; magic can't reduce Speed, Paralyze or Restrain. Swim Speed equals Speed. 5 feet of movement escapes nonmagical restraints or a grapple.") },
   },
   "Friends": {
+    steps: {
+      page: 277,
+      from: [save(humanoids(1), "wis", effect("landed"))],
+      to: [save(humanoids(1), "wis", effect("landed"), effect("always", "repeat-immunity"))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("charmed"), ...remind("Ends if the target takes damage or the caster makes an attack roll, deals damage or forces a save. The target then knows it was Charmed. It succeeds automatically against this caster's Friends for 24 hours.") },
     variants: [
@@ -749,6 +865,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     bySlot: [{ from: 7, duration: minutes(525600) }, { from: 9, duration: manual }],
   },
   "Gentle Repose": {
+    steps: {
+      page: 278,
+      from: [held],
+      to: [always(creatures(1), effect("always"))],
+    },
     effect: { duration: minutes(14400), ...remind("No decay or undeath; these days don't count against raising the dead.") },
   },
   "Giant Insect": {
@@ -855,6 +976,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Record maximum HP loss on failure until restored.") },
   },
   "Haste": {
+    // When the spell ends.
+    steps: {
+      page: 284,
+      from: [always(creatures(1), effect("always"))],
+      to: [always(creatures(1), effect("always")), on(["trigger"], always(affected, effect("always", "lethargy")))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...remind("Speed doubled, +2 AC, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
     variants: [
@@ -862,7 +989,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Heat Metal": {
-    // Everyone who touches the metal, each time.
+    // Everyone who touches the metal is hurt. Whoever holds or wears it also makes the save, and a success keeps the object.
     steps: {
       page: 284,
       from: [
@@ -870,10 +997,14 @@ export const SPELL_RULES: Record<string, SpellRule> = {
         save(creatures(1), "con", damage("always", dice(2, 8, 1), "fire")),
         on(["bonusAction"], always(area, damage("always", dice(2, 8, 1), "fire"))),
       ],
-      to: [held, on(["cast", "bonusAction"], save(area, "con", damage("always", dice(2, 8, 1), "fire"), effect("landed", "retained-object")))],
+      to: [
+        held,
+        on(["cast", "bonusAction"], always(area, damage("always", dice(2, 8, 1), "fire"))),
+        on(["cast", "bonusAction"], save(area, "con", effect("resisted", "retained-object"))),
+      ],
     },
     concentration: true,
-    effect: { duration: minutes(1), ...remind("A Bonus Action deals the damage again while in range. A holder or wearer damaged by it makes the save or drops it if able; otherwise apply Retained object.") },
+    effect: { duration: minutes(1), ...remind("A Bonus Action deals the damage again while in range. Only a holder or wearer damaged by it makes the save: it drops the object on a failure if it can. Whoever keeps it gets Retained object.") },
     variants: [
       { name: "Retained object", rules: { duration: next("source", "start"), concentration: false, ...remind("Disadvantage on attack rolls and ability checks until the caster's next turn starts.") } },
     ],
@@ -909,6 +1040,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...impose("paralyzed"), ...repeat("wis") },
   },
   "Holy Aura": {
+    steps: {
+      page: 286,
+      from: [held, on(["trigger"], save(area, "con", effect("landed", "attacker")))],
+      to: [held, on(["trigger"], save(only(creatures(1), "fiend", "undead"), "con", effect("landed", "attacker")))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...remind("Chosen creatures within 30 feet have Advantage on saves and attack rolls against them have Disadvantage. A Fiend or Undead hitting one with a melee attack roll makes the save.") },
     variants: [
@@ -925,7 +1061,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       ],
       to: [
         held,
-        on(["enters"], always(area, effect("always", "fully-inside"))),
+        on(["cast", "enters"], always(area, effect("always", "fully-inside"))),
         on(["targetTurnStart"], always(area, damage("always", dice(2, 6, 1), "cold"))),
         on(["targetTurnEnd"], save(area, "dex", damage("landed", dice(2, 6, 1), "acid"))),
       ],
@@ -946,12 +1082,23 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }], ...remind("Speed 0 while Charmed. Ends for a creature that takes damage or that someone uses an action to shake.") },
   },
   "Ice Storm": {
+    // The ground stays difficult.
+    steps: {
+      page: 287,
+      from: [save(area, "dex", halved(dice(2, 10, 1), "bludgeoning"), halved(dice(4, 6), "cold"))],
+      to: [held, save(area, "dex", halved(dice(2, 10, 1), "bludgeoning"), halved(dice(4, 6), "cold"))],
+    },
     effect: { duration: next("source", "end"), ...remind("Mark difficult terrain.") },
   },
   "Illusory Script": {
     effect: { duration: minutes(14400), ...remind("Record authorized readers. Truesight reads the hidden message.") },
   },
   "Imprisonment": {
+    steps: {
+      page: 288,
+      from: [save(creatures(1), "wis", effect("landed"))],
+      to: [save(creatures(1), "wis", effect("landed"), effect("resisted", "successful-save"))],
+    },
     effect: { duration: manual, ...remind("Record release terms and chosen prison until freed.") },
     variants: [
       { name: "Successful save", rules: { duration: minutes(1440), ...remind("Target is immune to Imprisonment from any caster.") } },
@@ -1027,6 +1174,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("A Magic action controls the hand and moves it 30 feet. It can't attack, activate magic items or carry over 10 pounds. Vanishes beyond 30 feet or on recast.") },
   },
   "Magic Circle": {
+    // Magical travel through the circle is tested.
+    steps: {
+      page: 293,
+      from: [held],
+      to: [held, on(["trigger"], save(only(creatures(1), ...OUTSIDERS), "cha"))],
+    },
     effect: { duration: minutes(60), ...remind("Choose direction and creature types.") },
     variants: [
       { name: "Normal", rules: { ...remind("Chosen types can't willingly enter (teleport or planar entry needs a Charisma save), have Disadvantage attacking those inside and can't possess, Charm or Frighten them.") } },
@@ -1038,7 +1191,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     // The soul moves into the container first and tries a body with a later action.
     steps: {
       page: 294,
-      from: [held, on(["cast", "action"], save(humanoids(null), "cha"))],
+      from: [held, save(humanoids(null), "cha"), on(["action"], save(area, "cha"))],
       to: [held, on(["action"], save(humanoids(1), "cha", effect("landed", "trapped-soul"), effect("resisted", "resisted-possession")))],
     },
     effect: { duration: manual, ...remind("In the container: no movement or Reactions, only projecting up to 100 feet. In a host: use its HP, Hit Dice, Str, Dex, Con, Speed and senses. If the host dies, Charisma save against your own DC: success returns you to a container within 100 feet, else you die. When it ends, you die if your body is more than 100 feet away or dead.") },
@@ -1067,11 +1220,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("A Study action with a DC 20 Intelligence (Investigation) check escapes and ends the spell. Returns to the space left or the nearest free one.") },
   },
   "Meld into Stone": {
-    // The damage comes only from breaking the stone.
+    // Only when the stone breaks. How badly decides the damage.
     steps: {
       page: 296,
       from: [held, always(creatures(1), damage("always", dice(6, 6), "force"), damage("always", { flat: { base: 50 } }, "force"), effect("always", "knocked-prone"))],
-      to: [held],
+      to: [held, on(["trigger"], always({ who: "self" }, effect("always", "knocked-prone")))],
     },
     effect: { duration: minutes(480), ...remind("Can't move or see outside; Disadvantage to hear outside; can cast on self. 5 feet of movement leaves and ends it. Expelled Prone with 6d6 Force if the stone no longer fits, 50 Force if destroyed.") },
     variants: [
@@ -1137,6 +1290,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(480), ...remind("Can't be targeted by Divination spells or seen through scrying sensors.") },
   },
   "Nystul's Magic Aura": {
+    steps: {
+      page: 302,
+      from: [always(creatures(1), effect("always"))],
+      to: [always(creatures(1), effect("always", "mask-creature"))],
+    },
     effect: { duration: minutes(1440) },
     variants: [
       { name: "False Aura (Object)", rules: { ...remind("Record apparent school. Thirty daily castings make it last until dispelled.") } },
@@ -1144,6 +1302,16 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Otiluke's Freezing Sphere": {
+    // At once or when a held globe shatters, and what it leaves on water.
+    steps: {
+      page: 302,
+      from: [save(area, "con", halved(dice(10, 6, 1), "cold"))],
+      to: [
+        on(["cast", "trigger"], save(area, "con", halved(dice(10, 6, 1), "cold"))),
+        on(["trigger"], always({ who: "self" }, effect("always", "frozen-surface"))),
+        on(["trigger"], always(area, effect("always", "trapped-swimmer"))),
+      ],
+    },
     effect: { duration: minutes(1), ...remind("Track an unthrown globe separately from ice and trapped swimmers.") },
     variants: [
       { name: "Delayed globe", rules: { ...remind("Explodes as on casting, on impact or after 1 minute.") } },
@@ -1156,6 +1324,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Nothing passes in or out and nothing inside or outside is damaged across it. An action rolls the sphere at half Speed. Disintegrate on it destroys it harmlessly.") },
   },
   "Otto's Irresistible Dance": {
+    // The later save takes the target's own action.
+    steps: {
+      page: 303,
+      from: [save(creatures(1), "wis", effect("landed"))],
+      to: [save(creatures(1), "wis", effect("landed"), effect("resisted", "initial-success")), on(["trigger"], save(affected, "wis", released))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("charmed"), ...remind("All movement is spent dancing in place. Disadvantage on Dexterity saves and attacks; attacks against it have Advantage. It can use an action for a Wisdom save to end the spell.") },
     variants: [
@@ -1199,6 +1373,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("The spell ends on the target when the Temporary HP are gone, and remove what is left when the spell ends. Use the Beast's statistics but keep HP and creature type. No speech, spellcasting or gear.") },
   },
   "Power Word Stun": {
+    steps: {
+      page: 306,
+      from: [{ targets: creatures(1), test: { kind: "hp", atMost: 150 }, results: [effect("landed")] }],
+      to: [{ targets: creatures(1), test: { kind: "hp", atMost: 150 }, results: [effect("landed"), effect("resisted", "above-150-hp")] }],
+    },
     effect: { duration: manual, ...impose("stunned"), ...repeat("con"), ...remind("Lasts until a save ends it.") },
     variants: [
       { name: "Above 150 HP", rules: { duration: next("source", "start"), conditions: [], saves: [], ...remind("Speed zero.") } },
@@ -1235,7 +1414,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Prismatic Wall": {
-    // Near the wall, and then in it: five of the seven layers.
+    // Near the wall, and then in it: one save for each layer, five of which hurt.
     steps: {
       page: 308,
       from: [held, save(creatures(1), "dex", effect("landed")), on(["targetTurnStart"], save(area, "con", effect("landed")))],
@@ -1243,6 +1422,8 @@ export const SPELL_RULES: Record<string, SpellRule> = {
         held,
         on(["enters", "targetTurnStart"], save(area, "con", effect("landed", "nearby"))),
         on(["trigger"], save(area, "dex", halved(dice(12, 6), "fire", "acid", "lightning", "poison", "cold"))),
+        on(["trigger"], save(area, "dex", effect("landed", "indigo"))),
+        on(["trigger"], save(area, "dex", effect("landed", "violet"))),
       ],
     },
     effect: { duration: minutes(10), ...remind("You and designated creatures pass unharmed. Others that see it are tested on coming within 20 feet or starting there. Crossing makes a Dexterity save per layer. Layers are destroyed one at a time, red to violet; track which remain.") },
@@ -1293,6 +1474,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Only creatures that know a language. Telepathy at any distance on the same plane.") },
   },
   "Ray of Enfeeblement": {
+    steps: {
+      page: 311,
+      from: [save(creatures(1), "con", effect("landed"))],
+      to: [save(creatures(1), "con", effect("landed"), effect("resisted", "initial-success"))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...repeat("con"), ...remind("Disadvantage on Strength D20 Tests and subtract 1d8 from damage rolls.") },
     variants: [
@@ -1343,9 +1529,20 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Up to eight Medium or smaller creatures. No attacks or effects cross the portal; occupants see out. Contents drop out when it ends.") },
   },
   "Sanctuary": {
+    // Whoever attacks it is tested.
+    steps: {
+      page: 313,
+      from: [always(creatures(1), effect("always"))],
+      to: [always(creatures(1), effect("always")), on(["trigger"], save(creatures(1), "wis"))],
+    },
     effect: { duration: minutes(1), ...remind("A creature targeting it with an attack roll or damaging spell makes a Wisdom save or picks a new target or loses it. Areas still affect it. Ends if the warded creature makes an attack roll, casts a spell or deals damage.") },
   },
   "Scrying": {
+    steps: {
+      page: 313,
+      from: [save(creatures(1), "wis", effect("landed"))],
+      to: [save(creatures(1), "wis", effect("landed"), effect("resisted", "successful-save"))],
+    },
     concentration: true,
     effect: { duration: minutes(10), ...remind("See and hear through an invisible sensor that stays within 10 feet of the target, or stays put at a location.") },
     variants: [
@@ -1366,11 +1563,16 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     steps: {
       page: 314,
       from: [held],
-      to: [],
+      to: [on(["trigger"], always(creatures(1), effect("always")))],
     },
     effect: { duration: minutes(480), ...remind("Apply only if the recipient blocks this sender. Further attempts by that sender fail.") },
   },
   "Sequester": {
+    steps: {
+      page: 315,
+      from: [always(creatures(1), effect("always"))],
+      to: [always(creatures(1), effect("always", "creature"))],
+    },
     effect: { duration: manual, ...impose("invisible"), ...remind("Can't be targeted by Divination, detected by magic or viewed remotely. Ends on damage or the recorded trigger. Select Creature for suspended animation.") },
     variants: [
       { name: "Creature", rules: { ...impose("invisible", "unconscious") } },
@@ -1398,6 +1600,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: next("target", "start"), ...remind("Block opportunity attacks only.") },
   },
   "Silence": {
+    steps: {
+      page: 316,
+      from: [held, always(area, effect("always", "inside"))],
+      to: [held, on(["cast", "enters"], always(area, effect("always", "inside")))],
+    },
     concentration: true,
     effect: { duration: minutes(10), ...remind("No sound in or through the sphere. Wholly inside: Deafened, immune to Thunder damage and unable to cast with a Verbal component.") },
     variants: [
@@ -1433,6 +1640,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("Understand and speak with Beasts, and use any Influence skill option on them.") },
   },
   "Speak with Dead": {
+    steps: {
+      page: 318,
+      from: [held],
+      to: [always(creatures(1), effect("always"))],
+    },
     effect: { duration: minutes(10), ...remind("Ask up to five questions. The same corpse can't be targeted again for 10 days.") },
   },
   "Speak with Plants": {
@@ -1479,7 +1691,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       { name: "Turn 3", rules: { ...remind("Keep the storm's original expiry. Six different targets: Dexterity save, 10d6 Lightning, half on success.") } },
       { name: "Turn 4", rules: { ...remind("Keep the storm's original expiry. 2d6 Bludgeoning to every creature under the cloud.") } },
       { name: "Turns 5-10", rules: { ...remind("Keep the storm's original expiry. 1d6 Cold each turn. Difficult Terrain, Heavily Obscured, strong wind, no ranged weapon attacks.") } },
-      { name: "Initial failure", rules: { ...impose("deafened"), ...remind("Deafened for as long as the storm lasts. Change the storm's stage at your turn start.") } },
+      { name: "Initial failure", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("deafened"), ...remind("Deafened for as long as the storm lasts. Change the storm's stage at your turn start.") } },
     ],
   },
   "Suggestion": {
@@ -1600,6 +1812,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("Immobile. A Bonus Action by you or an ally withdraws one potion; spellcasting modifier potions (minimum 1), the last ends the spell. Unused potions vanish if recast.") },
   },
   "Tasha's Hideous Laughter": {
+    steps: {
+      page: 331,
+      from: [save(creatures(1, 1), "wis", effect("landed"))],
+      to: [save(creatures(1, 1), "wis", effect("landed")), on(["trigger"], save(affected, "wis", released))],
+    },
     concentration: true,
     effect: { duration: minutes(1), ...impose("prone", "incapacitated"), ...repeat("wis"), ...remind("Repeat Wisdom save with advantage on damage. Prevent standing until released.", "damage") },
   },
@@ -1664,6 +1881,16 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Truesight out to 120 feet.") },
   },
   "Tsunami": {
+    // The wall moves over them, not they into the wall.
+    steps: {
+      page: 336,
+      from: [
+        held,
+        save(area, "str", halved(dice(6, 10), "bludgeoning")),
+        on(["enters"], save(area, "str", damage("landed", dice(5, 10), "bludgeoning"))),
+      ],
+      to: [held, save(area, "str", halved(dice(6, 10), "bludgeoning")), on(["casterTurnStart"], save(area, "str", damage("landed", dice(5, 10), "bludgeoning")))],
+    },
     concentration: true,
     effect: { duration: { kind: "rounds", count: 6, anchor: "source", boundary: "start" }, ...remind("At your turn start the wall and those in it move 50 feet away; Huge or smaller creatures inside or swept into are tested once per round. At the end of that turn of yours it loses 50 feet of height and later rounds lose 1d10 damage, ending at 0 height. Caught creatures need Athletics against the spell DC to move; leaving the wall they fall.") },
   },
@@ -1719,17 +1946,11 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Walks on liquids; a Bonus Action passes into or out of them. A fall goes through the surface. Lava still burns.") },
   },
   "Web": {
-    // The webs burn only when somebody lights them.
-    steps: {
-      page: 340,
-      from: [held, on(["enters", "targetTurnStart"], save(area, "dex", effect("landed", "trapped"))), on(["targetTurnStart"], always(area, damage("always", dice(2, 4), "fire")))],
-      to: [held, on(["enters", "targetTurnStart"], save(area, "dex", effect("landed", "trapped")))],
-    },
     concentration: true,
     effect: { duration: minutes(60), ...remind("Difficult Terrain, Lightly Obscured. Unless anchored between two solid masses or layered across a floor, wall or ceiling, the webs collapse and the spell ends at your next turn start.") },
     variants: [
       { name: "Trapped", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("restrained"), ...remind("Ends on leaving or losing the webs, or an action with Athletics against the spell save DC.") } },
-      { name: "Burning", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...remind("Note when the 5-foot cube caught fire; it burns away 1 round later, so clear it then. A creature starting its turn in the fire takes 2d4 Fire.") } },
+      { name: "Burning", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...remind("Note when the 5-foot cube caught fire; it burns away 1 round later, so clear it then. A creature starting its turn in the fire takes the Fire damage.") } },
     ],
   },
   "Weird": {
@@ -1737,6 +1958,12 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...impose("frightened"), ...repeat("wis"), ...remind("A failed repeat save deals the later Psychic damage.") },
   },
   "Wind Walk": {
+    // The caster travels too. Each can turn back with an action of its own.
+    steps: {
+      page: 341,
+      from: [always(creatures(11), effect("always"))],
+      to: [held, always(creatures(10), effect("always")), on(["trigger"], always(affected, effect("always", "transformation")))],
+    },
     effect: { duration: minutes(480), ...remind("You and up to ten: Fly Speed 300 feet, hover, immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler.") },
     variants: [
       { name: "Transformation", rules: { duration: minutes(1), ...impose("stunned"), ...remind("Reverting from cloud takes this minute Stunned. Returning to cloud also takes a Magic action and a minute, with no stun. The spell's own expiry is unchanged.") } },
@@ -1785,7 +2012,15 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Zone of Truth": {
+    steps: {
+      page: 343,
+      from: [held, on(["enters", "targetTurnStart"], save(area, "cha", effect("landed")))],
+      to: [held, on(["enters", "targetTurnStart"], save(area, "cha", effect("landed", "bound-to-truth")))],
+    },
     effect: { duration: minutes(10), ...remind("A creature is tested again even after an earlier failure. You know the result. A creature that failed can't deliberately lie inside.") },
+    variants: [
+      { name: "Bound to truth", rules: { duration: manual, ...remind("Can't speak a deliberate lie inside the zone. Clear when it ends.") } },
+    ],
   },
 };
 
@@ -1799,6 +2034,24 @@ export function effectOf({ effect, variants, bySlot }: SpellRule): SpellEffect |
   };
 }
 
+/** The effect of a revised spell for a cast at a fixed level, as an item or a monster makes it. Without a level it is the spell's own. */
+export function fixedCastEffect(name: string, castLevel?: number): EffectPreset | undefined {
+  const { concentration = false, ...rule } = SPELL_RULES[name] ?? {};
+  return spellEffectPreset({ name, level: 0, concentration, cast: { steps: [], effect: effectOf(rule) } }, { castLevel });
+}
+
+const amountsOf = (steps: CastStep[]) => steps.flatMap(({ results }) => results.flatMap(result =>
+  "amount" in result && typeof result.amount === "object" ? [result.amount] : [])).flatMap(({ dice: roll, flat }) => [
+  ...(roll ? [`${roll.base}d${roll.sides}`] : []), ...(flat ? [String(flat.base)] : []),
+]);
+
+/** An amount that a correction adds must be one the record prints, so a changed number is never covered by an old row. */
+function printsAdded({ from, to }: Correction, spell: Record<string, unknown>): boolean {
+  const read = new Set(amountsOf(from));
+  const printed = new Set(JSON.stringify(spell.entries ?? []).match(/\b\d+(?:d\d+)?\b/g));
+  return amountsOf(to).every(amount => read.has(amount) || printed.has(amount));
+}
+
 /** What casting an imported spell does: derived from its record, with what SPELL_RULES says about a revised one. */
 export function spellCastOf(spell: Record<string, unknown>): SpellCast {
   const name = asString(spell.name)?.trim() ?? "";
@@ -1806,6 +2059,6 @@ export function spellCastOf(spell: Record<string, unknown>): SpellCast {
   const rule = SPELL_RULES[name];
   const derived = deriveSpellCast(spell, effectOf(rule) ?? null);
   const { steps: correction } = rule;
-  return correction && spell.page === correction.page && isDeepStrictEqual(derived.steps, correction.from)
+  return correction && spell.page === correction.page && isDeepStrictEqual(derived.steps, correction.from) && printsAdded(correction, spell)
     ? { ...derived, steps: correction.to } : derived;
 }

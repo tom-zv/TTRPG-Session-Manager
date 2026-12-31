@@ -50,7 +50,7 @@ async function installCore() {
     "--tsconfig", "server/tsconfig.json", "server/src/imports/5etools/encounterEffects/seed.ts", "--install", "--strict",
   ], { env: { ...process.env, DOTENV_CONFIG_QUIET: "true" } });
   const result = JSON.parse(stdout) as Awaited<ReturnType<typeof installPacks>>;
-  expect(result.installed).toHaveLength(2268);
+  expect(result.installed).toHaveLength(2267);
   expect(result.unavailable.filter(id => id.startsWith("legendaryGroup:"))).toEqual(unavailableGroups);
   return result;
 }
@@ -96,7 +96,7 @@ for (const install of installs) {
     expect(saved).toMatchObject({ id: opened.id, revision: opened.revision + 1, gm: { locallyEdited: true },
       preset: { ...edit.patch, sources: opened.preset.sources } });
     expect(resolveMode(saved)).toMatchObject({ conditions: [], concentration: true, duration: { count: 10 } });
-    expect(resolveMode(saved, "initial-failure")).toMatchObject({ conditions: [{ name: "restrained" }], duration: { count: 10 } });
+    expect(resolveMode(saved, "initial-failure")).toMatchObject({ conditions: [{ name: "restrained" }], concentration: false, duration: { kind: "manual" }, endsWhen: ["sourceConcentrationEnds"] });
     expect((await read("features/protection")).preset.sources).toEqual([{ candidateId: "2024|xphb|feat|protection" }]);
     const orb = await read("items/orb-of-dragonkind");
     expect(orb.preset.sources).toContainEqual({ candidateId: "2024|xdmg|item|orb%20of%20dragonkind/entries/call%20dragons" });

@@ -1,5 +1,6 @@
 import { itemDecisions, type ItemDecision } from "./itemDecisions.js";
 import { childIdentity, sourceIdentity } from "./sourceIdentity.js";
+import { fixedCastEffect } from "../convert/spellRules.js";
 import { decisions } from "./spellDecisions.js";
 import { manual, next, remind } from "./spellVariants.js";
 import type { BuildPack, EffectPack, Outcome } from "./packTypes.js";
@@ -61,13 +62,15 @@ function atSetLevel(text: string, level?: number) {
     .trim();
 }
 
+const levelOf = ({ castLevel }: ItemDecision, label: string) => typeof castLevel === "object" ? castLevel[label] : castLevel;
+
 // A spell cast from an item can have a fixed save DC. Apply it to repeat
 // saves in alternate modes too. Item-only effects have separate authored rules.
-function cast(rules: EffectRules, item: ItemDecision, label: string): EffectRules {
+function cast<T extends EffectRules>(rules: T, item: ItemDecision, label: string): T {
   const dc = item.noDc?.includes(label) ? undefined : item.dc;
   const narrowed = item.narrowed?.[label];
   const reminders = narrowed && rules.reminders ? remind(narrowed).reminders
-    : rules.reminders?.map(entry => ({ ...entry, text: atSetLevel(entry.text, item.castLevel) }))
+    : rules.reminders?.map(entry => ({ ...entry, text: atSetLevel(entry.text, levelOf(item, label)) }))
       .filter(entry => entry.text);
   return {
     ...rules,
@@ -113,19 +116,17 @@ export const buildPack: BuildPack = () => {
         outcomes.set(label, [{ key: spellKey, excluded: spell.excluded }]);
         continue;
       }
-      if (!spell.rules) throw new Error("Missing spell rules for " + label);
+      const effect = fixedCastEffect(spell.name, levelOf(item, label));
+      if (!effect) throw new Error("Missing spell rules for " + label);
       const effectKey = key + "-" + spellKey;
-      // These items cast at a prescribed level. Upcast options from the
-      // general spell are unavailable, as are any explicitly restricted modes.
       const allowed = item.spellModes?.[label];
-      const variants = (spell.modes ?? [])
-        .filter(mode => allowed ? allowed.includes(mode.name) : !mode.name.startsWith("Slot "))
-        .map(({ name, rules }) => ({ name, key: keyOf(name), rules: cast(rules, item, label) }));
+      const variants = (effect.variants ?? []).filter(({ name }) => !allowed || allowed.includes(name))
+        .map(variant => ({ ...variant, rules: cast(variant.rules, item, label) }));
       const description = [item.guidance, item.notes?.[label],
         item.dc && !item.noDc?.includes(label) && "Save DC " + item.dc,
         item.attackBonus && "Spell attack +" + item.attackBonus].filter(Boolean).join(" ");
-      presets.set(effectKey, { name: item.name + " — " + spell.name, category: "Item",
-        ...cast(spell.rules, item, label), ...(description && { description }), ...(variants.length && { variants }) });
+      presets.set(effectKey, { ...cast(effect, item, label), name: item.name + " — " + spell.name, category: "Item",
+        ...(description && { description }), ...(variants.length && { variants }) });
       outcomes.set(label, [{ key: spellKey, effectKey }, ...variants.map(({ key: variantKey }) =>
         ({ key: spellKey + "-" + variantKey, effectKey, variantKey }))]);
     }

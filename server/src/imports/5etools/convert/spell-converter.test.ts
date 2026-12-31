@@ -46,6 +46,17 @@ describe("XPHB spell tag corrections", () => {
   });
 });
 
+test("a cast the format refuses leaves the steps out with a warning, and keeps the effect", () => {
+  const odd = record("Odd Hex", 1, {
+    source: "homebrew", range: { type: "point", distance: { type: "feet", amount: 60 } },
+    duration: [{ type: "timed", duration: { type: "minute", amount: 1 } }],
+    entries: ["One creature you can see within range must succeed on a Wisdom saving throw or take {@damage 3d1} Psychic damage and have the {@condition Stunned|XPHB} condition for the duration."],
+  });
+  const { spell, warnings } = transform5eToolsSpell(odd);
+  expect(spell.cast_rules).toMatchObject({ steps: [], effect: { conditions: [{ name: "stunned" }] } });
+  expect(warnings).toContainEqual(expect.stringMatching(/cast\.steps\.0\.results\.0\.amount\.dice\.sides/));
+});
+
 test.each([
   ["Commune", 251, 252], ["Elemental Weapon", 267, 268], ["Passwall", 304, 303],
 ] as const)("%s uses its heading page for the pinned XPHB record", (name, page, printed) => {

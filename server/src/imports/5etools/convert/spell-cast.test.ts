@@ -68,6 +68,24 @@ describe("deriveSpellCast", () => {
     }]);
   });
 
+  test("a success with a roll of its own", () => {
+    expect(cast([
+      "One creature you can see within range makes a Constitution saving throw. It takes {@damage 6d6} Necrotic damage on a failed save. On a successful save, it takes {@damage 2d6} Necrotic damage.",
+    ]).steps).toEqual([{ targets: one, test: { kind: "save", ability: "con" }, results: [
+      { on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 6, sides: 6 } } },
+      { on: "resisted", kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 2, sides: 6 } } },
+    ] }]);
+  });
+
+  test("a save at a later moment of the area is not one of those it already has", () => {
+    const { steps } = cast([
+      "Thick smoke fills a 20-foot Cube within range for the duration.",
+      "Each creature in the Cube must succeed on a Constitution saving throw or have the {@condition Poisoned|XPHB} condition for the duration.",
+      "A creature that enters the smoke must succeed on a Dexterity saving throw or take {@damage 2d6} Fire damage.",
+    ], { duration: minute });
+    expect(steps.find(({ when }) => when?.includes("enters"))).toMatchObject({ targets: area, test: { kind: "save", ability: "dex" } });
+  });
+
   test("a condition it only mentions, and a list of options, give nothing", () => {
     expect(cast([
       "You mend one broken object within range. A {@condition Blinded|XPHB} creature can't watch it.",

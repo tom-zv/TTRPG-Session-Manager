@@ -36,7 +36,10 @@ export type CastTargets =
     creatureTypes?: string[];
   };
 
-/** One outcome for every test: a hit, a failed save and HP at or under the limit all count as `landed`. */
+/**
+ * One outcome for every test: a hit, a failed save and HP at or under the limit all count as `landed`.
+ * Anyone can choose to fail a save, so a willing target of a spell for the unwilling is marked as failed.
+ */
 export type CastTest =
   | { kind: "attack"; reach: "melee" | "ranged" }
   | { kind: "save"; ability: CastAbility }
@@ -129,8 +132,8 @@ const variants = (key: string, shapes: Record<string, Check>): Check => (value, 
 };
 
 const flag = optional(oneOf(true));
-const names = list((value, path) => when(typeof value === "string" && value.trim() !== "" && value.length <= LIMITS.name && value === value.toLowerCase(),
-  path, `Expected a lower-case name of at most ${LIMITS.name} characters.`), 1);
+const names = list((value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.name && value === value.trim().toLowerCase(),
+  path, `Expected a trimmed lower-case name of at most ${LIMITS.name} characters.`), 1);
 const conditions = list((value, path) => when(isStandardCondition(value), path, "Expected a standard condition."), 1);
 const growing = (min: number, more: Record<string, Check> = {}) => object({ base: whole(min), perLevel: optional(whole(1)), ...more });
 
@@ -211,12 +214,14 @@ const effect = object({
 
 const cast = object({ steps: list(step, 0, LIMITS.steps), effect: optional(effect) }, (value, path) => {
   const { steps, effect: left } = value as unknown as SpellCast;
-  return steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
+  const nobody = steps.flatMap(({ targets: { who } }, index) =>
+    when(left !== undefined || who !== "affected", at(at(at(at(path, "steps"), index), "targets"), "who"), "Without an effect nobody is under it."));
+  return [...nobody, ...steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
     if (found.kind !== "effect") return [];
     const here = at(at(at(at(path, "steps"), index), "results"), place);
     return left === undefined ? [{ path: here, message: "The spell has no effect to leave." }]
       : when(found.variant === undefined || left.variants?.some(({ key }) => key === found.variant) === true, at(here, "variant"), "Unknown variant.");
-  }));
+  }))];
 });
 
 /** Refuses any field, kind or combination the format does not name, and reports every problem by input path. */

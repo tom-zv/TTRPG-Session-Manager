@@ -1,5 +1,5 @@
 import type { SpellTagDB, SpellWriteDB } from "src/api/compendium/spells/types.js";
-import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { validateSpellCast, type SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { SpellCastingUnit, SpellSchool } from "shared/domain/dnd5e/spell.js";
 import { SPELL_CASTING_UNITS } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, fitField, isRecord, unique } from "./primitives.js";
@@ -164,6 +164,16 @@ export function spellOwnLists(spell: FiveEToolsSpell): string[] | undefined {
   return keys.length > 0 ? keys : undefined;
 }
 
+/** A cast read into something the format refuses leaves the steps to the table, and the spell is imported. */
+function readCast(spell: FiveEToolsSpell, warnings: string[]): SpellCast {
+  const derived = spellCastOf(spell);
+  const cast = validateSpellCast(derived, "cast");
+  if (cast.ok) return cast.value;
+  warnings.push(`Left out what the cast does: ${cast.issues.map(issue => `${issue.path} ${issue.message}`).join(" ")}`);
+  const kept = validateSpellCast({ steps: [], ...(derived.effect && { effect: derived.effect }) });
+  return kept.ok ? kept.value : { steps: [] };
+}
+
 // Throws when a required field (name, level, school) is missing or invalid.
 export function transform5eToolsSpell(
   input: FiveEToolsSpell,
@@ -184,9 +194,7 @@ export function transform5eToolsSpell(
   const school = SCHOOLS[asString(spell.school)?.toUpperCase() ?? ""];
   if (!school) throw new Error(`${name}: unknown school ${String(spell.school)}.`);
 
-  const cast = validateSpellCast(spellCastOf(spell), "cast");
-  if (!cast.ok) throw new Error(`${name}: ${cast.issues.map(issue => `${issue.path} ${issue.message}`).join(" ")}`);
-
+  const cast_rules = readCast(spell, warnings);
   const casting = normalizeCastingTime(spell.time, warnings);
   const range = normalizeRange(spell.range, warnings);
   const components = normalizeComponents(spell.components, warnings);
@@ -216,7 +224,7 @@ export function transform5eToolsSpell(
     duration: fitField(normalizeDuration(durations, warnings), 64, "duration", warnings),
     description: moved([components.royalty ? ROYALTY : "", renderSpellEntries(spell.entries, warnings, replacements)].filter(Boolean).join("\n\n")),
     higher_levels: moved(renderHigherLevels(spell.entriesHigherLevel, warnings, replacements)) || null,
-    cast_rules: cast.value,
+    cast_rules,
   };
 
   return { spell: row, tags: buildSpellTags(spell, row, classLookup, warnings), warnings };

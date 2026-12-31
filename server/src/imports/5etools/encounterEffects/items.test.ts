@@ -168,6 +168,7 @@ test("casts use the item's printed values and drop the spell's higher-slot claus
   expect(texts.filter(text => /slot/i.test(text))).toEqual([]);
   // Wave casts Globe of Invulnerability at level 9, so the barrier's base ceiling of 5 is wrong there.
   expect(JSON.stringify(apply("Wave — Globe of Invulnerability").reminders ?? [])).not.toMatch(/level 5/);
+  expect(apply("Wave — Dominate Beast").duration).toEqual(apply("Wand of Binding — Hold Person").duration);
   expect(apply("Cube of Summoning — Summon Beast", "air").reminders?.[0].text).toMatch(/level 5/);
   expect(apply("Cube of Summoning — Summon Beast").description).toMatch(/DC 17.*\+9/);
   expect(apply("Eyes of Charming — Charm Person").description).toMatch(/up to three charges/);

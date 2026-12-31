@@ -111,11 +111,11 @@ test("resisting Scrying blocks that caster for a day without sustaining the sens
 });
 
 test.each([["Entangle", "restrained"], ["Storm of Vengeance", "deafened"]])(
-  "%s links the condition only to initial failures for the area lifetime", (name, condition) => {
+  "%s links the condition only to initial failures, until the caster's concentration ends", (name, condition) => {
     const area = apply(name);
     expect(area).toMatchObject({ conditions: [], duration: { kind: "rounds", count: 10 }, concentration: true });
     expect(apply(name, "initial-failure")).toMatchObject({
-      duration: area.duration, concentration: true, conditions: [{ name: condition }], saves: [],
+      duration: { kind: "manual" }, concentration: false, endsWhen: ["sourceConcentrationEnds"], conditions: [{ name: condition }], saves: [],
       reminders: [{ text: expect.stringMatching(name === "Entangle" ? /action check.*only that recipient/i : /stage.*turn start/i) }],
     });
   },
@@ -187,7 +187,7 @@ test("a burning web cube has no turn-start timer and leaves with the spell", () 
   expect(burning).toMatchObject({
     duration: { kind: "manual" }, concentration: false, endsWhen: ["sourceConcentrationEnds"], conditions: [],
   });
-  expect(burning.reminders?.[0].text).toMatch(/caught fire.*burns away 1 round later.*starting its turn.*2d4 Fire/i);
+  expect(burning.reminders?.[0].text).toMatch(/caught fire.*burns away 1 round later.*starting its turn.*the Fire damage/i);
 });
 
 test("unspent temporary HP from Heroism stay at the end while Polymorph's vanish", () => {

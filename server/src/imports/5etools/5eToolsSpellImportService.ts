@@ -90,8 +90,9 @@ async function writeSpell(
   const registerBook = () => registerOfficialSource(connection, spell.source);
 
   const follow = async (id: number): Promise<Written> => {
-    const overwrites = (stored: SpellLockDB) =>
-      stored.locally_edited || stored.deleted ? options.force === true : !isDeepStrictEqual(stored.official, official);
+    // A forced import also repairs the cast of a spell that nobody edited.
+    const overwrites = (stored: SpellLockDB) => stored.locally_edited || stored.deleted ? options.force === true
+      : !isDeepStrictEqual(stored.official, official) || options.force === true && !isDeepStrictEqual(stored.spell.cast_rules, official.cast);
     // A forced import can undo a rename. Its references are locked before the spell, as in the app.
     const before = await readSpellForWrite(connection, id);
     const rename = before && !before.deleted && overwrites(before) ? await planSpellRename(connection, id, before.spell, spell) : null;

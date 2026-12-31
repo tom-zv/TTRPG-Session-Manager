@@ -1,3 +1,4 @@
+import { fixedCastEffect } from "../convert/spellRules.js";
 import { decisions } from "./spellDecisions.js";
 import { minutes, remind } from "./spellVariants.js";
 import type { EffectRules } from "shared/DTO/effects/types.js";
@@ -8,7 +9,7 @@ const slug = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")
 
 const spells = new Map(decisions.map(spell => [spell.name.toLowerCase(), spell]));
 
-function fixedSaves(rules: EffectRules, dc?: number): EffectRules {
+function fixedSaves<T extends EffectRules>(rules: T, dc?: number): T {
   if (!dc || !rules.saves) return { ...rules };
   return { ...rules, saves: rules.saves.map(save => save.dc.kind === "sourceDC"
     ? { ...save, dc: { kind: "fixed", value: dc } } : save) };
@@ -30,7 +31,7 @@ function countsAtLevel(text: string, level?: number) {
 }
 
 // Creature casts never choose a slot, so settle the spell's slot advice.
-function fixedLevel(rules: EffectRules, level?: number): EffectRules {
+function fixedLevel<T extends EffectRules>(rules: T, level?: number): T {
   if (!rules.reminders) return rules;
   return { ...rules, reminders: rules.reminders.flatMap(reminder => {
     const text = countsAtLevel(reminder.text, level).trim();
@@ -69,24 +70,24 @@ export const buildPack: BuildPack = () => {
         outcomes.push({ key, excluded: spell.excluded });
         continue;
       }
-      if (!spell.rules) throw new Error("Missing rules for " + cast.name);
+      const effect = fixedCastEffect(spell.name, cast.level);
+      if (!effect) throw new Error("Missing rules for " + cast.name);
       const effectKey = abilityKey + "-" + key;
-      const rules = fixedLevel(fixedSaves(spell.rules, decision.dc), cast.level);
+      const rules = fixedLevel(fixedSaves(effect, decision.dc), cast.level);
       if (cast.day) rules.duration = minutes(1440);
-      if (cast.name === "dominate person" && cast.level === 8) rules.duration = minutes(480);
       if (cast.name === "shapechange") rules.concentration = false;
       if (cast.name === "shapechange" || cast.name === "wish" || (cast.name === "charm person" || cast.name === "charm monster") && cast.day) {
         if (!cast.guidance) throw new Error("Missing casting exception for " + label);
         rules.reminders = remind(cast.guidance).reminders;
       }
-      const variants = (spell.modes ?? []).filter(mode => !mode.name.startsWith("Slot ")).map(mode =>
-        ({ name: mode.name, key: slug(mode.name), rules: fixedLevel(fixedSaves(mode.rules, decision.dc), cast.level) }));
+      const variants = (effect.variants ?? []).map(variant =>
+        ({ ...variant, rules: fixedLevel(fixedSaves(variant.rules, decision.dc), cast.level) }));
       const limit = cast.level && targetSpells[cast.name] ? cast.level - targetSpells[cast.name] + 1 : 0;
       const description = [decision.dc && "Save DC " + decision.dc, cast.level && "Level " + cast.level,
         limit > 1 && `Targets up to ${limit} creatures`,
         cast.guidance].filter(Boolean).join(". ");
-      effects.push({ key: effectKey, preset: { name: label + " — " + spell.name, category: "Monster", sources,
-        ...rules, ...(description && { description }), ...(variants.length && { variants }) } });
+      effects.push({ key: effectKey, preset: { ...rules, name: label + " — " + spell.name, category: "Monster", sources,
+        ...(description && { description }), ...(variants.length && { variants }) } });
       outcomes.push({ key, effectKey }, ...variants.map(({ key: variantKey }) =>
         ({ key: key + "-" + variantKey, effectKey, variantKey })));
     }

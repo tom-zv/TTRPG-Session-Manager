@@ -19,8 +19,8 @@ export interface ItemDecision {
   attackBonus?: number;
   /** Replaces a spell's reminder where the item narrows who it covers. */
   narrowed?: Record<string, string>;
-  /** Level the item casts at, where the casting mentions its statistics. */
-  castLevel?: number;
+  /** The level it casts at, for all its spells or by spell. Without one a spell is cast at its own level. */
+  castLevel?: number | Record<string, number>;
   excluded?: string;
   // Nested paths are relative to the family or the specific. A mapped
   // heading selects a track or the listed spells, not every sibling power.
@@ -390,7 +390,7 @@ export const itemDecisions: ItemDecision[] = [
     track("Missing pages", minutes(1440), "Check opening hazard until pages regenerate."),
     track("Magic Circle", minutes(420), "Fiends only: cast at level 9, and the Fiend saves with Disadvantage (DC 20 from the book)."),
     track("Planar Binding", minutes(527040), "Fiends only: cast at level 9, and the Fiend saves with Disadvantage (DC 20 from the book). Record a year and a day."),
-  ], spells: ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"], castLevel: 6, dc: 20, notes: { "magic circle": "Naming only Fiends, use the book's Magic Circle mode instead (level 9).", "planar binding": "Targeting a Fiend, use the book's Planar Binding mode instead (level 9)." }, sections: { "containment": ["Containment", "Possession", "Possession resisted"], "destroying the demonomicon": ["Missing pages"], "ensnarement": ["Magic Circle", "Planar Binding"], "spells": ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"] }, skipped: ["abyssal lore", "fiendish scourging", "random properties"] },
+  ], spells: ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"], castLevel: { "summon fiend": 6 }, dc: 20, notes: { "magic circle": "Naming only Fiends, use the book's Magic Circle mode instead (level 9).", "planar binding": "Targeting a Fiend, use the book's Planar Binding mode instead (level 9)." }, sections: { "containment": ["Containment", "Possession", "Possession resisted"], "destroying the demonomicon": ["Missing pages"], "ensnarement": ["Magic Circle", "Planar Binding"], "spells": ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"] }, skipped: ["abyssal lore", "fiendish scourging", "random properties"] },
   { name: "Detailed, life-sized dragonborn skull cast in electrum", excluded: mundane },
   { name: "Diamond", excluded: passive },
   { name: "Dimensional Shackles", tracks: [
@@ -1180,7 +1180,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Staff of Striking", excluded: passive, skipped: ["regaining charges"] },
   { name: "Staff of Swarming Insects", tracks: [
     track("Insect Cloud", minutes(10), "30-foot Emanation is Heavily Obscured for others. A strong wind disperses it and ends the effect."),
-  ], spells: ["giant insect", "insect plague"], castLevel: 4, sections: { "insect cloud": ["Insect Cloud"], "spells": ["giant insect", "insect plague"] }, skipped: ["regaining charges"] },
+  ], spells: ["giant insect", "insect plague"], castLevel: { "giant insect": 4 }, sections: { "insect cloud": ["Insect Cloud"], "spells": ["giant insect", "insect plague"] }, skipped: ["regaining charges"] },
   { name: "Staff of the Adder", tracks: [
     track("Adder", minutes(1), "Snake head attacks while animate. AC 15, HP 20, immune to Poison and Psychic. At 0 HP the staff is destroyed. Reverting by Bonus Action restores its HP."),
   ] },
@@ -1289,7 +1289,7 @@ export const itemDecisions: ItemDecision[] = [
     track("Turning to stone", manual, "On repeat failure replace restraint with petrification.", { conditions: conditions("restrained"), saves: repeat("con", 15, { onFailure: "manual" }) }),
     track("Stone", manual, "Petrified until Greater Restoration or similar magic frees it.", { conditions: conditions("petrified") }),
   ], spells: ["darkness", "faerie fire", "fireball", "gust of wind", "invisibility", "lightning bolt", "polymorph", "slow", "stinking cloud"], dc: 15, notes: { "gust of wind": "The line runs from you to the chosen point, up to 120 feet.", invisibility: "Only you can be targeted.", polymorph: "Target the creature closest to the point. d4: 1 Black Bear, 2 Giant Wasp, 3-4 Frog." }, skipped: ["regaining charges"] },
-  { name: "Wave", spells: ["dominate beast", "globe of invulnerability"], dc: 20, castLevel: 9, notes: { "dominate beast": "Only a Beast with a Swim Speed.", "globe of invulnerability": "Cast at level 9: blocks spells of level 8 and lower." }, noDc: ["globe of invulnerability"], sections: { "aquatic command": ["dominate beast"], "globe of invulnerability": ["globe of invulnerability"] }, skipped: ["combat ready", "destroying wave", "personality", "sentience", "underwater adaptation"] },
+  { name: "Wave", spells: ["dominate beast", "globe of invulnerability"], dc: 20, castLevel: { "globe of invulnerability": 9 }, notes: { "dominate beast": "Only a Beast with a Swim Speed.", "globe of invulnerability": "Cast at level 9: blocks spells of level 8 and lower." }, noDc: ["globe of invulnerability"], sections: { "aquatic command": ["dominate beast"], "globe of invulnerability": ["globe of invulnerability"] }, skipped: ["combat ready", "destroying wave", "personality", "sentience", "underwater adaptation"] },
   { name: "Well of Many Worlds", tracks: [
     track("Portal", manual, "Track connection until folded. Roll reuse delay."),
   ] },
