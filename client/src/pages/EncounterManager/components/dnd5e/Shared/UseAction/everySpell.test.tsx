@@ -171,9 +171,12 @@ async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise
 }
 
 describe.skipIf(spells.length === 0)("every imported spell can be cast from what its form shows", () => {
-  test.each([["the GM", true, false], ["a player", false, false], ["the GM later on", true, true]] as const)("by %s", async (_, gm, later) => {
+  // In parts, so that a busy machine reaches no time limit.
+  const parts = [0, 1, 2].flatMap(part => ([["the GM", true, false], ["a player", false, false], ["the GM later on", true, true]] as const)
+    .map(([who, gm, later]) => ({ who, gm, later, part })));
+  test.each(parts)("by $who, part $part", async ({ gm, later, part }) => {
     const failed: Record<string, string> = {};
-    for (const spell of spells) for (const moment of later ? laterMoments(spell.cast) : [undefined]) {
+    for (const spell of spells.filter((_, index) => index % 3 === part)) for (const moment of later ? laterMoments(spell.cast) : [undefined]) {
       const wrong = await attempt(spell, gm, moment);
       if (wrong) failed[[spell.name, spell.source, moment].join(" ")] = wrong;
     }
