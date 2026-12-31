@@ -1,0 +1,60 @@
+import { describe, expect, test } from "vitest";
+import { validateSpellCast, type SpellCast } from "./spellCast.js";
+
+const minutes = (count: number) => ({ kind: "minutes", count, anchor: "source", boundary: "start" }) as const;
+const bolt: SpellCast = {
+  steps: [{
+    targets: { who: "creatures", count: { base: 1, perLevel: 1 }, repeat: true },
+    test: { kind: "attack", reach: "ranged" },
+    results: [
+      { on: "landed", kind: "damage", damageTypes: ["fire", "cold"], amount: { dice: { base: 2, sides: 6, perLevel: 1 }, flat: { base: 3 } }, half: true },
+      { on: "landed", kind: "effect", variant: "slow" },
+    ],
+  }, {
+    when: ["cast", "enters", "targetTurnEnd"],
+    targets: { who: "affected" },
+    test: null,
+    results: [{ on: "always", kind: "heal", amount: "byHand" }],
+  }],
+  effect: {
+    duration: minutes(1),
+    variants: [{ key: "slow", name: "Slow", rules: { conditions: [{ name: "restrained" }] } }],
+    bySlot: [{ from: 3, duration: minutes(60) }, { from: 5, concentration: false }],
+  },
+};
+const { effect } = bolt;
+const [step] = bolt.steps;
+const paths = (input: unknown) => {
+  const result = validateSpellCast(input, "cast");
+  return result.ok ? [] : result.issues.map(issue => issue.path);
+};
+
+describe("validateSpellCast", () => {
+  test("accepts a cast with several results, a step that comes back and an effect, and one that leaves nothing to record", () => {
+    expect(paths(bolt)).toEqual([]);
+    expect(paths({ steps: [] })).toEqual([]);
+  });
+
+  test.each([
+    ["a field it does not know", { ...bolt, note: "x" }, "cast.note"],
+    ["a kind it does not know", { steps: [{ ...step, results: [{ on: "landed", kind: "push" }] }] }, "cast.steps.0.results.0.kind"],
+    ["a field of another kind", { effect, steps: [{ ...step, test: { kind: "save", ability: "wis", reach: "melee" } }] }, "cast.steps.0.test.reach"],
+    ["zero dice", { steps: [{ ...step, results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 0, sides: 6 } } }] }] }, "cast.steps.0.results.0.amount.dice.base"],
+    ["an empty amount", { steps: [{ ...step, results: [{ on: "landed", kind: "heal", amount: {} }] }] }, "cast.steps.0.results.0.amount"],
+    ["the cast named as the only moment", { effect, steps: [{ ...step, when: ["cast"] }] }, "cast.steps.0.when"],
+    ["a moment named twice", { effect, steps: [{ ...step, when: ["enters", "enters"] }] }, "cast.steps.0.when"],
+    ["an effect the spell does not have", { steps: [step] }, "cast.steps.0.results.1"],
+    ["a variant the effect does not have", { effect: { duration: effect?.duration }, steps: [step] }, "cast.steps.0.results.1.variant"],
+    ["an effect without a duration", { steps: [], effect: { conditions: [{ name: "prone" }] } }, "cast.effect.duration"],
+    ["a condition the effect engine does not know", { steps: [], effect: { ...effect, conditions: [{ name: "sleepy" }] } }, "cast.effect.conditions"],
+    ["slot levels out of order", { steps: [], effect: { ...effect, bySlot: [{ from: 5 }, { from: 3 }] } }, "cast.effect.bySlot.1.from"],
+    ["concentration switched on", { steps: [], effect: { ...effect, bySlot: [{ from: 5, concentration: true }] } }, "cast.effect.bySlot.0.concentration"],
+    ["a step that does nothing", { steps: [{ ...step, test: null, results: [] }] }, "cast.steps.0.results"],
+    ["an outcome without a test", { effect, steps: [{ ...step, test: null, results: [{ on: "landed", kind: "effect" }] }] }, "cast.steps.0.results.0.on"],
+    ["half damage from a Hit Point limit", { effect, steps: [{ ...step, test: { kind: "hp", atMost: 50 } }] }, "cast.steps.0.results.0.half"],
+    ["a repeat without a number of targets", { effect, steps: [{ ...step, targets: { who: "creatures", count: null, repeat: true } }] }, "cast.steps.0.targets.repeat"],
+    ["a choice of one condition without the conditions", { steps: [{ ...step, results: [{ on: "always", kind: "end", one: true }] }] }, "cast.steps.0.results.0.one"],
+  ])("refuses %s", (_, input, path) => {
+    expect(paths(input)).toEqual([path]);
+  });
+});
