@@ -22,7 +22,8 @@ export type EffectPick = {
   actorScope?: string;
   installed?: EffectOffer;
   suggestion?: EffectSuggestion;
-  variantKey?: string;
+  /** Null when the effect itself was chosen, absent while nothing was. */
+  variantKey?: string | null;
   /** The slot of a spell, when it is not the spell's own level. */
   castLevel?: number;
   /** The source was changed since, and what the new one offers for this effect is not known yet. */

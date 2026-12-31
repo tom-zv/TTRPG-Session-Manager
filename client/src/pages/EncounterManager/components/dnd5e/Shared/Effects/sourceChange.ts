@@ -53,6 +53,6 @@ export function settleSource(editor: Editor, actorScope: string, suggested: Effe
   const next = movedPick(pick, actorScope, suggested, library);
   if (next) return { ...editor, pick: next };
   const preset = offeredPreset(pick.installed, pick.castLevel);
-  const resolved = resolveEffectSnapshot(preset, pick);
+  const resolved = resolveEffectSnapshot(preset, { variantKey: pick.variantKey ?? undefined, overrides: pick.overrides });
   return { ...editor, pick: undefined, unusable: { name: preset.name, duration: resolved.ok ? resolved.value.duration : pick.overrides.duration } };
 }

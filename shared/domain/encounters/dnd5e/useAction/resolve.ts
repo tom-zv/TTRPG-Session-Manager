@@ -1,3 +1,4 @@
+import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { CastResult, CastStep, CastTest, SpellCast } from "../../../dnd5e/spellCast.js";
 import type { DnD5eEntityState } from "../entity.js";
 import { publicIdentityOf, type IdentityProfile } from "../publicIdentity.js";
@@ -79,8 +80,9 @@ export const stepsOf = ({ steps }: SpellCast, { kind }: UsePayment) =>
 /**
  * The variants the table chooses from beside the effect itself. None where the results name their own parts.
  * `asked`: the effect alone says too little to be meant by default. One that imposes a condition is.
+ * An effect applied by hand has no steps, so there the table names every part itself.
  */
-export function variantsOf({ steps, effect }: SpellCast): { variants: { key: string; name: string }[]; asked: boolean } | undefined {
+export function variantsOf({ steps, effect }: Pick<SpellCast, "steps"> & { effect?: Pick<EffectPreset, "conditions" | "variants"> }): { variants: { key: string; name: string }[]; asked: boolean } | undefined {
   const named = steps.some(({ results }) => results.some(row => row.kind === "effect" && row.variant !== undefined));
   return !effect?.variants || named ? undefined : { variants: effect.variants, asked: !effect.conditions?.length };
 }

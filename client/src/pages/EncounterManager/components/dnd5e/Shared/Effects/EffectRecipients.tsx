@@ -10,7 +10,7 @@ import styles from "./StatusPicker.module.css";
 
 /** The conditions a choice puts on somebody, as far as it is complete enough to say. */
 export function pickedConditions({ installed, custom, variantKey, overrides }: EffectPick, implied: boolean) {
-  const resolved = resolveEffectSnapshot(installed?.preset ?? custom, { variantKey, overrides });
+  const resolved = resolveEffectSnapshot(installed?.preset ?? custom, { variantKey: variantKey ?? undefined, overrides });
   return resolved.ok ? [...activeConditions(resolved.value, implied)] : [];
 }
 

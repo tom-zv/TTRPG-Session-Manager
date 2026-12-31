@@ -239,6 +239,37 @@ test("a search finds a spell beside a library effect with the same ID, and a hig
   } }] });
 });
 
+test("a spell in parts asks for the effect itself or a part", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const { user } = await board(true, snapshot);
+  const duration = { kind: "minutes", count: 1, anchor: "source", boundary: "start" };
+  const gloom = { kind: "spell", id: 51, revision: 1, origin: "imported", source: "XPHB", level: 1,
+    preset: { name: "Gloom", duration, variants: [{ key: "worse", name: "Worse", rules: { duration, conditions: [{ name: "poisoned" }] } }] } };
+  server.use(http.get("/api/dnd5e/effects", () => json([gloom])));
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(await screen.findByText("Gloom"));
+  expect(screen.getByLabelText("Effect")).toHaveDisplayValue("Choose…");
+  expect(screen.getByText("Choose the effect.")).toBeInTheDocument();
+  expect(applyButton()).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("Effect"), "Worse");
+  expect(applyButton()).toBeEnabled();
+  await user.selectOptions(screen.getByLabelText("Effect"), "Gloom");
+  await user.click(applyButton());
+  expect(request()).toMatchObject({ requestedEvents: [{ values: { effect: { kind: "spell", id: 51, revision: 1 }, targets: [{ instanceId: 0 }] } }] });
+  expect(JSON.stringify(request())).not.toContain("variantKey");
+});
+
+test("a spell whose effect imposes a condition starts on the effect itself", async () => {
+  const { user } = await board();
+  const duration = { kind: "manual" };
+  server.use(http.get("/api/dnd5e/effects", () => json([{ kind: "spell", id: 52, revision: 1, origin: "imported", source: "XPHB", level: 1,
+    preset: { name: "Slumber", duration, conditions: [{ name: "incapacitated" }], variants: [{ key: "worse", name: "Worse", rules: { duration, conditions: [{ name: "unconscious" }] } }] } }])));
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(await screen.findByText("Slumber"));
+  expect(screen.getByLabelText("Effect")).toHaveDisplayValue("Slumber");
+});
+
 test("losing a projected source at the same revision removes the preview and blocks the old command", async () => {
   const { user, queryClient } = await board();
   const linked = { ...bless, sourceLinks: [{ kind: "item", id: 7 }],
@@ -337,7 +368,7 @@ test.each(["library", "suggestion", "variant"])("%s applies the reviewed DC even
   await user.click(button("Conditions and effects for Seren"));
   if (path !== "library") await screen.findByText(/^Suggested for/);
   await user.click((await screen.findAllByText("Sleep"))[0]);
-  if (path === "variant") await user.selectOptions(screen.getByLabelText("Variant"), "deep");
+  if (path === "variant") await user.selectOptions(screen.getByLabelText("Variant"), "Deep");
   const field = screen.getByLabelText("WIS DC");
   expect(field).toHaveValue(path === "suggestion" ? 17 : null);
   expect(applyButton()).toHaveProperty("disabled", path !== "suggestion");
@@ -1177,13 +1208,13 @@ async function reviewed() {
 test("untouched defaults follow the new source and what was changed stays", async () => {
   const { user } = await reviewed();
   expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
-  expect(screen.getByLabelText("Variant")).toHaveValue("long");
+  expect(screen.getByLabelText("Variant")).toHaveDisplayValue("Long");
   expect(screen.getByLabelText("Concentration")).toBeChecked();
   await user.selectOptions(screen.getByLabelText("Save ability"), "con");
   await user.click(within(screen.getByRole("group", { name: "Target’s next turn" })).getByRole("button", { name: "End" }));
   await source(user, "4");
   expect(await screen.findByLabelText("CON DC")).toHaveValue(13);
-  expect(screen.getByLabelText("Variant")).toHaveValue("");
+  expect(screen.getByLabelText("Variant")).toHaveDisplayValue("Base");
   expect(screen.getByLabelText("Concentration")).not.toBeChecked();
   expect(screen.getByText("End of Lookout 7’s next turn")).toBeVisible();
   await user.click(applyButton());

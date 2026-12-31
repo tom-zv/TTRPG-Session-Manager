@@ -7,6 +7,7 @@ import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/ef
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { STANDARD_CONDITIONS, isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { hasUnknownSource } from "shared/domain/encounters/dnd5e/view.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
@@ -73,8 +74,12 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   actor?: DnD5eEntity; write: ReturnType<typeof useEffectWrite>;
 }) {
   const { viewer, members, editor: { source } } = board;
-  const { installed, custom, suggestion, variantKey, castLevel, overrides } = pick;
+  const { installed, custom, suggestion, castLevel, overrides } = pick;
+  const variantKey = pick.variantKey ?? undefined;
   const preset = installed ? offeredPreset(installed, castLevel) : custom!;
+  // For a spell the same question as in its form: the effect itself or a part of it.
+  const choice = installed?.kind === "spell" ? variantsOf({ steps: [], effect: preset }) : undefined;
+  const unchosen = !!choice?.asked && pick.variantKey === undefined;
   const saveName = pick.saveName ?? "";
   const { favorites, toggleFavorite } = useEffectLists(viewer.userId);
   const favorite = !!installed && favorites.includes(effectKey(installed));
@@ -130,6 +135,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   const missingSource = !actor && (saves.some(save => save.anchor === "source") || (duration.kind !== "manual" && duration.anchor === "source"));
   const problem = custom && !custom.name.trim() ? "Name the effect."
     : invalidDefaults ? "Review the character defaults."
+    : unchosen ? "Choose the effect."
     : missingSource ? "Choose a source combatant or change the turn timing."
     : "count" in duration && !duration.count ? "Enter a round count."
     : lostAnchor ? "Choose an available combatant for each turn."
@@ -182,9 +188,13 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
           {STANDARD_CONDITIONS.filter(code => code !== "exhaustion").map(code => <option key={code} value={code}>{titleCase(code)}</option>)}
         </select></label>
       </>}
-      {!!preset.variants?.length && <label>Variant <select value={variantKey ?? ""} onChange={event => reset({ castLevel, variantKey: event.target.value || undefined })}>
-        <option value="">Base</option>
-        {preset.variants.map(v => <option key={v.key} value={v.key}>{v.name}</option>)}
+      {!!preset.variants?.length && <label>{choice ? "Effect" : "Variant"} <select value={unchosen ? "" : String(preset.variants.findIndex(({ key }) => key === variantKey))} onChange={event => {
+        const key = preset.variants![Number(event.target.value)]?.key;
+        reset({ castLevel, variantKey: key ?? (choice ? null : undefined), ...(choice && key === undefined && { usePresetDefaults: undefined }) });
+      }}>
+        {unchosen && <option value="" disabled>Choose…</option>}
+        <option value="-1">{choice ? preset.name : "Base"}</option>
+        {preset.variants.map((v, index) => <option key={v.key} value={index}>{v.name}</option>)}
       </select></label>}
       <CastLevel effect={installed} value={castLevel} change={next => choose({ ...pick, castLevel: next, concentration: undefined, replaces: undefined,
         overrides: { ...overrides, duration: undefined, concentration: undefined } })} />
