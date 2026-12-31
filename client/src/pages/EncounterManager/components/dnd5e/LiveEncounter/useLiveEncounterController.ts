@@ -193,11 +193,12 @@ export function useLiveEncounterController({
   const [activityRequest, setActivityRequest] = useState(0);
   const showActivity = useCallback(() => setActivityRequest(count => count + 1), []);
   // Work a dropped connection canceled, said once the board is back too.
-  const [retiredNote, setRetiredNote] = useState<string>();
-  const noteRetired = useCallback((text: string) => setRetiredNote(text), []);
+  // `kept`: it comes back with the board.
+  const [{ text: retiredNote, kept: unsentKept } = {}, setRetired] = useState<{ text: string; kept: boolean }>();
+  const noteRetired = useCallback((text?: string, kept = false) => setRetired(text === undefined ? undefined : { text, kept }), []);
   useEffect(() => {
     if (!retiredNote) return;
-    const timer = setTimeout(() => setRetiredNote(undefined), 8000);
+    const timer = setTimeout(() => setRetired(undefined), 8000);
     return () => clearTimeout(timer);
   }, [retiredNote]);
 
@@ -1058,6 +1059,8 @@ export function useLiveEncounterController({
     // A use without an answer has its own words, which stay until they are read.
     commandError: uses.lost && commandError === UNCONFIRMED_ACTION ? null : commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     undoing, undoOf, mayRead, losses, lastSendOperation, lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
+    /** What a reconnecting board says of work that was not sent. */
+    pausedText: !retiredNote ? "Changes paused." : unsentKept ? "Your unsent action comes back." : "Unsent actions canceled.",
     playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, runsEntity, outOfDate, controlsHeld, reconnecting, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
     observer, targets, uses, saves, turnReview: turnReview.view, pendingSaves: turnReview.pending, movedNote: turnReview.moved, newChecks: checkNotice.checks,
     /** Everything the notice over the bar says has been read. The work itself stays. */

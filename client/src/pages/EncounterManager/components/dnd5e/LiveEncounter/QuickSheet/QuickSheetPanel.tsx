@@ -63,7 +63,7 @@ export type QuickSheetPanelProps = {
   /** The board's connection is lost: this panel carries the one visible status, with the Reconnect action. */
   boardOffline?: boolean;
   /** Work this player had not sent was dropped with the connection. */
-  unsentCanceled?: boolean;
+  pausedText?: string;
   onReconnect?: () => void;
   /** The board's part of this sheet's named reactions. */
   reaction?: BoardReaction;
@@ -88,7 +88,7 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, reaction, turnMarks, admitted, paused, onUse, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, pausedText = "Changes paused.", reaction, turnMarks, admitted, paused, onUse, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
@@ -198,7 +198,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
     // The open sheet carries the player's one reconnect line, so the board and its End Turn do not move under it.
     const playerNotice = !binding.ready || boardOffline ? (
       <p className={styles.reconnecting} role="status">
-        <span>{unsentCanceled ? "Reconnecting… Unsent actions canceled." : "Reconnecting… Changes paused."}</span>
+        <span>Reconnecting… {pausedText}</span>
         {boardOffline && onReconnect && <Button size="sm" variant="secondary" onClick={onReconnect}>Reconnect</Button>}
       </p>
     ) : undefined;

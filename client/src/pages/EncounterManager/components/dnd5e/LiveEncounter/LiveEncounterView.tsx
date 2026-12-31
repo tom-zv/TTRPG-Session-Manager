@@ -363,7 +363,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
       severalControlled={controller.sourceCombatants.length > 1}
       boardOffline={isPlayerBoard ? controller.reconnecting : connectionLost}
       onReconnect={reconnect}
-      unsentCanceled={!!controller.retiredNote}
+      pausedText={controller.pausedText}
       admitted={controller.sheetAdmitted}
       paused={isPlayerBoard && controller.outOfDate}
       onUse={effectBoard.openSheetUse(openQuickSheetPanel.entity)}
@@ -502,7 +502,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
 
         {controller.reconnecting && isPlayerBoard && !controller.unavailable && !sheetOwnsStatus ? (
           <p role="status" className={styles.reconnecting}>
-            <span>{controller.retiredNote ? "Reconnecting… Unsent actions canceled." : "Reconnecting… Changes paused."}</span>
+            <span>Reconnecting… {controller.pausedText}</span>
             {reconnect && <button type="button" className="btn btn-secondary" onClick={reconnect}>Reconnect</button>}
           </p>
         ) : connectionLost && !(sheetOwnsStatus) ? (

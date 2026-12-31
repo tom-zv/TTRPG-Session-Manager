@@ -12,7 +12,7 @@ import { SheetActionContext, type SheetAction } from "src/app/contexts/SheetActi
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
-import { useKeptUse } from "../../../../hooks/useKeptUse.js";
+import { keepsAll, useKeptUse } from "../../../../hooks/useKeptUse.js";
 import { useCombatTargets, withoutSuggestion, type HitLink, type UseOpening } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import type { UsePick } from "../UseAction/useDraft.js";
@@ -112,13 +112,18 @@ export function replacedHold({ effects, viewer, members, basis }: Board, source:
     const member = members.find(m => m.instanceId === instanceId) ?? basis?.entities.find(m => m.instanceId === instanceId);
     return member ? memberLabel(member, true) : "someone no longer here";
   };
-  const ends = held.applications.map(({ id, recipients }) => {
-    const app = effects.applications.find(candidate => candidate.id === id)!;
-    return `${shownSpellName(viewer, members, app)} on ${app.recipients.filter(r => recipients.includes(r.id)).map(r => name(r.instanceId)).join(", ")}`;
-  });
+  // A spell can be on its caster and, as another effect, on those it caught. It is one spell to read.
+  const on = new Map<string, Set<string>>();
+  for (const { id, recipients } of held.applications) {
+    const app = effects.applications.find(candidate => candidate.id === id)!, spell = shownSpellName(viewer, members, app);
+    on.set(spell, new Set([...on.get(spell) ?? [], ...app.recipients.filter(r => recipients.includes(r.id)).map(r => name(r.instanceId))]));
+  }
+  const ends = [...on].map(([spell, names]) => `${spell} on ${[...names].join(", ")}`);
   const description = [...(held.manual ? ["manual concentration"] : []), ...ends].join(" and ");
   return { held, description, ends: `Replacing ends ${description}.` };
 }
+
+const CONTROL_LOST = "You no longer control a combatant here. Your unsent action was canceled.";
 
 // Keep the editor beside the board draft during transient roster/template reloads.
 /** `covered`: a player's phone shows something else in the board's place, so no draft can be reached on it. */
@@ -144,21 +149,31 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     if (gone && anything) revoke();
   }, [gone, anything, revoke]);
   // A player who loses control of the combatant they acted as keeps no draft that could come back. Without a board
-  // nothing is known about it. A dropped connection retires what was not sent too, and what was set aside.
+  // nothing is known about it. A dropped connection retires what was not sent too, and what was set aside. A use of
+  // those is put back once the board was read again, on the way a reload of the page takes. Nothing is sent by itself.
   // A send without an answer stays: it may have applied, and its draft still has to be checked.
   const controlLost = isPlayerBoard && !!encounter && !isHistory && !isBootstrapping && !controller.checkingRun && hideHpActions;
   const retiring = !gone && playerTargets.retirable && (isPlayerBoard && !isHistory && connectionLost ? "connection" : controlLost ? "control" : undefined);
-  const { unsent } = playerTargets;
+  const { unsent } = playerTargets, returns = retiring === "connection" && unsent && keepsAll(playerTargets);
+  const [away, setAway] = useState(false);
   const noteRetired = controller.noteRetired;
   useEffect(() => {
     if (!retiring) return;
     retire();
     setEditor(withoutSuggestion);
     if (!unsent) return;
-    noteRetired(retiring === "control" ? "You no longer control a combatant here. Your unsent action was canceled."
-      : "Connection lost. Your unsent action was canceled.");
+    if (returns) setAway(true);
+    noteRetired(retiring === "control" ? CONTROL_LOST : returns ? "Connection lost. Your unsent action comes back once you are connected again."
+      : "Connection lost. Your unsent action was canceled.", returns);
     if (retiring === "control") headingRef.current?.focus();
-  }, [retiring, unsent, retire, noteRetired, headingRef]);
+  }, [retiring, unsent, returns, retire, noteRetired, headingRef]);
+  // It has nowhere to come back to.
+  const stays = away && (gone || controlLost);
+  useEffect(() => {
+    if (!stays) return;
+    setAway(false);
+    noteRetired(controlLost ? CONTROL_LOST : undefined);
+  }, [stays, controlLost, noteRetired]);
   // What cannot be reached any more is set aside, never canceled. With another action already waiting it stays open.
   const stranded = covered && !!playerTargets.draft && !playerTargets.draft.pending && !playerTargets.draft.blocked;
   useEffect(() => {
@@ -200,7 +215,10 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     if (!opened) noteRetired("Finish or cancel an open action before starting another.");
   }, [fromSheet, transfer, covered, controller, selection, campaignId, noteRetired, editor]);
   const { runId } = controller.run ?? {};
-  useKeptUse(runId && selection?.phase === "running" && !covered && controller.sheetRoute.boardActive ? `openUse.${userId}.${controller.encounterId}.${runId}` : undefined, selection);
+  useKeptUse(runId && selection?.phase === "running" && !covered && controller.sheetRoute.boardActive ? `openUse.${userId}.${controller.encounterId}.${runId}` : undefined, selection, away, found => {
+    setAway(false);
+    noteRetired(found ? undefined : "The fight changed. Your unsent action was canceled.");
+  });
   // A request opened while a sheet covers a phone's board waits for the board to come back.
   const [waiting, setWaiting] = useState<{ scope: string; opening: UseOpening }>();
   useEffect(() => {
@@ -220,11 +238,19 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     setEditor({ source, search: "" });
     targets.begin("effect", row);
   };
-  /** A player's Damage, Heal or Effect: for `row`, or for everyone selected. */
+  /**
+   * An action for `row`, or for everyone selected. A Use on the row of whoever acts says who acts and not whom it is for,
+   * so it takes the selection, or nobody. A spell that reaches only its caster fills them in by itself.
+   */
   const start = (action: "damage" | "heal" | "effect" | "use", row?: number, onAccepted?: () => void) => {
     if (!targets) return;
     if (action === "effect") return open(row);
-    if (action === "use") return targets.begin("use", row, "", targets.seen, onAccepted, isGm ? undefined : actionSource);
+    if (action === "use") {
+      const source = isGm ? targets.nomination?.source ?? actionSource : actionSource;
+      const member = isGm ? undefined : targets.members.find(({ instanceId }) => instanceId === row);
+      const acts = source.kind === "combatant" ? source.instanceId === row : !!member && controlsEntity(controller.viewer, member);
+      return targets.begin("use", acts ? undefined : row, "", targets.seen, onAccepted, isGm ? undefined : actionSource);
+    }
     const chosen = targets.members.filter(member => row === undefined ? targets.selected.includes(member.instanceId) : member.instanceId === row);
     targets.begin(action, row, "", targets.seen, onAccepted,
       startingSource(action, chosen, id => chosen.some(member => member.instanceId === id && controlsEntity(controller.viewer, member)), controller.actionSource));
@@ -252,7 +278,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
         const id = focused !== undefined ? Number(focused) : isGm ? NaN : controller.selectedEntityId ?? NaN;
         if (!targets.selected.length && !targets.members.some(member => member.instanceId === id)) return;
         const row = targets.selected.length ? undefined : id;
-        if (isGm && action !== "effect") targets.begin(action, row);
+        if (isGm && action !== "effect" && action !== "use") targets.begin(action, row);
         else start(action, row);
       },
     })),

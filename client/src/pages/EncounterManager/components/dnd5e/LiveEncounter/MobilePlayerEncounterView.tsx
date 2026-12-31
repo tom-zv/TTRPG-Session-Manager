@@ -30,7 +30,7 @@ import type { Board } from "../Shared/Effects/useEffectPicker.js";
 import { draftTitle } from "../Shared/PlayerActions/PlayerDraftParts.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
-import { PlayerSaves, SavesButton } from "./Console/PlayerSaves.js";
+import { PlayerSaves, SavesButton, SavesLine } from "./Console/PlayerSaves.js";
 import { PlayerProposals } from "./PlayerProposals.js";
 import { hasPlayerActivity, usePlayerActivityState } from "./Console/PlayerActivity.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
@@ -53,7 +53,7 @@ const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
 function ReconnectLine({ controller }: ViewProps) {
   return (
     <p role="status" className={styles.connectionLost}>
-      <span>{controller.reconnecting && controller.retiredNote ? "Reconnecting… Unsent actions canceled." : "Reconnecting… Changes paused."}</span>
+      <span>Reconnecting… {controller.reconnecting ? controller.pausedText : "Changes paused."}</span>
       {controller.connectionLost && controller.reconnect && <Button onClick={controller.reconnect}>Reconnect</Button>}
     </p>
   );
@@ -187,6 +187,7 @@ function MobileBoard({ controller, board }: ViewProps & { board: Board }) {
           onClose={closeDetail}
         >
           <BoardHoldNotice />
+          {hpDraft && <SavesLine controller={controller} />}
           {!draft && detail && <PublicSummary phone controller={controller} member={detail} />}
           <PlayerActions controller={controller} board={board} member={detail} titled
             onSelect={id => {

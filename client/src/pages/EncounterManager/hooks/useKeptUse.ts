@@ -21,25 +21,34 @@ function read(key: string): KeptUse[] {
   } catch { return []; }
 }
 
+/** Whether everything here that was not sent is a use, which comes back. */
+export const keepsAll = ({ draft, held }: Drafts) =>
+  [draft, held].every(value => !value || value.pending || value.unconfirmed || !!value.use?.pick);
+
 /**
- * Keeps uses through a reload of this tab, so that a roll is not typed twice and one already sent can be
- * checked. `key` names the viewer and the fight, and is absent while they are not known.
+ * Keeps uses through a reload of this tab and through a lost connection, so that a roll is not typed twice and one already
+ * sent can be checked. `key` names the viewer and the fight, and is absent while they are not known.
+ * `away`: the connection took the drafts from the board, and what was kept is put back once it is read again. `back` says whether there was any.
  */
-export function useKeptUse(key: string | undefined, targets: CombatTargets | undefined) {
+export function useKeptUse(key: string | undefined, targets: CombatTargets | undefined, away: boolean, back: (found: boolean) => void) {
   const restored = useRef<string>(undefined);
   const work = targets ? keep(targets) : [];
   const kept = work.length ? JSON.stringify(work) : undefined;
   const { restoreUses, ready } = targets ?? {};
+  // Asked on every render, since each answer makes the next one the same.
   useEffect(() => {
     if (!key || !restoreUses || !ready) return;
-    if (restored.current !== key) {
+    if (restored.current !== key || away) {
       restored.current = key;
-      const last = read(key);
+      // One without an answer never left the board.
+      const here = new Set(work.map(({ use }) => use?.useId));
+      const last = read(key).filter(({ use }) => !here.has(use?.useId));
+      if (away) back(last.length > 0);
       if (last.length) return restoreUses(last);
     }
     try {
       if (kept) sessionStorage.setItem(key, kept);
       else sessionStorage.removeItem(key);
     } catch { /* A full or blocked store only costs the draft. */ }
-  }, [key, kept, restoreUses, ready]);
+  });
 }

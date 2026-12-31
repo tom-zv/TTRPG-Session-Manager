@@ -24,6 +24,14 @@ export function SavesButton({ controller: { saves } }: { controller: LiveEncount
   return <button type="button" className={styles.launcher} data-saves aria-haspopup="dialog" aria-label={counted(count)} onClick={saves.open}>Saves <b>{count}</b></button>;
 }
 
+/** The same where an open form covers the header. */
+export function SavesLine({ controller: { saves } }: { controller: LiveEncounterController }) {
+  const count = saves.stored.length;
+  if (!count || !saves.open) return null;
+  return <button type="button" className={styles.line} aria-haspopup="dialog" onClick={saves.open}>
+    <span role="status">{count === 1 ? "1 save waits for you." : `${count} saves wait for you.`}</span> <b>Answer</b></button>;
+}
+
 /** A player's saves over the board or the sheet: those the end of their turn asks for, or those that wait. */
 export function PlayerSaves({ controller, board }: { controller: LiveEncounterController; board: Board }) {
   const { shown } = controller.saves;

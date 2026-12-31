@@ -25,11 +25,27 @@
   font-size: var(--fs-xs);
 }
 
+.line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: var(--control-h-lg);
+  padding: 0 12px;
+  border-radius: 6px;
+  background: #473b2c;
+  color: #ebca92;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
 .launcher + * {
   margin-left: 3px;
 }
 
-.launcher:focus-visible {
+.launcher:focus-visible,
+.line:focus-visible {
   outline: 2px solid #91c8ff;
   outline-offset: -3px;
 }
