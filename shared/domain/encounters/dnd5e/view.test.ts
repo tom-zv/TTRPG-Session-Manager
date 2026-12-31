@@ -257,7 +257,7 @@ test("Every source an effect ever had protects its text, whatever tracks it now,
 
 test("A player sees what a creature's action left on somebody, and not what it does later", () => {
   const board = normalizeDnD5eEncounterState(state(2));
-  const active = { owner: { kind: "creature", id: 7, key: "action/Swallow", name: "Swallow" }, rules: { steps: [{ when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect" }] }] } } as unknown as ActiveUse;
+  const active = { byCreature: true, owner: { kind: "creature", id: 7, key: "action/Swallow", name: "Swallow" }, rules: { steps: [{ when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect" }] }] } } as unknown as ActiveUse;
   const effects = changeEffects(board.effects!, board, { type: "apply", source: 1, targets: [{ instanceId: 0 }], active, origin: { kind: "creature", id: 7, key: "action/Swallow" },
     preset: { name: "Swallow", conditions: [{ name: "restrained" }] } })!;
   const { applications: [app], followUps } = effectsForPlayer({ ...effects, followUps: [{ id: 9, source: 1, active, instanceIds: [0] }] }, () => ({ hidden: false, name: "Kraken", identity: { disguised: false } }), () => "Kraken");

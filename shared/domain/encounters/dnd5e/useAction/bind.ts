@@ -35,6 +35,8 @@ export interface BoundUse extends UseScale {
   rules: WholeRules;
   /** Absent for a sheet's copy of a spell that the Compendium does not have. */
   owner?: UseOwner;
+  /** Made from a stat block. */
+  byCreature?: true;
   /** Of the whole use. A creature's prints one for each save instead, which stands on the step. */
   dc?: number;
   attack?: number;
@@ -449,15 +451,16 @@ export function bindCreature({ templateId, role, ...rows }: UseCreature, { secti
 
 /** Whatever a stat block offers. The same reading on both sides. */
 export function bindCreatureUse(creature: UseCreature & SpellCreature, { source, ...intent }: UseIntent, { spell = null }: UseRecords): Binding {
-  return source.kind === "creatureSpell" ? bindCreatureSpell(creature, source, intent, spell) : source.kind === "creatureAction" ? bindCreature(creature, source)
+  const bound: Binding = source.kind === "creatureSpell" ? bindCreatureSpell(creature, source, intent, spell) : source.kind === "creatureAction" ? bindCreature(creature, source)
     : refuse("Choose something on the stat block.");
+  return bound.ok ? { ok: true, use: { ...bound.use, byCreature: true } } : bound;
 }
 
 /**
  * What an effect keeps of the use that left it. Nothing where there is no more to do or to say. The later steps of one part
  * go with that part alone. `common`: this effect also keeps those of the whole use, which one effect of it does.
  */
-export function activeUse({ owner, rules: whole, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse, variant?: string, common = true): ActiveUse | undefined {
+export function activeUse({ owner, byCreature, rules: whole, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse, variant?: string, common = true): ActiveUse | undefined {
   // An extra says nothing about later moments.
   const { effect, steps: all } = partOf(whole, -1);
   const own = all.some(({ part }) => part !== undefined && part === variant);
@@ -465,7 +468,7 @@ export function activeUse({ owner, rules: whole, level, castLevel, characterLeve
   const steps = all.filter(({ when = ["cast"], part }) => part === undefined ? common || when.includes("cast") : part === variant);
   const rules: UseRules = { steps, ...(effect && { effect }), ...(whole.note !== undefined && { note: whole.note }) };
   if (!owner || !laterMoments(rules).length && !endsWithMore(rules)) return undefined;
-  return { ...structuredClone({ owner, rules }), level, castLevel, characterLevel, modifier,
+  return { ...structuredClone({ owner, rules }), ...(byCreature && { byCreature }), level, castLevel, characterLevel, modifier,
     ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }) };
 }
 

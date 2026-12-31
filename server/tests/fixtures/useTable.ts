@@ -130,7 +130,7 @@ export async function useTable() {
     // Its lists, one for each way a stat block counts. The second block has no numbers of its own.
     spellcasting: [
       { name: "Spellcasting", ability: "wis", saveDc: 13, spellAttackBonus: 5, descriptions: [], levels: [{ level: 1, slots: 2, spells: [listed("mend")] }, { level: 3, slots: 1, spells: [listed("burst")] }],
-        frequencyGroups: [{ frequency: "daily", count: 1, spells: [listed("guard"), listed("bane")] }, { frequency: "daily", count: 1, each: true, spells: [listed("shell"), listed("ward")] }] },
+        frequencyGroups: [{ frequency: "daily", count: 1, spells: [listed("guard"), listed("bane")] }, { frequency: "daily", count: 1, each: true, spells: [listed("shell"), listed("ward"), listed("rush")] }] },
       { name: "Relic", descriptions: [], frequencyGroups: [{ frequency: "daily", count: 1, spells: [listed("burst")] }] },
     ],
     actions: [BLADE] },

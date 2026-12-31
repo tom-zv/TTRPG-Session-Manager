@@ -27,6 +27,8 @@ export type UseOwner = {
 export interface ActiveUse {
   owner: UseOwner;
   rules: UseRules;
+  /** A creature made it, by an action or a spell. What it does later is the GM's to know, also once that creature has left. */
+  byCreature?: true;
   /** The spell's own level. Zero for a cantrip and anything that is no spell. */
   level: number;
   castLevel: number;

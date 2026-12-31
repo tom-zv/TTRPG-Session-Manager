@@ -4,6 +4,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
+import { joinEncounter } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck } from "../../support/socket.js";
 
 type Table = Awaited<ReturnType<typeof useTable>>;
@@ -133,4 +134,40 @@ test("a player receives neither a counter nor the list it comes from, in the boa
   expect(await t.historyText(t.gm, { undone: "show" })).toMatch(secret);
   // The player's own turn of the board still works on what they were sent.
   await t.accept(t.cast("shell", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 8 }] }));
+});
+
+test("a player never receives what a creature's spell could still do, and what they were sent adds up to the board, also once the creature has left", async () => {
+  const t = await useTable();
+  // What follows the end of it is another outcome of the spell, which nobody has met yet.
+  const secret = /tired|incapacitated|byCreature/i;
+  const same = async () => {
+    await Promise.all([t.player, t.table].map(async client => client.waitForVersion((await t.stored()).version)));
+    const joined = await joinEncounter(t.player.socket, t.encounterId);
+    expect(JSON.stringify([joined.effects, t.player.state.effects, t.player.operations])).not.toMatch(secret);
+    expect(t.player.state.effects).toEqual(joined.effects);
+    expect(t.table.state.effects).toEqual((await joinEncounter(t.table.socket, t.encounterId)).effects);
+  };
+  const effects = async () => (await t.stored()).effects!;
+  await t.accept(t.creatureCast("rush", { rows: [t.row(ORIN)], effect: { kind: "own" } }), t.table);
+  expect(JSON.stringify(await effects())).toMatch(secret);
+  await same();
+  expect(t.player.state.effects!.applications).toMatchObject([{ snapshot: { name: "rush" }, recipients: [{ instanceId: ORIN }] }]);
+  // The spell ends and its caster leaves. The notice of the end stays, and an Undo brings it back with nobody left to ask who made it.
+  await t.send({ type: "effect", values: { type: "endConcentration", instanceId: CAPTAIN } });
+  const [{ operationId: ending }] = await t.entries(t.gm);
+  const notice = { applications: [], followUps: [{ source: CAPTAIN, instanceIds: [ORIN], active: { byCreature: true } }] };
+  expect(await effects()).toMatchObject(notice);
+  await same();
+  await t.send({ type: "removeEntity", values: { instanceId: CAPTAIN } });
+  const [{ operationId: leaving }] = await t.entries(t.gm);
+  await t.send({ type: "effect", values: { type: "followed", followUpId: (await effects()).followUps![0].id } });
+  const [{ operationId: done }] = await t.entries(t.gm);
+  expect((await effects()).followUps).toBeUndefined();
+  await same();
+  expect(await t.undo(done, true)).toBe(true);
+  expect(await effects()).toMatchObject(notice);
+  await same();
+  expect([await t.undo(leaving, true), await t.undo(ending, true)]).toEqual([true, true]);
+  expect(await effects()).toMatchObject({ applications: [{ active: { byCreature: true } }] });
+  await same();
 });

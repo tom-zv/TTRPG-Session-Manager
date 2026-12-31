@@ -142,6 +142,21 @@ export function withoutCreature(text: string, creatures: readonly string[]): str
 }
 
 /**
+ * The same without what a creature's action or spell could still do and says of its end, which is for the GM alone. Every list
+ * stays, also when it is empty, so that the parts of one operation still fit each other. The same object when there is nothing to cut.
+ */
+export function withoutCreatureUses<T extends Pick<EffectsState, "applications" | "followUps">>(effects: T): T {
+  const ofCreature = ({ active }: Pick<EffectApplication, "active">) => !!active?.byCreature;
+  const { applications, followUps } = effects;
+  if (!applications.some(ofCreature) && !followUps?.some(ofCreature)) return effects;
+  return { ...effects, applications: applications.map(app => {
+    if (!ofCreature(app)) return app;
+    const { active: _active, ...rest } = app;
+    return rest;
+  }), ...(followUps && { followUps: followUps.filter(row => !ofCreature(row)) }) };
+}
+
+/**
  * The effects as a player reads them. An effect whose source creature is not theirs to know keeps its rules, but
  * its reminders, reference and variant no longer name that creature, and neither does the name of a use that left it.
  * A preset's stored name stays for matching (`effectNameFor`). `templateNameOf` gives the source's real name, which the effect's own name may not.
@@ -155,9 +170,8 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
     return { ...active, ...(owner.kind !== "spell" && { owner: { ...owner, name: neutral(owner.name) } }),
       ...(effect?.afterwards && { rules: { ...rules, effect: { ...effect, afterwards: neutral(effect.afterwards) } } }) };
   };
-  // What a creature's action does later is for the GM, who alone can use it.
-  const ofCreature = ({ active }: Pick<EffectApplication, "active">) => active?.owner.kind === "creature";
-  const applications = effects.applications.map((row): EffectApplication => ofCreature(row) ? { ...row, active: undefined } : row).map(app => {
+  const known = withoutCreatureUses(effects);
+  const applications = known.applications.map(app => {
     const { snapshot } = app;
     if (!unknown(app)) return app;
     const cut = snapshot.name.indexOf(PRESET_SEPARATOR);
@@ -178,7 +192,7 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
       recipients: app.recipients.map(recipient => ({ ...recipient, overrides: project(recipient.overrides) })),
     };
   });
-  const followUps = effects.followUps?.filter(row => !ofCreature(row)).map(row => unknown(row) ? { ...row, active: projectUse(row.active, text => withoutCreature(text, namesOf(row, templateNameOf))) } : row);
+  const followUps = known.followUps?.map(row => unknown(row) ? { ...row, active: projectUse(row.active, text => withoutCreature(text, namesOf(row, templateNameOf))) } : row);
   return { ...effects, applications, ...(followUps && { followUps }) };
 }
 
