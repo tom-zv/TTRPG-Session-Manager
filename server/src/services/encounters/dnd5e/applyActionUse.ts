@@ -4,7 +4,7 @@ import type { EffectContext } from "shared/DTO/effects/types.js";
 import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { useOf, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
-import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
+import { noticeOf } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -99,8 +99,9 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   /** The effects that the use itself has left so far. */
   const left: number[] = [];
   /** What all of them belong to: a later step goes on with the use that it is a step of. */
-  const behind = intent.source.kind === "laterStep" ? ownerBehind(opening, intent.source) : undefined;
-  const useId = () => behind && "recipients" in behind ? useOf(behind) : left.at(0);
+  const later = intent.source.kind === "laterStep" ? intent.source : undefined;
+  const behind = later && later.moment !== "ends" ? opening?.applications.find(app => app.id === later.applicationId) : undefined;
+  const useId = () => behind ? useOf(behind) : left.at(0);
   const died = new Set<number>();
 
   function prepareHits(step: number, rows: readonly ResolvedRow[]): PreparedDamage[] {
@@ -284,14 +285,14 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       run(board.step({ type: "setSpend", values: { targetId: caster, kind, used: true, thisTurn: true } }));
     }
   }
-  // What the end of the effect asked for is done: for these, or for everybody where it struck an area.
-  if (intent.source.kind === "laterStep" && intent.source.moment === "ends") {
-    const { applicationId } = intent.source;
-    const waiting = board.state.effects?.followUps?.find(row => row.id === applicationId)?.instanceIds ?? [];
+  // What the notice asked for is done: for these, or for everybody where it struck an area.
+  const notice = later && noticeOf(later);
+  if (notice !== undefined) {
+    const waiting = board.state.effects?.followUps?.find(row => row.id === notice)?.instanceIds ?? [];
     const own = plan.steps.filter(({ step }) => use.rules.steps[step]?.targets.who === "affected");
     const done = plan.steps.some(({ step }) => !own.some(row => row.step === step) && step < use.rules.steps.length) ? waiting
       : waiting.filter(id => own.some(({ rows }) => rows.some(row => row.target.instanceId === id)));
-    if (done.length) run(board.effect({ type: "followed", followUpId: applicationId, instanceIds: done }));
+    if (done.length) run(board.effect({ type: "followed", followUpId: notice, instanceIds: done }));
   }
   return applied;
 }

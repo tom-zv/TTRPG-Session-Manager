@@ -1,3 +1,4 @@
+import { noticeOf } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import type { SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -19,7 +20,11 @@ export function useObservations({ rules, concentration, endsConcentration, spend
   if (concentration || endsConcentration) read.add(`concentration:${actor}`);
   if (spends === "reaction") for (const key of printedReactionKeys(actor)) read.add(key);
   // A later step rests on the cast that it belongs to.
-  if (source.kind === "laterStep") read.add(`${source.moment === "ends" ? "followUp" : "application"}:${source.applicationId}`);
+  if (source.kind === "laterStep") {
+    const notice = noticeOf(source);
+    if (notice !== undefined) read.add(`followUp:${notice}`);
+    if (source.moment !== "ends") read.add(`application:${source.applicationId}`);
+  }
   const grantsTempHp = new Set<number>();
   for (const { step, test, rows } of steps) {
     const kinds = new Set(rules.steps.at(step)?.results.map(result => result.kind));

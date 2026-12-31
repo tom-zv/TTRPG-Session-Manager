@@ -112,6 +112,16 @@ describe.skipIf(!existsSync(join(data, "bestiary/bestiary-xmm.json")))("what the
     }
   });
 
+  test("no creature brings its victim back to life, since what rises is another creature that the note tells the GM of", () => {
+    const uses = Object.entries(CREATURE_USES).flatMap(([key, all]) => Object.entries(all).map(([place, use]) => ({ at: `${key} ${place}`, use })));
+    expect(uses.filter(({ use }) => use.steps.some(({ results }) => results.some(result => result.kind === "life" && result.becomes === "alive"))).map(({ at }) => at)).toEqual([]);
+    for (const at of ["vampire|xmm action/Bite (Bat or Vampire Form Only)", "wight|xmm action/Life Drain"]) {
+      const { use } = uses.find(row => row.at === at)!;
+      expect(use.steps.flatMap(({ when, results }) => [...when ?? [], ...results.map(({ kind }) => kind)])).toEqual(["effect"]);
+      expect(use.note).toMatch(/rises.*a creature of its own/);
+    }
+  });
+
   test("a grapple ends when the creature dies or is incapacitated, and what its concentration holds ends with that", () => {
     const parts = Object.entries(CREATURE_USES).flatMap(([key, uses]) => Object.entries(uses).flatMap(([place, { effect, concentration }]) => effect ? [
       { at: `${key} ${place}`, rules: effect, held: false },

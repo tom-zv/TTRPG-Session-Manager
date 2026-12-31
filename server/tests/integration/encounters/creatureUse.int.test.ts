@@ -109,14 +109,26 @@ test("a save failed again at the end of a turn asks the GM alone for the second 
   while (await turnOf() !== ORIN) await t.advance();
   const [check] = pendingForTurn(rosterState(await t.stored()));
   await t.advance([{ pendingId: check.id, revision: check.revision, outcome: "failure" }]);
+  const [{ operationId: failed }] = await t.entries(t.gm);
   const asked = async () => (await t.stored()).effects!.followUps?.map(row => [row.applicationId, row.instanceIds]);
   expect(await asked()).toEqual([[applicationId, [ORIN]]]);
   expect((await t.join(t.mira)).state.effects!.followUps).toBeUndefined();
 
-  const stage = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "laterStep", applicationId, moment: "saveFails" }, payment: { kind: "none" },
-    rows: [t.row(ORIN, undefined, { step: 2 })], effect: { kind: "own" } }), t.table);
+  const noticeId = (await t.stored()).effects!.followUps![0].id;
+  const again = (target: number, notice?: number) => t.request({ actor: t.copy(CAPTAIN), source: { kind: "laterStep", applicationId, moment: "saveFails", ...(notice !== undefined && { noticeId: notice }) },
+    payment: { kind: "none" }, rows: [t.row(target, undefined, { step: 2 })], effect: { kind: "own" } });
+  expect((await t.apply(again(LIN, noticeId), t.table)).error).toMatch(/Not every target is on this notice/);
+  const stage = await t.accept(again(ORIN, noticeId), t.table);
   expect(await t.left()).toMatchObject([{ name: "Rays: Stiff", on: [LIN] }, { name: "Rays: Stone", on: [ORIN] }]);
   expect(await asked()).toBeUndefined();
+  expect((await t.apply(again(LIN, noticeId), t.table)).error).toMatch(/no longer active/);
   expect(await t.undo(stage, true)).toBe(true);
   expect(await asked()).toEqual([[applicationId, [ORIN]]]);
+
+  // The failure itself is taken back, so nothing is left to apply from its notice. Whom the GM names by hand is theirs to say.
+  expect(await t.undo(failed, true)).toBe(true);
+  expect(await asked()).toBeUndefined();
+  expect((await t.apply(again(ORIN, noticeId), t.table)).error).toMatch(/no longer active/);
+  await t.accept(again(LIN), t.table);
+  expect(await t.left()).toMatchObject([{ name: "Rays: Stiff", on: [ORIN] }, { name: "Rays: Stone", on: [LIN] }]);
 });

@@ -47,14 +47,14 @@ export const sorcerer: ClassUses = {
     steps: [gives(self, effect)], effect: { duration: minutes(60), ...remind("Fly Speed 60 feet, until dismissed.") },
   }],
   "subclassFeature:wild magic surge|sorcerer|xphb|wild magic|xphb|3|xphb": [
-    { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves, on you unless it says otherwise. Rows that are not here are done at once or by hand.",
+    { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves, on you unless it says otherwise. Rows that are not here are done at once or by hand. 57 to 60: the spell takes no concentration, so put its effect on by hand: Effect, \"No source\", \"Apply without concentration\".",
       steps: [gives(some, effect)],
       effect: { duration: minutes(1), variants: [
         surge("01-04", "More surges", { reminders: [{ context: "start", text: "Roll on the table again. 01 to 04 does nothing then." }] }),
         surge("05-08", "Visitor", remind("A friendly creature within 60 feet, run by the GM. By 1d4: Modron Duodrone, Flumph, Modron Monodrone or Unicorn. It is gone when this ends.")),
         surge("09-12", "Healing", { reminders: [{ context: "start", text: "Regains 5 Hit Points." }] }),
         surge("13-16", "Weak saves", remind("Disadvantage on saves against the next spell the Sorcerer casts that asks for one. Ends with it.")),
-        surge("17-20", "Oddity", remind("By 1d8: 1 faint music within 5 feet, 2 one size larger, 3 a beard of feathers until the next sneeze, 4 can only shout, 5 illusory butterflies within 10 feet, 6 an eye on the forehead that gives Advantage on Wisdom (Perception) checks, 7 pink bubbles with every word, 8 blue skin for 24 hours or until Remove Curse.")),
+        surge("17-20", "Oddity", { duration: manual, ...remind("For 1 minute unless it says otherwise. By 1d8: 1 faint music within 5 feet, 2 one size larger, 3 a beard of feathers until the next sneeze, 4 can only shout, 5 illusory butterflies within 10 feet, 6 an eye on the forehead that gives Advantage on Wisdom (Perception) checks, 7 pink bubbles with every word, 8 blue skin for 24 hours or until Remove Curse.") }),
         surge("21-24", "Quick casting", remind("Spells that take an action take a Bonus Action.")),
         surge("25-28", "Astral Plane", { duration: next("source", "end"), ...remind("Away on the Astral Plane. Comes back to its space, or the nearest free one.") }),
         surge("29-32", "Highest damage", remind("The next spell that deals damage deals the most its dice can. Ends with it.")),

@@ -39,7 +39,7 @@ export function LaterSteps({ board, app, moments, className, opened }: {
   if (!active || !caster || !effects || !moments.length) return null;
   const open = (moment: LaterMoment) => {
     const { instanceId, templateId, controllerRevision = 0 } = caster;
-    const pick = { kind: "laterStep", applicationId: "instanceIds" in app ? app.applicationId ?? app.id : app.id, moment } as const;
+    const pick = { kind: "laterStep", ...("instanceIds" in app && app.applicationId !== undefined ? { applicationId: app.applicationId, noticeId: app.id } : { applicationId: app.id }), moment } as const;
     const rows = stepsOf(active.rules, pick).flatMap(step => (!("instanceIds" in app) ? pointedAt(app, effects, active.rules.steps[step], moment, acting)
       : active.rules.steps[step].targets.who === "affected" ? app.instanceIds : [])
       .filter(id => targets!.members.some(member => member.instanceId === id)).map(target => ({ step, target })));

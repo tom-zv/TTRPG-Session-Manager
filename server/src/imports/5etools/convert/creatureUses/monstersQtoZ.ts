@@ -1,5 +1,5 @@
 import { manual, minutes } from "../effectRules.js";
-import { affected, alive, always, back, concentrate, dependent, dies, ends, gain, halved, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, under, until, use, type CreatureUses } from "./shared.js";
+import { affected, always, back, concentrate, dependent, dies, ends, gain, halved, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersQtoZ: CreatureUses = {
   "quasit|xmm": {
@@ -22,7 +22,7 @@ export const monstersQtoZ: CreatureUses = {
     "bonus action/Swallow": use([save("str", ends(["grappled"], "landed"), landed("Swallowed")), later(["ends"], affected(always("Knockdown")))], {
       Swallowed: left(manual, "Total Cover from outside. 10 Acid and 10 Fire at the start of each of the remorhaz’s turns.", "blinded", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }, "Up to two. 30+ damage from inside in one turn: at its end the remorhaz makes a CON save, DC 15, or expels everybody Prone within 5 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 15 feet of movement and leaves the target Prone."),
+    }, "Up to two. If one creature inside deals 30+ damage in one turn, the remorhaz makes a CON save at its end, DC 15, or expels everybody Prone within 5 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 15 feet of movement and leaves the target Prone."),
   },
   "revenant|xmm": {
     "action/Vengeful Glare": use([save("wis", landed())], {
@@ -30,7 +30,7 @@ export const monstersQtoZ: CreatureUses = {
       "Under vow": retry(dependent(left(minutes(1), "Only for victim of this revenant’s vow.", "frightened", "paralyzed")), "wis"),
     }),
     "bonus action/Vow of Revenge (1/Day)": use([those(1, always())], left(manual, "Track location across planes until retargeted or curse lifted.")),
-    "trait/Regeneration": use([self(always())], left(sourceStart, "No regeneration at the start of its next turn."), "It dies only if it starts a turn at 0 HP without regenerating."),
+    "trait/Regeneration": use([self(always())], left(sourceStart, "No regeneration at the start of its next turn."), "After Fire or Radiant damage. It dies only if it starts a turn at 0 HP without regenerating."),
     "trait/Undead Restoration": returns("Revives in 24 hours with all HP in another Humanoid corpse on the plane, unless Dispel Evil and Good is cast on its corpse.", minutes(1440)),
   },
   "rhinoceros|xmm": {
@@ -43,7 +43,7 @@ export const monstersQtoZ: CreatureUses = {
     "action/Tentacle": use([hit(landed("Grapple")), later(["trigger"], self(always("Regrowth")))], {
       Grapple: dependent(left(manual, "Escape DC 14, any size. Or destroy that tentacle, one of six (AC 20, HP 10, immune to Poison and Psychic).", "grappled", "poisoned")),
       Regrowth: left(sourceStart, "One of its tentacles is destroyed."),
-    }),
+    }, "A destroyed tentacle frees whom it held, and grows back at the start of the roper’s next turn."),
   },
   "rust monster|xmm": {
     "action/Antennae": use([save("dex", landed())], left(manual, "-1 AC on its nonmagical metal armor, or -1 on attack rolls with its weapon. Mending removes the penalty."), "Each failure adds up. Armor is destroyed at AC 10, a weapon at -5."),
@@ -85,7 +85,7 @@ export const monstersQtoZ: CreatureUses = {
     }),
   },
   "shadow dragon|xmm": {
-    "action/Shadow Breath (Recharge 5-6)": use([save("dex"), those(always())], left(manual, "A Shadow rose from its corpse. It is under the dragon’s control and acts right after it.")),
+    "action/Shadow Breath (Recharge 5-6)": use([save("dex"), those(always())], left(manual, "A Shadow rose from its corpse. It is under the dragon’s control and acts right after it."), "A Humanoid that this reduces to 0 HP dies, and a Shadow rises from its corpse until it is destroyed."),
     "legendary/Veil of Shadow": use([self(always())], left(sourceStart, "It cannot take this action again before then.")),
   },
   "shadow|xmm": {
@@ -197,7 +197,7 @@ export const monstersQtoZ: CreatureUses = {
     "bonus action/Swallow": use([save("str", ends(["grappled"], "landed"), landed("Swallowed")), later(["ends"], affected(always("Knockdown")))], {
       Swallowed: left(manual, "Total Cover from outside. No teleport. 56 Acid at the start of each of the tarrasque’s turns.", "blinded", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }, "Up to six. 60+ damage from inside in one turn: at its end the tarrasque makes a CON save, DC 20, or expels everybody Prone within 10 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 20 feet of movement and leaves the target Prone."),
+    }, "Up to six. If one creature inside deals 60+ damage in one turn, the tarrasque makes a CON save at its end, DC 20, or expels everybody Prone within 10 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 20 feet of movement and leaves the target Prone."),
     "legendary/World-Shaking Movement": use([those(...onlyIf("it is Medium or smaller", always("Knockdown"))), self(always("Reuse"))], {
       Knockdown: left(manual, "Clear on standing.", "prone"),
       Reuse: left(sourceStart, "It cannot take this action again before then."),
@@ -222,12 +222,12 @@ export const monstersQtoZ: CreatureUses = {
     }, "Troglodytes are exempt."),
   },
   "troll limb|xmm": {
-    "trait/Regeneration": use([self(always())], left(sourceStart, "No regeneration at the start of its next turn."), "It dies only if it starts a turn at 0 HP without regenerating."),
-    "trait/Troll Spawn": use([self(always())], { ...left(minutes(1440)), afterwards: "Roll 1d12. On a 12 it becomes a Troll, otherwise it withers." }),
+    "trait/Regeneration": use([self(always())], left(sourceStart, "No regeneration at the start of its next turn."), "After Acid or Fire damage. It dies only if it starts a turn at 0 HP without regenerating."),
+    "trait/Troll Spawn": use([self(always())], { ...left(minutes(1440)), afterwards: "Unless it was destroyed, roll 1d12. On a 12 it becomes a Troll, otherwise it withers." }),
   },
   "troll|xmm": {
     "trait/Loathsome Limbs (4/Day)": use([self(always())], left(manual, "Track exhaustion per lost limb until healing. Run the severed limb separately.")),
-    "trait/Regeneration": use([self(always())], left(sourceStart, "No regeneration at the start of its next turn."), "It dies only if it starts a turn at 0 HP without regenerating."),
+    "trait/Regeneration": use([self(always())], left(sourceStart, "No regeneration at the start of its next turn."), "After Acid or Fire damage. It dies only if it starts a turn at 0 HP without regenerating."),
   },
   "tyrannosaurus rex|xmm": {
     "action/Bite": use([hit(...onlyIf("it is Large or smaller", landed()))], dependent(left(manual, "Escape DC 17. While grappled it cannot be targeted by the Tail.", "grappled", "restrained"))),
@@ -270,10 +270,8 @@ export const monstersQtoZ: CreatureUses = {
     "trait/Vampire Weakness": use([self(...onlyIf("a stake is in its heart, driven in while it was Incapacitated at rest", always()))], left(manual, "Clear on removal.", "paralyzed")),
   },
   "vampire|xmm": {
-    "action/Bite (Bat or Vampire Form Only)": use([save("con", landed("Maximum HP")), those(always("Slain")), under("Slain", later(["trigger"], affected(alive)))], {
-      "Maximum HP": left(manual, "Reduce maximum HP by the Necrotic damage taken. The vampire regains that many HP. Clear when restored."),
-      Slain: left(manual, "Killed by the bite."),
-    }, "A slain Humanoid that is buried rises at the next sunset as a Vampire Spawn under the vampire’s control."),
+    "action/Bite (Bat or Vampire Form Only)": use([save("con", landed())], left(manual, "Reduce maximum HP by the Necrotic damage taken. The vampire regains that many HP. Clear when restored."),
+      "A Humanoid that this reduces to 0 HP and that is then buried rises at the next sunset as a Vampire Spawn under the vampire’s control. Add the spawn as a creature of its own."),
     "action/Grave Strike (Vampire Form Only)": use([hit(...onlyIf("it is Large or smaller", landed()))], left(manual, "Escape DC 14. Clear on release.", "grappled")),
     "bonus action/Shape-Shift": use([self(always())], {
       "Alternate form": left(manual, "Not in sunlight or running water. Tiny bat: Speed 5, Fly 30, cannot speak, worn items transform. Other statistics do not change."),
@@ -309,7 +307,7 @@ export const monstersQtoZ: CreatureUses = {
   "water elemental|xmm": {
     "action/Slam": use([hit(...onlyIf("it is Medium or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
     "action/Whelm (Recharge 4-6)": use([save("str", ...onlyIf("it is Large or smaller", landed()))], dependent(left(manual, "Escape DC 14, or a creature within 5 feet pulls it out with a DC 14 Athletics action. 9 (2d8) Bludgeoning at each elemental turn start. Suffocating unless it breathes water. One Large or two Medium or smaller.", "grappled", "restrained"))),
-    "trait/Freeze": use([self(always())], left(targetEnd, "Speed 20 feet lower.")),
+    "trait/Freeze": use([self(always())], left(targetEnd, "Speed 20 feet lower."), "After Cold damage."),
   },
   "water weird|xmm": {
     "action/Surge": use([hit(...onlyIf("it is Medium or smaller", landed()))], dependent(left(manual, "Escape DC 13. Clear on release.", "grappled", "restrained"))),
@@ -352,10 +350,8 @@ export const monstersQtoZ: CreatureUses = {
     "bonus action/Shape-Shift": use([self(always())], left(manual, "Large hybrid or Medium wolf. Only size changes; actions marked for a form need that form. Equipment is not transformed.")),
   },
   "wight|xmm": {
-    "action/Life Drain": use([save("con", landed("Maximum HP")), those(always("Slain")), under("Slain", later(["ends"], affected(alive)))], {
-      "Maximum HP": left(manual, "Reduce maximum HP by the Necrotic damage taken. Clear when restored."),
-      Slain: left(minutes(1440), "Killed by the drain."),
-    }, "A slain Humanoid rises after 24 hours as a Zombie under the wight’s control, unless it is alive again or its body is destroyed. Twelve zombies at most."),
+    "action/Life Drain": use([save("con", landed())], left(manual, "Reduce maximum HP by the Necrotic damage taken. Clear when restored."),
+      "A slain Humanoid rises after 24 hours as a Zombie under the wight’s control, unless it is alive again or its body is destroyed. Twelve zombies at most. Add the zombie as a creature of its own."),
   },
   "will-o'-wisp|xmm": {
     "bonus action/Vanish": concentrate(use([self(always())], left(manual, "Include light. End on attack or Consume Life.", "invisible"))),
@@ -381,7 +377,7 @@ export const monstersQtoZ: CreatureUses = {
       Paralyzed: left(sourceStart, undefined, "paralyzed"),
       "Success immunity": left(minutes(60), "Immune to ordinary yetis only."),
     }),
-    "trait/Fear of Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks.")),
+    "trait/Fear of Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks."), "After Fire damage."),
   },
   "yochlol|xmm": {
     "bonus action/Shape-Shift": use([self(always())], left(manual, "Medium Humanoid or Medium spider. Statistics do not change. Equipment is not transformed.")),

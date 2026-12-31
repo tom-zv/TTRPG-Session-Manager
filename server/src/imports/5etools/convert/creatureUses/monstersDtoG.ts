@@ -3,6 +3,7 @@ import { affected, again, always, apart, concentrate, dependent, dies, ends, gai
 
 export const monstersDtoG: CreatureUses = {
   "dao|xmm": {
+    "action/Earth Burst": use([shot(), save("dex")], undefined, "The save is for the target too, also when the attack misses, and for everybody within 10 feet of it."),
     "action/Earthen Maul": use([hit(...onlyIf("it is Large or smaller", landed()))], left(manual, "Clear on standing.", "prone")),
     "trait/Elemental Restoration": returns("Only if it dies outside the Plane of Earth: new body there in 1d4 days with all HP."),
   },
@@ -163,7 +164,7 @@ export const monstersDtoG: CreatureUses = {
     }),
   },
   "erinyes|xmm": {
-    "action/Entangling Rope (Requires Magic Rope)": use([save("str", landed())], until(left(manual, "End on release, reuse or destruction of the rope (AC 20, HP 90).", "restrained"), "sourceDead")),
+    "action/Entangling Rope (Requires Magic Rope)": use([save("str", landed())], until(left(manual, "End on release, reuse or destruction of the rope (AC 20, HP 90).", "restrained"), "sourceDead"), "The rope is also destroyed once it has been 5 or more feet from the erinyes for 1 hour."),
   },
   "ettercap|xmm": {
     "action/Bite": use([hit(landed())], left(sourceStart, undefined, "poisoned")),
@@ -190,7 +191,7 @@ export const monstersDtoG: CreatureUses = {
     "trait/Undead Restoration": returns("Regains all HP in 1 hour unless Holy Water or Dispel Evil and Good is used on its remains.", minutes(60)),
   },
   "flesh golem|xmm": {
-    "trait/Aversion to Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks.")),
+    "trait/Aversion to Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks."), "After Fire damage."),
     "trait/Berserk": use([self(always("Berserk")), later(["trigger"], self(always("Calmed")))], {
       Berserk: until(left(manual, "Attacks the nearest visible creature, or an object only if no creature is near enough to move to and attack. Ends when destroyed or no longer Bloodied."), "sourceDead"),
       Calmed: left(sourceStart, "Not berserk."),
@@ -337,7 +338,7 @@ export const monstersDtoG: CreatureUses = {
       self(always()),
       later(["enters", "targetTurnStart"], save("dex")),
       later(["enters", "targetTurnStart"], those(1, ...onlyIf("a creature just failed this save", gain({ flat: { base: 10 } })))),
-    ], left(minutes(1), "A 30-foot Cube of magical Darkness, which is difficult terrain."))),
+    ], left(minutes(1), "A 30-foot Cube of magical Darkness, which is difficult terrain."), "The save is for a creature that starts its turn inside or enters for the first time on a turn. On each failure the gnoll, or a creature of its choice it can see, gains 10 temporary HP.")),
   },
   "gnoll fang of yeenoghu|xmm": {
     "action/Bite": use([hit(landed())], left(sourceStart, undefined, "poisoned")),

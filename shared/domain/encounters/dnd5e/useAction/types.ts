@@ -61,8 +61,9 @@ export type UseSource =
   /** A spell as the stat block lists it: in which block, in which of its lists (`listedSpells`), the Compendium spell as it was read, and the
    * level that the payment casts it at. */
   | { kind: "creatureSpell"; block: string; list: string; name: string; castLevel: number; spell: { id: number; revision: number } | null }
-  /** What a use does at a later moment, by what its effect froze when it was made. It costs nothing. */
-  | { kind: "laterStep"; applicationId: number; moment: LaterMoment };
+  /** What a use does at a later moment, by what its effect froze when it was made. It costs nothing. `noticeId`: opened from the
+   * notice of a save that failed again, it is for those on it. After the end of an effect `applicationId` is the notice itself. */
+  | { kind: "laterStep"; applicationId: number; moment: LaterMoment; noticeId?: number };
 
 /** An extra of a use, from the same sheet. `variant` is of its own effect, as in `UseEffect`. */
 export interface UseExtra {

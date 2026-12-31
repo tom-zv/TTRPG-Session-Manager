@@ -32,7 +32,7 @@ const source = variants("kind", {
     }) }),
   creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255), state: id }),
   creatureSpell: object({ kind: oneOf("creatureSpell"), block: text(80), list: text(64), name: text(64), castLevel: whole(0, 9), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
-  laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
+  laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS), noticeId: optional(id) }),
 });
 
 const pooled = (kind: string) => object({ kind: oneOf(kind), poolId: text(200) });

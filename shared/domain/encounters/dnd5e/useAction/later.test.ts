@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { UseRules, UseStep } from "../../../dnd5e/useRules.js";
 import { changeEffects } from "../combat/applications.js";
 import type { EffectsState } from "../combat/effectsState.js";
-import { withCommonSteps } from "../combat/followUps.js";
+import { ownerBehind, withCommonSteps } from "../combat/followUps.js";
 import { normalizeEffects } from "../combat/legacyConditions.js";
 import { normalizeRoster } from "../combat/roster.js";
 import { state } from "../testSupport.js";
@@ -49,6 +49,18 @@ test("the same action used again is a use of its own, and what goes for all of i
   expect(heir.active!.rules.steps).toContainEqual(stage);
   const over = withCommonSteps(ended, changeEffects(ended, board, { type: "remove", applicationId: heir.id, revision: heir.revision })!);
   expect(reached(over)).toEqual([["held", 3, 4]]);
+});
+
+test("who failed a save again is on the notice of it, and without that nobody is chosen", () => {
+  const { effects, held } = rays(), notice = { id: 9, applicationId: held.id, source: SOURCE, active: held.active!, instanceIds: [HELD] };
+  const again: UseStep = { ...common, when: ["saveFails"] }, noted = { ...effects, followUps: [notice] };
+  expect(pointedAt(held, effects, again, "saveFails", [HELD])).toEqual([]);
+  expect([HELD, STUNG].filter(id => reachesNow(notice, again, id))).toEqual([HELD]);
+  const from = { applicationId: held.id, moment: "saveFails" };
+  expect(ownerBehind(noted, { ...from, noticeId: 9 })).toBe(notice);
+  expect(ownerBehind(effects, { ...from, noticeId: 9 })).toBeUndefined();
+  expect(ownerBehind(noted, { ...from, applicationId: STUNG + 50, noticeId: 9 })).toBeUndefined();
+  expect(ownerBehind(noted, from)).toMatchObject({ id: held.id, recipients: held.recipients });
 });
 
 test("a step of one part, and one after the end, take nobody else, while an area stays open", () => {

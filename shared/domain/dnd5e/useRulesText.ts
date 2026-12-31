@@ -109,10 +109,10 @@ export const conditionText = (results: readonly UseResult[], effect?: LastingEff
   const { condition, told } = conditional(results, effect);
   return told ? `${capitalize(told)}, if ${condition}` : `If ${condition}`;
 };
-/** The same for what does not come, as nobody said that the condition is met: "Without Paralyzed: if it isn't an Undead". */
-export const unmetText = (results: readonly UseResult[], effect?: LastingEffect): string => {
+/** The same for what does not come, as nobody said that the condition is met: "Without Paralyzed for Orc: if it isn't an Undead". */
+export const unmetText = (results: readonly UseResult[], names: readonly string[], effect?: LastingEffect): string => {
   const { condition, told } = conditional(results, effect);
-  return `Without ${told || "this"}: if ${condition}`;
+  return `Without ${told || "this"} for ${all.format(names)}: if ${condition}`;
 };
 function conditional(results: readonly UseResult[], effect: LastingEffect | undefined) {
   const condition = results[0].if!;

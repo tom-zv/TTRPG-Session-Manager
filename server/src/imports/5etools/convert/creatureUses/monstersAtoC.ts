@@ -17,7 +17,7 @@ export const monstersAtoC: CreatureUses = {
       Paralyzed: left(sourceStart, undefined, "paralyzed"),
       "Success immunity": left(minutes(60), "Immune to this ability of this creature."),
     }),
-    "trait/Fear of Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks.")),
+    "trait/Fear of Fire": use([self(always())], left(targetEnd, "Disadvantage on attacks and checks."), "After Fire damage."),
   },
   "adult black dragon|xmm": {
     "legendary/Cloud of Insects": use([save("dex", landed("Insects")), self(always("Reuse"))], {

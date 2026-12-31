@@ -58,5 +58,5 @@ test("a save failed again names who failed it and opens the second stage of the 
   show("stage", [FRIEND], { still: 4, openUse });
   expect(screen.getByRole("status")).toHaveTextContent(/Spell · failed the save again: Bram\.(?!.*over)/);
   await userEvent.click(screen.getByRole("button", { name: "Apply Stone" }));
-  expect(openUse).toHaveBeenCalledWith(expect.objectContaining({ use: expect.objectContaining({ pick: { kind: "laterStep", applicationId: 4, moment: "saveFails" }, rows: [{ step: 0, target: FRIEND }] }) }));
+  expect(openUse).toHaveBeenCalledWith(expect.objectContaining({ use: expect.objectContaining({ pick: { kind: "laterStep", applicationId: 4, noticeId: 5, moment: "saveFails" }, rows: [{ step: 0, target: FRIEND }] }) }));
 });

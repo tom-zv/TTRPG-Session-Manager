@@ -402,7 +402,7 @@ test("the last step of a spell reaches each creature on its notice once, and nob
   const waiting = async () => (await t.stored()).effects?.followUps?.map(row => row.instanceIds);
   await t.accept(tire(ORIN));
   expect([await t.effects(), await waiting()]).toEqual([[{ name: "rush: Tired", on: [ORIN] }], [[LIN]]]);
-  for (const targets of [[ORIN], [LIN, ORIN]]) expect((await t.apply(tire(...targets))).error).toMatch(/did not end on every target/);
+  for (const targets of [[ORIN], [LIN, ORIN]]) expect((await t.apply(tire(...targets))).error).toMatch(/Not every target is on this notice/);
   expect([await t.effects(), await waiting()]).toEqual([[{ name: "rush: Tired", on: [ORIN] }], [[LIN]]]);
 });
 
@@ -806,9 +806,14 @@ test("a feature that takes concentration ends what its user held, and is given u
   const mantle = t.use("mantle", { rows: [t.row(LIN)], effect: { kind: "own" } });
   expect((await t.apply(mantle)).error).toMatch(/^Concentration changed/);
   const names = async () => (await t.stored()).effects!.applications.map(({ snapshot }) => [snapshot.name, snapshot.concentration]);
-  const operation = await t.accept({ ...mantle, intent: { ...mantle.intent, replaces: await t.held() } });
+  const mantled = await t.held();
+  const operation = await t.accept({ ...mantle, intent: { ...mantle.intent, replaces: mantled } });
+  expect(await names()).toEqual([["Mantle", true]]);
+  expect(await t.undo(operation)).toBe(true);
+  expect(await names()).toEqual([["courage", true]]);
+  expect(await t.held()).toEqual(mantled);
+  expect(await t.undo(operation)).toBe(true);
   expect(await names()).toEqual([["Mantle", true]]);
   await t.accept(t.cast("courage", { rows: [t.row(LIN)], effect: { kind: "own" }, replaces: await t.held() }));
   expect(await names()).toEqual([["courage", true]]);
-  expect(operation).toBeTruthy();
 });

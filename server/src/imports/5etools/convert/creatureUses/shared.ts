@@ -43,8 +43,6 @@ export const hurt = (amount: Amount, damageType: string): UseResult => ({ on: "l
 export const halved = (amount: Amount, damageType: string): UseResult => ({ on: "landed", kind: "damage", damageTypes: [damageType], amount, half: true });
 export const stable: UseResult = { on: "landed", kind: "life", becomes: "stable" };
 export const dies: UseResult = { on: "always", kind: "life", becomes: "dead" };
-/** It rises again, as what the note says. */
-export const alive: UseResult = { on: "always", kind: "life", becomes: "alive" };
 export const back = (hp: number): UseResult => ({ on: "always", kind: "heal", amount: { flat: { base: hp } } });
 export const gain = (amount: Amount | "byHand"): UseResult => ({ on: "always", kind: "tempHp", amount });
 /** `own`: the effect that the later step belongs to, on that creature alone. */

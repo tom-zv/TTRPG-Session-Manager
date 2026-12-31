@@ -138,7 +138,7 @@ export function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<
 }
 
 /** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`, and spent `spent` since her turn began, or with `thisTurn` in the one being played. `onSheet`: a condition her sheet brought. */
-export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false, onSheet, drained = [] }: { /** What the Orc used of its stat block. */ drained?: string[]; onSheet?: string; thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
+export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false, onSheet, drained = [] }: { /** What the Orc used of its stat block, or a mark and what it went on. */ drained?: (string | [string, string])[]; onSheet?: string; thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
   const encounterState = state(3, { id: 7, version: 41, currentTurn: turn - PC, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
     entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
       entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
@@ -156,7 +156,7 @@ export function board(held?: string, tempHp = 0, { conditions = [], buried = [],
     encounterState.effects = withFollowUps(before, changeEffects(before, roster, { type: "remove", applicationId, revision })!, encounterState.entityStates);
   }
   for (const [kind, on] of Object.entries(spent)) encounterState.spends = spend(encounterState, thisTurn ? inThisTurn(rosterState(encounterState), encounterState.entityStates[0]) : encounterState.entityStates[0], kind, on);
-  for (const kind of drained) encounterState.spends = spend(encounterState, encounterState.entityStates[2], kind);
+  for (const [kind, on] of drained.map(mark => typeof mark === "string" ? [mark] : mark)) encounterState.spends = spend(encounterState, encounterState.entityStates[2], kind, on);
   for (const name of conditions) {
     const roster = rosterState(encounterState);
     const effects = normalizeEffects(roster);

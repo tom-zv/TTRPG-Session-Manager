@@ -218,7 +218,7 @@ test("the turn of a target offers the spell's later step, which opens on them at
 });
 
 test.each([
-  ["follows the end of a spell", "Apply Tired", true, "Leave out whoever it did not end on."],
+  ["follows the end of a spell", "Apply Tired", true, "Leave out whoever is not on the notice."],
   ["ends a spell", "When triggered", false, "Leave out whoever is not under this effect."],
 ])("what %s is offered for whoever is on it, and for nobody else", async (_, step, ended, refusal) => {
   board("Rush", 0, { ended });
@@ -629,7 +629,7 @@ test("the save after a hit starts with whoever was hit, and what nobody ticked i
   expect(save.queryByRole("group", { name: "Orc" })).toBeNull();
   await user.click(mark(form, "Orc", "Hit"));
   await user.click(mark(save, "Orc", "Failed"));
-  expect(form.getByText("Without Paralyzed: if it isn't an Undead")).toBeVisible();
+  expect(form.getByText("Without Paralyzed for Orc: if it isn't an Undead")).toBeVisible();
   expect(form.queryByText("Claw", { selector: "strong" })).toBeNull();
   await user.click(save.getByRole("checkbox", { name: /Paralyzed, if/ }));
   expect(form.queryByText(/^Without/)).toBeNull();
@@ -642,13 +642,52 @@ test("the save after a hit starts with whoever was hit, and what nobody ticked i
   expect(save.getByRole("group", { name: pc.name })).toBeVisible();
 });
 
-test.each([[true, "Apply"], [false, "Use anyway"]])("further attacks of a creature with a Multiattack (%s) are not warned about", async (several, button) => {
-  block("Orc", { actions: [claw, ...several ? [{ name: "Multiattack", description: "It makes two Claw attacks.", actionType: "action" }] : []] });
-  board(undefined, 0, { drained: ["action"] });
+test.each<[string, string, (string | [string, string])[], string]>([
+  ["an attack it names, after one it names", "two Claw attacks", [["action", "Claw"]], "Apply"],
+  ["what it names without an attack roll", "one Bite attack and uses Claw and Tail", [["action", "Bite"], ["action", "Tail (Recharge 5-6)"]], "Apply"],
+  ["an attack it does not name", "two Bite attacks", [["action", "Bite"]], "Use anyway"],
+  ["an action spent on something else", "two Claw attacks", [["action", "Claw"], ["action", "Fireball"]], "Use anyway"],
+  ["a mark by hand", "two Claw attacks", ["action"], "Use anyway"],
+])("a Multiattack and %s", async (_, makes, drained, button) => {
+  block("Orc", { actions: [{ ...claw, use: { ...claw.use, steps: claw.use.steps.slice(makes.includes("uses") ? 1 : 0) } }, { name: "Multiattack", description: `It makes ${makes}.`, actionType: "action" }] });
+  board(undefined, 0, { drained });
   const { user } = open("gm");
   await user.click(await screen.findByRole("button", { name: "Orc" }));
   await user.click(await screen.findByRole("button", { name: "Use Claw" }));
   expect((await formOf("Claw")).getByRole("button", { name: button })).toBeVisible();
+});
+
+test("looking at the targets of a save after a hit is no choice, so a hit corrected to a miss leaves nobody in it", async () => {
+  block("Goblin", { actions: [claw] });
+  board(undefined, 0, { turn: GOBLIN });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Goblin" }));
+  await user.click(await screen.findByRole("button", { name: "Use Claw" }));
+  const form = await formOf("Claw"), [strike, save] = [/attack/i, "Constitution save"].map(name => within(form.getByRole("region", { name })));
+  await choose(user, strike, "Orc");
+  await user.click(mark(strike, "Orc", "Hit"));
+  await user.click(mark(save, "Orc", "Failed"));
+  await user.click(save.getByRole("checkbox", { name: /Paralyzed, if/ }));
+  await user.click(save.getByRole("button", { name: "Choose" }));
+  await user.click(save.getByRole("button", { name: "Done" }));
+  await user.click(mark(strike, "Orc", "Miss"));
+  expect(save.queryByRole("group", { name: "Orc" })).toBeNull();
+  await user.click(mark(strike, "Orc", "Hit"));
+  expect(save.getByRole("group", { name: "Orc" })).toBeVisible();
+});
+
+test("what does not land names whoever misses the tick, also once another has it", async () => {
+  block("Goblin", { actions: [{ ...claw, use: { ...claw.use, steps: claw.use.steps.slice(1) } }] });
+  board(undefined, 0, { turn: GOBLIN });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Goblin" }));
+  await user.click(await screen.findByRole("button", { name: "Use Claw" }));
+  const form = await formOf("Claw"), save = within(form.getByRole("region", { name: /Constitution save|Targets/ }));
+  await choose(user, save, "Orc", pc.name);
+  await user.click(form.getByRole("button", { name: "All failed" }));
+  expect(form.getByText(`Without Paralyzed for Orc and ${pc.name}: if it isn't an Undead`)).toBeVisible();
+  await user.click(within(save.getByRole("group", { name: "Orc" })).getByRole("checkbox", { name: /Paralyzed, if/ }));
+  expect(form.getByText(`Without Paralyzed for ${pc.name}: if it isn't an Undead`)).toBeVisible();
 });
 
 test("a save that nobody rolls is marked already and can be changed, and Evasion is a hint for a stat block and a sheet alike", async () => {

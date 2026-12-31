@@ -98,7 +98,7 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
     app.recipients.some(row => row.id === recipientId));
   const behind = source.kind === "laterStep" ? ownerBehind(effects, source) : undefined;
   if (behind && steps.some(({ step, rows }) => use.rules.steps[step] && rows.some(({ target }) => !reachesNow(behind, use.rules.steps[step], target.instanceId)))) {
-    throw refuse("instanceIds" in behind ? "It did not end on every target, or that was settled already. Review the targets."
+    throw refuse("instanceIds" in behind ? "Not every target is on this notice, or that was settled already. Review the targets."
       : "Not every target is under this effect now. Review the targets.");
   }
   for (const { target, life, ends } of steps.flatMap(step => step.rows)) {

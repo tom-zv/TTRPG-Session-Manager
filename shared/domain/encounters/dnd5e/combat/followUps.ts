@@ -85,6 +85,12 @@ export function settleFollowUp(state: EffectsState, id: number, done?: readonly 
   else delete state.followUps;
 }
 
-/** What a later step belongs to: the effect that keeps it going, or the notice that it ended. */
-export const ownerBehind = (effects: EffectsState | undefined, { applicationId, moment }: { applicationId: number; moment: string }) =>
-  moment === "ends" ? effects?.followUps?.find(row => row.id === applicationId) : effects?.applications.find(app => app.id === applicationId);
+interface LaterSource { applicationId: number; moment: string; noticeId?: number }
+/** The notice that a later step was opened from. */
+export const noticeOf = ({ applicationId, moment, noticeId }: LaterSource) => moment === "ends" ? applicationId : noticeId;
+/** What a later step belongs to: the notice it was opened from, or the effect that keeps it going. */
+export const ownerBehind = (effects: EffectsState | undefined, source: LaterSource) => {
+  const notice = noticeOf(source), { applicationId, moment } = source;
+  return notice === undefined ? effects?.applications.find(app => app.id === applicationId)
+    : effects?.followUps?.find(row => row.id === notice && row.applicationId === (moment === "ends" ? undefined : applicationId));
+};

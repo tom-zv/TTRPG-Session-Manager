@@ -199,8 +199,9 @@ export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, ste
     if (targets.who === "self") return own.length ? own : [{ step, target: actorId }];
     // A save after a hit is first of all for whoever was hit, until somebody chooses otherwise.
     const follows = rules.steps[step].test?.kind === "save" && !(targets.who === "creatures" && targets.repeat) && steps.some(other => other < step && rules.steps[other].test?.kind === "attack");
-    if (follows && step === active) filled[step] = BY_HAND;
-    if (follows && step !== active && filled[step] !== BY_HAND) {
+    // The board's choice moves only with a press, so it tells that from looking at the list.
+    if (follows && step === active && !sameJson(ids.toSorted(), targetsOf(use, step).toSorted())) filled[step] = BY_HAND;
+    if (follows && filled[step] !== BY_HAND) {
       const hit = rows.filter(row => rules.steps[row.step].test?.kind === "attack" && ["landed", "critical"].includes(outcomeOf(row) ?? ""));
       return unique(hit.map(row => row.target)).map(target => own.find(row => row.target === target) ?? { step, target });
     }

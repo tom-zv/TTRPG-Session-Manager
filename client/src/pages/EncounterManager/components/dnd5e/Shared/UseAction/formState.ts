@@ -6,13 +6,13 @@ import { unmetText } from "shared/domain/dnd5e/useRulesText.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { inThisTurn, metKind, isSpent, spendChoice, spendSeen, spendStatus, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, metKind, isSpent, spendChoice, spendSeen, spendStatus, spentOn, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
@@ -206,11 +206,14 @@ export function useForm(props: FormProps) {
       return rules.steps[step].test && !outcome ? result.if === undefined || !!applies : gets(result, outcome, applies);
     })));
   });
-  /** What fits how somebody fared and does not land, as nobody ticked that its own condition is met. */
+  /** What fits how somebody fared and does not land on them, as nobody ticked that its own condition is met. */
   const unmet = steps.flatMap(step => {
     const { test, results } = rules.steps[step], found = use.rows.filter(row => row.step === step && (!test || markOf(row)));
-    const left = results.filter((result, at) => result.if !== undefined && found.some(row => allows(result, markOf(row))) && !found.some(row => row.results?.[at]?.applies));
-    return [...Map.groupBy(left, result => result.if).values()].map(all => unmetText(all, effectAt(rules, step)));
+    const left = results.flatMap((result, at) => {
+      const names = result.if === undefined ? [] : unique(found.filter(row => allows(result, markOf(row)) && !row.results?.[at]?.applies).map(row => nameOf(row.target)));
+      return names.length ? [{ result, names }] : [];
+    });
+    return [...Map.groupBy(left, ({ result, names }) => JSON.stringify([result.if, names])).values()].map(all => unmetText(all.map(({ result }) => result), all[0].names, effectAt(rules, step)));
   });
   /** Worked out as the server does, from the same answers. */
   const price = scale.cost && priceOf(scale.cost, resolved.filter(({ step }) => step < ownSteps(rules)));
@@ -242,7 +245,7 @@ export function useForm(props: FormProps) {
   const endedHere = new Set(intent.replaces?.applications.map(({ id }) => id));
   const notes = bound && resolution.ok ? notesOn(bound, intent, resolved, people.map(member => ({
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
-    ...vitalsOf(board, member), ...(app && turnMember && { met: steps.filter(step => isSpent(board, turnMember, metKind(app.id, step, member.instanceId))) }),
+    ...vitalsOf(board, member), ...(later && turnMember && { met: steps.filter(step => isSpent(board, turnMember, metKind(pick.applicationId, step, member.instanceId))) }),
     effects: unique((board.effects?.applications ?? []).filter(left => !endedHere.has(left.id) && left.recipients.some(row => row.instanceId === member.instanceId && !row.dormant))
       .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound).filter(name => !related.has(name)) : [], turnMember && spentText(board, turnMember, TURN_SLOT)) : [];
 
@@ -267,13 +270,13 @@ export function useForm(props: FormProps) {
     ?? (takes === "reaction" || scale.spends === "reaction" ? reactionRestriction(board.effects, actor.instanceId) : undefined)
     ?? (scale.spends === "reaction" ? reactionConditionIssue(actor.conditions) : undefined)
     ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : bound ? unread ?? ungivenIssue(bound, intent) ?? unpricedIssue(bound, resolved) : undefined)
-    ?? (targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? app && "instanceIds" in app ? "Leave out whoever it did not end on." : "Leave out whoever is not under this effect." : filledIn.problem ?? ruled.problem)
+    ?? (targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? app && "instanceIds" in app ? "Leave out whoever is not on the notice." : "Leave out whoever is not under this effect." : filledIn.problem ?? ruled.problem)
     ?? (sending ? !playerMaySend(rules, intent) ? "Leave this answer to the GM." : undefined
       : open.length ? OPEN[open[0].kind] : hurt.length && !preview ? defenses.status === "failed" ? "Could not read the defenses." : "Checking defenses…"
       : outcomes.find(row => row?.issue)?.issue);
 
-  /** One action of a creature with a Multiattack is several attacks, which come here one by one. */
-  const furtherAttack = pick.kind === "creatureAction" && takes === "action" && !!actor.actions?.some(({ name }) => /^multiattack\b/i.test(name)) && steps.some(step => rules.steps[step].test?.kind === "attack");
+  /** What belongs to one Multiattack comes here one by one. */
+  const further = (pick.kind === "creatureAction" || pick.kind === "creatureSpell") && takes === "action" && oneMultiattack(actor, [scale.name, ...spentOn(board, actor, takes)]);
   const { counter } = scale;
   const empty = counter && spendStatus(board, actor, counter.kind, counter.capacity).spent
     ? `${options.find(row => sameJson(row.casting, payment.kind === "cast" && payment.casting))?.label ?? "This"}: none left` : undefined;
@@ -349,7 +352,7 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !furtherAttack ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
+    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !further ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
     extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
     /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
     chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {

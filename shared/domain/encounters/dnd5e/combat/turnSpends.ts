@@ -115,10 +115,13 @@ export function spendSeen(state: Board, member: SpendMember, kind: string): Spen
 export const spendChoice = (state: Board, member: SpendMember, kind: TurnKind): SpendChoice =>
   ({ kind, seen: spendSeen(state, member, kind), allowance: turnAllowance(state, member, kind) });
 
+/** What the marks of a kind went on, by name. Undefined for one that has none. */
+export const spentOn = (state: Board, member: SpendMember, kind: string) => taken(state, member, kind).map(number => state.spends?.[keyOf(member, kind, number)].on);
+
 /** "Bonus action already used: Healing Word", after everything the marks went on. Nothing while there is one left. A mark by hand has no name. */
 export function spentText(state: Board, member: SpendMember, kind: string): string | undefined {
   if (!isSpent(state, member, kind)) return undefined;
-  const label = spendLabel(kind), names = new Set(taken(state, member, kind).flatMap(number => state.spends?.[keyOf(member, kind, number)].on ?? []));
+  const label = spendLabel(kind), names = new Set(spentOn(state, member, kind).filter(name => name !== undefined));
   names.delete(label);
   return `${label} already used${names.size ? `: ${[...names].join(", ")}` : ""}`;
 }

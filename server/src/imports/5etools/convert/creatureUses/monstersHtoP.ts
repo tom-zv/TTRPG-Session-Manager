@@ -68,14 +68,14 @@ export const monstersHtoP: CreatureUses = {
     "bonus action/Shape-Shift": use([self(always())], left(manual, "Medium human or jackal hybrid; its true form is a Small jackal. Only size changes. Equipment is not transformed.")),
   },
   "juvenile shadow dragon|xmm": {
-    "action/Shadow Breath (Recharge 5-6)": use([save("dex"), those(always())], left(manual, "A Shadow rose from its corpse. It is under the dragon’s control and acts right after it.")),
+    "action/Shadow Breath (Recharge 5-6)": use([save("dex"), those(always())], left(manual, "A Shadow rose from its corpse. It is under the dragon’s control and acts right after it."), "A Humanoid that this reduces to 0 HP dies, and a Shadow rises from its corpse until it is destroyed."),
   },
   "kraken|xmm": {
     "action/Fling": use([save("dex", landed())], left(manual, "Clear on standing.", "prone")),
     "action/Swallow": use([save("dex", ...onlyIf("it is Large or smaller", ends(["grappled"], "landed"), landed("Swallowed"))), later(["ends"], affected(always("Knockdown")))], {
       Swallowed: left(manual, "Total Cover from outside. 24 Acid at the start of each of its turns.", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }, "Up to four. 50+ damage from inside in one turn: at its end the kraken makes a CON save, DC 25, or expels everybody Prone within 10 feet. When it dies only Restrained ends: the way out takes 15 feet of movement and leaves the target Prone."),
+    }, "Up to four. If one creature inside deals 50+ damage in one turn, the kraken makes a CON save at its end, DC 25, or expels everybody Prone within 10 feet. When it dies only Restrained ends: the way out takes 15 feet of movement and leaves the target Prone."),
     "action/Tentacle": use([hit(landed())], dependent(left(manual, "Escape DC 20. Clear on release.", "grappled", "restrained"))),
     "legendary/Toxic Ink": use([save("con", landed("Ink")), self(always("Reuse"))], {
       Ink: left(sourceEnd, undefined, "blinded", "poisoned"),
@@ -318,6 +318,6 @@ export const monstersHtoP: CreatureUses = {
     "bonus action/Swallow": use([save("str", ends(["grappled"], "landed"), landed("Swallowed")), later(["ends"], affected(always("Knockdown")))], {
       Swallowed: left(manual, "Total Cover from outside. 17 Acid at the start of each of the worm’s turns.", "blinded", "restrained"),
       Knockdown: left(manual, "Clear on standing.", "prone"),
-    }, "Up to three. 30+ damage from inside in one turn: at its end the worm makes a CON save, DC 21, or expels everybody Prone within 5 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 20 feet of movement and leaves the target Prone."),
+    }, "Up to three. If one creature inside deals 30+ damage in one turn, the worm makes a CON save at its end, DC 21, or expels everybody Prone within 5 feet. When it dies only Restrained ends, and Blinded stays until then: the way out takes 20 feet of movement and leaves the target Prone."),
   },
 };

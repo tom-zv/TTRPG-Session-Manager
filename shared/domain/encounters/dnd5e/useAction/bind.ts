@@ -440,6 +440,13 @@ export function creatureSource(creature: Pick<UseCreature, "actions" | "traits">
 /** "Fire Breath" of "Fire Breath (Recharge 5–6)": how often it can be used is not what its effect is called. */
 const calledName = (name: string) => name.replace(/(?:\s*\([^()]*\))+$/, "") || name;
 
+const spaced = (text: string) => ` ${text.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+/** Whether the Multiattack of a creature names all of these, so that they are one action. */
+export function oneMultiattack({ actions }: Pick<UseCreature, "actions">, names: readonly (string | undefined)[]) {
+  const text = actions?.find(({ name }) => /^multiattack\b/i.test(name))?.description;
+  return text !== undefined && names.every(name => name !== undefined && spaced(text).includes(spaced(calledName(name))));
+}
+
 export function bindCreature({ templateId, role, ...rows }: UseCreature, { section, name, state }: Source<"creatureAction">): Binding {
   const [action, other] = usableRows(rows).filter(row => row.section === section && row.name === name);
   if (role === "pc" || !action || other) return refuse("This action is no longer on the stat block.");

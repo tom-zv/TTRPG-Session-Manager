@@ -11,8 +11,7 @@ const TURN: readonly LaterMoment[] = ["targetTurnStart", "targetTurnEnd"];
 const onItAlone = ({ part, results }: UseStep) => part !== undefined || results.some(result => result.kind === "end" && result.own);
 
 /**
- * Whether a later step can be used on somebody now. After the end of an effect, "affected" are those still on the notice of
- * it. Else the table can name whoever the board does not know of, unless the step is for those on this effect alone.
+ * Whether a later step can be used on somebody now. From a notice, "affected" are those still on it. Else the table can name whoever the board does not know of, unless the step is for those on this effect alone.
  */
 export const reachesNow = (app: EffectApplication | FollowUp, step: UseStep, id: number): boolean => step.targets.who !== "affected"
   || ("instanceIds" in app ? app.instanceIds.includes(id) : !onItAlone(step) || onEffect(app).includes(id));
@@ -31,7 +30,8 @@ function affectedBy(app: EffectApplication, { applications }: EffectsState, step
 /** Whom a moment points at before anybody is chosen. `acting`: whose turn it is. */
 export function pointedAt(app: EffectApplication, effects: EffectsState, step: UseStep, moment: LaterMoment, acting: readonly number[]): number[] {
   const { targets } = step;
-  if (targets.who === "self") return [];
+  // Who failed again is on the notice of it. Without that the table names them.
+  if (targets.who === "self" || moment === "saveFails") return [];
   if (targets.who === "affected") {
     const affected = affectedBy(app, effects, step);
     const now = TURN.includes(moment) ? affected.filter(id => acting.includes(id)) : [];
