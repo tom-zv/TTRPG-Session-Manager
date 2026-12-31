@@ -154,9 +154,32 @@ const OUTCOMES: Record<string, Partial<Record<UseOutcome, string>>> = {
   hp: { landed: "Affected", resisted: "Not affected" },
 };
 
+/**
+ * What each creature rolled and took, step by step, for the GM: "Bandit: Failed, 26 · Orc: Saved, 13; Bandit: Hit, 4". One that
+ * several attacks went to is there once for each, in their order.
+ */
+function resultsByTarget({ steps }: NonNullable<ActionRecord["actionUse"]>, nameOf: (id: number) => string): string {
+  return steps.flatMap(({ test, rows, damage }) => {
+    const taken = damage.flatMap(({ outcomes }) => outcomes).map(({ targetId, ...hit }) => ({ targetId, amount: hit.status === "zero" ? 0 : hit.amount }));
+    const single = test === "attack";
+    /** Whether an attack that missed still hurt this creature. */
+    const hurtByMiss = (id: number) => taken.filter(hit => hit.targetId === id).length > rows.filter(row => row.targetId === id && row.outcome !== "resisted").length;
+    const missed = new Set(single ? rows.map(row => row.targetId).filter(hurtByMiss) : []);
+    const lines = rows.flatMap(({ targetId, outcome }, at) => {
+      // Everything a step without attacks does to one creature lands together.
+      if (!single && rows.findIndex(row => row.targetId === targetId) !== at) return [];
+      const next = single ? taken.findIndex(hit => hit.targetId === targetId && (outcome !== "resisted" || missed.has(targetId))) : -1;
+      const hits = !single ? taken.filter(hit => hit.targetId === targetId) : next < 0 ? [] : taken.splice(next, 1);
+      const parts = [test && outcome && OUTCOMES[test][outcome], ...hits.map(({ amount }) => String(amount))].filter(Boolean);
+      return parts.length ? [`${nameOf(targetId)}: ${parts.join(", ")}`] : [];
+    });
+    return lines.length ? [lines.join(" · ")] : [];
+  }).join("; ");
+}
+
 // Never format a payload, custom label, or dependency key. Even a single operation
 // can include several intentions and replay-only consequences.
-function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule, own: boolean): string | null {
+function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: EncounterSchedule, own: boolean, nameOf: (id: number) => string): string | null {
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
   const { actionUse } = action;
@@ -164,16 +187,15 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
     if (!gm && actionUse.approval) return own ? actionUse.approval.label : "Action";
     if (gm || own) labels.add(actionUse.label);
     if ((gm || own) && "marked" in actionUse.request.intent.payment) labels.add("Already marked on sheet");
-    if (gm) for (const { test, rows } of actionUse.steps) {
-      if (test) labels.add(rows.map(({ outcome }) => outcome && OUTCOMES[test][outcome]).join(" / "));
-    }
+    const results = gm && resultsByTarget(actionUse, nameOf);
+    if (results) labels.add(results);
     // Whoever kept their own left no event, so the row reads the same with or without one.
     if (actionUse.grantsTempHp) labels.add("Temporary HP");
   }
   let added = 0;
   // What a defense stopped in a use is the GM's. A player reads the damage that was dealt.
-  const reviewed = action.reviewedDamage?.outcomes ?? (gm ? actionUse?.steps.flatMap(step => step.damage.flatMap(row => row.outcomes)) : undefined);
-  const outcomes = reviewed?.length ? reviewed : undefined;
+  const paired = gm && !!actionUse?.steps.some(({ damage }) => damage.length);
+  const outcomes = action.reviewedDamage?.outcomes.length ? action.reviewedDamage.outcomes : undefined;
   if (outcomes) {
     if (!exact) labels.add("Damage");
     else if (outcomes.every(result => result.status === "zero")) labels.add("No damage");
@@ -182,7 +204,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   for (const event of action.appliedEvents) {
     switch (event.type) {
       case "damage":
-        if (!outcomes) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
+        if (!outcomes && !paired) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
         break;
       case "heal": labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
       case "setTempHp":
@@ -325,7 +347,10 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     if (saves && action.actionUse && !secret && !exact) continue;
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     const own = action.actorUserId === viewer.userId || action.actionUse?.approval?.requestedBy === viewer.userId;
-    const summary = describe(action, viewer.isGm, exact, schedule, own);
+    const summary = describe(action, viewer.isGm, exact, schedule, own, id => {
+      const row = action.participants.find(entry => entry.instanceId === id);
+      return row ? nameOf(row) : "Unavailable target";
+    });
     if (!summary) {
       // A creature's action marked by the GM. A rewind across it is still told.
       if (action.appliedEvents.every(event => event.type === "setSpend")) unsaid.add(operationId);

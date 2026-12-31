@@ -185,12 +185,16 @@ export function outcomeLine({ kind, name, subject, source, turn, effect, save, b
   }
 }
 
+/** A spell that hurts every turn has a row of the same name for each, some undone and some not. */
+const blockerTitle = (entry: HistorySummary) => entry.actionLabel && entry.affected.length
+  ? `${entryTitle(entry)} (round ${entry.round}, ${entry.affected.map(({ name }) => name).join(", ")})` : entryTitle(entry);
+
 /** Why a correction is not possible, about the action that stands in its way when that one was read.
  * A rewind or Redo can hold several uses, so it does not say that the counter is that of the action at hand. */
 export function refusalText(refusal: HistoryRefusal, blocker: HistorySummary | undefined, kind: HistoryPreview["kind"] = "undo"): string {
   switch (refusal.reason) {
     case "dependency": return !blocker ? "Another action has to be corrected first."
-      : blocker.isEffective ? `${entryTitle(blocker)} came later and depends on this. Undo it first.` : `${entryTitle(blocker)} comes before this. Restore it first.`;
+      : blocker.isEffective ? `${blockerTitle(blocker)} came later and depends on this. Undo it first.` : `${blockerTitle(blocker)} comes before this. Restore it first.`;
     case "handoff": return "Cannot cross a character sheet handoff.";
     case "boundary": return "This change cannot be reversed.";
     case "reminder": return "A reminder’s time has passed since. Set it again in Schedule, or press Next Turn.";
