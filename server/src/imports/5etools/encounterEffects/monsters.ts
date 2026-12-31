@@ -1,5 +1,5 @@
 import { decisions } from "./spellDecisions.js";
-import { diceAtLevel, minutes, remind } from "./spellVariants.js";
+import { minutes, remind } from "./spellVariants.js";
 import type { EffectRules } from "shared/DTO/effects/types.js";
 import { monsterDecisions } from "./monsterDecisions.js";
 import type { BuildPack, EffectPack, Outcome } from "./packTypes.js";
@@ -22,27 +22,18 @@ const targetSpells: Record<string, number> = {
 // What a spell's slot advice comes to at a creature's fixed casting level (the spell's own when omitted).
 function countsAtLevel(text: string, level?: number) {
   return text
-    .replace("One of the two gains 1d6 per slot level above 3.",
-      level && level > 3 ? `One of the two deals ${level - 3}d6 more.` : "")
     // Only the Dracolich casts above level 6, at level 8.
     .replace(/3 Ghouls \(slot 7:[^)]*\)/, level === 8 ? "5 Ghouls, or 2 Ghasts or Wights" : "3 Ghouls")
     .replace(/From slot 8, up to three willing creatures including you per slot level above 7, all within 10 feet\. /, "")
-    .replace(/, plus (?:one|two) per slot level above \d+|, whatever the slot/g, "")
-    .replace(/(?:The Cube grows|The area radius grows|Add twenty feet of radius per extra slot level)[^.]*\./g, "")
-    .replace(/ plus one per extra slot level| and add 48 hours per extra slot level| or slot extension/g, "")
-    .replace("the slot's memory window", "the memory window within the last 24 hours");
+    .replace(/, plus two per slot level above \d+/g, "")
+    .replace(/(?:The Cube grows|The area radius grows|Add twenty feet of radius per extra slot level)[^.]*\./g, "");
 }
 
-// Creature casts never choose a slot, so settle the spell's slot advice and state the fixed target count.
-function fixedLevel(rules: EffectRules, name: string, level?: number): EffectRules {
+// Creature casts never choose a slot, so settle the spell's slot advice.
+function fixedLevel(rules: EffectRules, level?: number): EffectRules {
   if (!rules.reminders) return rules;
-  const base = targetSpells[name];
-  const limit = level && base ? level - base + 1 : 0;
   return { ...rules, reminders: rules.reminders.flatMap(reminder => {
-    const text = countsAtLevel(diceAtLevel(reminder.text, level), level)
-      .replace(/(?<=^|\. )[^.]*(?:per extra slot level|for slot)\./g,
-        sentence => limit > 1 && sentence.includes("recipient") ? `Targets up to ${limit} creatures.` : "")
-      .trim();
+    const text = countsAtLevel(reminder.text, level).trim();
     return text ? [{ ...reminder, text }] : [];
   }) };
 }
@@ -80,7 +71,7 @@ export const buildPack: BuildPack = () => {
       }
       if (!spell.rules) throw new Error("Missing rules for " + cast.name);
       const effectKey = abilityKey + "-" + key;
-      const rules = fixedLevel(fixedSaves(spell.rules, decision.dc), cast.name, cast.level);
+      const rules = fixedLevel(fixedSaves(spell.rules, decision.dc), cast.level);
       if (cast.day) rules.duration = minutes(1440);
       if (cast.name === "dominate person" && cast.level === 8) rules.duration = minutes(480);
       if (cast.name === "shapechange") rules.concentration = false;
@@ -89,8 +80,10 @@ export const buildPack: BuildPack = () => {
         rules.reminders = remind(cast.guidance).reminders;
       }
       const variants = (spell.modes ?? []).filter(mode => !mode.name.startsWith("Slot ")).map(mode =>
-        ({ name: mode.name, key: slug(mode.name), rules: fixedLevel(fixedSaves(mode.rules, decision.dc), cast.name, cast.level) }));
+        ({ name: mode.name, key: slug(mode.name), rules: fixedLevel(fixedSaves(mode.rules, decision.dc), cast.level) }));
+      const limit = cast.level && targetSpells[cast.name] ? cast.level - targetSpells[cast.name] + 1 : 0;
       const description = [decision.dc && "Save DC " + decision.dc, cast.level && "Level " + cast.level,
+        limit > 1 && `Targets up to ${limit} creatures`,
         cast.guidance].filter(Boolean).join(". ");
       effects.push({ key: effectKey, preset: { name: label + " — " + spell.name, category: "Monster", sources,
         ...rules, ...(description && { description }), ...(variants.length && { variants }) } });

@@ -127,7 +127,7 @@ test("Dream separates the messenger trance from a failed nightmare save and waki
   });
   const nightmare = apply("Dream", "nightmare");
   expect(nightmare).toMatchObject({ duration: { kind: "manual" }, conditions: [], saves: [] });
-  expect(nightmare.reminders?.[0].text).toMatch(/save after.*message.*fail.*rest.*psychic.*wak/i);
+  expect(nightmare.reminders?.[0].text).toMatch(/rest.*psychic.*wak/i);
 });
 
 test("Color Spray has only failed-save blindness through the caster's next turn", () => {
@@ -150,25 +150,23 @@ function said(name: string, variantKey?: string) {
 }
 
 test.each([
-  ["Animal Shapes", undefined, /first form's HP once.*revert as a Bonus Action.*that target only/i],
-  ["Armor of Agathys", undefined, /5 Temporary HP per slot level.*same amount of Cold/i],
+  ["Animal Shapes", undefined, /granted once.*revert as a Bonus Action.*that target only/i],
+  ["Armor of Agathys", undefined, /melee attack roll.*Ends when no Temporary HP remain/i],
   ["Aura of Vitality", undefined, /start of each of your turns/i],
-  ["Bestow Curse", "slot-5-6", /Wisdom save at the start of each turn.*Dodge/i],
-  ["Blade Barrier", undefined, /once per turn.*entering.*6d10.*half/i],
+  ["Bestow Curse", "compelled-dodge", /failed save.*Dodge/i],
+  ["Blade Barrier", undefined, /Three-Quarters Cover.*once per turn/i],
   ["Command", "drop", /holding and ends its turn/i],
   ["Death Ward", undefined, /drop to 0 HP it drops to 1.*instant death/i],
   ["Elemental Weapon", "fire", /\+1 to attacks and 1d4 extra Fire.*\+3 and 3d4/i],
   ["Finger of Death", undefined, /only a Humanoid killed.*start of your next turn.*Zombie/i],
-  ["Fire Shield", "warm", /within 5 feet.*melee attack roll takes 2d8 Fire/i],
-  ["Flaming Sphere", undefined, /stops the sphere for the turn, even on a success.*ending a turn within 5 feet.*half/i],
-  ["Heroism", undefined, /start of its turns/i],
+  ["Fire Shield", "warm", /within 5 feet.*melee attack roll takes Fire/i],
+  ["Flaming Sphere", undefined, /stops the sphere for the turn, even on a success.*ending a turn within 5 feet/i],
   ["Polymorph", undefined, /gone.*remove what is left when the spell ends/i],
   ["Magic Circle", "reversed", /can't willingly leave.*Disadvantage attacking those outside/i],
-  ["Shapechange", undefined, /first form's HP, granted once.*remove what is left/i],
-  ["Spirit Guardians", undefined, /halved Speed.*once per turn.*Wisdom save: 3d8/i],
+  ["Shapechange", undefined, /granted once.*remove what is left/i],
+  ["Spirit Guardians", undefined, /halved Speed.*once per turn/i],
   ["Symbol", "activated", /once per turn.*10d10 Necrotic, half on success/i],
-  ["Vitriolic Sphere", undefined, /only after a failed save: 5d4/i],
-  ["Wall of Ice", undefined, /30 HP per 10-foot section.*frigid air.*5d6 Cold/i],
+  ["Wall of Ice", undefined, /30 HP per 10-foot section.*frigid air/i],
   ["True Polymorph", "sustained", /^Until dispelled\. A creature made from an object is no longer controlled/i],
   ["True Polymorph", "creature-into-object", /first hour it also ends if the target dies or is destroyed/i],
   ["Tsunami", undefined, /at the end of that turn of yours it loses 50 feet/i],

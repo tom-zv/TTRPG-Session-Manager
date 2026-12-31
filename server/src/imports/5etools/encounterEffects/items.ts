@@ -54,11 +54,9 @@ function atSetLevel(text: string, level?: number) {
   return text
     .replace(/level 5 or lower cast from outside \(\+1 level per slot above 6\)/g,
       `level ${level ? level - 1 : 5} or lower cast from outside`)
-    .replace(/ \((?:each )?\+[^()]*? per slot level[^()]*\)|, \+\d+ per slot level above \d+(?=\))/g, "")
-    .replace(/(?:,? plus [^.,]*?| and add [^.]*?) per (?:extra )?slot level(?: above \d+)?/g, "")
-    .replace(/\+\d+d\d+ per slot level above \d+ and (?=\+)/g, "")
-    .replace(/(?<=^|\. )(?:Add|The area radius grows|Slam damage rises|Increase blocked spell level)[^.]*?(?:per (?:extra )?slot level|with the slot)[^.]*\.(?: |$)/g, "")
-    .replace(/\bslot (statistics|duration)\b/g, "$1")
+    .replace(/, (?:plus two|\+\d+) per slot level above \d+/g, "")
+    .replace(/(?<=^|\. )(?:Add|The area radius grows)[^.]*? per (?:extra )?slot level[^.]*\.(?: |$)/g, "")
+    .replace(/\bslot statistics\b/g, "statistics")
     .replace(/for the slot\b/g, level ? "for level " + level : "for the casting level")
     .trim();
 }

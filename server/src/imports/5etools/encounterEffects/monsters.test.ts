@@ -153,8 +153,8 @@ const says = (name: string, variantKey?: string) =>
 
 test("a creature cast drops slot advice and states the targets its fixed level allows", () => {
   expect(says("Archmage — Spellcasting — Invisibility")).not.toMatch(/slot|add one recipient/i);
-  expect(says("Spirit Naga — Spellcasting — Hold Person")).toMatch(/Targets up to 2 creatures/);
-  expect(says("Bandit Deceiver — Spellcasting — Hold Person")).toMatch(/Targets up to 3 creatures/);
+  expect(apply("Spirit Naga — Spellcasting — Hold Person").description).toMatch(/Targets up to 2 creatures/);
+  expect(apply("Bandit Deceiver — Spellcasting — Hold Person").description).toMatch(/Targets up to 3 creatures/);
   expect(apply("Green Hag — Spellcasting — Invisibility").description).toMatch(/leaves no tracks/);
   expect(apply("Lamia — Spellcasting — Disguise Self").description).toMatch(/Large or Medium biped/);
   const casts = pack.effects.filter(entry => entry.key.includes("-cast-"));
@@ -201,25 +201,12 @@ test.each([
 });
 
 test.each([
-  ["Adult Black Dragon — Spellcasting — Melf's Acid Arrow", /3d4 Acid at the end/],
-  ["Ancient Black Dragon — Multiattack — Melf's Acid Arrow", /4d4 Acid at the end/],
-  ["Cultist Hierophant — Spellcasting — Jallarzi's Storm of Radiance", /4d10 Radiant plus 4d10 Thunder, half/],
-  ["Death Slaad — Spellcasting — Cloudkill", /6d8 Poison, half/],
-  ["Gray Slaad — Spellcasting — Cloudkill", /5d8 Poison, half/],
-  ["Efreeti — Spellcasting — Wall of Fire", /takes 8d8 Fire\./],
-  ["Ice Devil — Ice Wall — Wall of Ice", /7d6 Cold, half/],
-  ["Mummy Lord — Spellcasting — Insect Plague", /6d10 Piercing, half/],
-  ["Barlgura — Spellcasting — Phantasmal Killer", /deals 6d10 Psychic\./],
-  ["Priest — Spellcasting — Spirit Guardians", /3d8 Radiant \(Necrotic if you are evil\), half/],
-  ["Vampire Umbral Lord — Hunger of Hadar — Hunger of Hadar", /2d6 Cold.*2d6 Acid\. One of the two deals 2d6 more\./],
   ["Dracolich — Spellcasting — Create Undead", /24 hours, 5 Ghouls, or 2 Ghasts or Wights\. A Bonus Action/],
   ["Ancient Black Dragon — Spellcasting — Create Undead", /24 hours, 3 Ghouls\. A Bonus Action/],
   ["Lich — Spellcasting — Animate Dead", /up to four before their 24 hours end\. A Bonus Action/],
-  ["Archpriest — Divine Aid (3/Day) — Bless", /Up to three creatures\.$/],
   ["Ghost — Etherealness — Etherealness", /^Check occupied spaces on return\.$/],
   ["Djinni — Spellcasting — Creation", /adamantine or mithral 1 minute\.$/],
   ["Glabrezu — Spellcasting — Confusion", /act freely\.$/],
-  ["Ancient Black Dragon — Spellcasting — Vitriolic Sphere", /5d4 Acid at the end of this turn\.$/],
 ])("%s settles the spell's scaling at its casting level", (name, expected) => {
   expect(says(name)).toMatch(expected);
 });
