@@ -12,6 +12,8 @@ interface OutsidePressOptions {
  * Calls `onPress` for a captured `pointerdown` that lands outside every ref, while `active`.
  * Put the trigger in `refs` too, or a press on it closes the menu and its click reopens it.
  * The mouse's Back button closes it from anywhere, and Forward does nothing meanwhile.
+ * A press inside `data-outside-press="ignore"` (a notice over the page) does not count, unless a
+ * nearer `data-outside-press="count"` says it does.
  * Handles no keys. The latest `onPress` is used without resubscribing.
  */
 export function useOutsidePress(
@@ -33,6 +35,8 @@ export function useOutsidePress(
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (refsRef.current.some(ref => ref.current?.contains(target))) return;
+      const marked = target instanceof Element ? target.closest<HTMLElement>("[data-outside-press]") : null;
+      if (marked?.dataset.outsidePress === "ignore") return;
       onPressRef.current(target);
     };
     document.addEventListener("pointerdown", handlePointerDown, true);

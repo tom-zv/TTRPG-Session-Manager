@@ -1,5 +1,7 @@
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
+import { closeOpenDialogs, useNoticeContainer } from "src/components/Dialog/Dialog.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
 import { useCurrentEncounter } from "src/api/query/useCampaignQueries.js";
@@ -14,7 +16,8 @@ interface ObservedSelection {
 /**
  * For a player: watches the selected campaign's current encounter and, when the GM starts a new one
  * while the player is in another section or viewing a past fight, offers to open it. Nothing
- * navigates on its own.
+ * navigates on its own. It shows above an open dialog or popup, which stays open until the player
+ * opens the encounter.
  */
 export const OpenEncounterNotice: React.FC = () => {
   const { selected } = useCampaignSelection();
@@ -23,6 +26,7 @@ export const OpenEncounterNotice: React.FC = () => {
   const current = useCurrentEncounter(campaignId);
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  const container = useNoticeContainer();
   // A past fight (an encounter ID in the path) is not the current board, so a start is offered there.
   const route = parseEncounterPath(pathname);
   const onEncounter = route !== null && route.encounterId === null && !new URLSearchParams(search).has("past");
@@ -47,17 +51,25 @@ export const OpenEncounterNotice: React.FC = () => {
   }
 
   const markSeen = () => setObserved({ ...observed, [selected.id]: { encounterId: currentId, seen: true } });
-  return (
-    <div className={styles.notice} role="status" aria-label="New encounter">
+  const open = () => {
+    // A dialog that asks about unsaved work keeps the player here, with the notice still up.
+    if (!closeOpenDialogs()) return;
+    markSeen();
+    navigate(encounterPaths.campaign(selected.id));
+  };
+  return createPortal(
+    <div className={styles.notice} role="status" aria-label="New encounter" data-outside-press="ignore">
       <span>
         {selected.name}: the GM started <strong>{current.data?.name}</strong>.
       </span>
-      <button type="button" className="btn btn-primary btn-sm" onClick={() => { markSeen(); navigate(encounterPaths.campaign(selected.id)); }}>
+      <button type="button" className="btn btn-primary btn-sm" data-outside-press="count" onClick={open}>
         Open encounter
       </button>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={markSeen} aria-label="Dismiss">
+      {/* The press leaves focus, and so the keyboard and a half-typed field, where the player had it. */}
+      <button type="button" className="btn btn-ghost btn-sm" onMouseDown={event => event.preventDefault()} onClick={markSeen} aria-label="Dismiss">
         Dismiss
       </button>
-    </div>
+    </div>,
+    container,
   );
 };

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useHistoryButtons } from "src/hooks/useHistoryButtons.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { Popover } from "../Popover/Popover.js";
-import Dialog from "./Dialog.js";
+import Dialog, { closeOpenDialogs } from "./Dialog.js";
 
 beforeEach(installLayoutApis);
 
@@ -172,6 +172,35 @@ describe("mouse Back and Forward", () => {
 
     expect(onClose).toHaveBeenCalled();
     expect(move).toHaveBeenCalledWith("back", expect.anything());
+  });
+});
+
+describe("closing every dialog to leave the page", () => {
+  function Nested({ onInnerClose }: { onInnerClose: (close: () => void) => void }) {
+    const [outer, setOuter] = useState(true);
+    const [inner, setInner] = useState(true);
+    return (
+      <Dialog isOpen={outer} onClose={() => setOuter(false)} title="Sheet">
+        <Dialog isOpen={inner} onClose={() => onInnerClose(() => setInner(false))} title="Edit">Body</Dialog>
+      </Dialog>
+    );
+  }
+
+  test("nested dialogs all close", () => {
+    render(<Nested onInnerClose={close => close()} />);
+    let closed: boolean | undefined;
+    act(() => { closed = closeOpenDialogs(); });
+    expect(closed).toBe(true);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("a dialog that refuses to close keeps itself and those under it open", () => {
+    render(<Nested onInnerClose={() => {}} />);
+    let closed: boolean | undefined;
+    act(() => { closed = closeOpenDialogs(); });
+    expect(closed).toBe(false);
+    expect(screen.getByRole("dialog", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Sheet", hidden: true })).toBeInTheDocument();
   });
 });
 

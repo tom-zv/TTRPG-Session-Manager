@@ -9,7 +9,7 @@ import React, {
   useRef,
   useSyncExternalStore,
 } from "react";
-import ReactDOM from "react-dom";
+import ReactDOM, { flushSync } from "react-dom";
 import { addHistoryButtonHandler, type HistoryButtonHandler } from "src/services/historyButtons.js";
 import "./Dialog.css";
 
@@ -47,6 +47,7 @@ type DialogStackEntry = {
   getPortalElement: () => HTMLElement | null;
   getDialogElement: () => HTMLElement | null;
   focusDefault: () => void;
+  close: () => void;
   onMouseDown: (event: MouseEvent) => void;
   onKeyDown: (event: KeyboardEvent) => void;
   onHistoryButton: HistoryButtonHandler;
@@ -129,6 +130,20 @@ function subscribeStack(listener: () => void) {
 /** Notices with interactive controls must be inside the top focus and outside-press boundary. */
 export function useNoticeContainer() {
   return useSyncExternalStore(subscribeStack, () => topDialog()?.getDialogElement() ?? document.body);
+}
+
+/**
+ * Closes every open dialog, the topmost first, for a control that leads to another page: pages stay
+ * mounted, so their dialogs would cover it. False when one stays open, for example to ask about
+ * unsaved work. Call it from an event handler.
+ */
+export function closeOpenDialogs(): boolean {
+  while (openDialogStack.length > 0) {
+    const open = openDialogStack.length;
+    flushSync(() => topDialog()?.close());
+    if (openDialogStack.length >= open) return false;
+  }
+  return true;
 }
 
 const syncDialogDocumentState = () => {
@@ -262,6 +277,7 @@ const Dialog: React.FC<DialogProps> = ({
     getPortalElement: () => HTMLElement | null;
     getDialogElement: () => HTMLElement | null;
     focusDefault: () => void;
+    close: () => void;
     parentId: string | null;
   } | null>(null);
 
@@ -295,6 +311,7 @@ const Dialog: React.FC<DialogProps> = ({
       getPortalElement: () =>
         (noOverlay ? dialogRef.current : dialogRef.current?.parentElement) ?? null,
       getDialogElement: () => dialogRef.current,
+      close: onClose,
       focusDefault: () =>
         focusIntoDialog(
           document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -312,6 +329,7 @@ const Dialog: React.FC<DialogProps> = ({
       getPortalElement: () => handlersRef.current?.getPortalElement() ?? null,
       getDialogElement: () => handlersRef.current?.getDialogElement() ?? null,
       focusDefault: () => handlersRef.current?.focusDefault(),
+      close: () => handlersRef.current?.close(),
       onMouseDown: (event) => handlersRef.current?.onMouseDown(event),
       onKeyDown: (event) => handlersRef.current?.onKeyDown(event),
       onHistoryButton: (direction, target) =>

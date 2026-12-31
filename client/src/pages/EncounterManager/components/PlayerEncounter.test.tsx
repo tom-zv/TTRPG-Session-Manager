@@ -278,6 +278,50 @@ describe("player board", () => {
     expect(screen.getByLabelText("Search compendium")).toHaveValue("goblin");
   });
 
+  test("a start is offered over an open dialog, which keeps its text and focus until the encounter is opened", async () => {
+    const user = userEvent.setup();
+    current[ashes.id] = ambush;
+    renderShell("/compendium");
+    await waitFor(() => expect(currentRequests).toContain(ashes.id));
+    await user.click(screen.getByRole("button", { name: player.username }));
+    await user.click(await screen.findByRole("button", { name: "Change password" }));
+    const field = await screen.findByLabelText("Current password");
+    await user.type(field, "half typed");
+
+    current[ashes.id] = bridge;
+    await signal(ashes.id);
+    await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status", { name: "New encounter" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Change password" })).toBeInTheDocument();
+    expect(field).toHaveValue("half typed");
+    expect(field).toHaveFocus();
+
+    current[ashes.id] = ambush;
+    await signal(ashes.id);
+    await user.click(await screen.findByRole("button", { name: "Open encounter" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
+  });
+
+  test("dismissing the offer leaves an open menu open, and opening the encounter closes it", async () => {
+    const user = userEvent.setup();
+    current[ashes.id] = ambush;
+    renderShell("/compendium");
+    await waitFor(() => expect(currentRequests).toContain(ashes.id));
+    await user.click(screen.getByRole("button", { name: player.username }));
+    const entry = await screen.findByRole("button", { name: "Change password" });
+
+    current[ashes.id] = bridge;
+    await signal(ashes.id);
+    await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(entry).toBeInTheDocument();
+
+    current[ashes.id] = ambush;
+    await signal(ashes.id);
+    await user.click(await screen.findByRole("button", { name: "Open encounter" }));
+    expect(entry).not.toBeInTheDocument();
+  });
+
   test("a start missed while disconnected is offered after the reconnect and shown on return", async () => {
     current[ashes.id] = ambush;
     renderShell("/compendium");
