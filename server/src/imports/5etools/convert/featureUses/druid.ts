@@ -40,7 +40,7 @@ const starForms = (older: boolean, full: boolean): FeatureUse[] => (Object.keys(
   };
 });
 const twinkling = (older: boolean, full: boolean): FeatureUse => ({
-  key: full ? "twinkle-14" : "twinkle", name: "Change Constellation", ...(full && { replaces: "twinkle" }),
+  key: full ? "twinkle-14" : "twinkle", name: "Twinkling Constellations", ...(full && { replaces: "twinkle" }),
   note: "At the start of your turn in Starry Form. Choose the running form as what ends. Its 10 minutes go on, so this may end sooner than it says.",
   steps: [{ ...onSelf, results: [{ on: "always", kind: "end" }, ...onSelf.results] }, SIGNS.archer.step!(false), SIGNS.chalice.step!(false)],
   effect: { duration: minutes(10), ...(full && defend({ resist: WEAPON_DAMAGE })), ...endOfStars(older),
