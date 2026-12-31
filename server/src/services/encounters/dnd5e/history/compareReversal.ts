@@ -216,13 +216,14 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     const row = member(id);
     return row && { ...row, name: profiles.get(row.templateId)?.name ?? "", identity: identities?.get(id) };
   };
-  const effectName = (app: EffectApplication | undefined) => app ? effectNameFor(viewer, app, combatantOf) : "";
-  const sourceName = ({ source }: EffectApplication) => {
-    if (typeof source !== "number") return source === "manual" ? "Manual" : "Environment";
-    // One that has left the board since is still on record.
-    const gone = history.flatMap(({ participants }) => participants).filter(({ instanceId }) => instanceId === source).at(-1);
-    return name(source) || (gone && profiles.get(gone.templateId)?.name) || "Removed source";
+  /** One that has left the board since is still on record. */
+  const templateNameOf = (id: number) => {
+    const row = member(id) ?? history.flatMap(({ participants }) => participants).filter(({ instanceId }) => instanceId === id).at(-1);
+    return row && profiles.get(row.templateId)?.name;
   };
+  const effectName = (app: EffectApplication | undefined) => app ? effectNameFor(viewer, app, combatantOf, templateNameOf) : "";
+  const sourceName = ({ source }: EffectApplication) => typeof source === "number" ? name(source) || templateNameOf(source) || "Removed source"
+    : source === "manual" ? "Manual" : "Environment";
   const [action] = targets;
   // The board of the turn that the first of them ended. For a Redo that is the one on screen.
   const earlier = action.isEffective ? after : before;

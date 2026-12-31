@@ -102,7 +102,7 @@ test("a later step whose spell ended is not taken by a new cast of the same spel
   first.view.unmount();
   board("Moonfire", 0, { turn: ORC, nextId: 5 });
   open("phone", false);
-  expect(await screen.findByText("This spell is no longer active.")).toBeVisible();
+  expect(await screen.findByText("This is no longer active.")).toBeVisible();
   for (const send of screen.queryAllByRole("button", { name: "Send to GM" })) expect(send).toBeDisabled();
 });
 
@@ -218,7 +218,7 @@ test("a condition of the spell itself is there by default, and its later part is
   expect(form.getByRole("group", { name: "Goblin" })).toHaveTextContent("Unconscious");
   await user.selectOptions(form.getByRole("combobox", { name: "Effect" }), "Slumber");
   await user.click(form.getByRole("button", { name: "Apply" }));
-  await waitFor(() => expect(used()).toMatchObject([{ intent: { effect: { kind: "spell", variant: null } } }]));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { effect: { kind: "own", variant: null } } }]));
 });
 
 test("darts that are answered differently have lines of their own", async () => {

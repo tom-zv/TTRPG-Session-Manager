@@ -114,7 +114,7 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
     if (tempHp) parts.push(exact && !tempHp.replace && tempHp.amount <= member.tempHp ? `Keeps ${member.tempHp} temporary HP` : `${tempHp.amount} temporary HP`);
     if (life) parts.push(LIFE_NAMES[life]);
     for (const { forced, ...effect } of effects) {
-      const preset = effect.kind === "spell" ? effectOf(use, effect.variant) : undefined;
+      const preset = effect.kind === "own" ? effectOf(use, effect.variant) : undefined;
       const conditions = effect.kind === "conditions" ? effect.conditions.map(name => ({ name })) : preset?.conditions ?? [];
       const { suppress, immune } = keptOff(conditions, isGm && !forced
         ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : []);

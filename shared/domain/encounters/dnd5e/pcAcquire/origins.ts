@@ -337,7 +337,7 @@ export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   isOptionalMonkRule(metadata.monkRule)
   || metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
-  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
+  || !!metadata.consumes?.length || (metadata.uses?.some(use => use.cost) ?? false) || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
   || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false) || !!metadata.itemPick?.bonus?.raised;
 
 /** A class option that grants or asks for spells: what it grants waits on the level of the class that owns it. */

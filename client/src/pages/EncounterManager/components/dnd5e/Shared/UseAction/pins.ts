@@ -9,7 +9,7 @@ interface Shown {
   rules: UseRules;
   payment: UsePayment;
   castLevel: number;
-  spell: Pins["spell"];
+  record: Pins["record"];
   /** Null for none, undefined where the use takes no concentration. */
   replaces: HeldConcentration | null | undefined;
   hpAnswer: (row: RowDraft) => UseOutcome | undefined;
@@ -22,8 +22,8 @@ interface Shown {
  * The draft with everything it was filled in on. From the moment it is shown it keeps the payment, the effects it ends and the
  * rest as they were shown, so that nothing the board does later can put something else in their place.
  */
-export function pinned(use: ActionDraft, { rules, payment, castLevel, spell, replaces, hpAnswer, endsFor, basis, from }: Shown): ActionDraft {
-  const pins: Pins = { spell: use.pins ? use.pins.spell : spell, castLevel: use.pins?.castLevel ?? castLevel,
+export function pinned(use: ActionDraft, { rules, payment, castLevel, record, replaces, hpAnswer, endsFor, basis, from }: Shown): ActionDraft {
+  const pins: Pins = { record: use.pins ? use.pins.record : record, castLevel: use.pins?.castLevel ?? castLevel,
     replaces: use.pins?.replaces === undefined ? replaces : use.pins.replaces };
   const rows = use.rows.map((row): RowDraft => {
     const { results } = rules.steps[row.step];

@@ -20,7 +20,7 @@ export function PendingActions({ proposals, disabled }: { proposals: ActionPropo
     return <div key={proposal.useId} className={reminderStyles.event}>
       <div className={reminderStyles.copy}>
         <p>{name} · {action}</p>
-        <div className={reminderStyles.dest}>{returned ? "Returned · waiting for the player" : proposalLine(proposal)}</div>
+        <div className={reminderStyles.dest}>{returned ? "Returned · waiting for the player" : proposalLine(proposal, board.effects)}</div>
       </div>
       {!returned && <button type="button" className={reminderStyles.secondary} disabled={disabled || !board.targets}
         aria-label={`Review · ${name} · ${action}`} onClick={once(() => {

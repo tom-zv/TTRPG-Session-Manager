@@ -10,6 +10,7 @@ import { detachRemovedClasses, refreshPcOrigin, withoutFeature } from "./refresh
 import { applyAcquireLines } from "./apply.js";
 import { calculatePcSheet, initialPcPlayState, validatePcBuild } from "../pcSheet.js";
 import { resolveChangePlan } from "../pcChangePlan.js";
+import { linkedPayer } from "../pcSpellGrants.js";
 import { pcFeatureDice, pcFeatureDiceMark, pcFeatureDiceTable } from "../pcFeatureDice.js";
 import { entity, option, runes, rules, runeguard, ID, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
 
@@ -86,6 +87,22 @@ describe("counters on the feature's own class", () => {
     expect(levelled.features[0].poolIds).toEqual([]);
     expect(refreshPcOrigin(levelled, `feature:${feature.id}`, burst)!.features[0].poolIds).toEqual([]);
     expect(acquire(burst, levelled, { featureId: feature.id }).build.features[0].poolIds).toEqual([]);
+  });
+
+  test("what a use costs is a price: it finds the class, links the counter on acquiring and on refresh, and stays unlinked by hand", () => {
+    const use = (amount: number) => ({ key: "burst", name: "Burst", steps: [], cost: { pool: "runes", amount } });
+    const burst = option(855, "classFeature", "Rune Burst", { parent: runeguard, metadata: { uses: [use(1), { ...use(2), key: "flare" }], consumes: [{ resourceKey: "runes", amount: 1 }] } });
+    const alone = { ...burst, metadata: { uses: burst.metadata.uses } };
+    const sole = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build, [{ id }] = sole.pools;
+    expect(pcOwningClassId(alone, sole)).toBe(ID);
+    for (const detail of [burst, alone]) expect(pcWithFeatureMarks(pcCatalogOrigin(detail), detail).applied).toEqual(["consumes.runes"]);
+    const linked = acquire(alone, sole, { classId: ID }).build;
+    expect(linked.features[0].poolIds).toEqual([id]);
+    const free = acquire({ ...alone, metadata: {} }, sole, { classId: ID }).build, ref = `feature:${free.features[0].id}` as const;
+    expect(free.features[0].poolIds ?? []).toEqual([]);
+    expect(refreshPcOrigin(free, ref, alone)!.features[0].poolIds).toEqual([id]);
+    const untracked = detachRemovedClasses(linked, { ...linked, features: [{ ...linked.features[0], poolIds: [] }] }, entity);
+    expect(refreshPcOrigin(untracked, `feature:${linked.features[0].id}`, alone)!.features[0].poolIds).toEqual([]);
   });
 
   test("an explicit unlink survives the class pool leaving and returning, while a new consumer can use it", () => {
@@ -751,6 +768,15 @@ describe("one pool across classes (2014 Channel Divinity, character-rules C4-3)"
     expect(take(build, paladin, PALADIN).pools).toEqual(build.pools);
     expect(validatePcBuild(build)).toEqual([]);
     expect(validatePcBuild({ ...build, classes: build.classes.slice(0, 1), features: [] })).toContainEqual(expect.objectContaining({ field: "pools.scaling.sharers" }));
+  });
+
+  test("the shared counter pays for a feature of either class, and a second one of the same key for neither", () => {
+    const build = take(both(), turn, CLERIC), [pool] = build.pools;
+    const payers = (of: PcBuild) => of.features.map(feature => linkedPayer({ build: of, calculated: calculatePcSheet(entity, of, initialPcPlayState()) }, feature, "channel-divinity")?.id);
+    expect(build.features.map(feature => feature.classId)).toEqual([PALADIN, CLERIC]);
+    expect(payers(build)).toEqual([pool.id, pool.id]);
+    const twin = { ...pool, id: "twin" as PcManualPoolId };
+    expect(payers({ ...build, pools: [pool, twin], features: build.features.map(feature => ({ ...feature, poolIds: [pool.id, twin.id] })) })).toEqual([undefined, undefined]);
   });
 
   test("two pools saved before the classes shared one become one on Update of the second class, with the first's ID", () => {

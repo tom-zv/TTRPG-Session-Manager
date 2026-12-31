@@ -61,6 +61,9 @@ describe("validateSpellCast", () => {
     ["an outcome without a test", { effect, steps: [{ ...step, test: null, results: [{ on: "landed", kind: "effect" }] }] }, "cast.steps.0.results.0.on"],
     ["half damage from a Hit Point limit", { effect, steps: [{ ...step, test: { kind: "hp", atMost: 50 } }] }, "cast.steps.0.results.0.half"],
     ["a repeat without a number of targets", { effect, steps: [{ ...step, targets: { who: "creatures", count: null, repeat: true } }] }, "cast.steps.0.targets.repeat"],
+    ["a later step after a start that leaves nothing", { effect: { duration: minutes(1) }, steps: [{ when: ["ends"], targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: "full" }] }] }, "cast.steps.0.when"],
+    ["an effect that only a later step leaves", { effect: { duration: minutes(1) }, steps: [{ ...step, when: ["enters"], results: [{ on: "landed", kind: "effect" }] }] }, "cast.steps.0.when"],
+    ["words for the end of an effect that no step leaves", { steps: [], effect: { ...effect, afterwards: "It falls." } }, "cast.effect.afterwards"],
     ["a choice of one condition without the conditions", { steps: [{ ...step, results: [{ on: "always", kind: "end", one: true }] }] }, "cast.steps.0.results.0.one"],
   ])("refuses %s", (_, input, path) => {
     expect(paths(input)).toEqual([path]);

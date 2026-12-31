@@ -17,7 +17,7 @@ import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readScopedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { SqlExecutor } from "src/db.js";
 import type { ActionRun } from "./history/actionRecord.js";
-import { activeEffect, readUseSpell } from "./prepareActionUse.js";
+import { activeEffect, readUseRecords } from "./prepareActionUse.js";
 
 const changed = () => new HttpError(409, "This request changed. Check Pending.");
 const unavailable = () => new HttpError(409, "Review the character and its current sheet.");
@@ -28,8 +28,9 @@ export async function listProposals(db: SqlExecutor, run: ActionRun, viewer: PcS
     ? [{ ...row, status, ...(viewer.isGm && review && { review }) }] : []) };
 }
 
-/** Only the spell's revision may have advanced since, as a use on an older one could never be applied. */
-const lineOf = ({ source }: UseIntent) => source.kind === "spell" ? { ...source, spell: source.spell?.id ?? null } : source;
+/** Only the revision of the spell or option may have advanced since, as a use on an older one could never be applied. */
+const lineOf = ({ source }: UseIntent) => source.kind === "spell" ? { ...source, spell: source.spell?.id ?? null }
+  : source.kind === "feature" ? { ...source, option: source.option.id } : source;
 const sameUse = (a: UseIntent, b: UseIntent) => sameJson(a.actor, b.actor) && sameJson(lineOf(a), lineOf(b));
 
 function checkRequester(state: DnD5eEncounterState, { actor }: UseIntent, profile: EntityCombatProfile | undefined, userId: number, revision: number) {
@@ -38,14 +39,14 @@ function checkRequester(state: DnD5eEncounterState, { actor }: UseIntent, profil
       !profile.controllerUserIds.includes(userId)) throw unavailable();
 }
 
-/** The spell as the requester's own live sheet has it, with the payment they chose. A later step is the active effect's. */
+/** The spell or feature as the requester's own live sheet has it, with the payment they chose. A later step is the active effect's. */
 async function bindLive(db: PoolConnection, state: DnD5eEncounterState, viewer: PcSheetViewer, intent: UseIntent): Promise<BoundUse> {
   let binding: Binding;
   if (intent.source.kind === "laterStep") binding = bindLaterStep(activeEffect(state, intent), intent);
   else {
     const sheet = await readScopedSheet(db, intent.actor.templateId, viewer);
     if (!sheet || sheet.context.authority.kind !== "live" || sheet.context.authority.encounterId !== state.id) throw unavailable();
-    binding = bindUse(sheet, intent, await readUseSpell(db, viewer, intent));
+    binding = bindUse(sheet, intent, await readUseRecords(db, viewer, intent));
   }
   if (!binding.ok) throw new HttpError(409, binding.message);
   return binding.use;
@@ -68,7 +69,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   if (!playerMaySend(use.rules, intent)) throw new ValidationError("Send the action without results of saves or HP. The GM records those.");
   const { name, rules, castLevel } = use;
   const dc = rules.steps.some(step => step.test?.kind === "save") ? use.dc : undefined;
-  // Another level, DC or revision of the spell makes the GM's answers about another cast.
+  // Another level, DC or revision makes the GM's answers about another cast.
   const review = previous?.review && sameJson(previous.intent.source, intent.source) && previous.castLevel === castLevel && previous.dc === dc
     ? carryReview(previous.intent, previous.review, intent) : undefined;
   return { useId, controllerRevision, intent, name, castLevel, requesterId: viewer.userId, revision: revision + 1, status: "pending",

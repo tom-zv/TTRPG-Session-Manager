@@ -1,7 +1,8 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import type { EffectRef } from "shared/DTO/effects/library.js";
+import type { AppliedFrom } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectSnapshot } from "shared/DTO/effects/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
+import type { UseRules } from "shared/domain/dnd5e/useRules.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { SlotId } from "./rosterTypes.js";
 import type { BuriedTurn, EffectClock } from "./timing.js";
@@ -10,12 +11,22 @@ export type ApplicationSource = number | "manual" | "environment";
 export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar"
   | "hex" | "deathWard";
 
-/** What a use needs of a spell. */
-export type CastSpell = Pick<Spell, "id" | "revision" | "name" | "source" | "origin" | "level" | "school" | "concentration" | "cast">;
+/** What a use belongs to: a spell of the Compendium, or a feature by its catalog option and the key of the use. */
+export type UseOwner = {
+  id: number;
+  revision: number;
+  /** What its effect is called. */
+  name: string;
+  /** Whether this use's effect is held by concentration. A feature's never is. */
+  concentration: boolean;
+} & (Pick<Spell, "source" | "origin" | "school"> & { kind: "spell" } | { kind: "feature"; key: string });
 
-/** A cast as it was made, for its later steps. An edit of the spell or the sheet never reaches it. */
+/** A use as it was made, for its later steps. An edit of its owner or the sheet never reaches it. */
 export interface ActiveUse {
-  spell: CastSpell;
+  owner: UseOwner;
+  rules: UseRules;
+  /** The spell's own level. Zero for a cantrip and a feature. */
+  level: number;
   castLevel: number;
   characterLevel: number;
   modifier: number;
@@ -38,14 +49,14 @@ export interface EffectApplication {
   readonly id: number;
   revision: number;
   /** What it was applied from. Never read again. One from before spells held their own effect has no kind. */
-  readonly preset?: EffectRef;
+  readonly preset?: AppliedFrom;
   source: ApplicationSource;
   /** Combatants that were the source before an edit. Its text can still name them, whatever tracks it now. */
   formerSources?: number[];
   /** The verified cast that put it here, set by the server alone. An edit keeps it. */
   readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };
-  /** On the one effect that keeps a spell with later steps going. It goes when the effect is given another source. */
+  /** On the one effect that keeps a use with later steps going. It goes when the effect is given another source. */
   active?: ActiveUse;
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
@@ -122,7 +133,7 @@ export interface MarkDrop {
   turn: SaveTurn | null;
 }
 
-/** A spell ended on these creatures and says that something follows. It waits until the table did that or waved it off. */
+/** What a use left ended on these creatures, and says that something follows. It waits until the table did that or waved it off. */
 export interface FollowUp {
   id: number;
   source: ApplicationSource;

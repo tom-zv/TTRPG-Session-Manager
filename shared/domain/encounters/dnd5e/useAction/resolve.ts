@@ -5,8 +5,8 @@ import type { DnD5eEntityState } from "../entity.js";
 import { publicIdentityOf, type IdentityProfile } from "../publicIdentity.js";
 import type { AddedResult, EffectPick, TypedAmount, UseEffect, UseIntent, UseMember, UseOutcome, UseRow, UseSource } from "./types.js";
 
-/** An effect as it is left: a variant of the spell's, or without one the effect itself. */
-export type LeftEffect = { kind: "spell"; variant?: string } | Exclude<UseEffect, { kind: "spell" }>;
+/** An effect as it is left: a variant of the use's own, or without one that effect itself. */
+export type LeftEffect = { kind: "own"; variant?: string } | Exclude<UseEffect, { kind: "own" }>;
 
 /** What happens to one target in one step, before its defenses. */
 export interface ResolvedRow {
@@ -38,7 +38,7 @@ export type UseResolution =
   /** The intent does not fit this cast. */
   | { ok: false; message: string };
 
-const MISFIT = { ok: false, message: "The spell or action does not fit this use. Open it again." } as const;
+const MISFIT = { ok: false, message: "The action does not fit this use. Open it again." } as const;
 const takesAmount = ({ kind }: UseResult) => kind === "damage" || kind === "heal" || kind === "tempHp";
 const unique = (rows: readonly unknown[]) => new Set(rows).size === rows.length;
 
@@ -53,7 +53,7 @@ function fitsRow(rules: UseRules, { actor }: UseIntent, { step: index, target, o
   });
 }
 
-const fitsEffect = ({ effect: left }: UseRules, effect: UseEffect | null) => effect?.kind !== "spell" ||
+const fitsEffect = ({ effect: left }: UseRules, effect: UseEffect | null) => effect?.kind !== "own" ||
   (!!left && (effect.variant == null || !!left.variants?.some(({ key }) => key === effect.variant)));
 
 function fits(rules: UseRules, intent: UseIntent) {
@@ -79,7 +79,7 @@ export const gets = (result: UseResult, outcome?: UseOutcome, own?: boolean) => 
 export const stepsOf = ({ steps }: UseRules, source: UseSource) =>
   steps.flatMap(({ when = ["cast"] }, index) => when.includes(source.kind === "laterStep" ? source.moment : "cast") ? [index] : []);
 
-/** The later moments at which a spell does something, in the order of the table. */
+/** The later moments at which a use does something, in the order of the table. */
 export const laterMoments = ({ steps }: UseRules): LaterMoment[] =>
   LATER_MOMENTS.filter(moment => steps.some(({ when }) => when?.includes(moment)));
 
@@ -94,7 +94,7 @@ export function variantsOf({ steps, effect }: Pick<UseRules, "steps"> & { effect
 }
 
 const leftEffect = (effect: UseEffect, part?: string): LeftEffect => {
-  if (effect.kind !== "spell") return effect;
+  if (effect.kind !== "own") return effect;
   const variant = part ?? effect.variant ?? undefined;
   return { kind: effect.kind, ...(variant !== undefined && { variant }) };
 };
@@ -135,7 +135,7 @@ function resolveRow(intent: UseIntent, rules: UseRules, step: UseStep, row: UseR
       case "effect": {
         const { effect } = intent;
         if (!effect) break;
-        if (effect.kind === "spell" && effect.variant === undefined && variantsOf(rules)?.asked) open.push({ kind: "variant", step: row.step });
+        if (effect.kind === "own" && effect.variant === undefined && variantsOf(rules)?.asked) open.push({ kind: "variant", step: row.step });
         resolved.effects.push({ ...leftEffect(effect, entry.variant), ...(own?.applies && { forced: true as const }) });
       }
     }
@@ -156,7 +156,7 @@ function addedRow(entry: AddedResult): ResolvedRow {
   }
 }
 
-/** The one reading of a use: what every row gets, step by step. Nothing here knows a spell by name. */
+/** The one reading of a use: what every row gets, step by step. Nothing here knows a spell or a feature by name. */
 export function resolveUse(rules: UseRules, intent: UseIntent): UseResolution {
   if (!fits(rules, intent)) return MISFIT;
   const open: OpenAnswer[] = [];
@@ -177,7 +177,7 @@ export function isFriend(target: DnD5eEntityState, profile: IdentityProfile | un
 
 /**
  * Whether a player applies this without the GM: every target is a friend, and all it does is heal, give temporary HP or
- * leave the spell's effect where the spell itself does so without a test or damage. Temporary HP that somebody else has
+ * leave the use's effect where the use itself does so without a test or damage. Temporary HP that somebody else has
  * are not replaced this way. A use without targets only pays.
  */
 export function appliesDirectly({ steps: rules }: UseRules, steps: readonly ResolvedStep[],
@@ -187,7 +187,7 @@ export function appliesDirectly({ steps: rules }: UseRules, steps: readonly Reso
     const harmless = !rules.at(step)?.results.some(({ kind }) => kind === "damage");
     return test === null && rows.every(({ target, damage, finalDamage, tempHp, life, effects, ends }) => friend(target) &&
       !damage.length && finalDamage === undefined && !life && !ends.length && (!tempHp?.replace || own(target)) &&
-      effects.every(effect => harmless && effect.kind === "spell" && !effect.forced));
+      effects.every(effect => harmless && effect.kind === "own" && !effect.forced));
   });
 }
 

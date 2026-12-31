@@ -72,3 +72,10 @@ test("tags come from the steps and the effect, and the rest were added by a pers
   expect(addedSpellTags({ damageTypes: ["cold", "fire"], saves: ["wisdom"], conditions: ["prone"], attack: "melee", cast }))
     .toEqual({ damageTypes: ["cold"], saves: [], conditions: ["prone"], attack: "melee" });
 });
+
+test("the rules of a feature speak of its user, and name the printed dice", () => {
+  const breath: UseStep = { when: ["cast", "casterTurnStart"], targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "melee" },
+    results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { printed: true } }] };
+  expect(stepText(breath, { level: 0, owner: "feature" })).toBe("On the use or at the start of the user’s turn · 1 creature · Melee attack · printed dice fire");
+  expect(lastingText({ duration: { kind: "nextTurn", anchor: "source", boundary: "start" } }, "feature")).toMatch(/user’s next turn/);
+});

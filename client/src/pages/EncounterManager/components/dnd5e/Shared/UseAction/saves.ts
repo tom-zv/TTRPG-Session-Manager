@@ -8,14 +8,18 @@ export interface D20 { bonus: number; keep?: Keep }
 
 export const signed = (value: number) => `${value < 0 ? "−" : "+"}${Math.abs(value)}`;
 
-/** What the GM should know before marking a save. `dice` is there when the stat block says enough to roll it here. */
-export function savingThrow(member: DnD5eEntity, ability: UseAbility): { detail: string; dice?: D20 } {
+/**
+ * What the GM should know before marking a save. `dice` is there when the stat block says enough to roll it here.
+ * Magic Resistance counts by itself against a spell alone: whether anything else is magical is the GM's to say.
+ */
+export function savingThrow(member: DnD5eEntity, ability: UseAbility, spell: boolean): { detail: string; dice?: D20 } {
   const has = (names: RegExp) => member.conditions?.some(row => names.test(row.name.trim()));
   if ((ability === "str" || ability === "dex") && has(/^(paralyzed|petrified|stunned|unconscious)$/i)) return { detail: "Fails automatically" };
   const restrained = ability === "dex" && has(/^restrained$/i);
-  const resistant = member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim()));
-  const keep = restrained === !!resistant ? undefined : resistant ? "higher" : "lower";
-  const rule = restrained && resistant ? "Restrained and Magic Resistance cancel" : restrained ? "Restrained · Disadvantage" : resistant ? "Magic Resistance · Advantage" : undefined;
+  const resists = !!member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim())), resistant = resists && spell;
+  const keep = restrained === resistant ? undefined : resistant ? "higher" : "lower";
+  const known = restrained && resistant ? "Restrained and Magic Resistance cancel" : restrained ? "Restrained · Disadvantage" : resistant ? "Magic Resistance · Advantage" : undefined;
+  const rule = [known, resists && !spell && "Magic Resistance if this is magical"].filter(Boolean).join(" · ");
   if (member.role === "pc") return { detail: ["Player rolls", rule].filter(Boolean).join(" · ") };
   const listed = member.saves?.[ability]?.trim();
   const base = listed ? Number(listed.replace("−", "-")) : listed === undefined ? scoreModifier(member.abilityScores?.[ability]) : NaN;

@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { RUN, PC, GOBLIN, ORC, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, type, used, useSpell } from "./useFormHarness.js";
+import { RUN, PC, GOBLIN, ORC, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -23,6 +23,27 @@ test("Cure Wounds is target, slot, healing and Apply, and an ally's healing need
   expect(used()[0]).toMatchObject({ controllerRevision: 2, intent: {
     payment: { kind: "cast", casting: { kind: "slot", poolId: "slot:1" } }, rows: [{ step: 0, target: copy(PC) }], totals: [{ step: 0, result: 0, amount: 11 }] } });
   expect(table.commands).toEqual([]);
+});
+
+test("a feature stands among the spells, rolls what its card shows and is paid from its own counter", async () => {
+  table.sheet = trained([
+    { key: "mend", name: "Second Wind", timing: "bonus action", cost: { pool: "breath", amount: 1 }, note: "Only once.",
+      steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },
+    { key: "roar", name: "Roar", cost: { pool: "breath", amount: 2 }, steps: [] },
+  ], 1);
+  const { user } = open("desktop");
+  const roar = await useSpell(user, "Roar", "desktop");
+  expect(roar.getAllByText("Roar takes 2 of Breath, and Neris Voss has 1.")[0]).toBeVisible();
+  expect(roar.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.click(roar.getByRole("button", { name: "Back" }));
+  await user.click(await screen.findByRole("button", { name: /^Second Wind.*Bonus action · Training/ }));
+  const form = await formOf("Second Wind");
+  expect([form.getByText("1d10+7"), form.getByText("Only once.")]).toHaveLength(2);
+  await type(user, form.getByRole("textbox", { name: "Healing" }), "12");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent).toMatchObject({ source: { kind: "feature", featureId: "training", use: "mend", option: { id: 90, revision: 3 } },
+    payment: { kind: "pool", poolId: "breath" }, rows: [{ step: 0, target: copy(PC) }], totals: [{ step: 0, result: 0, amount: 12 }] });
 });
 
 test("Misty Step is a slot and Apply, and a higher slot is one choice", async () => {
@@ -155,7 +176,7 @@ test("Bless says which concentration it ends, and a higher slot makes room for o
   expect(form.getByText("1 of 4")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
-  expect(used()[0].intent).toMatchObject({ effect: { kind: "spell" }, replaces: { source: PC, applications: [{}] }, rows: [{ target: copy(PC) }] });
+  expect(used()[0].intent).toMatchObject({ effect: { kind: "own" }, replaces: { source: PC, applications: [{}] }, rows: [{ target: copy(PC) }] });
 });
 
 test("fewer temporary HP keep what is there, unless the player replaces their own", async () => {
@@ -200,7 +221,7 @@ test("what follows the end of a spell is offered for whoever it ended on, and fo
   expect(form.getAllByRole("checkbox").map(box => box.textContent)).toEqual(["Orc"]);
   // The board itself still takes a press on anybody.
   await user.click(screen.getByRole("checkbox", { name: /Goblin/ }));
-  expect(form.getByText("Leave out whoever the spell did not end on.")).toBeVisible();
+  expect(form.getByText("Leave out whoever it did not end on.")).toBeVisible();
   expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
 });
 

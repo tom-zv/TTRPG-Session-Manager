@@ -11,12 +11,12 @@ const riderKey = (name: SpellRider, id: number) => `linkEdit:${name}:${id}`;
  * What a use rested on, besides what its events write. It is the same whether a target was hit or missed, saved or not,
  * and kept its temporary HP or not, so a correction that is refused later says nothing about that.
  */
-export function useObservations({ rules, concentration, spends }: BoundUse, steps: readonly ResolvedStep[], { actor: { instanceId: actor }, source }: UseIntent, gm: boolean):
+export function useObservations({ rules, concentration, endsConcentration, spends }: BoundUse, steps: readonly ResolvedStep[], { actor: { instanceId: actor }, source }: UseIntent, gm: boolean):
   Pick<NonNullable<NewAction["actionUse"]>, "observed" | "grantsTempHp"> {
   const read = new Set<string>();
   const write = new Set<string>();
   // Free, or holding what this ended, also when nobody was affected.
-  if (concentration) read.add(`concentration:${actor}`);
+  if (concentration || endsConcentration) read.add(`concentration:${actor}`);
   if (spends === "reaction") for (const key of printedReactionKeys(actor)) read.add(key);
   // A later step rests on the cast that it belongs to.
   if (source.kind === "laterStep") read.add(`${source.moment === "ends" ? "followUp" : "application"}:${source.applicationId}`);

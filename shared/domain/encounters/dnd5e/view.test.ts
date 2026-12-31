@@ -202,13 +202,13 @@ test("Reminders, reference and variant of an effect name its creature only while
 
 test("What a spell says of its end is cleaned of an unknown caster while it lasts and in the notice that it ended", () => {
   const board = normalizeDnD5eEncounterState(state(2));
-  const active = { spell: { id: 1, name: "Fly", level: 3, cast: { steps: [], effect: { afterwards: "Veshra returns to her tower." } } }, castLevel: 3, characterLevel: 5, modifier: 3 } as unknown as ActiveUse;
+  const active = { owner: { kind: "spell", id: 1, name: "Fly" }, rules: { steps: [], effect: { afterwards: "Veshra returns to her tower." } }, level: 3, castLevel: 3, characterLevel: 5, modifier: 3 } as unknown as ActiveUse;
   const before = changeEffects(board.effects!, board, { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name: "Fly" }, active })!;
   const [{ id: applicationId, revision }] = before.applications;
   const ended = withFollowUps(before, changeEffects(before, board, { type: "remove", applicationId, revision })!, board.entityStates);
   const read = (effects: EffectsState, hidden: boolean) => {
     const { applications, followUps = [] } = effectsForPlayer(effects, () => ({ hidden, name: "Veshra", identity: { disguised: false } }), () => "Veshra");
-    return [...applications, ...followUps].map(row => row.active!.spell.cast.effect!.afterwards);
+    return [...applications, ...followUps].map(row => row.active!.rules.effect!.afterwards);
   };
   for (const effects of [before, ended]) {
     expect(read(effects, true)).toEqual(["Creature returns to her tower."]);
@@ -217,7 +217,29 @@ test("What a spell says of its end is cleaned of an unknown caster while it last
   // A source from before a correction is as unknown as the present one.
   const former = { ...ended, followUps: ended.followUps!.map(row => ({ ...row, source: 0, formerSources: [1] })) };
   const { followUps } = effectsForPlayer(former, id => ({ hidden: id === 1, name: "Someone", identity: { disguised: false } }), id => id === 1 ? "Veshra" : "Neris");
-  expect(followUps![0].active.spell.cast.effect!.afterwards).toBe("Creature returns to her tower.");
+  expect(followUps![0].active.rules.effect!.afterwards).toBe("Creature returns to her tower.");
+});
+
+test("The name of what a use left is cleaned of an unknown source in its parts, on the effect and in the notice of its end", () => {
+  const board = normalizeDnD5eEncounterState(state(2));
+  const left = (kind: "spell" | "feature", name: string, variant?: string) => {
+    const active = { owner: { kind, id: 1, revision: 1, key: "veil", name }, rules: { steps: [] } } as unknown as ActiveUse;
+    const origin = kind === "spell" ? { kind, id: 1, revision: 1 } : { kind, id: 1, revision: 1, key: "veil" };
+    const { applications, ...rest } = changeEffects(board.effects!, board, { type: "apply", source: 1, targets: [{ instanceId: 0 }], active, origin,
+      preset: { name: variant ? `${name}: ${variant}` : name }, ...(variant && { part: { key: "gift", name: variant } }) })!;
+    return { ...rest, applications, followUps: [{ id: 9, source: 1, active, instanceIds: [0] }] };
+  };
+  const read = (effects: EffectsState, hidden: boolean) => {
+    const combatantOf = () => ({ hidden, name: "Veshra", identity: { disguised: false } }), viewer = { userId: 2, isGm: false };
+    const { applications: [app], followUps } = effectsForPlayer(effects, combatantOf, () => "Veshra");
+    // A board that was not made for the player gives the same name.
+    expect(effectNameFor(viewer, effects.applications[0], combatantOf, () => "Veshra")).toBe(app.snapshot.name);
+    return [effectNameFor(viewer, app, combatantOf), app.active!.owner.name, followUps![0].active.owner.name];
+  };
+  expect(read(left("spell", "Veil", "Veshra’s Gift"), true)).toEqual(["Veil: Creature’s Gift", "Veil", "Veil"]);
+  expect(read(left("feature", "Veshra’s Veil", "Veshra’s Gift"), true)).toEqual(["Creature’s Veil: Creature’s Gift", "Creature’s Veil", "Creature’s Veil"]);
+  expect(read(left("feature", "Veshra’s Veil", "Veshra’s Gift"), false)).toEqual(["Veshra’s Veil: Veshra’s Gift", "Veshra’s Veil", "Veshra’s Veil"]);
+  expect(effectNameFor({ userId: 1, isGm: true }, left("feature", "Veshra’s Veil").applications[0], () => undefined, () => "Veshra")).toBe("Veshra’s Veil");
 });
 
 test("Every source an effect ever had protects its text, whatever tracks it now, until each of them is known", () => {

@@ -8,7 +8,7 @@ import { LinkedText } from "../../RichText/LinkedText.js";
 import { RichText } from "../../RichText/RichText.js";
 import { useTextLinks } from "../../RichText/useTextLinks.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { UseInEncounter } from "../ui/UseInEncounter.js";
+import { UseFeatureInEncounter } from "../ui/UseInEncounter.js";
 import { ItemPick } from "./ItemPick.js";
 import { useNamedReaction, UseReaction } from "./ReactionUse.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
@@ -106,7 +106,7 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
       <FeatureUse feature={feature} />
-      <UseInEncounter pick={{ kind: "feature", featureId: feature.id }} />
+      <UseFeatureInEncounter feature={feature} />
       <ItemPick feature={feature} editable={linked} />
       {full ? (
         <>

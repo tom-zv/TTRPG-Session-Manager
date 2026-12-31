@@ -16,6 +16,7 @@ import { useOptionEdit } from "./OptionEditContext.js";
 import { FeatureDiceFields } from "./FeatureDiceFields.js";
 import { ResourceFields } from "./ResourceFields.js";
 import { SpellcastingFields } from "./SpellcastingFields.js";
+import { UsesFields } from "./UsesFields.js";
 import styles from "./OptionEditor.module.css";
 
 /** The rules this kind of option has, and any other rule the option already holds. */
@@ -46,6 +47,7 @@ export function RulesFields() {
       {has("spellSuggestions") && <Suggestions list="spellSuggestions" legend="Spells it gives" noun="Spell" />}
       {has("featureDice") && <FeatureDiceFields />}
       {has("resources") && <ResourceFields />}
+      {has("uses") && <UsesFields />}
     </>
   );
 }

@@ -4,8 +4,9 @@ import { http } from "msw";
 import { afterEach, beforeEach, expect } from "vitest";
 import type { ActionProposal, ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -14,7 +15,8 @@ import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyCo
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { activeUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
+import { activeUse, spellUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
@@ -107,6 +109,15 @@ export const copy = (instanceId: number) => ({ instanceId, templateId: blocks[in
 export const socket = () => fakeSocket("/encounter");
 /** The same sheet with other slots spent. */
 export const spending = (spent: Record<string, number>) => reprojectSheet(sheet, { play: { ...sheet.play, spent } });
+/** The same sheet with a feature whose uses are paid by its own counter of two. Its card shows 1d10 + the Wizard level. */
+export function trained(uses: FeatureUse[], spent = 0): PcSheet {
+  const { build } = sheet, breath = "breath" as PcManualPoolId;
+  const source = { name: "Training", catalogId: 90, applied: [pcFeatureValueMark({ kind: "dice", by: "classLevel", plus: "classLevel", steps: [{ level: 1, count: 1, faces: 10 }] })] };
+  return { ...reprojectSheet(sheet, { play: { ...sheet.play, spent: { [breath]: spent } }, build: { ...build,
+    features: [{ id: "training" as PcFeatureId, name: "Training", category: "class", classId: wizard.id, poolIds: [breath], choices: [], paragraphs: ["Text."], source }],
+    pools: [{ id: breath, label: "Breath", resourceKey: "breath", capacity: 2, source, recovery: [{ on: "short", kind: "all" }] }] } }),
+  featureCatalog: { 90: { kind: "classFeature", origin: "homebrew", revision: 3, uses } } };
+}
 /** What the server holds and was told in one test. A page opened later reads it anew. */
 export const table = {
   proposals: [] as ActionProposal[], commands: [] as ProposalCommand[], resistant: [] as number[], ruled: [] as number[], sheet, revision: 1,
@@ -130,7 +141,7 @@ export function board(held?: string, tempHp = 0, { conditions = [], buried = [],
     const effects = normalizeEffects(roster);
     encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, {
       type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true },
-      ...(held in CASTS && { active: activeUse({ name: held, spell: spellOf(held), rules: spellOf(held).cast, level: CASTS[held].level, castLevel: 4, characterLevel: 7,
+      ...(held in CASTS && { active: activeUse({ name: held, ...spellUse(spellOf(held), 4), level: CASTS[held].level, castLevel: 4, characterLevel: 7,
         modifier: 4, dc: 15, concentration: true, command: null, spends: null }) }) })!;
   }
   if (ended) {

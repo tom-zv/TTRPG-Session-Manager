@@ -6,7 +6,9 @@ import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin, pcCatalogOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { pcFeatureNumbers } from 'shared/domain/encounters/dnd5e/pcFeatureValues.js';
+import { bindUse, heldUses, payerOf } from 'shared/domain/encounters/dnd5e/useAction/bind.js';
 import { PC_FEATURE_VALUE_MARK } from 'shared/domain/encounters/dnd5e/pcFeatureValueMarks.js';
+import type { UseIntent } from 'shared/domain/encounters/dnd5e/useAction/types.js';
 import { dnd5ePool } from 'src/db.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld, type PinnedRecords } from '../../support/pinnedPcCatalog.js';
 
@@ -194,6 +196,31 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
     const sheet = await made.levels({ name: 'monk', subclass: 'subclass:ascendant dragon|monk|xphb|ftd', level: 5 }, { name: 'fighter', level: 6 });
     expect(sheet.build.features.find(entry => entry.name === 'Breath of the Dragon')?.classId).toBe('monk');
     expect(shown(sheet)['Breath of the Dragon']).toEqual(['2d8']);
+  });
+
+  test.each([['xphb', 'XPHB'], ['phb', 'PHB']] as const)('the uses of a %s Fighter, Bard and Monk are bound with the numbers and the counters of the sheet', async (book, source) => {
+    const made = await world(classes(['fighter', source], ['bard', source], ['monk', source]));
+    const older = book === 'phb' ? { book } as const : {};
+    await made.levels({ name: 'fighter', level: 2, ...older }, { name: 'bard', level: 5, ...older }, { name: 'monk', level: 5, ...older });
+    await made.scores({ wis: 16, cha: 14 });
+    const sheet = await made.read();
+    const { options } = await made.catalog();
+    const bound = Object.fromEntries(heldUses(sheet).map(held => {
+      const { feature, use, option } = held;
+      const intent = { source: { kind: 'feature', featureId: feature.id, use: use.key, option }, payment: { kind: 'pool', poolId: payerOf(sheet, held)?.id } } as UseIntent;
+      const { metadata } = options.get(option.id)!;
+      const binding = bindUse(sheet, intent, { option: { ...option, uses: metadata.uses } });
+      if (!binding.ok) throw new Error(binding.message);
+      return [use.key, binding.use];
+    }));
+    expect(Object.keys(bound).sort()).toEqual(['inspire', 'second-wind', 'stun']);
+    expect(bound['second-wind'].rules.steps[0].results).toEqual([{ on: 'always', kind: 'heal', amount: { dice: { base: 1, sides: 10 }, flat: { base: 2 } } }]);
+    expect([bound.inspire.owner?.name, bound.stun.dc]).toEqual(['Bardic Inspiration d8', 8 + 4 + 3]);
+    const paid = (key: string) => {
+      const { command } = bound[key];
+      return command?.kind === 'spendPool' ? [sheet.build.pools.find(pool => pool.id === command.poolId)?.resourceKey, command.amount] : undefined;
+    };
+    expect(['second-wind', 'inspire', 'stun'].map(paid)).toEqual([['second-wind', 1], ['bardic-inspiration', 1], [book === 'phb' ? 'ki-points' : 'focus-points', 1]]);
   });
 
   const revelation = (name: string) => `lineage:aasimar; ${name}|aasimar|mpmm|mpmm`;

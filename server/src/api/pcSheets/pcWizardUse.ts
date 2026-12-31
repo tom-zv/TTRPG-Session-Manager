@@ -4,6 +4,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { linked, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { spellUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { ActiveUse } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { PcBuild, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
@@ -29,9 +30,10 @@ async function shapeCast(db: PoolConnection, viewer: PcSheetViewer, build: PcBui
   const listed = build.spellSources.flatMap(source => source.spells).find(row => row.id === spellId);
   const row = listed?.spellId && await fetchSpellById(db, listed.spellId, viewer);
   if (!row) return;
-  const { id, revision, name, source, origin, level, school, concentration, cast } = spellDbToDomain(row.spell, row.tags, viewer);
-  if (!cast?.effect?.endsWithoutTempHp) return;
-  return { spell: { id, revision, name, source, origin, level, school, concentration, cast: { ...cast, effect: { ...cast.effect, losesTempHp: undefined } } }, castLevel, characterLevel: 0, modifier: 0 };
+  const spell = spellDbToDomain(row.spell, row.tags, viewer);
+  const { owner, rules } = spellUse(spell, castLevel);
+  if (!rules.effect?.endsWithoutTempHp) return;
+  return { owner, rules: { ...rules, effect: { ...rules.effect, losesTempHp: undefined } }, level: spell.level, castLevel, characterLevel: 0, modifier: 0 };
 }
 
 /** Another spell may hold the caster's Concentration by now. Leaving the form must not end it. */

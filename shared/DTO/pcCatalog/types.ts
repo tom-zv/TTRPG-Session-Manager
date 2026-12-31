@@ -1,6 +1,7 @@
 import type { FighterUse } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import type { PcWeaponRule } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import type { PaladinGrant } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
@@ -468,6 +469,8 @@ export interface PcCatalogMetadata {
   featureDice?: PcCatalogDice[];
   /** The values beside those dice: with an addend or a count of their own, a save DC, an attack bonus or a number. */
   featureValues?: PcCatalogFeatureValue[];
+  /** What it lets its holder do. A sheet keeps no copy: a use is read here through the feature's link. */
+  uses?: FeatureUse[];
   /** Attacks per Attack action at each class level, starting with level one. The highest of a character's features counts. */
   attacksByLevel?: number[];
   /** Added to every attack roll the sheet calculates, spell attacks included. */

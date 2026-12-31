@@ -2,6 +2,7 @@ import type {
   PcCatalogChoiceInput, PcCatalogEquipmentSuggestion, PcCatalogKind, PcCatalogProficiency, PcCatalogResource, PcCatalogSectionInput,
   PcCatalogSpellcasting, PcCatalogSuggestion, PcCatalogTextSuggestion,
 } from "shared/DTO/pcCatalog/types.js";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { pcFixedIdentity, pcTrainingIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -23,11 +24,11 @@ export const SUPERIORITY_DICE = "superiority-dice";
 
 const RULE_FIELDS = [
   "hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "proficiencies",
-  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources", "featureDice", "consumes",
+  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources", "featureDice", "consumes", "uses",
 ] as const;
 export type RuleField = typeof RULE_FIELDS[number];
 
-const FEATURE_RULES: readonly RuleField[] = ["proficiencies", "abilityIncreases", "speeds", "senses", "spellSuggestions", "resources"];
+const FEATURE_RULES: readonly RuleField[] = ["proficiencies", "abilityIncreases", "speeds", "senses", "spellSuggestions", "resources", "uses"];
 const KIND_RULES: Record<PcCatalogKind, readonly RuleField[]> = {
   class: ["hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "equipmentSuggestions", "spellcasting", "resources"],
   subclass: ["proficiencies", "spellcasting", "spellSuggestions", "resources"],
@@ -56,8 +57,8 @@ export type Lens<T> = {
   set: (value: T, draft: OptionDraft, modes: OptionModes) => Partial<OptionDraft>;
 };
 
-type Keyed = { choices: PcCatalogChoiceInput; resources: PcCatalogResource };
-/** A choice or resource by its own key, wherever it is in the list. */
+type Keyed = { choices: PcCatalogChoiceInput; resources: PcCatalogResource; uses: FeatureUse };
+/** A choice, resource or use by its own key, wherever it is in the list. */
 export const entryLens = <L extends keyof Keyed>(list: L, key: string): Lens<Keyed[L]> => ({
   get: draft => (draft[list] as Keyed[L][] | undefined)?.find(entry => entry.key === key),
   set: (value, draft) => ({ [list]: (draft[list] as Keyed[L][]).map(entry => entry.key === key ? value : entry) }),

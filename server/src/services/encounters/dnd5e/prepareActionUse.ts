@@ -1,7 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import type { Spell } from "shared/domain/dnd5e/spell.js";
-import { MOMENT_NAMES } from "shared/domain/dnd5e/useRulesText.js";
+import { momentName } from "shared/domain/dnd5e/useRulesText.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -10,7 +9,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { bindCreature, bindLaterStep, bindUse, effectOf, type Binding, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreature, bindLaterStep, bindUse, effectOf, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { ConflictError } from "src/api/HttpErrors.js";
@@ -21,6 +20,7 @@ import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
 import { publicRecall, reactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { reactionPayment } from "src/api/pcSheets/pcReactionUse.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
+import { readPcCatalogLinks } from "src/api/pcSheets/pcSheetModel.js";
 import { commandOnLockedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { UsePlan } from "./applyActionUse.js";
 import type { ApprovedProposal } from "./actionProposals.js";
@@ -31,13 +31,17 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 const refuse = (message: string) => new ConflictError(message);
 
-/** The Compendium spell a source names, as this viewer may read it. */
-export async function readUseSpell(db: PoolConnection, viewer: PcSheetViewer, { source }: UseIntent): Promise<Spell | null> {
+/** The Compendium spell or option a source names, as this viewer may read it. */
+export async function readUseRecords(db: PoolConnection, viewer: PcSheetViewer, { source }: UseIntent): Promise<UseRecords> {
+  if (source.kind === "feature") {
+    const { rows: [option] } = await readPcCatalogLinks(db, [source.option.id], viewer);
+    return { option: option && { id: option.id, revision: option.revision, uses: option.uses ?? undefined } };
+  }
   const row = source.kind === "spell" && source.spell && await fetchSpellById(db, source.spell.id, viewer);
-  return row ? spellDbToDomain(row.spell, row.tags, viewer) : null;
+  return { spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null };
 }
 
-/** What on this board keeps the cast whose later step an intent takes. */
+/** What on this board keeps the use whose later step an intent takes. */
 export const activeEffect = (state: DnD5eEncounterState, { source }: UseIntent) => source.kind === "laterStep"
   ? ownerBehind(normalizeEffects(rosterState(state)), source) : undefined;
 
@@ -79,7 +83,7 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
   const waiting = source.kind === "laterStep" && source.moment === "ends" ? ownerBehind(effects, source) : undefined;
   if (waiting && "instanceIds" in waiting && steps.some(({ step, rows }) => use.rules.steps[step]?.targets.who === "affected" &&
       rows.some(({ target }) => !waiting.instanceIds.includes(target.instanceId)))) {
-    throw refuse("The spell did not end on every target, or that was settled already. Review the targets.");
+    throw refuse("It did not end on every target, or that was settled already. Review the targets.");
   }
   for (const { target, life, ends } of steps.flatMap(step => step.rows)) {
     const { inGrave } = state.entityStates.find(row => row.instanceId === target.instanceId)!;
@@ -91,10 +95,10 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
       }
     }
   }
-  // The caster agreed to end one particular concentration, so it is named exactly.
+  // Its user agreed to end one particular concentration, so it is named exactly.
   const held = heldConcentration(effects, actor.instanceId);
-  const ends = use.concentration && (held.manual || held.applications.length > 0);
-  if (ends ? !replaces || !sameConcentration(held, replaces) : replaces) throw refuse("Concentration changed. Confirm what this cast ends.");
+  const ends = (use.concentration || use.endsConcentration) && (held.manual || held.applications.length > 0);
+  if (ends ? !replaces || !sameConcentration(held, replaces) : replaces) throw refuse("Concentration changed. Confirm what this ends.");
 }
 
 async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, viewer: PcSheetViewer, use: BoundUse, steps: readonly ResolvedStep[]) {
@@ -113,9 +117,9 @@ async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, vi
 /** Whom a request names. */
 const namedTargets = ({ rows, added }: UseIntent) => [...new Set([...rows, ...added].map(row => row.target.instanceId))];
 
-function labelOf({ name, spell, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {
-  const variant = effect?.kind === "spell" ? spell?.cast.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
-  const later = source.kind === "laterStep" && MOMENT_NAMES[source.moment];
+function labelOf({ name, owner, rules, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {
+  const variant = effect?.kind === "own" ? rules.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
+  const later = source.kind === "laterStep" && momentName(source.moment, owner?.kind);
   const slot = castLevel > 0 && (castLevel > level || later || (payment.kind === "cast" && payment.casting.kind === "slot"));
   return [name, variant, slot && `level ${castLevel}`, later].filter(Boolean).join(" · ");
 }
@@ -172,7 +176,7 @@ export async function prepareActionUse(
   const before = authority.commandRow(member);
   let resolved: ReturnType<typeof resolve> | undefined;
   const result = await commandOnLockedSheet(db, owner, member.templateId, async (sheet: PcSheet) => {
-    resolved = check(bindUse(sheet, intent, await readUseSpell(db, owner, intent)));
+    resolved = check(bindUse(sheet, intent, await readUseRecords(db, owner, intent)));
     return resolved.use.command;
   }, { row: before });
   if (!resolved) throw new Error("Missing action outcome.");

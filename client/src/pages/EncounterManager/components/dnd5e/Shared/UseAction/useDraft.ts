@@ -1,5 +1,6 @@
 import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
 import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
+import type { UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import type { AddedResult, EffectPick, UseEffect, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { gets } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -9,8 +10,8 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
 
-/** What is used. The Compendium spell behind it is read when the form opens. */
-export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Exclude<UseSource, { kind: "spell" }>;
+/** What is used. The spell or option behind it is read when the form opens. */
+export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option"> | Exclude<UseSource, { kind: "spell" | "feature" }>;
 
 /** Amounts stay as typed until they are sent. */
 export interface AmountDraft { text: string; damageType?: string }
@@ -46,8 +47,8 @@ export interface AddedDraft extends AmountDraft {
 
 /** What the answers were given on, beside the actor and the payment. Whatever changed since is asked about again, never exchanged. */
 export interface Pins {
-  /** Null when the sheet's copy has no such spell. */
-  spell: { id: number; revision: number } | null;
+  /** The spell or catalog option behind it. Null for what has none, as a sheet's copy of a spell can. */
+  record: { id: number; revision: number } | null;
   /** Of the payment. Absent while a newly chosen one still follows the board. */
   castLevel?: number;
   /** The concentration it ends, or null for none. */
@@ -262,6 +263,15 @@ type AddedAnswer = WithoutTarget<AddedResult>;
 
 const typed = (value: number | undefined) => value === undefined ? {} : { text: String(value) };
 
+/** What the use is recorded with: the pick, and the spell or option it was read from. */
+export function sourceOf(pick: UsePick, { spell, option }: UseRecords): UseSource {
+  if (pick.kind === "spell") return { ...pick, spell: spell ? { id: spell.id, revision: spell.revision } : null };
+  return pick.kind === "feature" ? { ...pick, option: { id: option?.id ?? 0, revision: option?.revision ?? 0 } } : pick;
+}
+
+/** The spell or option a source was read from. */
+export const recordOf = (source: UseSource) => source.kind === "spell" ? source.spell : source.kind === "feature" ? source.option : null;
+
 /** A request opened again: by its player as they sent it, by the GM with the answers they had given. */
 export function openProposal(proposal: ActionProposal, gm: boolean, controllerRevision = proposal.controllerRevision) {
   const { intent, useId } = proposal;
@@ -269,10 +279,11 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
   const { source } = intent;
   const use: ActionDraft = {
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
-    pick: source.kind === "spell" ? { kind: source.kind, sourceId: source.sourceId, entryId: source.entryId } : source,
-    payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { spell: source.kind === "spell" ? source.spell : null, castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
+    pick: source.kind === "spell" ? { kind: source.kind, sourceId: source.sourceId, entryId: source.entryId }
+      : source.kind === "feature" ? { kind: source.kind, featureId: source.featureId, use: source.use } : source,
+    payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
-    ...(effect?.kind === "spell" && { variant: effect.variant }),
+    ...(effect?.kind === "own" && { variant: effect.variant }),
     rows: rows.map(({ step, target, outcome, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome,
       ...(results && { results: Object.fromEntries(results.map(({ result, amount, damageType, applies, replace, ends }) => [result, { ...typed(amount), damageType, applies, replace, ends }])) }),
       ...(extra && { extra: extra.map(part => ({ text: String(part.amount), damageType: part.damageType ?? undefined })) }),

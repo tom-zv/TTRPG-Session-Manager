@@ -10,7 +10,8 @@ import type { RosterState } from "./rosterTypes.js";
 
 const CASTER = 0, TARGET = 1;
 const cast = (steps: UseRules["steps"], effect: Omit<NonNullable<UseRules["effect"]>, "duration"> = {}): ActiveUse =>
-  ({ spell: { id: 1, name: "Bead", level: 7, cast: { steps, effect: { duration: { kind: "manual" }, ...effect } } } as unknown as ActiveUse["spell"], castLevel: 7, characterLevel: 13, modifier: 4 });
+  ({ owner: { kind: "feature", id: 1, revision: 1, key: "bead", name: "Bead", concentration: false }, rules: { steps, effect: { duration: { kind: "manual" }, ...effect } },
+    level: 7, castLevel: 7, characterLevel: 13, modifier: 4 });
 const ending = (who: "area" | "affected"): UseRules["steps"] =>
   [{ when: ["ends"], targets: who === "area" ? { who: "creatures", count: null } : { who }, test: null, results: [] }];
 

@@ -135,7 +135,7 @@ test.each(["before opening", "while editing"])("whoever left %s takes along what
 
 test("a use put back after a reload still waits for the look at the board that whoever left asked for", async () => {
   const { target } = trio();
-  const use = { ...newDraft(), pick: { kind: "feature", featureId: "f" as never } as const, rows: [{ step: 0, target: 2 }] };
+  const use = { ...newDraft(), pick: { kind: "feature", featureId: "f" as never, use: "a" } as const, rows: [{ step: 0, target: 2 }] };
   act(() => target().restoreUses([{ use, ids: [2], left: [1], dirty: true }, { use: { ...use, useId: "other" }, ids: [0], dirty: true, held: true }]));
   expect(target()).toMatchObject({ ids: [2], missing: [1], held: { ids: [0], dirty: true } });
   let sent = 0;
@@ -238,13 +238,13 @@ test("a use without an answer is never dropped, only set aside, until the server
   const { result } = renderHook(() => useCombatTargets({ scope: "board", phase: "running", members, seen: { version: 5, play: 5 }, actionSource: { kind: "unknown" }, heading,
     lastSendUnconfirmed: () => true }));
   const target = () => result.current;
-  act(() => { target().beginUse({ ids: [0], use: { pick: { kind: "feature", featureId: "f" as never } } }); });
+  act(() => { target().beginUse({ ids: [0], use: { pick: { kind: "feature", featureId: "f" as never, use: "a" } } }); });
   const { useId } = target().draft!.use!;
   await act(() => target().submit(async () => false, { runId: "r", useId }));
   act(() => target().cancel());
   expect(target()).toMatchObject({ draft: undefined, held: { unconfirmed: true, use: { useId } } });
   // With the other place taken it stays where it is.
-  act(() => { target().beginUse({ ids: [0], use: { pick: { kind: "feature", featureId: "g" as never } } }); });
+  act(() => { target().beginUse({ ids: [0], use: { pick: { kind: "feature", featureId: "g" as never, use: "a" } } }); });
   act(() => target().editUse(target().draft!.use!));
   act(() => target().swap());
   act(() => target().cancel());
@@ -257,7 +257,7 @@ test("a use without an answer is never dropped, only set aside, until the server
 test.each(["request", "reload"])("somebody in the Grave stays where a %s brings them back, and leaves every other place", from => {
   const { target, rerender } = trio(true, true);
   rerender({ away: [1] });
-  const use: ActionDraft = { ...newDraft(), pick: { kind: "feature", featureId: "f" as never }, rows: [{ step: 0, target: 1 }, { step: 1, target: 1 }],
+  const use: ActionDraft = { ...newDraft(), pick: { kind: "feature", featureId: "f" as never, use: "a" }, rows: [{ step: 0, target: 1 }, { step: 1, target: 1 }],
     added: [{ kind: "life", becomes: "alive", text: "", targets: [1] }, { kind: "damage", text: "3", targets: [1, 2] }] };
   if (from === "request") {
     act(() => { target().beginUse({ ids: [], use }); });

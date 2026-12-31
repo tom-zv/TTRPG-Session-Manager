@@ -849,7 +849,7 @@ test("A player takes back what they did for a friend while both are still that, 
   const use = (...events: DnD5eEncounterEvent[]) => journal(events, undefined, {
     label: "Mend", targets: [1], steps: [], observed: { read: ["vitals:1"], write: [] },
     request: { useId: crypto.randomUUID(), controllerRevision: 0, intent: { runId: context.runId, actor: { instanceId: 0, templateId: 100 },
-      source: { kind: "feature", featureId: "mend" as PcFeatureId }, payment: { kind: "none" }, rows: [{ step: 0, target }], totals: [], effect: null, added: [] } },
+      source: { kind: "feature", featureId: "mend" as PcFeatureId, use: "mend", option: { id: 1, revision: 1 } }, payment: { kind: "none" }, rows: [{ step: 0, target }], totals: [], effect: null, added: [] } },
   }).row;
   const first = use({ type: "heal", values: { targetId: 1, amount: 3 } });
   // It healed nothing, and still rested on the HP the first one left.
@@ -874,12 +874,12 @@ function healing() {
   const { context, journal, record } = game;
   const target = { instanceId: 1, templateId: 101 };
   const cast: SpellCast = { steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "heal", amount: {} }] }] };
-  const intent: UseIntent = { runId: context.runId, actor: { instanceId: 0, templateId: 100 }, source: { kind: "feature", featureId: "mend" as PcFeatureId },
+  const intent: UseIntent = { runId: context.runId, actor: { instanceId: 0, templateId: 100 }, source: { kind: "feature", featureId: "mend" as PcFeatureId, use: "mend", option: { id: 1, revision: 1 } },
     payment: { kind: "none" }, rows: [{ step: 0, target }], totals: [{ step: 0, result: 0, amount: 3 }], effect: null, added: [] };
-  const heal = () => {
+  const heal = (ends: Pick<BoundUse, "endsConcentration"> = {}) => {
     const resolved = resolveUse(cast, intent);
     if (!resolved.ok) throw new Error(resolved.message);
-    const use: BoundUse = { name: "Mend", rules: cast, level: 0, castLevel: 0, characterLevel: 1, modifier: 0, concentration: false, command: null, spends: null };
+    const use: BoundUse = { name: "Mend", rules: cast, level: 0, castLevel: 0, characterLevel: 1, modifier: 0, concentration: false, command: null, spends: null, ...ends };
     return journal([{ type: "heal", values: { targetId: 1, amount: 3 } }], undefined, { label: "Mend", targets: [1], steps: [],
       ...useObservations(use, resolved.steps, intent, true), request: { useId: crypto.randomUUID(), controllerRevision: 0, intent } }).row;
   };
@@ -907,6 +907,26 @@ test.each<[string, number, string[], number, string[]]>([
   commit(preview("redo", revived));
   commit(preview("redo", healed));
   expect(context.state.entityStates[1].currentHp).toBe(7);
+});
+
+test("a use that ends concentration rests on none being held, in both orders, and any other use does not", () => {
+  const { context, record, preview, commit, heal, blocker } = healing();
+  const concentrating = () => context.state.effects!.manualConcentration;
+  const end = () => record({ type: "effectChange", values: effectReplay(context.state.effects!, changeEffects(context.state.effects!, rosterState(context.state), { type: "endConcentration", instanceId: 0 })!, { type: "endConcentration", instanceId: 0 })! });
+  context.state.effects!.manualConcentration = [0];
+  const ended = end(), used = heal({ endsConcentration: true });
+  expect(blocker("undo", ended)).toBe(used.operationId);
+  commit(preview("undo", used));
+  commit(preview("undo", ended));
+  expect(concentrating()).toEqual([0]);
+  expect(blocker("redo", used)).toBe(ended.operationId);
+  commit(preview("redo", ended));
+  commit(preview("redo", used));
+  expect(concentrating()).toEqual([]);
+  commit(preview("undo", used));
+  heal();
+  commit(preview("undo", ended));
+  expect(concentrating()).toEqual([0]);
 });
 
 test("one of two reasons to be dead cannot come back under a heal", () => {

@@ -15,13 +15,13 @@ const KINDS: Record<AddedDraft["kind"], string> = {
   damage: "Damage", heal: "Healing", tempHp: "Temporary HP", effect: "Effect or condition", end: "End an effect", life: "Stabilize, revive or kill",
 };
 const CONDITIONS = STANDARD_CONDITIONS.filter(name => name !== "exhaustion");
-const effectKey = (effect?: UseEffect) => !effect ? "" : effect.kind === "conditions" ? `condition:${effect.conditions[0]}` : `spell:${effect.variant ?? ""}`;
+const effectKey = (effect?: UseEffect) => !effect ? "" : effect.kind === "conditions" ? `condition:${effect.conditions[0]}` : `own:${effect.variant ?? ""}`;
 const effectAt = (key: string): UseEffect => {
   const [kind, value] = key.split(":");
-  return kind === "condition" ? { kind: "conditions", conditions: CONDITIONS.filter(name => name === value) } : { kind: "spell", ...(value && { variant: value }) };
+  return kind === "condition" ? { kind: "conditions", conditions: CONDITIONS.filter(name => name === value) } : { kind: "own", ...(value && { variant: value }) };
 };
 
-/** Whatever the spell's data does not say. A spell without data is this alone. */
+/** Whatever the data does not say. A use without data is this alone. */
 export function AddedResults({ form }: { form: Form }) {
   const { use, targets, board } = form;
   const change = (index: number, patch: Partial<AddedDraft>) => {
@@ -35,7 +35,7 @@ export function AddedResults({ form }: { form: Form }) {
     {use.added.map((group, index) => {
       const active = use.active === addedSlot(index);
       const picking = active && (use.picking ?? (!group.targets.length && !form.isGm));
-      const own = form.spell?.cast.effect;
+      const own = form.owner && form.rules.effect;
       const number = use.added.length > 1 ? ` ${index + 1}` : "";
       const standing = (group.ends ?? []).filter(({ target, ...end }) => !changedEnds(board, target, [end]));
       return <section key={index} className={s.step} aria-label={`Added result${number}`}>
@@ -59,7 +59,7 @@ export function AddedResults({ form }: { form: Form }) {
         </select></div>}
         {group.kind === "effect" && <div className={s.line}><select aria-label="Effect or condition" value={effectKey(group.effect)} onChange={event => change(index, { effect: effectAt(event.target.value) })}>
           <option value="" disabled>Choose…</option>
-          {own && [{ key: "", name: form.spell!.name }, ...own.variants ?? []].map(({ key, name }) => <option key={key} value={`spell:${key}`}>{name}</option>)}
+          {own && [{ key: "", name: form.owner!.name }, ...own.variants ?? []].map(({ key, name }) => <option key={key} value={`own:${key}`}>{name}</option>)}
           {CONDITIONS.map(name => <option key={name} value={`condition:${name}`}>{titleCase(name)}</option>)}
         </select></div>}
         {standing.length < (group.ends?.length ?? 0) && <p className={s.warn} role="alert">What this was to end has changed. <Button size="sm" variant="ghost" onClick={() => change(index, { ends: standing })}>Choose again</Button></p>}

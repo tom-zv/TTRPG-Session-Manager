@@ -20,7 +20,7 @@ const CAST: Record<string, UseRules> = {
 function show(name: keyof typeof CAST, instanceIds: number[], { owner, buried = [], wolfTemp = 9 }: { owner?: number; buried?: number[]; wolfTemp?: number } = {}) {
   const members = [CASTER, FRIEND, WOLF].map(id => ({ ...entity({ instanceId: id, templateId: id, tempHp: id === WOLF ? wolfTemp : 0, inGrave: buried.includes(id) }),
     name: ["Neris", "Bram", "Wolf"][id - 1], role: id === WOLF ? "creature" : "pc", controllerUserIds: id === owner ? [ME] : [] }));
-  const row = { id: 5, source: CASTER, instanceIds, active: { spell: { name: "Spell", level: 7, cast: CAST[name] }, castLevel: 8, characterLevel: 15, modifier: 4, dc: 17 } } as unknown as FollowUp;
+  const row = { id: 5, source: CASTER, instanceIds, active: { owner: { kind: "spell", name: "Spell" }, rules: CAST[name], level: 7, castLevel: 8, characterLevel: 15, modifier: 4, dc: 17 } } as unknown as FollowUp;
   const apply = vi.fn(async () => {});
   const board = { effects: { applications: [], followUps: [row] }, viewer: { userId: ME, isGm: owner === undefined }, members,
     hpDisplay: ({ instanceId }: { instanceId: number }) => instanceId === WOLF && owner !== undefined ? "hidden" : "exact",

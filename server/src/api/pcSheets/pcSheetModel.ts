@@ -4,6 +4,7 @@ import type { SqlExecutor } from "src/db.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcBuild, PcItemRules, PcPlayState, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { itemRecharge, OPTIONAL_ITEM_ATTUNEMENT } from "shared/domain/dnd5e/item.js";
 import { PC_LIMITS, pcPoolSpent } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCatalogOptionVisibility } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
@@ -266,6 +267,8 @@ export async function hasSheetScope(connection: SqlExecutor, entityId: number, v
 
 export interface CatalogLinkRow extends RowDataPacket {
   id: number;
+  revision: number;
+  uses: FeatureUse[] | null;
   kind: PcCatalogKind;
   families: string[];
   imported: number;
@@ -278,7 +281,8 @@ export interface CatalogLinkRow extends RowDataPacket {
 export async function readPcCatalogLinks(connection: PoolConnection, optionIds: number[], viewer: PcSheetViewer, speciesId?: number) {
   const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
   const [rows] = await connection.execute<(CatalogLinkRow & { inScope: number })[]>(
-    `SELECT (${visible.sql}) AS inScope, o.id, o.kind, o.families, o.import_key IS NOT NULL AS imported, JSON_EXTRACT(o.content, '$.choices') AS choices,
+    `SELECT (${visible.sql}) AS inScope, o.id, o.revision, o.kind, o.families, o.import_key IS NOT NULL AS imported, JSON_EXTRACT(o.content, '$.choices') AS choices,
+              JSON_EXTRACT(o.content, '$.metadata.uses') AS uses,
               (SELECT JSON_ARRAYAGG(JSON_OBJECT('id', r.target_id, 'position', r.position)) FROM dnd5e.pc_catalog_relations r
                WHERE r.option_id = o.id AND r.relation = 'grant' AND r.target_kind = 'feat') AS grantedFeats
        FROM dnd5e.pc_catalog_options o

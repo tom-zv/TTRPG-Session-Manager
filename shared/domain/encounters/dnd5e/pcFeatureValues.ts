@@ -13,6 +13,16 @@ export interface PcFeatureValueLine {
   text: string;
 }
 
+/** The same value as a number, before it is a text. `plus` is what the dice are rolled with. */
+type FeatureValue = { label?: string } & (
+  | { kind: "dice"; count: number; faces: number; plus: number }
+  | { kind: "dc" | "attack" | "number"; value: number }
+);
+
+const signed = (value: number) => value < 0 ? String(value) : `+${value}`;
+const textOf = (value: FeatureValue): string => value.kind === "dice" ? `${value.count}d${value.faces}${value.plus ? signed(value.plus) : ""}`
+  : value.kind === "dc" ? `DC ${value.value}` : value.kind === "attack" ? `Attack ${signed(value.value)}` : String(value.value);
+
 const traitOf = (value: PcCatalogFeatureValue): string => `${value.kind}:${value.label ?? ""}`;
 
 type Numbers = Pick<PcCalculatedSheet, "abilities" | "proficiency" | "level" | "monkDcBonus">;
@@ -47,11 +57,16 @@ function heldValues(feature: PcFeature, build: PcBuild): PcCatalogFeatureValue[]
   return [...own, ...pcMarkedValues(species).filter(value => !shown.has(traitOf(value)))];
 }
 
+/** Each line the card of a held feature shows beside its die. */
+export function pcFeatureValues(feature: PcFeature, build: PcBuild, numbers: Numbers): PcFeatureValueLine[] {
+  return currentValues(feature, build, numbers).map(value => ({ ...(value.label !== undefined ? { label: value.label } : {}), text: textOf(value) }));
+}
+
 /**
  * The current values of a held feature. A value by class level reads the class the feature is linked to, never the
  * character level, and shows nothing without that link or below the level the feature is held from.
  */
-export function pcFeatureValues(feature: PcFeature, build: PcBuild, numbers: Numbers): PcFeatureValueLine[] {
+function currentValues(feature: PcFeature, build: PcBuild, numbers: Numbers): FeatureValue[] {
   const values = heldValues(feature, build);
   if (values.length === 0) return [];
   const linked = feature.classId === undefined ? undefined : build.classes.find(entry => entry.id === feature.classId)?.level;
@@ -63,22 +78,22 @@ export function pcFeatureValues(feature: PcFeature, build: PcBuild, numbers: Num
   const upgrades = build.features.flatMap(entry => pcMarkedValues(entry.source))
     .flatMap(value => value.kind === "dice" && value.upgrade ? [value] : []);
 
-  return values.flatMap((value): PcFeatureValueLine[] => {
-    const line = (text: string) => [{ ...(value.label !== undefined ? { label: value.label } : {}), text }];
+  return values.flatMap((value): FeatureValue[] => {
+    const label = value.label !== undefined ? { label: value.label } : {};
     if (value.kind === "dc" || value.kind === "attack") {
       if (level < (value.from ?? 1)) return [];
       const abilities = value.answeredBy === undefined ? value.abilities : answered(feature, build, value.answeredBy, value.abilities);
       if (abilities.length === 0) return [];
       const bonus = numbers.proficiency + Math.max(...abilities.map(ability => numbers.abilities[ability].modifier));
       const belt = numbers.monkDcBonus && [...pcMonk(build)?.features.values() ?? []].some(row => row.id === feature.id) ? numbers.monkDcBonus : 0;
-      return line(value.kind === "dc" ? `DC ${8 + bonus + belt}` : `Attack ${bonus < 0 ? bonus : `+${bonus}`}`);
+      return [{ ...label, kind: value.kind, value: value.kind === "dc" ? 8 + bonus + belt : bonus }];
     }
     if (value.kind === "dice" && value.upgrade) return [];
     const at = value.by === "classLevel" ? classLevel : level;
     if (at === undefined) return [];
     if (value.kind === "number") {
       const step = value.steps.filter(entry => entry.level <= at).at(-1);
-      return step ? line(String(step.value)) : [];
+      return step ? [{ ...label, kind: "number", value: step.value }] : [];
     }
     const step = value.steps.filter(entry => entry.level <= at).at(-1);
     if (!step) return [];
@@ -89,8 +104,24 @@ export function pcFeatureValues(feature: PcFeature, build: PcBuild, numbers: Num
     const count = value.count === undefined ? step.count : Math.max(1, termOf(value.count) ?? 1);
     const plus = value.plus === undefined ? 0 : termOf(value.plus);
     if (plus === undefined) return [];
-    return line(`${count}d${faces}${plus > 0 ? `+${plus}` : plus < 0 ? plus : ""}`);
+    return [{ ...label, kind: "dice", count, faces, plus }];
   });
+}
+
+export interface PcFeaturePrint {
+  dice?: { count: number; faces: number; plus: number };
+  dc?: number;
+  attack?: number;
+}
+
+/** What a use of the feature can rest on: the dice, the DC and the attack bonus of its card, where it shows one of that kind. */
+export function pcFeaturePrint(feature: PcFeature, build: PcBuild, numbers: Numbers): PcFeaturePrint {
+  const values = currentValues(feature, build, numbers);
+  const die = pcFeatureDice(feature, build.classes);
+  const dice = [...die ? [{ ...die, plus: 0 }] : [], ...values.flatMap(value => value.kind === "dice" ? [{ count: value.count, faces: value.faces, plus: value.plus }] : [])];
+  const only = <T,>(found: T[]) => found.length === 1 ? found[0] : undefined;
+  const number = (kind: "dc" | "attack") => only(values.flatMap(value => value.kind === kind ? [value.value] : []));
+  return { dice: only(dice), dc: number("dc"), attack: number("attack") };
 }
 
 /** The die and the values a held feature shows now, one short text each: `1d8`, `1d10+5`, `Breath Weapon DC 13`. */

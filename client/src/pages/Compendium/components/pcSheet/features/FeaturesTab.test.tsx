@@ -11,7 +11,7 @@ import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/pla
 import { pcPoolRuleMark } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
 import { detachRemovedClasses } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import type { PcBuildChange, PcCommandOutcome } from "../adapter.js";
+import { PcSheetAdapterContext, type PcBuildChange, type PcCommandOutcome } from "../adapter.js";
 import { catalogDetailsFrom, PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { arcaneStudies, CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
@@ -231,11 +231,11 @@ describe("Acquired reader", () => {
       human, background, metamagic, feature("Magic Initiate", "feat", 74), feature("Witch Sight", "class", 75), feature("Ashen Eyes", "other", 76),
     ] };
     renderFeatures({}, { ...reprojectSheet(nerisVoss, { build }), featureCatalog: {
-      71: { kind: "species", origin: "imported" }, 72: { kind: "background", origin: "imported", grantedFeatIds: [74] },
-      73: { kind: "feat", origin: "imported", originFeat: true }, 74: { kind: "feat", origin: "imported", originFeat: true },
-      75: { kind: "optionalFeature", origin: "imported", family: "invocation" },
-      76: { kind: "optionalFeature", origin: "homebrew", family: "invocation" },
-      77: { kind: "optionalFeature", origin: "imported", family: "metamagic" }, 78: { kind: "feat", origin: "imported" },
+      71: { kind: "species", origin: "imported", revision: 1 }, 72: { kind: "background", origin: "imported", revision: 1, grantedFeatIds: [74] },
+      73: { kind: "feat", origin: "imported", revision: 1, originFeat: true }, 74: { kind: "feat", origin: "imported", revision: 1, originFeat: true },
+      75: { kind: "optionalFeature", origin: "imported", revision: 1, family: "invocation" },
+      76: { kind: "optionalFeature", origin: "homebrew", revision: 1, family: "invocation" },
+      77: { kind: "optionalFeature", origin: "imported", revision: 1, family: "metamagic" }, 78: { kind: "feat", origin: "imported", revision: 1 },
     } });
     expect(rowNames(featureGroup("Eldritch Invocations"))).toEqual(["Ashen Eyes", "Witch Sight"]);
     expect(rowNames(featureGroup("Metamagic"))).toEqual(["Subtle Spell"]);
@@ -261,7 +261,7 @@ describe("Acquired reader", () => {
       features: [...nerisVoss.build.features, sourceFeature, homebrew],
       pools: nerisVoss.build.pools.map(pool => pool.id === poolId ? { ...pool, label: "Superiority Dice (d8)" } : pool),
     };
-    renderFeatures({}, { ...reprojectSheet(nerisVoss, { build }), featureCatalog: { [maneuverId]: { origin: "imported", kind: "optionalFeature", family: "maneuver" } } });
+    renderFeatures({}, { ...reprojectSheet(nerisVoss, { build }), featureCatalog: { [maneuverId]: { origin: "imported", kind: "optionalFeature", revision: 1, family: "maneuver" } } });
 
     expect(rowNames(featureGroup("Combat maneuvers"))).toEqual(["Magical Cunning", "Omen", "Trip Attack"]);
     expect(rowNames(featureGroup("Class & subclass"))).toContain("Combat Superiority");
@@ -1784,7 +1784,7 @@ describe("Current feature dice", () => {
         pools: [{ id: pool, label: "Superiority Dice", resourceKey: "superiority-dice", capacity: 5,
           source: feature.source, recovery: [{ on: "short", kind: "all" }] }],
       } });
-      renderFeatures({}, { ...sheet, featureCatalog: { 4002: { kind: "optionalFeature", family: "maneuver", origin: "imported" } } });
+      renderFeatures({}, { ...sheet, featureCatalog: { 4002: { kind: "optionalFeature", family: "maneuver", origin: "imported", revision: 1 } } });
       expect(rowNames(featureGroup("Combat maneuvers"))).toEqual([maneuver]);
       expect(within(acquiredList()).getByText("5d10")).toBeVisible();
       expect(within(acquiredList()).getByLabelText("Superiority Dice: 5 of 5 uses")).toBeVisible();
@@ -1824,7 +1824,7 @@ describe("Held maneuvers paying Superiority Dice", () => {
     ...emptyCaster.build, startingClassId: fighter, features: [provider, ambush, trip, lucky, breath], pools,
     classes: [{ id: fighter, origin: { name: "Fighter", catalogId: 4000, choices: [] }, level: 3, hitDie: 10 }],
     levels: Array.from({ length: 3 }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
-  } }), featureCatalog: { 4002: { kind: "optionalFeature", family: "maneuver", origin: "imported" }, 4003: { kind: "optionalFeature", family: "maneuver", origin: "imported" } } } as PcSheet;
+  } }), featureCatalog: { 4002: { kind: "optionalFeature", family: "maneuver", origin: "imported", revision: 1 }, 4003: { kind: "optionalFeature", family: "maneuver", origin: "imported", revision: 1 } } } as PcSheet;
   const counts = () => within(acquiredList()).getAllByLabelText(/^Superiority Dice: \d of 4 uses$/).map(node => node.getAttribute("aria-label"));
 
   test("one press on a held maneuver spends one die by the shared pool's ID, and every holder reads the new count", async () => {
@@ -1863,6 +1863,26 @@ describe("Held maneuvers paying Superiority Dice", () => {
     await user.click(await screen.findByRole("button", { name: /^Back/ }));
     await waitFor(() => expect(counts()).toEqual(Array(2).fill("Superiority Dice: 4 of 4 uses")));
     expect(recorder.runs).toHaveLength(1);
+  });
+
+  test("in a fight a card offers what its feature does, each of several by its own name", async () => {
+    const user = userEvent.setup();
+    const use = (name: string) => ({ key: name.toLowerCase(), name, steps: [] });
+    const option = { kind: "optionalFeature", family: "maneuver", origin: "imported", revision: 1 } as const;
+    const started = vi.fn();
+    renderSheet(adapter => (
+      <PcSheetAdapterContext value={{ ...adapter, useInEncounter: started }}>
+        <PcCatalogAdapterContext.Provider value={createFakeCatalog().adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>
+      </PcSheetAdapterContext>
+    ), { sheet: { ...brakka, featureCatalog: { 4002: { ...option, uses: [use("Hide")] }, 4003: { ...option, uses: [use("Trip"), use("Throw")] } } } });
+    const offered = () => screen.getAllByRole("button", { name: /^Use in encounter/ }).map(button => [button.getAttribute("aria-label"), button.textContent]);
+    await openFullFeature(user, "Ambush");
+    expect(offered()).toEqual([["Use in encounter: Hide", "Use in encounter"]]);
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
+    await openFullFeature(user, "Trip Attack");
+    expect(offered()).toEqual([["Use in encounter: Trip", "Trip"], ["Use in encounter: Throw", "Throw"]]);
+    await user.click(screen.getByRole("button", { name: "Use in encounter: Throw" }));
+    expect(started).toHaveBeenCalledExactlyOnceWith({ kind: "feature", featureId: "trip", use: "throw" });
   });
 
   test("a feat holding a cost without a class owner shows no dice and no spend control", async () => {

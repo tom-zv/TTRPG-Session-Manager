@@ -115,6 +115,8 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "subclassFeature:chalice|druid|xphb|stars|xphb|3|xphb": starForm(3),
   "subclassFeature:archer|druid|phb|stars|tce|2|tce": starForm(2),
   "subclassFeature:chalice|druid|phb|stars|tce|2|tce": starForm(2),
+  // The 2024 printing has its DC with the other Monk rules.
+  "classFeature:stunning strike|monk|phb|5|phb": [dc(["wis"])],
   "classFeature:second wind|fighter|xphb|1|xphb": plusLevel(1),
   "classFeature:second wind|fighter|phb|1|phb": plusLevel(1),
   "classFeature:second wind|warrior sidekick|tce|2|tce": plusLevel(2),

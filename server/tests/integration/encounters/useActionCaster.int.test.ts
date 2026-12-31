@@ -48,7 +48,7 @@ test.skipIf(!existsSync(book))("a printed rider waits for the next attack on its
   const stand = async () => [(await t.member(CAPTAIN)).currentHp, await t.left("slot:1"), await riders()];
 
   const bolt = await t.accept(t.request({ ...await castOf(await t.sheet(), "bolt", "slot:1" as never),
-    rows: [t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 12 }], effect: { kind: "spell" } }, { defenses: t.plain([0, CAPTAIN]) }), t.table);
+    rows: [t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 12 }], effect: { kind: "own" } }, { defenses: t.plain([0, CAPTAIN]) }), t.table);
   expect(await stand()).toEqual([18, 3, [["guidingBolt", CAPTAIN]]]);
   expect(await t.undo(bolt, true)).toBe(true);
   expect(await stand()).toEqual([30, 4, []]);
@@ -64,7 +64,7 @@ test.skipIf(!existsSync(book))("a printed rider waits for the next attack on its
 
   // One attacker spends only their own part of what two of them got.
   await t.accept(t.request({ ...await castOf(await t.sheet(), "mockery"), rows: [t.row(CAPTAIN, "landed"), t.row(ORIN, "landed")],
-    totals: [{ step: 0, result: 0, amount: 2 }], effect: { kind: "spell" } }, { saveDc: 11, defenses: t.plain([0, CAPTAIN], [0, ORIN]) }), t.table);
+    totals: [{ step: 0, result: 0, amount: 2 }], effect: { kind: "own" } }, { saveDc: 11, defenses: t.plain([0, CAPTAIN], [0, ORIN]) }), t.table);
   const blade: UseActionRequest = t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" }, rows: [t.row(ORIN, "resisted")] });
   const swing = await t.accept(blade, t.table);
   expect(await riders()).toEqual([["guidingBolt", CAPTAIN], ["viciousMockery", ORIN]]);

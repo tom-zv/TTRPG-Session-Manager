@@ -19,8 +19,11 @@ export interface EffectRef {
   revision: number;
 }
 
-/** The two kinds number their records apart. */
-export const effectKey = ({ kind, id }: Pick<EffectRef, "kind" | "id">) => `${kind}:${id}`;
+/** What an effect on the board came from: that, or a use of a catalog option. A use alone puts that one there. */
+export type AppliedFrom = EffectRef | { kind: "feature"; id: number; revision: number; key: string };
+
+/** The kinds number their records apart. */
+export const effectKey = ({ kind, id }: Pick<AppliedFrom, "kind" | "id">) => `${kind}:${id}`;
 
 /** The effect of a spell, as the encounter screens offer it. `preset` is at the spell's own level. */
 export interface SpellOffer extends EffectRef {

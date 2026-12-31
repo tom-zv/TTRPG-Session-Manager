@@ -1,6 +1,6 @@
 import { useContext, type KeyboardEvent } from "react";
 import { FiCheck, FiSend } from "react-icons/fi";
-import { lastingText, MOMENT_NAMES } from "shared/domain/dnd5e/useRulesText.js";
+import { lastingText, momentName } from "shared/domain/dnd5e/useRulesText.js";
 import { spendLabel, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { UsePayment } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -15,7 +15,7 @@ import s from "./UseAction.module.css";
 /** How it is paid and at what level. One choice is told and not asked. */
 function Payment({ form }: { form: Form }) {
   const { payment, options, use, scale, reviewing, pick } = form;
-  if (pick.kind === "laterStep") return <><strong>{MOMENT_NAMES[pick.moment]}</strong><span className={s.hint}>No slot is spent.</span></>;
+  if (pick.kind === "laterStep") return <><strong>{momentName(pick.moment, form.owner?.kind)}</strong><span className={s.hint}>No {form.owner?.kind === "feature" ? "use" : "slot"} is spent.</span></>;
   if (payment.kind === "none" && pick.kind !== "spell") return null;
   const index = payment.kind === "cast" ? options.findIndex(option => sameJson(option.casting, payment.casting)) : -1;
   const option = options.at(index < 0 ? options.length : index);
@@ -23,7 +23,9 @@ function Payment({ form }: { form: Form }) {
   const marked = "marked" in payment && !!payment.marked;
   const label = ({ label: name, castLevel, casting, current }: Form["options"][number]) =>
     [casting.kind === "slot" ? `Level ${castLevel} slot` : name, current !== undefined && `${current} left`].filter(Boolean).join(" · ");
-  const told = option ? label(option) : pool ? `${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : "No way to pay on the sheet";
+  const { command } = scale;
+  const several = command?.kind === "spendPool" && command.amount > 1 ? `${command.amount} of ` : "";
+  const told = option ? label(option) : pool ? `${several}${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : "No way to pay on the sheet";
   // Something has to be spent before it can have been spent for this.
   const spent = option?.capacity !== undefined ? option.current! < option.capacity : !!pool && pool.current < pool.capacity;
   const { pay, paymentIssue } = form;
@@ -56,7 +58,7 @@ function Leaves({ form }: { form: Form }) {
   const { left, choice, scale, ends, use } = form;
   const { conditions, saves, duration } = left ?? {};
   const unchosen = choice?.asked && use.variant === undefined;
-  const text = left && duration && lastingText({ duration, ...(conditions && { conditions }), ...(saves && { saves }) });
+  const text = left && duration && lastingText({ duration, ...(conditions && { conditions }), ...(saves && { saves }) }, form.owner?.kind);
   return <>
     {left && <div className={s.leaves}>
       <span><strong>{unchosen ? "Effect" : left.name}</strong> · {text}</span>
@@ -67,8 +69,8 @@ function Leaves({ form }: { form: Form }) {
         {choice.variants.map(({ key, name }, index) => <option key={key} value={index}>{name}</option>)}
       </select>}
     </div>}
-    {scale.concentration && <p className={ends || form.holdMoved ? s.warn : s.hint} role={form.holdMoved ? "alert" : undefined}>
-      {form.holdMoved && "Changed since this was filled in · "}{ends ? `Concentration · ends ${ends}` : "Concentration"}
+    {(scale.concentration || ends || form.holdMoved) && <p className={ends || form.holdMoved ? s.warn : s.hint} role={form.holdMoved ? "alert" : undefined}>
+      {form.holdMoved && "Changed since this was filled in · "}{[scale.concentration && "Concentration", ends && `ends ${ends}`].filter(Boolean).join(" · ")}
       {form.holdMoved && <> <Button size="sm" variant="ghost" onClick={form.confirmHold}>Go on with this</Button></>}</p>}
   </>;
 }
@@ -92,7 +94,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
   const inDrawer = useContext(InDrawer);
   const { targets, actor, use, proposal, reviewing, sending, blocked, pending, steps, bound, isGm, spent } = form;
   const name = bound?.name ?? proposal?.name ?? "Use a spell or ability";
-  const above = [memberLabel(actor, isGm), bound && (bound.level ? `Level ${bound.castLevel}` : bound.spell ? "Cantrip" : undefined)].filter(Boolean).join(" · ");
+  const above = [memberLabel(actor, isGm), bound && (bound.level ? `Level ${bound.castLevel}` : bound.owner?.kind === "spell" ? "Cantrip" : undefined)].filter(Boolean).join(" · ");
   const aside = !targets.held && !use.returning && <Button variant="ghost" size="sm" onClick={() => targets.dismiss(undefined, true)}>Set aside</Button>;
   if (reviewing && use.returning) return <Panel title={`Return ${name}`} above={above} close={targets.cancel} footer={<div className={s.actions}>
     <Button variant="ghost" onClick={() => form.edit({ returning: undefined })}>Back</Button>

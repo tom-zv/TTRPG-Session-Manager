@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import { validateSpellCast, type SpellCast, type SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { effectDuration, placeEffect, placeStep, removeEffect, STEP_SHAPES, stepToForm } from "./castForm.js";
+import { validateFeatureUses, type FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import { effectDuration, placeEffect, placeStep, removeEffect, STEP_SHAPES, stepToForm } from "./rulesForm.js";
 
 const effect: SpellEffect = {
   duration: { kind: "manual" },
@@ -31,13 +32,15 @@ const steps: UseStep[] = [{
 const note = "Equal dice leap.";
 const cast: SpellCast = { steps, effect, note };
 
+const by = (duration = "") => ({ duration, validate: validateSpellCast });
+
 describe("a step in its form", () => {
   test.each([0, 1, 2])("comes back as it was stored (step %i)", index => {
-    expect(placeStep(cast, index, stepToForm(steps[index]), "")).toEqual({ ok: true, cast });
+    expect(placeStep(cast, index, stepToForm(steps[index]), by())).toEqual({ ok: true, rules: cast });
   });
 
   test("is refused when it never happens", () => {
-    expect(placeStep(cast, 0, { ...stepToForm(steps[0]), when: [] }, "")).toMatchObject({ ok: false, issues: [{ path: "when", message: "Choose at least one." }] });
+    expect(placeStep(cast, 0, { ...stepToForm(steps[0]), when: [] }, by())).toMatchObject({ ok: false, issues: [{ path: "when", message: "Choose at least one." }] });
   });
 
   test.each<[string, Partial<typeof STEP_SHAPES.save.results[0]>, string]>([
@@ -47,19 +50,31 @@ describe("a step in its form", () => {
     ["words for each level", { amount: "20", growth: "some" }, "results.0.amount.flat.perLevel"],
   ])("is refused at its field for %s", (_, patch, path) => {
     const form = { ...STEP_SHAPES.save, results: [{ ...STEP_SHAPES.save.results[0], damageTypes: ["fire"], ...patch }] };
-    expect(placeStep({ steps: [] }, 0, form, "")).toMatchObject({ ok: false, issues: expect.arrayContaining([expect.objectContaining({ path })]) });
+    expect(placeStep({ steps: [] }, 0, form, by())).toMatchObject({ ok: false, issues: expect.arrayContaining([expect.objectContaining({ path })]) });
   });
 });
 
 test("a step that leaves an effect starts one as long as the spell, and removing the effect takes what needs it", () => {
-  const placed = placeStep({ steps: [] }, 0, STEP_SHAPES.effect, "Concentration, up to 1 hour");
-  expect(placed).toMatchObject({ cast: { effect: { duration: { kind: "minutes", count: 60 } } } });
+  const placed = placeStep({ steps: [] }, 0, STEP_SHAPES.effect, by("Concentration, up to 1 hour"));
+  expect(placed).toMatchObject({ rules: { effect: { duration: { kind: "minutes", count: 60 } } } });
   expect(effectDuration("Until dispelled")).toEqual({ kind: "manual" });
   expect(removeEffect(cast)).toEqual({ steps: [{ ...steps[0], results: [steps[0].results[0]] }, steps[2]], note });
 });
 
 test("a step that left a removed part of the effect lets the table pick", () => {
-  const placed = placeEffect(cast, { ...effect, variants: [effect.variants![1]] });
-  expect(placed).toMatchObject({ ok: true, cast: { note, steps: [{ results: [{}, { on: "resisted", kind: "effect" }] }, {}, {}] } });
-  expect(placed.ok && placed.cast.steps[0].results[1]).not.toHaveProperty("variant");
+  const placed = placeEffect(cast, { ...effect, variants: [effect.variants![1]] }, validateSpellCast);
+  expect(placed).toMatchObject({ ok: true, rules: { note, steps: [{ results: [{}, { on: "resisted", kind: "effect" }] }, {}, {}] } });
+  expect(placed.ok && placed.rules.steps[0].results[1]).not.toHaveProperty("variant");
+});
+
+test("the printed number of a feature is a word in its form, and only a feature has one", () => {
+  const use: FeatureUse = { key: "mend", name: "Mend", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] };
+  const form = stepToForm(use.steps[0]);
+  expect(form.results[0].amount).toBe("printed");
+  const validate = (rules: object) => {
+    const checked = validateFeatureUses([{ ...use, ...rules }]);
+    return checked.ok ? { ok: true as const, value: checked.value[0] } : checked;
+  };
+  expect(placeStep(use, 0, form, { duration: "", validate })).toEqual({ ok: true, rules: use });
+  expect(placeStep({ steps: use.steps }, 0, form, by())).toMatchObject({ ok: false, issues: [{ path: "results.0.amount.printed" }] });
 });

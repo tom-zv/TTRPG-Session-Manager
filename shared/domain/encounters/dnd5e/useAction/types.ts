@@ -22,11 +22,11 @@ export interface UseIntent {
   /** One amount for every row of a step that has none of its own. */
   totals: UseTotal[];
   /**
-   * What the cast's effect results leave. Null: nothing, tracked elsewhere or not at all. A result that names its own
+   * What the effect results leave. Null: nothing, tracked elsewhere or not at all. A result that names its own
    * part ignores `variant`. The others leave the variant given here, or the effect itself.
    */
   effect: UseEffect | null;
-  /** The concentration that a new concentration cast ends, exactly as the caster was shown it. */
+  /** The concentration that this use ends, exactly as its user was shown it. */
   replaces?: HeldConcentration;
   added: AddedResult[];
 }
@@ -39,16 +39,17 @@ export interface UseMember {
 export type UseSource =
   /** The grant on the sheet, and the Compendium spell as it was read. Null when the sheet's copy has no such spell. */
   | { kind: "spell"; sourceId: PcSpellSourceId; entryId: PcSpellId; spell: { id: number; revision: number } | null }
-  | { kind: "feature"; featureId: PcFeatureId }
+  /** `use`: the key among the uses of the catalog option behind the feature, as that option was read. */
+  | { kind: "feature"; featureId: PcFeatureId; use: string; option: { id: number; revision: number } }
   | { kind: "creatureAction"; section: string; name: string }
-  /** What an active spell does at a later moment, by what its effect froze at the cast. It costs nothing. */
+  /** What a use does at a later moment, by what its effect froze when it was made. It costs nothing. */
   | { kind: "laterStep"; applicationId: number; moment: LaterMoment };
 
 /** `marked`: the sheet already shows it as spent. Nothing is taken, and an Undo gives nothing back. */
 export type UsePayment =
   | { kind: "cast"; casting: PcCastingPayment; hitDice?: PcHitDiceSpend[]; marked?: true }
   | { kind: "pool"; poolId: PcPoolId; marked?: true }
-  /** A creature's action, or a later step of a spell. */
+  /** A creature's action, a feature without a price, or a later step. */
   | { kind: "none" };
 
 /** `landed`: a hit, a failed save, or HP at or under the limit. */
@@ -103,7 +104,7 @@ export interface EffectPick {
 
 export type UseEffect =
   /** `variant`: null is the effect itself, chosen over its variants. Absent also means that, or that nobody has chosen yet. */
-  | { kind: "spell"; variant?: string | null }
+  | { kind: "own"; variant?: string | null }
   | { kind: "conditions"; conditions: StandardCondition[] };
 
 export type AddedResult = { target: UseMember } & (

@@ -22,7 +22,7 @@ const typed = { damageType: nullable(damageType), amount };
 
 const source = variants("kind", {
   spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(object({ id: whole(1, ID), revision: whole(1, ID) })) }),
-  feature: object({ kind: oneOf("feature"), featureId: text(200) }),
+  feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option: object({ id: whole(1, ID), revision: whole(1, ID) }) }),
   creatureAction: object({ kind: oneOf("creatureAction"), section: text(64), name: text(255) }),
   laterStep: object({ kind: oneOf("laterStep"), applicationId: id, moment: oneOf(...LATER_MOMENTS) }),
 });
@@ -48,7 +48,7 @@ const row = object({
 });
 
 const effect = variants("kind", {
-  spell: object({ kind: oneOf("spell"), variant: optional(nullable(text(64))) }),
+  own: object({ kind: oneOf("own"), variant: optional(nullable(text(64))) }),
   conditions: object({ kind: oneOf("conditions"), conditions: list(oneOf(...STANDARD_CONDITIONS.filter(name => name !== "exhaustion")), 1) }),
 });
 
@@ -81,7 +81,7 @@ const request = object({
   proposalRevision: optional(whole(1, ID)),
 });
 
-/** Sizes and shapes alone. Whether an intent fits its spell is for `resolveUse`. */
+/** Sizes and shapes alone. Whether an intent fits its use is for `resolveUse`. */
 export const isUseIntent = (value: unknown): value is UseIntent => !intent(value, "").length;
 export const isUseAnswers = (value: unknown): value is Pick<UseIntent, "rows" | "totals" | "effect" | "added"> => !object(answers)(value, "").length;
 const sentTurn = nullable(object({ id, start: id }));

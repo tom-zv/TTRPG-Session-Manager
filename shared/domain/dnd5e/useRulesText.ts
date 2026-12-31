@@ -33,6 +33,12 @@ export const LATER_NAMES: Record<LaterMoment, string> = {
   ends: "After it ended",
 };
 
+/** Whoever makes the use, by what owns it. */
+type Owner = "spell" | "feature";
+const byOwner = (text: string, owner: Owner = "spell") => owner === "spell" ? text : text.replace("caster", "user").replace("On the cast", "On the use");
+export const momentName = (moment: Moment, owner?: Owner) => byOwner(MOMENT_NAMES[moment], owner);
+export const laterName = (moment: LaterMoment, owner?: Owner) => byOwner(LATER_NAMES[moment], owner);
+
 /** What each outcome is called, by the test it depends on. */
 export const OUTCOME_NAMES: Record<UseTest["kind"], Record<UseResult["on"], string>> = {
   attack: { landed: "on a hit", resisted: "on a miss", always: "hit or miss" },
@@ -51,12 +57,13 @@ const names = (values: readonly string[]) => values.map(capitalize);
 export const growthNote = (level: number) => level === 0 ? "at levels 5, 11 and 17" : "per slot level";
 
 /** Its own dice and number, or with `perLevel` what each level adds: "2d8 + modifier", "1d6". Empty when that is nothing. */
-export function amountText({ dice, flat, modifier }: Amount, key: keyof Growing = "base"): string {
+export function amountText({ dice, flat, modifier, printed }: Amount, key: keyof Growing = "base"): string {
+  if (printed) return key === "base" ? "printed dice" : "";
   return [dice?.[key] && [dice.sides, dice.orSides].filter(Boolean).map(sides => `${dice[key]}d${sides}`).join(" or "), flat?.[key], key === "base" && modifier && "modifier"].filter(Boolean).join(" + ")
     || (key === "base" ? "0" : "");
 }
 
-export const testText = (test: UseTest): string => test.kind === "attack" ? `${capitalize(test.reach)} spell attack`
+export const testText = (test: UseTest, owner: Owner = "spell"): string => test.kind === "attack" ? `${capitalize(test.reach)} ${owner === "spell" ? "spell " : ""}attack`
   : test.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : `${test.atMost} Hit Points or fewer`;
 
 const RESULT_NAMES: Record<UseResult["kind"], string> = {
@@ -127,9 +134,9 @@ function growthTexts({ targets, results }: UseStep, level: number): string[] {
 }
 
 /** One line for one step: "Area · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level". `level` is the spell's own. */
-export function stepText(step: UseStep, { level, effect }: { level: number; effect?: LastingEffect }): string {
+export function stepText(step: UseStep, { level, effect, owner }: { level: number; effect?: LastingEffect; owner?: Owner }): string {
   const { when, targets, test, results } = step;
-  const moments = when?.map(moment => MOMENT_NAMES[moment]).map(name => name.charAt(0).toLowerCase() + name.slice(1));
+  const moments = when?.map(moment => momentName(moment, owner)).map(name => name.charAt(0).toLowerCase() + name.slice(1));
   const outcomes: { on: string; together: UseResult[] }[] = [];
   for (const result of results) {
     const on = outcomeText(result, test);
@@ -139,24 +146,25 @@ export function stepText(step: UseStep, { level, effect }: { level: number; effe
   return [
     ...(moments ? [capitalize(any.format(moments))] : []),
     targetsText(targets, when),
-    ...(test ? [testText(test)] : []),
+    ...(test ? [testText(test, owner)] : []),
     ...outcomes.map(({ on, together }) => all.format(together.map(result => resultText(result, effect, together.filter(other => other !== result)))) + on),
     ...growthTexts(step, level),
   ].map((part, index) => index === 0 ? part : part.replace(/^(heals|gives|ends|leaves|its|one)\b/, capitalize)).join(" · ");
 }
 
-const turnText = ({ anchor, boundary }: EffectTiming) =>
-  `the ${boundary} of ${anchor === "source" ? "the caster’s" : anchor === "target" ? "the target’s" : "a combatant’s"} turn`;
+const turnText = ({ anchor, boundary }: EffectTiming, user: string) =>
+  `the ${boundary} of ${anchor === "source" ? `the ${user}’s` : anchor === "target" ? "the target’s" : "a combatant’s"} turn`;
 
-/** One line for what the spell leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
-export function lastingText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: LastingEffect & Pick<SpellEffect, "bySlot">): string {
+/** One line for what the use leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
+export function lastingText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: LastingEffect & Pick<SpellEffect, "bySlot">, owner?: Owner): string {
+  const user = byOwner("caster", owner);
   const changes = bySlot.filter(({ duration: longer, concentration }) => longer || concentration === false);
   const bands = changes.map(({ from, duration: longer, concentration }) =>
-    `${[longer && durationLength(longer, "caster"), concentration === false && "no concentration"].filter(Boolean).join(", ")} from slot level ${from}`);
+    `${[longer && durationLength(longer, user), concentration === false && "no concentration"].filter(Boolean).join(", ")} from slot level ${from}`);
   return [
-    durationLength(duration, "caster"),
+    durationLength(duration, user),
     ...(conditions.length > 0 ? [all.format(names(conditions.map(({ name }) => name)))] : []),
-    ...saves.map(save => `${ABILITY_NAMES[save.ability]} save at ${turnText(save)}${save.onSuccess === "manual" ? "" : " ends it"}`),
+    ...saves.map(save => `${ABILITY_NAMES[save.ability]} save at ${turnText(save, user)}${save.onSuccess === "manual" ? "" : " ends it"}`),
     ...(variants ? [any.format(variants.map(({ name }) => name))] : []),
     ...(bands.length > 2 ? [`Longer from slot level ${changes[0].from}`] : bands),
     ...(endsWithoutTempHp ? ["Ends when its temporary Hit Points are used up"] : []),

@@ -28,7 +28,7 @@ import {
   SpellTagRows,
 } from "./editor/SpellSheetFields.js";
 import { SpellCastFields } from "./editor/SpellCastFields.js";
-import { SpellCastLines } from "./SpellCastLines.js";
+import { UseRulesLines } from "../useRules/UseRulesLines.js";
 import styles from "./SpellCard.module.css";
 
 type SpellCardProps = {
@@ -170,7 +170,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
               <dd>{spell.duration}</dd>
             </div>
           </dl>
-          <SpellCastLines spell={spell} />
+          <UseRulesLines rules={spell.cast} level={spell.level} owner="spell" />
 
           <RichText text={spell.description} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} className={styles.description} />
 

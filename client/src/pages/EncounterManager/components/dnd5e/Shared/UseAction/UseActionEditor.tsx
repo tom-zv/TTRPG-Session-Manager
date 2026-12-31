@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import type { UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { useSpell } from "src/pages/Compendium/api/query/useSpellQueries.js";
@@ -12,7 +13,7 @@ import { useProposals, useSendProposal } from "../../../../api/dnd5e/encounters/
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
 import { Panel } from "./Panel.js";
-import { newDraft, type UsePick } from "./useDraft.js";
+import { newDraft, recordOf, sourceOf, type UsePick } from "./useDraft.js";
 import { entriesOf, UsePicker } from "./UsePicker.js";
 import { UseForm } from "./UseForm.js";
 import s from "./UseAction.module.css";
@@ -81,15 +82,21 @@ function SpellUse({ sheet, pick, back, ...props }: ActorProps & { sheet: PcSheet
   useEffect(() => { if (linked && !isFetchedAfterMount) void refetch(); }, [linked, isFetchedAfterMount, refetch]);
   if (linked && isError && !isFetching) return <Failed {...props} retry={() => void refetch()}>Could not read the spell.</Failed>;
   if (linked && !isFetchedAfterMount) return <Notice {...props}><p role="status" className={s.line}>Reading the spell…</p></Notice>;
+  return <ReadUse {...props} sheet={sheet} pick={pick} noun="spell" records={{ spell: data ?? null }} back={back} />;
+}
+
+/** The form on the spell or option as it is now, unless the draft was filled in on something else. */
+function ReadUse({ noun, records, pick, ...props }: ActorProps & { sheet: PcSheet; pick: UsePick; noun: string; records: UseRecords; back?: () => void }) {
   const { targets, board } = props, use = targets.draft!.use!;
+  const now = recordOf(sourceOf(pick, records));
   // Amounts and marks belong to the steps they were given for. A request under review is refused by its own source.
-  const changed = use.pins && !(board.viewer.isGm && use.proposal) && !sameJson(use.pins.spell, data ? { id: data.id, revision: data.revision } : null);
-  const asked = use.proposal?.intent.source;
-  // The GM was asked about one spell, and another in its place is another request.
-  if (changed && asked?.kind === "spell" && asked.spell?.id !== data?.id) return <Notice {...props}><p role="alert" className={s.line}>The sheet has another spell here than the one that was sent. Withdraw this and use it anew.</p></Notice>;
-  if (changed) return <Notice {...props}><p role="alert" className={s.line}>This spell changed since this was filled in.</p><div className={s.line}>
+  const changed = use.pins && !(board.viewer.isGm && use.proposal) && !sameJson(use.pins.record, now);
+  const asked = use.proposal && recordOf(use.proposal.intent.source);
+  // The GM was asked about one spell or feature, and another in its place is another request.
+  if (changed && asked && asked.id !== now?.id) return <Notice {...props}><p role="alert" className={s.line}>The sheet has another {noun} here than the one that was sent. Withdraw this and use it anew.</p></Notice>;
+  if (changed) return <Notice {...props}><p role="alert" className={s.line}>This {noun} changed since this was filled in.</p><div className={s.line}>
     <Button onClick={() => targets.editUse({ ...newDraft(), useId: use.useId, retried: use.retried, proposal: use.proposal, actor: use.actor, pick })}>Start again</Button></div></Notice>;
-  return <UseForm {...props} sheet={sheet} pick={pick} spell={data ?? null} back={back} />;
+  return <UseForm {...props} pick={pick} records={records} />;
 }
 
 function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
@@ -98,7 +105,13 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   const { pick } = use;
   const back = use.proposal ? undefined : () => targets.editUse({ ...newDraft(), actor: use.actor });
   if (pick?.kind === "spell" && sheet) return <SpellUse key={`${pick.sourceId}:${pick.entryId}`} {...props} sheet={sheet} pick={pick} back={back} />;
-  if (pick) return <UseForm key={JSON.stringify(pick)} {...props} sheet={sheet} pick={pick} spell={null} back={back} />;
+  if (pick?.kind === "feature" && sheet) {
+    // The sheet was read as this opened, and with it the options its features come from.
+    const id = sheet.build.features.find(row => row.id === pick.featureId)?.source.catalogId;
+    const option = id === undefined ? undefined : sheet.featureCatalog?.[id];
+    return <ReadUse key={`${pick.featureId}:${pick.use}`} {...props} sheet={sheet} pick={pick} noun="feature" records={{ option: id !== undefined && option ? { id, revision: option.revision, uses: option.uses } : null }} back={back} />;
+  }
+  if (pick) return <UseForm key={JSON.stringify(pick)} {...props} sheet={sheet} pick={pick} records={{}} back={back} />;
   return <Notice {...props}>
     <div className={s.heading}><h3>{memberLabel(actor, board.viewer.isGm)}</h3>
       <Button variant="ghost" size="sm" onClick={() => targets.editUse(newDraft())}>Change</Button></div>
@@ -158,8 +171,8 @@ export function UseActionEditor(props: EditorProps) {
     {!proposal && actors.map(member => <button key={member.instanceId} className={s.choice} type="button" onClick={() => targets.editUse({ ...newDraft(),
       actor: { instanceId: member.instanceId, templateId: member.templateId, controllerRevision: member.controllerRevision ?? 0 } })}>{memberLabel(member, isGm)}</button>)}
   </Notice>;
-  // The effect has all that a later step needs, also when the sheet or the spell cannot be read.
-  else if (use?.pick?.kind === "laterStep") body = <UseForm key={JSON.stringify(use.pick)} {...props} actor={actor} pick={use.pick} spell={null} />;
+  // The effect has all that a later step needs, also when the sheet or the Compendium cannot be read.
+  else if (use?.pick?.kind === "laterStep") body = <UseForm key={JSON.stringify(use.pick)} {...props} actor={actor} pick={use.pick} records={{}} />;
   else if (actor.role === "pc") body = <SheetChoices key={actor.instanceId} {...props} actor={actor} />;
   else body = <Choices key={actor.instanceId} {...props} actor={actor} />;
   return <div className={s.editor} tabIndex={-1} ref={root} inert={!!draft.pending} aria-busy={!!draft.pending}>{body}</div>;

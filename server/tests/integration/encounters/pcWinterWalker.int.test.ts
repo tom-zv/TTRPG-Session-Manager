@@ -271,7 +271,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     const t = await table(app);
     const me = { instanceId: 0, templateId: app.id };
     expect(await t.send([await useEvent(t.encounterId, me, { ...await castOf(await app.read(), "bless", "slot:1"),
-      rows: [{ step: 0, target: me }], effect: { kind: "spell" } })])).toEqual({ success: true });
+      rows: [{ step: 0, target: me }], effect: { kind: "own" } })])).toEqual({ success: true });
     expect([await t.tempHp(), await t.names(), spent(await app.read())]).toEqual([0, ["Bless"], [["Level 1 spell slots", 1]]]);
   });
 

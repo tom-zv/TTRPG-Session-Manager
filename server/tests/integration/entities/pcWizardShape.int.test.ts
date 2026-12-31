@@ -121,7 +121,7 @@ describe.skipIf(!hasWizard)("Shape-Shifter on the player's bound combatant", () 
     expect(board.state.entityStates[0].isConcentrating).toBe(true);
     expect(board.state.entityStates[1].tempHp ?? 0).toBe(0);
     expect(board.state.effects?.applications[0].snapshot.name).toBe("Polymorph");
-    expect(board.state.effects?.applications[0].active?.spell.cast.effect).toMatchObject({ endsWithoutTempHp: true });
+    expect(board.state.effects?.applications[0].active?.rules.effect).toMatchObject({ endsWithoutTempHp: true });
     expect(await apply(request)).toMatchObject({ success: false });
     await correct();
     expect(shapeStatus(await app.read())).toEqual([null, 0, 1, 3]);

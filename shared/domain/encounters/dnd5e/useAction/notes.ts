@@ -38,14 +38,15 @@ const typeName = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
 const aType = (type: string) => `${/^[aeiou]/i.test(type) ? "an" : "a"} ${typeName(type)}`;
 const typesName = (type: string) => /^(?:undead|fey)$/i.test(type) ? typeName(type) : typeName(type).replace(/y$/, "ie") + "s";
 
-/** The character's features that speak of casting, and of what this cast does. Read as a prompt, never as a rule. */
-export function castingFeatures({ features }: Pick<PcBuild, "features">, { name, rules, spell }: Pick<BoundUse, "name" | "rules" | "spell">): string[] {
+/** The character's other features that speak of this use by name, or of casting and what this cast does. Read as a prompt, never as a rule. */
+export function castingFeatures({ features }: Pick<PcBuild, "features">, { name, rules, owner }: Pick<BoundUse, "name" | "rules" | "owner">): string[] {
   const results = rules.steps.flatMap(step => step.results);
   const deals = results.some(({ kind }) => kind === "damage"), heals = results.some(({ kind }) => kind === "heal" || kind === "tempHp");
-  const subject = [deals && "damage", heals && "hit points", rules.steps.some(({ test }) => test?.kind === "save") && "saving throw", spell?.school]
+  const cast = owner?.kind !== "feature";
+  const subject = [deals && "damage", heals && "hit points", rules.steps.some(({ test }) => test?.kind === "save") && "saving throw", owner?.kind === "spell" && owner.school]
     .filter(word => typeof word === "string").join("|");
-  return features.filter(feature => (feature.paragraphs ?? []).flatMap(text => importedAsWords(text).toLowerCase().split(/(?<=[.!?])\s/)).some(sentence =>
-    sentence.includes(name.toLowerCase()) || (!!subject && /\b(?:spells?|cantrips?)\b/.test(sentence) && new RegExp(subject).test(sentence)))).map(row => row.name);
+  return features.filter(feature => (cast || feature.source.catalogId !== owner.id) && (feature.paragraphs ?? []).flatMap(text => importedAsWords(text).toLowerCase().split(/(?<=[.!?])\s/)).some(sentence =>
+    sentence.includes(name.toLowerCase()) || (cast && !!subject && /\b(?:spells?|cantrips?)\b/.test(sentence) && new RegExp(subject).test(sentence)))).map(row => row.name);
 }
 
 function amountNotes(use: BoundUse, intent: UseIntent): UseNote[] {
@@ -95,7 +96,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
     // Of several later steps, one at a time comes back.
     : intent.source.kind === "laterStep" ? [] : missing;
   const { source } = intent, actor = memberOf.get(intent.actor.instanceId);
-  // What a spell does at a turn or on its own end asks nothing of its caster.
+  // What a use does at a turn or on its own end asks nothing of whoever made it.
   const acts = source.kind !== "laterStep" || ["action", "bonusAction", "reaction"].includes(source.moment);
   return [
     ...(!actor || !acts ? [] : actor.vitals && actor.vitals !== "up" ? [{ text: `${actor.name} is at 0 HP and cannot act.` }]

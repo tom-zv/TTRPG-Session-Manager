@@ -24,6 +24,7 @@ export function issueFieldId(path: string, draft: OptionDraft, modes: OptionMode
   })[index]
     : list === "choices" ? draft.choices[index]?.key
     : list === "resources" ? draft.resources?.[index]?.key
+    : list === "uses" ? draft.uses?.[index]?.key
     : list === "references" ? referenceKeys(draft.references)[index]
     : undefined;
   return key === undefined ? own : `${list}[${key}]${rest}`;
@@ -50,8 +51,8 @@ export const ISSUE_PLACEMENT: IssuePlacement<OptionDraft> = {
     const [list, position] = own.split(".");
     const index = Number(position);
     if (list === "featureDice" && Number.isInteger(index)) return `Feature dice, level ${index + 1}`;
-    const name = list === "choices" ? draft.choices[index]?.label : list === "resources" ? draft.resources?.[index]?.label : undefined;
-    if (name) return `${list === "choices" ? "Choice" : "Resource"} ${name}`;
+    const name = list === "choices" ? draft.choices[index]?.label : list === "resources" ? draft.resources?.[index]?.label : list === "uses" ? draft.uses?.[index]?.name : undefined;
+    if (name) return `${list === "choices" ? "Choice" : list === "uses" ? "Use" : "Resource"} ${name}`;
     return ROW_LISTS.some(entry => entry === list) && Number.isInteger(index) ? `${words(list)} ${index + 1}` : words(list);
   },
 };

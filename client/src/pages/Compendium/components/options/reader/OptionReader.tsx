@@ -11,6 +11,7 @@ import { familyName } from "../../pcSheet/features/familyNames.js";
 import { ProvenanceNote } from "../../provenance/ProvenanceNote.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
 import { SpellLink } from "../../spells/SpellLink.js";
+import { UseRulesLines } from "../../useRules/UseRulesLines.js";
 import { LevelTable } from "./LevelTable.js";
 import { keyFacts } from "./optionFacts.js";
 import { mayHaveSpellList, optionPage, ownFeature, type LevelGroup, type PageBlock, type PageLine } from "./optionPageModel.js";
@@ -69,6 +70,11 @@ export function OptionReader({ detail, catalog }: Reader) {
       {detail.kind === "class" && <Children catalog={catalog} parent={detail} kind="subclass" title="Subclasses" />}
       {(detail.kind === "species" || detail.kind === "lineage") && <Children catalog={catalog} parent={detail} kind="lineage" title="Lineages" named={page.lineages} />}
       {mayHaveSpellList(detail) && <SpellList key={detail.id} catalog={catalog} id={detail.id} />}
+      {detail.metadata.uses?.map(use => (
+        <Part key={use.key} title={use.name} mark={<span className={styles.meta}>{["Use in a fight", use.timing].filter(Boolean).join(" · ")}</span>}>
+          <UseRulesLines rules={use} owner="feature" />
+        </Part>
+      ))}
       {page.choices.length > 0 && (
         <Part title="Choices"><ul className={styles.list}>{page.choices.map(line => <li key={line.key}><Line line={line} /></li>)}</ul></Part>
       )}

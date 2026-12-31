@@ -3,16 +3,16 @@ import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import { lyingRules } from "shared/domain/dnd5e/useRules.js";
 import { Button } from "src/components/Button/Button.js";
 import { FiTrash2 } from "react-icons/fi";
-import { replaceAt } from "../../effects/effectDraft.js";
-import { findIssue } from "../../effects/effectIssue.js";
-import { DurationFields, type RuleIssue } from "../../effects/RuleFields.js";
-import { VariantRules } from "../../effects/VariantRules.js";
-import { PopoverForm } from "../../sheetEditor/PopoverForm.js";
-import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
-import { useActiveSpellEdit } from "./SpellEditContext.js";
-import { effectDuration, placeEffect } from "./model/castForm.js";
-import browser from "../../browser/Browser.module.css";
-import effectStyles from "../../effects/EffectEditor.module.css";
+import { replaceAt } from "../effects/effectDraft.js";
+import { findIssue } from "../effects/effectIssue.js";
+import { DurationFields, type RuleIssue } from "../effects/RuleFields.js";
+import { VariantRules } from "../effects/VariantRules.js";
+import { PopoverForm } from "../sheetEditor/PopoverForm.js";
+import { useEditorState } from "../sheetEditor/SheetEditContext.js";
+import { useRulesEdit, type EditedEffect } from "./RulesEdit.js";
+import { effectDuration, placeEffect } from "./rulesForm.js";
+import browser from "../browser/Browser.module.css";
+import effectStyles from "../effects/EffectEditor.module.css";
 
 type Bands = NonNullable<SpellEffect["bySlot"]>;
 
@@ -54,8 +54,19 @@ const SlotBands: React.FC<{ effect: SpellEffect; level: number; error?: string; 
   );
 };
 
+/** A number of the card that the effect carries, as the die that a Bard gives away. */
+const ShownField: React.FC<{ effect: EditedEffect; change: (patch: Partial<EditedEffect>) => void }> = ({ effect, change }) => (
+  <section className={effectStyles.rule}>
+    <header><h4>Name</h4><p>What stands beside it on the board</p></header>
+    <label className={browser.toggle}>
+      <input type="checkbox" checked={effect.shows === "printed"} onChange={event => change({ shows: event.target.checked ? "printed" : undefined })} />
+      The dice of the feature’s card
+    </label>
+  </section>
+);
+
 /** What follows once it has ended. The board then tells the table. */
-const EndFields: React.FC<{ effect: SpellEffect; error?: string; change: (patch: Partial<SpellEffect>) => void }> = ({ effect, error, change }) => (
+const EndFields: React.FC<{ effect: EditedEffect; error?: string; change: (patch: Partial<EditedEffect>) => void }> = ({ effect, error, change }) => (
   <section className={effectStyles.rule}>
     <header><h4>End</h4><p>What the table is told when it ends</p></header>
     {error && <p role="alert" className={effectStyles.error}>{error}</p>}
@@ -75,15 +86,15 @@ const EndFields: React.FC<{ effect: SpellEffect; error?: string; change: (patch:
 );
 
 /**
- * What the spell leaves, in the rule fields of the Effect editor. A new one lasts as long as the spell's Duration
+ * What a use leaves, in the rule fields of the Effect editor. A new one lasts as long as the spell's Duration
  * says. Nothing reaches the draft until the shared validator passes it.
  */
-export const SpellEffectEditor: React.FC = () => {
-  const { draft, commit } = useActiveSpellEdit();
-  const [effect, setEffect] = useEditorState<SpellEffect>("cast.effect", () => draft.cast.effect ?? { duration: effectDuration(draft.duration) });
-  const [shownKey, setShownKey] = useEditorState("cast.effect.variant", "");
-  const [issue, setIssue] = useEditorState<RuleIssue | null>("cast.effect.issue", null);
-  const change = (patch: Partial<SpellEffect>) => {
+export const LeftEffectEditor: React.FC = () => {
+  const { owner, rules: edited, level, duration, validate, commit } = useRulesEdit();
+  const [effect, setEffect] = useEditorState<EditedEffect>("rules.effect", () => edited.effect ?? { duration: effectDuration(duration) });
+  const [shownKey, setShownKey] = useEditorState("rules.effect.variant", "");
+  const [issue, setIssue] = useEditorState<RuleIssue | null>("rules.effect.issue", null);
+  const change = (patch: Partial<EditedEffect>) => {
     setEffect(current => ({ ...current, ...patch }));
     setIssue(null);
   };
@@ -96,8 +107,8 @@ export const SpellEffectEditor: React.FC = () => {
       setIssue(found);
       return false;
     }
-    const placed = placeEffect(draft.cast, bySlot?.length ? { ...rules, bySlot } : rules);
-    if (placed.ok) return commit({ cast: placed.cast }) === undefined;
+    const placed = placeEffect(edited, bySlot?.length ? { ...rules, bySlot } : rules, validate);
+    if (placed.ok) return commit(() => placed.rules) === undefined;
     // Only the slot levels and the text for its end are left to refuse, and they are beside the base's rules.
     const [{ path, message }] = placed.issues;
     setShownKey("");
@@ -108,11 +119,12 @@ export const SpellEffectEditor: React.FC = () => {
     <PopoverForm onApply={apply} error={issue?.message}>
       <div className={effectStyles.editor}>
         <section className={effectStyles.card}>
-          <VariantRules spell rules={effect} change={patch => change(patch as Partial<SpellEffect>)} shownKey={shownKey} show={setShownKey} issue={issue ?? undefined} />
-          {shownKey === "" && (Number(draft.level) > 0 || effect.bySlot) && (
-            <SlotBands effect={effect} level={Number(draft.level)} error={issue?.field === "bySlot" ? issue.message : undefined}
+          <VariantRules owner={owner} rules={effect} change={patch => change(patch as Partial<EditedEffect>)} shownKey={shownKey} show={setShownKey} issue={issue ?? undefined} />
+          {shownKey === "" && owner === "spell" && (level > 0 || effect.bySlot) && (
+            <SlotBands effect={effect} level={level} error={issue?.field === "bySlot" ? issue.message : undefined}
               change={bySlot => change({ bySlot })} />
           )}
+          {shownKey === "" && owner === "feature" && <ShownField effect={effect} change={change} />}
           {shownKey === "" && <EndFields effect={effect} error={issue?.field === "afterwards" ? issue.message : undefined} change={change} />}
         </section>
       </div>

@@ -9,8 +9,8 @@ import styles from "./EffectEditor.module.css";
 type Rules = EffectRules & Pick<EffectPreset, "variants">;
 
 /** An effect's rules, and those of its variants, one set at a time. `shownKey` is a variant's, or "" for the base. */
-export function VariantRules({ rules, change, shownKey, show, spell, issue }: {
-  rules: Rules; change: (patch: Rules) => void; shownKey: string; show: (key: string) => void; spell?: boolean; issue?: RuleIssue;
+export function VariantRules({ rules, change, shownKey, show, owner, issue }: {
+  rules: Rules; change: (patch: Rules) => void; shownKey: string; show: (key: string) => void; owner?: "spell" | "feature"; issue?: RuleIssue;
 }) {
   const { variants = [] } = rules;
   const shown = variants.findIndex(variant => variant.key === shownKey);
@@ -45,7 +45,7 @@ export function VariantRules({ rules, change, shownKey, show, spell, issue }: {
         <label className={styles.field}>Variant name<input required value={variant.name} onChange={e => editVariant({ name: e.target.value })} /></label>
         <Button variant="danger-ghost" onClick={() => removeVariant(variant.key)}>Remove variant</Button>
       </div>
-      <RuleFields rules={variant.rules} base={rules} spell={spell} issue={issue} change={patch => editVariant({ rules: { ...variant.rules, ...patch } })} />
-    </fieldset> : <RuleFields rules={rules} change={change} spell={spell} issue={issue} />}
+      <RuleFields rules={variant.rules} base={rules} owner={owner} issue={issue} change={patch => editVariant({ rules: { ...variant.rules, ...patch } })} />
+    </fieldset> : <RuleFields rules={rules} change={change} owner={owner} issue={issue} />}
   </>;
 }

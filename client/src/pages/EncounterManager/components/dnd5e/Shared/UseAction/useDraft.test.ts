@@ -12,7 +12,7 @@ const damage = (id: number): AddedResult => ({ kind: "damage", target: target(id
 test("a request opens and goes back with the same result as often as it was added", () => {
   const added = [damage(1), damage(1), damage(2)];
   const proposal: ActionProposal = { useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: 0, name: "Oddity", castLevel: 1,
-    intent: { runId: "11111111-1111-4111-8111-111111111111", actor: target(9), source: { kind: "feature", featureId: "f" as never }, payment: { kind: "none" }, rows: [], totals: [], effect: null, added } };
+    intent: { runId: "11111111-1111-4111-8111-111111111111", actor: target(9), source: { kind: "feature", featureId: "f" as never, use: "a", option: { id: 1, revision: 1 } }, payment: { kind: "none" }, rows: [], totals: [], effect: null, added } };
   for (const gm of [true, false]) {
     const { use } = openProposal(proposal, gm);
     expect(use.added.map(group => group.targets)).toEqual([[1, 2], [1]]);
@@ -25,8 +25,8 @@ test("a request opens and goes back with the same result as often as it was adde
 test("a request on the caster and with two added hits opens with each at its own targets", () => {
   const rules: UseRules = { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } };
   const { use, ids } = openProposal({ useId: "22222222-2222-4222-8222-222222222222", revision: 1, status: "pending", controllerRevision: 0, name: "Ward", castLevel: 1,
-    intent: { runId: "11111111-1111-4111-8111-111111111111", actor: target(9), source: { kind: "feature", featureId: "f" as never }, payment: { kind: "none" },
-      rows: [{ step: 0, target: target(9) }], totals: [], effect: { kind: "spell" }, added: [damage(2), damage(2)] } }, true);
+    intent: { runId: "11111111-1111-4111-8111-111111111111", actor: target(9), source: { kind: "feature", featureId: "f" as never, use: "a", option: { id: 1, revision: 1 } }, payment: { kind: "none" },
+      rows: [{ step: 0, target: target(9) }], totals: [], effect: { kind: "own" }, added: [damage(2), damage(2)] } }, true);
   const settled = settleDraft(use, ids, { rules, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0], actorId: 9 });
   expect(settled).toMatchObject({ active: -1, rows: [{ target: 9 }], added: [{ targets: [2] }, { targets: [2] }] });
 });
@@ -38,7 +38,7 @@ test("one ruling covers all darts on a target, and none when their number change
   const ruled = (rows: RowDraft[]) => {
     const use = { ...newDraft(), rows };
     const from = answersOf(use, { rules, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0], effect: null, memberOf: target, endsFor: () => [], outcomeOf: () => undefined });
-    const resolved = resolveUse(rules, { runId: "", actor: target(9), source: { kind: "feature", featureId: "f" as never }, payment: { kind: "none" }, ...from.answers });
+    const resolved = resolveUse(rules, { runId: "", actor: target(9), source: { kind: "feature", featureId: "f" as never, use: "a", option: { id: 1, revision: 1 } }, payment: { kind: "none" }, ...from.answers });
     if (!resolved.ok) throw new Error(resolved.message);
     return withRulings(use, from, resolved.steps, 1, preview);
   };

@@ -117,17 +117,6 @@ export const HIGHER_LEVELS_FIELD: SpellField = {
   parse: (text, draft) => checked(draft, { higherLevels: text }, "higherLevels"),
 };
 
-/** What the steps cannot say. An empty text removes it. */
-export const CAST_NOTE_FIELD: SpellField = {
-  id: "cast.note",
-  label: "Note",
-  read: draft => draft.cast.note ?? "",
-  parse: (text, draft) => {
-    const { steps, effect } = draft.cast, note = text.trim();
-    return checked(draft, { cast: { steps, ...(effect && { effect }), ...(note && { note }) } }, "cast.note");
-  },
-};
-
 export const ATTACK_FIELD: SpellField = {
   id: "attack",
   label: "Spell attack",

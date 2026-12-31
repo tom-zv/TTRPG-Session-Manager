@@ -64,8 +64,10 @@ export interface Amount {
   /** `orSides`: a bigger die that takes its place at times. The spell's note says when. */
   dice?: Growing & { sides: number; orSides?: number };
   flat?: Growing;
-  /** Adds the caster's spellcasting ability modifier. */
+  /** A spell's: adds the caster's spellcasting ability modifier. */
   modifier?: true;
+  /** A feature's: the number its card shows, alone. */
+  printed?: true;
 }
 
 /** A number and what each slot level above the spell's own adds. A cantrip adds it at character levels 5, 11 and 17. */
@@ -77,8 +79,8 @@ export interface Growing {
 /** What stays on a creature. Whether it takes concentration is the owner's to say. */
 export interface LastingEffect extends LastingRules {
   duration: EffectDuration;
-  /** Parts or choices of the effect. Each replaces the fields it names. */
-  variants?: { key: string; name: string; rules: LastingRules }[];
+  /** Parts or choices of the effect. Each replaces the fields it names. A spell's can also switch its concentration off. */
+  variants?: { key: string; name: string; rules: LastingRules & { concentration?: false } }[];
   /** It ends on a creature that has used up its temporary Hit Points. */
   endsWithoutTempHp?: true;
   /** What is left of its temporary Hit Points goes when it ends. */
@@ -88,7 +90,7 @@ export interface LastingEffect extends LastingRules {
 }
 
 /** The part of an effect that lies on a creature, without what its owner says about slots and its end. */
-export function lyingRules({ bySlot: _bySlot, endsWithoutTempHp: _spent, losesTempHp: _left, afterwards: _afterwards, ...rules }: LastingEffect & { bySlot?: unknown }) {
+export function lyingRules({ bySlot: _bySlot, shows: _shows, endsWithoutTempHp: _spent, losesTempHp: _left, afterwards: _afterwards, ...rules }: LastingEffect & { bySlot?: unknown; shows?: unknown }) {
   return rules;
 }
 
@@ -202,10 +204,17 @@ export function rulesFormat(own: OwnFields): { fields: Fields; fit: Check } {
       const { steps, effect: left } = value as unknown as UseRules;
       const nobody = steps.flatMap(({ targets: { who } }, index) =>
         when(left !== undefined || who !== "affected", at(at(at(at(path, "steps"), index), "targets"), "who"), "Without an effect nobody is under it."));
-      return [...nobody, ...steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
+      // Later steps and the words for the end are opened from what the first moment left.
+      const lies = steps.some(({ when: moments = ["cast"], results }) => moments.includes("cast") && results.some(({ kind }) => kind === "effect"));
+      const unreached = lies ? [] : [
+        ...steps.flatMap(({ when: moments }, index) => when(!moments?.some(moment => moment !== "cast"), at(at(at(path, "steps"), index), "when"),
+          `Step ${index + 1} comes later, so a step at the start has to leave an effect first.`)),
+        ...when(left?.afterwards === undefined, at(at(path, "effect"), "afterwards"), "This is told when the effect ends, so a step at the start has to leave the effect first."),
+      ];
+      return [...nobody, ...unreached, ...steps.flatMap((entry, index) => entry.results.flatMap((found, place) => {
         if (found.kind !== "effect") return [];
         const here = at(at(at(at(path, "steps"), index), "results"), place);
-        return left === undefined ? [{ path: here, message: "The spell has no effect to leave." }]
+        return left === undefined ? [{ path: here, message: "There is no effect to leave." }]
           : when(found.variant === undefined || left.variants?.some(({ key }) => key === found.variant) === true, at(here, "variant"), "Unknown variant.");
       }))];
     },

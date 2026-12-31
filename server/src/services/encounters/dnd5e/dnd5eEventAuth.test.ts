@@ -98,7 +98,7 @@ test("A player cannot name a hidden source or anchor, nor end a hidden caster's 
 test("The end of a spell is settled by who controls its caster, or else every creature taken off, whoever else stays on the notice", () => {
   const base = context();
   const { effects } = rosterState(base.state);
-  const before: EffectsState = { ...effects!, followUps: [{ id: 5, source: 1, instanceIds: [0, 1, 2], active: { spell: { name: "Fly" } } as ActiveUse }] };
+  const before: EffectsState = { ...effects!, followUps: [{ id: 5, source: 1, instanceIds: [0, 1, 2], active: { owner: { name: "Fly" } } as ActiveUse }] };
   base.state.effects = before;
   const attempt = (controls: number[], instanceIds?: number[], isGm = false) => {
     const change: EffectChange = { type: "followed", followUpId: 5, ...(instanceIds && { instanceIds }) };

@@ -10,7 +10,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { activeUse, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { LeftEffect, ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { spellApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
+import { originOf, ownApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
 import { isDead } from "./death.js";
@@ -146,10 +146,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   }
 
   function leave(effect: LeftEffect, rows: readonly ResolvedRow[]) {
-    const applied: Application | undefined = effect.kind === "spell" ? use.spell && spellApplication(use.spell, { castLevel: use.castLevel, variant: effect.variant })
-      : { ...(use.spell && { origin: { kind: "spell", id: use.spell.id, revision: use.spell.revision } }),
-        preset: { name: use.name, category: "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
-    if (!applied) throw new ConflictError("This spell leaves no such effect.");
+    const applied: Application | undefined = effect.kind === "own" ? use.owner && ownApplication(use.owner, use.rules, effect.variant)
+      : { ...(use.owner && { origin: originOf(use.owner) }),
+        preset: { name: use.name, category: use.owner?.kind === "feature" ? "Feature" : "Spell", conditions: effect.conditions.map(name => ({ name })), concentration: use.concentration } };
+    if (!applied) throw new ConflictError("This leaves no such effect.");
     const { preset } = applied;
     const { conditions = [] } = preset;
     const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, effects }) => {
@@ -210,7 +210,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   if (intent.spends) {
     run(board.step({ type: "setSpend", values: { targetId: caster, kind: intent.spends.kind, used: true, ...(!find(caster).hidden && { on: use.name }) } }));
   }
-  // The earlier concentration ends as the spell is cast, whatever anyone's save says.
+  // The earlier concentration ends with the use itself, whatever anyone's save says.
   if (intent.replaces) run(board.effect({ type: "endConcentration", instanceId: caster }));
   for (const step of plan.steps) {
     const { test, rows } = step;
@@ -224,7 +224,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       settle(step, [row], kept, kept.rows[at]);
     }
   }
-  // What the end of the spell asked for is done: for these, or for everybody where it struck an area.
+  // What the end of the effect asked for is done: for these, or for everybody where it struck an area.
   if (intent.source.kind === "laterStep" && intent.source.moment === "ends") {
     const { applicationId } = intent.source;
     const waiting = board.state.effects?.followUps?.find(row => row.id === applicationId)?.instanceIds ?? [];

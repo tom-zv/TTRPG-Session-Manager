@@ -222,8 +222,8 @@ test("changing the source or editing reminders keeps elapsed rounds and individu
 });
 
 test("a cast stays with whoever made it when its effect is given another source, also by way of nobody", () => {
-  const active: ActiveUse = { castLevel: 3, characterLevel: 5, modifier: 4, dc: 15,
-    spell: { id: 1, revision: 1, name: "Ward", source: "XPHB", origin: "imported", level: 1, school: "abjuration", concentration: false, cast: { steps: [] } } };
+  const active: ActiveUse = { level: 1, castLevel: 3, characterLevel: 5, modifier: 4, dc: 15, rules: { steps: [] },
+    owner: { kind: "spell", id: 1, revision: 1, name: "Ward", source: "XPHB", origin: "imported", school: "abjuration", concentration: false } };
   let effects = changeEffects(empty, board, { ...cast, preset: { name: "Ward", duration: { kind: "manual" } }, active, targets: [target] })!;
   const edit = (values: { source?: number | "manual"; overrides?: EffectOverrides }) => {
     const [{ id, revision }] = effects.applications;

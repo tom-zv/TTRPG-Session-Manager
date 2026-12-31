@@ -1,7 +1,7 @@
 import type { EffectOffer } from "../../DTO/effects/library.js";
 import type { EffectPreset } from "../../DTO/effects/types.js";
 import type { SpellCast, SpellEffect } from "./spellCast.js";
-import { lyingRules } from "./useRules.js";
+import { leftPreset } from "./leftEffect.js";
 
 interface EffectSpell {
   name: string;
@@ -11,7 +11,7 @@ interface EffectSpell {
 }
 
 /** What a spell's effect becomes when it is cast at this level. */
-export function atCastLevel(preset: EffectPreset, bySlot: SpellEffect["bySlot"] = [], castLevel: number): EffectPreset {
+export function atCastLevel<T extends Pick<EffectPreset, "duration" | "concentration">>(preset: T, bySlot: SpellEffect["bySlot"] = [], castLevel: number): T {
   const { duration = preset.duration, concentration = preset.concentration } = bySlot.filter(({ from }) => from <= castLevel).at(-1) ?? {};
   return { ...preset, duration, concentration };
 }
@@ -20,24 +20,19 @@ export function atCastLevel(preset: EffectPreset, bySlot: SpellEffect["bySlot"] 
 export const offeredPreset = (offer: EffectOffer, castLevel?: number): EffectPreset =>
   offer.kind === "spell" && castLevel !== undefined ? atCastLevel(offer.preset, offer.bySlot, castLevel) : offer.preset;
 
-/** How it ends, in words, since an effect that no cast is behind says nothing as it ends. */
-const endingText = ({ endsWithoutTempHp, losesTempHp, afterwards }: SpellEffect) => [
-  endsWithoutTempHp && "Ends when its Temporary HP are gone.", losesTempHp && "What is left of its Temporary HP goes when this ends.",
-  afterwards && `At the end: ${afterwards}`].filter(Boolean).join(" ");
+/** The spell's own rules as one slot casts it: with that slot's duration, and whether it takes concentration then. */
+export function castAt({ concentration, cast }: Pick<EffectSpell, "concentration" | "cast">, castLevel: number): { rules: SpellCast; concentration: boolean } {
+  if (!cast.effect) return { rules: cast, concentration };
+  const { bySlot, ...effect } = cast.effect;
+  const { concentration: holds, ...left } = atCastLevel({ ...effect, concentration }, bySlot, castLevel);
+  return { rules: { ...cast, effect: left }, concentration: holds };
+}
 
 /**
  * What a spell leaves on a creature, for a slot level and one of its variants. Without `variant` the preset offers them all.
  * Nothing when the spell leaves no effect or has no such variant.
  */
-export function spellEffectPreset(
-  { name, level, concentration, cast: { effect } }: EffectSpell,
-  { castLevel = level, variant: key }: { castLevel?: number; variant?: string } = {},
-): EffectPreset | undefined {
-  if (!effect) return undefined;
-  const { variants, ...rules } = lyingRules(effect);
-  const ending = endingText(effect);
-  const base = atCastLevel({ name, category: "Spell", ...rules, ...(ending && { reminders: [...rules.reminders ?? [], { context: "active", text: ending }] }), concentration }, effect.bySlot, castLevel);
-  if (key === undefined) return { ...base, ...(variants && { variants }) };
-  const variant = variants?.find(entry => entry.key === key);
-  return variant && { ...base, name: `${name}: ${variant.name}`, ...variant.rules };
+export function spellEffectPreset(spell: EffectSpell, { castLevel = spell.level, variant }: { castLevel?: number; variant?: string } = {}): EffectPreset | undefined {
+  const { rules, concentration } = castAt(spell, castLevel);
+  return leftPreset({ name: spell.name, category: "Spell", concentration }, rules.effect, variant);
 }

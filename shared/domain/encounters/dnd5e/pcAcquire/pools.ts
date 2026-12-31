@@ -117,10 +117,11 @@ export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDeta
   const before = source.applied ?? [];
   const kept = before.filter(mark => !mark.startsWith(CONSUMES) && !mark.startsWith(PC_SUBCLASS_MARK));
   // A larger or variable payment of shared dice is never recorded, so it cannot link a one-die spend.
-  const costs = (detail.metadata.consumes ?? []).filter(cost => !SHARED_DICE.has(cost.resourceKey) || cost.amount === 1);
-  const shared = costs.some(cost => SUBCLASS_DICE.has(cost.resourceKey)) || (detail.metadata.resources ?? []).some(resource => SUBCLASS_DICE.has(resource.key));
+  const prices = [...detail.metadata.consumes ?? [], ...detail.metadata.uses?.flatMap(({ cost }) => cost ? [{ resourceKey: cost.pool, amount: cost.amount }] : []) ?? []];
+  const costs = [...new Set(prices.filter(cost => !SHARED_DICE.has(cost.resourceKey) || cost.amount === 1).map(cost => cost.resourceKey))];
+  const shared = costs.some(key => SUBCLASS_DICE.has(key)) || (detail.metadata.resources ?? []).some(resource => SUBCLASS_DICE.has(resource.key));
   const parent = detail.parent?.kind === "subclass" && shared ? [PC_SUBCLASS_MARK + detail.parent.id] : [];
-  const applied = [...kept, ...costs.map(cost => CONSUMES + cost.resourceKey), ...parent];
+  const applied = [...kept, ...costs.map(key => CONSUMES + key), ...parent];
   if (applied.length === before.length && applied.every((mark, index) => mark === before[index])) return source;
   return { ...source, applied };
 }

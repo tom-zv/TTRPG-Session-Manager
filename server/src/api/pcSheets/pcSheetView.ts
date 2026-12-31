@@ -130,7 +130,8 @@ export async function linkScope(
       const fixed = row.grantedFeats?.filter(({ position }) => !row.choices.some(choice => choice.positions?.includes(position)));
       const grantedFeatsHeld = row.kind === "background" && fixed?.every(({ id }) => id !== null && heldIds.has(id));
       options.set(row.id, {
-        kind: row.kind, origin: row.imported ? "imported" : "homebrew",
+        kind: row.kind, origin: row.imported ? "imported" : "homebrew", revision: row.revision,
+        ...(row.uses ? { uses: row.uses } : {}),
         ...(family ? { family } : {}),
         ...(originFeat ? { originFeat: true } : {}),
         ...(progression.length ? { progression } : {}),

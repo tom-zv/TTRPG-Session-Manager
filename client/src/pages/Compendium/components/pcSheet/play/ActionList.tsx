@@ -24,7 +24,7 @@ import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
 import { PaladinActions } from "./paladin/PaladinActions.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import { castPoolId } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
-import { UseInEncounter } from "../ui/UseInEncounter.js";
+import { UseFeatureInEncounter, UseInEncounter } from "../ui/UseInEncounter.js";
 import styles from "./PlayTab.module.css";
 
 const TIMINGS: { timing: PcTiming; label: string }[] = [
@@ -368,7 +368,7 @@ function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { fea
       {((feature.poolIds ?? []).length > 0 || reaction || launch) && <div className={styles.actionSide}>
         <FeaturePools feature={feature} rowKey={rowKey} />
         {reaction && <UseReaction entry={reaction} />}
-        <UseInEncounter pick={{ kind: "feature", featureId: feature.id }} />
+        <UseFeatureInEncounter feature={feature} />
       </div>}
     </li>
   );

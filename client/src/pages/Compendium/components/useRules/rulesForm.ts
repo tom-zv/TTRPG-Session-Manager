@@ -1,13 +1,12 @@
-import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { Amount, Growing, Moment, UseResult, UseStep, UseTest } from "shared/domain/dnd5e/useRules.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { EffectDuration } from "shared/DTO/effects/types.js";
-import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { amountText } from "shared/domain/dnd5e/useRulesText.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
+import type { EditedEffect, EditedRules, RulesEdit } from "./RulesEdit.js";
 
-// One step of a spell as its editor holds it: every field flat, numbers and rolls as typed. `formToStep` builds the
-// step, and the shared `validateSpellCast` alone decides whether it can be saved: text that says nothing becomes a
+// One step of a use as its editor holds it: every field flat, numbers and rolls as typed. `formToStep` builds the
+// step, and the shared validator of its owner alone decides whether it can be saved: text that says nothing becomes a
 // value it refuses.
 
 type TestChoice = "none" | "attack.melee" | "attack.ranged" | `save.${Extract<UseTest, { kind: "save" }>["ability"]}` | "hp";
@@ -17,7 +16,7 @@ export interface ResultForm {
   on: UseResult["on"];
   kind: UseResult["kind"];
   damageTypes: string[];
-  /** "8d6", "2d8 + modifier", "20"; for healing also "all" or "by hand". */
+  /** "8d6", "2d8 + modifier", "20"; for healing also "all" or "by hand", and for a feature "printed". */
   amount: string;
   /** What each level adds: "1d6", "5". */
   growth: string;
@@ -84,6 +83,7 @@ function readRoll(text: string): Roll | undefined {
 
 /** An amount that cannot be read is an empty one, and growth that does not fit it is no number. */
 function readAmount(text: string, growth: string): Amount {
+  if (isPrinted(text)) return { printed: true };
   const roll = readRoll(text);
   if (!roll) return {};
   const more = growth.trim() ? readRoll(growth) : {};
@@ -98,7 +98,10 @@ function readAmount(text: string, growth: string): Amount {
 
 export const WHOLE = "all";
 export const BY_HAND = "by hand";
+/** The dice of the feature's card. */
+export const PRINTED = "printed";
 export const isWord = (amount: string) => [WHOLE, BY_HAND].includes(amount.trim().toLowerCase());
+export const isPrinted = (amount: string) => amount.trim().toLowerCase() === PRINTED;
 
 // ─── Step ↔ form ──────────────────────────────────────────────────────────────
 
@@ -111,7 +114,7 @@ function resultToForm(result: UseResult): ResultForm {
       const { amount } = result;
       return {
         ...form,
-        amount: amount === "full" ? WHOLE : amount === "byHand" ? BY_HAND : amountText(amount),
+        amount: amount === "full" ? WHOLE : amount === "byHand" ? BY_HAND : amount.printed ? PRINTED : amountText(amount),
         growth: typeof amount === "object" ? amountText(amount, "perLevel") : "",
         ...(result.kind === "damage" ? { damageTypes: result.damageTypes, half: result.half === true } : { shared: result.shared === true }),
       };
@@ -179,14 +182,15 @@ export function formToStep({ when, who, count, growth, repeat, creatureTypes, te
   };
 }
 
-// ─── The whole cast ───────────────────────────────────────────────────────────
+// ─── All the rules ────────────────────────────────────────────────────────────
 
-type Checked = { ok: true; cast: SpellCast } | { ok: false; issues: WriteIssue[] };
+type Checked = { ok: true; rules: EditedRules } | { ok: false; issues: WriteIssue[] };
+type Validate = RulesEdit["validate"];
 
-/** The cast, or its problems by path below `at` ("steps.0"); a problem elsewhere keeps its full path. */
-function check(cast: SpellCast, at: string): Checked {
-  const result = validateSpellCast(cast);
-  if (result.ok) return { ok: true, cast: result.value };
+/** The rules, or their problems by path below `at` ("steps.0"); a problem elsewhere keeps its full path. */
+function check(rules: EditedRules, at: string, validate: Validate): Checked {
+  const result = validate(rules);
+  if (result.ok) return { ok: true, rules: result.value };
   return { ok: false, issues: result.issues.map(issue => ({ ...issue, path: issue.path.startsWith(`${at}.`) ? issue.path.slice(at.length + 1) : issue.path })) };
 }
 
@@ -200,30 +204,30 @@ export function effectDuration(duration: string): EffectDuration {
   return unit === "round" ? { kind: "rounds", count, ...clock } : { kind: "minutes", count: count * (unit === "day" ? 1440 : unit === "hour" ? 60 : 1), ...clock };
 }
 
-/** The cast with this step at `index`. A step that leaves an effect starts one that lasts as long as the spell. */
-export function placeStep(cast: SpellCast, index: number, form: StepForm, duration: string): Checked {
+/** The rules with this step at `index`. A step that leaves an effect starts one that lasts as long as the record says. */
+export function placeStep(rules: EditedRules, index: number, form: StepForm, { duration, validate }: Pick<RulesEdit, "duration" | "validate">): Checked {
   const step = formToStep(form);
-  const effect = cast.effect ?? (step.results.some(({ kind }) => kind === "effect") ? { duration: effectDuration(duration) } : undefined);
-  return check({ ...cast, steps: cast.steps.toSpliced(index, 1, step), ...(effect && { effect }) }, `steps.${index}`);
+  const effect = rules.effect ?? (step.results.some(({ kind }) => kind === "effect") ? { duration: effectDuration(duration) } : undefined);
+  return check({ ...rules, steps: rules.steps.toSpliced(index, 1, step), ...(effect && { effect }) }, `steps.${index}`, validate);
 }
 
-/** The cast with this effect. A step that left a part of it that is gone lets the table pick instead. */
-export function placeEffect({ steps, ...cast }: SpellCast, effect: SpellEffect): Checked {
+/** The rules with this effect. A step that left a part of it that is gone lets the table pick instead. */
+export function placeEffect({ steps, ...rules }: EditedRules, effect: EditedEffect, validate: Validate): Checked {
   const keys = effect.variants?.map(({ key }) => key) ?? [];
   return check({
-    ...cast,
+    ...rules,
     steps: steps.map(step => ({
       ...step,
       results: step.results.map(result => result.kind === "effect" && result.variant !== undefined && !keys.includes(result.variant) ? { on: result.on, kind: "effect" } : result),
     })),
     effect,
-  }, "effect");
+  }, "effect", validate);
 }
 
 /** Without the effect, and without what only makes sense with it. */
-export function removeEffect({ steps, effect: _, ...cast }: SpellCast): SpellCast {
+export function removeEffect({ steps, effect: _, ...rules }: EditedRules): EditedRules {
   return {
-    ...cast,
+    ...rules,
     steps: steps.filter(({ targets }) => targets.who !== "affected")
       .map(step => ({ ...step, results: step.results.filter(({ kind }) => kind !== "effect") }))
       .filter(({ test, results }) => test !== null || results.length > 0),

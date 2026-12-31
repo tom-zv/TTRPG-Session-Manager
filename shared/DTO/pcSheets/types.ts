@@ -5,6 +5,7 @@ import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState, Tem
 import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDruidPlay } from "./druid.js";
 import type { WarcraftAction, WarcraftRenown } from "./warcraft.js";
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
+import type { FeatureUse } from "../../domain/dnd5e/featureUse.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
 import type { BeastMastery, BondedBeast, CompanionBeastChoice, Drake, DrakeGrant, PrimalBeast, PrimalBeastAction, PrimalBeastGrant, PrimalBeastLongRest, PrimalBeastShortRest } from "./ranger.js";
@@ -849,6 +850,9 @@ export type PcSpecialFeatureFamily = "maneuver" | "invocation" | "metamagic";
 
 export interface PcFeatureCatalogEntry {
   kind: PcCatalogKind;
+  revision: number;
+  /** What the option lets its holder do, as the Compendium has it now. */
+  uses?: FeatureUse[];
   origin: PcCatalogOrigin;
   family?: PcSpecialFeatureFamily;
   originFeat?: true;

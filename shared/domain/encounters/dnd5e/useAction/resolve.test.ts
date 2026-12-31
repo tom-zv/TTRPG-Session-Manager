@@ -34,12 +34,12 @@ describe("resolveUse", () => {
   test("one total reaches every row, halved for who resisted, and only who failed gets the effect", () => {
     const { steps, open } = rowsOf({ steps: [area], effect }, intent({
       rows: [{ step: 0, target: friend, outcome: "resisted" }, { step: 0, target: foe, outcome: "landed" }],
-      totals: [{ step: 0, result: 0, amount: 29 }], effect: { kind: "spell" },
+      totals: [{ step: 0, result: 0, amount: 29 }], effect: { kind: "own" },
     }));
     expect(open).toEqual([]);
     expect(steps[0].rows).toMatchObject([
       { damage: [{ damageType: "fire", amount: 14 }], effects: [] },
-      { damage: [{ damageType: "fire", amount: 29 }], effects: [{ kind: "spell" }] },
+      { damage: [{ damageType: "fire", amount: 29 }], effects: [{ kind: "own" }] },
     ]);
   });
 
@@ -69,7 +69,7 @@ describe("resolveUse", () => {
       { rows: [{ step: 1, target: foe }] },
       { rows: [{ step: 0, target: foe, outcome: "critical" as const }] },
       { totals: [{ step: 0, result: 1, amount: 3 }] },
-      { effect: { kind: "spell" as const } },
+      { effect: { kind: "own" as const } },
     ]) expect(resolveUse({ steps: [area] }, intent(patch)).ok).toBe(false);
   });
 });
@@ -79,25 +79,25 @@ test("a result without a part leaves the effect itself when others name theirs",
   const self: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
   const caught: UseStep = { ...area, results: [{ on: "landed", kind: "effect", variant: "caught" }] };
   const use = intent({ rows: [{ step: 0, target: caster }, { step: 1, target: foe, outcome: "landed" }, { step: 1, target: friend, outcome: "resisted" }],
-    effect: { kind: "spell" } });
+    effect: { kind: "own" } });
   const { steps, open } = rowsOf({ steps: [self, caught], effect: { ...effect, variants } }, use);
   expect(open).toEqual([]);
-  expect(steps.map(step => step.rows.map(row => row.effects))).toEqual([[[{ kind: "spell" }]], [[{ kind: "spell", variant: "caught" }], []]]);
+  expect(steps.map(step => step.rows.map(row => row.effects))).toEqual([[[{ kind: "own" }]], [[{ kind: "own", variant: "caught" }], []]]);
 });
 
 test("the effect itself can always be chosen over its variants, and is meant by default when it imposes a condition", () => {
   const variants = [{ key: "asleep", name: "Asleep", rules: { conditions: [{ name: "unconscious" as const }] } }];
   const steps: UseStep[] = [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }];
   const left = (kept: UseRules["effect"], variant?: string | null) => {
-    const { steps: resolved, open } = rowsOf({ steps, effect: kept }, intent({ rows: [{ step: 0, target: caster }], effect: { kind: "spell", ...(variant !== undefined && { variant }) } }));
+    const { steps: resolved, open } = rowsOf({ steps, effect: kept }, intent({ rows: [{ step: 0, target: caster }], effect: { kind: "own", ...(variant !== undefined && { variant }) } }));
     return { effects: resolved[0].rows[0].effects, open: open.map(({ kind }) => kind) };
   };
   const imposes = { duration: { kind: "manual" as const }, conditions: [{ name: "incapacitated" as const }], variants }, says = { duration: { kind: "manual" as const }, variants };
-  expect(left(imposes)).toEqual({ effects: [{ kind: "spell" }], open: [] });
-  expect(left(says)).toEqual({ effects: [{ kind: "spell" }], open: ["variant"] });
+  expect(left(imposes)).toEqual({ effects: [{ kind: "own" }], open: [] });
+  expect(left(says)).toEqual({ effects: [{ kind: "own" }], open: ["variant"] });
   for (const effect of [imposes, says]) {
-    expect(left(effect, null)).toEqual({ effects: [{ kind: "spell" }], open: [] });
-    expect(left(effect, "asleep")).toEqual({ effects: [{ kind: "spell", variant: "asleep" }], open: [] });
+    expect(left(effect, null)).toEqual({ effects: [{ kind: "own" }], open: [] });
+    expect(left(effect, "asleep")).toEqual({ effects: [{ kind: "own", variant: "asleep" }], open: [] });
   }
 });
 
@@ -112,7 +112,7 @@ test("only healing, temporary HP and the effect an untested step leaves on frien
   const direct = (rules: UseRules, use: Partial<UseIntent>) =>
     appliesDirectly(rules, rowsOf(rules, intent(use)).steps, ({ instanceId }) => instanceId !== foe.instanceId, ({ instanceId }) => instanceId === caster.instanceId);
   const leaves: UseStep = { ...heal, results: [{ on: "always", kind: "effect" }] };
-  const row = { step: 0, target: friend }, spell = { kind: "spell" } as const;
+  const row = { step: 0, target: friend }, spell = { kind: "own" } as const;
   expect(direct({ steps: [leaves], effect }, { rows: [row], effect: spell })).toBe(true);
   // Without the save it asks for, against an immunity, or beside damage it is the GM's.
   expect(direct({ steps: [area], effect }, { added: [{ kind: "effect", target: friend, effect: spell }] })).toBe(false);

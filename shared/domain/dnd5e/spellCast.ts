@@ -1,7 +1,7 @@
 import type { EffectDuration } from "../../DTO/effects/types.js";
 import { at, list, object, oneOf, optional, when, whole, type Check } from "../shapeChecks.js";
 import type { WriteValidation } from "../writeValidation.js";
-import { engineIssues, rulesFormat, type LastingEffect, type LastingRules, type UseRules } from "./useRules.js";
+import { engineIssues, rulesFormat, type LastingEffect, type UseRules } from "./useRules.js";
 
 /**
  * What casting a spell does and what it leaves: `dnd5e.spells.cast_rules`. The import derives it, and homebrew uses the
@@ -13,13 +13,9 @@ export interface SpellCast extends UseRules {
 
 /** Whether it takes concentration is the spell's own field. */
 export interface SpellEffect extends LastingEffect {
-  variants?: { key: string; name: string; rules: LastingRules & NoConcentration }[];
   /** What a higher slot changes, from that slot level up to the next entry. */
-  bySlot?: ({ from: number; duration?: EffectDuration } & NoConcentration)[];
+  bySlot?: { from: number; duration?: EffectDuration; concentration?: false }[];
 }
-
-/** Only switches it off. */
-interface NoConcentration { concentration?: false }
 
 const off = optional(oneOf(false));
 const bands = list(object({ from: whole(2), duration: optional(() => []), concentration: off }), 1, 8);

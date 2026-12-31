@@ -123,6 +123,43 @@ describe("Option editor", () => {
     expect(catalog.calls.updates[0]?.input.metadata).toEqual({ consumes });
   });
 
+  test("a feature's use is built with the parts of a spell's cast, its own price and the printed dice", async () => {
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      kind: "classFeature", name: "Inner Breath", source: "TEST", sections: [{ text: "Breathe." }], choices: [], references: [],
+      metadata: { resources: [{ key: "breath", label: "Breath", capacity: { kind: "fixed", amount: 2 }, recovery: [] }] },
+    });
+    await user.type(field("Add a use"), "Mend{Enter}");
+    const mend = group("Mend");
+    await user.selectOptions(mend.getByRole("combobox", { name: "Mend takes" }), "bonus action");
+    await retype(user, mend.getByRole("combobox", { name: "Mend counter" }), "breath");
+    await retype(user, mend.getByRole("textbox", { name: "Mend price" }), "2");
+    await user.click(mend.getByRole("button", { name: "+ healing" }));
+    const step = within(screen.getByRole("dialog"));
+    await user.selectOptions(step.getByRole("combobox", { name: "Targets" }), "Self");
+    await user.type(step.getByRole("combobox", { name: "Healing" }), "2d8 + modifier");
+    // A feature has no slots to grow with, and no modifier of its own.
+    expect(step.queryByText(/per slot level|at levels/)).toBeNull();
+    await user.click(step.getByRole("button", { name: "Done" }));
+    expect(step.getByRole("combobox", { name: "Healing" })).toBeInvalid();
+    await user.clear(step.getByRole("combobox", { name: "Healing" }));
+    await user.type(step.getByRole("combobox", { name: "Healing" }), "printed");
+    await user.click(step.getByRole("button", { name: "Done" }));
+    expect(mend.getByText("Self · Heals printed dice Hit Points")).toBeVisible();
+    expect(mend.getByRole("note")).toHaveTextContent("The card prints no dice. Enter them under Feature dice.");
+    await user.click(mend.getByRole("button", { name: "+ what it leaves" }));
+    const effect = within(screen.getByRole("dialog"));
+    await user.click(effect.getByRole("checkbox", { name: /dice of the feature’s card/ }));
+    expect(effect.queryByRole("heading", { name: "Higher slots" })).toBeNull();
+    await user.click(effect.getByRole("button", { name: "Done" }));
+    await user.click(mend.getByRole("button", { name: "+ note for the table" }));
+    await user.type(within(screen.getByRole("dialog")).getByRole("textbox", { name: "Note" }), "Once.");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ key: "mend", name: "Mend", timing: "bonus action", cost: { pool: "breath", amount: 2 },
+      steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }],
+      effect: { duration: { kind: "manual" }, shows: "printed" }, note: "Once." }]);
+  });
+
   test("renaming the preset retains its key and refuses a second copy", async () => {
     const { user, catalog } = await open("/compendium?option=new");
     await user.type(field("Name"), "Tactics");

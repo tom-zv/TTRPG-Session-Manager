@@ -33,15 +33,6 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
     expect(wrong(spell => !validateSpellCast(spellCastOf(spell)).ok)).toEqual([]);
   });
 
-  // Its later steps are opened from that effect.
-  test("a cast with later steps leaves an effect at once", () => {
-    expect(wrong(spell => {
-      const { steps } = spellCastOf(spell);
-      return steps.some(({ when }) => when?.some(moment => moment !== "cast")) &&
-        !steps.some(({ when, results }) => (!when || when.includes("cast")) && results.some(({ kind }) => kind === "effect"));
-    })).toEqual([]);
-  });
-
   // Message is heard and answered at once.
   test("a spell that lasts leaves an effect with something to say", () => {
     expect(wrong(spell => {
@@ -77,7 +68,7 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
   ] as const)("%s of %s does what its book says", (name, source, { slot, step, outcome, total }, expected) => {
     const spell = printed.get(keyOf(source, name))!, cast = spellCastOf(spell), member = { instanceId: 1, templateId: 1 };
     const resolved = resolveUse(cast, { runId: "run", actor: { instanceId: 2, templateId: 2 }, source: { kind: "creatureAction", section: "", name }, payment: { kind: "none" },
-      rows: [{ step, target: member, outcome }], totals: [{ step, result: 0, amount: total }], effect: { kind: "spell", variant: null }, added: [] });
+      rows: [{ step, target: member, outcome }], totals: [{ step, result: 0, amount: total }], effect: { kind: "own", variant: null }, added: [] });
     const row = resolved.ok ? resolved.steps[0].rows[0] : undefined;
     const [first] = cast.steps[step].results;
     expect({ dice: first.kind === "damage" && diceOf(first.amount, { level: spell.level, castLevel: slot, characterLevel: 11, modifier: 4 }).text,

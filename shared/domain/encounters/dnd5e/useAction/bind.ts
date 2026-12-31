@@ -1,31 +1,38 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastingPayment, PcFeature, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import { printedNeeds, type FeatureUse } from "../../../dnd5e/featureUse.js";
+import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
+import { castAt } from "../../../dnd5e/spellEffect.js";
 import type { UseResult, UseRules } from "../../../dnd5e/useRules.js";
-import { spellEffectPreset } from "../../../dnd5e/spellEffect.js";
 import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import { castingTools } from "../artificer/casting.js";
-import type { ActiveUse, CastSpell, EffectApplication } from "../combat/effectsState.js";
+import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsState.js";
 import { endsWithMore } from "../combat/followUps.js";
 import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { pcCastTiming } from "../pcCastingTime.js";
+import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { previewPcSheetCommand } from "../pcResources.js";
+import { linkedPayer } from "../pcSpellGrants.js";
 import type { UseScale } from "./amounts.js";
 import { laterMoments, stepsOf } from "./resolve.js";
 import type { UseIntent, UsePayment, UseSource } from "./types.js";
 
-/** What a use rests on: the cast to fill in, the numbers it grows with, and what it takes from the sheet. */
+/** What a use rests on: the rules to fill in, the numbers they grow with, and what it takes from the sheet. */
 export interface BoundUse extends UseScale {
   name: string;
+  /** With every number that the slot or the feature's card decides filled in. */
   rules: UseRules;
-  /** Absent for a feature, a creature's action, and a sheet's copy of a spell that the Compendium does not have. */
-  spell?: CastSpell;
+  /** Absent for a creature's action, and a sheet's copy of a spell that the Compendium does not have. */
+  owner?: UseOwner;
   dc?: number;
   attack?: number;
   /** Whether this use starts concentration. A later step never does. */
   concentration: boolean;
+  /** Whether it ends the concentration its user holds, without starting another. */
+  endsConcentration?: true;
   /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
   command: PcSheetCommand | null;
   /** What it takes of a turn, as printed. Null for a longer casting, one whose time is unknown, and one marked before. */
@@ -102,45 +109,84 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   const paid = pay(sheet, copy, payment);
   if (!paid.ok) return paid;
   const { casting, castLevel, command } = paid;
-  const known = source.spell ? spell ?? undefined : undefined;
-  // The spell and its slot decide, never the part that one target gets.
-  const preset = known && spellEffectPreset(known, { castLevel });
+  const printed = source.spell && spell ? spell : undefined, known = printed && spellUse(printed, castLevel);
   return { ok: true, use: {
-    name: copy.name, rules: known?.cast ?? { steps: [] }, ...(known && { spell: known }), command,
+    name: copy.name, rules: { steps: [] }, ...known, command,
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
-    concentration: !!(preset ?? known ?? copy.details)?.concentration,
-    spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed: known }).spends,
+    // The spell and its slot decide, never the part that one target gets.
+    concentration: known ? known.owner.concentration : !!copy.details?.concentration,
+    spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed }).spends,
   } };
 }
 
-/** Features that heal from a counter of their own, by that counter's key. */
-const FEATURES: Record<string, (classLevel: number) => UseRules> = {
-  "second-wind": level => ({ steps: [{ targets: { who: "self" }, test: null, results: [
-    { on: "always", kind: "heal", amount: { dice: { base: 1, sides: 10 }, flat: { base: level } } }] }] }),
-};
+/** A spell as the owner of a use at this level, and its rules as that slot casts them. */
+export function spellUse(spell: Spell, castLevel = spell.level): { owner: UseOwner; rules: UseRules } {
+  const { id, revision, name, source, origin, school } = spell;
+  const { rules, concentration } = castAt(spell, castLevel);
+  return { owner: { kind: "spell", id, revision, name, source, origin, school, concentration }, rules };
+}
 
-const featurePool = ({ build }: PcSheet, feature?: PcFeature) =>
-  build.pools.find(pool => pool.resourceKey !== undefined && pool.resourceKey in FEATURES && feature?.poolIds?.includes(pool.id));
+/** A catalog option as the viewer reads it, for its uses. */
+export interface UsesOption {
+  id: number;
+  revision: number;
+  uses?: FeatureUse[];
+}
 
-/** The features a sheet can use here, with the counter each one takes from. */
-export const usableFeatures = (sheet: PcSheet) => sheet.build.features.flatMap(feature => {
-  const pool = featurePool(sheet, feature);
-  return pool ? [{ id: feature.id, name: feature.name, poolId: pool.id }] : [];
+export interface HeldUse {
+  feature: PcFeature;
+  use: FeatureUse;
+  option: { id: number; revision: number };
+}
+
+/** The uses of the features on a sheet, by the options they are linked to. */
+export const heldUses = ({ build, featureCatalog }: Pick<PcSheet, "build" | "featureCatalog">): HeldUse[] => build.features.flatMap(feature => {
+  const id = feature.source.catalogId, option = id === undefined ? undefined : featureCatalog?.[id];
+  return id === undefined || !option?.uses ? [] : option.uses.map(use => ({ feature, use, option: { id, revision: option.revision } }));
 });
 
-function bindFeature(sheet: PcSheet, { featureId }: Source<"feature">, { payment }: UseIntent): Binding {
+/** The die beside an effect's name: "d8", or in full "2d6+3". */
+const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) => `${count > 1 || plus ? count : ""}d${faces}${plus > 0 ? `+${plus}` : plus || ""}`;
+
+/** The rules with the card's dice in place of `printed`. */
+const withPrinted = ({ steps, effect, note }: FeatureUse, dice: PcFeaturePrint["dice"]): UseRules => ({
+  ...(effect && { effect }), ...(note !== undefined && { note }),
+  steps: !dice ? steps : steps.map(step => ({ ...step, results: step.results.map(result =>
+    "amount" in result && typeof result.amount === "object" && result.amount.printed
+      ? { ...result, amount: { dice: { base: dice.count, sides: dice.faces }, ...(dice.plus && { flat: { base: dice.plus } }) } } : result) })),
+});
+
+/** The counter that pays for a use. */
+export const payerOf = (sheet: PcSheet, { feature, use: { cost } }: Pick<HeldUse, "feature" | "use">) => cost && linkedPayer(sheet, feature, cost.pool);
+
+function bindFeature(sheet: PcSheet, source: Source<"feature">, { payment }: UseIntent, option: UsesOption | null): Binding {
   const { build, calculated } = sheet;
-  const feature = build.features.find(entry => entry.id === featureId);
-  const owner = build.classes.find(entry => entry.id === feature?.classId);
-  const row = featurePool(sheet, feature);
-  const pool = calculated.pools.find(entry => entry.id === row?.id);
-  if (!feature || !owner || !row?.resourceKey || !pool) return refuse("This feature is used from the sheet.");
-  if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose a use of ${pool.label}.`);
-  const command: PcSheetCommand = { kind: "spendPool", poolId: pool.id, amount: 1, expected: expected(sheet) };
-  const result = askSheet(sheet, command, payment.marked);
-  if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
-  return { ok: true, use: { name: feature.name, rules: FEATURES[row.resourceKey](owner.level), command: payment.marked ? null : command,
-    spends: payment.marked ? null : timingSpends(feature.timing), level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false } };
+  const feature = build.features.find(entry => entry.id === source.featureId);
+  if (!feature || feature.source.catalogId !== source.option.id) return refuse("This feature is no longer on the sheet.");
+  const use = option?.uses?.find(entry => entry.key === source.use);
+  if (option?.id !== source.option.id || option.revision !== source.option.revision || !use) return refuse("This feature changed in the Compendium. Open it again.");
+  const print = pcFeaturePrint(feature, build, calculated), needs = printedNeeds(use);
+  if ((["dice", "dc", "attack"] as const).some(kind => needs[kind] && print[kind] === undefined)) return refuse(`The sheet shows no number for ${use.name}. Update the feature on the sheet, or choose the class it follows.`);
+  let command: PcSheetCommand | null = null;
+  if (use.cost) {
+    const { amount } = use.cost, pool = payerOf(sheet, { feature, use });
+    if (!pool) return refuse(`No counter on the sheet pays for ${use.name}.`);
+    if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose ${pool.label} to pay for this.`);
+    command = { kind: "spendPool", poolId: pool.id, amount, expected: expected(sheet) };
+    if (!payment.marked && !pool.unlimited && pool.current < amount) {
+      return refuse(pool.current ? `${use.name} takes ${amount} of ${pool.label}, and ${sheet.entity.name} has ${pool.current}.` : `${sheet.entity.name} has no use of ${pool.label} left.`);
+    }
+    const result = askSheet(sheet, command, payment.marked);
+    if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
+    if (payment.marked) command = null;
+  } else if (payment.kind !== "none") return refuse(`${use.name} costs nothing.`);
+  const shown = use.effect?.shows && print.dice ? ` ${diceText(print.dice)}` : "";
+  return { ok: true, use: {
+    name: use.name, rules: withPrinted(use, print.dice), command, dc: print.dc, attack: print.attack,
+    owner: { kind: "feature", ...source.option, key: use.key, name: `${use.name}${shown}`, concentration: false },
+    level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false,
+    spends: "marked" in payment && payment.marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
+  } };
 }
 
 /** The dice as printed, `2d6+4`, or the flat number. */
@@ -174,30 +220,34 @@ export function bindCreature({ role, actions = [] }: UseCreature, { section, nam
   return { ok: true, use: { name, ...creatureRules(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: timingSpends(section) } };
 }
 
-/** What an effect keeps of the cast that left it. Nothing for a spell that has no more to do or to say. */
-export function activeUse({ spell, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveUse | undefined {
-  if (!spell || !laterMoments(spell.cast).length && !endsWithMore(spell.cast)) return undefined;
-  const { id, revision, name, source, origin, level, school, concentration, cast } = spell;
-  return { spell: structuredClone({ id, revision, name, source, origin, level, school, concentration, cast }), castLevel, characterLevel, modifier,
+/** What an effect keeps of the use that left it. Nothing where there is no more to do or to say. */
+export function activeUse({ owner, rules, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveUse | undefined {
+  if (!owner || !laterMoments(rules).length && !endsWithMore(rules)) return undefined;
+  return { ...structuredClone({ owner, rules }), level, castLevel, characterLevel, modifier,
     ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }) };
 }
 
-/** A later step. The effect, or the notice that it ended, says all of it, so neither the sheet nor the spell is read again. */
+/** A later step. The effect, or the notice that it ended, says all of it, so neither the sheet nor the Compendium is read again. */
 export function bindLaterStep(app: Pick<EffectApplication, "active" | "source"> | undefined, { actor, source, payment }: UseIntent): Binding {
   const { active } = app ?? {};
-  if (!active || app?.source !== actor.instanceId) return refuse("This spell is no longer active.");
-  if (payment.kind !== "none" || !stepsOf(active.spell.cast, source).length) return refuse("The spell does not do this. Open it again.");
-  const { spell, ...numbers } = active;
-  return { ok: true, use: { ...numbers, name: spell.name, spell, rules: spell.cast, level: spell.level, concentration: false, command: null, spends: timingSpends(source.kind === "laterStep" ? source.moment : undefined) } };
+  if (!active || app?.source !== actor.instanceId) return refuse("This is no longer active.");
+  if (payment.kind !== "none" || !stepsOf(active.rules, source).length) return refuse("The effect does not do this. Open it again.");
+  return { ok: true, use: { ...active, name: active.owner.name, concentration: false, command: null, spends: timingSpends(source.kind === "laterStep" ? source.moment : undefined) } };
 }
 
-/** The same reading on both sides. `spell` is the Compendium spell the source names, as this viewer may read it. */
-export function bindUse(sheet: PcSheet, intent: UseIntent, spell: Spell | null): Binding {
+/** What the source names in the Compendium, as this viewer may read it. */
+export interface UseRecords {
+  spell?: Spell | null;
+  option?: UsesOption | null;
+}
+
+/** The same reading on both sides. */
+export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, option = null }: UseRecords): Binding {
   const { source } = intent;
-  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent)
+  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, option)
     : refuse("Choose an action on the sheet.");
 }
 
-/** What the cast leaves for one variant, or nothing. */
-export const effectOf = ({ spell, castLevel }: BoundUse, variant?: string): EffectPreset | undefined =>
-  spell && spellEffectPreset(spell, { castLevel, variant });
+/** What the use leaves for one variant, or nothing. */
+export const effectOf = ({ owner, rules }: Pick<BoundUse, "owner" | "rules">, variant?: string): EffectPreset | undefined =>
+  owner && leftPreset({ ...owner, category: owner.kind === "spell" ? "Spell" : "Feature" }, rules.effect, variant);

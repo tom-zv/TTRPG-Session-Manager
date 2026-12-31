@@ -32,6 +32,7 @@ import {
   applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, reviewedCost, vitalGrants, withPrintedClassPool,
 } from "./resourceGrants.js";
 import { ROLL_BONUSES } from "./rollBonuses.js";
+import { featureUseGrants } from "./featureUses.js";
 import { featureValueGrants } from "./featureValues.js";
 import { paladinGrants, paladinSpellGroups } from "./paladin.js";
 import { warcraftRules } from "./warcraftRules.js";
@@ -2860,6 +2861,7 @@ function normalizeRow(
   featureBenefits(context);
   resourceGrants(row.key, metadata, raw.entries, context.unsupported);
   featureValueGrants(row.key, metadata);
+  featureUseGrants(row.key, metadata);
   paladinGrants(row.key, metadata);
   wizardRules(row.key, metadata);
   warcraftRules(row.key, metadata);

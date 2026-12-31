@@ -7,7 +7,7 @@ import type {
   PcSheet, PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import { isToolCantrip } from "./artificer/rules.js";
-import { classCasting, spellcastingSlots, type PcClassCasting } from "./pcClassRules.js";
+import { classCasting, poolClasses, spellcastingSlots, type PcClassCasting } from "./pcClassRules.js";
 
 /** Level choices count known spells or filled preparation places. A spell kept after a swap
  * still has its own row on the class source, but uses no preparation while it is unprepared. */
@@ -180,13 +180,13 @@ export function pcWithSpellPoolNames<T extends Pick<PcPoolDefinition, "label"> &
 /** An older option's Ki is paid from the Focus Points of a Monk that has those instead. */
 export const paysFor = (key: string | undefined, cost: string) => key === cost || (cost === "ki-points" && key === "focus-points");
 
-/** The counter that pays a feature's printed price: the linked one of its class, or a manual one when no other is linked.
+/** The counter that pays a feature's printed price: the linked one of its class, which several classes can fill together, or a manual one when no other is linked.
  * Without it the feature cannot be used. It never becomes free. */
 export function linkedPayer(
   { build, calculated }: { build: PcBuild; calculated: Pick<PcSheet["calculated"], "pools"> }, { poolIds, classId }: Pick<PcFeature, "poolIds" | "classId">, cost: string,
 ): PcPoolView | undefined {
   const linked = build.pools.filter(pool => poolIds?.includes(pool.id) && paysFor(pool.resourceKey, cost));
-  const own = linked.filter(pool => pool.scaling && pool.scaling.classId === classId);
+  const own = linked.filter(pool => pool.scaling && (pool.scaling.classId === classId || poolClasses(pool.scaling).some(row => row.classId === classId)));
   const [payer, second] = own.length ? own : linked;
   return payer && !second && (own.length || !payer.scaling) ? calculated.pools.find(view => view.id === payer.id) : undefined;
 }

@@ -17,6 +17,7 @@ import { isPcRollTarget } from "shared/domain/encounters/dnd5e/pcRollBonuses.js"
 import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import { validateFeatureUses } from "shared/domain/dnd5e/featureUse.js";
 import { SPELL_CASTING_UNITS, SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
@@ -168,6 +169,11 @@ const rollBonus: Check = (value, path) => {
   return undefined;
 };
 
+const featureUses: Check = (value, path) => {
+  const checked = validateFeatureUses(value, path);
+  return checked.ok ? undefined : checked.issues[0];
+};
+
 const metadata = object<PcCatalogMetadata>({
   paladin: optional(oneOf(...PALADIN_GRANTS)),
   fighterUse: optional(oneOf(...FIGHTER_USES)),
@@ -177,6 +183,7 @@ const metadata = object<PcCatalogMetadata>({
   hitDie: optional(dice),
   featureDice: optional(byLevel(dice)),
   featureValues: optional(list(featureValue, 1, PC_FEATURE_VALUES_MAX)),
+  uses: optional(featureUses),
   attacksByLevel: optional(byLevel(integer(1, PC_ATTACKS_MAX))),
   pactWeaponAttacks: optional(integer(1, PC_ATTACKS_MAX)),
   slotConversion: optional(object({

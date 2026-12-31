@@ -169,7 +169,7 @@ test("nobody else reads which item paid", async () => {
 
 test("a cast that needs concentration keeps an earlier one from coming back under it", async () => {
   const t = await castTable();
-  await t.accept(t.form("courage", { rows: [t.row(LIN)], effect: { kind: "spell" } }));
+  await t.accept(t.form("courage", { rows: [t.row(LIN)], effect: { kind: "own" } }));
   await t.gmSends({ type: "effect", values: { type: "endConcentration", instanceId: LIN } });
   const ended = (await t.entries(t.gm))[0].operationId;
   const grip = await t.cast(await t.from("grip", { kind: "slot", poolId: "slot:2" }));

@@ -10,6 +10,7 @@ import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { currentSlot } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
 import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
+import type { AppliedFrom } from "shared/DTO/effects/library.js";
 import type { EffectOverrides } from "shared/DTO/effects/types.js";
 import type { EncounterSettings } from "./settings.js";
 
@@ -78,24 +79,37 @@ const PRESET_SEPARATOR = " \u2014 ";
  * reserve, gone from the roster, or disguised) sees only the text after the first
  * separator. A public name that repeats the creature's still hides it, and so does a source the effect had
  * before its tracking changed. The GM, and any other name, are
- * unchanged. Display only: matching keeps the stored name.
+ * unchanged. Display only: matching keeps the stored name. `templateNameOf`: for a board `effectsForPlayer` has not been over.
  */
 export function effectNameFor(
   viewer: EncounterViewer,
-  application: Sourced & { snapshot: { name: string } },
+  application: Sourced & LeftName,
   combatantOf: (instanceId: number) => NamedCombatant | undefined,
+  templateNameOf?: (instanceId: number) => string | undefined,
 ): string {
   const { name } = application.snapshot;
+  if (!hasUnknownSource(viewer, application, combatantOf)) return name;
   const cut = name.indexOf(PRESET_SEPARATOR);
-  if (cut < 0 || !hasUnknownSource(viewer, application, combatantOf)) return name;
+  if (cut < 0) return templateNameOf ? leftName(application, text => withoutCreature(text, namesOf(application, templateNameOf))) : name;
   const ability = name.slice(cut + PRESET_SEPARATOR.length);
   return sourcesOf(application).some(id => combatantOf(id)?.identity?.disguised) ? withoutCreature(ability, [name.slice(0, cut)]) : ability;
 }
 
 type Sourced = { source: number | string; formerSources?: number[] };
+type LeftName = { preset?: Pick<AppliedFrom, "kind">; snapshot: { name: string; variant?: { name: string } } };
+
+/** The name of what a use left, from its parts: a feature's name and a variant's can name their creature, a spell's own is everybody's. */
+function leftName({ preset, snapshot: { name, variant } }: LeftName, neutral: (text: string) => string) {
+  const part = variant && `: ${variant.name}`, joined = !!part && name.endsWith(part);
+  const own = joined ? name.slice(0, -part.length) : name;
+  return (preset?.kind === "feature" ? neutral(own) : own) + (joined ? `: ${neutral(variant.name)}` : "");
+}
 
 /** Every combatant this effect came from. Tracking it by hand does not change whose effect it is. */
 const sourcesOf = ({ source, formerSources = [] }: Sourced) => [...(typeof source === "number" ? [source] : []), ...formerSources];
+
+const namesOf = (row: Sourced, templateNameOf: (instanceId: number) => string | undefined) =>
+  sourcesOf(row).map(templateNameOf).filter(name => name !== undefined);
 
 /** Whether the effect came from a creature this viewer cannot know, so nothing may confirm which one. Never for the GM. */
 export function hasUnknownSource(viewer: EncounterViewer, application: Sourced,
@@ -128,23 +142,23 @@ export function withoutCreature(text: string, creatures: readonly string[]): str
 
 /**
  * The effects as a player reads them. An effect whose source creature is not theirs to know keeps its rules, but
- * its reminders, reference and variant no longer name that creature. The stored name stays for matching
- * (`effectNameFor`). `templateNameOf` gives the source's real name, which the effect's own name may not.
+ * its reminders, reference and variant no longer name that creature, and neither does the name of a use that left it.
+ * A preset's stored name stays for matching (`effectNameFor`). `templateNameOf` gives the source's real name, which the effect's own name may not.
  */
 export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId: number) => NamedCombatant | undefined,
   templateNameOf: (instanceId: number) => string | undefined): EffectsState {
   const unknown = (row: Sourced) => hasUnknownSource({ userId: undefined, isGm: false }, row, combatantOf);
-  const namesOf = (row: Sourced) => sourcesOf(row).map(templateNameOf).filter(name => name !== undefined);
-  /** What the spell says of its end, in the effect that keeps it and in the notice that it ended. */
-  const projectCast = <T extends NonNullable<EffectApplication["active"]>>(active: T, neutral: (text: string) => string): T => {
-    const { spell, spell: { cast, cast: { effect } } } = active;
-    return effect?.afterwards ? { ...active, spell: { ...spell, cast: { ...cast, effect: { ...effect, afterwards: neutral(effect.afterwards) } } } } : active;
+  /** What the use is called and says of its end, in the effect that keeps it and in the notice that it ended. */
+  const projectUse = <T extends NonNullable<EffectApplication["active"]>>(active: T, neutral: (text: string) => string): T => {
+    const { owner, rules, rules: { effect } } = active;
+    return { ...active, ...(owner.kind === "feature" && { owner: { ...owner, name: neutral(owner.name) } }),
+      ...(effect?.afterwards && { rules: { ...rules, effect: { ...effect, afterwards: neutral(effect.afterwards) } } }) };
   };
   const applications = effects.applications.map((app): EffectApplication => {
     const { snapshot } = app;
     if (!unknown(app)) return app;
     const cut = snapshot.name.indexOf(PRESET_SEPARATOR);
-    const creatures = [...(cut >= 0 ? [snapshot.name.slice(0, cut)] : []), ...namesOf(app)];
+    const creatures = [...(cut >= 0 ? [snapshot.name.slice(0, cut)] : []), ...namesOf(app, templateNameOf)];
     const neutral = (text: string) => withoutCreature(cut >= 0 && text.startsWith(snapshot.name.slice(0, cut + PRESET_SEPARATOR.length))
       ? text.slice(cut + PRESET_SEPARATOR.length) : text, creatures);
     const project = <T extends Pick<EffectOverrides, "reminders" | "reference">>(rules: T): T => ({
@@ -154,14 +168,14 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
     });
     return {
       ...app,
-      ...(app.active && { active: projectCast(app.active, neutral) }),
-      snapshot: { ...project(snapshot),
+      ...(app.active && { active: projectUse(app.active, neutral) }),
+      snapshot: { ...project(snapshot), ...(cut < 0 && { name: leftName(app, neutral) }),
         ...(snapshot.description && { description: neutral(snapshot.description) }),
         ...(snapshot.variant && { variant: { ...snapshot.variant, name: neutral(snapshot.variant.name) } }) },
       recipients: app.recipients.map(recipient => ({ ...recipient, overrides: project(recipient.overrides) })),
     };
   });
-  const followUps = effects.followUps?.map(row => unknown(row) ? { ...row, active: projectCast(row.active, text => withoutCreature(text, namesOf(row))) } : row);
+  const followUps = effects.followUps?.map(row => unknown(row) ? { ...row, active: projectUse(row.active, text => withoutCreature(text, namesOf(row, templateNameOf))) } : row);
   return { ...effects, applications, ...(followUps && { followUps }) };
 }
 

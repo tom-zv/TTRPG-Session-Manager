@@ -114,6 +114,7 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "classFeature:monk's focus|monk|xphb|2|xphb": ["DC wis"],
   "classFeature:quickened healing|monk|phb|4|tce": ["1dmartialArts@4 +proficiency"],
   "classFeature:deflect attacks|monk|xphb|3|xphb": ["Redirect 2dmartialArts@3 +dex", "DC wis"],
+  "classFeature:stunning strike|monk|phb|5|phb": ["DC wis"],
   "classFeature:stunning strike|monk|xphb|5|xphb": ["DC wis"],
   "subclassFeature:aspect of the wyrm|monk|phb|ascendant dragon|ftd|11|ftd": ["DC wis"],
   "subclassFeature:open hand technique|monk|phb|open hand|phb|3|phb": ["DC wis"],

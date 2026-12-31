@@ -572,8 +572,8 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
   draft.fallenProne = draft.fallenProne.filter(id => members.has(id));
   draft.legacy = draft.legacy.filter(fact => members.has(fact.instanceId));
   const gone = after.entityStates.filter(row => row.inGrave).map(row => row.instanceId);
-  for (const { id, active: { spell }, instanceIds } of draft.followUps ?? []) {
-    if (outlastsHolder(spell.cast)) continue;
+  for (const { id, active: { rules }, instanceIds } of draft.followUps ?? []) {
+    if (outlastsHolder(rules)) continue;
     const over = instanceIds.filter(member => !members.has(member) || gone.includes(member));
     if (over.length) settleFollowUp(draft, id, over);
   }

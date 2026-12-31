@@ -1,10 +1,13 @@
 import { expect } from "vitest";
 import type { ProposalCommand, ProposalList } from "shared/DTO/actionProposals.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { ActionUseReceipt, EncounterHistory } from "shared/DTO/encounterHistory.js";
-import type { PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import type { UseActionRequest, UseIntent, UseRow } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -59,7 +62,22 @@ const SPELLS = {
 } satisfies Record<string, { level: number; concentration?: true; castingTime?: string; cast: SpellCast }>;
 export type SpellName = keyof typeof SPELLS;
 
-/** Lin is a level 5 healer with every spell above, a save DC of 11 and a free second breath. */
+/** The uses of one feature of our own, one for each way a feature is paid, rolled and left. Its card shows 1d10 + the Cleric level and a DC. */
+const USES = {
+  mend: { name: "Second Wind", timing: "bonus action", cost: { pool: "breath", amount: 1 },
+    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },
+  stun: { name: "Stunning Blow", cost: { pool: "breath", amount: 2 },
+    steps: [{ targets: some, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect", variant: "stunned" }, { on: "resisted", kind: "effect", variant: "slowed" }] }],
+    effect: { duration: { kind: "manual" }, variants: [{ key: "stunned", name: "Stunned", rules: { conditions: [{ name: "stunned" }] } }, { key: "slowed", name: "Slowed", rules: {} }] } },
+  inspire: { name: "Inspiration", timing: "bonus action", cost: { pool: "breath", amount: 1 }, steps: [{ targets: some, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, shows: "printed" } },
+  settle: { name: "Settle", endsConcentration: true, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { printed: true } }, { on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, losesTempHp: true, afterwards: "Tired." } },
+} satisfies Record<string, Omit<FeatureUse, "key">>;
+export type UseName = keyof typeof USES;
+const usesOf = (names = Object.keys(USES) as UseName[]): FeatureUse[] => names.map(key => ({ key, ...USES[key] }));
+
+/** Lin is a level 5 healer with every spell above, a save DC of 11, and a feature with every use above and four breaths to pay them. */
 export async function useTable() {
   const http = createHttpAgent();
   const author = await createGm();
@@ -77,20 +95,27 @@ export async function useTable() {
     expect(answer.status, answer.text).toBe(201);
     known.set(name, (answer.body as { spell: Spell }).spell);
   }
+  const training = { kind: "feat", name: "Field Training", description: "Text.", placement: "global" };
+  const { body } = await asToken(http.post("/api/dnd5e/pc-options"), author.token).send({ ...training, metadata: { uses: usesOf() } }).expect(201);
+  const option = body as PcCatalogOptionDetail;
   const captain = ((await asToken(http.post("/api/dnd5e/entities"), author.token).send({ placement, data: { role: "creature", name: "Captain", hp: 30,
     actions: [{ name: "Blade", actionType: "action", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Slashing damage." }] },
   }).expect(201)).body as { entity: DnD5eEntityDetails }).entity.templateId;
   const t = await reactionTable({ captain, character: ({ build, revisions }: PcSheet) => ({ expectedRevision: revisions.build, build: { ...build,
     startingClassId: "cleric", levels: [1, 2, 3, 4, 5].map(level => ({ level, classId: "cleric", spells: [] })),
     classes: [{ id: "cleric", origin: { name: "Cleric" }, level: 5, hitDie: 8, spellcasting: "full" }],
-    features: [...build.features, { id: "breath", name: "Second Wind", source: { name: "Fighter" }, category: "class", classId: "cleric", choices: [], paragraphs: ["Text."],
-      timing: "bonus action", poolIds: ["breath"] }],
-    pools: [{ id: "breath", label: "Second Wind", capacity: 2, source: { name: "Fighter" }, recovery: [{ on: "short", kind: "all" }] }],
+    features: [...build.features, { id: "training", name: "Field Training", source: { name: "Field Training" }, category: "class", classId: "cleric", choices: [], paragraphs: ["Text."],
+      timing: "other", poolIds: ["breath"] }],
+    pools: [{ id: "breath", label: "Breath", capacity: 4, source: { name: "Field Training" }, recovery: [{ on: "short", kind: "all" }] }],
     spellSources: [{ id: "cleric", origin: { name: "Cleric" }, classId: "cleric", ability: "wis", spells: [...known].map(([name, spell]) =>
       ({ id: name, name, source: "IRONVALE", level: spell.level, spellId: spell.id, availability: "alwaysPrepared" })) }],
   } }) });
-  // Only the import gives a counter its key.
-  await rebuild(t.lin, build => { build.pools.find(pool => pool.label === "Second Wind")!.resourceKey = "second-wind"; });
+  // Only an acquired option gives a counter its key, and a feature its link and its numbers.
+  await rebuild(t.lin, build => {
+    build.pools.find(pool => pool.label === "Breath")!.resourceKey = "breath";
+    build.features.find(feature => feature.name === "Field Training")!.source = { name: "Field Training", catalogId: option.id, applied: [
+      pcFeatureValueMark({ kind: "dice", by: "classLevel", plus: "classLevel", steps: [{ level: 1, count: 1, faces: 10 }] }), pcFeatureValueMark({ kind: "dc", abilities: ["wis"] })] };
+  });
   const player = await t.join(t.mira);
   const { runId } = JSON.parse(await t.historyText(t.gm)) as { runId: string };
   const profiles = await getCombatProfiles([t.lin, t.captain]);
@@ -108,6 +133,15 @@ export async function useTable() {
       source: { kind: "spell", sourceId: "cleric", entryId: name, spell: { id, revision } } as UseIntent["source"],
       payment: { kind: "cast", casting: { kind: "slot", poolId: `slot:${level}` as PcPoolId } }, ...intent,
     }, rest);
+  };
+  /** A use of the feature, with what the table filled in. */
+  const use = (name: UseName, intent: Partial<UseIntent> = {}, rest: Partial<UseActionRequest> = {}) => request({
+    source: { kind: "feature", featureId: "training" as PcFeatureId, use: name, option: { id: option.id, revision: option.revision! } },
+    payment: "cost" in USES[name] ? { kind: "pool", poolId: "breath" as PcPoolId } : { kind: "none" }, ...intent,
+  }, rest);
+  /** The GM leaves the feature only these uses in the Compendium. */
+  const editUses = async (...names: UseName[]) => {
+    await asToken(http.put(`/api/dnd5e/pc-options/${option.id}`), author.token).send({ kind: training.kind, name: training.name, description: training.description, expectedRevision: option.revision, metadata: { uses: usesOf(names) } }).expect(200);
   };
   /** The GM changes the spell in the Compendium. */
   const editSpell = async (name: SpellName, changes: Partial<Spell>) => {
@@ -140,6 +174,6 @@ export async function useTable() {
   const left = async (id: string) => (await t.sheet()).calculated.pools.find(pool => pool.id === id)!.current;
   const effects = async () => ((await t.stored()).effects?.applications ?? []).map(app => ({ name: app.snapshot.name, on: app.recipients.map(entry => entry.instanceId) }));
   const held = async () => heldConcentration((await t.stored()).effects!, LIN);
-  return { ...t, player, copy, row, request, cast, editSpell, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
+  return { ...t, player, copy, row, request, cast, use, editSpell, editUses, plain, apply, accept, propose, pending, receipt, entry, undo, member, left, effects, held };
 }
 export { CAPTAIN, LIN, ORIN };

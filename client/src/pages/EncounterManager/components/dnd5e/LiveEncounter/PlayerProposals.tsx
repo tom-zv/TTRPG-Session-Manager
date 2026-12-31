@@ -44,7 +44,7 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
       <Button size="sm" variant="ghost" onClick={() => { dismiss(); controller.showActivity(); }}>Activity</Button>
       <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
     </div>}
-    {viewed && <Waiting proposal={viewed} where={where} members={controller.visibleEntities} close={() => setViewing(undefined)} />}
+    {viewed && <Waiting proposal={viewed} where={where} members={controller.visibleEntities} effects={board.effects} close={() => setViewing(undefined)} />}
   </div>;
 }
 
@@ -79,8 +79,8 @@ function useApplied({ encounterId, runId }: ProposalBoard, own: ActionProposal[]
   return { applied, dismiss: () => setApplied(undefined) };
 }
 
-function Waiting({ proposal, where, members, close }: {
-  proposal: ActionProposal; where: ProposalBoard; members: DnD5eEntity[]; close: () => void;
+function Waiting({ proposal, where, members, effects, close }: {
+  proposal: ActionProposal; where: ProposalBoard; members: DnD5eEntity[]; effects: Board["effects"]; close: () => void;
 }) {
   const send = useSendProposal(where);
   const [busy, setBusy] = useState(false);
@@ -103,7 +103,7 @@ function Waiting({ proposal, where, members, close }: {
   };
   return <Dialog isOpen title={action} hideHeader className={styles.dialog} onClose={close}>
     <Panel title={action} above={`${name(intent.actor.instanceId)} · Waiting for GM`} close={close} footer={<Button disabled={busy} onClick={() => void withdraw()}>{busy ? "Withdrawing…" : "Withdraw"}</Button>}>
-      <p className={styles.line}>{proposalLine(proposal)}</p>
+      <p className={styles.line}>{proposalLine(proposal, effects)}</p>
       {targets.length > 0 && <p className={styles.line}>{targets.map(name).join(", ")}</p>}
       {problem && <p role="alert" className={styles.line}>{problem}</p>}
     </Panel>

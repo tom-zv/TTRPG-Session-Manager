@@ -59,7 +59,7 @@ function Form({ gm, spell, pick, effects, sheet, apply }: { gm: boolean; spell: 
   });
   const board = { viewer: { userId: 1, isGm: gm, campaignId: 1 }, encounterId: 7, reads: { run: RUN }, members, effects, impliedConditions: true, hpDisplay: () => "exact" } as unknown as Board;
   if (!targets.draft) return <button onClick={() => targets.beginUse({ ids: [], use: { ...newDraft(), pick, actor: { instanceId: CASTER, templateId: CASTER, controllerRevision: 0 } } })}>Open</button>;
-  return <UseForm board={board} targets={targets} actor={members[0]} pick={pick} sheet={sheet} spell={spell} />;
+  return <UseForm board={board} targets={targets} actor={members[0]} pick={pick} sheet={sheet} records={{ spell }} />;
 }
 
 // Not static paths, so that the client's type check does not take in the server.
@@ -75,7 +75,7 @@ const pickOf = ({ name }: Spell) => ({ kind: "spell", sourceId: "book" as never,
 function castBefore(spell: Spell, sheet: PcSheet, moment: LaterMoment) {
   const [{ casting }] = paymentOptions(sheet, sheet.calculated.spells[0]);
   const bound = bindUse(sheet, { runId: RUN, actor: { instanceId: CASTER, templateId: CASTER }, source: { ...pickOf(spell), spell: { id: spell.id, revision: 1 } },
-    payment: { kind: "cast", casting }, rows: [], totals: [], effect: null, added: [] }, spell);
+    payment: { kind: "cast", casting }, rows: [], totals: [], effect: null, added: [] }, { spell });
   if (!bound.ok) throw new Error(bound.message);
   const state = changeEffects(effects, roster, { type: "apply", source: CASTER, targets: [{ instanceId: ALLY }], preset: { name: spell.name },
     origin: { kind: "spell", id: spell.id, revision: 1 }, active: activeUse(bound.use) })!;
@@ -160,7 +160,7 @@ async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise
     const intent: UseIntent | undefined = request?.intent ?? (command?.kind === "send" ? command.intent : undefined);
     if (!intent) return "nothing was sent";
     if (!isUseIntent(intent)) return "the wrong shape was sent";
-    const bound = before ? bindLaterStep(before.app, intent) : bindUse(sheet, intent, spell);
+    const bound = before ? bindLaterStep(before.app, intent) : bindUse(sheet, intent, { spell });
     if (!bound.ok) return bound.message;
     const result = resolveUse(bound.use.rules, intent);
     if (!result.ok) return result.message;

@@ -391,7 +391,7 @@ test("a background whose printed feat is not available says so in its row, answe
   expect(shown.stop.getAllByText(NOTICE)).toHaveLength(1);
   shown.unmount();
 
-  const linked = renderOrigin({ sheet: { ...held, featureCatalog: { [spacer.id]: { kind: "background", origin: "imported", grantedFeatsHeld: true } } } }, undefined, [spacer]);
+  const linked = renderOrigin({ sheet: { ...held, featureCatalog: { [spacer.id]: { kind: "background", origin: "imported", revision: 1, grantedFeatsHeld: true } } } }, undefined, [spacer]);
   expect(row(linked.stop, "Background").getByText("Wildspacer")).toBeVisible();
   expect(linked.stop.queryByText(NOTICE)).not.toBeInTheDocument();
   linked.unmount();

@@ -133,9 +133,9 @@ function RuleGroup({ title, hint, field, rules, base, issue, change, children }:
   </section>;
 }
 
-/** `spell`: a spell's own effect. Its concentration is the spell's, which a variant can only switch off, and it needs no reference. */
-export function RuleFields({ rules, change, base, spell = false, issue }: {
-  rules: EffectRules; change: Change; base?: EffectRules; spell?: boolean; issue?: RuleIssue;
+/** `owner`: what a use leaves. It needs no reference, and only a spell's takes concentration, which a variant can switch off. */
+export function RuleFields({ rules, change, base, owner, issue }: {
+  rules: EffectRules; change: Change; base?: EffectRules; owner?: "spell" | "feature"; issue?: RuleIssue;
 }) {
   const { conditions = [], saves = [], reminders = [], endsWhen = [] } = rules;
   const group = { rules, base, issue, change };
@@ -150,7 +150,7 @@ export function RuleFields({ rules, change, base, spell = false, issue }: {
       <header><h4>Duration</h4></header>
       <Issue issue={issue} field="duration" />
       <DurationFields rules={rules} base={base} change={change} />
-      {spell ? base && <label className={browser.toggle}>
+      {owner ? owner === "spell" && base && <label className={browser.toggle}>
         <input type="checkbox" checked={rules.concentration === false} onChange={e => change({ concentration: e.target.checked ? false : undefined })} />
         Needs no concentration
       </label> : base ? <div className={styles.sentence}>
@@ -208,7 +208,7 @@ export function RuleFields({ rules, change, base, spell = false, issue }: {
         {saves.map((save, i) => <SaveFields key={i} save={save} change={next => change({ saves: replaceAt(saves, i, next) })}
           remove={() => change({ saves: list(saves.filter((_, index) => index !== i)) })} />)}
       </ul>}
-      <Button size="sm" onClick={() => change({ saves: [...saves, spell ? { ...NEW_SAVE, dc: { kind: "sourceDC" } } : NEW_SAVE] })}>Add save</Button>
+      <Button size="sm" onClick={() => change({ saves: [...saves, owner ? { ...NEW_SAVE, dc: { kind: "sourceDC" } } : NEW_SAVE] })}>Add save</Button>
     </RuleGroup>
 
     <RuleGroup {...group} title="Early end" field="endsWhen" hint="Ends on every target if the source…">
@@ -219,7 +219,7 @@ export function RuleFields({ rules, change, base, spell = false, issue }: {
       </div>
     </RuleGroup>
 
-    {!spell && <section className={styles.rule}>
+    {!owner && <section className={styles.rule}>
       <label className={styles.field}>Reference<input placeholder={base?.reference ?? "Book, page or a short note"} value={rules.reference ?? ""}
         onChange={e => change({ reference: e.target.value || undefined })} /></label>
     </section>}
