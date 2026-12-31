@@ -50,7 +50,6 @@ function exchange(context: PaladinUse, action: Extract<PaladinChoice, { kind: "p
     };
   }
   const preparedSpellIds = play.preparedSpellIds.map(id => id === before.id ? held?.id ?? spell.id : id);
-  state.last = { rule: "casting", title: "Paladin preparation", lines: [`${before.name} → ${spell.name}`] };
   return { change: { build: updated, play: { ...play, preparedSpellIds, paladin: state } } };
 }
 
@@ -74,7 +73,6 @@ function mastery(context: PaladinUse, weapons: string[], catalog?: PaladinCatalo
   const next = { ...build, classes: build.classes.map(row => row === entry ? { ...row, origin } : row) };
   const issue = pcMasteryIssue(next, options, build);
   if (issue) return refuse(issue.message);
-  state.last = { rule: "mastery", title: "Weapon Mastery", lines: [selections.map(row => row.label).join(" · ")] };
   return { change: { build: pcWithMasteryMarks(next, options), play: { ...play, paladin: state } } };
 }
 

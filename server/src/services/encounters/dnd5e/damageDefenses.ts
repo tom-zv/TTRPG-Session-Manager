@@ -10,7 +10,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { itemDefenses } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import type { EncounterArmor } from "shared/DTO/encounterArmor.js";
 import { projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { hasPaladinCover, hasWizardArmor, pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
+import { hasWizardArmor, pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { druidUnableToAct } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { isInPlay, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import { livePcAuthority, readLivePc, type PcEncounterAuthority } from "./pcEncounterAuthority.js";
@@ -75,7 +75,7 @@ export async function readRosterArmor(db: SqlExecutor, board: DnD5eEncounterStat
   for (const [id, row] of sheets) {
     const state = row.play?.druid;
     if (!state?.shape && !state?.tree && !state?.dropped?.length
-      && !hasPaladinCover(row.build, row.play) && !hasWizardArmor(row.build, row.play, concentrating.has(id))) sheets.delete(id);
+      && !hasWizardArmor(row.build, row.play, concentrating.has(id))) sheets.delete(id);
   }
   if (!sheets.size) return result;
   const active = await activeCopies(db, board, sheets);

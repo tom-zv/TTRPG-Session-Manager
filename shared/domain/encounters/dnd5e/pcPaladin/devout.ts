@@ -1,4 +1,3 @@
-import type { PaladinAction } from "shared/DTO/pcSheets/paladin.js";
 import type { PcBuild, PcInventoryRow, PcPlayState, PcPoolId, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { paladinOf } from "./traits.js";
 
@@ -23,15 +22,5 @@ export const devoutOptions = (sheet: PcSheet) => sheet.calculated.pools.filter(p
 export function recoverDevout(spent: PcPlayState["spent"]) {
   for (const id of Object.keys(spent) as PcPoolId[]) {
     if (id.startsWith("item:") && id.endsWith(suffix)) delete spent[id];
-  }
-}
-
-export function usesChannel(action: PaladinAction) {
-  switch (action.kind) {
-    case "sense": case "beacon": case "group": case "sacredWeapon": case "vow":
-    case "athlete": case "peace": case "guided": case "tide": return true;
-    case "strike": return !!action.rider || !!action.runic;
-    case "reaction": return action.reaction.rule === "violent";
-    default: return false;
   }
 }

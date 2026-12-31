@@ -10,8 +10,6 @@ import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { paladinCastDialog } from "./paladin/PaladinCast.js";
-import { WarcraftReactionNotice } from "./paladin/Warcraft.js";
-import { paladinCastingHint } from "shared/domain/encounters/dnd5e/pcPaladin/turn.js";
 import { druidSpellBlock } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { deflectionIssue, heldWizardConcentration } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, chosenCasting, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
@@ -56,8 +54,6 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   const blocked = druidSpellBlock(sheet, spell);
   if (blocked) return blocked;
   if (monkInMist(sheet)) return "End Gaseous Form before casting";
-  const turn = paladinCastingHint(sheet, spell);
-  if (turn) return turn;
   if (!spell.binding) {
     // A spell no slot pays for has only its counter's use.
     const use = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
@@ -189,8 +185,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const cauldron = useCauldronCast(sheet, desk ? undefined : spell);
   const catalog = useCatalogCasting();
   const wizardHeld = heldWizardConcentration(sheet);
-  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld || !!markBoard?.marked
-    || !!sheet.play.paladin?.turn || !!sheet.play.paladin?.spells?.some(row => row.focus));
+  const timing = useCastingTimePending(spell) && (!!reactions?.use || !!monkConcentrationWarning(sheet) || !!sheet.play.druid?.call || !!wizardHeld || !!markBoard?.marked);
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const growth = !desk && pcPlantGrowth(spell);
@@ -308,7 +303,6 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
           </select>
           {plantGrowth === "enrichment" && <span>Concentrate for 8 hours, ending any previous Concentration. Pay when the casting is complete.</span>}
         </label>}
-        {desk && <WarcraftReactionNotice sheet={sheet} spell={spell} />}
         {quarry?.control}
         {!quarry?.elsewhere && winter?.control}
         {artificer?.control}
@@ -343,7 +337,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
             ))}
           </div>
           </>
-        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? paladinCastingHint(sheet, spell) ?? (spell.binding || monkInMist(sheet) || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
+        ) : !command.pending && <p className={styles.empty}>{sheet.calculated.untrainedArmor?.reason ?? deflectionIssue(sheet, spell.level) ?? (spell.binding || monkInMist(sheet) || activeWizardForm(sheet.build, sheet.play) ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell.")}</p>}
         <CommandNote command={command} />
       </div>
     </Popover>

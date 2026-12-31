@@ -367,8 +367,8 @@ export async function fetchSpellById(db: Queryable, id: number, viewer: SpellVie
 
 // ─── Campaign writes (GM) ─────────────────────────────────────────────────────
 
-/** Only unedited, imported spells visible to players can supply special Paladin effects. */
-export async function readPaladinSpellPrintings(db: Queryable, ids: number[], campaignId: number) {
+/** Only an unedited, imported spell that players see can offer more than its ordinary cast. */
+export async function readPublishedSpells(db: Queryable, ids: number[], campaignId: number) {
   type Printing = Pick<SpellDB, "id" | "name" | "source" | "level">;
   if (!ids.length) return new Map<number, Printing>();
   const [rows] = await db.query<(Printing & RowDataPacket)[]>(

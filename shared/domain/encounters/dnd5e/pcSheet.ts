@@ -1,8 +1,7 @@
 import { ebonSpellFilter } from "./pcPaladin/runes.js";
-import { privatePaladinHp } from "./pcPaladin/vampiric.js";
 import { paladinOf } from "./pcPaladin/traits.js";
 import { pcBranchedMark, pcPlainMark } from "./pcBranchMarks.js";
-import { applyPaladinAuras, divineShieldActive, paladinAttackCount, paladinDefenses, paladinSpeeds } from "./pcPaladin/aura.js";
+import { applyPaladinAuras, paladinDefenses } from "./pcPaladin/aura.js";
 import { paladinConditions, reconcilePaladin, type PaladinConditions } from "./pcPaladin/state.js";
 import { devoutPools } from "./pcPaladin/devout.js";
 import { pcHeldFeatSpellSlot, pcHeldSpellUse, pcSpellUsePayments, pcWithFeatSpellSlots, type PcFeatSpellSlot, type PcSpellUse } from "./pcFeatSpellSlot.js";
@@ -434,7 +433,7 @@ export function calculatePcSheet(
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
   const effects = pcGrantedEffects(build);
-  const paladinCover = conditions ? applyPaladinAuras(build, play, conditions, effects) : 0;
+  if (conditions) applyPaladinAuras(build, conditions, effects);
   const inactiveSuit = inactiveArmor(build, play, items, effects);
   for (const { pick } of picks) if (pick.speed) (effects.speedBonus ??= []).push({ amount: pick.speed, modes: ["walk"] });
   const bonus = pcHitPointBonus(build, build.classes, effects) + pcItemHitPoints(build, entity.abilityScores.con, scores.con);
@@ -542,7 +541,7 @@ export function calculatePcSheet(
       effects.initiative.has("plusFive") ? 5 : 0, bonusesFor(PC_INITIATIVE_TARGETS)),
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
-    ac: { total: armorClass + paladinCover, unarmored, manual, options, formulas, selectedId, ...(untrainedShield && { untrainedShield: true as const }) },
+    ac: { total: armorClass, unarmored, manual, options, formulas, selectedId, ...(untrainedShield && { untrainedShield: true as const }) },
     attacks: deriveAttacks(monkAttacks(build, play, items, itemModifiers, wielder, [
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks, wielder),
       ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
@@ -551,11 +550,10 @@ export function calculatePcSheet(
       .map((attack, index) => ({
         ...attack, rowId: attack.id.slice("item:".length), stored: added[index],
       })),
-    ...paladinAttackCount(weaponMarkViews(build, items, effects.weaponRules), build, play, conditions),
+    ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack + attackBonus, dc: 8 + itemCast + itemCasting.dc }),
-    speeds: paladinSpeeds(pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit,
-      !!conditions && divineShieldActive(build, play)), build, play, conditions),
+    speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit),
     defenses: paladinDefenses(itemDefenses(itemModifiers, entity), build, play, conditions),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: withWardPools(build, play, availableBrewPools(build, play, poolViews), modifiers.int),
@@ -767,7 +765,7 @@ function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInven
  */
 export function pcSpeeds(
   build: PcBuild, own: DnD5eEntityDetails["speeds"], effects: Pick<PcGrantedEffects, "walking" | "speedBonus" | "fixedSpeeds">, strength: number, items: readonly PcInventoryRow[],
-  modifiers: readonly PcItemModifier[], ownShield: boolean, inactiveSuit = false, preventReduction = false,
+  modifiers: readonly PcItemModifier[], ownShield: boolean, inactiveSuit = false,
 ): DnD5eEntityDetails["speeds"] {
   const base = { ...own };
   const worn = pcWornArmor(items);
@@ -783,7 +781,7 @@ export function pcSpeeds(
     .reduce((sum, entry) => sum + (entry.modes.includes(mode)
       && !(entry.when === "noHeavyArmor" && worn.armor.has("heavy")) && !(entry.when === "armor" && worn.armor.size === 0) ? entry.amount : 0), 0);
   if (base.walk !== undefined && (own.walk ?? 0) > 0) base.walk += added("walk");
-  if (!preventReduction && base.walk !== undefined && slowedByArmor(build, strength, items, modifiers, inactiveSuit)) base.walk = Math.max(0, base.walk - 10);
+  if (base.walk !== undefined && slowedByArmor(build, strength, items, modifiers, inactiveSuit)) base.walk = Math.max(0, base.walk - 10);
   const speeds = itemSpeeds(modifiers, base);
   for (const mode of ["climb", "swim"] as const) {
     const speed = speeds[mode] ?? 0;
@@ -893,7 +891,7 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   const play = withOneBeastSpell(wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items), input.ranger?.beastSpellPools);
   const revisions = { build: 0, play: 0, inventory: 0, ...input.revisions };
   const vitals = context.authority.kind === "live" ? context.authority.vitals : {
-    ...privatePaladinHp(build, play, entity.hp, input.currentHp),
+    maxHp: entity.hp, currentHp: Math.min(entity.hp, Math.max(0, input.currentHp ?? entity.hp)),
     tempHp: play.tempHp, conditions: play.conditions.filter(condition => !hasPcConditionExpired(condition, input.asOf)),
     exhaustion: play.exhaustion,
   };

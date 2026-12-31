@@ -291,7 +291,7 @@ describe.skipIf(!existsSync(pinnedData))("Primal Companion on a saved player she
     expect(beast(await act({ type: "heal", stamp, amount: 3 }))?.hp).toBe(15);
     expect(beast(await act({ type: "damage", stamp, amount: 15 }))?.hp).toBe(0);
     await act({ type: "revive", stamp, poolId: slot, withinHour: true });
-    expect(beast(await act({ type: "return", stamp }))?.hp).toBe(20);
+    expect(beast(await act({ type: "return", stamp, minutePassed: true }))?.hp).toBe(20);
     expect(beast(await act({ type: "damage", stamp, amount: 20 }))?.hp).toBe(0);
     await refuse({ kind: "rest", rest: { kind: "long", completed: true, beast: { stamp, replace: "slashing" } } });
     expect((await fight.stored()).version).toBe(version);

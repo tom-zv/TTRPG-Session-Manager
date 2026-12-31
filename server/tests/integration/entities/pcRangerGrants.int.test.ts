@@ -5,7 +5,7 @@ import type { PcAcquireRequest, PcClassId, PcSheet, PcSpellId } from "shared/DTO
 import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcUnlistedSpells, refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { isPcMissingLine, pcReviewLines, pcUntickedLines } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
-import { PALADIN_MARK } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
+import { PC_DRUID_MARK } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { storePcBuild, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -27,6 +27,7 @@ vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/cho
 
 const misty = "Misty Step";
 const summon = "Summon Fey";
+const minor = { kind: "minor", choice: 0, rank: 4, attack: 6, dc: 14, modifier: 3, proficiency: 3 } as const;
 const spells = (sheet: PcSheet, name: string) => sheet.calculated.spells.filter(row => row.name === name);
 const pool = (sheet: PcSheet, name: string) => sheet.calculated.pools.find(row => row.label === name);
 
@@ -536,23 +537,22 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     expect(balances(await run({ kind: "rest", rest: { kind: "long", completed: true } }))).toEqual([1, 3, 0, 0]);
   });
 
-  /** A Paladin beside the Ranger, with Consecration running and Divine Favor on the weapon. */
-  async function consecrated(app: Awaited<ReturnType<typeof world>>, turn = false) {
+  /** Hold another casting on the sheet, which only an ordinary concentration cast may end. */
+  async function concentrating(app: Awaited<ReturnType<typeof world>>) {
     const { build, play, revisions } = await app.read();
-    const owner = "paladin" as PcClassId;
+    const classId = "druid" as PcClassId;
     const held = structuredClone((await app.stored())!.build);
-    if (!held.classes.some(row => row.id === owner)) held.classes.push({ id: owner, level: 5, hitDie: 10,
-      origin: { name: "Paladin", choices: [], applied: [PALADIN_MARK + "paladin"] } });
+    if (!held.classes.some(row => row.id === classId)) held.classes.push({ id: classId, level: 7, hitDie: 8,
+      origin: { name: "Druid", choices: [], applied: [PC_DRUID_MARK + "XPHB"] } });
     expect(build.classes[0].id).toBe(ID);
     await withTransaction(dnd5ePool, async db => {
       await storePcBuild(db, app.id, held, revisions.build + 1);
-      await storePcPlay(db, app.id, { ...play, paladin: { owner, ...(turn && { turn: {} }), spells: [
-        { name: "Consecration", detail: "Ground", rounds: 7, focus: true, saves: [12] }, { name: "Divine Favor", detail: "Weapon", rounds: 4 },
-      ] } }, { play: revisions.play + 1, carry: 0 });
+      await storePcPlay(db, app.id, { ...play, druid: { known: [], ...play.druid, classId, call: minor } },
+        { play: revisions.play + 1, carry: 0 });
     });
     return app.read();
   }
-  const effects = (sheet: PcSheet) => sheet.play.paladin?.spells?.map(row => row.name);
+  const held = (sheet: PcSheet) => sheet.play.druid?.call?.kind;
   const summons = (sheet: PcSheet) => {
     const cast = (paid: "freeUse" | "slot") => {
       const spell = spells(sheet, summon).find(row => paid === "freeUse" ? row.rights?.poolId : row.rights?.withSlot !== false)!;
@@ -563,39 +563,39 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
   };
 
   test.each([["Ranger", "XPHB"], ["Hunter", "XPHB"], ["Ranger", "TCE"], ["Hunter", "TCE"], ["PHB", "TCE"]])(
-    "%s with %s casts Summon Fey for a minute beside Consecration, on either payment", async (owner, book) => {
+    "%s with %s casts Summon Fey for a minute beside another concentration spell, on either payment", async (owner, book) => {
       const app = await world(owner, book);
       await app.advance(11);
-      const start = await consecrated(app);
-      const { slot, ...held } = summons(start);
-      const free = held.free();
-      expect(effects(start)).toEqual(["Consecration", "Divine Favor"]);
+      const start = await concentrating(app);
+      const { slot, ...others } = summons(start);
+      const free = others.free();
+      expect(held(start)).toBe("minor");
       for (const cast of [free, slot]) {
         const before = await app.read();
         const short = { ...cast, feyMinute: true, expected: before.revisions };
         const paid = (await app.command(short).expect(200)).body as PcSheet;
-        expect(paid.play.paladin).toEqual(before.play.paladin);
+        expect(paid.play.druid).toEqual(before.play.druid);
         expect(paid.play.spent).toEqual({ ...before.play.spent, [cast.payment.poolId]: 1 });
         // A lost reply cannot pay or change the duration again.
         await app.command(short).expect(409);
         expect(await app.read()).toEqual(paid);
       }
       await app.reject({ ...free, feyMinute: true });
-      expect(effects(await app.run(slot))).toEqual(["Divine Favor"]);
+      expect(held(await app.run(slot))).toBeUndefined();
       await app.run({ kind: "rest", rest: { kind: "long", completed: true } });
-      await consecrated(app);
-      expect(effects(await app.run(free))).toEqual(["Divine Favor"]);
+      await concentrating(app);
+      expect(held(await app.run(free))).toBeUndefined();
     }, 30_000);
 
   test("only the earned Summon Fey can last a minute, whatever the request claims", async () => {
     const app = await world("Ranger", "XPHB");
     // At ten the fixed grant is held, but the feature that shortens it is not.
     const ten = await app.advance(10);
-    await app.reject({ ...summons(await consecrated(app)).slot, feyMinute: true });
+    await app.reject({ ...summons(await concentrating(app)).slot, feyMinute: true });
     expect(spells(ten, summon)[0].rangerGrant).toBeUndefined();
     const earned = await app.advance(11);
-    const { slot, ...held } = summons(earned);
-    const free = held.free();
+    const { slot, free: paidFree } = summons(earned);
+    const free = paidFree();
     const build = structuredClone(earned.build);
     const mine = "mine" as PcSpellId;
     build.spellSources.find(row => row.id === slot.sourceId)!.spells.push({ id: mine, name: summon, source: "XPHB", level: 3,
@@ -617,29 +617,21 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     // A saved award keeps its terms through a rename and once the GM hides the printing.
     await app.editSpell(summon, "XPHB", { name: "Call the Fey" });
     await app.hideSpell(summon, "XPHB");
-    await consecrated(app);
-    expect(effects(await app.run({ ...again, feyMinute: true }))).toEqual(["Consecration", "Divine Favor"]);
+    await concentrating(app);
+    expect(held(await app.run({ ...again, feyMinute: true }))).toBe("minor");
   }, 30_000);
 
-  test.each([false, true])("the hidden slot copy keeps its saved casting time and concentration (Paladin turn open %s)", async turn => {
+  test("the hidden slot copy keeps its saved concentration", async () => {
     const app = await world("Ranger", "XPHB");
     const earned = await app.advance(11);
     const { slot } = summons(earned);
     expect(spells(earned, summon).find(row => row.id === slot.spellId)?.binding).toBeUndefined();
-    const build = structuredClone(earned.build);
-    const mine = "mine" as PcSpellId;
-    const source = build.spellSources.find(row => row.id === slot.sourceId)!;
-    source.spells.push({ ...source.spells.find(row => row.id === slot.spellId)!, id: mine });
-    await app.save({ build, expectedRevision: earned.revisions.build }, app.owner.token).expect(200);
     await app.hideSpell(summon, "XPHB");
-    for (const [feyMinute, kept] of [[true, ["Consecration", "Divine Favor"]], [undefined, ["Divine Favor"]]] as const) {
-      const ready = await consecrated(app, turn);
-      if (turn) await app.reject({ ...slot, spellId: mine }); // An unearned hidden copy still has no known casting time.
+    for (const [feyMinute, kept] of [[true, "minor"], [undefined, undefined]] as const) {
+      const ready = await concentrating(app);
       const paid = await app.run({ ...slot, feyMinute });
-      expect(effects(paid)).toEqual(kept);
+      expect(held(paid)).toBe(kept);
       expect(paid.play.spent["slot:3"]).toBe((ready.play.spent["slot:3"] ?? 0) + 1);
-      expect(paid.play.paladin?.turn).toEqual(turn ? { action: summon } : undefined);
-      if (turn) await app.reject({ ...slot, feyMinute });
     }
   }, 30_000);
 
@@ -688,19 +680,18 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
   test("a bound Ranger's short cast leaves the board's concentration and its link alone", async () => {
     const app = await world("Ranger", "XPHB");
     await app.advance(11);
-    await consecrated(app);
+    await concentrating(app);
     const table = await wizardEncounter(app);
     await table.board.send({ type: "effect", values: { type: "apply", source: 0,
       preset: { name: "Consecration", concentration: true }, targets: [{ instanceId: 0 }] } });
     const before = await app.read();
     const { free, slot } = summons(before);
-    expect(before.play.paladin?.spells?.[0]).toMatchObject({ name: "Consecration", boardLink: expect.any(Number) });
     const { version } = await table.stored();
     const paid = await app.run({ ...free(), feyMinute: true });
-    expect(paid.play.paladin).toEqual(before.play.paladin);
+    expect(paid.play.druid).toEqual(before.play.druid);
     expect(paid.context.authority).toMatchObject({ kind: "live", combat: { isConcentrating: true } });
     // The ordinary duration still ends the sheet's own focus. The board keeps its marker for the table to settle.
-    expect(effects(await app.run(slot))).toEqual(["Divine Favor"]);
+    expect(held(await app.run(slot))).toBeUndefined();
     expect((await table.stored()).version).toBe(version);
   }, 30_000);
 

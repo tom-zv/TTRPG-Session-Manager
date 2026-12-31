@@ -684,7 +684,7 @@ export interface PcPoolView {
 
 export interface PcSpellView extends PcSpell {
   /** A custom, edited, mismatched or unavailable link keeps ordinary casting only. */
-  paladinCastOnly?: true;
+  unpublished?: true;
   /** A temporary cantrip from an attuned All-Purpose Tool, projected without changing the class's choices. */
   toolHours?: number;
   /** On the actual Fey Wanderer awards only: casting guidance, and the right to a one-minute Summon Fey (`feyMinute`). */
@@ -842,7 +842,7 @@ export type PcSheetAuthority =
       druidTurn?: boolean;
       vitals: PcVitals;
       combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "stable" | "isConcentrating">
-        & { reactionSpent: boolean; ownTurn?: boolean };
+        & { reactionSpent: boolean };
     };
 
 export interface PcSheetContext {
@@ -1057,7 +1057,7 @@ interface PcRestSelection extends PcMonkRest {
 export type PcRest =
   | ({ kind: "short"; completed: true; beast?: PrimalBeastShortRest } & PcRestSelection)
   /** `dawn`: the rest spans a dawn, so pools that recover at dawn refill too. */
-  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; cenarionSanctuary?: true; earthenSanctuary?: true; paladinAwake?: true; recoveries?: PcRestSelection["recoveries"]; beast?: PrimalBeastLongRest } & PcMonkRest)
+  | ({ kind: "long"; completed: true; druidOmen?: PcDruidOmen; druidLand?: PcDruidLand; dawn?: boolean; cenarionSanctuary?: true; earthenSanctuary?: true; recoveries?: PcRestSelection["recoveries"]; beast?: PrimalBeastLongRest } & PcMonkRest)
   | { kind: "short"; completed: false }
   | { kind: "long"; completed: false; completedShortRest?: PcRestSelection & { beast?: PrimalBeastShortRest } };
 

@@ -5,15 +5,10 @@ import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsMod
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
 import { hideCompanion, presentCompanion, releaseCompanion, showCompanion, type BeastChange } from "./history/beastHistory.js";
 import { rangerDiedOnBoard } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
-import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
-import { enterPaladinRound } from "shared/domain/encounters/dnd5e/pcPaladin/clock.js";
-import { bloodReserve, carryPaladinHp, privatePaladinHp } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
-import { paladinBoardEffects, paladinBoundary } from "./paladinBoard.js";
-import { paladinChange, restorePaladinState, type PaladinChange } from "./history/paladinHistory.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { hasPaladinCover, hasWizardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
+import { hasWizardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { bindWizard, carryWizardSaves, wizardBoardEffects, type WizardConsequence } from "./wizardBoard.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
@@ -95,7 +90,7 @@ function combatProjection(snapshot: Pick<DnD5eEncounterState, "spends">, instanc
 
 function boardArmor(row: PcSheetRow) {
   const wizard = row.play?.wizards?.flatMap(state => state.singing || state.form ? [[state.classId, state.singing, state.form?.at]] : []);
-  return [druidBoardArmor(row), hasPaladinCover(row.build, row.play), wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
+  return [druidBoardArmor(row), wizard?.length ? wizard : undefined, hasWizardArmor(row.build, row.play, false)];
 }
 
 function boundTurn(snapshot: DnD5eEncounterState, instanceId: number) {
@@ -132,7 +127,6 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
     return { authority: { kind: "other-scope" }, liveActions: false };
   }
   const authority = livePcAuthority(snapshot, instance, row.play);
-  if (row.build && paladinOf(row.build)) authority.combat.ownTurn = boundTurn(snapshot, instance.instanceId);
   return {
     authority: {
       ...authority,
@@ -229,13 +223,6 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: Bindi
       pc.playChanged = true;
     }
   }
-  if (pc.row.play?.paladin) {
-    const play = enterPaladinRound(pc.row.play, round);
-    if (play !== pc.row.play) {
-      pc.row.play = play;
-      pc.playChanged = true;
-    }
-  }
   pc.row.binding = binding;
   pc.bindingChanged = true;
   if (pc.row.play?.monk) {
@@ -264,23 +251,24 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], options: Bindi
 
 function carry(pc: LockedPc, instance: DnD5eEntityState, now: number): void {
   const play = pc.row.play ?? initialPcPlayState();
-  const carried = carryPaladinHp(play, instance);
+  const { maxHp } = instance;
+  const currentHp = Math.min(maxHp, instance.currentHp);
   const next: PcPlayState = {
-    ...carried.play, tempHp: instance.tempHp ?? 0, exhaustion: instance.exhaustion ?? play.exhaustion,
+    ...play, tempHp: instance.tempHp ?? 0, exhaustion: instance.exhaustion ?? play.exhaustion,
     conditions: lastingConditions(instance, now),
   };
   if (rangerDiedOnBoard(instance, now)) {
     delete next.primalBeast;
     delete next.drake;
   }
-  const maxChanged = pc.maxHp !== carried.maxHp;
-  const hpChanged = maxChanged || (pc.currentHp ?? pc.maxHp) !== carried.currentHp;
+  const maxChanged = pc.maxHp !== maxHp;
+  const hpChanged = maxChanged || (pc.currentHp ?? pc.maxHp) !== currentHp;
   const playChanged = !sameJson(play, next);
   if (!hpChanged && !playChanged) return;
   pc.row.carryRevision = advance(pc.row.carryRevision);
   if (hpChanged) {
-    pc.currentHp = carried.currentHp;
-    pc.maxHp = carried.maxHp;
+    pc.currentHp = currentHp;
+    pc.maxHp = maxHp;
     pc.carriedHpChanged = true;
   }
   if (playChanged) {
@@ -295,16 +283,6 @@ function carry(pc: LockedPc, instance: DnD5eEntityState, now: number): void {
 
 function storedHp({ currentHp, maxHp, row }: LockedPc) {
   return { currentHp: Math.min(maxHp, currentHp ?? maxHp), maxHp, tempHp: (row.play ?? initialPcPlayState()).tempHp };
-}
-
-function activeBloodHp({ currentHp, maxHp, row: { build, play } }: LockedPc) {
-  if (!build || !play || bloodReserve(play) === undefined) return;
-  const hp = privatePaladinHp(build, play, maxHp, currentHp);
-  if (hp.maxHp > maxHp) return hp;
-}
-
-function openingHpOf(pc: LockedPc) {
-  return { ...storedHp(pc), ...activeBloodHp(pc) };
 }
 
 export interface PcEncounterChanges {
@@ -322,12 +300,10 @@ export interface RestorePoolExtras {
   wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardState>[1] };
   /** The Monk state to leave. Null removes it. */
   monk?: PcPlayState["monk"] | null;
-  paladin?: PcPlayState["paladin"] | null;
 }
 
 export class PcEncounterAuthority {
   readonly beastChanges: BeastChange[] = [];
-  readonly paladinChanges: PaladinChange[] = [];
   readonly monkChanges: MonkBoardChange[] = [];
   private readonly now = Date.now();
   /** A command or correction already resolved all the affected classes for this member. */
@@ -368,8 +344,6 @@ export class PcEncounterAuthority {
     if (change) this.druidChanges.push(change);
     const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" || use.kind === "mark" ? use.pools : [], use.kind);
     if (wizard) this.wizardChanges.push(wizard);
-    const paladin = after.play && paladinChange(entityId, instanceId, before, after.play, use.kind);
-    if (paladin) this.paladinChanges.push(paladin);
     const field = before.play && artificerFieldChange(entityId, instanceId, before.play, after.play ?? undefined,
       before.buildRevision, use.kind === "field");
     if (field) this.artificerFields.push(field);
@@ -392,24 +366,6 @@ export class PcEncounterAuthority {
       this.beastChanges.push({ entityId, instanceId, stamp: companion.stamp });
       pc.row.play = hideCompanion(pc.row.play);
       if (pc.row.playRevision === pc.original.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
-      pc.playChanged = true;
-    }
-  }
-
-  updatePaladins(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[], before: ReturnType<typeof rosterState>) {
-    if (state.phase !== "running" || this.selection !== state.id) return;
-    const after = rosterState(state);
-    const turn = paladinBoundary(before, after, applied);
-    for (const member of state.entityStates) {
-      const { templateId, instanceId } = member;
-      const pc = this.pcs.get(templateId);
-      if (!pc?.row.play?.paladin || !this.isBound(templateId, instanceId)) continue;
-      const next = paladinBoardEffects(pc.row.play, member, applied, turn, pc.original.playRevision + 1, { before, after });
-      const change = paladinChange(templateId, instanceId, pc.row, next);
-      if (!change) continue;
-      this.paladinChanges.push(change);
-      pc.row.play = next;
-      if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
       pc.playChanged = true;
     }
   }
@@ -550,7 +506,6 @@ export class PcEncounterAuthority {
     play = reverseReactionCasts(play, row.buildRevision, wizard?.casts ?? [], redo);
     play = restoreWizardState(play, wizard?.state);
     play = restoreDruidState(play, druid);
-    play = restorePaladinState(play, extras?.paladin);
     if (extras?.companionHidden !== undefined) play = extras.companionHidden ? hideCompanion(play) : showCompanion(play);
     if (!stands.size && play === current && !druid && monk === undefined) return;
     const spent = { ...play.spent };
@@ -665,7 +620,7 @@ export class PcEncounterAuthority {
     for (const pc of this.pcs.values()) {
       const play = pc.row.play ?? initialPcPlayState();
       const stored = {
-        ...openingHpOf(pc),
+        ...storedHp(pc),
         exhaustion: play.exhaustion, conditions: play.conditions.filter(c => !hasPcConditionExpired(c, this.now)),
       };
       seeds.push({ entityId: pc.entityId, stored, revision: pc.row.carryRevision });
@@ -739,7 +694,7 @@ export class PcEncounterAuthority {
     if (event.type === "resetEncounter") {
       return state.entityStates.flatMap(instance => {
         const pc = this.pcs.get(instance.templateId);
-        return pc ? [this.rosterSeed(state, pc, instance)] : [];
+        return pc ? [this.seed(pc, instance, storedHp(pc))] : [];
       });
     }
     if (event.type === "rosterChange" && event.values.type === "deploy" && state.phase === "running") {
@@ -752,12 +707,7 @@ export class PcEncounterAuthority {
     const pc = instance && this.pcs.get(instance.templateId);
     if (!instance || !pc) return [];
     const claim = state.phase === "running" ? this.claim(state, instance, true) : [];
-    return claim.some(applied => applied.type === "seedPcVitals") ? claim : [this.rosterSeed(state, pc, instance), ...claim];
-  }
-
-  private rosterSeed(state: DnD5eEncounterState, pc: LockedPc, instance: DnD5eEntityState) {
-    const opening = state.phase === "setup" && firstCopy(state, pc.entityId) === instance;
-    return this.seed(pc, instance, opening ? openingHpOf(pc) : storedHp(pc));
+    return claim.some(applied => applied.type === "seedPcVitals") ? claim : [this.seed(pc, instance, storedHp(pc)), ...claim];
   }
 
   /** Take the players' board from the fight being replaced, which carries its live vitals. Returns
@@ -782,7 +732,7 @@ export class PcEncounterAuthority {
     for (const instance of members) {
       const pc = this.pcs.get(instance.templateId);
       if (!pc || this.selection !== state.id || state.secondaryPcIds?.includes(pc.entityId) || pc.row.binding || pc.live) continue;
-      const { currentHp, maxHp, tempHp } = this.startingSeed(pc, instance).seed.values.vitals ?? instance;
+      const { currentHp, maxHp, tempHp } = this.startingSeed(pc, instance).values.vitals ?? instance;
       opening.set(instance, {
         carryRevision: pc.original.carryRevision, currentHp, maxHp, tempHp: tempHp ?? 0,
         source: sources.get(pc.entityId) ?? null,
@@ -829,7 +779,7 @@ export class PcEncounterAuthority {
 
   /** Whether nothing changed the character's HP since the board took it, or since the GM typed over it. */
   private keepsBoardHp(pc: LockedPc, instance: DnD5eEntityState): boolean {
-    return instance.hpTypedOver ? sameJson(instance.hpTypedOver, openingHpOf(pc)) : instance.pcCarryRevision === pc.row.carryRevision;
+    return instance.hpTypedOver ? sameJson(instance.hpTypedOver, storedHp(pc)) : instance.pcCarryRevision === pc.row.carryRevision;
   }
 
   /**
@@ -844,39 +794,24 @@ export class PcEncounterAuthority {
         firstCopy(state, pc.entityId) !== instance ||
         (pc.live && pc.live.snapshot.id !== this.originalSelection)) return undefined;
     const found = this.asStartFinds(pc);
-    const keeps = this.keepsBoardHp(found, instance);
-    const opening = openingHpOf(found);
-    // A deliberate return to full base HP must stay distinguishable from a
-    // promoted, untouched duplicate that never received the spell's bonus.
-    const boosted = opening.maxHp > found.maxHp;
-    if (keeps && (!boosted || instance.hpTypedOver)) return undefined;
+    if (this.keepsBoardHp(found, instance)) return undefined;
     // Use Start's maximum for the first current HP edit on a promoted copy.
-    const { seed } = this.startingSeed(found, instance);
+    const seed = this.startingSeed(found, instance);
     seed.values.carryRevision = pc.row.carryRevision;
-    if (pc.live || boosted) seed.values.hpTypedOver = opening;
+    if (pc.live) seed.values.hpTypedOver = storedHp(found);
     return seed;
   }
 
   /** Without vitals the board keeps the GM's setup edits. */
   private startingSeed(pc: LockedPc, instance: DnD5eEntityState, added = false) {
     const keeps = !added && this.keepsBoardHp(pc, instance);
-    const stored = openingHpOf(pc);
-    // A reserve or duplicate can become the first deployed copy. Give an
-    // untouched copy the increase, preserving the GM's later setup edits.
-    const boosted = stored.maxHp > pc.maxHp;
-    const promoted = boosted && !instance.hpTypedOver && instance.maxHp === pc.maxHp &&
-      instance.currentHp === (pc.currentHp ?? pc.maxHp) && instance.tempHp === stored.tempHp;
-    const seed = this.seed(pc, instance, !keeps || instance.hpTypedOver || promoted ? stored : undefined);
+    const seed = this.seed(pc, instance, !keeps || instance.hpTypedOver ? storedHp(pc) : undefined);
     // Only the HP was typed over the fight's. Exhaustion and conditions still come from there.
     if (keeps && instance.hpTypedOver && seed.values.vitals) {
       const { currentHp, maxHp, tempHp } = instance;
       Object.assign(seed.values.vitals, { currentHp, maxHp, tempHp });
     }
-    const opening = seed.values.vitals ?? instance;
-    // The GM can enter part or all of the increase after Start. Keep the
-    // ceiling even at base HP, but leave an unrelated maximum independent.
-    const inRange = boosted && opening.maxHp >= pc.maxHp && opening.maxHp <= stored.maxHp;
-    return { seed, bloodMaximum: inRange ? stored.maxHp : undefined };
+    return seed;
   }
 
   private claim(
@@ -893,11 +828,7 @@ export class PcEncounterAuthority {
     }
     setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId }, { reset: false, round: state.currentRound });
     this.transitions.push({ kind: "claim", entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId });
-    const { seed, bloodMaximum } = this.startingSeed(pc, instance, added);
-    if (pc.row.play?.paladin && bloodMaximum) {
-      pc.row.play = { ...pc.row.play, paladin: { ...pc.row.play.paladin, bloodMaximum } };
-      pc.playChanged = true;
-    }
+    const seed = this.startingSeed(pc, instance, added);
     if (openingHp !== undefined) {
       const { maxHp, tempHp, exhaustion, conditions } = seed.values.vitals ?? instance;
       seed.values.vitals = {
@@ -967,7 +898,7 @@ export class PcEncounterAuthority {
         if (!instance) continue;
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
           instance.inReserve !== previous.inReserve ? "sheet" :
-          !(row.build && (pcDruid(row.build) || paladinOf(row.build)) && boundTurn(next, instance.instanceId) !== boundTurn(pc.live.snapshot, instance.instanceId)) &&
+          !(row.build && pcDruid(row.build) && boundTurn(next, instance.instanceId) !== boundTurn(pc.live.snapshot, instance.instanceId)) &&
           sameJson(combatProjection(next, instance), combatProjection(pc.live.snapshot, previous)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";

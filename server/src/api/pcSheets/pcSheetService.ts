@@ -44,12 +44,11 @@ import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcM
 import { applyPcSheetCommand, type PcCommandOptions } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcWithFollowedAttacks } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { isPaladinChoice } from "shared/domain/encounters/dnd5e/pcPaladin/choices.js";
-import { bloodReserve } from "shared/domain/encounters/dnd5e/pcPaladin/vampiric.js";
 import { paladinAfterLevel, restoreStyleCantrips } from "shared/domain/encounters/dnd5e/pcPaladin/styleCantrips.js";
 import { paladinChoiceOnLockedSheet } from "./pcPaladinChoice.js";
 import { checkDemonHunter } from "./pcDemonHunter.js";
 import { resolvePaladinOath } from "./pcPaladinOath.js";
-import { paladinCastFacts } from "./pcPaladinTurn.js";
+import { printingChanged } from "./pcSpellPrintings.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { planLevelPreparation } from "shared/domain/encounters/dnd5e/pcLevelPreparation.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -579,7 +578,7 @@ function storedRows(items: PcInventoryRow[], stack: string | undefined): DnD5eSt
 const carriedChanged = (before: PcSheetRow["play"], after: PcSheetRow["play"]): boolean => {
   const from = before ?? initialPcPlayState();
   const to = after ?? from;
-  return from.tempHp !== to.tempHp || from.exhaustion !== to.exhaustion || bloodReserve(from) !== bloodReserve(to) ||
+  return from.tempHp !== to.tempHp || from.exhaustion !== to.exhaustion ||
     !sameJson(from.conditions, to.conditions);
 };
 
@@ -744,7 +743,7 @@ async function settleMaxHp(
 export async function commandOnLockedSheet(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
   command: PcSheetCommand | ((sheet: PcSheet, catalog?: PcCastingLookup) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
-  live?: { row: PcSheetRow; reaction?: true; paladinBoardTurn?: "own" | "other"; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"]; markLive?: true },
+  live?: { row: PcSheetRow; reaction?: true; druidLive?: true; artificerLive?: true; wizardLive?: PcCommandOptions["wizardLive"]; markLive?: true },
 ) {
   const bookWrite = typeof command !== "function" && command.kind === "wizardBook";
   const stoneWrite = typeof command !== "function" && writesStone(command);
@@ -793,7 +792,6 @@ export async function commandOnLockedSheet(
     return rules ? [[row.rowId, rules] as const] : [];
   }));
   const splitRowId = newInventoryRowId();
-  const facts = await paladinCastFacts(connection, viewer.campaignId, input, chosen);
   const wizardPick = bookWrite && chosen.kind === "wizardBook" ? await readWizardPick(connection, input, chosen) : undefined;
   const wizardBeast = chosen.kind === "cast" && chosen.wizard?.shape
     ? await readWizardBeast(connection, locked.context.campaignId, input.build, input.play, chosen.wizard.shape.beastId) : undefined;
@@ -819,7 +817,7 @@ export async function commandOnLockedSheet(
     ? input.calculated.spells.find(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId)?.rangerGrant : undefined;
   const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
-    ...facts, rangerGrant, paladinBoardTurn: live?.paladinBoardTurn,
+    rangerGrant, printingChanged: await printingChanged(connection, viewer.campaignId, input, chosen),
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, artificerLive: live?.artificerLive,
     druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
     rollDie: sides => randomInt(1, sides + 1), monkCasting, mageItemSpell,

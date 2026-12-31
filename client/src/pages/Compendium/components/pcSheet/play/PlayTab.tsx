@@ -289,7 +289,7 @@ function defenseRows(sheet: PcSheet): FactRow[] {
     { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(senses ?? [])] },
     { label: "Resistances", values: defenseItems(paladinDefenseSummary(defenses.resist)) },
     { label: "Vulnerabilities", values: defenseItems(defenses.vulnerable), tone: "warning" },
-    { label: "Immunities", values: defenseItems(paladinDefenseSummary(defenses.immune)) },
+    { label: "Immunities", values: defenseItems(defenses.immune) },
     { label: "Condition immunities", values: defenseItems(defenses.conditionImmune) },
     { label: "Other speeds", values: speeds },
     ...(wildguard(sheet.build, sheet.play) ? [{ label: "Wildguard", values: ["Advantage on saves against spells"] }] : []),

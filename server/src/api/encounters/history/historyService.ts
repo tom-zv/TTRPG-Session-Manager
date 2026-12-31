@@ -35,7 +35,6 @@ import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInp
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { templatesBroughtBack } from "src/services/encounters/dnd5e/history/commitReversal.js";
 import { previewReversal, type ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
-import { paladinStands } from "src/services/encounters/dnd5e/history/paladinHistory.js";
 import { isPrivate } from "src/services/encounters/dnd5e/history/privateWork.js";
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "../encounterModel.js";
@@ -96,7 +95,6 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     ...run, state, history, viewer: { userId: user.id, isGm: Boolean(user.is_gm), isCurrentMember: access.current },
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
-    paladins: state.phase === "running" ? await paladinStands(db, history) : undefined,
     beasts: state.phase === "running" ? await beastStands(db, history) : undefined,
     wizards: state.phase === "running" ? await wizardStands(db, history) : undefined,
     druids: state.phase === "running" ? await druidStands(db, history) : undefined,
@@ -380,7 +378,6 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     for (const target of targets) for (const change of target.beasts ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
-    for (const target of targets) for (const change of target.paladin ?? []) owners.set(change.entityId, change.instanceId);
     const left = ({ capacity }: { capacity: number }, used: number) => Math.max(0, capacity - used);
     const changed = [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
       const pool = sheets.get(entityId)?.pools.get(poolId), instanceId = owners.get(entityId);

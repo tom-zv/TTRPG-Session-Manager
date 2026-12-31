@@ -34,14 +34,11 @@ const refuse = (message: string) => ({ ok: false, message }) as const;
 const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
 
 /**
- * Asks the sheet itself. For one marked before that is a rehearsal on a copy with every counter full and the casting action
- * free, so whatever the cast costs can be paid again. Nothing is written.
+ * Asks the sheet itself. For one marked before that is a rehearsal on a copy with every counter full, so whatever the cast costs can be paid again. Nothing is written.
  */
 function askSheet(sheet: PcSheet, command: PcSheetCommand, marked = false) {
   if (!marked) return previewPcSheetCommand(sheet, command);
-  const play: PcSheet["play"] = { ...sheet.play, spent: {} };
-  if (play.paladin?.turn) play.paladin = { ...play.paladin, turn: { ...play.paladin.turn, action: undefined, "bonus action": undefined }, slotCast: false };
-  return previewPcSheetCommand({ ...sheet, play }, command);
+  return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent: {} } }, command);
 }
 
 const poolOf = (sheet: PcSheet, payment: PcCastingPayment) =>

@@ -12,18 +12,16 @@ export function paladinSpells(sheet: PcSheet, paladin: Paladin) {
 export function paladinMagic(sheet: PcSheet, paladin: Paladin) {
   const source = sheet.build.spellSources.find(row => row.classId === paladin.entry.id);
   const example = paladinSpells(sheet, paladin).find(spell => spell.ability === "cha" && spell.attackOverride === undefined && spell.dcOverride === undefined);
-  const cha = sheet.calculated.abilities.cha.modifier;
-  const base = sheet.calculated.proficiency + cha;
-  return { cha, bonus: Math.max(1, cha), attack: example?.attack ?? source?.attackOverride ?? base, dc: example?.dc ?? source?.dcOverride ?? 8 + base };
+  const base = sheet.calculated.proficiency + sheet.calculated.abilities.cha.modifier;
+  return { attack: example?.attack ?? source?.attackOverride ?? base, dc: example?.dc ?? source?.dcOverride ?? 8 + base };
 }
 
-export function printedSpell(spell: PcSpellView, name: string, level: number, book: "xphb" | "wow"): boolean {
-  if (spell.paladinCastOnly || !spell.prepared || !spell.eligible || spell.level !== level || spell.name.trim().toLowerCase() !== name.toLowerCase()) return false;
+/** The published spell leaves a steed on the sheet. A copy of another book, or one the GM wrote, is cast like any spell. */
+export function findSteed(spell: PcSpellView): boolean {
+  if (spell.unpublished || !spell.prepared || !spell.eligible || spell.level !== 2 || spell.name.trim().toLowerCase() !== "find steed") return false;
   // A hidden catalog grant loses its link but keeps the authorized casting terms on the projection.
-  return (spell.spellId !== undefined || !!spell.binding && !!spell.rights) && spell.source?.toLowerCase() === book;
+  return (spell.spellId !== undefined || !!spell.binding && !!spell.rights) && spell.source?.toLowerCase() === "xphb";
 }
-
-export const revisedSpell = (spell: PcSpellView, name: string, level: number) => printedSpell(spell, name, level, "xphb");
 
 export function castPaladinSpell(context: PaladinUse, cast: PaladinCast, accepts: (spell: PcSpellView) => boolean) {
   const { sheet, paladin } = context;
@@ -33,5 +31,5 @@ export function castPaladinSpell(context: PaladinUse, cast: PaladinCast, accepts
   const result = context.planSpell(sheet, { kind: "cast", ...cast, expected: sheet.revisions });
   if ("ok" in result) return result;
   if (!result.cast) return refuse("This spell cannot be cast.");
-  return { spell, cast: result.cast, play: result.change.play ?? sheet.play };
+  return { cast: result.cast, play: result.change.play ?? sheet.play };
 }

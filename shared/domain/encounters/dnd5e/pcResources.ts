@@ -39,16 +39,10 @@ import { inactiveEtherealnessPools } from "./pcItemEffects.js";
 import { closeWizardChoices, dedicatedWizardCastIssue, wizardCast, wizardSlotPayment } from "./pcWizard/cast.js";
 import { interruptWizardEffects, wizardBloodied } from "./pcWizard/bonuses.js";
 import { applyDamage } from "./entity.js";
-import { releaseBloodMaximum, settleVampiricBlood } from "./pcPaladin/vampiric.js";
 import { planPaladin } from "./pcPaladin/commands.js";
-import { paladinAuraCommand } from "./pcPaladin/spellAuras.js";
 import { pcPlantGrowth } from "./pcPlantGrowth.js";
-import { enterPaladinRound } from "./pcPaladin/clock.js";
-import { boardWarcraftReaction } from "./pcPaladin/warcraft.js";
-import { divineShieldActive } from "./pcPaladin/aura.js";
-import { checkPaladinCast, recordPaladinSlot, paladinDamageSave } from "./pcPaladin/turn.js";
 import { recoverDevout } from "./pcPaladin/devout.js";
-import { onPaladinConditions, paladinConditions, restPaladin } from "./pcPaladin/state.js";
+import { restPaladin } from "./pcPaladin/state.js";
 import { paladinPreparation, type PaladinCatalog } from "./pcPaladin/choices.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
 import { pcFighterExchange, pcRegainDie, pcTelekinesisDie } from "./pcFighterResources.js";
@@ -113,12 +107,8 @@ export function expectedPcCommandDomains(kind: PcSheetCommandKind): ExpectedDoma
 
 export interface PcCommandOptions {
   paladinCatalog?: PaladinCatalog;
-  /** Only the board executor supplies a named reaction's turn, from its locked schedule. */
-  paladinBoardTurn?: "own" | "other";
-  /** Resolve a spell's timing on the locked sheet. */
-  paladinCastingTime?: (spell: SpellViews[number]) => string | undefined;
-  paladinConcentration?: boolean;
-  paladinPrintingAvailable?: boolean;
+  /** The published spell whose special use was asked for is no longer that printing. */
+  printingChanged?: boolean;
   /** The cast spell's Fey Wanderer award, matched on the locked sheet and never taken from the request. */
   rangerGrant?: SpellViews[number]["rangerGrant"];
   cauldronSpell?: true;
@@ -535,8 +525,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
 
   const { pools, abilities } = sheet.calculated;
   const spent = { ...play.spent };
-  // Vampiric Blood expires before a rest grants healing or Hit Dice.
-  const maximum = play.paladin?.spells?.some(row => row.focus && row.blood) ? sheet.entity.hp : vitals.maxHp;
+  const maximum = vitals.maxHp;
   let hp = Math.min(vitals.currentHp, maximum);
   if (benefits.kind === "short") {
     for (const { poolId, roll } of benefits.hitDice ?? []) {
@@ -619,7 +608,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   });
   const recharged = rechargeItems(sheet.inventory.items, { kind: benefits.kind, dawn }, options);
   // Created slots end with a Long Rest, used or not.
-  const rested: PcPlayState = { ...restPaladin(play, long, sheet.build, benefits.kind === "long" && benefits.paladinAwake) };
+  const rested: PcPlayState = { ...restPaladin(play, long, sheet.build) };
   restMonk(build, rested, long, dawn);
   const issue = finishMonkBrew(sheet, rested, spent, benefits);
   if (issue) return conflict("eligibility", issue, "play");
@@ -636,20 +625,9 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   const beastIssue = restPrimalBeast(sheet, rested, benefits);
   if (beastIssue) return beastIssue;
   if (long) for (const id of sheet.ranger?.beastSpellPools ?? []) delete spent[id];
-  // Let departing forms remove their own temporary HP before offering the Blood rune.
-  let tempHp = long && !build.rest?.keepTempHp ? 0 : rested.tempHp;
+  const tempHp = long && !build.rest?.keepTempHp ? 0 : rested.tempHp;
   const reduceExhaustion = long ? !build.rest?.keepExhaustion : sheet.ranger?.shortRest
     && !play.wizards?.some(row => (row.future ?? 0) >= play.exhaustion);
-  const forge = rested.paladin?.forging;
-  if (long && forge?.inscribed?.rune === "Blood" && forge.transfer) {
-    const knight = build.classes.find(row => row.id === rested.paladin?.owner);
-    if (knight) {
-      const benefit = Math.max(0, knight.level + sheet.calculated.abilities.cha.modifier);
-      delete forge.bloodOffer;
-      if (tempHp && benefit) forge.bloodOffer = benefit;
-      else if (benefit) tempHp = benefit;
-    }
-  }
   const expiredIds = new Set(expires.map(condition => condition.id));
   return {
     change: {
@@ -829,15 +807,9 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
   const play = sheet.play;
   switch (command.kind) {
     case "paladin": {
-      const tools = "cast" in command.action ? command.action.cast?.artificer : undefined;
+      const tools = "cast" in command.action ? command.action.cast.artificer : undefined;
       if (tools && tools.revision !== sheet.inventory.revision) return conflict("stale", "Gear changed. Check your spellcasting focus.", "inventory");
-      const plan = planPaladin(sheet, command.action, {
-        planDamage: (target, amount) => planCommand(target, { kind: "damage", amount, expected: target.revisions }, options, preview),
-        planPool, planSpell, castingTime: options.paladinCastingTime, catalog: options.paladinCatalog,
-        planPrayerRest: (target, rest) => planRest(target, rest, options),
-        consumeDust: (rowId, amount) => planGear(sheet, { kind: "consumeItem", rowId, amount, expected: sheet.revisions }, options),
-        breakAttunement: endCopyAttunement,
-      });
+      const plan = planPaladin(sheet, command.action, { planSpell, catalog: options.paladinCatalog });
       return withCastingTools(sheet, tools, plan, preview);
     }
     case "cauldron":
@@ -869,9 +841,6 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return { change: command.hp === sheet.vitals.currentHp ? {} : { currentHp: command.hp } };
     case "damage": {
       if (!isPcInteger(command.amount)) return invalid("amount", "Expected bounded damage.");
-      if (command.amount && divineShieldActive(sheet.build, play)) {
-        return conflict("eligibility", "Divine Shield prevents damage until the start of your next turn.", "play");
-      }
       const ward = absorbWizardDamage(sheet, command.amount);
       const { currentHp, tempHp } = applyDamage(sheet.vitals, ward.amount);
       return { change: {
@@ -890,7 +859,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         return invalid("conditions", "Conditions require unique IDs, names, and valid expiration times when supplied.");
       }
       const conditions = [...command.conditions];
-      return { change: { play: onPaladinConditions(reconcileMonk(sheet.build, { ...play, conditions }), conditions) } };
+      return { change: { play: reconcileMonk(sheet.build, { ...play, conditions }) } };
     }
     case "setExhaustion":
       if (!isPcInteger(command.level, 0, PC_LIMITS.exhaustion)) return invalid("level", "Exhaustion must be between 0 and 6.");
@@ -1017,10 +986,10 @@ export function calculatePcSheetPreview(sheet: PcSheet) {
 type SpellViews = PcSheet["calculated"]["spells"];
 
 function retainGrantDecisions(spells: SpellViews, projected: SpellViews, build: PcBuild, play: PcPlayState) {
-  for (const row of projected) if (row.paladinCastOnly || row.rangerGrant) {
+  for (const row of projected) if (row.unpublished || row.rangerGrant) {
     const spell = spells.find(entry => entry.sourceId === row.sourceId && entry.id === row.id && entry.spellId === row.spellId);
     if (!spell) continue;
-    if (row.paladinCastOnly) spell.paladinCastOnly = true;
+    if (row.unpublished) spell.unpublished = true;
     if (row.rangerGrant) spell.rangerGrant = row.rangerGrant;
   }
   for (const row of projected) if (row.druidGrant) {
@@ -1064,13 +1033,9 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     return unavailable("This Wizard action cannot be applied on the board.");
   }
   const resolved = { ...sheet, calculated, play: options.wizardLive ? { ...sheet.play, tempHp: sheet.vitals.tempHp } : sheet.play };
-  if (command.kind === "paladin" && options.paladinPrintingAvailable === false) {
-    return conflict("eligibility", "The Paladin spell's printing is no longer available. Reopen the sheet to cast normally.", "build");
+  if (options.printingChanged) {
+    return conflict("eligibility", "The spell's printing changed. Reopen the sheet to cast it normally.", "build");
   }
-  if (command.kind === "cast" && command.plantGrowth && options.paladinPrintingAvailable === false) {
-    return conflict("eligibility", "The Plant Growth printing changed. Reopen the sheet to cast normally.", "build");
-  }
-  if (options.paladinPrintingAvailable !== false) command = paladinAuraCommand(resolved, command);
   const armor = pcArmorCastingIssue(calculated);
   const form = activeWizardForm(sheet.build, sheet.play);
   if (form && ["castItem", "wizardVolume", "wizardBook", "consumeItem", "spendCharge", "attune", "setPrepared"].includes(command.kind)) {
@@ -1083,17 +1048,13 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     return unavailable("Only Transmutation spells without costly or consumed materials are available in this form.");
   }
   if (armor && (plan.cast || plan.change.castSlot || plan.change.castsSpell)) return conflict("eligibility", armor, "inventory");
-  const row = plan.cast && calculated.spells.find(spell => spell.sourceId === plan.cast?.sourceId && spell.id === plan.cast.spellId);
   if (plan.cast || plan.change.castsSpell || plan.change.castSlot) {
     const restricted = !plan.cast && dedicatedWizardCastIssue(resolved, command, options.monkCasting);
     if (restricted) return unavailable(restricted);
     if (monkInMist(resolved)) return unavailable("End Gaseous Form before casting a spell.");
     if (sheet.play.druid?.shape && command.kind !== "cast" && command.kind !== "druid" && command.kind !== "rest") {
       if (sheet.play.druid.shape.form === "guardian") return unavailable("End Polymorph before casting.");
-      // Life Bond embeds the same resolved Moon spell already checked by planSpell.
-      const druid = pcDruid(sheet.build);
-      const moon = command.kind === "paladin" && row?.druidGrant === "circle" && druid?.circle === "moon";
-      if (sheet.play.druid.shape.form !== "fluid" && (druid?.level ?? 0) < 18 && !moon) {
+      if (sheet.play.druid.shape.form !== "fluid" && (pcDruid(sheet.build)?.level ?? 0) < 18) {
         return unavailable("No spellcasting in this form.");
       }
     }
@@ -1104,17 +1065,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
       if (closed !== paid) plan.change.play = closed;
     }
   }
-  // Class commands may embed the same spell plan. Apply its cast effects only once.
-  const rules = row && (options.paladinCastingTime || options.paladinConcentration !== undefined)
-    ? { ...options.monkCasting, printed: {
-      castingTime: options.paladinCastingTime ? options.paladinCastingTime(row) : row.details?.castingTime,
-      concentration: options.paladinConcentration ?? row.details?.concentration,
-    } } : options.monkCasting;
-  const timing = commandCastingTime(resolved, command, plan, rules);
-  if (resolved.play.paladin?.turn) {
-    const denied = checkPaladinCast(resolved, command, plan, options, !!projected, timing);
-    if (denied) return denied;
-  }
+  const timing = commandCastingTime(resolved, command, plan, options.monkCasting);
   if (plan.cast && (plan.change.play || command.kind === "cast" && command.wizard?.overchannel)
     && sheet.revisions.play >= PC_LIMITS.revision) return conflict("resource", "The revision limit has been reached.", "play");
   const result = plan.cast ? wizardCast(resolved, command.kind === "cast" ? command.wizard : undefined, plan, options, timing) : plan;
@@ -1139,10 +1090,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   }
   settleConcentration(resolved, command, result, timing);
   if (result.cast && timing && replacesConcentration(timing)) result.takesConcentration = true;
-  if (command.kind === "cast" && resolved.context.authority.kind === "live") {
-    const denied = boardWarcraftReaction(resolved, result, options, !!projected);
-    if (denied) return denied;
-  }
   // Overchannel damage occurs after the new cast, just like a separate hit (XPHB p174).
   const took = change.damageTaken ?? (command.kind === "damage" ? command.amount : 0);
   afterDruidCommand(sheet, command, change);
@@ -1151,11 +1098,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const play = change.play ?? sheet.play;
     const checked = monkDamage(play, took);
     if (checked !== play) change.play = checked;
-    if (checked.paladin?.spells?.some(row => row.focus && row.boardLink === undefined)) {
-      const paladin = { ...checked.paladin };
-      paladinDamageSave(paladin, took);
-      change.play = { ...checked, paladin };
-    }
   }
   if (sheet.context.authority.kind === "live" && change.play?.monk && sheet.context.authority.currentRound !== undefined) {
     change.play = enterMonkRound(change.play, sheet.context.authority.currentRound, true);
@@ -1164,9 +1106,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const next = change.play ?? sheet.play;
     const ended = retireMonkEffects(next, { currentHp: change.currentHp ?? sheet.vitals.currentHp,
       exhaustion: next.exhaustion, conditions: next.conditions });
-    const shown = { context: sheet.context, vitals: { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp, conditions: next.conditions } };
-    const active = onPaladinConditions(ended, paladinConditions(shown));
-    if (active !== next) change.play = active;
+    if (ended !== next) change.play = ended;
   }
   if (change.items) {
     const paid = change.play ?? sheet.play;
@@ -1185,7 +1125,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   }
   if (options.wizardLive && !splitWizardBoard(sheet, command, change)) return unavailable("The board no longer needs this Wizard action.");
   afterWizardShape(sheet, command, change);
-  settleVampiricBlood(sheet, command, change, options.rollDie);
   const after = change.play ?? sheet.play;
   const hpChanged = command.kind === "setTempHp" || change.replacedTempHp || change.winterTempHp !== undefined || after.tempHp !== sheet.play.tempHp
     || took > 0;
@@ -1205,12 +1144,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     delete change.play.primalBeast;
     delete change.play.drake;
   }
-  if (sheet.context.authority.kind === "live" && change.play?.paladin) {
-    change.play = releaseBloodMaximum(sheet.play, change.play, sheet.vitals.maxHp);
-    if (sheet.context.authority.currentRound !== undefined) {
-      change.play = enterPaladinRound(change.play, sheet.context.authority.currentRound, true);
-    }
-  }
   const revisions = {
     ...sheet.revisions,
     build: sheet.revisions.build + Number(change.build !== undefined || change.stone !== undefined),
@@ -1224,7 +1157,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   settleCastPayment(resolved, result, revisions.play, options);
   if (change.winterHaunt !== undefined && change.play) change.play = payHaunt(change.play, calculated.pools, change.winterHaunt);
   delete change.winterHaunt;
-  if (resolved.play.paladin?.turn) recordPaladinSlot(resolved, result, options);
   return { ok: true, ...result, revisions };
 }
 

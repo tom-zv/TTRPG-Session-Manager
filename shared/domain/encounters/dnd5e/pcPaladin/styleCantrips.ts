@@ -100,6 +100,5 @@ export function replaceStyleCantrip(context: PaladinUse, action: Extract<Paladin
   state.styleLevels = { ...state.styleLevels };
   delete state.styleLevels[rule];
   if (!Object.keys(state.styleLevels).length) delete state.styleLevels;
-  state.last = { rule, title, lines: [`${old.name} → ${spell.name}`] };
   return { change: { build: updated, play: { ...play, paladin: state } } };
 }

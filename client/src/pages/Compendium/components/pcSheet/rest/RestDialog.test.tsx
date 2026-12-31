@@ -3,7 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
-import { knight, step } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
+import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
 import { NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
@@ -141,19 +141,6 @@ describe("Short rest", () => {
 });
 
 describe("Long rest", () => {
-  test("shows the loss of a Crown challenge unless the player confirms a conscious rest", async () => {
-    const user = userEvent.setup();
-    const sheet = step(knight(3, "crown"), { kind: "group", rule: "challenge", confirmed: true, targets: [{ name: "Orc", feet: 20 }] });
-    const { recorder } = renderRest(sheet);
-    await user.click(screen.getByRole("button", { name: "Long rest" }));
-    const dialog = screen.getByRole("dialog", { name: "Long rest" });
-    expect(changeLines(dialog)).toContain("Champion Challenge ends Sleep incapacitates you");
-    await user.click(within(dialog).getByLabelText(/stay conscious throughout/));
-    expect(changeLines(dialog)).not.toContain("Champion Challenge ends Sleep incapacitates you");
-    await user.click(within(dialog).getByRole("button", { name: "Finish long rest" }));
-    await waitFor(() => expect(recorder.runs[0]).toMatchObject({ kind: "rest", rest: { kind: "long", paladinAwake: true } }));
-  });
-
   test("points a Death Knight to Runeforging after a Long Rest", async () => {
     const user = userEvent.setup();
     renderRest(knight(3, "ebon"));

@@ -173,51 +173,20 @@ describe("PC sheet scoped data", () => {
     expect(cached.vitals.tempHp).toBe(66);
   });
 
-  test("a Paladin keeps Divine Shield as newer gear and zero HP change different parts of a reply", async () => {
+  test("a Paladin's aura follows zero HP in a reply that is older than the cached gear", async () => {
     const base = knight(15);
     const pc = reprojectSheet(base, { entity: { ...base.entity, templateId: entityId } });
     const api = serverSheet(pc);
     const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
     await waitFor(() => expect(result.current.data?.revisions).toEqual(pc.revisions));
-    const play = { ...pc.play, paladin: { owner: pc.build.classes[0].id, effects: { smiteProtection: { rounds: 1 } },
-      spells: [{ name: "Divine Shield", rounds: 1, revision: 10, detail: "Immune" }] } };
-    const next = reprojectSheet(pc, { play, revisions: { ...pc.revisions, play: 10 } });
-    api.replace(next);
     const inventory = { revision: pc.revisions.inventory + 1, items: [{ rowId: "rope", name: "Rope", quantity: 1 }] };
     queryClient.setQueryData(INVENTORY_KEYS.projection(viewer, entityId), inventory);
-    await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
-    const shield = result.current.latest()!;
-    expect(shield.inventory).toEqual(inventory);
-    expect(shield.calculated.defenses.immune).toHaveLength(13);
-    expect(shield.calculated.ac.total).toBe(pc.calculated.ac.total + 2);
-    api.replace(reprojectSheet(next, { currentHp: 0, revisions: { ...next.revisions, play: 11 } }));
+    api.replace(reprojectSheet(pc, { currentHp: 0, revisions: { ...pc.revisions, play: 11 } }));
     await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
     const down = result.current.latest()!;
     expect(down.inventory).toEqual(inventory);
     expect(down.calculated.ac.total).toBe(pc.calculated.ac.total);
     expect(down.calculated.saves.dex.derived).toBe(pc.calculated.saves.dex.derived - 3);
-    expect(down.calculated.defenses.immune).toHaveLength(13);
-  });
-
-  test("Vampiric Blood keeps its working ceiling through cast, healing, late replies and release", async () => {
-    const base = knight(15, "ebon");
-    const pc = reprojectSheet(base, { entity: { ...base.entity, templateId: entityId }, currentHp: 60 });
-    const api = serverSheet(pc);
-    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
-    await waitFor(() => expect(result.current.data?.revisions).toEqual(pc.revisions));
-    const update = async (play: number, above?: number) => {
-      const spells = above === undefined ? [] : [{ name: "Vampiric Blood", revision: 10, rounds: 10, detail: "Healing",
-        focus: true as const, blood: { rank: 1, above } }];
-      api.replace(reprojectSheet(pc, { currentHp: 60, revisions: { ...pc.revisions, play },
-        play: { ...pc.play, paladin: { owner: pc.build.classes[0].id, spells } } }));
-      await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
-      return result.current.latest()!.vitals;
-    };
-    expect(await update(10, 0)).toMatchObject({ maxHp: 70, currentHp: 60 });
-    expect(await update(11, 7)).toMatchObject({ maxHp: 70, currentHp: 67 });
-    expect(await update(10, 0)).toMatchObject({ maxHp: 70, currentHp: 67 });
-    expect(await update(12)).toMatchObject({ maxHp: 60, currentHp: 60 });
-    expect(await update(11, 7)).toMatchObject({ maxHp: 60, currentHp: 60 });
   });
 
   test("a refresh or newer inventory keeps active elixirs exactly once", async () => {

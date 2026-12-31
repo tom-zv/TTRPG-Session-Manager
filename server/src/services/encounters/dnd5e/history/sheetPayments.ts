@@ -13,7 +13,6 @@ export function sheetPayments(action: ActionRecord) {
   return [
     ...(action.sheetUse ? [action.sheetUse] : []),
     ...action.druid?.filter(row => row.use === "druid" || row.pools.length) ?? [],
-    ...action.paladin?.flatMap(({ entityId, instanceId, pools }) => pools ? [{ entityId, instanceId, pools }] : []) ?? [],
     ...wizardPayments(action),
   ];
 }

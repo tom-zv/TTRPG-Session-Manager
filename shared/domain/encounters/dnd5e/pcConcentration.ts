@@ -11,20 +11,20 @@ import { isWizard, wizardFeature } from "./pcWizard/features.js";
 
 type Plan = Omit<Extract<PcCommandResult, { ok: true }>, "ok" | "revisions">;
 
-function paladinDruidOrWizard(sheet: PcSheet) {
+function druidOrWizard(sheet: PcSheet) {
   const call = sheet.play.druid?.call;
-  return sheet.play.paladin?.spells?.find(row => row.focus)?.name ?? (call ? druidCalls[call.kind].name : heldWizardConcentration(sheet));
+  return call ? druidCalls[call.kind].name : heldWizardConcentration(sheet);
 }
 
 /** What a class keeps on the sheet itself. The board's own hold need not include it. */
 export function sheetConcentration(sheet: PcSheet): string | undefined {
   const monk = sheet.play.monk?.effects.find(monkConcentration);
-  return paladinDruidOrWizard(sheet) ?? (sheet.play.druid?.shape?.form === "guardian" ? "Polymorph" : monk && monkSpellName(monk));
+  return druidOrWizard(sheet) ?? (sheet.play.druid?.shape?.form === "guardian" ? "Polymorph" : monk && monkSpellName(monk));
 }
 
 /** Show the owner of the concentration the next casting would replace. */
 export function concentrationWarning(sheet: PcSheet) {
-  const held = paladinDruidOrWizard(sheet);
+  const held = druidOrWizard(sheet);
   if (held) return "Ends " + held;
   const board = sheet.context.authority.kind === "live" && sheet.context.authority.combat.isConcentrating;
   return monkConcentrationWarning(sheet) ?? (board ? "End the previous concentration effect on the combat board" : undefined);
@@ -39,11 +39,9 @@ export function endsConcentration(sheet: PcSheet, command: PcSheetCommand, rules
 
 /** Which concentration the sheet itself holds, to compare with later. Passing rounds and pending saves do not change it. */
 export function sheetFocus({ play }: PcSheet) {
-  const paladin = play.paladin?.spells?.find(row => row.focus);
   const druid = play.druid && druidConcentration(play.druid);
   const monk = play.monk?.effects.find(monkConcentration);
   return JSON.stringify([
-    paladin && [paladin.name, paladin.revision],
     druid && ("form" in druid ? [druid.form, druid.guardianAt] : [druid.kind, druid.at]),
     monk && [monk.key, monk.castAt],
     play.wizards?.map(({ classId, form, alteration, density, horizon, concentrating }) => [classId, form?.at, alteration, density, horizon, concentrating])
@@ -60,9 +58,6 @@ export function commandCastingTime(
   const spells = sheet.calculated.spells;
   if (cast) {
     const spell = spells.find(row => row.id === cast.spellId && row.sourceId === cast.sourceId);
-    if (command.kind === "paladin" && command.action.kind === "undeadSpirit") {
-      return { longCast: false, sustained: !command.action.mastery };
-    }
     if (spell && command.kind === "wizardVolume" && command.action.kind === "tome") return tomeCastingTime(spell, rules);
     if (spell) return wizardCastingTime(sheet, spell, cast.payment, command.kind === "cast" ? command.wizard : undefined,
       command.kind === "cast" ? chosenCasting(spell, command, rules) : rules);
@@ -106,15 +101,9 @@ export function settleConcentration(sheet: PcSheet, command: PcSheetCommand, pla
   const monk = play.monk?.effects.find(monkConcentration);
   const druid = play.druid && druidConcentration(play.druid);
   const revision = sheet.revisions.play + 1;
-  const paladin = play.paladin;
-  const focus = paladin?.spells?.find(row => row.focus);
-  const nextPaladin = focus?.revision === revision;
   const nextMonk = monk?.castAt === revision;
   const nextDruid = !!druid && ("form" in druid ? druid.guardianAt : druid.at) === revision;
-  if (!(nextPaladin || nextMonk || nextDruid || timing && replacesConcentration(timing))) return;
-  if (paladin && focus && !nextPaladin) {
-    play = { ...play, paladin: { ...paladin, spells: paladin.spells?.filter(row => row !== focus) } };
-  }
+  if (!(nextMonk || nextDruid || timing && replacesConcentration(timing))) return;
   if (druid && !nextDruid) play = endDruidConcentration(play);
   if (monk && !nextMonk) play = endMonkConcentration(play);
   for (const entry of sheet.build.classes.filter(isWizard)) {
@@ -122,7 +111,7 @@ export function settleConcentration(sheet: PcSheet, command: PcSheetCommand, pla
     const action = command.kind === "wizard" && entry.id === command.classId && command.action;
     // The board and tracked spells each own their checks and expiry. Only an
     // untracked casting off the board needs a manual Durable Magic flag.
-    const sustained = sheet.context.authority.kind === "persistent" && !nextMonk && !nextDruid && !nextPaladin && timing?.sustained;
+    const sustained = sheet.context.authority.kind === "persistent" && !nextMonk && !nextDruid && timing?.sustained;
     play = withWizard(play, {
       ...state,
       alteration: action && action.kind === "alter" ? state.alteration : undefined,

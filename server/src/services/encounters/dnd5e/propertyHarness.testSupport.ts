@@ -115,7 +115,6 @@ const authority = { originalSelection: 12, selection: 12, before() {}, after: ()
   artificerFields: [], updateArtificers() {}, druidChanges: [], updateDruids() {}, recordConsequences() {},
   monkChanges: [], updateMonks() {},
   beastChanges: [], updateBeasts() {},
-  paladinChanges: [], updatePaladins() {},
   wizardChanges: [], updateWizards() {},
   persist: async () => undefined, historyFacts: () => [] } as unknown as PcEncounterAuthority;
 

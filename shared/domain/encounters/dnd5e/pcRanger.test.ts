@@ -113,15 +113,15 @@ test("Wild Shape still blocks a free mark without touching its payment", () => {
   expect(sheet.play.spent[favored]).toBeUndefined();
 });
 
-/** The mark's row stands in for an awarded Summon Fey, beside every kind of concentration a sheet tracks. */
+/** The mark's row stands in for an awarded Summon Fey beside another concentration spell. */
 function summoner(source: "XPHB" | "TCE" = "XPHB") {
   const sheet = rangerFixture(11);
   const spell = sheet.build.spellSources[0].spells[0];
   Object.assign(spell, { name: "Summon Fey", source, level: 3,
     details: { ...spell.details!, castingTime: "1 action", concentration: true } });
-  sheet.play.paladin = { owner: "knight" as PcClassId, spells: [
-    { name: "Consecration", detail: "Ground", rounds: 7, focus: true, saves: [12], boardLink: 4 }, { name: "Divine Favor", detail: "Weapon", rounds: 4 },
-  ] };
+  const druid = "druid" as PcClassId;
+  sheet.build.classes.push({ id: druid, origin: { name: "Druid", applied: ["effect.druid=XPHB"] }, level: 7, hitDie: 8 });
+  sheet.play.druid = { classId: druid, known: [], call: { kind: "minor", choice: 0, rank: 4, attack: 6, dc: 14, modifier: 3, proficiency: 3, boardLink: 4 } };
   const pc = resolve(sheet);
   const { id, sourceId } = pc.calculated.spells[0];
   const command = { kind: "cast", spellId: id, sourceId, payment: { kind: "slot", poolId: "slot:3" }, expected: pc.revisions } as const;
@@ -137,12 +137,10 @@ test.each(["XPHB", "TCE"] as const)("an awarded %s Summon Fey keeps the held con
     return result.change.play!;
   };
   // The printing the server looks up still says Concentration.
-  for (const options of [earned, { ...earned, paladinConcentration: true, paladinCastingTime: () => "1 action" }]) {
-    const short = paid({ ...command, feyMinute: true }, options);
-    expect(short.paladin).toEqual(pc.play.paladin);
-    expect(short.spent).toEqual({ "slot:3": 1 });
-    expect(paid(command, options).paladin?.spells?.map(row => row.name)).toEqual(["Divine Favor"]);
-  }
+  const short = paid({ ...command, feyMinute: true }, earned);
+  expect(short.druid).toEqual(pc.play.druid);
+  expect(short.spent).toEqual({ "slot:3": 1 });
+  expect(paid(command, earned).druid?.call).toBeUndefined();
 });
 
 test("the one-minute choice needs the server's own grant and takes no other value", () => {

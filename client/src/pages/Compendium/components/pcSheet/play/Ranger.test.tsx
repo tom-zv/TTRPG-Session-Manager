@@ -242,14 +242,12 @@ const summoning = () => {
   return { popup, duration: popup.getByRole("combobox", { name: /Duration/ }), free: popup.getByRole("button", { name: /Free Summon Fey/ }),
     slot: popup.getByRole("button", { name: /Level 3 slot/ }) };
 };
-const consecrated = { owner: "knight" as PcClassId, spells: [{ name: "Consecration", detail: "Ground", rounds: 7, focus: true }] };
 
-test.each([false, true])("Spells names what Summon Fey ends only while it needs concentration (bound %s)", async bound => {
+test("Spells warns of the concentration on the board only while Summon Fey needs it", async () => {
   const user = userEvent.setup();
-  const base = rangerFixture(11);
-  const sheet = feyWanderer({ context: bound ? boundNeris.context : base.context, play: { ...base.play, ...(!bound && { paladin: consecrated }) } });
+  const sheet = feyWanderer({ context: boundNeris.context });
   const { recorder } = renderSheet(spellsTab(), { sheet, run: (_command, current) => ({ kind: "ok", sheet: current }) });
-  const warning = bound ? /End the previous concentration effect on the combat board/ : /Ends Consecration/;
+  const warning = /End the previous concentration effect on the combat board/;
   for (const payment of ["free", "slot"] as const) {
     await user.click(button("Cast Summon Fey"));
     const { popup, duration, [payment]: pay } = summoning();

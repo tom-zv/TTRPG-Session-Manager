@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { PALADIN_GRANTS } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
-import { PALADIN_WEAPONS, weaponKey } from "shared/domain/encounters/dnd5e/pcPaladin/armory.js";
+import { RUNE_WEAPONS } from "shared/domain/encounters/dnd5e/pcPaladin/deathKnight.js";
 import { buildPcCatalogImportPlan } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
 
@@ -19,17 +19,10 @@ describe.skipIf(!existsSync(join(data, "class/class-paladin.json")))("Paladin pr
     races: { race: [] }, backgrounds: { background: [] },
   }, createSourceFilter({ exclude: [], includeReprinted: true })).rows;
 
-  test("every revised mastery choice resolves to the listed weapon, property and damage die", () => {
-    const option = rows().find(row => row.key === "class:paladin|xphb")!;
-    const mastery = option.content.choices.find(row => row.kind === "proficiency" && row.mastery);
-    if (mastery?.kind !== "proficiency") throw new Error("Missing weapon mastery");
-    expect(mastery.values.map(entry => entry.value).sort()).toEqual(PALADIN_WEAPONS.map(weaponKey).sort());
-    const table = read("items-base.json") as { baseitem: { source: string; name: string; dmg1: string; mastery?: string[] }[] };
-    for (const item of PALADIN_WEAPONS) {
-      const printed = table.baseitem.find(row => row.source === "XPHB" && row.name === item.name)!;
-      expect([item.name, item.property, item.sides ? `${item.count ?? 1}d${item.sides}` : "1"])
-        .toEqual([printed.name, printed.mastery![0].split("|")[0], printed.dmg1]);
-    }
+  test("a rune can go on every printed melee weapon", () => {
+    const table = read("items-base.json") as { baseitem: { source: string; name: string; type?: string; dmg1?: string; age?: string }[] };
+    const melee = table.baseitem.filter(row => row.source === "XPHB" && row.type?.split("|")[0] === "M" && row.dmg1 && !row.age);
+    expect([...RUNE_WEAPONS].sort()).toEqual(melee.map(row => row.name).sort());
   });
 
   test("every supported rule reaches an imported option, while earlier printings of the base class and superseded oaths stay separate", () => {

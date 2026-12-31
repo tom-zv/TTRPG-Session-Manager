@@ -42,13 +42,11 @@ type Draft = {
   holdingBook?: boolean;
   prepare?: boolean;
   sanctuary?: "cenarion" | "earthen";
-  paladinAwake?: boolean;
   /** Long rest: the rest spans a dawn, so what recovers at dawn refills too (design §5 default). */
   dawn: boolean;
 };
 
 const EMPTY: Draft = { rolls: [], optional: [], recoveries: {}, arcane: {}, dawn: true };
-const challenging = (sheet: PcSheet) => sheet.play.paladin?.groups?.some(group => group.rule === "challenge");
 
 // Prayer of Healing uses the same Short Rest controls and the same choices within the paid cast.
 export { EMPTY as emptyRestDraft, HitDiceSection, RecoveryChoices, ArcaneRecoveryChoice, restSelection, previewRest };
@@ -63,7 +61,6 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
     ...(draft.druid?.omen && { druidOmen: draft.druid.omen }), ...(draft.druid?.land && { druidLand: draft.druid.land }),
     ...(draft.sanctuary === "cenarion" && canReceiveCharm(sheet.build, sheet.play, "cenarion") && { cenarionSanctuary: true }),
     ...(draft.sanctuary === "earthen" && canReceiveCharm(sheet.build, sheet.play, "earthen") && { earthenSanctuary: true }),
-    ...(draft.paladinAwake && challenging(sheet) && { paladinAwake: true }),
     ...(recoveries.length ? { recoveries } : {}) };
   const optional = sheet.calculated.optionalRecoveries
     .filter(choice => !choice.unavailable && draft.optional.includes(choice.allowanceId))
@@ -112,9 +109,6 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   changes.push(...druidRestChanges(sheet, play, rest));
   if (maximum !== sheet.vitals.maxHp) changes.push({ label: "Maximum HP", before: sheet.vitals.maxHp, after: maximum });
   if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: maximum });
-  if (challenging(sheet) && !play.paladin?.groups?.some(group => group.rule === "challenge")) {
-    changes.push({ label: "Champion Challenge ends", ends: "Sleep incapacitates you" });
-  }
   const prior = sheet.play.paladin;
   if (play.paladin?.rest?.prepare && !prior?.rest?.prepare) changes.push({ label: "Change choices", ends: "Replace one prepared Paladin spell" });
   if (play.paladin?.rest?.mastery && !prior?.rest?.mastery) changes.push({ label: "Change choices", ends: "Change one or both Weapon Masteries" });
@@ -445,10 +439,6 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
             The rest lasts past dawn
           </label>
         )}
-        {kind === "long" && challenging(sheet) && <label className={styles.checkRow}>
-          <input type="checkbox" checked={!!draft.paladinAwake} onChange={event => setDraft({ ...draft, paladinAwake: event.target.checked })} />
-          A trait let me stay conscious throughout this rest · keep Champion Challenge
-        </label>}
         {kind === "long" && canReceiveCharm(sheet.build, sheet.play, "cenarion") && <label className={styles.checkRow}>
           <input type="checkbox" checked={draft.sanctuary === "cenarion"}
             onChange={event => setDraft({ ...draft, sanctuary: event.target.checked ? "cenarion" : undefined })} />

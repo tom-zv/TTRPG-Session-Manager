@@ -60,7 +60,6 @@ function bladework<T extends PcCalculatedAttack>(attack: T, modifiers: Record<Pc
 
 /** Use the casting that owns the saves, including before a public link is added. */
 export function trackedSpell(play: PcPlayState) {
-  if (play.paladin?.spells?.some(row => row.focus)) return "Paladin";
   if (play.monk?.effects.some(monkConcentration)) return "Monk";
   if (play.druid && druidConcentration(play.druid)) return "Druid";
 }

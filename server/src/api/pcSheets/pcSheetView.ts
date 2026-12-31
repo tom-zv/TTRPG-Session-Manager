@@ -20,7 +20,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_ITEM_PICK_MARK } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { paladinView } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
-import { paladinSpellViews } from "./pcPaladinTurn.js";
+import { markUnpublished } from "./pcSpellPrintings.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
@@ -490,7 +490,7 @@ export async function project(
     }), row.build);
     sheet.calculated.spells = wizardSpellViews(row.build, sheet.play, sheet.calculated.spells);
   }
-  await paladinSpellViews(connection, viewer.campaignId, sheet);
+  await markUnpublished(connection, viewer.campaignId, sheet);
   const states = await catalogStates(connection, row.build, scope, viewer);
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
   if (row.build && printed) feySpellOwners(row.build, sheet.calculated.spells, printed);

@@ -534,7 +534,7 @@ const rest = taggedVariant<PcRest["kind"]>("kind", {
   long: (value, path) => fields(value, path, {
     kind: choices("long"), completed: flag,
     ...(isInput(value) && value.completed === true ? { dawn: optional(flag), cenarionSanctuary: optional(confirmed), earthenSanctuary: optional(confirmed),
-      paladinAwake: optional(confirmed), recoveries, ...monkRest,
+      recoveries, ...monkRest,
       beast: optional(object({ stamp: beastStamp, replace: optional((value, path) => value === true ? undefined : beastDamage(value, path)), ...beastFamily, mastery: beastMastery })),
       druidOmen: optional(choices("weal", "woe")), druidLand: optional(choices(...PC_DRUID_LANDS)) }
       : { completedShortRest: optional(object({ ...shortRestSelection, beast: beastShortRest })) }),
@@ -563,10 +563,8 @@ const startingPackage = optional(object({
   answers: list(object({ key: id, value: label }), 30),
 }));
 const commandFields = {
-  paladin: { action: paladinActionCheck({ object, taggedVariant, choices, integer, optional, list, label, flag, id, poolId, payment,
-    artificer: optional(object({ ...artificerFocus, revision: integer(0, PC_LIMITS.revision) })),
-    rowId, revision: integer(0, PC_LIMITS.revision),
-    prayer: object({ kind: choices("short"), completed: confirmed, ...shortRestSelection }) }) },
+  paladin: { action: paladinActionCheck({ object, taggedVariant, choices, integer, list, label, id, payment,
+    artificer: optional(object({ ...artificerFocus, revision: integer(0, PC_LIMITS.revision) })) }) },
   warcraft: { action: warcraftChecks(checks) },
   wizard: { classId: id, action: wizard.action },
   wizardBook: { classId: id, action: wizard.book },

@@ -659,29 +659,22 @@ describe("encounter quick sheet", () => {
     expect(sheetReads).toHaveLength(0);
   });
 
-  test.each([390, 1440])("Paladin healing, auras and cover use the bound board vitals at %i px", async width => {
+  test.each([390, 1440])("a Paladin's aura ends with a board condition at %i px", async width => {
     installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
     const user = userEvent.setup();
     const base = knight(15);
     const context = liveContext();
     context.capabilities.commands.push("paladin");
     const character = { ...neris, ac: 16 };
-    const owner = base.build.classes[0].id;
-    const play = { ...base.play, paladin: { owner, effects: { smiteProtection: { rounds: 1 } } } };
-    served = reprojectSheet(base, { entity: character, play, context });
-    const normal = reprojectSheet(base, { entity: character, context }).calculated.ac.total;
-    expect(served.calculated.ac.total).toBe(normal + 2);
+    served = reprojectSheet(base, { entity: character, context });
     server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [character, ...TEMPLATES.slice(1)] })));
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
-    const hp = await screen.findByText("33 / 40", { selector: "header strong" });
-    expect(hp.parentElement).toHaveTextContent("AC " + (normal + 2));
     const panel = within(await screen.findByRole("group", { name: "Paladin actions" }));
-    await user.click(panel.getByRole("button", { name: "Lay on Hands" }));
-    expect(await screen.findByRole("button", { name: "Myself · 33/40 HP" })).toBeVisible();
+    expect(panel.getByRole("button", { name: "Aura · 10 ft." })).toBeVisible();
     deliver(operation(5, [{ type: "setConditions", values: { targetId: 0,
       conditions: [{ name: "Stunned", duration: 1, startedOnRound: 1 }] } }]));
-    await waitFor(() => expect(hp.parentElement).toHaveTextContent("AC " + normal));
+    expect(await panel.findByRole("button", { name: "Aura off" })).toBeVisible();
     expect(commands).toHaveLength(0);
   });
 
