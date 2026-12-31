@@ -12,10 +12,11 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
-import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
+import { attunementFullNeris, boundNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { PcSheetAdapterContext, type PcCommandOutcome, type PcSheetAdapter } from "../adapter.js";
 import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { SpellCatalogContext } from "../play/SpellActionPreview.js";
 import { GearTab, type GearTabProps } from "./GearTab.js";
 import type { GearInventoryEdit } from "./useInventoryWriter.js";
 
@@ -1064,6 +1065,24 @@ test("a copy whose charges are rolled asks for that number, which is then its ma
   await user.click(form.getByRole("button", { name: "Apply" }));
   expect(await screen.findByRole("status", { name: "Blade charges remaining" })).toHaveTextContent("5 / 5");
   expect(recorder.runs).toMatchObject([{ kind: "setCharges", current: 5, rolled: true }]);
+
+  // Mistyped: the same control takes the number again, up or down. Counting alone leaves the maximum.
+  const enter = async (value: string, correct: boolean) => {
+    await chooseAction(user, "Blade", "Set charges");
+    const again = within(screen.getByRole("form", { name: "Set charges for Blade" }));
+    if (correct) await user.click(again.getByRole("checkbox", { name: "Correct what was rolled" }));
+    const input = again.getByRole("spinbutton");
+    await user.clear(input);
+    await user.type(input, value);
+    await user.click(again.getByRole("button", { name: "Apply" }));
+  };
+  const shown = (text: string) => waitFor(() => expect(screen.getByRole("status", { name: "Blade charges remaining" })).toHaveTextContent(text));
+  await enter("7", true);
+  await shown("7 / 7");
+  await enter("3", true);
+  await shown("3 / 3");
+  await enter("2", false);
+  await shown("2 / 3");
 });
 
 test("a rule/eligibility conflict shows its real reason without claiming a concurrent edit", async () => {
@@ -1292,6 +1311,18 @@ describe("Item effects on gear rows", () => {
       expect(row("Rune Blade")).toHaveTextContent("The weapon now has");
       expect(screen.queryByRole("button", { name: /Update attack/ })).not.toBeInTheDocument();
     });
+  });
+
+  test("a spell the item casts at once does not warn of the concentration that its own long casting would end", () => {
+    const beads = (timing?: "bonus action"): PcInventoryRow => ({ rowId: "r-beads", name: "Beads", quantity: 1, equipped: true, rules: { category: "wondrous item", effects: [{ kind: "spell", name: "Wind Walk", ...(timing && { timing }), cost: { kind: "atWill" } }] } });
+    const show = (row: PcInventoryRow) => renderSheet(<SpellCatalogContext.Provider value={() => ({ preview: null, prefetch: () => {}, casting: { level: 6, concentration: false, castingTime: "1 minute" } })}><GearTab layout="compact" /></SpellCatalogContext.Provider>,
+      { sheet: reprojectSheet(gearHeavyNeris, { context: boundNeris.context, inventory: [row] }), providers: { user: { id: 1, username: "gm", isGm: true, createdAt: "", lastLogin: "" } } });
+    const warning = /End the previous concentration/;
+    const { unmount } = show(beads());
+    expect(row("Beads")).toHaveTextContent(warning);
+    unmount();
+    show(beads("bonus action"));
+    expect(row("Beads")).not.toHaveTextContent(warning);
   });
 
   test("casting an item spell pays its cost: charges from the row, or one use of its pool; the recharge rule shows", async () => {

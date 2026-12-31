@@ -12,7 +12,7 @@ import styles from "./PlayTab.module.css";
 /** A catalog preview for a sheet spell, or undefined to use the sheet's own text. */
 type PcSpellCatalogPreview = (spell: PcCastingRef) => { preview: ReactNode; prefetch?: () => void; casting: ReturnType<PcCastingLookup> } | undefined;
 
-const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
+export const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
 const SpellCatalogLoading = createContext(false);
 
 /**

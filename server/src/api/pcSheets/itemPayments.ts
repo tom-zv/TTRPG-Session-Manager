@@ -17,6 +17,8 @@ export interface ItemCharge {
 export interface ItemUsedUp {
   rowId: string;
   used: Item;
+  /** Its place in the bag. */
+  at: number;
 }
 
 /** What something carried paid for a use. */
@@ -37,7 +39,7 @@ export function itemPayment(command: PcSheetCommand, before: Item[], after: Item
   if (command.kind === "consumeItem") {
     const source = before.find(item => item.rowId === command.rowId), left = after.find(item => item.rowId === command.rowId)?.quantity ?? 0;
     if (!source || source.quantity - left !== command.amount) throw new Error("Missing used item.");
-    return { rowId: source.rowId, used: { ...source, quantity: command.amount } };
+    return { rowId: source.rowId, used: { ...source, quantity: command.amount }, at: before.indexOf(source) };
   }
   if (command.kind === "spendCharge") return spentCharge(command.rowId, before, after, command.amount);
   return command.kind === "castItem" && command.payment.kind === "charges" ? spentCharge(command.rowId, before, after, command.payment.amount) : undefined;
@@ -56,11 +58,11 @@ function restoreCharge(items: Item[], charge: ItemCharge, redo: boolean) {
 }
 
 /** The row may have been counted up or down since, as by another potion of the same stack. Only another item in its place stops it. */
-function restoreUsedUp(items: Item[], { rowId, used }: ItemUsedUp, redo: boolean) {
+function restoreUsedUp(items: Item[], { rowId, used, at }: ItemUsedUp, redo: boolean) {
   const row = items.find(entry => entry.rowId === rowId);
   if (row && row.itemId !== used.itemId) return;
   if (!redo) {
-    if (!row) return items.length >= INVENTORY_LIMITS.items ? undefined : [...items, used];
+    if (!row) return items.length >= INVENTORY_LIMITS.items ? undefined : [...items.slice(0, at), used, ...items.slice(at)];
     return row.copy ? undefined : items.map(entry => entry === row ? { ...row, quantity: row.quantity + used.quantity } : entry);
   }
   if (!row || row.quantity < used.quantity || !sameJson(row.copy, used.copy)) return;
@@ -75,4 +77,12 @@ export function reverseItemPayments(items: Item[], payments: readonly ItemPaymen
     items = restored;
   }
   return items;
+}
+
+/** Whether a character may be attuned to everything an Undo gives back, as when they attuned to it: within the limit, and to no two copies. */
+export function canReattune(items: Item[], payments: readonly ItemPayment[], limit: number) {
+  const returned = payments.flatMap(payment => "used" in payment && payment.used.copy?.attuned ? [payment.used.itemId] : []);
+  // What it cannot give back at all is refused for that.
+  const attuned = returned.length ? reverseItemPayments(items, payments, false)?.filter(item => item.copy?.attuned) : undefined;
+  return !attuned || attuned.length <= limit && returned.every(id => attuned.filter(item => item.itemId === id).length === 1);
 }

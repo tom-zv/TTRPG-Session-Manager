@@ -715,7 +715,8 @@ export async function pruneArtificerItems(connection: PoolConnection, locked: Lo
   return { ...locked, items, revision };
 }
 
-/** An encounter correction already owns this character's locks. Restore what its items paid only, preserving every other row. */
+/** An encounter correction already owns this character's locks. Restore what its items paid only, preserving every other row,
+ * and what the items change on the stat block. Answers the sheet row where that moved it. */
 export async function restoreItemPayments(
   connection: PoolConnection, entityId: number, viewer: InventoryViewer, payments: readonly ItemPayment[], redo: boolean,
 ) {
@@ -723,4 +724,7 @@ export async function restoreItemPayments(
   const items = locked && reverseItemPayments(locked.items, payments, redo);
   if (!items) throw new Error("What paid changed during correction.");
   await writeInventory(connection, entityId, items);
+  const links = await fetchCatalogLinks(connection, linkedIds([...locked.items, ...items]), true, campaignOf(viewer));
+  const rules = await sheetLinks(connection, entityId, links, viewer);
+  return (await syncPcStatBlock(connection, entityId, withRules(locked.items, rules), withRules(items, rules)))?.row;
 }

@@ -339,6 +339,13 @@ export class PcEncounterAuthority {
     return emptied;
   }
 
+  /** Takes over a row that this transaction has already written, as when an item that came back moved the Hit Points. */
+  adoptRow(entityId: number, row: PcSheetRow) {
+    const pc = this.pcs.get(entityId);
+    if (!pc) throw new Error("Missing locked character");
+    pc.row = { ...row, binding: pc.row.binding };
+  }
+
   /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */
   restorePools(entityId: number, stands: ReadonlyMap<PcPoolId, PoolStand>, extras?: RestorePoolExtras) {
     const pc = this.pcs.get(entityId);

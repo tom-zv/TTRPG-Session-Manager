@@ -1,4 +1,5 @@
 import { canRestoreWorkshop, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
+import { canReattune } from "src/api/pcSheets/itemPayments.js";
 import type { ActionRecord } from "./actionRecord.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
 import type { ReversalContext } from "./planReversal.js";
@@ -34,7 +35,10 @@ export function planArtificerPayments(
     const { entityId, payment } = group[0];
     const stand = artificerOf?.(entityId);
     if (!stand) return "forbidden";
-    payment.check(canRestoreWorkshop(stand, group.map(entry => entry.change), replay.redo));
+    // Attunement is judged by all that comes back together.
+    const returned = [...groups.values()].flat().flatMap(entry => entry.entityId === entityId && entry.change.charge ? [entry.change.charge] : []);
+    payment.check(canRestoreWorkshop(stand, group.map(entry => entry.change), replay.redo)
+      && (replay.redo || canReattune(stand.items, returned, stand.attunementLimit)));
   }
   return () => new Set([...groups.values()].flat().filter(entry => entry.payment.kept).map(entry => entry.operationId));
 }

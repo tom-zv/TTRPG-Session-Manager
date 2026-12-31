@@ -55,6 +55,37 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
     })).toEqual([]);
   });
 
+  // Read from the text on its own, so that a price changed by mistake shows. The first number is what the item holds.
+  test.each<[key: string, holds: number | string | undefined, uses: Record<string, number | "one" | "free">, casts?: Record<string, number>]>([
+    ["named:net|xphb", undefined, { "Throw": "free" }],
+    ["named:candle|xphb", undefined, { "Light it": "one" }],
+    ["named:torch|xphb", undefined, { "Light it": "one" }],
+    ["named:healer's kit|xphb", 10, { "Stabilize": 1 }],
+    ["family:ammunition of slaying|xdmg", undefined, { "Slay": "one" }],
+    ["family:nine lives stealer|xdmg", "1d8 + 1", { "Threaten a life": "free", "Steal the life": 1 }],
+    ["named:candle of invocation|xdmg", undefined, { "Light it": "free", "Gate": "one" }],
+    ["named:chime of opening|xdmg", 10, {}, { knock: 1 }],
+    ["named:ring of the ram|xdmg", 3, { "Ram": 1, "Ram with 2 charges": 2, "Ram with 3 charges": 3 }],
+    ["named:instrument of scribing|xdmg", 3, { "Write a message": 1 }],
+    ["named:bag of tricks, gray|xdmg", 3, { "Pull out a creature": 1 }],
+    ["named:bag of tricks, rust|xdmg", 3, { "Pull out a creature": 1 }],
+    ["named:bag of tricks, tan|xdmg", 3, { "Pull out a creature": 1 }],
+    ["named:deck of illusions|xdmg", 34, { "Throw a card": 1 }],
+    ["named:bag of beans|xdmg", "3d4", { "Dump the beans": 1, "Plant a bean": 1, "Eat a bad toadstool": "free", "Eat a good toadstool": "free" }],
+    ["named:dust of dryness|xdmg", "1d6 + 4", { "Sprinkle on an Elemental": 1 }],
+    ["named:keoghtom's ointment|xdmg", "1d4 + 1", { "Apply a dose": 1 }],
+    ["named:necklace of fireballs|xdmg", "1d6 + 3", {}, { fireball: 1 }],
+  ])("%s costs what its text says", (key, holds, uses, casts = {}) => {
+    const { charges, uses: own = [], effects = [] } = recordsOf().find(({ importKey }) => importKey === key)!.details;
+    expect([charges, Object.fromEntries(own.map(({ name, cost }) => [name, cost?.one ? "one" : cost?.charges ?? "free"]))]).toEqual([holds, uses]);
+    expect(Object.fromEntries(effects.flatMap(effect => effect.kind === "spell" ? [[effect.name.toLowerCase(), effect.cost.kind === "charges" ? effect.cost.amount : effect.cost.kind]] : []))).toEqual(casts);
+  });
+
+  test("the beads of prayer cast an action's spell and a long one with a Bonus Action", () => {
+    const { effects = [] } = recordsOf().find(({ importKey }) => importKey === "named:necklace of prayer beads|xdmg")!.details;
+    expect(effects.flatMap(effect => effect.kind === "spell" && ["cure wounds", "wind walk"].includes(effect.name.toLowerCase()) ? [effect.timing] : [])).toEqual(["bonus action", "bonus action"]);
+  });
+
   test("each added spell and each note is on a spell its item casts", () => {
     const byKey = new Map(recordsOf().map(({ importKey, details }) => [importKey, details.effects?.flatMap(effect => effect.kind === "spell" ? [effect] : []) ?? []]));
     const missing = [...addedSpells].flatMap(([key, spells]) => spells.filter(({ name }) => byKey.get(key)?.filter(own => own.name === name).length !== 1).map(({ name }) => `${key}: ${name}`));

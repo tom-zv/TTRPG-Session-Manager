@@ -76,7 +76,7 @@ export const weapons: ItemUses = {
     use("Shadow", { ...action, note: "Only with that rune.", ...runs(manual, "One controlled Neutral Fey Shadow that creates no shadows. Remove at 0 Hit Points or dismiss with a Magic action.") }),
   ],
   "family:nine lives stealer|xdmg": [
-    use("Threaten a life", { dc: 15, note: "On a 20 against a creature with fewer than 100 Hit Points. Constructs and Undead succeed automatically. On a failed save, use Steal the life.", steps: [save(target, "con")] }),
+    use("Threaten a life", { dc: 15, note: "On a 20 against a creature with fewer than 100 Hit Points. Constructs and Undead succeed automatically. On a failed save, use Steal the life. Does nothing once the sword has no charges left.", steps: [save(target, "con")] }),
     use("Steal the life", { ...charges(1), note: "After that failed save.", steps: [always(target, { on: "always", kind: "life", becomes: "dead" })] }),
   ],
   "family:oathbow|xdmg": [use("Swear an oath", { note: "On a ranged attack with it, with no sworn enemy alive.", steps: [always(target, effect("always"))], effect: {

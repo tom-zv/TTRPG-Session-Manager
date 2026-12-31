@@ -107,6 +107,38 @@ test("a charged item saves against its own DC, pays from one copy of the stack, 
   expect(used.at(-1)).toMatch(/charge/i);
 });
 
+test("the last of an attuned item comes back at its place with what it does for its bearer, unless another copy is attuned by then", async () => {
+  const t = await itemTable();
+  const { body } = await asToken(t.http.post("/api/dnd5e/items"), t.gm.token).send({ name: "Votive", source: "IRONVALE", category: "wondrous item", rarity: "rare", requiresAttunement: true, aliases: [],
+    details: { effects: [{ kind: "armorClass", mode: "bonus", value: 1 }], uses: [{ key: "gate", name: "Gate", cost: { one: true }, steps: [] }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
+  const votive = { name: "Votive", itemId: (body as { item: Item }).item.id, quantity: 1, equipped: true };
+  await asToken(t.http.put(`/api/dnd5e/entities/${t.lin}/inventory`), t.gm.token).send({ items: [{ name: "Rope", quantity: 1 }, votive, { name: "Tent", quantity: 1 }, { ...votive, equipped: false }] }).expect(200);
+  const attune = async (at: number, kind: "attune" | "endAttunement") => {
+    const { inventory, revisions: { build, inventory: bag } } = await t.sheet();
+    await asToken(t.http.post(t.path("/commands")), t.gm.token).send({ kind, rowId: inventory.items[at].rowId, completedRest: true, expected: { ...(kind === "attune" && { build }), inventory: bag } }).expect(200);
+  };
+  /** The bag as it lies, and the Armor Class of the sheet and of the stat block. */
+  const read = async () => {
+    const { inventory, calculated } = await t.sheet();
+    const { entity } = (await asToken(t.http.get(`/api/dnd5e/entities/${t.lin}`), t.gm.token).expect(200)).body as { entity: { ac: number } };
+    return [inventory.items.map(({ name, equipped, copy }) => [name, !!equipped, !!copy?.attuned]), calculated.ac.total, entity.ac];
+  };
+  await attune(1, "attune");
+  const before = await read(), [bag, ac] = before as [unknown[], number, number];
+  expect(before).toEqual([[["Rope", false, false], ["Votive", true, true], ["Tent", false, false], ["Votive", false, false]], ac, ac]);
+  const operation = await t.accept(await t.useItem("gate")), after = [bag.filter((_row, at) => at !== 1), ac - 1, ac - 1];
+  expect(await read()).toEqual(after);
+  expect(await t.undo(operation)).toBe(true);
+  expect(await read()).toEqual(before);
+  expect(await t.undo(operation)).toBe(true);
+  expect(await read()).toEqual(after);
+  await attune(2, "attune");
+  expect(await t.undo(operation)).toMatchObject({ ok: false, reason: "resource" });
+  await attune(2, "endAttunement");
+  expect(await t.undo(operation)).toBe(true);
+  expect(await read()).toEqual(before);
+});
+
 test("what an item does is read from the Compendium as it is now, and a running effect keeps its own copy", async () => {
   const t = await itemTable();
   const flash = await t.useItem("flash", { rows: [t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 10 }], effect: { kind: "own" } }, { saveDc: 15, defenses: t.plain([0, CAPTAIN]) });

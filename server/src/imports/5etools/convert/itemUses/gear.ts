@@ -74,7 +74,7 @@ export const gear: ItemUses = {
   "named:bead of force|xdmg": [use("Throw", { ...action, ...usesOne, dc: 15, note: "A 10-foot-radius Sphere within 60 feet. Below, choose whoever failed and is wholly inside: they are trapped, and everyone else is pushed out.",
     steps: [save(area, "dex", damage("landed", dice(5, 4), "force")), always(area, effect("always"))], effect: lasts(minutes(1), "Trapped. Nothing but air passes the wall. A Utilize action rolls the sphere at half Speed.") })],
   "named:bag of beans|xdmg": [
-    use("Dump the beans", { ...usesOne, dc: 15, note: "All of them, which leaves a plain bag. A 10-foot-radius Sphere, you included.", steps: [save(area, "dex", halved(dice(5, 4), "force"))] }),
+    use("Dump the beans", { ...charges(1), dc: 15, note: "A 10-foot-radius Sphere, you included. Take each further bean dumped with it off by hand.", steps: [save(area, "dex", halved(dice(5, 4), "force"))] }),
     use("Plant a bean", { ...charges(1), note: "In dirt or sand, then watered.", ...runs(minutes(1), "Roll the table when this ends.") }),
     use("Eat a bad toadstool", { dc: 15, note: "On an odd roll.", ...forced(target, "con", { duration: hour, conditions: [{ name: "poisoned" }] }, damage("landed", dice(5, 6), "poison")) }),
     use("Eat a good toadstool", { note: "On an even roll.", steps: [always(target, { on: "always", kind: "tempHp", amount: dice(5, 6) }, effect("always"))], effect: { duration: hour, losesTempHp: true, ...remind("Its Temporary Hit Points go when this ends.") } }),

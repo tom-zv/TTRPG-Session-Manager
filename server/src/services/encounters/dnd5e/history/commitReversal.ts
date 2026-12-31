@@ -117,7 +117,8 @@ export async function prepareReversal(
     const charges = reactions.flatMap(use => use.charge ? [use.charge] : []);
     if (charges.length) {
       const viewer = inventoryViewer({ isGm, userId: user.id, campaignId });
-      await restoreItemPayments(transaction as PoolConnection, entityId, viewer, charges, redo);
+      const settled = await restoreItemPayments(transaction as PoolConnection, entityId, viewer, charges, redo);
+      if (settled) pcAuthority.adoptRow(entityId, settled);
     }
     const stands = plan.pools.get(entityId);
     const druid = plan.druids.get(entityId);

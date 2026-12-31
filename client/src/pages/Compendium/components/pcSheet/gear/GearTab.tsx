@@ -187,13 +187,14 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
   const capacity = chargeCapacity(row);
   const current = row.copy?.charges?.current ?? capacity;
   const [amount, setAmount] = useState(row.chargeRoll && !row.copy?.charges ? "" : String(current));
+  const [correct, setCorrect] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   useFocusFirst(formRef);
   const isStack = !row.copy?.charges && row.quantity > 1;
   const newValue = Number(amount);
-  // What was rolled for this copy is its maximum, and a correction can raise it.
-  const unset = !!row.chargeRoll && !row.copy?.charges, rolled = unset || !!row.chargeRoll && newValue > capacity;
-  const most = row.chargeRoll ? PC_LIMITS.charges : capacity;
+  // What was rolled for this copy is its maximum, and can be entered again.
+  const unset = !!row.chargeRoll && !row.copy?.charges, rolled = unset || correct;
+  const most = rolled ? PC_LIMITS.charges : capacity;
   const label = `${row.name} charges`;
   const describe = (next: PcSheet) => {
     const charges = rowState(next, row.rowId)?.copy?.charges;
@@ -210,10 +211,16 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
       if (result?.kind === "ok") onClose();
     }}>
       <label className={styles.chargeField}>
-        {unset ? `Charges rolled (${row.chargeRoll})` : "Current charges"}
+        {rolled ? `Charges rolled (${row.chargeRoll})` : "Current charges"}
         <input type="number" min={0} max={most} value={amount} onChange={event => setAmount(event.target.value)} />
       </label>
-      <Button type="submit" size="sm" variant="primary" disabled={!allowed || command.locked || (unset ? !amount.trim() : newValue === current)}>Apply</Button>
+      {row.chargeRoll && !unset && (
+        <label className={styles.checkRow}>
+          <input type="checkbox" checked={correct} onChange={event => setCorrect(event.target.checked)} />
+          Correct what was rolled
+        </label>
+      )}
+      <Button type="submit" size="sm" variant="primary" disabled={!allowed || command.locked || (rolled ? !amount.trim() || !unset && newValue === capacity && newValue === current : newValue === current)}>Apply</Button>
       <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
       <CommandNote command={command} />
     </form>

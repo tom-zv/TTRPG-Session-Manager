@@ -74,7 +74,7 @@ async function seen(t: Table) {
   const { entityStates, effects, spends } = await t.stored(), { inventory, calculated } = await t.sheet();
   return JSON.parse(JSON.stringify({ entityStates, spends: spends ?? {}, effects: effects?.applications ?? [], notices: effects?.followUps ?? [],
     left: calculated.pools.map(({ id, current }) => [id, current]),
-    bag: inventory.items.map(({ rowId, quantity, copy, chargeCapacity }) => [rowId, quantity, copy?.charges?.current ?? chargeCapacity]).sort() }, (key, value: unknown) =>
+    ac: calculated.ac.total, bag: inventory.items.map(({ rowId, quantity, equipped, copy, chargeCapacity }) => [rowId, quantity, equipped, copy?.attuned, copy?.charges?.current ?? chargeCapacity, copy?.charges?.max ?? chargeCapacity]) }, (key, value: unknown) =>
     key === "revision" || key === "controllerRevision" ? undefined : value)) as object;
 }
 

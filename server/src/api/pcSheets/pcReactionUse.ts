@@ -143,7 +143,7 @@ export async function readPoolStands(connection: PoolConnection, entityId: numbe
     spent: pcPoolSpent(play.spent, INNERVATE_SLOT), at: spentAt[INNERVATE_SLOT] ?? null,
   });
   return {
-    artificer: { buildRevision, state: play?.artificer, items: sheet.inventory.items },
+    artificer: { buildRevision, state: play?.artificer, items: sheet.inventory.items, attunementLimit: sheet.calculated.attunement.limit },
     pools,
   };
 }

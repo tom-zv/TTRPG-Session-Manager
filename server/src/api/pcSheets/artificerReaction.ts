@@ -26,6 +26,7 @@ export interface ArtificerStand {
   buildRevision: number;
   state?: ArtificerState;
   items: PcInventoryRow[];
+  attunementLimit: number;
 }
 
 /** Check private costs in correction order. Never revive a replaced companion or overwrite a later item's count. */

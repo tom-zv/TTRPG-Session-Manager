@@ -4,7 +4,7 @@ import { pcArmorCastingIssue } from "shared/domain/encounters/dnd5e/pcArmorTrain
 import { pcItemRequirement } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { castTiming, concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
-import { castNeedsConcentration, itemSpellLevel } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
+import { replacesConcentration } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { useCatalogCasting, useSpellCatalogPending } from "../play/SpellActionPreview.js";
 import { useReactionBlock } from "../play/ReactionUse.js";
 import { itemCastOf } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
@@ -111,16 +111,14 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
   const direct = group.directMagic;
   const verb = direct ? "Use" : "Cast";
   const castable = canRun(context, "castItem") && !(direct && cost.kind === "atWill");
-  const level = itemSpellLevel(spell, catalog);
   const cast = castCommand(sheet, group.rowId, spell);
   const inEncounter = needs ? undefined : itemCastOf(group, spell);
-  const spends = cast && castTiming(sheet, cast, { catalog })?.spends;
+  const timing = cast && castTiming(sheet, cast, { catalog }), spends = timing?.spends;
   const used = spends && reactions?.use ? reactions.used(spends) : undefined;
   // In a fight the cast waits for its time, or it would leave no mark. One that nobody knows is cast without.
   const pending = useSpellCatalogPending() && !!reactions?.use && !direct && !spends;
   const reactionIssue = useReactionBlock(spends === "reaction");
-  const ends = !direct && !spell.noConcentration && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
-    && concentrationWarning(sheet);
+  const ends = !spell.noConcentration && timing && replacesConcentration(timing) && concentrationWarning(sheet);
   const warning = [used, ends].filter(Boolean).join(" · ");
   const blocked = !direct && pcArmorCastingIssue(sheet.calculated);
   const unit = cost.kind === "charges" ? "charges" : "uses";

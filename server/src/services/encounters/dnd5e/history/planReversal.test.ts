@@ -310,7 +310,7 @@ test("a kept Guardian pool on the same PC never skips an unrelated Artificer rea
   const shield = pay(100, "slot:1" as PcPoolId);
   shield.sheetUse!.artificer = { build: 1, classId };
   context.mayReadCast = () => true;
-  context.artificerOf = () => ({ buildRevision: 1, state: { classId }, items: [] });
+  context.artificerOf = () => ({ buildRevision: 1, state: { classId }, items: [], attunementLimit: 3 });
   change(100, "guardian", 0); // Same count, different stamp.
   const review = preview("rewind", guardian);
   expect(review.kept).toEqual([{ entityId: 100, poolId: "guardian" }]);
@@ -319,7 +319,7 @@ test("a kept Guardian pool on the same PC never skips an unrelated Artificer rea
   if (!plan.ok) throw new Error(plan.reason);
   expect(plan.keptArtificer).toEqual(new Set([guardian.operationId]));
   expect(plan.pools.get(100)?.get("slot:1" as PcPoolId)).toEqual({ spent: 0, at: null });
-  context.artificerOf = () => ({ buildRevision: 2, state: { classId }, items: [] });
+  context.artificerOf = () => ({ buildRevision: 2, state: { classId }, items: [], attunementLimit: 3 });
   expect(planReversal(context, review)).toMatchObject({ ok: false, reason: "stale" });
   expect(preview("rewind", guardian).kept).toEqual([{ entityId: 100, poolId: "guardian" }, { entityId: 100, poolId: "slot:1" }]);
 });
@@ -329,13 +329,41 @@ test("a rewind that would keep what an item paid is refused, as it would part th
   const lamp = pay(100, "none" as PcPoolId), charge = { rowId: "lamp", itemId: 3, after: { current: 4, max: 6 } };
   lamp.sheetUse = { ...lamp.sheetUse!, pools: [], artificer: { build: 1, charge } };
   context.mayReadCast = () => true;
-  const holds = (current: number) => { context.artificerOf = () => ({ buildRevision: 1, items: [{ rowId: "lamp", name: "Lamp", itemId: 3, quantity: 1, copy: { charges: { current, max: 6 } } }] }); };
+  const holds = (current: number) => { context.artificerOf = () => ({ buildRevision: 1, items: [{ rowId: "lamp", name: "Lamp", itemId: 3, quantity: 1, copy: { charges: { current, max: 6 } } }], attunementLimit: 3 }); };
   holds(4);
   pay(100, "slot:1" as PcPoolId);
   expect(planReversal(context, preview("rewind", lamp)).ok).toBe(true);
   // Counted by hand since.
   holds(1);
   expect(previewReversal(context, "rewind", lamp.operationId)).toMatchObject({ ok: false, reason: "resource" });
+});
+
+test("an Undo gives an attuned item back at its place, and is refused where that would be a second copy or one too many", () => {
+  const { context, pay, preview } = paidTable();
+  const item = (rowId: string, itemId: number, attuned = true) => ({ rowId, name: rowId, itemId, quantity: 1, ...(attuned && { copy: { attuned } }) });
+  const use = (rowId: string, itemId: number) => {
+    const row = pay(100, "none" as PcPoolId);
+    row.sheetUse = { ...row.sheetUse!, pools: [], artificer: { build: 1, charge: { rowId, used: item(rowId, itemId), at: 1 } } };
+    return row;
+  };
+  const candle = use("candle", 3);
+  context.mayReadCast = () => true;
+  const holds = (limit: number, ...items: ReturnType<typeof item>[]) => { context.artificerOf = () => ({ buildRevision: 1, items, attunementLimit: limit }); };
+  const refused = { ok: false, reason: "resource" };
+  holds(2, item("ring", 1), item("rope", 2, false));
+  const review = preview("undo", candle);
+  expect(planReversal(context, review).ok).toBe(true);
+  // Attuned to another since the preview was read.
+  holds(2, item("ring", 1), item("cloak", 4));
+  expect([previewReversal(context, "undo", candle.operationId), planReversal(context, review)]).toMatchObject([refused, refused]);
+  holds(3, item("ring", 1), item("second", 3));
+  expect(previewReversal(context, "undo", candle.operationId)).toMatchObject(refused);
+  // Two that each fit alone do not fit together.
+  use("lamp", 5);
+  holds(2, item("ring", 1));
+  expect(previewReversal(context, "rewind", candle.operationId)).toMatchObject(refused);
+  holds(3, item("ring", 1));
+  expect(planReversal(context, preview("rewind", candle)).ok).toBe(true);
 });
 
 test("A rewind lists what it keeps in a fixed order, still refuses a sheet that cannot be read, and an older record kept nothing", () => {
