@@ -1,7 +1,8 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { allBut, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
-import { effect, gives, self, some } from "./martial.js";
+import { effect, gives, saves, self, some } from "./martial.js";
 import { bond, one, type ClassUses } from "./shared.js";
 
 const innate = (key: string, name: string, cost: FeatureUse["cost"], text: string, note?: string): FeatureUse => ({
@@ -15,33 +16,124 @@ const surge = (key: string, name: string, rules: LastingRules) => ({ key, name: 
 /** The older one also ends with its Sorcerer's senses. */
 const telepathy = (more: Partial<NonNullable<FeatureUse["effect"]>> = {}): FeatureUse[] => [bond("telepathy", "Telepathic Speech", "Sorcerer", more)];
 
+/** Both printings give the same changes. */
+const REVELATION: FeatureUse[] = [{
+  key: "revelation", name: "Revelation in Flesh", timing: "bonus action", cost: { pool: "sorcery-points", amount: 1 },
+  note: "One change for each Sorcery Point. Take this again for another in the same Bonus Action. They end together.",
+  steps: [gives(self, effect)],
+  effect: { duration: minutes(10), variants: [
+    adaptation("aquatic", "Aquatic Adaptation", "Breathes underwater. Swim Speed of twice the Speed."),
+    adaptation("flight", "Glistening Flight", "Fly Speed equal to the Speed, and can hover."),
+    adaptation("sight", "See the Invisible", "Sees Invisible creatures within 60 feet that have no Total Cover."),
+    adaptation("worm", "Wormlike Movement", "Fits through gaps 1 inch wide. 5 feet of movement end a grapple or a nonmagical restraint."),
+  ] },
+}];
+
+const BASTION: FeatureUse[] = [{
+  key: "bastion", name: "Bastion of Law", timing: "action", note: "You or somebody you see within 30 feet. Take 1 to 5 Sorcery Points off by hand: one d8 for each. An earlier ward ends.",
+  steps: [gives(one, effect)],
+  effect: { duration: manual, ...remind("As it takes damage it can roll any of the ward's d8s and lower the damage by the total. Ends without dice or after the Sorcerer's Long Rest.") },
+}];
+
+const TRANCE: FeatureUse[] = [{
+  key: "trance", name: "Trance of Order", timing: "bonus action", cost: { pool: "trance-of-order", amount: 1 }, note: "5 Sorcery Points give the use back.",
+  steps: [gives(self, effect)],
+  effect: { duration: minutes(1), ...remind("Attack rolls against the Sorcerer never have Advantage. A 9 or lower on the d20 of a D20 Test can count as a 10.") },
+}];
+
+const IMPLOSION: FeatureUse[] = [{
+  key: "implosion", name: "Warping Implosion", timing: "action", cost: { pool: "warping-implosion", amount: 1 },
+  note: "You teleport up to 120 feet. Those within 30 feet of the space you left save. On a failure they are pulled toward it. 5 Sorcery Points give the use back.",
+  steps: [saves("str", some, { kind: "damage", damageTypes: ["force"], amount: { dice: { base: 3, sides: 10 } }, half: true })],
+}];
+
+const CAVALCADE: FeatureUse[] = [{
+  key: "cavalcade", name: "Clockwork Cavalcade", timing: "action", cost: { pool: "clockwork-cavalcade", amount: 1 },
+  note: "A 30-foot Cube from you. Divide the Hit Points among those in it, and end each spell of level 6 or lower that you choose. 7 Sorcery Points give the use back.",
+  steps: [gives(some, { kind: "heal", amount: { flat: { base: 100 } }, shared: true }), gives(some, { kind: "end" })],
+}];
+
+/** The half of a presence: the aura on the Sorcerer, and what it puts on an enemy that starts its turn there. */
+const presence = (key: string, name: string, condition: "charmed" | "frightened"): FeatureUse => ({
+  key, name: `Draconic Presence: ${name}`, timing: "action", concentration: true, cost: { pool: "sorcery-points", amount: 5 },
+  note: "Each hostile creature that starts its turn within 60 feet saves. One that succeeds is immune to your aura for 24 hours.",
+  steps: [gives(self, { kind: "effect", variant: "aura" }), { when: ["trigger"], ...saves("wis", one, { kind: "effect", variant: "held" }) }],
+  effect: { duration: minutes(1), variants: [
+    { key: "aura", name: "Aura", rules: remind(`Aura of ${name.toLowerCase()} within 60 feet.`) },
+    { key: "held", name: name === "Awe" ? "Charmed" : "Frightened", rules: { ...impose(condition), ...remind("Until the aura ends.") } },
+  ] },
+});
+
+/** What both printings of the spellfire burst give. From level 14 the numbers grow. */
+const spellfire = (honed: boolean): FeatureUse[] => [
+  { key: honed ? "flames-honed" : "flames", name: "Bolstering Flames", limit: "turn", ...(honed && { replaces: "flames" }),
+    note: "As you spend Sorcery Points on your turn as part of a Magic action or a Bonus Action. You or a creature you see within 30 feet.",
+    steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 1, sides: 4 }, plus: honed ? [{ of: "cha" }, { of: "classLevel" }] : [{ of: "cha" }] } })] },
+  { key: honed ? "fire-honed" : "fire", name: "Radiant Fire", limit: "turn", ...(honed && { replaces: "fire" }),
+    note: "As you spend Sorcery Points on your turn as part of a Magic action or a Bonus Action. A creature you see within 30 feet.",
+    steps: [gives(one, { kind: "damage", damageTypes: ["fire", "radiant"], amount: { dice: { base: 1, sides: honed ? 8 : 4 } } })] },
+];
+
+/** A rider on a spell of the given damage, as much as half the level. */
+const eruption = (key: string, name: string, note: string, damageTypes: string[], atLeast?: 1): FeatureUse => ({
+  key, name, note, steps: [gives(some, { kind: "damage", damageTypes, amount: { plus: [{ of: "classLevel", times: 0.5 }], ...(atLeast && { atLeast }) } })],
+});
+
+/** A reaction to a melee hit that answers with the level as damage. */
+const fury = (key: string, name: string, damageType: string, note: string, ...more: UseStep[]): FeatureUse => ({
+  key, name, timing: "reaction", note, steps: [gives(one, { kind: "damage", damageTypes: [damageType], amount: { plus: [{ of: "classLevel" }] } }), ...more],
+});
+
+const lunar = (phase: "full-moon" | "new-moon" | "crescent-moon", name: string, use: Omit<FeatureUse, "key" | "name" | "cost" | "timing">): FeatureUse => ({
+  key: phase, name: `Lunar Phenomenon: ${name}`, timing: "bonus action", cost: { pool: `lunar-phenomenon-${phase}`, amount: 1 }, ...use,
+});
+
+const unearthly: FeatureUse[] = [{
+  key: "recovery", name: "Unearthly Recovery", timing: "bonus action", cost: { pool: "unearthly-recovery", amount: 1 },
+  note: "Below half your Hit Points. You regain half your Hit Point maximum.", steps: [gives(self, { kind: "heal", amount: "byHand" })],
+}];
+
+/** The older table has a row for each two numbers. What a row does at once, or a spell, stands on the card. */
+const OLD_SURGE: FeatureUse[] = [
+  { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves, on you unless it says otherwise. Rows that are not here are done at once or by hand. A spell from the table takes no concentration: put its effect on by hand, without concentration.",
+    steps: [gives(some, effect)],
+    effect: { duration: minutes(1), variants: [
+      surge("01-02", "More surges", { reminders: [{ context: "start", text: "Roll on the table again. 01 to 02 does nothing then." }] }),
+      surge("03-04", "Sight", remind("Sees any invisible creature in its line of sight.")),
+      surge("05-06", "Visitors", remind("Creatures run by the GM appear: on 05 to 06 a modron within 5 feet, on 37 to 38 1d6 frightened flumphs within 60. They are gone when this ends.")),
+      surge("15-16", "Healing", { reminders: [{ context: "start", text: "Regains 5 Hit Points." }] }),
+      surge("17-18", "Oddity", { duration: manual, ...remind("17 to 18 feather beard until a sneeze. 23 to 24 blue skin until Remove Curse. For 1 minute: 25 to 26 third eye, Advantage on Perception by sight. 49 to 50 cannot speak. 61 to 62 must shout. 79 to 80 butterflies. 93 to 94 one size larger. 97 to 98 music.") }),
+      surge("21-22", "Weak saves", remind("Disadvantage on saves against the next spell the Sorcerer casts that asks for one. Ends with it.")),
+      surge("27-28", "Quick casting", remind("Spells that take an action take a Bonus Action.")),
+      surge("31-32", "Astral Plane", { duration: next("source", "end"), ...remind("Away on the Astral Plane. Comes back to its space, or the nearest free one.") }),
+      surge("33-34", "Highest damage", remind("The next spell that deals damage deals the most its dice can. Ends with it.")),
+      surge("41-42", "Potted plant", { duration: next("source", "start"), ...impose("incapacitated"), ...defend({ vulnerable: allBut() }), ...remind("Ends at 0 Hit Points.") }),
+      surge("43-44", "Teleport", remind("Can teleport up to 20 feet as a Bonus Action.")),
+      surge("51-52", "Shield", remind("Armor Class 2 higher. Magic Missile does nothing.")),
+      surge("57-58", "Fiery touch", remind("A flammable object it touches burns, unless somebody else wears or carries it.")),
+      surge("71-72", "Resistance", defend({ resist: allBut() })),
+      surge("73-74", "Poison", { duration: manual, ...impose("poisoned"), ...remind("A random creature within 60 feet, for 1d4 hours.") }),
+      surge("75-76", "Light", remind("Bright Light for 30 feet. Whoever ends its turn within 5 feet is Blinded.")),
+      surge("75-76-blinded", "Blinded by it", { duration: next("target", "end"), ...impose("blinded") }),
+      surge("89-90", "Invisibility", { ...impose("invisible"), ...remind("Nobody hears it. Ends once it attacks or casts a spell.") }),
+      surge("91-92", "Second life", { ...remind("If the Sorcerer dies, it revives at once as if by Reincarnate.") }),
+      surge("95-96", "Piercing", { ...defend({ vulnerable: ["piercing"] }), ...remind("The same for every creature within 30 feet.") }),
+    ] } },
+  { key: "surge-action", name: "Wild Magic Surge: 81-82", note: "One more action on this turn.", steps: [gives(self, { kind: "extraAction" })] },
+];
+
 export const sorcerer: ClassUses = {
   "subclassFeature:telepathic speech|sorcerer|xphb|aberrant|xphb|3|xphb": telepathy(),
   "subclassFeature:telepathic speech|sorcerer|phb|aberrant mind|tce|1|tce": telepathy({ endsWhen: ["sourceIncapacitated", "sourceDead"] }),
   "classFeature:innate sorcery|sorcerer|xphb|1|xphb": [innate("innate", "Innate Sorcery", { pool: "innate-sorcery", amount: 1 }, "")],
   "classFeature:sorcery incarnate|sorcerer|xphb|7|xphb": [innate("innate-points", "Innate Sorcery for Sorcery Points", { pool: "sorcery-points", amount: 2 },
     " Up to two Metamagic options on each spell.", "Only with no use of Innate Sorcery left.")],
-  "subclassFeature:revelation in flesh|sorcerer|xphb|aberrant|xphb|14|xphb": [{
-    key: "revelation", name: "Revelation in Flesh", timing: "bonus action", cost: { pool: "sorcery-points", amount: 1 },
-    note: "One change for each Sorcery Point. Take this again for another in the same Bonus Action. They end together.",
-    steps: [gives(self, effect)],
-    effect: { duration: minutes(10), variants: [
-      adaptation("aquatic", "Aquatic Adaptation", "Breathes underwater. Swim Speed of twice the Speed."),
-      adaptation("flight", "Glistening Flight", "Fly Speed equal to the Speed, and can hover."),
-      adaptation("sight", "See the Invisible", "Sees Invisible creatures within 60 feet that have no Total Cover."),
-      adaptation("worm", "Wormlike Movement", "Fits through gaps 1 inch wide. 5 feet of movement end a grapple or a nonmagical restraint."),
-    ] },
-  }],
-  "subclassFeature:bastion of law|sorcerer|xphb|clockwork|xphb|6|xphb": [{
-    key: "bastion", name: "Bastion of Law", timing: "action", note: "You or somebody you see within 30 feet. Take 1 to 5 Sorcery Points off by hand: one d8 for each. An earlier ward ends.",
-    steps: [gives(one, effect)],
-    effect: { duration: manual, ...remind("As it takes damage it can roll any of the ward's d8s and lower the damage by the total. Ends without dice or after the Sorcerer's Long Rest.") },
-  }],
-  "subclassFeature:trance of order|sorcerer|xphb|clockwork|xphb|14|xphb": [{
-    key: "trance", name: "Trance of Order", timing: "bonus action", cost: { pool: "trance-of-order", amount: 1 }, note: "5 Sorcery Points give the use back.",
-    steps: [gives(self, effect)],
-    effect: { duration: minutes(1), ...remind("Attack rolls against the Sorcerer never have Advantage. A 9 or lower on the d20 of a D20 Test can count as a 10.") },
-  }],
+  "subclassFeature:revelation in flesh|sorcerer|xphb|aberrant|xphb|14|xphb": REVELATION,
+  "subclassFeature:revelation in flesh|sorcerer|phb|aberrant mind|tce|14|tce": REVELATION,
+  "subclassFeature:bastion of law|sorcerer|xphb|clockwork|xphb|6|xphb": BASTION,
+  "subclassFeature:bastion of law|sorcerer|phb|clockwork soul|tce|6|tce": BASTION,
+  "subclassFeature:trance of order|sorcerer|xphb|clockwork|xphb|14|xphb": TRANCE,
+  "subclassFeature:trance of order|sorcerer|phb|clockwork soul|tce|14|tce": TRANCE,
   "subclassFeature:dragon wings|sorcerer|xphb|draconic|xphb|14|xphb": [{
     key: "wings", name: "Dragon Wings", timing: "bonus action", cost: { pool: "dragon-wings", amount: 1 }, note: "3 Sorcery Points give the use back.",
     steps: [gives(self, effect)], effect: { duration: minutes(60), ...remind("Fly Speed 60 feet, until dismissed.") },
@@ -72,5 +164,71 @@ export const sorcerer: ClassUses = {
         surge("93-96", "Piercing", { ...defend({ vulnerable: ["piercing"] }), ...remind("The same for every creature within 30 feet.") }),
       ] } },
     { key: "surge-action", name: "Wild Magic Surge: 53-56", note: "One more action on this turn.", steps: [gives(self, { kind: "extraAction" })] },
+  ],
+
+  "subclassFeature:elemental affinity|sorcerer|phb|draconic|phb|6|phb": [{
+    key: "affinity", name: "Elemental Affinity", cost: { pool: "sorcery-points", amount: 1 }, note: "As you add your Charisma modifier to a damage roll of your ancestry's type: resistance to that type.",
+    steps: [gives(self, effect)],
+    effect: { duration: minutes(60), variants: ["acid", "cold", "fire", "lightning", "poison"].map(type => ({ key: type, name: `${type[0].toUpperCase()}${type.slice(1)} resistance`, rules: defend({ resist: [type] }) })) },
+  }],
+  "subclassFeature:draconic presence|sorcerer|phb|draconic|phb|18|phb": [presence("awe", "Awe", "charmed"), presence("fear", "Fear", "frightened")],
+  "subclassFeature:wild magic surge|sorcerer|phb|wild|phb|1|phb": OLD_SURGE,
+
+  "subclassFeature:heart of fire|sorcerer|phb|pyromancer (psk)|psk|1|psk": [eruption("heart", "Heart of Fire",
+    "As you start to cast a spell of level 1 or higher that deals Fire damage. Those you choose and see within 10 feet.", ["fire"], 1)],
+  "subclassFeature:pyromancer's fury|sorcerer|phb|pyromancer (psk)|psk|14|psk": [fury("fury", "Pyromancer's Fury", "fire",
+    "As a creature hits you with a melee attack. The damage ignores Resistance to Fire.")],
+
+  "subclassFeature:warping implosion|sorcerer|xphb|aberrant|xphb|18|xphb": IMPLOSION,
+  "subclassFeature:warping implosion|sorcerer|phb|aberrant mind|tce|18|tce": IMPLOSION,
+  "subclassFeature:unearthly recovery|sorcerer|phb|divine soul|xge|18|xge": unearthly,
+  "subclassFeature:umbral form|sorcerer|phb|shadow|xge|18|xge": [{
+    key: "umbral", name: "Umbral Form", timing: "bonus action", cost: { pool: "sorcery-points", amount: 6 },
+    steps: [gives(self, effect)],
+    effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated", "sourceDead"], ...defend({ resist: allBut("force", "radiant") }),
+      ...remind("Moves through creatures and objects as difficult terrain. 5 Force damage if it ends its turn inside an object.") },
+  }],
+  "subclassFeature:umbral form|sorcerer|xphb|shadow|rhw|18|rhw": [{
+    key: "umbral", name: "Umbral Form", cost: { pool: "umbral-form", amount: 1 }, note: "As you use Innate Sorcery. 6 Sorcery Points give the use back.",
+    steps: [gives(self, effect)],
+    effect: { duration: minutes(1), ...defend({ resist: allBut("force", "radiant") }),
+      ...remind("Moves through creatures and objects as difficult terrain. 1d10 Force damage if it ends its turn inside one. Ends with Innate Sorcery.") },
+  }],
+
+  "subclassFeature:heart of the storm|sorcerer|phb|storm|xge|6|xge": [eruption("heart", "Heart of the Storm",
+    "As you start to cast a spell of level 1 or higher that deals Lightning or Thunder damage. Those you choose and see within 10 feet.", ["lightning", "thunder"])],
+  "subclassFeature:storm's fury|sorcerer|phb|storm|xge|14|xge": [fury("fury", "Storm's Fury", "lightning",
+    "As a creature hits you with a melee attack. On a failed save it is also pushed up to 20 feet away.", saves("str", one))],
+  "subclassFeature:wind soul|sorcerer|phb|storm|xge|18|xge": [{
+    key: "wind", name: "Wind Soul: share flight", timing: "action", cost: { pool: "wind-soul", amount: 1 },
+    note: "Up to 3 plus your Charisma modifier creatures within 30 feet. Your own flying speed drops to 30 feet meanwhile.",
+    steps: [gives(some, effect)], effect: { duration: minutes(60), ...remind("Fly Speed 30 feet.") },
+  }],
+
+  "subclassFeature:spellfire burst|sorcerer|xphb|spellfire|frhof|3|frhof": spellfire(false),
+  "subclassFeature:honed spellfire|sorcerer|xphb|spellfire|frhof|14|frhof": spellfire(true),
+  "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof": [{
+    key: "crown", name: "Crown of Spellfire", cost: { pool: "crown-of-spellfire", amount: 1 }, note: "As you use Innate Sorcery. 5 Sorcery Points give the use back.",
+    steps: [gives(self, effect)],
+    effect: { duration: minutes(1), ...remind("Fly Speed 60 feet, can hover. A save for half damage: none on a success, half on a failure. Once per turn when hit, roll up to your Charisma modifier of Hit Point Dice and take that much less.") },
+  }],
+
+  "subclassFeature:clockwork cavalcade|sorcerer|xphb|clockwork|xphb|18|xphb": CAVALCADE,
+  "subclassFeature:clockwork cavalcade|sorcerer|phb|clockwork soul|tce|18|tce": CAVALCADE,
+
+  "subclassFeature:lunar phenomenon|sorcerer|phb|lunar|dsotdq|18|dsotdq": [
+    lunar("full-moon", "Full Moon", { note: "Those you choose within 30 feet, and one creature among them heals. 5 Sorcery Points give the use back.",
+      steps: [saves("con", some, effect), gives(one, { kind: "heal", amount: { dice: { base: 3, sides: 8 } } })],
+      effect: { duration: next("target", "end"), ...impose("blinded") } }),
+    lunar("new-moon", "New Moon", { note: "Those you choose within 30 feet. 5 Sorcery Points give the use back.",
+      steps: [saves("dex", some, { kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 3, sides: 10 } } }, { kind: "effect", variant: "slowed" }),
+        gives(self, { kind: "effect", variant: "hidden" })],
+      effect: { duration: next("source", "end"), variants: [
+        { key: "slowed", name: "Speed 0", rules: { duration: next("target", "end"), ...remind("Speed 0.") } },
+        { key: "hidden", name: "Invisible", rules: { duration: next("source", "end"), ...impose("invisible"), ...remind("Ends at once after an attack roll or a spell cast.") } },
+      ] } }),
+    lunar("crescent-moon", "Crescent Moon", { note: "You and a willing creature within 5 feet, which you can bring as you teleport up to 60 feet. 5 Sorcery Points give the use back.",
+      steps: [gives({ who: "creatures", count: { base: 2 } }, effect)],
+      effect: { duration: next("source", "start"), ...defend({ resist: allBut() }) } }),
   ],
 };
