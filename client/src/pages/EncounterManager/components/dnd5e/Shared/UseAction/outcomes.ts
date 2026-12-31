@@ -19,9 +19,12 @@ export interface EndOption { pick: EffectPick; name: string }
 export function endOptions({ effects, viewer, members, impliedConditions }: Board, target: number, result?: CastResult): EndOption[] {
   const wanted = result?.kind === "end" ? result.conditions : undefined;
   return (effects?.applications ?? []).flatMap(app => app.recipients.filter(row => row.instanceId === target && !row.dormant).flatMap(row => {
-    const active = activeConditions(recipientEffect(app, row), impliedConditions);
-    return wanted && !wanted.some(name => active.has(name)) ? []
-      : [{ pick: { applicationId: app.id, recipientId: row.id, revision: app.revision }, name: shownEffectName(viewer, members, app) }];
+    const effect = recipientEffect(app, row), active = activeConditions(effect, impliedConditions);
+    if (wanted && !wanted.some(condition => active.has(condition))) return [];
+    // The name alone often does not say which condition goes with it.
+    const name = shownEffectName(viewer, members, app);
+    const conditions = [...wanted ? wanted.filter(condition => active.has(condition)) : activeConditions(effect, false)].filter(condition => !name.toLowerCase().includes(condition));
+    return [{ pick: { applicationId: app.id, recipientId: row.id, revision: app.revision }, name: conditions.length ? `${name} (${conditions.join(", ")})` : name }];
   }));
 }
 
