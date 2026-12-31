@@ -59,6 +59,11 @@ const RUNNING_TEXT: Record<NoteBackupRunningDTO["kind"], string> = {
   recovery: "A backup is being recovered",
 };
 
+/** Settles once no backup, check or recovery runs, also the daily one that waited for another. Never fails. */
+export async function backupsSettled(): Promise<void> {
+  while (running) await ended;
+}
+
 /**
  * Runs `job` alone; 409 with what is running otherwise, or while the vault is reorganised, unless it
  * is `forChange`. Both are looked at in the tick that claims the turn.

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NoteOperationPreviewDTO, NoteOperationsDTO, NoteTrashDTO } from "shared/DTO/notes/types.js";
+import { backupsSettled } from "src/api/notes/vaultBackup/runner.js";
 import { createAiGm } from "../../support/aiLock.js";
 import { createGm } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
@@ -27,6 +28,8 @@ beforeEach(async () => {
   vi.stubEnv("NOTES_MOVE_WITH", "app");
 });
 afterEach(async () => {
+  // A save starts the day's backup, which the request does not wait for.
+  await backupsSettled();
   vi.unstubAllEnvs();
   await fs.rm(base, { recursive: true, force: true });
 });

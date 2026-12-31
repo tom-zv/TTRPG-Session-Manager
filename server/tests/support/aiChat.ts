@@ -10,6 +10,7 @@ import { applyAiUpdate } from "shared/domain/ai/chatUpdates.js";
 import { AiSocketEvents, type AiChatGone, type AiWatchAck, type AiWatchChatsAck } from "shared/sockets/ai/types.js";
 import { closeRuntimes } from "../../src/ai/providers.js";
 import { findComparisons, findTurns } from "../../src/api/ai/chats/liveChats.js";
+import { backupsSettled } from "../../src/api/notes/vaultBackup/runner.js";
 import { corePool } from "../../src/db.js";
 import { createAiGm } from "./aiLock.js";
 import { asToken, createHttpAgent } from "./http.js";
@@ -46,6 +47,8 @@ export async function setUpAiDesk(): Promise<AiDesk> {
       await closeRuntimes();
       await Promise.all(turns.map(({ done }) => done));
       await Promise.all(findComparisons().map(({ done }) => done));
+      // A turn starts the day's backup and does not wait for it. It reads the environment and writes beside the vault.
+      await backupsSettled();
       vi.unstubAllEnvs();
       await fs.rm(folder, { recursive: true, force: true });
     },
