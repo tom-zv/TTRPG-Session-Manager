@@ -67,9 +67,19 @@ test.each(["Escape", "Spend"])("closing the amount with %s returns focus to the 
   expect(screen.getByRole("button", { name: /Ki remaining/ })).toHaveFocus();
 });
 
-test("outside the GM reader a counter has no typed entry", () => {
-  renderSheet(<PipCounter label="Ki" {...large(9)} />, { sheet: nerisVoss });
-  expect(screen.queryByRole("button", { name: /Enter an amount/ })).toBeNull();
+test.each([true, false])("a counter of more than eight takes a typed amount and a smaller one does not (GM reader %s)", async gm => {
+  const user = userEvent.setup();
+  const small = { ...poolCounter(poolId), read: () => ({ current: 8, capacity: 8 }) };
+  const { recorder } = renderSheet(
+    <GmReaderContext.Provider value={gm}>
+      <PipCounter label="Ki" {...large(9)} />
+      <PipCounter label="Luck" {...small} />
+    </GmReaderContext.Provider>, { sheet: nerisVoss },
+  );
+  await user.click(screen.getByRole("button", { name: /Enter an amount/ }));
+  await user.type(screen.getByRole("textbox", { name: "Ki amount" }), "4");
+  await user.click(screen.getByRole("button", { name: "Spend" }));
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "spendPool", poolId, amount: 4 })]);
 });
 
 test("the GM reader keeps the six saves in one row and expands to scores and passive Perception", async () => {
@@ -102,14 +112,13 @@ const twinned = reprojectSheet(nerisVoss, {
 });
 const cunningPips = () => screen.queryAllByRole("button", { name: /one Magical Cunning use \(pip 1\)/ });
 
-test("R5 · two actions sharing one pool draw one counter, and Limited uses does not repeat it", () => {
+test.each([true, false])("Limited uses lists a pool that two features share, beside their counters in Actions (GM reader %s)", gm => {
   renderSheet(
-    <GmReaderContext.Provider value><PlayTab layout="compact" variant="quick" /></GmReaderContext.Provider>,
+    <GmReaderContext.Provider value={gm}><PlayTab layout="compact" variant="quick" /></GmReaderContext.Provider>,
     { sheet: twinned },
   );
-  expect(cunningPips()).toHaveLength(1);
-  expect(within(screen.getByRole("region", { name: "Actions" })).getByRole("button", { name: /one Magical Cunning use \(pip 1\)/ })).toBeInTheDocument();
-  expect(within(screen.getByRole("region", { name: "Limited uses" })).queryAllByRole("button", { name: /Magical Cunning/ })).toHaveLength(0);
+  expect(within(screen.getByRole("region", { name: "Actions" })).getAllByRole("button", { name: /one Magical Cunning use \(pip 1\)/ })).toHaveLength(gm ? 1 : 2);
+  expect(within(screen.getByRole("region", { name: "Limited uses" })).getAllByRole("button", { name: /one Magical Cunning use \(pip 1\)/ })).toHaveLength(1);
 });
 
 test("R5 · hiding the action leaves the pool under Limited uses, and showing it again moves the counter, never doubling it", async () => {
@@ -169,6 +178,9 @@ test("R7 · the jump sits on the Actions heading and Features with All sits unde
 });
 
 const wandCounter = chargeCounter(GEAR_IDS.wand);
+const bigWand = reprojectSheet(gearHeavyNeris, { inventory: gearHeavyNeris.inventory.items.map(row =>
+  row.rowId === GEAR_IDS.wand ? { ...row, copy: { ...row.copy, charges: { current: 7, max: 9 } } } : row) });
+
 function SetWand({ to }: { to: number }) {
   const command = useCommand();
   const { sheet } = usePcSheetAdapter();
@@ -186,22 +198,22 @@ test("R6 · a typed restore queued behind a write that leaves less room sends no
   const first = deferred<void>();
   const { recorder } = renderSheet(
     <GmReaderContext.Provider value>
-      <SetWand to={6} />
-      <PipCounter label="Wand" maxPips={4} {...wandCounter} />
+      <SetWand to={8} />
+      <PipCounter label="Wand" {...wandCounter} />
     </GmReaderContext.Provider>,
-    { sheet: gearHeavyNeris, run: async (command: PcSheetCommand, current): Promise<PcCommandOutcome> => {
-      if (command.kind === "setCharges" && command.current === 6) await first.promise;
+    { sheet: bigWand, run: async (command: PcSheetCommand, current): Promise<PcCommandOutcome> => {
+      if (command.kind === "setCharges" && command.current === 8) await first.promise;
       return applyLocally(current, command);
     } },
   );
-  await user.click(screen.getByRole("button", { name: "Set wand to 6" }));
-  await user.click(screen.getByRole("button", { name: /Wand remaining: 5 of 7/ }));
+  await user.click(screen.getByRole("button", { name: "Set wand to 8" }));
+  await user.click(screen.getByRole("button", { name: /Wand remaining: 7 of 9/ }));
   await user.type(screen.getByRole("textbox", { name: "Wand amount" }), "2");
   await user.click(screen.getByRole("button", { name: "Restore" }));
   first.resolve();
   expect(await screen.findByText(/no longer fits\. Nothing was sent\. Enter a new amount/)).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Wand amount" })).toBeInTheDocument();
-  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "setCharges", current: 6 })]);
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "setCharges", current: 8 })]);
 });
 
 test("R6 · typed Spend and Restore follow the capability checks, so a paused reader offers neither", async () => {

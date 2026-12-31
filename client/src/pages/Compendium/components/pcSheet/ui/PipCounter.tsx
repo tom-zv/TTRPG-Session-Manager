@@ -2,26 +2,25 @@ import { useEffect, useRef } from "react";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { describeCounter, ResourceCounter, type ResourceCounterProps } from "../play/ResourceCounter.js";
+import { describeCounter, MAX_PIPS, ResourceCounter, type ResourceCounterProps } from "../play/ResourceCounter.js";
 import { useCommand } from "../useCommand.js";
 import styles from "./SheetPrimitives.module.css";
 
 type PipCounterProps = ResourceCounterProps & {
-  maxPips?: number;
   /** Name over detail on the left, pips on the right. */
   inline?: boolean;
   /** One quiet line: the recharge detail is left out and the pips sit together at the end. */
   compact?: boolean;
 };
 
-export function PipCounter({ maxPips = 8, inline = false, compact = false, ...props }: PipCounterProps) {
+export function PipCounter({ inline = false, compact = false, ...props }: PipCounterProps) {
   const { label, detail, hideLabel, read, spend, restore } = props;
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
   const controls = useRef<HTMLDivElement>(null);
   const intended = useRef<{ button: HTMLButtonElement; index: number; sheet: PcSheet } | null>(null);
   const value = read(sheet);
-  const showPips = value && !value.unlimited && value.capacity > 0 && value.capacity <= maxPips;
+  const showPips = value && !value.unlimited && value.capacity > 0 && value.capacity <= MAX_PIPS;
   const spendCommand = showPips ? spend?.(sheet) : undefined;
   const restoreCommand = showPips ? restore?.(sheet) : undefined;
   const canSpend = !!spendCommand && canRun(context, spendCommand.kind) && !command.blocked;

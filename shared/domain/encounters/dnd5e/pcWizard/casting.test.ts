@@ -8,7 +8,7 @@ import { INNERVATE_SLOT } from "../pcDruid/innervate.js";
 import { SPELL_RECALL_MARK } from "../pcSpellRecall.js";
 import { wizardCastingTime } from "./cast.js";
 import { classId, wizardBuild, wizardPlay, wizardSheet } from "./fixtures.testSupport.js";
-import { wardPool } from "./pools.js";
+import { portentDice, wardPool } from "./pools.js";
 
 test("Ward absorbs a hit before temporary HP", () => {
   const start = wizardSheet(wizardBuild("abjurer", ["ward", "arcane-ward", 1]), wizardPlay({}, {
@@ -21,6 +21,27 @@ test("Ward absorbs a hit before temporary HP", () => {
   const hit = run(stopped, { kind: "damage", amount: 52 });
   expect([ward(hit), hit.vitals.tempHp]).toEqual([0, 35]);
 });
+
+test.each([[1, false, 1], [4, false, 2], [4, true, 3], [1e9, true, 3]])(
+  "a Portent counter set to %i (Greater Portent %s) gives %i dice, each used once", (capacity, greater, count) => {
+    const build = wizardBuild("diviner", ["portent", "portent", capacity], ...(greater ? ["greaterPortent" as const] : []));
+    delete build.pools[0].scaling;
+    const start = wizardSheet(build, wizardPlay({}));
+    const slept = applyPcSheetCommand(start, { kind: "rest", rest: { kind: "long", completed: true }, expected: start.revisions }, { rollDie: () => 7 });
+    if (!slept.ok) throw new Error(JSON.stringify(slept.issue));
+    expect(slept.change.play?.wizards?.[0].portent).toEqual(Array(count).fill(7));
+    const rolls = [3, 11, 18].slice(0, count);
+    const use = (sheet: PcSheet, index: number) => run(sheet, { kind: "wizard", classId, action: { kind: "portent", index } });
+    let sheet = run(start, { kind: "wizard", classId, action: { kind: "recordPortent", rolls } });
+    const used: number[] = [];
+    for (let left = count; left > 0; left--) {
+      expect(portentDice(sheet, build.classes[0])?.left).toBe(left);
+      used.push(sheet.play.wizards![0].portent![0]);
+      sheet = use(sheet, 0);
+    }
+    expect(used.sort((a, b) => a - b)).toEqual(rolls);
+    expect(() => use(sheet, 0)).toThrow();
+  });
 
 test("reading a scroll uses it up and closes the choices of the last rest", () => {
   const scrolls = ["Mending", "Magic Missile"].map((name, level) => ({ name, level, casterLevel: 17, count: 1 }));

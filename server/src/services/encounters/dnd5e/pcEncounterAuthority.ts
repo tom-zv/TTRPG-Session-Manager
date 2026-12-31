@@ -25,11 +25,11 @@ import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dn
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { restoreWizardForms, wizardChange, type WizardChange } from "./history/wizardHistory.js";
+import { restoreWizards, wizardChange, type WizardChange } from "./history/wizardHistory.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
-import { afterDruidVitals, afterLiveVitals } from "shared/domain/encounters/dnd5e/pcDruid/recovery.js";
+import { afterDruidVitals, afterLiveVitals, borrowsBody } from "shared/domain/encounters/dnd5e/pcDruid/recovery.js";
 import { activeWizardForm, afterWizardVitals } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 
 interface LivePc {
@@ -251,7 +251,7 @@ export interface RestorePoolExtras {
   redo: boolean;
   artificer?: ArtificerReaction[];
   druid?: DruidChange["after"];
-  wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardForms>[1] };
+  wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizards>[1] };
 }
 
 export class PcEncounterAuthority {
@@ -313,9 +313,11 @@ export class PcEncounterAuthority {
 
   readonly wizardChanges: WizardChange[] = [];
 
-  /** A form ends with its owner's consciousness, and a borrowed body with its temporary HP. */
-  updateForms(state: DnD5eEncounterState) {
-    if (state.phase !== "running" || this.selection !== state.id) return;
+  /** A form ends with its owner's consciousness, and a borrowed body with its temporary HP. Returns whoever still has
+   * temporary HP of a body that ended: the board takes those with it. */
+  updateForms(state: DnD5eEncounterState): number[] {
+    const emptied: number[] = [];
+    if (state.phase !== "running" || this.selection !== state.id) return emptied;
     for (const member of state.entityStates) {
       const { templateId, instanceId } = member;
       const pc = this.pcs.get(templateId);
@@ -329,10 +331,12 @@ export class PcEncounterAuthority {
       if (druid) this.druidChanges.push(druid);
       const wizard = wizardChange(templateId, instanceId, pc.row, next);
       if (wizard) this.wizardChanges.push(wizard);
+      if (member.tempHp && borrowsBody(pc.row.play) && !borrowsBody(next)) emptied.push(instanceId);
       pc.row.play = next;
       if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
       pc.playChanged = true;
     }
+    return emptied;
   }
 
   /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */
@@ -345,9 +349,11 @@ export class PcEncounterAuthority {
     // Each class restores its own private fields, in one fixed order, before the counts and the single write below.
     let play = restoreCompanions(current, row.buildRevision, artificer ?? [], redo);
     play = reverseReactionCasts(play, row.buildRevision, wizard?.casts ?? [], redo);
-    play = restoreWizardForms(play, wizard?.state);
+    play = restoreWizards(play, wizard?.state);
     play = restoreDruidState(play, druid);
     if (extras?.companionHidden !== undefined) play = extras.companionHidden ? hideCompanion(play) : showCompanion(play);
+    // A returned item charge is already in the inventory. The open sheets still have to hear of it.
+    if (artificer?.some(use => use.charge)) this.written.add(entityId);
     if (!stands.size && play === current && !druid) return;
     const spent = { ...play.spent };
     for (const [poolId, stand] of stands) setSpentCount(spent, poolId, stand.spent);

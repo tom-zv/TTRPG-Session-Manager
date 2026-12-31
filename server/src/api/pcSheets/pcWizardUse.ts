@@ -4,6 +4,10 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { linked, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { ActiveCast } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { PcBuild, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
+import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
 import { reactionPayment } from "./pcReactionUse.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
@@ -11,12 +15,22 @@ import { commandOnLockedSheet } from "./pcSheetService.js";
 
 const POLYMORPH = "Polymorph";
 
-export function shapeEffect(id: number): Extract<EffectChange, { type: "apply" }> {
+export function shapeEffect(id: number, active?: ActiveCast): Extract<EffectChange, { type: "apply" }> {
   return {
-    type: "apply", source: id, targets: [{ instanceId: id }],
+    type: "apply", source: id, targets: [{ instanceId: id }], ...(active && { active }),
     preset: { name: POLYMORPH, concentration: true, endsWhen: ["sourceDead", "sourceIncapacitated"],
       duration: { kind: "minutes", count: 60, anchor: "source", boundary: "start" } },
   };
+}
+
+/** The board says when this Polymorph is over, as for any cast of it. What is left of its temporary HP goes with the form. */
+async function shapeCast(db: PoolConnection, viewer: PcSheetViewer, build: PcBuild, spellId: PcSpellId, castLevel: number): Promise<ActiveCast | undefined> {
+  const listed = build.spellSources.flatMap(source => source.spells).find(row => row.id === spellId);
+  const row = listed?.spellId && await fetchSpellById(db, listed.spellId, viewer);
+  if (!row) return;
+  const { id, revision, name, source, origin, level, school, concentration, cast } = spellDbToDomain(row.spell, row.tags, viewer);
+  if (!cast?.effect?.endsWithoutTempHp) return;
+  return { spell: { id, revision, name, source, origin, level, school, concentration, cast: { ...cast, effect: { ...cast.effect, losesTempHp: undefined } } }, castLevel, characterLevel: 0, modifier: 0 };
 }
 
 /** Another spell may hold the caster's Concentration by now. Leaving the form must not end it. */
@@ -29,7 +43,7 @@ export async function payForWizard(
   { targetId, command }: Extract<DnD5eEncounterEvent, { type: "useWizard" }>["values"], before: PcSheetRow, effects: RosterState["effects"],
 ) {
   const { templateId } = member;
-  const { locked, input, row, wizardBoard } = await commandOnLockedSheet(db, viewer, templateId, command, { row: before, wizardLive: true });
+  const { locked, input, row, wizardBoard, castLevel } = await commandOnLockedSheet(db, viewer, templateId, command, { row: before, wizardLive: true });
   const authority = input.context.authority;
   if (authority.kind !== "live" || authority.instanceId !== targetId || !row.play || !wizardBoard ||
       member.currentHp !== authority.vitals.currentHp || (member.tempHp ?? 0) !== authority.vitals.tempHp) {
@@ -40,7 +54,8 @@ export async function payForWizard(
   if (shape === "start" && pcIncapacitated({ currentHp: member.currentHp, exhaustion: member.exhaustion ?? 0,
     conditions: member.conditions ?? [] })) throw new Error("A character who cannot concentrate cannot use Shape-Shifter.");
   if (shape === "start" && member.isConcentrating) throw new Error("End the current Concentration on the board before using Shape-Shifter.");
-  const effect = shape === "start" ? shapeEffect(targetId)
+  const effect = shape === "start"
+    ? shapeEffect(targetId, command.kind === "cast" ? await shapeCast(db, viewer, input.build, command.spellId, castLevel ?? 4) : undefined)
     : shape === "end" && holdsShape(effects, targetId) ? { type: "endConcentration", instanceId: targetId } as const : undefined;
   if (effect) events.push({ type: "effect", values: effect });
   if (tempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp } });

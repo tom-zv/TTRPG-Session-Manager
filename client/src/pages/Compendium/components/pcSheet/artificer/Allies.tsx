@@ -132,7 +132,8 @@ function Ally({ desk, ally, index, cannonNumber }: Companion & { cannonNumber?: 
         {!!stats.scores.length && <p>{stats.scores.map((score, at) => `${["STR", "DEX", "CON", "INT", "WIS", "CHA"][at]} ${score} (${signed(stats.checks[at])})`).join(" · ")}</p>}
         <p>{stats.senses}</p>
         {stats.burst && <p>{stats.burst}</p>}
-        {ally.modifications?.map(mod => <p key={mod}>{modifications[mod]}</p>)}
+        {ally.modifications?.map(mod => <p key={mod}>{modifications[mod]}{mod === "Gaunt" ? ` DC ${desk.casting.dc} Wisdom save.`
+          : mod === "Moist" && ` ${Math.max(0, desk.casting.int)} Acid.`}</p>)}
         {!cannon && <p>{servant ? "Acts immediately after you. Command without an action. Otherwise Dodges." :
           "Acts on your turn. Dodges unless commanded or you’re Incapacitated. Can move and react on its own."}</p>}
       </details>

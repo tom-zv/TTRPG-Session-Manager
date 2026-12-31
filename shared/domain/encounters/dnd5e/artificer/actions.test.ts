@@ -6,6 +6,7 @@ import type { DnD5eEntityDetails } from "../entity.js";
 import { applyPcSheetCommand, previewPcSheetCommand, type PcCommandOptions, type PcCommandResult } from "../pcResources.js";
 import { pcSpellMark, pcSpellPlaces, pcSpellPool } from "../pcSpellGrants.js";
 import { pcReconcileSpellGrants } from "../pcAcquire/grants.js";
+import { namedReactions } from "../pcPlayEntries.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet } from "../pcSheet.js";
 import { validatePcSheetCommand } from "../pcSheetValidation.js";
 import { previewWorkshop, reconcileWorkshop } from "./build.js";
@@ -376,6 +377,15 @@ describe("Gear and the daily choices after a rest", () => {
     expect(healed.inventory.items).toMatchObject([{ name: "Torch" }]);
     const night = rest(act(healed, { ...drink, roll: 6 }));
     expect([night.inventory.items, night.play.spent]).toEqual([[], {}]);
+  });
+
+  test("Flash is offered as a reaction only while a counter pays for it, whatever timing its row was given", () => {
+    const sheet = character("Cartographer", 7, [["Flash of Genius", "flash-of-genius", 4]]);
+    const offered = (feature: Partial<PcFeature>) => namedReactions(projectPcSheet({ entity, context: sheet.context, play: sheet.play,
+      build: { ...sheet.build, features: sheet.build.features.map(row => ({ ...row, ...feature })) } })).map(row => row.name);
+    expect(offered({})).toEqual(["Flash of Genius"]);
+    expect(offered({ timing: "reaction" })).toEqual(["Flash of Genius"]);
+    expect(offered({ timing: "reaction", poolIds: [] })).toEqual([]);
   });
 
   test("Flash regains one use on a short rest at 14 and all at 20 only if attuned, and maps are drawn once per Long Rest", () => {

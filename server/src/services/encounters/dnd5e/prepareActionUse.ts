@@ -191,7 +191,7 @@ export async function prepareActionUse(
   const sheetUse: SheetUse = { entityId: member.templateId, pools,
     use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell", costs, ...(spellRecall && { spellRecall }) },
     ...(cast && { cast }) };
-  // What happens on the board can also start, link or end what the caster's class keeps up, on the sheet this has just paid from.
+  // What happens on the board can also end the caster's form, on the sheet this has just paid from.
   const boardConsequences = steps.length > 0 || !!intent.replaces;
   authority.stageCommand(member, before, row, { kind: "reaction", reaction: sheetUse }, { boardConsequences });
   return { plan, sheetUse };

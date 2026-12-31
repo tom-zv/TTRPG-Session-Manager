@@ -70,7 +70,7 @@ describe.skipIf(!hasWizard)("AU Shape-Shifter with the revised Polymorph errata"
     expect([worn(sheet), sheet.vitals.tempHp]).toEqual([undefined, 0]);
     sheet = await made.shift(await made.rest(sheet, "long"));
     sheet = await made.run(sheet, { kind: "setConditions", conditions: [{ id: "stun", name: "Stunned" }], expected: { play: sheet.revisions.play } });
-    expect(worn(sheet)).toBeUndefined();
+    expect([worn(sheet), sheet.vitals.tempHp]).toEqual([undefined, 0]);
     sheet = await made.run(sheet, { kind: "setConditions", conditions: [], expected: { play: sheet.revisions.play } });
     sheet = await made.shift(await made.rest(sheet, "long"));
     sheet = await made.rest(sheet, "short");
@@ -121,6 +121,7 @@ describe.skipIf(!hasWizard)("Shape-Shifter on the player's bound combatant", () 
     expect(board.state.entityStates[0].isConcentrating).toBe(true);
     expect(board.state.entityStates[1].tempHp ?? 0).toBe(0);
     expect(board.state.effects?.applications[0].snapshot.name).toBe("Polymorph");
+    expect(board.state.effects?.applications[0].active?.spell.cast.effect).toMatchObject({ endsWithoutTempHp: true });
     expect(await apply(request)).toMatchObject({ success: false });
     await correct();
     expect(shapeStatus(await app.read())).toEqual([null, 0, 1, 3]);
@@ -135,6 +136,16 @@ describe.skipIf(!hasWizard)("Shape-Shifter on the player's bound combatant", () 
     expect(shapeStatus(await app.read())).toEqual(["Wolf", 6, 0, 2]);
     await correct(true);
     expect(shapeStatus(await app.read())).toEqual([null, 0, 0, 2]);
+    await correct(true);
+    // Incapacitated is the same way out: the form and its temporary HP go together, and come back together.
+    await board.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: 0 }],
+      preset: { name: "Dazed", conditions: [{ name: "incapacitated" }] } } });
+    expect(shapeStatus(await app.read())).toEqual([null, 0, 0, 2]);
+    expect(board.state.entityStates[0].tempHp).toBe(0);
+    expect([board.state.effects?.applications.map(row => row.snapshot.name), board.state.effects?.followUps]).toEqual([["Dazed"], undefined]);
+    await correct(true);
+    expect(shapeStatus(await app.read())).toEqual(["Wolf", 6, 0, 2]);
+    expect(board.state.entityStates[0].tempHp).toBe(6);
   });
 
   test("public armor follows the chosen copy alone across a hit, expiry, player Undo and a new read", async () => {

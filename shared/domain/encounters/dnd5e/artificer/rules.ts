@@ -79,13 +79,13 @@ export function artificerPool(sheet: PcSheet, owner: Artificer, key: string): Pc
   }
 }
 
-/** Build acquires the printed counter without a timing. Keep any timing the player has set. */
-export function withFlashTiming(sheet: PcSheet, features: PcFeature[]): PcFeature[] {
+/** Flash of Genius with the counter that pays for it, or null without one: it is never free, whatever timing its row was given. */
+export function artificerReactions(sheet: PcSheet) {
   const owner = artificerOf(sheet.build);
-  if (!owner || owner.level < 7) return features;
-  const flash = owner.feature("Flash of Genius");
-  if (!flash || flash.timing || !artificerPool(sheet, owner, "flash-of-genius")) return features;
-  return features.map(feature => feature.id === flash.id ? { ...feature, timing: "reaction" } : feature);
+  const flash = owner && owner.level >= 7 ? owner.feature("Flash of Genius") : undefined;
+  if (!owner || !flash) return new Map<PcFeature["id"], PcPoolView[] | null>();
+  const payer = artificerPool(sheet, owner, "flash-of-genius");
+  return new Map([[flash.id, payer ? [payer] : null]]);
 }
 
 export function artificerCasting(sheet: PcSheet, owner: Artificer) {

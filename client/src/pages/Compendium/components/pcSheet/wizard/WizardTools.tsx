@@ -3,7 +3,7 @@ import { FiBookOpen } from "react-icons/fi";
 import type { PcClass, PcClassId, PcSheet, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
 import type { WizardAction, WizardBookAction } from "shared/DTO/pcSheets/wizard.js";
 import { isWizard, wizardClass, wizardFeature, wizardTradition } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
-import { wizardPool, wardPool } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
+import { portentDice, wizardPool, wardPool } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
 import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { wizardSource, wizardSpells, wizardState } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { Button } from "src/components/Button/Button.js";
@@ -24,7 +24,7 @@ function activePower(sheet: PcSheet, entry: PcClass) {
   const state = wizardState(sheet.play, entry);
   const ward = wardPool(sheet, entry);
   if (ward) return "Ward " + ward.current + "/" + ward.capacity;
-  if (state.portent) return state.portent.slice(0, wizardPool(sheet, entry, "portent")?.current ?? 0).join(" · ");
+  if (state.portent) return state.portent.slice(0, portentDice(sheet, entry)?.left ?? 0).join(" · ");
   if (state.surges) return "Power surges " + state.surges;
   const form = activeWizardForm(sheet.build, sheet.play);
   if (form) return form.beast.name;

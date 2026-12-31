@@ -1009,7 +1009,7 @@ test.each([false, true])("Rend Mind shows its three-die price and submits only t
   await user.click(pay);
   const { build, play } = sheet.revisions;
   expect(recorder.runs).toEqual([{ kind: "exchangePool", poolId: rend, payerId: dice, expected: { build, play } }]);
-  await waitFor(() => expect(screen.getByRole("status", { name: "Psionic Energy Dice remaining" })).toHaveTextContent("2 / 12"));
+  await screen.findByRole("button", { name: /^Psionic Energy Dice remaining: 2 of 12/ });
   expect(pay).toBeDisabled();
   expect(screen.getByRole("status", { name: "Rend Mind remaining" })).toHaveTextContent(tce ? "0 / 1" : "1 / 1");
 });
@@ -1099,10 +1099,10 @@ describe("A maneuver paying Superiority Dice", () => {
     expect(recorder.runs).toEqual([]);
   });
 
-  test("one pip press on Ambush is one spend of the pool's ID; Limited uses counts the pool only once Ambush is hidden", async () => {
+  test("one pip press on Ambush is one spend of the pool's ID; Limited uses lists the shared pool whether or not Ambush is hidden", async () => {
     const user = userEvent.setup();
     const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: brakka });
-    expect(limited().queryByText("Superiority Dice")).not.toBeInTheDocument();
+    expect(limited().getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("4 / 4");
     expect(limited().getByText("Second Breath")).toBeInTheDocument();
     await user.click(ambushRow().getByRole("button", { name: "Spend one Superiority Dice use (pip 1)" }));
     expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: dice, amount: 1, expected: expected(brakka) }]);
@@ -1113,7 +1113,7 @@ describe("A maneuver paying Superiority Dice", () => {
     expect(within(screen.getByRole("dialog", { name: "Ambush" })).getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("3 / 4");
     await user.keyboard("{Escape}");
 
-    // Hidden from Actions, Ambush gives its counter back to Limited uses, at the same count.
+    // Hidden from Actions, the counter stays in Limited uses at the same count.
     await user.click(screen.getByRole("button", { name: "Choose actions for Play" }));
     const chooser = within(screen.getByRole("dialog", { name: "Choose actions for Play" }));
     await user.click(chooser.getByRole("checkbox", { name: /Ambush/ }));

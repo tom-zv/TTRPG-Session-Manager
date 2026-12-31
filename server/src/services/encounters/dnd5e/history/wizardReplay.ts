@@ -3,13 +3,13 @@ import { sameJson } from "shared/domain/sameJson.js";
 import type { ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import type { ActionRecord } from "./actionRecord.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
-import type { WizardForms, WizardStand } from "./wizardHistory.js";
+import type { WizardRestore, WizardStand } from "./wizardHistory.js";
 
 /** Stage just the forms and rolls that survive the range, each with what it cost. */
 export function planWizardChanges(
   stands: ReadonlyMap<number, WizardStand> | undefined, ordered: readonly ActionRecord[], replay: FieldReplay,
 ) {
-  const forms: { entityId: number; classId: PcClassId; field: ReplayField; at: number | undefined }[] = [];
+  const forms: { entityId: number; classId: PcClassId; field: ReplayField; restore: WizardRestore }[] = [];
   /** Only the form a range ends on needs its body, not the ones it passes. */
   const bodies = new Map<ReplayField, boolean>();
   const casts: ((out: Map<number, ReactionCast[]>) => void)[] = [];
@@ -66,6 +66,13 @@ export function planWizardChanges(
       const payment = change.use || change.pools.length ? use(entityId) : undefined;
       if (cast && !visitCast(entityId, cast, payment)) return "resource";
       for (const { classId, before, after } of decisions) {
+        if (before.overchannel !== after.overchannel) {
+          const field = replay.field(entityId, "wizard/" + classId + "/overchannel");
+          field.check(!stale.has(entityId));
+          field.walk(stand.overchannels.get(classId), before.overchannel, after.overchannel);
+          if (payment) field.pair(payment);
+          forms.push({ entityId, classId, field, restore: { overchannel: { uses: (replay.redo ? after : before).overchannel } } });
+        }
         if (before.form?.at === after.form?.at) continue;
         const at = (replay.redo ? after : before).form?.at;
         const field = replay.field(entityId, "wizard/" + classId + "/form");
@@ -73,20 +80,20 @@ export function planWizardChanges(
         bodies.set(field, at === undefined || stand.kept.get(classId) === at);
         field.walk(stand.worn.get(classId), before.form?.at, after.form?.at);
         if (payment) field.pair(payment);
-        forms.push({ entityId, classId, field, at });
+        forms.push({ entityId, classId, field, restore: { form: { at } } });
       }
     }
     if (!replay.redo && !visitUse()) return "resource";
   }
   for (const [field, available] of bodies) field.check(available);
   return () => {
-    const wizards = new Map<number, WizardForms>();
+    const wizards = new Map<number, Map<PcClassId, WizardRestore>>();
     const rows = new Map<number, ReactionCast[]>();
     for (const apply of casts) apply(rows);
-    for (const { entityId, classId, field, at } of forms) {
+    for (const { entityId, classId, field, restore } of forms) {
       if (field.kept) continue;
-      const next: WizardForms = wizards.get(entityId) ?? new Map<PcClassId, number | undefined>();
-      wizards.set(entityId, next.set(classId, at));
+      const next = wizards.get(entityId) ?? new Map<PcClassId, WizardRestore>();
+      wizards.set(entityId, next.set(classId, { ...next.get(classId), ...restore }));
     }
     return { wizards, casts: rows };
   };

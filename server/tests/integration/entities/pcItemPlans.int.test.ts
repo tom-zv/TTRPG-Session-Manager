@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
+import { PcSheetSocketEvents } from 'shared/sockets/encounters/socketEvents.js';
 import type { ArtificerAction, ArtificerOptions } from 'shared/DTO/pcSheets/artificer.js';
 import { isToolCantrip } from 'shared/domain/encounters/dnd5e/artificer/rules.js';
 import { knownPlans } from 'shared/domain/encounters/dnd5e/artificer/plans.js';
@@ -18,7 +19,7 @@ import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/
 import encounterService from 'src/api/encounters/encounterService.js';
 import { addEntity, encounterRequest } from '../../fixtures/encounters.js';
 import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
-import { emitWithAck, startSocketServer } from '../../support/socket.js';
+import { emitWithAck, startSocketServer, waitForEvent } from '../../support/socket.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
@@ -667,7 +668,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await level(named('Artificer'), 1);
     const shield = (await list()).items.find(item => item.plans.includes('repulsion-shield'))!;
     await replaceInventory([{ itemId: shield.id, name: 'Twin shields', quantity: 2, equipped: true }]);
-    const { board, reverse, send, playerUse, correction, group, operations } = await workshopBoard(made);
+    const { board, server, reverse, send, playerUse, correction, group, operations } = await workshopBoard(made);
     const use = await playerUse();
     const stack = (await read()).inventory.items[0];
     const action = { type: 'repel', rowId: stack.rowId } as const;
@@ -683,7 +684,12 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await send(reactionMark(board.state, 0, false));
     const second = await use({ ...action, rowId: charged.rowId });
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(2);
+    // Only the item's charge comes back, and the owner's open sheet is told to read it again.
+    const open = await server.connect('/encounter', made.owner.token);
+    expect(await emitWithAck(open, PcSheetSocketEvents.WATCH, { watchId: 'gear', campaignId: made.campaign.id, entityId: made.id })).toEqual({ success: true });
+    const told = waitForEvent(open, PcSheetSocketEvents.CHANGED);
     await reverse(second);
+    expect(await told).toEqual([{ reason: 'sheet' }]);
     expect((await read()).inventory.items[1]).toEqual(charged);
     await reverse(second);
     await command({ kind: 'setCharges', rowId: charged.rowId, current: 1, expected: (await read()).revisions }).expect(200);

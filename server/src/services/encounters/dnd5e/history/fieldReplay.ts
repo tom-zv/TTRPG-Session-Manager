@@ -1,8 +1,7 @@
 import { sameJson } from "shared/domain/sameJson.js";
 import type { ActionReversal } from "./actionRecord.js";
 
-/** A key is local to one character. Save queues include their casting identity,
- * independent clocks their effect. This list is private to the action store. */
+/** A key is local to one character. This list is private to the action store. */
 export interface KeptField {
   entityId: number;
   key: string;
@@ -29,8 +28,7 @@ export class ReplayField {
     if (!matches) this.moved = true;
   }
 
-  /** Keep this value when its owner is kept. An answered save cannot retain the
-   * spell that created it, even when Redo inherits the save's earlier skip. */
+  /** Keep this value when its owner is kept, even when only Redo inherits the owner's earlier skip. */
   dependsOn(owner: ReplayField) {
     if (owner !== this) owner.dependents.add(this);
   }

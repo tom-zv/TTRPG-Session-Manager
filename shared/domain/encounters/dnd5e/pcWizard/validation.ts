@@ -34,7 +34,7 @@ export function wizardChecks(checks: PcValidationChecks) {
     resolveWard: simply("resolveWard"),
     fuelWard: object({ kind: choices("fuelWard"), slot }),
     restore: object({ kind: choices("restore"), slot }),
-    recordPortent: object({ kind: choices("recordPortent"), rolls: list(integer(1, 20), 3, 2) }),
+    recordPortent: object({ kind: choices("recordPortent"), rolls: list(integer(1, 20), 3, 1) }),
     portent: object({ kind: choices("portent"), index: integer(0, 2) }),
     endShape: simply("endShape"), future: simply("future"),
     surges: object({ kind: choices("surges"), count: integer(0, 10) }),

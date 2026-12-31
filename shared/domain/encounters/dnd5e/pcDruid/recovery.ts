@@ -91,6 +91,10 @@ export function restDruid(sheet: PcSheet, rest: Rest, rested: PcPlayState, spent
   if (sheet.play.druid) rested.druid = next;
   if (castsSpell) return { castsSpell: true as const };
 }
+/** Polymorph lends a body with temporary HP of its own. They go when it ends, however it ends. */
+export const borrowsBody = ({ druid, wizards }: PcPlayState) =>
+  druid?.shape?.form === "guardian" || !!wizards?.some(({ form }) => form && !form.ended);
+
 /** Live and persistent changes both pass here. */
 export function afterDruidVitals(play: PcPlayState, incapacitated: boolean, noTemp: boolean, died = false) {
   const old = play.druid;
@@ -126,5 +130,5 @@ export function afterFormCommand(
   const play = change.play ?? sheet.play;
   const next = afterLiveVitals(play, { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp,
     tempHp: play.tempHp, conditions: play.conditions, exhaustion: play.exhaustion }, { conditions: [], deathSaveFailures: 0 });
-  if (next !== play) change.play = next;
+  if (next !== play) change.play = borrowsBody(play) && !borrowsBody(next) ? { ...next, tempHp: 0 } : next;
 }

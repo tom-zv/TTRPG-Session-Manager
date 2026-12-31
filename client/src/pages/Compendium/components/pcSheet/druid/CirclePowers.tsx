@@ -30,6 +30,7 @@ function Land() {
 
 function Moon() {
   const { druid, sheet } = useDruid();
+  const steps = sheet.calculated.pools.find(pool => pool.id === druid.pool("moonlight-step"));
   const { level } = druid;
   return <>
     <p>Wild Shape · through CR {Math.floor(level / 3)} · AC at least {13 + sheet.calculated.abilities.wis.modifier} · {druidTempHp(druid)} temporary HP.</p>
@@ -38,9 +39,9 @@ function Moon() {
     {level >= 10 && <section className={styles.stack}>
       <h3>Moonlight Step <Pool name="moonlight-step" /></h3>
       <p>Teleport up to 30 ft.{level >= 14 && " A willing creature within 10 ft. can come along."}</p>
-      <SlotChoice label="Restore a use" min={2}>{slot =>
+      {!!steps?.spent && <SlotChoice label="Restore a use" min={2}>{slot =>
         <Use action={{ kind: "restoreStep", slot: slot.id }}>{`Trade level ${slot.slotLevel} slot`}</Use>}
-      </SlotChoice>
+      </SlotChoice>}
     </section>}
     {level >= 14 && <p>Improved Lunar Radiance · +2d10 Radiant once per turn on a form’s hit.</p>}
   </>;

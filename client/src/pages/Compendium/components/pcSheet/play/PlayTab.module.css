@@ -1442,6 +1442,10 @@
     height: var(--control-h-lg);
   }
 
+  .counterValueButton {
+    min-height: var(--control-h-lg);
+  }
+
   .segment,
   .chooseOption,
   .headingIconButton,

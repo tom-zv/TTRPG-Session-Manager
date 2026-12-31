@@ -2,7 +2,7 @@ import { createContext } from "react";
 
 /**
  * True inside the GM's encounter sheet reader (a PC read from the live board). It selects the reader's
- * compact Play layout and pool amount entry; the player's quick sheet and the Compendium sheet leave it false.
+ * compact Play layout; the player's quick sheet and the Compendium sheet leave it false.
  */
 export const GmReaderContext = createContext(false);
 

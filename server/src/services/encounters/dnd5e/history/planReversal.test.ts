@@ -15,7 +15,7 @@ import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { PcClassId, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { wizardPlay } from "shared/domain/encounters/dnd5e/pcWizard/fixtures.testSupport.js";
-import { wizardChange, wizardStand } from "./wizardHistory.js";
+import { restoreWizards, wizardChange, wizardStand } from "./wizardHistory.js";
 import { reactionCast, reverseReactionCasts } from "src/api/pcSheets/pcReactionCast.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -192,6 +192,40 @@ test.each(["slot:1", "slot:4"] as const)("keeping %s and its Recall result does 
   if (!redo.ok) throw new Error(redo.reason);
   expect([...redo.pools.get(100)!.keys()]).toEqual([other]);
   expect(reverseReactionCasts(kept, 1, redo.casts.get(100) ?? [], true)).toEqual(after);
+});
+
+test("an Overchannel count travels with the slot that paid for it through Undo, Redo and Rewind", () => {
+  const { context, pay, change, reverse, preview } = paidTable();
+  context.mayReadCast = () => true;
+  let play = wizardPlay({});
+  const stand = () => context.wizards = new Map([[100, wizardStand({ play, buildRevision: 1 })]]);
+  const cast = (slot: PcPoolId, overchannel: number) => {
+    const action = pay(100, slot);
+    const next = wizardPlay({ overchannel });
+    action.wizard = [wizardChange(100, 0, { play, buildRevision: 1 }, next, [], "mark")!];
+    play = next;
+    stand();
+    return action;
+  };
+  const move = (kind: "undo" | "redo" | "rewind", action: ActionRecord) => {
+    const plan = planReversal(context, preview(kind, action));
+    if (!plan.ok) throw new Error(plan.reason);
+    expect(reverse(kind, action).ok).toBe(true);
+    play = restoreWizards(play, plan.wizards.get(100));
+    stand();
+    return play.wizards?.[0]?.overchannel;
+  };
+  const first = cast("slot:1", 1);
+  expect(move("undo", first)).toBeUndefined();
+  expect(move("redo", first)).toBe(1);
+  cast("slot:2", 2);
+  expect(previewReversal(context, "undo", first.operationId)).toMatchObject({ ok: false, reason: "resource" });
+  expect(move("rewind", first)).toBeUndefined();
+  expect(move("redo", first)).toBe(2);
+  // A slot moved by hand stays paid, and so does the count it bought.
+  change(100, "slot:1", 0);
+  change(100, "slot:2", 0);
+  expect(move("rewind", first)).toBe(2);
 });
 
 test("a retained Wizard roll with no pool still needs access and a current choice", () => {

@@ -1,16 +1,19 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FiMinus, FiPlus } from "react-icons/fi";
 import type { PcInventoryRowId, PcPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { pcFighterExchange, pcRelentless, type FighterExchange } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { GmReaderContext, swallowOrphanedTyping } from "../ui/gmReader.js";
+import { swallowOrphanedTyping } from "../ui/gmReader.js";
 import { useCommand } from "../useCommand.js";
 import { counterText, usesLeft } from "./counterText.js";
 import { Tireless } from "./Tireless.js";
 import castStyles from "./CastPopover.module.css";
 import styles from "./PlayTab.module.css";
+
+/** Up to this many uses are pressed one at a time. A larger counter also takes a typed amount. */
+export const MAX_PIPS = 8;
 
 /** `unlimited`: the uses have no limit now, so the count below is not shown and nothing is spent. */
 export type CounterValue = { current: number; capacity: number; unlimited?: true };
@@ -72,7 +75,7 @@ function sizedCommand(command: PcSheetCommand | undefined, amount: number, value
   return undefined;
 }
 
-/** The GM reader's typed amount: choose how many to spend or restore and see what is left before sending. */
+/** A typed amount: choose how many to spend or restore and see what is left before sending. */
 function AmountEntry({ label, value, canSpend, canRestore, notice, onSend, onClose }: {
   label: string; value: CounterValue; canSpend: boolean; canRestore: boolean; notice?: string;
   onSend: (which: "spend" | "restore", amount: number) => void; onClose: () => void;
@@ -122,7 +125,6 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend: spendOn
   const amountRef = useRef<HTMLButtonElement>(null);
   const intended = useRef<{ which: "spend" | "restore"; playRevision: number } | null>(null);
   const value = read(sheet);
-  const gm = useContext(GmReaderContext);
   const [typing, setTyping] = useState(false);
 
   const spendCommand = spend?.(sheet);
@@ -208,7 +210,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend: spendOn
             <FiMinus aria-hidden="true" />
           </button>
         )}
-        {gm && value && (spend || restore) ? (
+        {value && value.capacity > MAX_PIPS && (spend || restore) ? (
           <button ref={amountRef} type="button" className={styles.counterValueButton} aria-expanded={typing} aria-label={`${label} remaining: ${value.current} of ${value.capacity}. Enter an amount`}
             disabled={command.blocked} onClick={() => setTyping(open => !open)}>
             {value.current} / {value.capacity}

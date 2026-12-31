@@ -5,7 +5,7 @@ import type {
 import type { PcReaction, ReactionCost, ReactionUse } from "../../../DTO/pcSheets/reactions.js";
 import { drakeReaction } from "./pcDrakewarden.js";
 import { paladinActions } from "./pcPaladin/reactions.js";
-import { withFlashTiming } from "./artificer/rules.js";
+import { artificerReactions } from "./artificer/rules.js";
 import { pcRecallText } from "./pcSpellRecall.js";
 import { pcCastingRows } from "./pcClassPreparations.js";
 import { buildSpellLookup, resolveSpell, type SpellRef, type SpellSummary } from "../../dnd5e/spell.js";
@@ -82,20 +82,22 @@ const drawnBy = (attack: PcAttack, feature: PcFeature) =>
 export const featuresInAttacks = (build: PcBuild): ReadonlySet<PcFeatureId> =>
   new Set(build.features.filter(feature => build.attacks.some(attack => drawnBy(attack, feature))).map(feature => feature.id));
 
+/** Reactions the rules print, each with the counters that pay for it. Null: it has a price and nothing pays it, so it is not offered. */
+const printedReactions = (sheet: PcSheet) => new Map([...monkReactions(sheet), ...artificerReactions(sheet)]);
+
 /**
  * Everything that can sit in Actions: attacks, the spells ready to cast, and timed features. Attacks and
  * features show by default. So do bonus-action and reaction spells: they are few and the easiest to
  * forget on a turn. Other spells wait for the player to pick them.
  */
 export function actionEntries(
-  sheet: PcSheet, entries: PcFeature[], catalogCastingTime?: (spell: PcSpellView) => string | undefined,
+  sheet: PcSheet, features: PcFeature[], catalogCastingTime?: (spell: PcSpellView) => string | undefined,
 ): ActionEntry[] {
   const { attacks, spells } = sheet.calculated;
-  const features = withFlashTiming(sheet, entries);
-  const covered = featuresInAttacks(features === entries ? sheet.build : { ...sheet.build, features });
-  const monk = monkReactions(sheet);
+  const covered = featuresInAttacks(sheet.build);
+  const printed = printedReactions(sheet);
   const timed = drakeReaction(sheet, paladinActions(sheet, features)).filter(feature => {
-    const payers = monk.get(feature.id);
+    const payers = printed.get(feature.id);
     return payers !== null && (payers || (feature.timing && !covered.has(feature.id)));
   });
   const named = new Set([...attacks, ...timed].map(entry => entry.name.trim().toLowerCase()));
@@ -115,7 +117,7 @@ export function actionEntries(
         return { ...entry(`spell:${spell.sourceId}:${spell.id}`, spell.name, suggested), kind: "spell", timing, spell };
       }),
     ...timed.map((feature): ActionEntry => ({ ...entry(feature.id, feature.name, true), kind: "feature",
-      timing: monk.has(feature.id) ? "reaction" : feature.timing ?? "other", feature })),
+      timing: printed.has(feature.id) ? "reaction" : feature.timing ?? "other", feature })),
   ];
 }
 
@@ -133,7 +135,7 @@ export function entrySpell(sheet: PcSheet, entry: ActionEntry): PcSpellView | un
 /** The counters a feature's reaction spends one use of, or an attack's through its feature. */
 export function linkedPools(sheet: PcSheet, entry: ActionEntry): PcPoolView[] {
   if (entry.kind === "feature") {
-    const payers = monkReactions(sheet).get(entry.feature.id);
+    const payers = printedReactions(sheet).get(entry.feature.id);
     if (payers) return payers;
   }
   const ids = entry.kind === "spell" ? [] : entry.feature?.poolIds ?? [];

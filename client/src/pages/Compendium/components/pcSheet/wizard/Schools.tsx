@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "src/components/Button/Button.js";
 import { divinationSlots } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
-import { wardMaximum, wardPool } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
+import { portentDice, wardMaximum, wardPool } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
 import { Group, NumberField, PaySlot, signed, usesLeft, type WizardPanel } from "./controls.js";
 import styles from "./Wizard.module.css";
 
@@ -29,19 +29,20 @@ export function Abjurer({ panel }: { panel: WizardPanel }) {
 }
 
 function Portent({ panel }: { panel: WizardPanel }) {
-  const { state, pool, locked, run } = panel;
-  const counter = pool("portent");
+  const { state, locked, run } = panel;
+  const dice = portentDice(panel.sheet, panel.entry);
   const [rolls, record] = useState<number[]>(state.portent ?? []);
   const [editing, edit] = useState(!state.portent);
-  if (!counter) return null;
-  const complete = Array.from({ length: counter.capacity }, (_, index) => rolls[index] ?? Number.NaN);
+  if (!dice) return null;
+  const { count, left, pool } = dice;
+  const complete = Array.from({ length: count }, (_, index) => rolls[index] ?? Number.NaN);
   const valid = complete.every(value => Number.isInteger(value) && value >= 1 && value <= 20);
   const save = async () => {
     if (valid && await run({ kind: "recordPortent", rolls: complete }, "Portents recorded.")) edit(false);
   };
-  return <Group title={(panel.has("greaterPortent") ? "Greater Portent" : "Portent") + " · " + counter.current + " left"}>
+  return <Group title={(panel.has("greaterPortent") ? "Greater Portent" : "Portent") + " · " + left + " left"}>
     <p>Replace your own or a visible creature’s D20 Test before the roll. Once per turn.</p>
-    {editing && !counter.spent ? <>
+    {editing && !pool.spent ? <>
       <p>Record physical dice here. The sheet rolls new portents on a Long Rest.</p>
       <div className={styles.row}>
         {complete.map((roll, index) => <NumberField key={index} label={"d20 #" + (index + 1)} min={1} max={20}
@@ -49,11 +50,11 @@ function Portent({ panel }: { panel: WizardPanel }) {
       </div>
       <Button disabled={!valid || locked} onClick={() => void save()}>Save rolls</Button>
     </> : <div className={styles.row}>
-      {state.portent?.map((roll, index) => <Button key={index} disabled={locked || index >= counter.current}
+      {state.portent?.map((roll, index) => <Button key={index} disabled={locked || index >= left}
         onClick={() => void run({ kind: "portent", index }, "Use " + roll + " instead of rolling.")}>
-        {index >= counter.current ? "Used " : "Use "}{roll}
+        {index >= left ? "Used " : "Use "}{roll}
       </Button>)}
-      {!counter.spent && <Button variant="ghost" onClick={() => edit(true)}>Record my dice</Button>}
+      {!pool.spent && <Button variant="ghost" onClick={() => edit(true)}>Record my dice</Button>}
     </div>}
   </Group>;
 }

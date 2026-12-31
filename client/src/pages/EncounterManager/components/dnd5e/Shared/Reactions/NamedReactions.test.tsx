@@ -319,14 +319,15 @@ test("All reactions in Play opens that reader at the full group for a look, with
   expect(await names()).toHaveLength(4);
 });
 
-test("with every reaction hidden the group and its count stay, and the counter of a shown one appears once", async () => {
+test("with every reaction hidden the group and its count stay, and two shown ones share one counter beside the one under Limited uses", async () => {
   sheet = reactiveNeris({}, { playChoices: { actions: { riposte: false, intercept: false, ward: false, "warding-two": false,
     [`spell:${NERIS_IDS.wizardSource}:${NERIS_IDS.shield}`]: false } } });
   const { user } = await board([neris()], { opened: 0 });
   expect(await names()).toEqual([]);
   await user.click(within(await group()).getByRole("button", { name: "Show all 5 reactions" }));
   expect(await names()).toHaveLength(5);
-  expect(screen.getAllByRole("group", { name: /Magical Cunning/ })).toHaveLength(1);
+  expect(within(await group()).getAllByRole("group", { name: /Magical Cunning/ })).toHaveLength(1);
+  expect(screen.getAllByRole("group", { name: /Magical Cunning/ })).toHaveLength(2);
 });
 
 test("what is left shows only from the open, current sheet and goes at once with the connection", async () => {

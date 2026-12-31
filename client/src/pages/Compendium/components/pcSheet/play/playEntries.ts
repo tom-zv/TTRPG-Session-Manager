@@ -10,9 +10,13 @@ export type LimitedEntry = PlayEntry & (
   | { kind: "slots"; slots: PcPoolView[] }
 );
 
+/** A counter that several features draw on belongs to none of their rows, so Limited uses always lists it by name. */
+export const isShared = (build: PcBuild, poolId: PcPoolId) =>
+  build.features.filter(feature => feature.poolIds?.includes(poolId)).length > 1;
+
 /** Pools a shown Actions row already counts. Hiding that row gives its counter back to Limited uses. */
-export const poolsInActions = (entries: ActionEntry[]): ReadonlySet<PcPoolId> =>
-  new Set(entries.flatMap(entry => entry.shown && entry.kind !== "spell" ? entry.feature?.poolIds ?? [] : []));
+export const poolsInActions = (build: PcBuild, entries: ActionEntry[]): ReadonlySet<PcPoolId> =>
+  new Set(entries.flatMap(entry => entry.shown && entry.kind !== "spell" ? entry.feature?.poolIds ?? [] : []).filter(id => !isShared(build, id)));
 
 /** Everything Limited uses can count: pools, carried charges and the spell-slot summary. */
 export function limitedEntries(sheet: PcSheet, inActions?: ReadonlySet<PcPoolId>): LimitedEntry[] {

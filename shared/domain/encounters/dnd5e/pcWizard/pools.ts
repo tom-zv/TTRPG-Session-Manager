@@ -19,6 +19,17 @@ export function wizardPool(sheet: PcSheet, entry: PcClass, key: WizardCounter): 
   return feature && linkedPayer(sheet, feature, casts ? "manifest-mind-spellcasting" : counters[key]);
 }
 
+/** What the feature prints, whatever its counter was set to. */
+export const portentMaximum = (build: PcBuild, entry: PcClass) => wizardFeature(build, entry, "greaterPortent") ? 3 : 2;
+
+/** The dice of one Long Rest and how many are left. A counter set by hand can lower them, never add any. */
+export function portentDice(sheet: PcSheet, entry: PcClass) {
+  const pool = wizardPool(sheet, entry, "portent");
+  if (!pool) return;
+  const count = Math.min(pool.capacity, portentMaximum(sheet.build, entry));
+  return { pool, count, left: Math.max(0, count - pool.spent) };
+}
+
 /** A real slot, not a feat's counter restricted to its own list. */
 export function wizardSlots(sheet: PcSheet, minimum = 1) {
   return sheet.calculated.pools.filter(pool => (pool.kind === "pact" || pool.kind === "slot") && !pool.slotFor && (pool.slotLevel ?? 0) >= minimum);

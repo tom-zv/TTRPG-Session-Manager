@@ -5,7 +5,7 @@ import { wizardStone } from "./stone.js";
 import { wizardWriting } from "./writing.js";
 import { wizardFeature, type WizardFeature } from "./features.js";
 import { inBook, unavailable, wizardSpells, wizardState, withWizard, type WizardPlan } from "./state.js";
-import { wardPool, wizardPool, wizardSlots, wizardSpend, type WizardCounter } from "./pools.js";
+import { portentDice, wardPool, wizardPool, wizardSlots, wizardSpend, type WizardCounter } from "./pools.js";
 import { divinationSlots } from "./cast.js";
 
 export const wizardRecharge = {
@@ -51,20 +51,20 @@ export function wizardAction(sheet: PcSheet, entry: PcClass, action: WizardActio
       return { change: { play: wizardSpend(wizardSpend(play, slot), ward, -Math.min(ward.spent, slot.slotLevel! * 2)) } };
     }
     case "recordPortent": {
-      const tracker = pool("portent");
-      if (!tracker || tracker.spent || action.rolls.length !== tracker.capacity || action.rolls.some(roll => !(Number.isInteger(roll) && roll >= 1 && roll <= 20))) {
+      const dice = portentDice(sheet, entry);
+      if (!dice || dice.pool.spent || action.rolls.length !== dice.count || action.rolls.some(roll => !(Number.isInteger(roll) && roll >= 1 && roll <= 20))) {
         return unavailable("Record one d20 for each Portent before spending any.");
       }
       return save({ portent: [...action.rolls] });
     }
     case "portent": {
-      const tracker = pool("portent");
+      const dice = portentDice(sheet, entry);
       const next = take("portent");
-      if (!tracker || !next || !state.portent || action.index >= tracker.current || !state.portent[action.index]) return unavailableNow();
+      if (!dice || !next || !state.portent || action.index >= dice.left || !state.portent[action.index]) return unavailableNow();
       // Used dice follow the remaining dice, in reverse use order. A manual pool correction restores the last one.
       const rolls = [...state.portent];
       const [chosen] = rolls.splice(action.index, 1);
-      rolls.splice(tracker.current - 1, 0, chosen);
+      rolls.splice(dice.left - 1, 0, chosen);
       return save({ portent: rolls }, next);
     }
     case "surges":

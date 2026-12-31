@@ -1,6 +1,6 @@
 import type { PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { isWizard, wizardFeature } from "./features.js";
-import { wizardPool, wizardSpend } from "./pools.js";
+import { portentDice, wizardPool, wizardSpend } from "./pools.js";
 import { insufficient, wizardSpells, wizardState, withWizard, type WizardPlan } from "./state.js";
 
 /** Called only after the ordinary rest and its payments have been checked, including an interrupted Long Rest's short benefit. */
@@ -25,8 +25,8 @@ export function wizardRest(sheet: PcSheet, rest: Extract<PcRest, { completed: tr
       state.lost = state.lost?.flatMap(row => row.rests > 1 ? [{ ...row, rests: row.rests - 1 }] : []);
       if (state.future && play.exhaustion < sheet.play.exhaustion) state.future--;
       if (!state.future) delete state.future;
-      const portent = wizardPool(sheet, entry, "portent");
-      state.portent = portent && rollDie ? Array.from({ length: portent.capacity }, () => rollDie(20)) : undefined;
+      const portent = portentDice(sheet, entry);
+      state.portent = portent && rollDie ? Array.from({ length: portent.count }, () => rollDie(20)) : undefined;
     } else if (rest.arcaneRecovery?.classId === entry.id) {
       if (state.missing?.length && !wizardSpells(sheet, entry).some(row => row.inSpellbook)) {
         return insufficient("Recover or replace your book before using Arcane Recovery.");

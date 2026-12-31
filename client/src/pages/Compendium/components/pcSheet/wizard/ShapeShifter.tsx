@@ -71,7 +71,7 @@ export function ShapeShifter({ panel }: { panel: WizardPanel }) {
     {form ? <>
       <p>{form.beast.source} · CR {rating(form.beast.cr)} · AC {sheet.calculated.ac.total} · {movement(form.beast)}</p>
       <p>Retain mental scores, memories, speech, proficiencies, class features and feats. Gear is melded. Cast only Transmutations without priced or consumed materials.</p>
-      <p>Concentration · up to 1 hour. Losing all Temporary HP ends the spell.</p>
+      <p>Concentration · up to 1 hour. The form ends when you have no Temporary HP left or are Incapacitated.{sheet.context.authority.kind === "live" && " The board then says that Polymorph is over."}</p>
       {needsBoard && <p>Use the encounter board to end this spell.</p>}
       <Button disabled={locked || needsBoard} onClick={() => void run({ kind: "endShape" }, "Shape-Shifter ended.")}>
         End form · lose {sheet.vitals.tempHp} Temporary HP

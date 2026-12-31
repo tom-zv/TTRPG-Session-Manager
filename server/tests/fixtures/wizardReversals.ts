@@ -11,7 +11,7 @@ import type { PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { shapeEffect } from "src/api/pcSheets/pcWizardUse.js";
 import { effectReplay } from "src/services/encounters/dnd5e/dnd5eRequestExecutor.js";
 import type { ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
-import { restoreWizardForms, wizardChange, wizardStand, type WizardStand } from "src/services/encounters/dnd5e/history/wizardHistory.js";
+import { restoreWizards, wizardChange, wizardStand, type WizardStand } from "src/services/encounters/dnd5e/history/wizardHistory.js";
 import { recordMove, type ReversalScenario } from "../support/reversalSequences.js";
 import { combatProfile, damage, encounterEntity, encounterState } from "./encounters.js";
 
@@ -74,7 +74,7 @@ export function wizardReversals(): ReversalScenario {
       yield ["fell", move(table, [damage(0, wolf.hp)])];
       yield ["turn", move(table, [{ type: "nextTurn", values: {} }])];
     },
-    apply: (current, plan) => sheet(current, restoreWizardForms(play(current), plan.wizards.get(pc)), plan.pools.get(pc)?.get(slot)),
+    apply: (current, plan) => sheet(current, restoreWizards(play(current), plan.wizards.get(pc)), plan.pools.get(pc)?.get(slot)),
     fields: table => ({ "100/pool/slot:4": balance(table), "100/wizard/arcane/form": worn(table) }),
     // The first Beast is gone once another was cast. A longer range keeps the newer form with its slot.
     pairedWithSkip: (_key, skips) => skips.has("100/wizard/arcane/form"),

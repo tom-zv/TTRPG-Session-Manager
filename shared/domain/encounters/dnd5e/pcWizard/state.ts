@@ -2,7 +2,7 @@ import type { PcBuild, PcClass, PcPlayState, PcSheet, PcSpell, PcSpellSource, Pc
 import type { WizardState } from "shared/DTO/pcSheets/wizard.js";
 import type { PcCommandResult } from "../pcResources.js";
 import { sameJson } from "../../../sameJson.js";
-import { WARD_PREFIX, wardId } from "./pools.js";
+import { portentMaximum, WARD_PREFIX, wardId } from "./pools.js";
 import { isWizard, wizardClass, wizardFeature, type WizardFeature } from "./features.js";
 
 export type WizardFailure = Extract<PcCommandResult, { ok: false }>;
@@ -15,7 +15,7 @@ export const insufficient = (message: string): WizardFailure => ({
   ok: false, issue: { kind: "conflict", reason: "resource", message, domain: "play" },
 });
 
-export function wizardState(play: PcPlayState, entry: PcClass): WizardState {
+export function wizardState(play: PcPlayState, entry: Pick<PcClass, "id">): WizardState {
   return play.wizards?.find(row => row.classId === entry.id) ?? { classId: entry.id };
 }
 
@@ -90,7 +90,7 @@ export function reconcileWizards(build: PcBuild, stored: PcPlayState): PcPlaySta
     for (const [field, feature] of Object.entries(requires)) {
       if (field in state && !wizardFeature(build, entry, feature)) delete state[field as keyof WizardState];
     }
-    if (state.portent) state.portent = state.portent.slice(0, wizardFeature(build, entry, "greaterPortent") ? 3 : 2);
+    if (state.portent) state.portent = state.portent.slice(0, portentMaximum(build, entry));
     if (state.lost) state.lost = state.lost.map(row => ({ ...row, spells: row.spells.filter(id => books.has(id)) })).filter(row => row.spells.length);
     play = withWizard(play, state);
   }

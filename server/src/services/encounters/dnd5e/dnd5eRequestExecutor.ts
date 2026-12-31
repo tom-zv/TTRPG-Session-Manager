@@ -690,17 +690,18 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         this.assertAllowedInPhase(requested);
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
         const clock = scheduleClock(this.state);
-        // Snapshot the roster once. Vitals can change in place during a hit.
         const processConsequences = requested.type !== "history" && requested.type !== "reviewDamage" && requested.type !== "useAction";
-        const tracked = this.pcAuthority && processConsequences ? rosterState(this.state) : undefined;
-        const before = tracked && { ...tracked, entityStates: tracked.entityStates.map(member => ({ ...member })) };
         const applied = this.applyRequested(requested);
         // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
         // Each reviewed hit, and each step of a use, already came through this method. Its settlement only records
-        // the outcomes. Running this pass on the outer request would add a second save.
+        // the outcomes.
         if (processConsequences) {
-            this.pcAuthority?.updateForms(this.state);
-            if (before) this.pcAuthority?.updateBeasts(this.state);
+            for (const targetId of this.pcAuthority?.updateForms(this.state) ?? []) {
+                const event: DnD5eEncounterEvent = { type: "setTempHp", values: { targetId, tempHp: 0 } };
+                this.applyEvent(event);
+                applied.push(event);
+            }
+            this.pcAuthority?.updateBeasts(this.state);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
             const answers = requested.type === "advanceTurn" ? this.reminderAnswers(requested.values) : [];
             if (passed.length) {

@@ -37,7 +37,7 @@ import { RangersCompanion } from "../ranger/RangersCompanion.js";
 import { DrakeCompanion } from "../ranger/DrakeCompanion.js";
 import { PlayChooser } from "./PlayChooser.js";
 import type { ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
+import { isShared, limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
 import { PlayViewContext, PlayViewMenu } from "./PlayViewMenu.js";
 import { ChooseFeatures, PlayFeatureChips, usePlayFeatures } from "./PlayFeatures.js";
 import { ConvertSlots } from "./ConvertSlots.js";
@@ -366,11 +366,11 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       </button>
     ),
   } : undefined;
-  // The GM reader counts a shared pool once: on the first drawn action row that carries it, else under Limited uses.
+  // The GM reader counts a feature's own pool once: on the first drawn action row that carries it, else under Limited uses.
   const poolOwners = gm ? renderedPoolOwners(sheet, shownActions.visible) : undefined;
-  const limitedChoices = limitedEntries(sheet, variant === "quick" && !gm ? undefined : poolsInActions(actionChoices));
+  const limitedChoices = limitedEntries(sheet, variant === "quick" && !gm ? undefined : poolsInActions(sheet.build, actionChoices));
   const drawnLimited = poolOwners
-    ? limitedChoices.filter(entry => entry.kind !== "pool" || !poolOwners.has(entry.pool.id))
+    ? limitedChoices.filter(entry => entry.kind !== "pool" || !poolOwners.has(entry.pool.id) || isShared(sheet.build, entry.pool.id))
     : limitedChoices;
   const shownLimited = useHiddenEntries(drawnLimited, "limited uses");
   const [scoresOpen, setScoresOpen] = usePcSheetFrameState("play.scores", false);

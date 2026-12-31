@@ -40,9 +40,8 @@ test("a filled pip spends one use, an empty pip restores one, and focus stays on
 test.each([[0, true], [9, false]])("capacity %i uses the stepper and enforces its bounds", (capacity, restoreDisabled) => {
   renderSheet(<PipCounter {...binding} label={label} read={() => ({ current: 0, capacity })} />, { sheet: nerisVoss });
 
-  expect(remaining()).toHaveTextContent(`0 / ${capacity}`);
   const group = within(screen.getByRole("group", { name: label }));
-  expect(group.getAllByRole("button")).toHaveLength(2);
+  expect(group.getByText(`0 / ${capacity}`)).toBeInTheDocument();
   expect(group.getByRole("button", { name: `Spend one ${label} use` })).toBeDisabled();
   expect(group.getByRole("button", { name: `Restore one ${label} use` })).toHaveProperty("disabled", restoreDisabled);
 });

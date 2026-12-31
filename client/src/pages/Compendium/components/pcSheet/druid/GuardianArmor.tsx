@@ -20,7 +20,7 @@ export function GuardianArmor() {
     </div>
     <p>{form.size} · {movement(calculated.speeds)} · Concentration, up to 1 hour</p>
     {sheet.vitals.tempHp > 0 && <p>Ending this spell removes your {sheet.vitals.tempHp} temporary HP.</p>}
-    <p>Ends when you run out of temporary HP. You keep INT, WIS and CHA. You can’t speak or cast spells.</p>
+    <p>Ends when you run out of temporary HP or are Incapacitated.{sheet.context.authority.kind === "live" && " End the spell’s effect on the board."} You keep INT, WIS and CHA. You can’t speak or cast spells.</p>
     <BeastDetails beast={form} active />
   </section>;
   if (!hide || !rank) return <p>Wear and attune the Hide of the Feral Guardian.</p>;
