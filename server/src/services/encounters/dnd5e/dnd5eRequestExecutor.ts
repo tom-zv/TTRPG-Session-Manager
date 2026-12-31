@@ -17,7 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { changeSchedule, dueReminders, passedReminders, samePlan, scheduleClock, scheduleOf, scheduleRefusalText, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
-import { isSpent, spendStatus, type SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { isSpent, spendLabel, spendStatus, type SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
@@ -485,9 +485,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const db = this.transaction as PoolConnection;
             if (action.values.proposalRevision !== undefined && !this.isGm) throw new Error("The GM resolves this action.");
             // Direct uses are asked too, so none can take the ID of somebody's pending submission.
+            const { actor, spends } = action.values.intent;
+            if (spends && !this.sawSpends(actor.instanceId, spends.kind, spends.seen)) {
+                throw new Error(`Something else took the ${spendLabel(spends.kind).toLowerCase()} meanwhile, or a new turn began. Nothing was spent. Look again before you use this.`);
+            }
             const approval = await approveProposal(db, this.state, this.profiles, this.campaign.id, action.values);
             const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
             const prepared = await prepareActionUse(db, this.state, this.profiles, this.pcAuthority, viewer, action.values, approval);
+            // Whatever its sender lets it take instead, it still is a Reaction.
+            if (prepared.plan.use.spends === "reaction") this.checkReaction(actor.instanceId);
             this.reviewer = user;
             this.usePlan = prepared.plan;
             this.actionUse = prepared.plan.record;

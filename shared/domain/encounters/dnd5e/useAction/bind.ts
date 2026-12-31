@@ -7,8 +7,10 @@ import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import { castingTools } from "../artificer/casting.js";
 import type { ActiveCast, CastSpell, EffectApplication } from "../combat/effectsState.js";
 import { endsWithMore } from "../combat/followUps.js";
+import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
+import { pcCastTiming } from "../pcCastingTime.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import type { CastScale } from "./amounts.js";
 import { laterMoments, stepsOf } from "./resolve.js";
@@ -26,6 +28,8 @@ export interface BoundUse extends CastScale {
   concentration: boolean;
   /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
   command: PcSheetCommand | null;
+  /** What it takes of a turn, as printed. Null for a longer casting, one whose time is unknown, and one marked before. */
+  spends: TurnKind | null;
 }
 
 export type Binding = { ok: true; use: BoundUse } | { ok: false; message: string };
@@ -78,7 +82,7 @@ function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
   }
   const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }) };
   const result = askSheet(sheet, command, marked);
-  if (result.ok && result.cast) return { ok: true, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
+  if (result.ok && result.cast) return { ok: true, casting, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
   const pool = poolOf(sheet, casting);
   if (pool && !marked && pool.current < 1) {
     // The sheet's own words are about any counter. Here it is one person's slot.
@@ -97,7 +101,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   }
   const paid = pay(sheet, copy, payment);
   if (!paid.ok) return paid;
-  const { castLevel, command } = paid;
+  const { casting, castLevel, command } = paid;
   const known = source.spell ? spell ?? undefined : undefined;
   // The spell and its slot decide, never the part that one target gets.
   const preset = known && spellEffectPreset(known, { castLevel });
@@ -105,6 +109,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
     name: copy.name, cast: known?.cast ?? { steps: [] }, ...(known && { spell: known }), command,
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     concentration: !!(preset ?? known ?? copy.details)?.concentration,
+    spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed: known }).spends,
   } };
 }
 
@@ -135,7 +140,7 @@ function bindFeature(sheet: PcSheet, { featureId }: Source<"feature">, { payment
   const result = askSheet(sheet, command, payment.marked);
   if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
   return { ok: true, use: { name: feature.name, cast: FEATURES[row.resourceKey](owner.level), command: payment.marked ? null : command,
-    level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false } };
+    spends: payment.marked ? null : timingSpends(feature.timing), level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false } };
 }
 
 /** The dice as printed, `2d6+4`, or the flat number. */
@@ -166,7 +171,7 @@ export function creatureCast(action: { name: string; description: string }): Pic
 export function bindCreature({ role, actions = [] }: UseCreature, { section, name }: Source<"creatureAction">): Binding {
   const [action, other] = actions.filter(row => row.actionType === section && row.name === name);
   if (role === "pc" || !action || other) return refuse("This action is no longer on the stat block.");
-  return { ok: true, use: { name, ...creatureCast(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null } };
+  return { ok: true, use: { name, ...creatureCast(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: timingSpends(section) } };
 }
 
 /** What an effect keeps of the cast that left it. Nothing for a spell that has no more to do or to say. */
@@ -183,7 +188,7 @@ export function bindLaterStep(app: Pick<EffectApplication, "active" | "source"> 
   if (!active || app?.source !== actor.instanceId) return refuse("This spell is no longer active.");
   if (payment.kind !== "none" || !stepsOf(active.spell.cast, source).length) return refuse("The spell does not do this. Open it again.");
   const { spell, ...numbers } = active;
-  return { ok: true, use: { ...numbers, name: spell.name, spell, cast: spell.cast, level: spell.level, concentration: false, command: null } };
+  return { ok: true, use: { ...numbers, name: spell.name, spell, cast: spell.cast, level: spell.level, concentration: false, command: null, spends: timingSpends(source.kind === "laterStep" ? source.moment : undefined) } };
 }
 
 /** The same reading on both sides. `spell` is the Compendium spell the source names, as this viewer may read it. */

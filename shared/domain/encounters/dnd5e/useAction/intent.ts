@@ -2,6 +2,8 @@ import { STANDARD_CONDITIONS } from "../../../dnd5e/effects/conditionRules.js";
 import { LATER_MOMENTS } from "../../../dnd5e/spellCast.js";
 import { isRecord, list, nullable, object, oneOf, optional, variants, when, whole, type Check } from "../../../shapeChecks.js";
 import { knownDefenseFacts } from "../combat/damageRequest.js";
+import { TURN_KINDS } from "../combat/turnSpends.js";
+import type { ProposalCommand } from "../../../../DTO/actionProposals.js";
 import type { UseActionRequest, UseIntent } from "./types.js";
 
 /** A crowded area, or a spell with many darts. */
@@ -60,6 +62,8 @@ const addedResult = variants("kind", {
   end: added(pick),
 });
 
+const spends = object({ kind: oneOf(...TURN_KINDS), seen: object({ start: id, count: id }) });
+
 const held = object({
   source: id, manual: oneOf(true, false),
   applications: list(object({ id, recipients: list(id, 0, MAX_USE_ROWS) }), 0, 100),
@@ -69,7 +73,7 @@ const answers = {
   rows: list(row, 0, MAX_USE_ROWS), totals: list(object({ step, result: step, amount, damageType: optional(damageType) }), 0, 100),
   effect: nullable(effect), added: list(addedResult, 0, MAX_USE_ROWS),
 };
-const intent = object({ runId: uuid, actor: member, source, payment, replaces: optional(held), ...answers });
+const intent = object({ runId: uuid, actor: member, source, payment, spends: optional(spends), replaces: optional(held), ...answers });
 
 const defense: Check = object({ step, facts: (value, path) => when(isRecord(value) && typeof value.targetId === "number" && knownDefenseFacts(value, value.targetId), path, "Expected known defenses.") });
 const request = object({
@@ -80,4 +84,6 @@ const request = object({
 /** Sizes and shapes alone. Whether an intent fits its spell is for `resolveUse`. */
 export const isUseIntent = (value: unknown): value is UseIntent => !intent(value, "").length;
 export const isUseAnswers = (value: unknown): value is Pick<UseIntent, "rows" | "totals" | "effect" | "added"> => !object(answers)(value, "").length;
+const sentTurn = nullable(object({ id, start: id }));
+export const isSentTurn = (value: unknown): value is Extract<ProposalCommand, { kind: "send" }>["turn"] => !sentTurn(value, "").length;
 export const isUseActionRequest = (value: unknown): value is UseActionRequest => !request(value, "").length;

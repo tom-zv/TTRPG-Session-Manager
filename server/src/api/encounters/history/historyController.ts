@@ -1,6 +1,6 @@
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import { isPlainObject } from "shared/domain/encounters/settings.js";
-import { isUseAnswers, isUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
+import { isSentTurn, isUseAnswers, isUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import type { Request, Response, NextFunction } from "express";
 import { isSupportedSystem } from "shared/domain/encounters/coreEncounter.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
@@ -64,9 +64,9 @@ function proposalCommand(body: unknown): ProposalCommand {
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) throw invalid();
   if (kind === "withdraw") return { kind, useId, revision };
   if (kind === "send") {
-    const { intent } = body;
-    if (!isUseIntent(intent) || typeof controllerRevision !== "number" || !Number.isSafeInteger(controllerRevision) || controllerRevision < 0) throw invalid();
-    return { kind, useId, revision, intent, controllerRevision };
+    const { intent, turn } = body;
+    if (!isUseIntent(intent) || !isSentTurn(turn) || typeof controllerRevision !== "number" || !Number.isSafeInteger(controllerRevision) || controllerRevision < 0) throw invalid();
+    return { kind, useId, revision, intent, controllerRevision, turn };
   }
   if (kind === "return" && typeof note === "string" && note.length <= 500 && isUseAnswers(review)) return { kind, useId, revision, note, review };
   throw invalid();

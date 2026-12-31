@@ -4,6 +4,7 @@ import { diceOf, targetLimit, type CastScale } from "shared/domain/encounters/dn
 import type { AddedResult, EffectPick, UseEffect, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { gets } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
@@ -60,6 +61,8 @@ export interface ActionDraft {
   actor?: UseMember & { controllerRevision: number };
   pick?: UsePick;
   payment?: UsePayment;
+  /** What it takes of the turn, null for nothing. Absent while that follows what is printed. */
+  spends?: TurnKind | null;
   /** Absent until the form has read the action. */
   pins?: Pins;
   /** The steps that bring back to life. Absent until the form has read the action. */
@@ -267,7 +270,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
   const use: ActionDraft = {
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
     pick: source.kind === "spell" ? { kind: source.kind, sourceId: source.sourceId, entryId: source.entryId } : source,
-    payment: intent.payment, pins: { spell: source.kind === "spell" ? source.spell : null, castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
+    payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { spell: source.kind === "spell" ? source.spell : null, castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "spell" && { variant: effect.variant }),
     rows: rows.map(({ step, target, outcome, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome,

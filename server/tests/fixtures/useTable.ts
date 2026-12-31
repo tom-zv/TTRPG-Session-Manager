@@ -53,7 +53,10 @@ const SPELLS = {
   ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: { concentration: false, conditions: [{ name: "incapacitated" }] } }] } } },
   Darkness: { level: 2, concentration: true, cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } } },
-} satisfies Record<string, { level: number; concentration?: true; cast: SpellCast }>;
+  spark: { level: 0, cast: { steps: [] } },
+  swift: { level: 1, castingTime: "1 bonus action", cast: { steps: [{ targets: some, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 4 } } }] }] } },
+  ward: { level: 1, castingTime: "1 reaction", cast: { steps: [] } },
+} satisfies Record<string, { level: number; concentration?: true; castingTime?: string; cast: SpellCast }>;
 export type SpellName = keyof typeof SPELLS;
 
 /** Lin is a level 5 healer with every spell above, a save DC of 11 and a free second breath. */
@@ -64,8 +67,9 @@ export async function useTable() {
   const known = new Map<string, Spell>();
   const inputOf = (name: SpellName) => {
     const { cast, level, ...row } = SPELLS[name];
-    return { name, source: "IRONVALE", level, school: "evocation", ritual: false, concentration: "concentration" in row, castingTime: "1 action",
-      castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false }, materialConsumed: false, duration: "Instantaneous",
+    const castingTime = "castingTime" in row ? row.castingTime : "1 action";
+    return { name, source: "IRONVALE", level, school: "evocation", ritual: false, concentration: "concentration" in row, castingTime,
+      castingUnit: castingTime.slice(2), range: "60 feet", components: { v: true, s: true, m: false }, materialConsumed: false, duration: "Instantaneous",
       description: "Text.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], cast };
   };
   for (const name of Object.keys(SPELLS) as SpellName[]) {

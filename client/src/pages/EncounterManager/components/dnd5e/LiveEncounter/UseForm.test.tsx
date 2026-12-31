@@ -31,7 +31,7 @@ test("Misty Step is a slot and Apply, and a higher slot is one choice", async ()
   expect(form.getByText("Only to a free space.")).toBeVisible();
   expect(form.queryByRole("textbox")).toBeNull();
   expect(buttons(form)).toEqual(["Cancel", "Add result", "Apply"]);
-  await user.selectOptions(form.getByRole("combobox"), form.getByRole("option", { name: /Level 3 slot/ }));
+  await user.selectOptions(form.getByRole("combobox", { name: "Pay with" }), form.getByRole("option", { name: /Level 3 slot/ }));
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
   expect(used()[0].intent).toMatchObject({ payment: { casting: { poolId: "slot:3" } }, rows: [], totals: [], effect: null });
@@ -73,7 +73,7 @@ test("the GM adds a target, marks all at once, corrects one and reads 29, 14 and
   const { user } = open("gm");
   const form = await review(user);
   // The slot belongs to the player.
-  expect(form.queryByRole("combobox")).toBeNull();
+  expect(form.queryByRole("combobox", { name: "Pay with" })).toBeNull();
   await choose(user, form, "Orc", "Neris");
   await user.click(form.getByRole("button", { name: "All saved" }));
   await user.click(mark(form, "Goblin", "Failed"));
@@ -151,7 +151,7 @@ test("Bless says which concentration it ends, and a higher slot makes room for o
   await choose(user, form, "Neris");
   expect(form.getByText(/^Concentration · ends .*Bless/)).toBeVisible();
   expect(form.getByText("1 of 3")).toBeVisible();
-  await user.selectOptions(form.getByRole("combobox"), form.getByRole("option", { name: /Level 2 slot/ }));
+  await user.selectOptions(form.getByRole("combobox", { name: "Pay with" }), form.getByRole("option", { name: /Level 2 slot/ }));
   expect(form.getByText("1 of 4")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
@@ -287,4 +287,46 @@ test.each(["conflict", "lost reply"])("Apply wins a race with Withdraw (%s) and 
   await user.click(await screen.findByRole("button", { name: "Withdraw" }));
   expect(await screen.findByText(/· Applied/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
+});
+
+test("the form marks what the spell takes, says what it was spent on already, and still lets it through", async () => {
+  board(undefined, 0, { spent: { bonus: "Lay on Hands" } });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Healing Word");
+  const takes = form.getByRole("combobox", { name: "Takes" });
+  expect(takes).toHaveDisplayValue("Bonus action");
+  expect(form.getByText("Bonus action already used: Lay on Hands")).toBeVisible();
+  expect(form.getByRole("button", { name: "Use anyway" })).toBeEnabled();
+  // Another kind, or none, is the sender's word.
+  await user.selectOptions(takes, "Action");
+  expect(form.queryByText(/already used/)).toBeNull();
+  expect(form.getByRole("button", { name: "Apply" })).toBeEnabled();
+  await user.selectOptions(takes, "Bonus action");
+  await user.click(form.getByRole("button", { name: "Use anyway" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 } });
+});
+
+test("a cast that takes nothing says nothing of the turn", async () => {
+  const { user } = open("phone");
+  const form = await useSpell(user, "Healing Word");
+  await user.selectOptions(form.getByRole("combobox", { name: "Takes" }), "Nothing");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent).not.toHaveProperty("spends");
+});
+
+test("the GM reads that a request is from a turn that is over, and applies it to the present one", async () => {
+  table.proposals = [fireball({ turn: { id: 900, memberIds: [ORC], start: 0 } }, { spends: { kind: "bonus", seen: { start: 0, count: 0 } } })];
+  board(undefined, 0, { spent: { bonus: "Lay on Hands" } });
+  const { user } = open("gm");
+  const form = await review(user);
+  expect(form.getByText("Sent on Orc’s turn, which is over.")).toBeVisible();
+  // What the player chose, and not what is printed.
+  expect(form.getByRole("combobox", { name: "Takes" })).toHaveDisplayValue("Bonus action");
+  await user.click(mark(form, "Goblin", "Saved"));
+  await waitFor(() => expect(form.getByRole("button", { name: "Use anyway" })).toBeEnabled());
+  await user.click(form.getByRole("button", { name: "Use anyway" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.spends).toEqual({ kind: "bonus", seen: { start: 0, count: 1 } });
 });

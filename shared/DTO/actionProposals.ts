@@ -16,13 +16,17 @@ export interface ActionProposal {
   dc?: number;
   /** Zero for a cantrip. */
   castLevel: number;
+  /** The turn it was sent in and who took it, with the start of the sender's own last one. Absent while nobody was acting. */
+  turn?: { id: number; memberIds: number[]; start: number };
   /** What the GM wrote to the player when returning it. */
   note?: string;
   review?: UseAnswers;
 }
 
 export type ProposalCommand = { useId: string; revision: number } & (
-  | { kind: "send"; controllerRevision: number; intent: UseIntent }
+  | { kind: "send"; controllerRevision: number; intent: UseIntent;
+    /** The turn its sender saw, and when their own last one began. */
+    turn: { id: number; start: number } | null }
   | { kind: "return"; note: string; review: UseAnswers }
   | { kind: "withdraw" }
 );

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { entity, state } from "../testSupport.js";
-import { spend, spendStatus, unspend } from "./turnSpends.js";
+import { spend, spendStatus, spentText, unspend } from "./turnSpends.js";
 
 const member = entity({ instanceId: 4, lastStart: 6 });
 
@@ -26,4 +26,14 @@ test("clearing gives one back at a time, and clearing nothing changes nothing", 
   expect(board.spends).toEqual(one);
   board.spends = unspend(board, member, "action");
   expect(unspend(board, member, "action")).toEqual({});
+});
+
+test("the warning names everything it went on, once each, and says nothing while one is left", () => {
+  const board = state(0);
+  expect(spentText(board, member, "bonus")).toBeUndefined();
+  board.spends = spend(board, member, "bonus");
+  expect(spentText(board, member, "bonus")).toBe("Bonus action already used");
+  for (const name of ["Lay on Hands", "Healing Word", "Lay on Hands"]) board.spends = spend(board, member, "bonus", name);
+  expect(spentText(board, member, "bonus")).toBe("Bonus action already used: Lay on Hands, Healing Word");
+  expect(spentText(board, member, "action")).toBeUndefined();
 });

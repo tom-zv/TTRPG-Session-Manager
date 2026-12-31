@@ -6,6 +6,8 @@ import type { CastResult } from "shared/domain/dnd5e/spellCast.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { castBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
+import { spendSeen, spentText } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
@@ -18,6 +20,7 @@ import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDama
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, replacedHold, shownSpellName, type Board } from "../Effects/useEffectPicker.js";
+import { reactionRestriction } from "../Reactions/reactionRestriction.js";
 import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js";
 import { pinned } from "./pins.js";
@@ -94,7 +97,9 @@ export function useForm(props: FormProps) {
   const bound = shown.ok ? shown.use : undefined;
   const refusal = paid.ok ? undefined : paid.message;
   const cast = bound?.cast ?? { steps: [] };
-  const scale: BoundUse = bound ?? { name: "", cast, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null };
+  const scale: BoundUse = bound ?? { name: "", cast, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: null };
+  /** What it takes of the turn: as printed until somebody says otherwise. */
+  const takes = stored.spends === undefined ? scale.spends : stored.spends;
 
   const steps = stepsOf(cast, source);
   /** After the end of a spell, "affected" are those still on the notice of it. */
@@ -133,7 +138,7 @@ export function useForm(props: FormProps) {
   const preview = defenses.status === "ready" ? defenses.preview : undefined;
   const ruled = withRulings(use, filledIn, rolled.ok ? rolled.steps : [], cast.steps.length, preview);
   const { answers } = ruled;
-  const intent: UseIntent = { ...base, ...answers, ...(replaces && { replaces }) };
+  const intent: UseIntent = { ...base, ...answers, ...(takes && { spends: { kind: takes, seen: spendSeen(board, actor, takes) } }), ...(replaces && { replaces }) };
   const resolution = resolveUse(cast, intent);
   const resolved = resolution.ok ? resolution.steps : [];
   const open = resolution.ok ? resolution.open : [];
@@ -183,10 +188,18 @@ export function useForm(props: FormProps) {
   const moved = paymentIssue ?? (holdMoved ? "Concentration changed. Confirm what this ends." : use.rows.some(endsMoved)
     || use.added.some(group => group.ends?.some(end => changedEnds(board, end.target, [end]))) ? "Choose the effect to end again." : undefined);
   const blocked = !targets.ready || !run || !sending && !targets.actions ? "Waiting for the board." : changed ?? moved ?? refusal
+    ?? (takes === "reaction" || scale.spends === "reaction" ? reactionRestriction(board.effects, actor.instanceId) : undefined)
     ?? (!resolution.ok ? resolution.message : targetless ? "Choose a target." : use.rows.some(row => steps.includes(row.step) && !fits(row.step, row.target)) ? "Leave out whoever the spell did not end on." : filledIn.problem ?? ruled.problem)
     ?? (sending ? !playerMaySend(cast, intent) ? "Leave this answer to the GM." : undefined
       : open.length ? OPEN[open[0].kind] : hurt.length && !preview ? defenses.status === "failed" ? "Could not read the defenses." : "Checking defenses…"
       : outcomes.find(row => row?.issue)?.issue);
+
+  /** Only what is told. It is applied on the present turn or goes back. */
+  const turn = board.roster && turnOccurrence(board.roster)?.id, sent = reviewing ? proposal.turn : undefined;
+  const late = sent && sent.id !== turn ? [
+    `Sent on ${sent.memberIds.length ? `${sent.memberIds.map(nameOf).join(" and ")}’s turn` : "a turn"}, which is over.`,
+    actor.lastStart !== sent.start && `${nameOf(actor.instanceId)} has started a new turn since. This takes from that one.`,
+  ].filter(Boolean).join(" ") : undefined;
 
   const edit = (patch: Partial<ActionDraft>) => { setProblem(undefined); targets.editUse({ ...use, refused: undefined, ...patch }); };
   const editRows = (patch: (row: RowDraft) => Partial<RowDraft> | undefined) => edit({ rows: use.rows.map(row => ({ ...row, ...patch(row) })) });
@@ -248,7 +261,7 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, spell, use, stored, isGm, reviewing, proposal, bound, refusal, scale, cast, steps, payment, options, intent, notes, blocked, sending, open,
+    ...props, spell, use, stored, isGm, reviewing, proposal, bound, refusal, scale, cast, steps, payment, options, takes, late, spent: takes ? spentText(board, actor, takes) : undefined, intent, notes, blocked, sending, open,
     pending: !!draft.pending, choice: leaves.length ? choice : undefined,
     left: effect && bound ? effectOf(bound, stored.variant ?? undefined) : undefined,
     ends: holds && (replacedHold(board, actor.instanceId)?.description
@@ -269,7 +282,8 @@ export function useForm(props: FormProps) {
     submit: () => {
       if (draft.pending || blocked) return;
       if (!sending) return apply();
-      void finish({ kind: "send", useId: use.useId, revision: proposal?.revision ?? 0, controllerRevision: actor.controllerRevision ?? 0, intent });
+      void finish({ kind: "send", useId: use.useId, revision: proposal?.revision ?? 0, controllerRevision: actor.controllerRevision ?? 0, intent,
+        turn: turn ? { id: turn, start: actor.lastStart } : null });
     },
     sendBack: () => proposal && void finish({ kind: "return", useId: proposal.useId, revision: proposal.revision,
       note: use.note?.trim() || "Check the action and send it again.", review: answers }),

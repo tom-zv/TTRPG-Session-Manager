@@ -3,7 +3,7 @@ import type { PcSheet } from "../../../../DTO/pcSheets/types.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { calculatePcSheetPreview } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
-import { bindUse, paymentOptions } from "./bind.js";
+import { bindCreature, bindLaterStep, bindUse, paymentOptions } from "./bind.js";
 import type { UseIntent } from "./types.js";
 
 const actor = { instanceId: 1, templateId: 7 };
@@ -54,4 +54,35 @@ test("the spell and its slot say whether it takes concentration, not the part a 
     return bound.use.concentration;
   };
   expect(concentrates({ kind: "cast", casting: paymentOptions(sheet, row)[0].casting })).toBe(true);
+});
+
+test("what a cast takes follows its casting time, and a ritual, a longer one, an unknown one and one marked before take nothing", () => {
+  const sheet = pcCastingFixture("shadow");
+  const [row] = sheet.calculated.spells;
+  const { casting } = paymentOptions(sheet, row)[0];
+  const spends = (castingTime: string | undefined, marked?: true) => {
+    row.details = castingTime === undefined ? undefined : { castingTime, range: "60 feet", components: "V", duration: "1 hour", paragraphs: [] };
+    const bound = bindUse(sheet, intent(sheet, { kind: "cast", casting, marked }), null);
+    if (!bound.ok) throw new Error(bound.message);
+    return bound.use.spends;
+  };
+  expect(["1 action", "1 bonus action", "1 reaction, when you are hit", "10 minutes", undefined].map(time => spends(time))).toEqual(["action", "bonus", "reaction", null, null]);
+  expect(spends("1 action", true)).toBeNull();
+  const wild = pcCastingFixture("wild");
+  wild.calculated.spells[0].details = { castingTime: "1 action", range: "Touch", components: "S", duration: "1 hour", paragraphs: [] };
+  expect(bindUse(wild, intent(wild, { kind: "cast", casting: { kind: "ritual" } }), null)).toMatchObject({ ok: true, use: { spends: null } });
+});
+
+test("a creature's action takes what its section says, and a later step what its moment says", () => {
+  const creature = (section: "action" | "bonusAction" | "reaction" | "legendary") => {
+    const bound = bindCreature({ role: "creature", actions: [{ name: "Blade", description: "Text.", actionType: section }] } as never, { kind: "creatureAction", section, name: "Blade" } as never);
+    return bound.ok && bound.use.spends;
+  };
+  expect((["action", "bonusAction", "reaction", "legendary"] as const).map(creature)).toEqual(["action", "bonus", "reaction", null]);
+  const later = (moment: string) => {
+    const active = { spell: { name: "Moonfire", level: 2, cast: { steps: [{ when: [moment], targets: { who: "self" }, test: null, results: [] }] } }, castLevel: 2, level: 2, characterLevel: 5, modifier: 3 };
+    const bound = bindLaterStep({ source: 1, active } as never, { actor, payment: { kind: "none" }, source: { kind: "laterStep", moment } } as never);
+    return bound.ok && bound.use.spends;
+  };
+  expect(["action", "bonusAction", "reaction", "enters"].map(later)).toEqual(["action", "bonus", "reaction", null]);
 });

@@ -57,7 +57,7 @@ function checkFit({ cast }: BoundUse, intent: UseIntent) {
 }
 
 async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterState, viewer: PcSheetViewer,
-  { useId, controllerRevision, intent, revision }: Extract<ProposalCommand, { kind: "send" }>, previous: StoredProposal | null): Promise<StoredProposal> {
+  { useId, controllerRevision, intent, revision, turn }: Extract<ProposalCommand, { kind: "send" }>, previous: StoredProposal | null): Promise<StoredProposal> {
   if (viewer.isGm || (previous ? previous.status !== "returned" || previous.requesterId !== viewer.userId || !sameUse(previous.intent, intent)
     : await actionModel.findUse(run, useId, db))) throw changed();
   if (intent.runId !== run.runId) throw unavailable();
@@ -72,6 +72,7 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   const review = previous?.review && sameJson(previous.intent.source, intent.source) && previous.castLevel === castLevel && previous.dc === dc
     ? carryReview(previous.intent, previous.review, intent) : undefined;
   return { useId, controllerRevision, intent, name, castLevel, requesterId: viewer.userId, revision: revision + 1, status: "pending",
+    ...(turn && { turn: { ...turn, memberIds: state.entityStates.filter(row => row.lastStart === turn.id).map(row => row.instanceId) } }),
     ...(dc !== undefined && { dc }), ...(review && { review }) };
 }
 

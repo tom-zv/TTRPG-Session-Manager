@@ -1,5 +1,6 @@
-import type { PcItemSpell, PcSheet, PcSheetCommand, PcSpell, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { PcItemSpell, PcSheet, PcSheetCommand, PcSpell, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import type { WizardScroll } from "shared/DTO/pcSheets/wizard.js";
+import { timingSpends, type TurnKind } from "./combat/turnSpends.js";
 import { pcPlantGrowth } from "./pcPlantGrowth.js";
 import type { PcCastingLookup, PcCastingRef } from "./pcPlayEntries.js";
 import type { PcCastOutcome } from "./pcResources.js";
@@ -37,10 +38,17 @@ export function itemCastSpell(sheet: PcSheet, command: Extract<PcSheetCommand, {
 /** Item level is an override. Its absence does not mean the spell is a cantrip. */
 export const itemSpellLevel = (spell: PcItemSpell, catalog?: PcCastingLookup) => spell.level ?? catalog?.(spell)?.level;
 
-type PcCastTiming = { longCast: boolean; sustained: boolean };
-export const replacesConcentration = ({ longCast, sustained }: PcCastTiming) => longCast || sustained;
+/** `spends`: what the cast takes of a turn. Nothing for a longer casting or one whose time is unknown. */
+type PcCastTiming = { longCast: boolean; sustained: boolean; spends: TurnKind | null };
+export const replacesConcentration = ({ longCast, sustained }: Pick<PcCastTiming, "longCast" | "sustained">) => longCast || sustained;
 type Payment = Pick<PcCastOutcome, "payment" | "castLevel"> | { payment: { kind: "item" }; castLevel: number };
 type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" | "binding">>;
+
+/** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */
+export function spellTiming(castingTime: string | undefined): PcTiming {
+  const unit = /^\s*(?:\d+\s+)?(bonus action|reaction|action)\b/i.exec(castingTime ?? "")?.[1].toLowerCase();
+  return unit === "bonus action" || unit === "reaction" || unit === "action" ? unit : "other";
+}
 
 /** XPHB pp236, 246, 295, 363. Separate concentrating during a long casting from
  * maintaining the finished spell. An action from Pact of the Chain replaces the hour. */
@@ -57,7 +65,10 @@ export function pcCastTiming(
     if (spell.name === "Bestow Curse" && castLevel >= 5) sustained = false;
     if (spell.name === "Major Image" && castLevel >= (spell.source === "XPHB" ? 4 : 6)) sustained = false;
   }
-  return { longCast: !!longCast || (payment.kind === "ritual" && !fastRitual) || (!chain && printedLong), sustained };
+  const long = !!longCast || (payment.kind === "ritual" && !fastRitual) || (!chain && printedLong);
+  // A build's own copy can name the unit alone.
+  const spends = long ? null : chain ? "action" : timingSpends(spellTiming(details?.castingTime || catalog?.(spell)?.castingTime));
+  return { longCast: long, sustained, spends };
 }
 
 /** Walker in Dreams can be paid on a Short Rest earned by an interrupted Long Rest. */
@@ -70,10 +81,10 @@ export function walkerSpell(command: PcSheetCommand) {
 
 /** XDMG p317. A spell from the Tome takes a Bonus Action even when it usually takes an hour. */
 export function tomeCastingTime(spell: PcSpell, rules?: PcCastRules): PcCastTiming {
-  return { longCast: false, sustained: !!(spell.details ?? rules?.catalog?.(spell))?.concentration };
+  return { longCast: false, spends: "bonus", sustained: !!(spell.details ?? rules?.catalog?.(spell))?.concentration };
 }
 
-export function scrollCastingTime(sheet: PcSheet, scroll: WizardScroll, rules?: PcCastRules) {
+export function scrollCastingTime(sheet: PcSheet, scroll: WizardScroll, rules?: PcCastRules): Pick<PcCastTiming, "longCast" | "sustained"> {
   if (scroll.timing) return scroll.timing;
   const { name, level, source } = scroll;
   const linked = sheet.calculated.spells.find(row => row.name === name && row.level === level && (!source || row.source === source));

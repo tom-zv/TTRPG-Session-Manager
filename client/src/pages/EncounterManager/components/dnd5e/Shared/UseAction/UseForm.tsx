@@ -1,6 +1,7 @@
 import { useContext, type KeyboardEvent } from "react";
 import { FiCheck, FiSend } from "react-icons/fi";
 import { MOMENT_NAMES, spellEffectText } from "shared/domain/dnd5e/spellCastText.js";
+import { spendLabel, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { UsePayment } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
@@ -14,7 +15,7 @@ import s from "./UseAction.module.css";
 /** How it is paid and at what level. One choice is told and not asked. */
 function Payment({ form }: { form: Form }) {
   const { payment, options, use, scale, reviewing, pick } = form;
-  if (pick.kind === "laterStep") return <div className={s.cost}><strong>{MOMENT_NAMES[pick.moment]}</strong><span className={s.hint}>Nothing is spent.</span></div>;
+  if (pick.kind === "laterStep") return <><strong>{MOMENT_NAMES[pick.moment]}</strong><span className={s.hint}>No slot is spent.</span></>;
   if (payment.kind === "none" && pick.kind !== "spell") return null;
   const index = payment.kind === "cast" ? options.findIndex(option => sameJson(option.casting, payment.casting)) : -1;
   const option = options.at(index < 0 ? options.length : index);
@@ -27,7 +28,7 @@ function Payment({ form }: { form: Form }) {
   const spent = option?.capacity !== undefined ? option.current! < option.capacity : !!pool && pool.current < pool.capacity;
   const { pay, paymentIssue } = form;
   const choosing = !reviewing && options.length > 1;
-  return <div className={s.cost}>
+  return <>
     {choosing ? <label>Pay with
       <select aria-label="Pay with" value={String(index)} onChange={event => pay({ kind: "cast", casting: options[Number(event.target.value)].casting })}>
         {index < 0 && <option value="-1" disabled>Choose…</option>}
@@ -38,7 +39,16 @@ function Payment({ form }: { form: Form }) {
         form.edit({ payment: { ...payment as Extract<UsePayment, { kind: "cast" }>, marked: event.target.checked || undefined } })} />Already marked</label>)}
     {use.proposal && !reviewing && marked && <span className={s.hint}>Nothing more is spent.</span>}
     {paymentIssue && <p className={s.warn} role="alert">{paymentIssue} {!form.refusal && <Button size="sm" variant="ghost" onClick={() => pay(payment)}>Go on with this</Button>}</p>}
-  </div>;
+  </>;
+}
+
+/** What it marks as spent this turn. What is printed is chosen already. */
+function Takes({ form: { takes, refusal, edit } }: { form: Form }) {
+  return !refusal && <label>Takes
+    <select aria-label="Takes" value={takes ?? ""} onChange={event => edit({ spends: TURN_KINDS.find(kind => kind === event.target.value) ?? null })}>
+      {TURN_KINDS.map(kind => <option key={kind} value={kind}>{spendLabel(kind)}</option>)}
+      <option value="">Nothing</option>
+    </select></label>;
 }
 
 /** What stays on them and for how long, and the concentration that it takes. */
@@ -80,7 +90,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
   const form = useForm(props);
   // The drawer closes, Cancel starts over, and a third way out would be one too many.
   const inDrawer = useContext(InDrawer);
-  const { targets, actor, use, proposal, reviewing, sending, blocked, pending, steps, bound, isGm } = form;
+  const { targets, actor, use, proposal, reviewing, sending, blocked, pending, steps, bound, isGm, spent } = form;
   const name = bound?.name ?? proposal?.name ?? "Use a spell or ability";
   const above = [memberLabel(actor, isGm), bound && (bound.level ? `Level ${bound.castLevel}` : bound.spell ? "Cantrip" : undefined)].filter(Boolean).join(" · ");
   const aside = !targets.held && !use.returning && <Button variant="ghost" size="sm" onClick={() => targets.dismiss(undefined, true)}>Set aside</Button>;
@@ -98,15 +108,17 @@ export function UseForm(props: FormProps & { back?: () => void }) {
   return <div className={s.editor} onKeyDown={nextAmount}>
     <Panel title={name} above={above} close={targets.cancel} aside={aside} footer={<>
       {(problem ?? blocked) && <p role={problem ? "alert" : "status"} className={problem ? s.warn : undefined} {...problem && { "data-refused": true, tabIndex: -1 }}>{problem ?? blocked}</p>}
+      {spent && <p role="status" className={s.warn}>{spent}</p>}
       <div className={s.actions}>
         {proposal ? <Button variant="ghost" onClick={() => reviewing ? form.edit({ returning: true }) : form.withdraw()}>{reviewing ? "Send back" : "Withdraw"}</Button>
           : props.back && !inDrawer && <Button variant="ghost" onClick={props.back}>Back</Button>}
         <Button data-submit variant="primary" disabled={!!blocked || pending} icon={sending ? <FiSend /> : <FiCheck />} onClick={form.submit}>
-          {pending ? sending ? "Sending…" : "Applying…" : sending ? proposal ? "Send again" : "Send to GM" : "Apply"}</Button>
+          {pending ? sending ? "Sending…" : "Applying…" : sending ? spent ? "Send anyway" : proposal ? "Send again" : "Send to GM" : spent ? "Use anyway" : "Apply"}</Button>
       </div>
     </>}>
       {!isGm && proposal?.note && <p role="status" className={s.alert}>GM returned · {proposal.note}</p>}
-      <Payment form={form} />
+      {form.late && <p role="status" className={s.alert}>{form.late}</p>}
+      <div className={s.cost}><Payment form={form} /><Takes form={form} /></div>
       {form.cast.note && <p className={s.hint}>{form.cast.note}</p>}
       {steps.map(step => <UseStep key={step} form={form} step={step} />)}
       <Leaves form={form} />

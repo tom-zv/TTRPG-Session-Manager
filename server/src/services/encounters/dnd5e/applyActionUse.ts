@@ -207,6 +207,9 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     }
   };
 
+  if (intent.spends) {
+    run(board.step({ type: "setSpend", values: { targetId: caster, kind: intent.spends.kind, used: true, ...(!find(caster).hidden && { on: use.name }) } }));
+  }
   // The earlier concentration ends as the spell is cast, whatever anyone's save says.
   if (intent.replaces) run(board.effect({ type: "endConcentration", instanceId: caster }));
   for (const step of plan.steps) {

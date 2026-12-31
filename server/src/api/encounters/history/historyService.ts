@@ -219,6 +219,8 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;
       case "stabilize": if (exact) labels.add("Stabilized"); break;
       case "setSpend": {
+        // The mark of a use is part of it, and says nothing about whose it was.
+        if (actionUse) break;
         const { kind, used, targetId } = event.values;
         // Only the reaction of a creature is on every board.
         if (!gm && !own && !seesSpend({ isGm: false, userId: undefined }, kind,

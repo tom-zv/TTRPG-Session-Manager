@@ -3,6 +3,7 @@ import type { LaterMoment } from "../../../dnd5e/spellCast.js";
 import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { RecipientDefenses } from "../combat/damageDefenses.js";
+import type { SpendChoice } from "../combat/turnSpends.js";
 
 /**
  * One use of a spell, a feature or a creature's action, as the table resolved it. What the spell does comes from its
@@ -14,6 +15,8 @@ export interface UseIntent {
   actor: UseMember;
   source: UseSource;
   payment: UsePayment;
+  /** What it takes of the actor's turn, as its sender chose. Absent: nothing. */
+  spends?: SpendChoice;
   /** In the order they happen. One creature can have several, also in one step. */
   rows: UseRow[];
   /** One amount for every row of a step that has none of its own. */

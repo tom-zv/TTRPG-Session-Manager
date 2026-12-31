@@ -9,6 +9,10 @@ const LABELS: Record<TurnKind, string> = { action: "Action", bonus: "Bonus actio
 /** A kind is any key, so a limit with a name of its own reads as that name. */
 export const spendLabel = (kind: string) => LABELS[kind as TurnKind] ?? kind;
 
+const TIMINGS = new Map<string | undefined, TurnKind>([["action", "action"], ["bonus action", "bonus"], ["bonusAction", "bonus"], ["reaction", "reaction"]]);
+/** What something with this timing takes: a feature's own, the section of a stat block or the moment of a later step. Anything else takes nothing. */
+export const timingSpends = (timing: string | undefined): TurnKind | null => TIMINGS.get(timing) ?? null;
+
 export interface Spend {
   /** What it was spent on. Absent on a mark by hand, and for someone players cannot see. */
   on?: string;
@@ -21,6 +25,12 @@ export type Spends = Record<string, Spend>;
 export interface SpendSeen {
   start: number;
   count: number;
+}
+
+/** What a use marks as spent, and what its sender saw of it. */
+export interface SpendChoice {
+  kind: TurnKind;
+  seen: SpendSeen;
 }
 
 type Board = Pick<DnD5eEncounterState, "spends">;
@@ -55,6 +65,19 @@ export function spendStatus(state: Board, member: Member, kind: string, allowanc
 }
 
 export const isSpent = (state: Board, member: Member, kind: string) => spendStatus(state, member, kind).spent;
+
+/** What a sender is shown now. */
+export function spendSeen(state: Board, member: Member, kind: string): SpendSeen {
+  const { start, count } = spendStatus(state, member, kind);
+  return { start, count };
+}
+
+/** "Bonus action already used: Healing Word". Nothing while there is one left. A mark by hand has no name. */
+export function spentText(state: Board, member: Member, kind: string): string | undefined {
+  if (!isSpent(state, member, kind)) return undefined;
+  const names = new Set(taken(state, member, kind).flatMap(number => state.spends?.[keyOf(member, kind, number)].on ?? []));
+  return `${spendLabel(kind)} already used${names.size ? `: ${[...names].join(", ")}` : ""}`;
+}
 
 /** Takes the lowest free number, also past the allowance, so every spend is a record of its own. */
 export function spend(state: Board, member: Member, kind: string, on?: string): Spends {

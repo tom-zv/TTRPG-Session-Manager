@@ -879,7 +879,7 @@ function healing() {
   const heal = () => {
     const resolved = resolveUse(cast, intent);
     if (!resolved.ok) throw new Error(resolved.message);
-    const use: BoundUse = { name: "Mend", cast, level: 0, castLevel: 0, characterLevel: 1, modifier: 0, concentration: false, command: null };
+    const use: BoundUse = { name: "Mend", cast, level: 0, castLevel: 0, characterLevel: 1, modifier: 0, concentration: false, command: null, spends: null };
     return journal([{ type: "heal", values: { targetId: 1, amount: 3 } }], undefined, { label: "Mend", targets: [1], steps: [],
       ...useObservations(use, resolved.steps, intent, true), request: { useId: crypto.randomUUID(), controllerRevision: 0, intent } }).row;
   };

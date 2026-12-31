@@ -154,7 +154,7 @@ test("dice and targets grow with the slot, and a cantrip with its caster", () =>
 test("notes name what the table should look at and refuse nothing", () => {
   const cast: SpellCast = { steps: [{ ...bolt, targets: { who: "creatures", count: { base: 1 }, creatureTypes: ["humanoid"] } }] };
   const use = intent({ rows: [friend, foe].map(target => ({ step: 0, target, outcome: "landed" as const })), totals: [{ step: 0, result: 0, amount: 40 }] });
-  const notes = useNotes({ ...scale(), name: "Bolt", cast, concentration: false, command: null }, use, rowsOf(cast, use).steps, [
+  const notes = useNotes({ ...scale(), name: "Bolt", cast, concentration: false, command: null, spends: null }, use, rowsOf(cast, use).steps, [
     { instanceId: 1, name: "Mira", effects: [] }, { instanceId: 3, name: "Ooze", creatureType: "Ooze", effects: ["Blade Ward"] }], ["Empowered Evocation"]);
   expect(notes.map(note => note.text)).toEqual([
     "May change this: Empowered Evocation.", "Ooze is an Ooze, and this is for Humanoids.",
@@ -164,7 +164,7 @@ test("notes name what the table should look at and refuse nothing", () => {
 
 test("notes name a step without targets and somebody who is not dead, and an effect once for each creature", () => {
   const raise: CastStep = { ...heal, results: [{ on: "always", kind: "life", becomes: "alive" }] };
-  const told = (cast: SpellCast, use: UseIntent) => useNotes({ ...scale(), name: "Bolt", cast, concentration: false, command: null }, use, rowsOf(cast, use).steps, [
+  const told = (cast: SpellCast, use: UseIntent) => useNotes({ ...scale(), name: "Bolt", cast, concentration: false, command: null, spends: null }, use, rowsOf(cast, use).steps, [
     { instanceId: 2, name: "Mira", effects: [], vitals: "up" }, { instanceId: 3, name: "Ooze", effects: ["Blade Ward"] }]).map(note => note.text);
   const hits = [foe, foe].map(target => ({ step: 0, target, outcome: "resisted" as const }));
   expect(told({ steps: [bolt, area] }, intent({ rows: hits }))).toEqual(["No targets for the Dexterity save.", "May change this: Blade Ward on Ooze."]);

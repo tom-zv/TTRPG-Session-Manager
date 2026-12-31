@@ -12,6 +12,7 @@ import { changeEffects } from "shared/domain/encounters/dnd5e/combat/application
 import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { activeCast } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -39,7 +40,7 @@ export const PC = 3, GOBLIN = 4, ORC = 5;
 
 const creatures = (base: number, perLevel?: number) => ({ who: "creatures", count: { base, ...(perLevel && { perLevel }) } }) as const;
 /** One spell for each shape a cast can have. The last has no data in the Compendium. */
-const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellCast }> = {
+const CASTS: Record<string, { level: number; concentration?: true; castingTime?: string; cast?: SpellCast }> = {
   "Cure Wounds": { level: 1, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 8, perLevel: 2 }, modifier: true } }] }] } },
   "Misty Step": { level: 2, cast: { steps: [], note: "Only to a free space." } },
   Fireball: { level: 3, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
@@ -66,6 +67,7 @@ const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellC
     { on: "landed", kind: "damage", damageTypes: ["acid", "cold"], amount: { dice: { base: 2, sides: 8 } } },
     { on: "landed", kind: "damage", damageTypes: ["acid", "cold"], amount: { dice: { base: 1, sides: 6, perLevel: 1 } } }] }] } },
   Recall: { level: 3, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "life", becomes: "alive" }] }] } },
+  "Healing Word": { level: 1, castingTime: "1 bonus action", cast: { steps: [] } },
   Oddity: { level: 1 },
   Rush: { level: 3, concentration: true, cast: { steps: [
     { targets: creatures(1), test: null, results: [{ on: "always", kind: "effect" }] },
@@ -75,8 +77,8 @@ const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellC
 const NAMES = Object.keys(CASTS);
 const idOf = (name: string) => NAMES.indexOf(name) + 1;
 const spellOf = (name: string): Spell => {
-  const { level, concentration = false, cast = { steps: [] } } = CASTS[name];
-  return { id: idOf(name), name, source: "TEST", level, school: "evocation", ritual: false, concentration, castingTime: "1 action", castingUnit: "action",
+  const { level, concentration = false, castingTime = "1 action", cast = { steps: [] } } = CASTS[name];
+  return { id: idOf(name), name, source: "TEST", level, school: "evocation", ritual: false, concentration, castingTime, castingUnit: castingTime.slice(2) as Spell["castingUnit"],
     components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], range: "60 feet", materialConsumed: false,
     duration: "Instantaneous", description: "Text.", conditions: [], cast, revision: table.revision, locallyEdited: false };
 };
@@ -118,8 +120,8 @@ export function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<
       totals: [{ step: 0, result: 0, amount: 29 }], effect: null, added: [], ...intent }, ...changes };
 }
 
-/** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`. */
-export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false }: { ended?: boolean; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
+/** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`, and spent `spent` this turn. */
+export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {} }: { ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
   const encounterState = state(3, { id: 7, version: 41, currentTurn: turn - PC, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
     entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
       entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
@@ -129,12 +131,13 @@ export function board(held?: string, tempHp = 0, { conditions = [], buried = [],
     encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, {
       type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true },
       ...(held in CASTS && { active: activeCast({ name: held, spell: spellOf(held), cast: spellOf(held).cast, level: CASTS[held].level, castLevel: 4, characterLevel: 7,
-        modifier: 4, dc: 15, concentration: true, command: null }) }) })!;
+        modifier: 4, dc: 15, concentration: true, command: null, spends: null }) }) })!;
   }
   if (ended) {
     const roster = rosterState(encounterState), before = encounterState.effects!, [{ id: applicationId, revision }] = before.applications;
     encounterState.effects = withFollowUps(before, changeEffects(before, roster, { type: "remove", applicationId, revision })!, encounterState.entityStates);
   }
+  for (const [kind, on] of Object.entries(spent)) encounterState.spends = spend(encounterState, encounterState.entityStates[0], kind, on);
   for (const name of conditions) {
     const roster = rosterState(encounterState);
     const effects = normalizeEffects(roster);

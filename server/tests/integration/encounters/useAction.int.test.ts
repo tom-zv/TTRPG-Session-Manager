@@ -1,4 +1,10 @@
 import { expect, test } from "vitest";
+import { spendSeen, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import { withRider } from "../../fixtures/spellRiders.js";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { AddedResult, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { rebuild } from "../../support/markedHunt.js";
@@ -62,10 +68,10 @@ test("a request waits for the GM, comes back without their answers, and is appli
   // Damage is the GM's to apply, and a save the GM's to record.
   expect(await t.apply({ ...burst, saveDc: 11, defenses: t.plain([0, CAPTAIN]), intent: { ...intent, rows: [t.row(CAPTAIN, "landed")] } }))
     .toEqual({ success: false, error: "The GM resolves this action." });
-  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent: { ...intent, rows: [t.row(CAPTAIN, "resisted")] } }).expect(400);
-  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent: { ...intent, rows: [t.row(CAPTAIN, "resisted")] } }).expect(400);
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   // The same submission after a lost reply is no second one.
-  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   expect(await t.pending(t.sam)).toEqual([]);
   expect(await t.pending(t.gm)).toMatchObject([{ useId, revision: 1, status: "pending", name: "burst", dc: 11, castLevel: 3 }]);
 
@@ -78,10 +84,10 @@ test("a request waits for the GM, comes back without their answers, and is appli
   // It comes back as the same spell, or as another request.
   if (intent.source.kind !== "spell" || !intent.source.spell) throw new Error("No spell");
   for (const spell of [null, { ...intent.source.spell, id: intent.source.spell.id + 1 }]) {
-    const { body } = await t.propose({ kind: "send", useId, revision: 2, controllerRevision, intent: { ...again, source: { ...intent.source, spell } } }).expect(409);
+    const { body } = await t.propose({ kind: "send", useId, revision: 2, controllerRevision, turn: null, intent: { ...again, source: { ...intent.source, spell } } }).expect(409);
     expect(body.message).toMatch(/^This request changed/);
   }
-  await t.propose({ kind: "send", useId, revision: 2, controllerRevision, intent: again }).expect(200);
+  await t.propose({ kind: "send", useId, revision: 2, controllerRevision, turn: null, intent: again }).expect(200);
   const [waiting] = await t.pending(t.gm);
   expect(waiting).toMatchObject({ revision: 3, status: "pending", review: { ...review, totals: again.totals } });
 
@@ -108,7 +114,7 @@ test("an Undo that an answered request stands in the way of does not say so to t
   const heal = await t.accept(t.cast("mend", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 9 }] }));
   const burst = t.cast("burst", { rows: [t.row(CAPTAIN)], totals: [{ step: 0, result: 0, amount: 4 }] });
   const { useId, controllerRevision, intent } = burst;
-  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   // Orin takes nothing at all, and the heal is still what the GM judged the whole by.
   const operation = await t.accept({ ...burst, proposalRevision: 1, saveDc: 11, defenses: t.plain([0, CAPTAIN], [0, ORIN]),
     intent: { ...intent, rows: [t.row(CAPTAIN, "resisted"), t.row(ORIN, "resisted", { results: [{ result: 0, applies: false }] })] } }, t.table);
@@ -216,7 +222,7 @@ test("a player's harmful later step goes to the GM, and is void once the spell h
   const { applicationId, step } = await guarding(t);
   const { useId, controllerRevision, intent } = step({ rows: [t.row(CAPTAIN, undefined, { step: 1 })] });
   expect(await t.apply(step())).toEqual({ success: false, error: "The GM resolves this action." });
-  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   expect(await t.pending(t.gm)).toMatchObject([{ useId, name: "guard", dc: 11, castLevel: 3, intent: { source: { applicationId } } }]);
   const decision = { ...step(), useId, proposalRevision: 1 };
   const { version } = await t.stored();
@@ -267,7 +273,7 @@ test("a player reads the form they asked for, and never the one the GM made of i
   const t = await useTable();
   const bane = t.cast("bane", { rows: [t.row(CAPTAIN)], effect: { kind: "spell", variant: "slow" } });
   const { useId, controllerRevision, intent } = bane;
-  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, intent }).expect(200);
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   const operation = await t.accept({ ...bane, proposalRevision: 1, saveDc: 11,
     intent: { ...intent, rows: [t.row(CAPTAIN, "resisted")], effect: { kind: "spell", variant: "weak" } } }, t.table);
   expect(await t.entry(operation, t.gm)).toMatchObject({ summary: "bane · Weak · level 1, Captain: Saved", actionLabel: "bane · Weak · level 1" });
@@ -345,4 +351,92 @@ test("an Incapacitated caster reads why a spell with concentration is not applie
   await t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: LIN }], preset: { name: "Dazed", conditions: [{ name: "incapacitated" }] } } });
   expect((await t.apply(t.cast("courage", { rows: [t.row(LIN)], effect: { kind: "spell" } }))).error).toMatch(/Incapacitated caster cannot concentrate/);
   expect(await t.left("slot:1")).toBe(4);
+});
+
+type Table = Awaited<ReturnType<typeof useTable>>;
+/** What a form open now would send for this kind. */
+const taking = async (t: Table, kind: TurnKind, who = LIN) => ({ kind, seen: spendSeen(await t.stored(), await t.member(who), kind) });
+const marks = async (t: Table) => Object.entries((await t.stored()).spends ?? {}).map(([key, { on }]) => [key.split(":")[2], on]);
+const atWill = { kind: "cast", casting: { kind: "atWill" } } as const;
+
+test("a bonus action spell and an action cantrip each mark their own in one turn, and one Undo takes HP, slot and mark back", async () => {
+  const t = await useTable();
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 5 } });
+  const heal = await t.accept(t.cast("swift", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 4 }], spends: await taking(t, "bonus") }));
+  await t.accept(t.cast("spark", { payment: atWill, spends: await taking(t, "action") }));
+  expect(await marks(t)).toEqual([["bonus", "swift"], ["action", "spark"]]);
+  // Nothing in the row of the use, nor for another player.
+  expect((await t.entry(heal))!.summary).not.toMatch(/bonus/i);
+  expect(await t.undo(heal)).toBe(true);
+  expect([await marks(t), (await t.member(ORIN)).currentHp, await t.left("slot:1")]).toEqual([[["action", "spark"]], 5, 4]);
+  expect(await t.undo(heal)).toBe(true);
+  expect([await marks(t), (await t.member(ORIN)).currentHp, await t.left("slot:1")]).toEqual([expect.arrayContaining([["bonus", "swift"], ["action", "spark"]]), 9, 3]);
+
+  // Redo would take what something else has taken since.
+  expect(await t.undo(heal)).toBe(true);
+  await t.accept(t.cast("stride", { spends: await taking(t, "bonus") }));
+  expect(await t.undo(heal)).toMatchObject({ ok: false });
+});
+
+test("a second spend is a warning and is recorded, and only one that did not know of the first is refused", async () => {
+  const t = await useTable();
+  const before = await taking(t, "bonus");
+  await t.accept(t.request({ source: { kind: "feature", featureId: "breath" } as never, payment: { kind: "pool", poolId: "breath" as never },
+    rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 1 }], spends: before }));
+  const swift = t.cast("swift", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 1 }], spends: before });
+  expect(await t.apply(swift)).toEqual({ success: false, error: expect.stringMatching(/^Something else took the bonus action meanwhile/) });
+  expect(await t.left("slot:1")).toBe(4);
+  await t.accept({ ...swift, intent: { ...swift.intent, spends: await taking(t, "bonus") } });
+  // The sender may say that it took something else, or nothing.
+  await t.accept(t.cast("stride", { spends: await taking(t, "reaction") }));
+  await t.accept(t.cast("stride"));
+  expect(await marks(t)).toEqual([["bonus", "Second Wind"], ["bonus", "swift"], ["reaction", "stride"]]);
+});
+
+test("whoever cannot take Reactions casts none, whatever it is said to take", async () => {
+  const t = await useTable();
+  const state = withRider(await t.stored(), "armsOfHadar", CAPTAIN, LIN);
+  await snapshots.saveSnapshot(t.encounterId, state);
+  encounterEngineManager.discardEngine(t.encounterId);
+  for (const spends of [await taking(t, "reaction"), await taking(t, "action"), undefined]) {
+    expect(await t.apply(t.cast("ward", { spends }))).toEqual({ success: false, error: "This combatant cannot take Reactions right now." });
+  }
+  expect(await t.apply(t.cast("stride", { spends: await taking(t, "reaction") }))).toMatchObject({ success: false });
+  expect([await t.left("slot:1"), await t.left("slot:2")]).toEqual([4, 3]);
+});
+
+test("a request names the turn it was sent in, comes back unspent, and is filed under the turn in which the GM applies it", async () => {
+  const t = await useTable();
+  const burst = t.cast("burst", { rows: [t.row(CAPTAIN)], totals: [{ step: 0, result: 0, amount: 4 }], spends: await taking(t, "action") });
+  const { useId, controllerRevision, intent } = burst;
+  const id = turnOccurrence(rosterState(await t.stored()))!.id!;
+  const start = (await t.member(LIN)).lastStart;
+  const send = (revision: number, turn = { id, start }) => t.propose({ kind: "send", useId, revision, controllerRevision, turn, intent }).expect(200);
+  await send(0);
+  await t.advance();
+  await t.advance();
+  const [{ turn }] = await t.pending(t.gm);
+  expect(turn).toEqual({ id, start, memberIds: [CAPTAIN] });
+  expect(await marks(t)).toEqual([]);
+  const answers = { rows: [t.row(CAPTAIN, "resisted")], totals: intent.totals, effect: null, added: [] };
+  await t.propose({ kind: "return", useId, revision: 1, note: "Too late.", review: answers }, t.gm).expect(200);
+  expect(await marks(t)).toEqual([]);
+  await send(2);
+  // Lin's own turn began since: what the player saw is of the last one, what the GM sees is of this.
+  const approve = { useId, controllerRevision, proposalRevision: 3, saveDc: 11, defenses: t.plain([0, CAPTAIN]), intent: { ...intent, rows: answers.rows } };
+  expect(await t.apply(approve, t.table)).toMatchObject({ success: false });
+  await t.accept({ ...approve, intent: { ...approve.intent, spends: await taking(t, "action") } }, t.table);
+  expect(Object.keys((await t.stored()).spends!)).toEqual([`${LIN}:${(await t.member(LIN)).lastStart}:action:1`]);
+  expect((await t.member(LIN)).lastStart).not.toBe(start);
+});
+
+test("a creature's action that misses still marks it, and the players read nothing of it", async () => {
+  const t = await useTable();
+  const operation = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "creatureAction", section: "action", name: "Blade" }, payment: { kind: "none" },
+    rows: [t.row(ORIN, "resisted")], totals: [], spends: await taking(t, "action", CAPTAIN) }), t.table);
+  expect(await marks(t)).toEqual([["action", "Blade"]]);
+  expect((await t.entry(operation, t.gm))!.summary).toMatch(/^Blade/);
+  expect((await t.entry(operation, t.sam))?.summary ?? "").not.toMatch(/Blade|Action used/);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await marks(t)).toEqual([]);
 });

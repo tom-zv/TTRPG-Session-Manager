@@ -343,6 +343,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     reads: { count: controller.syncs, run: controller.run?.runId, failed: controller.readFailed, again: () => { void Promise.resolve(controller.refreshBoard()).catch(() => {}); } },
     selected: controller.selectedEntity, members: controller.visibleEntities,
     actors: sourceCombatants, effects: encounter?.effects,
+    spends: encounter?.spends,
     impliedConditions: encounter?.settings.automation.impliedConditions !== false,
     viewer: { userId, isGm, campaignId },
     // Every copy and the copy numbers, for a preview of what players will be shown.

@@ -8,6 +8,7 @@ import { paladinActions } from "./pcPaladin/reactions.js";
 import { artificerReactions } from "./artificer/rules.js";
 import { pcRecallText } from "./pcSpellRecall.js";
 import { pcCastingRows } from "./pcClassPreparations.js";
+import { spellTiming } from "./pcCastingTime.js";
 import { buildSpellLookup, resolveSpell, type SpellRef, type SpellSummary } from "../../dnd5e/spell.js";
 
 /** What can sit on a character's Play tab, under which key, with which timing. Used by Play and by the server's reaction summary. */
@@ -60,12 +61,6 @@ export function catalogCasting(spells: readonly SpellSummary[]): PcCastingLookup
 export function catalogCastingTimes(spells: readonly SpellSummary[]): (spell: PcSpellView) => string | undefined {
   const catalog = catalogCasting(spells);
   return spell => catalog(spell)?.castingTime;
-}
-
-/** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */
-function spellTiming(castingTime: string | undefined): PcTiming {
-  const unit = /^\s*(?:\d+\s+)?(bonus action|reaction|action)\b/i.exec(castingTime ?? "")?.[1].toLowerCase();
-  return unit === "bonus action" || unit === "reaction" || unit === "action" ? unit : "other";
 }
 
 /** Ready to cast now, slots aside. */

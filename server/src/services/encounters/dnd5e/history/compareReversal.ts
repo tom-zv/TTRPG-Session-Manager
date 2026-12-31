@@ -46,6 +46,8 @@ export function recipientsOf(action: ActionRecord): Set<number> {
   const recipients = new Set(action.reviewedDamage?.outcomes.map(result => result.targetId));
   for (const id of action.actionUse?.targets ?? []) recipients.add(id);
   for (const event of action.appliedEvents) {
+    // What a use took of its actor's turn was not done to them.
+    if (event.type === "setSpend" && action.actionUse) continue;
     if (isEntityEvent(event)) recipients.add(event.values.targetId);
     if (event.type === "removeEntity") recipients.add(event.values.instanceId);
     if (event.type === "effectChange") for (const id of event.values.affectedIds) recipients.add(id);
@@ -287,9 +289,12 @@ export function compareReversal({ before, after, targets, history, viewer, profi
   }
 
   const recipients = recipientsOf(action);
-  const family = outcomes[0] && SIMPLE[outcomes[0].kind];
+  const actor = action.actionUse?.request.intent.actor.instanceId;
+  // What a use took of the turn comes back with it and needs no look of its own.
+  const main = outcomes.filter(({ kind, instanceId }) => kind !== "spend" || instanceId !== actor);
+  const family = main[0] && SIMPLE[main[0].kind];
   const simple = targets.length === 1 && recipients.size === 1 && !!before.effects && !!action.occurrence && !effects.holds &&
-    outcomes.every(({ kind, instanceId }) => SIMPLE[kind] !== undefined && SIMPLE[kind] === family && recipients.has(instanceId!)) &&
+    main.every(({ kind, instanceId }) => SIMPLE[kind] !== undefined && SIMPLE[kind] === family && recipients.has(instanceId!)) &&
     outcomes.filter(({ kind }) => kind === "effect").length <= 1;
   return { review: !simple || unsaid || (!viewer.isGm && !outcomes.length), outcomes };
 }
