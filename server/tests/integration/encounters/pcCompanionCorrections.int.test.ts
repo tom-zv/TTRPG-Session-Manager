@@ -32,6 +32,22 @@ const die = async (t: Pick<OlderTable, "board" | "last">) => {
   return t.last();
 };
 
+type Reacts = Pick<OlderTable, "app" | "send" | "last">;
+/** The player's own request for one of the Ranger's named reactions. */
+const requestReaction = async (t: Reacts, name: "resistance" | "shield", override = false) => {
+  const { build, revisions, ranger, calculated } = await t.app.read();
+  const poolId = ranger!.drake!.resistance!;
+  const shield = calculated.spells.find(row => row.id === "shield")!;
+  const use = name === "shield" ? { key: `spell:${shield.sourceId}:shield`, payment: { kind: "slot", poolId: "slot:1" as PcPoolId } as const }
+    : { key: build.features.find(row => row.poolIds?.includes(poolId))!.id, payment: { kind: "pool", poolId } as const };
+  return t.send([{ type: "useReaction", values: { targetId: 0, ...use, override,
+    expected: { build: revisions.build, play: revisions.play, reactionUsed: override } } }]);
+};
+const react = async (t: Reacts, name: "resistance" | "shield", override = false) => {
+  expect(await requestReaction(t, name, override)).toEqual(ok);
+  return t.last();
+};
+
 describe.skipIf(!existsSync(pinnedData))("what a correction of an older companion's turn leaves", () => {
   test.each(PARENTS)("a %s without a drake gets the action for Breath back on every turn, and never the use", async parent => {
     const t = await olderTable("drake", { parent, level: 11 });
@@ -238,16 +254,6 @@ describe.skipIf(!existsSync(pinnedData))("what a correction of an older companio
     expect(await pet(t)).toEqual({ bonus: true, due: { order: "strike", acted: "strike" } });
   }, 60_000);
 
-  const react = async (t: OlderTable, name: "resistance" | "shield", override = false) => {
-    const { build, revisions, ranger, calculated } = await t.app.read();
-    const poolId = ranger!.drake!.resistance!;
-    const shield = calculated.spells.find(row => row.id === "shield")!;
-    const use = name === "shield" ? { key: `spell:${shield.sourceId}:shield`, payment: { kind: "slot", poolId: "slot:1" as PcPoolId } as const }
-      : { key: build.features.find(row => row.poolIds?.includes(poolId))!.id, payment: { kind: "pool", poolId } as const };
-    expect(await t.send([{ type: "useReaction", values: { targetId: 0, ...use, override,
-      expected: { build: revisions.build, play: revisions.play, reactionUsed: override } } }])).toEqual(ok);
-    return t.last();
-  };
   const stand = async (t: OlderTable) => {
     const { play, ranger } = await t.app.read();
     return { pips: play.spent[ranger!.drake!.resistance!] ?? 0, marked: !!(await t.stored()).entityStates[0].reactionUsed };
@@ -410,9 +416,9 @@ describe.skipIf(!existsSync(pinnedData))("what a correction of an older companio
   }, 60_000);
 });
 
-/** A companion's table where Stunned does not also give Incapacitated. */
-async function stunnedTable(kind: "revised" | OlderTable["kind"], parent: (typeof PARENTS)[number] = "Ranger", implied = false) {
-  const older = kind === "revised" ? undefined : await olderTable(kind, { parent, level: 11 });
+/** A companion's table where Stunned does not also give Incapacitated, unless `implied`. */
+async function stunnedTable(kind: "revised" | OlderTable["kind"], parent: (typeof PARENTS)[number] = "Ranger", implied = false, level = 11) {
+  const older = kind === "revised" ? undefined : await olderTable(kind, { parent, level });
   const t = older ?? await beastCaster("ranger");
   const { app, stamp } = t;
   const board = (event: Parameters<OlderTable["board"]>[0]) => older ? older.board(event) : (t as Awaited<ReturnType<typeof beastCaster>>).board.send(event);
@@ -448,7 +454,7 @@ async function stunnedTable(kind: "revised" | OlderTable["kind"], parent: (typeo
     await t.refused(() => submit(reviewed), /correction is unavailable/);
   };
   const play = async () => (await app.read()).play;
-  return { ...t, board, act, does, give, remove, names, preview, submit, reverse, stays, play };
+  return { ...t, board, last, act, does, give, remove, names, preview, submit, reverse, stays, play };
 }
 
 const free = { ...order, cost: "free" } as const;
@@ -516,8 +522,8 @@ describe.skipIf(!existsSync(pinnedData))("a companion's turn beside its Ranger's
       expect(await t.play()).toEqual(own);
       await t.reverse(end);
     }
-    await t.does({ type: "attack" });
     const heard = await t.remove("deafened");
+    await t.does({ type: "attack" });
     const own = await t.play();
     await t.reverse(heard);
     expect(await t.names()).toEqual(["deafened"]);
@@ -560,4 +566,66 @@ describe.skipIf(!existsSync(pinnedData))("a companion's turn beside its Ranger's
       expect(await t.names()).toEqual([]);
       expect(await t.play()).toEqual(dodge);
     }, 60_000);
+});
+
+describe.skipIf(!existsSync(pinnedData))("Reflexive Resistance beside its Ranger's Stunned", () => {
+  const table = (parent: (typeof PARENTS)[number], implied: boolean) => stunnedTable("drake", parent, implied, 15);
+  const marked = async (t: Awaited<ReturnType<typeof table>>) => (await t.stored()).entityStates[0].reactionUsed;
+
+  test.each([["Ranger", false], ["Hunter", true]] as const)("%s, implied conditions %s: the end of the stun stays beneath it, and Redo needs it again", async (parent, implied) => {
+    const t = await table(parent, implied);
+    await t.give("stunned");
+    await t.refused(() => requestReaction(t, "resistance"), /Stunned prevents reactions/);
+    const end = await t.remove("stunned");
+    const reviewed = await t.preview(end);
+    const before = await t.play();
+    const paid = await react(t, "resistance");
+    const after = await t.play();
+    await t.stays(end, reviewed);
+    // Newest first, both return.
+    await t.reverse(paid);
+    expect(await t.play()).toEqual(before);
+    expect(await marked(t)).toBe(false);
+    const again = await t.preview(paid);
+    await t.reverse(end);
+    expect(await t.names()).toEqual(["stunned"]);
+    await t.stays(paid, again);
+    await t.reverse(end);
+    await t.reverse(paid);
+    expect(await t.play()).toEqual(after);
+    expect(await marked(t)).toBe(true);
+    // A stun that comes later does not hold it, but keeps it from coming back.
+    const stun = await t.give("stunned");
+    await t.reverse(paid);
+    const later = await t.preview(stun);
+    await t.stays(paid, again);
+    expect(await t.submit(later)).toEqual(ok);
+    await t.reverse(paid);
+    expect(await t.play()).toEqual(after);
+  }, 60_000);
+
+  test.each([false, true])("implied conditions %s: a mark by hand and the drake's own Reaction leave the stun free, a named exception does not", async implied => {
+    const t = await table("Ranger", implied);
+    await t.give("deafened");
+    await t.give("stunned");
+    const end = await t.remove("stunned");
+    const heard = await t.remove("deafened");
+    await t.does(reaction);
+    await t.board({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+    const own = await t.play();
+    const reviewed = await t.preview(end);
+    // The review from before still goes through.
+    expect(await t.submit(reviewed)).toEqual(ok);
+    expect(await t.names()).toEqual(["stunned"]);
+    expect(await t.play()).toEqual(own);
+    expect(await marked(t)).toBe(true);
+    await t.reverse(end);
+    const spare = await t.preview(end);
+    await react(t, "resistance", true);
+    await t.stays(end, spare);
+    const paid = await t.play();
+    await t.reverse(heard);
+    expect(await t.names()).toEqual(["deafened"]);
+    expect(await t.play()).toEqual(paid);
+  }, 60_000);
 });

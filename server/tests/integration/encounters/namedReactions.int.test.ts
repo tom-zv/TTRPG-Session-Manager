@@ -227,6 +227,28 @@ test("a hidden character's use tells the table no name, and no stamp or count re
   }
 });
 
+test.each([true, false])("the end of a hidden character's stun stays beneath its use, with implied conditions %s", async implied => {
+  const t = await reactionTable();
+  await t.send({ type: "updateEncounterSettings", values: { patch: { automation: { impliedConditions: implied } } } });
+  await t.send({ type: "setHidden", values: { targetId: LIN, hidden: true } });
+  await t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: LIN }], preset: { name: "Stunned", conditions: [{ name: "stunned" }] } } });
+  expect(await t.use(t.table)).toEqual({ success: false, error: "Stunned prevents reactions." });
+  const [{ id, revision }] = (await t.stored()).effects!.applications;
+  await t.send({ type: "effect", values: { type: "remove", applicationId: id, revision } });
+  const last = async () => (await t.entries(t.gm))[0].operationId;
+  const correction = async (anchor: string) => (await t.entries(t.gm, { undone: "show" })).find(row => row.operationId === anchor)!.correction;
+  const end = await last();
+  expect(await correction(end)).toMatchObject({ ok: true });
+  expect(await t.use(t.table)).toEqual({ success: true });
+  const use = await last();
+  expect(await correction(end)).toMatchObject({ ok: false, reason: "dependency" });
+  const paid = await correction(use);
+  if (!paid?.ok) throw new Error(JSON.stringify(paid));
+  expect(await t.correct(t.table, paid.preview)).toEqual({ success: true });
+  expect(await correction(end)).toMatchObject({ ok: true });
+  expect(await t.standing()).toEqual(READY);
+});
+
 /** Undo and Redo as the rows of Activity offer them. */
 async function corrections() {
   const t = await reactionTable();

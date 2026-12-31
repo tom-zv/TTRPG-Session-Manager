@@ -286,6 +286,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
     if (event.type === "namedReaction" || (event.type === "setReactionUsed" && event.values.used)) {
       read.add(`linkEdit:armsOfHadar:${id}`);
     }
+    // A named one was also refused under Stunned and the like, whatever the HP. A mark by hand asks for neither.
+    if (event.type === "namedReaction") read.add(`conditions:${id}`).add(`linkEdit:canAct:${id}`);
     // A correction must not bring a healing block back underneath a later heal or Sentinel choice.
     if (event.type === "heal" || (event.type === "damage" && typeof event.values.stayAtOne === "object")) {
       read.add(`linkEdit:chillTouch:${id}`);

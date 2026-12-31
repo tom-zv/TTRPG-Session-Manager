@@ -693,7 +693,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
   }
 
   test('live workshop pays for a Guardian pull exactly once with the reaction, and undo restores both', async () => {
-    const { board, read, act, send, reverse, playerUse, operations } = await guardianBoard({ rank: 15 });
+    const { board, read, act, send, reverse, correction, playerUse, operations } = await guardianBoard({ rank: 15 });
     const use = await playerUse();
     const action = { type: 'guardianPull', target: 'Secret Ogre', inRange: true, save: 9, distance: 10 } as const;
     const before = await read();
@@ -701,9 +701,11 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await act(before, action, 409);
     await send({ type: 'setConditions', values: { targetId: 0, conditions: [{ name: 'Stunned', duration: null, startedOnRound: null }] } });
     await use(action, false);
-    await send({ type: 'setConditions', values: { targetId: 0, conditions: [] } });
+    const cleared = await send({ type: 'setConditions', values: { targetId: 0, conditions: [] } });
+    expect((await correction(cleared))?.correction).toMatchObject({ ok: true });
     expect((await read()).play.spent[id]).toBeUndefined();
     const version = await use(action);
+    expect((await correction(cleared))?.correction).toMatchObject({ ok: false, reason: 'dependency' });
     const verify = async (used: boolean) => {
       const sheet = await read();
       expect([board.state.entityStates[0].reactionUsed, !!sheet.play.spent[id]]).toEqual([used, used]);
