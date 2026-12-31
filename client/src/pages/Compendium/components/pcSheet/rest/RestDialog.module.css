@@ -143,6 +143,22 @@
   overflow-wrap: anywhere;
 }
 
+.stays > summary {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.stays[open] > summary {
+  margin-bottom: var(--spacing-xs);
+}
+
+.staysNote {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
 .changeValue {
   flex: none;
   white-space: nowrap;
@@ -192,6 +208,10 @@
   .form button,
   .form input:not([type="checkbox"]) {
     min-height: var(--control-h-lg);
+  }
+
+  .stays > summary {
+    padding-block: var(--spacing-sm);
   }
 
   .rollChip button {

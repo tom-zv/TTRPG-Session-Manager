@@ -5,6 +5,7 @@ import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { applyPcSheetCommand, pcRestRecovery } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { arcaneGrimoire, arcaneRecoveryBudget } from "shared/domain/encounters/dnd5e/pcWizard/items.js";
 import { wizardFeature, isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import { mysticFocus } from "shared/domain/encounters/dnd5e/pcMonk/mysticFocus.js";
 import { canReceiveCharm } from "shared/domain/encounters/dnd5e/pcWarcraft/renown.js";
 import { WizardDialog } from "../wizard/WizardTools.js";
 import { Button } from "src/components/Button/Button.js";
@@ -15,12 +16,14 @@ import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
 import { useDraftSubmission } from "../useDraftSubmission.js";
 import { DruidRest, shortRestChoices, type DruidRestChoices } from "../druid/DruidRest.js";
+import { pcDruid } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { druidRestChanges } from "../druid/restChanges.js";
 import { PrimalBeastRest, primalBeastOpen, primalBeastRest, primalBeastRestChanges, type PrimalBeastDraft } from "../ranger/PrimalBeastRest.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { MysticSlotChoice } from "../monk/MysticSlotChoice.js";
 import { BrewChoice } from "../monk/BrewChoice.js";
 import { DedicateWeapon } from "../monk/DedicateWeapon.js";
+import { StaysSpent } from "./StaysSpent.js";
 import styles from "./RestDialog.module.css";
 
 type HitDieRoll = { poolId: PcPoolId; roll: number };
@@ -85,7 +88,8 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
 type Change = { label: string; before: number; after: number; of?: number } | { label: string; ends: string };
 
 type Preview =
-  | { ok: true; changes: Change[]; play: PcSheet["play"]; healed: number; hpAfter: number; maximum: number }
+  /** `stays`: the pools the rest leaves with the same uses spent, as they are after it. */
+  | { ok: true; changes: Change[]; stays: PcPoolView[]; play: PcSheet["play"]; healed: number; hpAfter: number; maximum: number }
   | { ok: false; message: string };
 
 /** Uses step 01's planner on the canonical sheet; the component never applies rest rules itself. */
@@ -103,6 +107,7 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
     ...sheet, play, build: change.build ?? sheet.build, currentHp: hpAfter, inventory: change.items ?? sheet.inventory.items,
   });
   const changes: Change[] = [];
+  const stays: PcPoolView[] = [];
   changes.push(...druidRestChanges(sheet, play, rest));
   if (maximum !== sheet.vitals.maxHp) changes.push({ label: "Maximum HP", before: sheet.vitals.maxHp, after: maximum });
   if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: maximum });
@@ -120,13 +125,14 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   for (const pool of sheet.calculated.pools) {
     const next = after.pools.find(entry => entry.id === pool.id);
     if (next && next.current !== pool.current) changes.push({ label: pool.label, before: pool.current, after: next.current, of: next.capacity });
+    else if (next && next.current < next.capacity && !next.unlimited) stays.push(next);
     // Created slots end with the rest, and take their level's counter with them where the class has none.
     if (pool.created && !next?.created) changes.push({ label: "Created slots end", ends: `${pool.label} (${pool.created})` });
   }
   changes.push(...primalBeastRestChanges(sheet, play));
   changes.push(...artificerRestChanges(sheet, play, change.items));
   for (const condition of result.rest?.expires ?? []) changes.push({ label: "Condition ends", ends: condition.name });
-  return { ok: true, changes, play, healed: result.rest?.healed ?? 0, hpAfter, maximum };
+  return { ok: true, changes, stays, play, healed: result.rest?.healed ?? 0, hpAfter, maximum };
 }
 
 /** Pools where the player chooses how much to recover on this rest (choice or conditional rules). */
@@ -135,6 +141,35 @@ function choicePools(sheet: PcSheet, kind: PcRestKind): { pool: PcPoolView; max:
     const rule = pcRestRecovery(pool, kind).find(entry => entry.kind === "choice" || (entry.kind === "fixed" && entry.condition));
     if (!rule || rule.kind === "all" || pool.spent === 0) return [];
     return [{ pool, max: Math.min(rule.amount, pool.spent), condition: rule.condition }];
+  });
+}
+
+/** The choices still open in this dialog that would restore the pool, each checked against the rest's own planner. */
+function openChoices(sheet: PcSheet, kind: PcRestKind, draft: Draft, pool: PcPoolView): string[] {
+  const { id } = pool;
+  const choices: [label: string, next: Draft][] = [];
+  const recovery = choicePools(sheet, kind).find(entry => entry.pool.id === id);
+  if (recovery) {
+    choices.push([`Choose recoveries${recovery.condition ? ` (${recovery.condition})` : ""}`,
+      { ...draft, recoveries: { ...draft.recoveries, [id]: { amount: recovery.max, conditionMet: true } } }]);
+  }
+  if (kind === "long") {
+    if (!draft.dawn && pool.recovery.some(rule => rule.on === "dawn")) choices.push(["The rest lasts past dawn", { ...draft, dawn: true }]);
+  } else {
+    for (const { poolId, allowanceId, allowanceLabel, unavailable } of sheet.calculated.optionalRecoveries) {
+      if (poolId === id && !unavailable) choices.push([allowanceLabel, { ...draft, optional: [...draft.optional, allowanceId] }]);
+    }
+    if (pool.kind === "slot" && (pool.slotLevel ?? 9) <= 5) {
+      choices.push(["Arcane Recovery", { ...draft, arcane: { ...draft.arcane, [id]: 1 } }]);
+      if (pcDruid(sheet.build)?.pool("natural-recovery")) {
+        choices.push(["Natural Recovery", { ...draft, druid: { ...draft.druid, natural: { ...draft.druid?.natural, [id]: 1 } } }]);
+      }
+    }
+    if ((pool.kind === "slot" || pool.kind === "pact") && !draft.mysticSlot && mysticFocus(sheet.build)) choices.push(["Mystic Focus", { ...draft, mysticSlot: id }]);
+  }
+  return choices.flatMap(([label, next]) => {
+    const preview = previewRest(sheet, restSelection(kind, next, sheet));
+    return preview.ok && !preview.stays.some(entry => entry.id === id) ? [label] : [];
   });
 }
 
@@ -456,6 +491,7 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
             ) : <p className={styles.muted}>Nothing to recover.</p>
           ) : <p className={styles.issue} role="alert">{preview.message}</p>}
         </section>
+        {preview.ok && <StaysSpent pools={preview.stays} kind={kind} offers={pool => openChoices(sheet, kind, draft, pool)} />}
         <CommandNote command={command} />
         <div className={styles.actions}>
           <Button variant="primary" type="submit" disabled={!preview.ok || command.locked || beastOpen} loading={command.pending}>
