@@ -745,8 +745,8 @@ export async function commandOnLockedSheet(
   const rulesByItem = await readPcItemRules(connection, items.flatMap(row => row.itemId === undefined ? [] : [row.itemId]));
   // The charges a linked item has are its record's: a copy that was never used counts from there, as on the sheet a viewer reads.
   const carried = (await attachItemRules(connection, items, inventoryViewer(viewer))).map(row => {
-    const chargeCapacity = row.itemId === undefined ? undefined : rulesByItem.get(row.itemId)?.chargeCapacity;
-    return chargeCapacity === undefined ? row : { ...row, chargeCapacity };
+    const { chargeCapacity, chargeRoll } = row.itemId === undefined ? {} : rulesByItem.get(row.itemId) ?? {};
+    return { ...row, ...(chargeCapacity !== undefined && { chargeCapacity }), ...(chargeRoll !== undefined && { chargeRoll }) };
   });
   const input = projectPcSheet({
     ranger: build && printed ? pcRangerGrants(build, printed, locked.row.play?.drake) : undefined,

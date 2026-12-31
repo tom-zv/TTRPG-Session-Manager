@@ -60,7 +60,7 @@ export const weapons: ItemUses = {
   "named:staff of withering|xdmg": [use("Wither", { ...charges(1), dc: 15, note: "After a hit with it.", ...forced(target, "con",
     lasts(hour, "Disadvantage on Strength and Constitution checks and saves."), damage("always", dice(2, 10), "necrotic")) })],
 
-  "family:ammunition of slaying|xdmg": [use("Slay", { dc: 17, note: "After it damages a creature of its type. The ammunition is nonmagical afterwards.", steps: [save(target, "con", halved(dice(6, 10), "force"))] })],
+  "family:ammunition of slaying|xdmg": [use("Slay", { ...usesOne, dc: 17, note: "After it damages a creature of its type. What is left is plain ammunition.", steps: [save(target, "con", halved(dice(6, 10), "force"))] })],
   "family:berserker axe|xdmg": [use("Berserk", { dc: 15, note: "When another creature damages you while you have the axe.", steps: [save(self, "wis", effect("landed"))],
     effect: lasts(manual, "Each turn move to the nearest creature you see or hear (random on ties) and take the Attack action, or end your turn after using your movement. Ends at turn start with none within 60 feet.") })],
   "family:dancing sword|xdmg": [use("Dance", { ...bonusAction, ...runs(manual, "Count four attacks. End on grasp or beyond 30 feet.") })],
@@ -75,7 +75,10 @@ export const weapons: ItemUses = {
     use("Flash", { ...bonusAction, dc: 15, note: "Only with that rune. Others within 30 feet not behind Total Cover. Once until a Short or Long Rest.", ...forced(area, "con", { duration: minutes(1), conditions: [{ name: "blinded" }], ...repeat("con") }) }),
     use("Shadow", { ...action, note: "Only with that rune.", ...runs(manual, "One controlled Neutral Fey Shadow that creates no shadows. Remove at 0 Hit Points or dismiss with a Magic action.") }),
   ],
-  "family:nine lives stealer|xdmg": [use("Steal a life", { dc: 15, note: "On a 20 against a creature with fewer than 100 Hit Points. Constructs and Undead succeed automatically. Take the charge off when it is slain.", steps: [save(target, "con", { on: "landed", kind: "life", becomes: "dead" })] })],
+  "family:nine lives stealer|xdmg": [
+    use("Threaten a life", { dc: 15, note: "On a 20 against a creature with fewer than 100 Hit Points. Constructs and Undead succeed automatically. On a failed save, use Steal the life.", steps: [save(target, "con")] }),
+    use("Steal the life", { ...charges(1), note: "After that failed save.", steps: [always(target, { on: "always", kind: "life", becomes: "dead" })] }),
+  ],
   "family:oathbow|xdmg": [use("Swear an oath", { note: "On a ranged attack with it, with no sworn enemy alive.", steps: [always(target, effect("always"))], effect: {
     ...lasts(manual, "Against this foe: Advantage, no Half or Three-Quarters Cover or long range Disadvantage, and 3d6 extra Piercing. Your other weapons have Disadvantage until it dies or the seventh dawn."),
     afterwards: "A new enemy can be sworn after the next dawn." } })],

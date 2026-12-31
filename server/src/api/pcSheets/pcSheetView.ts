@@ -408,10 +408,12 @@ export async function project(
         ...(itemRule.attunement.prerequisite ? { prerequisite: itemRule.attunement.prerequisite } : {}),
       }
       : undefined;
-    if (chargeCapacity === undefined && attunement === undefined) return row;
+    const chargeRoll = itemRule?.chargeRoll;
+    if (chargeCapacity === undefined && chargeRoll === undefined && attunement === undefined) return row;
     return {
       ...row,
       ...(chargeCapacity !== undefined ? { chargeCapacity } : {}),
+      ...(chargeRoll !== undefined ? { chargeRoll } : {}),
       ...(attunement !== undefined ? { attunement } : {}),
     };
   });

@@ -5,12 +5,14 @@ import type { PcInventoryRowId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { category, elixirDice, elixirEffect, firearmEligible, planName, wornArcaneArmor } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { Act, Check, Entry, FeatureLink, fits, namedChoice, NumberField, Pick, poolOf, rowChoice, SlotPicker, slots, uses, type Desk } from "./Controls.js";
 import { ArmorWeapon, GuardianPull } from "./ArmorWeapon.js";
+import { UseElixir } from "../ui/UseInEncounter.js";
 import { Allies } from "./Allies.js";
 import styles from "./Workshop.module.css";
 
 function Drink({ desk, effect, rowId }: { desk: Desk; effect: Elixir; rowId: PcInventoryRowId }) {
   const { owner, casting } = desk;
   const [healing, setHealing] = useState<number>();
+  const live = desk.sheet.context.authority.kind === "live";
   const count = elixirDice(owner.level);
   const valid = effect !== "Healing" || fits(healing, count, count * 8);
   return (
@@ -18,7 +20,7 @@ function Drink({ desk, effect, rowId }: { desk: Desk; effect: Elixir; rowId: PcI
       <h4>{effect} · {elixirEffect(effect, owner.level, casting.int)}</h4>
       {effect === "Healing" && <NumberField label={`Healing · roll ${count}d8 before INT`} min={count} max={count * 8} value={healing} change={setHealing} />}
       <div className={styles.line}>
-        <Act desk={desk} action={valid && { type: "drink", rowId, self: true, healing }}>Drink</Act>
+        {live ? <UseElixir rowId={rowId} /> : <Act desk={desk} action={valid && { type: "drink", rowId, self: true, healing }}>Drink</Act>}
         <Act desk={desk} action={valid && { type: "drink", rowId, healing }}>Give within 5 ft.</Act>
         <span className={styles.hint}>Bonus Action</span>
       </div>

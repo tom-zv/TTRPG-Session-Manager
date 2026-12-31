@@ -5,6 +5,7 @@ import {
   type ItemArmorCondition,
   type ItemEffect,
   type ItemEffectKind,
+  type ItemSpellTiming,
   type ItemEffectRequirement,
 } from "shared/domain/dnd5e/item.js";
 import { DEFENSE_MODES } from "shared/domain/dnd5e/statChange.js";
@@ -38,6 +39,7 @@ export type EffectForm = {
   /** The item's own numbers for the spell, and what it changes about it. */
   saveDc: string;
   spellAttack: string;
+  timing: "" | ItemSpellTiming;
   noConcentration: boolean;
   note: string;
   cost: "charges" | "perRest" | "atWill";
@@ -96,6 +98,7 @@ export const blankEffectForm = (kind: ItemEffectKind = "armorClass"): EffectForm
   level: "",
   saveDc: "",
   spellAttack: "",
+  timing: "",
   noConcentration: false,
   note: "",
   cost: "charges",
@@ -143,6 +146,7 @@ export function effectToForm(effect: ItemEffect): EffectForm {
         level: text(effect.level),
         saveDc: text(effect.saveDc),
         spellAttack: text(effect.attackBonus),
+        timing: effect.timing ?? "",
         noConcentration: effect.noConcentration === true,
         note: effect.note ?? "",
         cost: effect.cost.kind,
@@ -194,7 +198,7 @@ export function formToEffect(form: EffectForm): ItemEffect {
         const name = form.spellName.trim();
         const source = form.spellSource.trim() || undefined;
         return { kind: form.kind, spellId: form.spellId, name, source, level: number(form.level), saveDc: number(form.saveDc), attackBonus: number(form.spellAttack),
-          noConcentration: form.noConcentration || undefined, note: form.note.trim() || undefined, cost: compact(cost) };
+          timing: form.timing || undefined, noConcentration: form.noConcentration || undefined, note: form.note.trim() || undefined, cost: compact(cost) };
       }
     }
   })();

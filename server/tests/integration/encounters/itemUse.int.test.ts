@@ -38,7 +38,7 @@ async function itemTable() {
   /** A use of something carried, with what the table filled in. */
   const use = async (key: string, intent: Partial<UseIntent> = {}, rest: Partial<UseActionRequest> = {}) => {
     const { row, use: found, item } = await held(key);
-    return t.request({ source: { kind: "item", rowId: row.rowId as never, use: key, item: item && { id: item.id, revision: item.revision } }, payment: { kind: found.cost ? "item" : "none" }, ...intent }, rest);
+    return t.request({ source: { kind: "item", rowId: row.rowId as never, use: key, item }, payment: { kind: found.cost ? "item" : "none" }, ...intent }, rest);
   };
   /** What is in the bag: how many, and the charges of those that count them. */
   const bag = async () => (await t.sheet()).inventory.items.map(({ name, quantity, copy }) => [name, quantity, ...copy?.charges ? [copy.charges.current] : []]);
@@ -123,10 +123,11 @@ test("what an item does is read from the Compendium as it is now, and a running 
 test("a spell that an item casts goes by the spell's own rules, with the item's level, DC and charges", async () => {
   const t = await itemTable(), sheet = await t.sheet();
   const source = sheet.calculated.itemSpells[0], cast = itemCastOf(source, source.spells[0])!;
+  const item = sheet.inventory.items.find(({ rowId }) => rowId === source.rowId)!.rules!.record!;
   const get = async (path: string) => (await t.http.get(`/api/dnd5e/spells${path}`).set("Authorization", `Bearer ${t.gm.token}`).expect(200)).body;
   const listed = ((await get("")).spells as { id: number; name: string }[]).find(({ name }) => name === "burst")!;
   const { id, revision } = (await get(`/${listed.id}`)).spell as { id: number; revision: number };
-  const request = t.request({ source: { ...cast, spell: { id, revision } }, payment: { kind: "item" }, rows: [t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 12 }] }, { saveDc: 16, defenses: t.plain([0, CAPTAIN]) });
+  const request = t.request({ source: { ...cast, item, spell: { id, revision } }, payment: { kind: "item" }, rows: [t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 12 }] }, { saveDc: 16, defenses: t.plain([0, CAPTAIN]) });
   const wand = async () => [(await t.member(CAPTAIN)).currentHp, (await t.bag()).find(([name]) => name === "Wand of Bursts"), await t.left("slot:3")];
   const operation = await t.accept(request, t.table);
   expect(await wand()).toEqual([18, ["Wand of Bursts", 1, 2], 2]);

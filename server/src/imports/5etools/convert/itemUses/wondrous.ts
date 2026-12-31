@@ -31,7 +31,8 @@ const rings: ItemUses = {
     use("Lightning Spheres", { ...action, ...charges(2), concentration: true, dc: 15, steps: [held, on(["trigger"], { targets: target, test: { kind: "save", ability: "dex" }, results: [] })],
       effect: lasts(minutes(1), "A sphere discharges at the first creature other than you within 5 feet without Total Cover: Lightning damage, half on a success. 1 to 4 spheres created: 4d12, 5d4, 2d6 or 2d4.") }),
   ],
-  "named:ring of the ram|xdmg": [use("Ram", { ...action, ...charges(1), attack: 7, note: "Within 60 feet, and pushes 5 feet. Each further charge, up to 3, adds 2d10 and 5 feet.", steps: [attack("ranged", damage("landed", dice(2, 10), "force"))] })],
+  "named:ring of the ram|xdmg": [1, 2, 3].map(count => use(count === 1 ? "Ram" : `Ram with ${count} charges`, { ...action, ...charges(count), attack: 7,
+    note: `Within 60 feet, and pushes ${5 * count} feet.`, steps: [attack("ranged", damage("landed", dice(2 * count, 10), "force"))] })),
   "named:ring of x-ray vision|xdmg": [use("X-ray vision", { ...action, note: "Again before a Long Rest: DC 15 Constitution save or 1 Exhaustion level.", steps: [held], effect: xray })],
 };
 
@@ -128,14 +129,15 @@ const others: ItemUses = {
       effect: { ...lasts(manual, "Grappled until released. Escape DC 15."), conditions: [{ name: "grappled" }] } }),
   ],
   "named:broom of flying|xdmg": [use("Hover", { ...action, ...runs(manual, "Fly Speed 50 feet carrying up to 200 pounds, 30 feet up to 400 pounds. Ends when you land or dismount.") })],
-  "named:candle of invocation|xdmg": [use("Light it", { ...action, ...runs(manual, "Dim Light 30 feet. In it you have Advantage on D20 Tests, and a Cleric or Druid casts prepared level 1 spells without slots. Deduct lit minutes from four hours.") })],
+  "named:candle of invocation|xdmg": [use("Light it", { ...action, ...runs(manual, "Dim Light 30 feet. In it you have Advantage on D20 Tests, and a Cleric or Druid casts prepared level 1 spells without slots. Deduct lit minutes from four hours.") }),
+    use("Gate", { ...action, ...usesOne, concentration: true, note: "Casts Gate when it is first lit, and destroys the candle. The GM chooses or rolls the Outer Plane.", steps: [held], effect: asSpell("Gate", {}) })],
   "named:carpet of flying, 3 ft. × 5 ft.|xdmg": carpet(80, 200), "named:carpet of flying, 4 ft. × 6 ft.|xdmg": carpet(60, 400),
   "named:carpet of flying, 5 ft. × 7 ft.|xdmg": carpet(40, 600), "named:carpet of flying, 6 ft. × 9 ft.|xdmg": carpet(30, 800),
   "named:crystal ball of true seeing|xdmg": [use("See through the sensor", { note: "With a running Scrying.", steps: [held], effect: { ...lasts(minutes(10), "Truesight 120 feet centred on the sensor. Ends with Scrying."), ...whileConcentrating() } })],
   "named:daern's instant fortress|xdmg": [use("Raise the tower", { ...action, note: "Pushes everyone out of its 20-foot square.", ...runs(manual, "Tower until the command word is repeated while it is empty. Damage stays on the statuette.") })],
   "named:decanter of endless water|xdmg": [use("Geyser", { ...action, dc: 13, note: "One creature in a Line 30 feet long and 1 foot wide. The water pours until the start of your next turn.",
     ...forced(target, "str", { ...lasts(manual, "Clear on standing."), conditions: [{ name: "prone" }] }, damage("landed", dice(1, 4), "bludgeoning")) })],
-  "named:deck of illusions|xdmg": [use("Throw a card", { ...action, note: "Within 30 feet, by the table.", ...runs(manual, "End when card moves or illusion is dispelled. A Magic action moves the illusion within 30 feet of its card.") })],
+  "named:deck of illusions|xdmg": [use("Throw a card", { ...action, ...charges(1), note: "Within 30 feet, by the table.", ...runs(manual, "End when card moves or illusion is dispelled. A Magic action moves the illusion within 30 feet of its card.") })],
   "named:deck of many things|xdmg": [use("Draw a card", { note: "For a card that stays on whoever drew it. The others are done at once.", steps: [always(target, effect("always"))], effect: {
     ...lasts(manual, "Comet: choose a foe at your next combat. If you reduce it to 0 Hit Points in that combat, even without killing it, gain one year of Advantage on Death Saving Throws."), variants: [
       part("Donjon", lasts(manual, "Out of play, entombed until rescued.")),
@@ -170,6 +172,8 @@ const others: ItemUses = {
   ] } })],
   "named:horn of blasting|xdmg": [use("Blow", { ...action, dc: 15, note: "A 30-foot Cone. 20 percent: the horn explodes and deals 10d6 Force damage to you.",
     ...forced(area, "con", { duration: minutes(1), conditions: [{ name: "deafened" }] }, halved(dice(5, 8), "thunder")) })],
+  "named:instrument of scribing|xdmg": [use("Write a message", { ...action, ...charges(1), steps: [],
+    note: "While you play it, on a nonmagical surface you see within 30 feet: up to six words, or 13 that can glow for a Bard. Gone after 24 hours or by Dispel Magic." })],
   "named:iron bands of bilarro|xdmg": [use("Throw", { ...action, attack: "dex", note: `A Huge or smaller creature within 60 feet. ${dawn}`, steps: [attack("ranged", effect("landed"))],
     effect: { ...lasts(manual, "Restrained until you release it or an action with DC 20 Strength (Athletics) breaks the bands. Whoever fails can't try again for 24 hours."), conditions: [{ name: "restrained" }] } })],
   "named:iron flask|xdmg": [

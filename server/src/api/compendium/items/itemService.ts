@@ -35,6 +35,7 @@ import {
   fetchItemFacetRows,
   fetchItemPage,
   fetchItemUsage,
+  fetchFamilyUses,
   fetchGroupMemberIds,
   fetchItemsByNameOrAlias,
   fetchRelationMembers,
@@ -244,7 +245,7 @@ async function checkBaseItem(connection: PoolConnection, baseItemId: number, ite
 // Concrete by default; a family or group is in every campaign and has no base item. It is in every
 // campaign or in the listed ones, which include the campaign it is created in, and the answer reads
 // it there. `derivedFromId` (a duplicate's full input, see ItemDuplicateRequest) must be an item the
-// viewer can write, as for a short duplicate; it is recorded and nothing else is read from it.
+// viewer can write, as for a short duplicate; it is recorded, and only the uses of its family are read from it.
 async function createItem(
   input: ItemInput,
   placement: CompendiumPlacement,
@@ -264,7 +265,9 @@ async function createItem(
     if (placement.campaignIds !== null) await checkCampaigns(connection, placement.campaignIds);
     if (input.baseItemId !== undefined) await checkBaseItem(connection, input.baseItemId);
     await registerSource(connection, input.source);
-    const linked = await withSpellIds(connection, { ...input, details: withStoredRules(input.details) }, placement.campaignIds);
+    // A copy leaves the family, so it takes over the uses it had through it.
+    const inherited = derivedFromId === undefined ? undefined : { uses: await fetchFamilyUses(connection, derivedFromId) };
+    const linked = await withSpellIds(connection, { ...input, details: withStoredRules(input.details, inherited) }, placement.campaignIds);
     const itemId = await insertHomebrewItem(connection, itemInputToDb(linked), placement, { kind, derivedFromId });
     await replaceItemAliases(connection, itemId, input.aliases);
     return requireItem(connection, itemId, viewer);
@@ -391,7 +394,8 @@ async function duplicateItem(id: number, copy: ItemDuplicateInput, viewer: ItemV
     const current = await requireItem(connection, id, viewer);
     const source = copy.source ?? "homebrew";
     const name = copy.name ?? `${[...current.name].slice(0, ITEM_LIMITS.name - " (copy)".length).join("")} (copy)`;
-    const input: ItemInput = { ...itemDbToInput(current), name, source, aliases: [] };
+    const original = itemDbToInput(current);
+    const input: ItemInput = { ...original, details: withStoredRules(original.details, { uses: await fetchFamilyUses(connection, id) }), name, source, aliases: [] };
     if (locked.kind !== "concrete") delete input.baseItemId;
     else if (input.baseItemId !== undefined) {
       const base = await findBaseCandidate(connection, input.baseItemId);

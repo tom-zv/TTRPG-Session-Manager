@@ -12,6 +12,7 @@ import type {
   ItemRow,
   ItemSummary,
 } from 'shared/domain/dnd5e/item.js';
+import { attachItemRules } from 'src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js';
 import { dnd5ePool } from '../../../src/db.js';
 import { import5eToolsItems, type FiveEToolsItemImportOptions } from 'src/imports/5etools/5eToolsItemImportService.js';
 import { buildItemImportPlan } from 'src/imports/5etools/convert/item-converter.js';
@@ -542,6 +543,30 @@ describe('GM item authoring', () => {
     for (const base of [id('+1 Longsword|DMG'), id('+1 Weapon|DMG'), 2_000_000]) {
       await asToken(http.post('/api/dnd5e/items'), gm.token).send(homebrew({ baseItemId: base })).expect(400);
     }
+  });
+
+  test('a copy of a specific takes over the uses it had through its family, unless it brings its own', async () => {
+    const { http, gm, detail, id } = await setup();
+    const uses = [{ key: 'ignite', name: 'Ignite', steps: [] }], bladeId = id('+1 Longsword|DMG');
+    await dnd5ePool.query("UPDATE items SET details = JSON_SET(details, '$.uses', CAST(? AS JSON)) WHERE id = ?", [JSON.stringify(uses), id('+1 Weapon|DMG')]);
+    const blade = asInput(((await detail(gm.token, bladeId).expect(200)).body as { item: Item }).item);
+    expect(blade.details.uses).toBeUndefined();
+    const copy = async (body: object) => ((await asToken(http.post(`/api/dnd5e/items/${bladeId}/duplicate`), gm.token).send(body).expect(201)).body as { item: Item }).item;
+    expect((await copy({ name: 'Short form' })).details.uses).toEqual(uses);
+    expect((await copy({ ...blade, name: 'Draft', placement: SHARED })).details.uses).toEqual(uses);
+    const own = [{ key: 'chill', name: 'Chill', steps: [] }];
+    expect((await copy({ ...blade, name: 'Own', details: { ...blade.details, uses: own }, placement: SHARED })).details.uses).toEqual(own);
+  });
+
+  test("a base that the campaign's players do not see gives a carried weapon no kind", async () => {
+    const { campaign, player, hide, id } = await setup();
+    const kinds = async () => Promise.all([true, false].map(async isGm => {
+      const [row] = await attachItemRules(dnd5ePool, [{ rowId: 'r-blade', name: 'Blade', itemId: id('+1 Longsword|DMG'), quantity: 1 }], isGm ? { isGm, campaignId: campaign.id } : { isGm, party: { userId: player.user.id, campaignId: campaign.id } });
+      return row.rules?.weapon?.kind;
+    }));
+    expect(await kinds()).toEqual(['Longsword', 'Longsword']);
+    await hide(id('Longsword|PHB'));
+    expect(await kinds()).toEqual([undefined, undefined]);
   });
 
   test('editing an imported item keeps its id, identity and source record and marks it edited, so only a forced re-import overwrites it', async () => {

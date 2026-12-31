@@ -14,7 +14,7 @@ import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../dom
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { PcCastingItem } from "../../domain/encounters/dnd5e/pcCastingItems.js";
 import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
-import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
+import type { ItemEffect, ItemRecharge, ItemSpellCost, ItemSpellTiming } from "../../domain/dnd5e/item.js";
 import type {
   PcCatalogBranch, PcCatalogDefense, PcCatalogDice, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
 } from "../pcCatalog/types.js";
@@ -164,6 +164,8 @@ export interface PcItemSpell {
   /** The item's own numbers for this spell. They stand in for the source's `dc` and `attack`. */
   saveDc?: number;
   attackBonus?: number;
+  /** The item's own casting time, in place of the spell's. */
+  timing?: ItemSpellTiming;
   /** The item keeps the spell going by itself. */
   noConcentration?: true;
   /** What this item changes about the spell. */
@@ -795,6 +797,8 @@ export interface PcInventoryRow extends DnD5eInventoryEntry {
   wizardPages?: Omit<PcSpell, "id" | "availability">[];
   /** Charge capacity of the visible linked item (or custom item), before this copy has its own charge state. */
   chargeCapacity?: number;
+  /** Of a visible linked item that has as many charges as are rolled for each copy: "1d8 + 1". The table sets them. */
+  chargeRoll?: string;
   /** Explicit attunement eligibility of a visible linked item (requires_attunement or optional attunement). */
   attunement?: { prerequisite?: string; optional?: true };
   copy?: PcItemCopyState;
@@ -813,6 +817,7 @@ export interface PcItemCopyState {
 export interface PcItemRules {
   attunement?: { identity: string; prerequisite?: string; optional?: true };
   chargeCapacity?: number;
+  chargeRoll?: string;
   recharge?: ItemRecharge;
 }
 
@@ -1127,9 +1132,11 @@ export type PcSheetCommand =
     | { kind: "addCoin" | "spendCoin"; coin: PcCoin; amount: number }
   ))
   | (PcExpected<"inventory"> & (
-    | { kind: "consumeItem"; rowId: PcInventoryRowId; amount: number }
+    /** `used`: a use of the item takes it, so its attunement and its charges go with it. */
+    | { kind: "consumeItem"; rowId: PcInventoryRowId; amount: number; used?: true }
     | { kind: "spendCharge"; rowId: PcInventoryRowId; amount: number }
-    | { kind: "setCharges"; rowId: PcInventoryRowId; current: number }
+    /** `rolled`: `current` is what was rolled for a copy whose item has no fixed number, so it is its maximum too. */
+    | { kind: "setCharges"; rowId: PcInventoryRowId; current: number; rolled?: true }
     | { kind: "endAttunement"; rowId: PcInventoryRowId; completedRest: true }
   ))
   /**

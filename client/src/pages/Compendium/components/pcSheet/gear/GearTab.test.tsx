@@ -1053,6 +1053,19 @@ test("a visible charge capacity supports a first spend and subsequent correction
   ]);
 });
 
+test("a copy whose charges are rolled asks for that number, which is then its maximum", async () => {
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(<GearTab layout="compact" />, { sheet: reprojectSheet(gearHeavyNeris, { inventory: [{ rowId: "blade", itemId: 791, name: "Blade", quantity: 1, chargeRoll: "1d8 + 1" }] }),
+    providers: { user: { id: 1, username: "gm", isGm: true, createdAt: "", lastLogin: "" } } });
+  await chooseAction(user, "Blade", "Set charges");
+  const form = within(screen.getByRole("form", { name: "Set charges for Blade" }));
+  expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.type(form.getByRole("spinbutton", { name: "Charges rolled (1d8 + 1)" }), "5");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByRole("status", { name: "Blade charges remaining" })).toHaveTextContent("5 / 5");
+  expect(recorder.runs).toMatchObject([{ kind: "setCharges", current: 5, rolled: true }]);
+});
+
 test("a rule/eligibility conflict shows its real reason without claiming a concurrent edit", async () => {
   const { conflictMessage } = await import("../useCommand.js");
   expect(conflictMessage("Cannot attune to two copies of the same item.", "1 of 3 attunement slots used.", "eligibility"))

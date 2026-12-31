@@ -4,7 +4,7 @@ import { action, bonusAction, charges, day, hour, lasts, part, summons, use, use
 
 const elemental = [use("Summon", summons(hour))];
 const gem = [use("Break", { ...summons(hour), ...usesOne })];
-const bag = [use("Pull out a creature", { ...summons(manual, "Acts right after you and obeys you, by a Bonus Action. Gone at the next dawn or at 0 HP."), note: "Three objects between dawns." })];
+const bag = [use("Pull out a creature", { ...summons(manual, "Acts right after you and obeys you, by a Bonus Action. Gone at the next dawn or at 0 HP."), ...charges(1) })];
 const figurine = (hours: number, text = "Reverts at 0 Hit Points or by a Magic action while touching it.") => [use("Animate", summons(minutes(hours * 60), text))];
 const horn = (note: string) => [use("Blow", { ...summons(hour, "Immune to Charmed and Frightened. Take each off the board at 0 Hit Points."), note: `${note} Once in 7 days.` })];
 const HORN = "Without its requirement they attack you; otherwise they are Friendly and obedient.";

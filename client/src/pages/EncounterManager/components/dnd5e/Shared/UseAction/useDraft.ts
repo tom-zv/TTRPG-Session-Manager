@@ -2,6 +2,7 @@ import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
 import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { HeldUse, UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import type { ItemRecord } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { ItemCast } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import type { AddedResult, EffectPick, GivenNumbers, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { gets, isBareEffect, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -17,7 +18,7 @@ export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omi
   | Extract<UseSource, { kind: "creatureAction" | "laterStep" }>;
 
 /** What was read for the form: the records a use is bound to, and that of the carried item as the sheet has it. */
-export type ReadRecords = UseRecords & { item?: { id: number; revision: number } | null };
+export type ReadRecords = UseRecords & { item?: ItemRecord | null };
 
 /** Amounts stay as typed until they are sent. */
 export interface AmountDraft { text: string; damageType?: string }
@@ -54,7 +55,7 @@ export interface AddedDraft extends AmountDraft {
 /** What the answers were given on, beside the actor and the payment. Whatever changed since is asked about again, never exchanged. */
 export interface Pins {
   /** The spell or catalog option behind it. Null for what has none, as a sheet's copy of a spell can. */
-  record: { id: number; revision: number } | null;
+  record: ReturnType<typeof recordOf>;
   /** Of the payment. Absent while a newly chosen one still follows the board. */
   castLevel?: number;
   /** The concentration it ends, or null for none. */
@@ -322,16 +323,17 @@ export function sourceOf(pick: UsePick, { spell, options: [option] = [], item }:
   const known = (record: { id: number; revision: number } | undefined) => ({ id: record?.id ?? 0, revision: record?.revision ?? 0 });
   switch (pick.kind) {
     case "spell": return { ...pick, spell: spell ? known(spell) : null };
-    case "itemSpell": return { ...pick, spell: spell ? known(spell) : null };
+    case "itemSpell": return { ...pick, item: item ?? known(undefined), spell: spell ? known(spell) : null };
     case "creatureSpell": return { ...pick, castLevel, spell: spell ? known(spell) : null };
     case "feature": return { ...pick, option: known(option) };
-    case "item": return { ...pick, item: item ? known(item) : null };
+    case "item": return { ...pick, item: item ?? null };
     default: return pick;
   }
 }
 
-/** The spell, option or item a source was read from. */
-export const recordOf = (source: UseSource) => source.kind === "spell" || source.kind === "itemSpell" || source.kind === "creatureSpell" ? source.spell
+/** The spell, option or item a source was read from. For an item's spell that is both. */
+export const recordOf = (source: UseSource): ItemRecord & { item?: ItemRecord } | null => source.kind === "spell" || source.kind === "creatureSpell" ? source.spell
+  : source.kind === "itemSpell" ? { ...source.spell ?? { id: 0, revision: 0 }, item: source.item }
   : source.kind === "feature" ? source.option : source.kind === "item" ? source.item : null;
 
 /** The same choice without the record it was read from. */

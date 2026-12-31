@@ -4,6 +4,7 @@ import { FiCheck, FiEye, FiMinus, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
 import { pcPickedRows } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { parseChargeCap } from "./parseChargeCap.js";
 import type { PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { UseItemInEncounter } from "../ui/UseInEncounter.js";
@@ -185,11 +186,14 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
   const allowed = canRun(context, "setCharges");
   const capacity = chargeCapacity(row);
   const current = row.copy?.charges?.current ?? capacity;
-  const [amount, setAmount] = useState(String(current));
+  const [amount, setAmount] = useState(row.chargeRoll && !row.copy?.charges ? "" : String(current));
   const formRef = useRef<HTMLFormElement>(null);
   useFocusFirst(formRef);
   const isStack = !row.copy?.charges && row.quantity > 1;
   const newValue = Number(amount);
+  // What was rolled for this copy is its maximum, and a correction can raise it.
+  const unset = !!row.chargeRoll && !row.copy?.charges, rolled = unset || !!row.chargeRoll && newValue > capacity;
+  const most = row.chargeRoll ? PC_LIMITS.charges : capacity;
   const label = `${row.name} charges`;
   const describe = (next: PcSheet) => {
     const charges = rowState(next, row.rowId)?.copy?.charges;
@@ -198,18 +202,18 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
   return (
     <form ref={formRef} className={styles.inlineForm} aria-label={`Set charges for ${row.name}`} onSubmit={async event => {
       event.preventDefault();
-      if (!allowed || !amount.trim() || !Number.isInteger(newValue) || newValue < 0 || newValue > capacity) return;
-      const result = await command.submit({ kind: "setCharges", rowId: row.rowId, current: newValue, expected: { inventory: sheet.inventory.revision } }, {
-        describe: isStack ? () => `Set one copy of ${row.name} to ${newValue} of ${capacity} charges.` : describe,
+      if (!allowed || !amount.trim() || !Number.isInteger(newValue) || newValue < 0 || newValue > most) return;
+      const result = await command.submit({ kind: "setCharges", rowId: row.rowId, current: newValue, ...(rolled && { rolled: true }), expected: { inventory: sheet.inventory.revision } }, {
+        describe: isStack ? () => `Set one copy of ${row.name} to ${newValue} of ${rolled ? newValue : capacity} charges.` : describe,
         current: describe,
       });
       if (result?.kind === "ok") onClose();
     }}>
       <label className={styles.chargeField}>
-        Current charges
-        <input type="number" min={0} max={capacity} value={amount} onChange={event => setAmount(event.target.value)} />
+        {unset ? `Charges rolled (${row.chargeRoll})` : "Current charges"}
+        <input type="number" min={0} max={most} value={amount} onChange={event => setAmount(event.target.value)} />
       </label>
-      <Button type="submit" size="sm" variant="primary" disabled={!allowed || command.locked || newValue === current}>Apply</Button>
+      <Button type="submit" size="sm" variant="primary" disabled={!allowed || command.locked || (unset ? !amount.trim() : newValue === current)}>Apply</Button>
       <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
       <CommandNote command={command} />
     </form>
@@ -457,6 +461,7 @@ function Charges({ row }: { row: PcInventoryRow }) {
   const gm = useContext(GmReaderContext);
   const player = useContext(PlayerReaderContext);
   const hint = !gm && !player && row.itemId !== undefined && row.item && !row.item.hidden && <RechargeHint itemId={row.itemId} />;
+  if (row.chargeRoll && !row.copy?.charges) return <p className={styles.muted}>{row.chargeRoll} charges. Roll them, then set them from the row's menu.</p>;
   if (row.copy?.charges || row.quantity <= 1) {
     return (
       <div className={styles.chargeLine}>

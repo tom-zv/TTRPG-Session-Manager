@@ -628,11 +628,11 @@ export function itemSpellSources(
   const sources = new Map<string, PcItemSpellSource>();
   for (const { row, effect } of spells) {
     const source = sources.get(row.rowId) ?? { rowId: row.rowId, item: row.name, ...rolls, spells: [] };
-    const { name, spellId, source: book, level, saveDc, attackBonus, noConcentration, note, cost } = effect;
+    const { name, spellId, source: book, level, saveDc, attackBonus, timing, noConcentration, note, cost } = effect;
     const spell: PcItemSpell = {
       name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}),
       ...(saveDc !== undefined ? { saveDc } : {}), ...(attackBonus !== undefined ? { attackBonus } : {}),
-      ...(noConcentration && { noConcentration }), ...(note && { note }), cost,
+      ...(timing && { timing }), ...(noConcentration && { noConcentration }), ...(note && { note }), cost,
       ...(cost.kind === "perRest" ? { poolId: poolId(row, effect) } : {}),
     };
     source.spells.push(spell);

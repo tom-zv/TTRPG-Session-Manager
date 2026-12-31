@@ -167,7 +167,7 @@ function describeRule(effect: ItemEffect): string {
     case "speed": return `${SPEED_NAMES[effect.mode] ?? capitalize(effect.mode)} speed ${effect.value} ft.`;
     case "spell": {
       const level = effect.level ? ` (${ordinal(effect.level)} level)` : "";
-      return [`${effect.name}${level}`, ...fixedSpellRolls(effect), ...(effect.noConcentration ? ["no Concentration"] : []), formatSpellCost(effect.cost)].join(", ") + (effect.note ? `. ${effect.note}` : "");
+      return [`${effect.name}${level}`, ...fixedSpellRolls(effect), ...(effect.timing ? [`cast as ${/^[ar]/.test(effect.timing) ? "an" : "a"} ${effect.timing}`] : []), ...(effect.noConcentration ? ["no Concentration"] : []), formatSpellCost(effect.cost)].join(", ") + (effect.note ? `. ${effect.note}` : "");
     }
   }
   return "";

@@ -5,6 +5,7 @@ import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
 import type { UseResult, UseRules } from "../../../dnd5e/useRules.js";
+import { sameJson } from "../../../sameJson.js";
 import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import { castingTools } from "../artificer/casting.js";
 import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsState.js";
@@ -19,6 +20,7 @@ import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
+import { PC_LIMITS } from "../pcSheet.js";
 import { bindCreatureSpell, type AskedNumber, type SpellCreature, type UseCounter } from "./creatureSpells.js";
 import { carriedSpell, carriedUses, castCommandOf } from "./itemUses.js";
 import { priceOf } from "./price.js";
@@ -69,7 +71,8 @@ const PARTED = "parted" as PcInventoryRowId;
  */
 function askSheet(sheet: PcSheet, command: PcSheetCommand, marked = false) {
   if (!marked) return previewPcSheetCommand(sheet, command, undefined, PARTED);
-  const items = sheet.inventory.items.map(row => row.copy?.charges ? { ...row, copy: { ...row.copy, charges: undefined } } : row);
+  const items = sheet.inventory.items.map(row => row.chargeRoll ? { ...row, copy: { ...row.copy, charges: { current: PC_LIMITS.charges, max: PC_LIMITS.charges } } }
+    : row.copy?.charges ? { ...row, copy: { ...row.copy, charges: undefined } } : row);
   return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent: {} }, inventory: { ...sheet.inventory, items } }, command, undefined, PARTED);
 }
 
@@ -292,14 +295,14 @@ function bindItem(sheet: PcSheet, { rowId, use: key, item: read }: Source<"item"
   const held = carriedUses(sheet).find(({ row, use }) => row.rowId === rowId && use.key === key);
   if (!held) return refuse("Nothing carried offers this now.");
   const { use, use: { name, steps, effect, note, cost, timing, limit, dc, attack }, item, title } = held, concentration = !!use.concentration;
-  if (item?.id !== read?.id || item?.revision !== read?.revision) return refuse("This item changed in the Compendium. Open it again.");
+  if (!sameJson(item, read)) return refuse("This item changed in the Compendium. Open it again.");
   const needs = printedNeeds(use);
   if (needs.dc && dc === undefined || needs.attack && attack === undefined) return refuse(`The item has no ${needs.dc && dc === undefined ? "save DC" : "attack bonus"} for ${name}. Enter it in the Compendium.`);
   const marked = "marked" in payment && !!payment.marked;
   let command: PcSheetCommand | null = null;
   if (payment.kind !== (cost ? "item" : "none")) return refuse(cost ? `${name} is paid with the item.` : `${name} costs nothing.`);
   if (cost) {
-    const pays: PcSheetCommand = cost.one ? { kind: "consumeItem", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory } }
+    const pays: PcSheetCommand = cost.one ? { kind: "consumeItem", rowId, amount: 1, used: true, expected: { inventory: sheet.revisions.inventory } }
       : { kind: "spendCharge", rowId, amount: cost.charges, expected: { inventory: sheet.revisions.inventory } };
     const result = askSheet(sheet, pays, marked);
     if (!result.ok) return refusedBy(result, "The sheet refuses this use.");
@@ -307,7 +310,7 @@ function bindItem(sheet: PcSheet, { rowId, use: key, item: read }: Source<"item"
   }
   return { ok: true, use: {
     name: title, rules: { steps, ...(effect && { effect }), ...(note !== undefined && { note }) }, command, dc, attack,
-    owner: { kind: "item", id: 0, revision: 0, ...item, key, name: title, concentration }, concentration,
+    owner: { kind: "item", id: 0, revision: 0, ...(item && (item.family ?? { id: item.id, revision: item.revision })), key, name: title, concentration }, concentration,
     level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0,
     spends: marked ? null : timingSpends(timing), ...(limit && !marked && { limit: title }),
   } };
@@ -317,7 +320,8 @@ function bindItem(sheet: PcSheet, { rowId, use: key, item: read }: Source<"item"
 function bindItemSpell(sheet: PcSheet, source: Source<"itemSpell">, { payment }: UseIntent, spell: Spell | null): Binding {
   const held = carriedSpell(sheet, source);
   if (!held) return refuse("The item no longer offers this spell at this cost.");
-  const { spell: copy, dc, attack, modifier, direct } = held;
+  const { spell: copy, item, dc, attack, modifier, direct } = held;
+  if (!sameJson(item, source.item)) return refuse("This item changed in the Compendium. Open it again.");
   const named = spell && (copy.spellId === undefined ? spell.name.toLowerCase() === copy.name.toLowerCase() : spell.id === copy.spellId);
   if (source.spell && (!named || spell.id !== source.spell.id || spell.revision !== source.spell.revision)) return refuse("This spell changed in the Compendium. Open it again.");
   if (payment.kind !== "item") return refuse(`${copy.name} is paid with the item.`);

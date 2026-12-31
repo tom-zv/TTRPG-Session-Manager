@@ -324,6 +324,20 @@ test("a kept Guardian pool on the same PC never skips an unrelated Artificer rea
   expect(preview("rewind", guardian).kept).toEqual([{ entityId: 100, poolId: "guardian" }, { entityId: 100, poolId: "slot:1" }]);
 });
 
+test("a rewind that would keep what an item paid is refused, as it would part the board from its charge", () => {
+  const { context, pay, preview } = paidTable();
+  const lamp = pay(100, "none" as PcPoolId), charge = { rowId: "lamp", itemId: 3, after: { current: 4, max: 6 } };
+  lamp.sheetUse = { ...lamp.sheetUse!, pools: [], artificer: { build: 1, charge } };
+  context.mayReadCast = () => true;
+  const holds = (current: number) => { context.artificerOf = () => ({ buildRevision: 1, items: [{ rowId: "lamp", name: "Lamp", itemId: 3, quantity: 1, copy: { charges: { current, max: 6 } } }] }); };
+  holds(4);
+  pay(100, "slot:1" as PcPoolId);
+  expect(planReversal(context, preview("rewind", lamp)).ok).toBe(true);
+  // Counted by hand since.
+  holds(1);
+  expect(previewReversal(context, "rewind", lamp.operationId)).toMatchObject({ ok: false, reason: "resource" });
+});
+
 test("A rewind lists what it keeps in a fixed order, still refuses a sheet that cannot be read, and an older record kept nothing", () => {
   const { context, pay, change, preview, reverse } = paidTable();
   const first = pay(101, "b" as PcPoolId);

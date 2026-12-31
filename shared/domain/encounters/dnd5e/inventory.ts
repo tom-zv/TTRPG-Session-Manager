@@ -94,6 +94,9 @@ export type DnD5eInventoryItemLink = {
   hidden?: true;
 };
 
+/** A catalog item as it was read, and its family as well where the item's uses are the family's. */
+export interface ItemRecord { id: number; revision: number; family?: { id: number; revision: number } }
+
 /**
  * What a linked item does on a player character's sheet. Present only while the players of the
  * read's campaign can see the item, also in a GM's read, so every viewer calculates the same sheet.
@@ -120,8 +123,8 @@ export type DnD5eInventoryItemRules = {
   effects?: ItemEffect[];
   /** What it lets its bearer do, from the item itself or from its family. */
   uses?: ItemUse[];
-  /** The catalog record that says so, as it was read. */
-  record?: { id: number; revision: number };
+  /** The catalog record behind its uses, its spells and its mastery, as it was read. */
+  record?: ItemRecord;
   /** The Strength score armor asks for, or it slows its wearer. */
   strength?: number;
   /** A weapon's own attack, with the catalog's name and rarity (absent for `none`), which rows without `item` carry only here. */

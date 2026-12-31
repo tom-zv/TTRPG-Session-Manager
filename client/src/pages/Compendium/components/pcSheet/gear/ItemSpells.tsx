@@ -71,11 +71,11 @@ export function itemSpellGroups(sheet: PcSheet, rows: readonly PcInventoryRow[] 
       if (effect.kind !== "spell") return [];
       const needs = pcItemRequirement(row, effect);
       if (needs === "carried" || (needs === "equipped" ? row.equipped : row.copy?.attuned)) return [];
-      const { name, spellId, source: book, level, saveDc, attackBonus, noConcentration, note, cost } = effect;
+      const { name, spellId, source: book, level, saveDc, attackBonus, timing, noConcentration, note, cost } = effect;
       return [{ needs, spell: {
         name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}),
         ...(saveDc !== undefined ? { saveDc } : {}), ...(attackBonus !== undefined ? { attackBonus } : {}),
-        ...(noConcentration && { noConcentration }), ...(note && { note }), cost,
+        ...(timing && { timing }), ...(noConcentration && { noConcentration }), ...(note && { note }), cost,
       } }];
     });
     const spells = [...(source?.spells.map(spell => ({ spell })) ?? []), ...waiting];

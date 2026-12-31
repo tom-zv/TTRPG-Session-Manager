@@ -1,5 +1,6 @@
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { chosenCasting, itemCastSpell, itemSpellLevel, pcCastTiming, replacesConcentration, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
+import { timingSpends } from "./combat/turnSpends.js";
 import { wizardCastingTime } from "./pcWizard/cast.js";
 
 /** The reminder on a cast that needs concentration, while the board holds another. */
@@ -12,7 +13,8 @@ export function concentrationWarning({ context: { authority } }: PcSheet) {
 export function castTiming(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules): PcCastTiming | undefined {
   if (command.kind === "castItem") {
     const spell = !sheet.inventory.items.some(row => row.rowId === command.rowId && row.rules?.directMagic) && itemCastSpell(sheet, command);
-    return spell ? pcCastTiming(spell, { payment: { kind: "item" }, castLevel: itemSpellLevel(spell, rules?.catalog) ?? 0 }, spell.noConcentration ? { ...rules, brief: true } : rules) : undefined;
+    const own = spell && pcCastTiming(spell, { payment: { kind: "item" }, castLevel: itemSpellLevel(spell, rules?.catalog) ?? 0 }, spell.noConcentration ? { ...rules, brief: true } : rules);
+    return own ? spell.timing ? { ...own, longCast: false, spends: timingSpends(spell.timing) } : own : undefined;
   }
   if (command.kind !== "cast") return undefined;
   const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);

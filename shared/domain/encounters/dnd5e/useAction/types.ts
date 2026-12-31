@@ -1,6 +1,7 @@
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
 import type { LaterMoment } from "../../../dnd5e/useRules.js";
 import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcInventoryRowId, PcItemCastPayment, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
+import type { ItemRecord } from "../inventory.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { RecipientDefenses } from "../combat/damageDefenses.js";
 import type { SpendChoice, SpendSeen } from "../combat/turnSpends.js";
@@ -51,10 +52,10 @@ export type UseSource =
   | { kind: "feature"; featureId: PcFeatureId; use: string; option: { id: number; revision: number };
     /** The extras chosen with it, in the order they are applied. */
     with?: UseExtra[] }
-  /** `use`: the key among the uses of the carried row, from the catalog item or its family as that was read. Null for an elixir its Artificer made. */
-  | { kind: "item"; rowId: PcInventoryRowId; use: string; item: { id: number; revision: number } | null }
+  /** `use`: the key among the uses of the carried row, and the catalog item it was linked to, as that was read. Null for an elixir its Artificer made. */
+  | { kind: "item"; rowId: PcInventoryRowId; use: string; item: ItemRecord | null }
   /** A spell that a carried item casts, at the price the item asks for it. `spell`: as for a spell of the sheet. */
-  | { kind: "itemSpell"; rowId: PcInventoryRowId; name: string; level?: number; payment: PcItemCastPayment; spell: { id: number; revision: number } | null }
+  | { kind: "itemSpell"; rowId: PcInventoryRowId; name: string; level?: number; payment: PcItemCastPayment; item: ItemRecord; spell: { id: number; revision: number } | null }
   | { kind: "creatureAction"; section: string; name: string }
   /** A spell as the stat block lists it: in which block, in which of its lists (`listedSpells`), the Compendium spell as it was read, and the
    * level that the payment casts it at. */

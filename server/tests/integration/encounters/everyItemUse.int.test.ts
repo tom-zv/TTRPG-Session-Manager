@@ -59,6 +59,13 @@ async function carry(t: Table, keys: [string, ItemImportRecord][]) {
     if (answer.status !== 200) throw new Error(`${row.name} is not attuned: ${answer.text}`);
     sheet = answer.body as PcSheet;
   }
+  // What the table rolls for each copy, it rolls once. Enough for every use of it.
+  for (const row of sheet.inventory.items) if (row.chargeRoll) {
+    const answer = await asToken(t.http.post(t.path("/commands")), t.gm.token)
+      .send({ kind: "setCharges", rowId: row.rowId, current: 3, rolled: true, expected: { inventory: sheet.revisions.inventory } });
+    if (answer.status !== 200) throw new Error(`${row.name} got no charges: ${answer.text}`);
+    sheet = answer.body as PcSheet;
+  }
   return { ids, sheet };
 }
 
@@ -118,7 +125,7 @@ async function send(t: Table, request: UseActionRequest) {
 async function laterSteps(t: Table, { use, item }: CarriedUse) {
   for (const moment of laterMoments(use)) {
     const before = await seen(t);
-    const ofUse = ({ active }: Pick<EffectApplication, "active">) => active?.owner.kind === "item" && active.owner.id === item?.id && active.owner.key === use.key;
+    const ofUse = ({ active }: Pick<EffectApplication, "active">) => active?.owner.kind === "item" && active.owner.id === (item?.family ?? item)?.id && active.owner.key === use.key;
     const left = (await t.stored()).effects!.applications.find(ofUse);
     if (!left) throw new Error(`not opened later (${moment}): no effect of it is there`);
     if (moment === "ends") await t.table.send({ type: "effect", values: { type: "remove", applicationId: left.id, revision: left.revision } });
@@ -140,14 +147,14 @@ async function useAndUndo(t: Table, sheet: PcSheet, held: CarriedUse) {
   const ended = use.steps.flatMap(({ results }) => results).find(result => result.kind === "end");
   if (ended) await t.table.send({ type: "effect", values: { type: "apply", source: LIN, targets: [CAPTAIN, LIN, ORIN].map(instanceId => ({ instanceId })), preset: { name: "Before", conditions: [{ name: ended.conditions?.[0] ?? "poisoned" }] } } });
   const before = await seen(t);
-  const intent = { source: { kind: "item", rowId: row.rowId as PcInventoryRowId, use: use.key, item: item && { id: item.id, revision: item.revision } }, payment: { kind: use.cost ? "item" : "none" } } as const;
+  const intent = { source: { kind: "item", rowId: row.rowId as PcInventoryRowId, use: use.key, item }, payment: { kind: use.cost ? "item" : "none" } } as const;
   const bound = bindUse(sheet, { ...NOBODY, actor: t.copy(LIN), ...intent }, {});
   if (!bound.ok) throw new Error(`not opened: ${bound.message}`);
   const affected = bound.use.rules.steps.some(({ targets }) => targets.who === "self") ? [LIN] : [CAPTAIN];
   const operation = await send(t, await filled(t, bound.use, intent, affected));
   const after = await seen(t);
   // One that only says what to do has nothing for the board but its row in the history.
-  if ((use.cost || use.effect || use.timing || use.steps.length) && sameJson(after, before)) throw new Error("it changed nothing");
+  if ((use.cost || use.effect || use.timing || use.steps.some(({ results }) => results.length)) && sameJson(after, before)) throw new Error("it changed nothing");
   await laterSteps(t, held);
   await undo(t, operation, before);
 }

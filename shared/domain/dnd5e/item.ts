@@ -101,6 +101,10 @@ export type ItemSpellCost =
   | { kind: "perRest"; uses: number; rest: PcRestKind | "dawn" }
   | { kind: "atWill" };
 
+/** A casting time that an item gives a spell in place of its own. */
+export const ITEM_SPELL_TIMINGS = ["action", "bonus action", "reaction"] as const;
+export type ItemSpellTiming = typeof ITEM_SPELL_TIMINGS[number];
+
 /** When an Armor Class effect counts, beyond `requires`: without worn armor, or without worn armor and a held shield. */
 export const ITEM_ARMOR_CONDITIONS = ["noArmor", "noArmorOrShield"] as const;
 export type ItemArmorCondition = typeof ITEM_ARMOR_CONDITIONS[number];
@@ -121,12 +125,12 @@ type ItemEffectRule =
   | { kind: "speed"; mode: string; value: number }
   /**
    * `level`: the item casts the spell at this level instead of its own. `saveDc` and `attackBonus`: the
-   * item's own numbers for the spell, instead of the character's. `noConcentration`: the item keeps the spell going by itself.
+   * item's own numbers for the spell, instead of the character's. `noConcentration`: the item keeps the spell going by itself. `timing`: the item's own casting time.
    * `note`: what this item changes about the spell, for the table.
    */
   | {
     kind: "spell"; spellId?: number; name: string; source?: string; level?: number;
-    saveDc?: number; attackBonus?: number; noConcentration?: true; note?: string; cost: ItemSpellCost;
+    saveDc?: number; attackBonus?: number; timing?: ItemSpellTiming; noConcentration?: true; note?: string; cost: ItemSpellCost;
   };
 
 export const ITEM_WIELDER_ALIGNMENTS = ["good", "evil"] as const;
@@ -408,7 +412,8 @@ export interface ItemDuplicateInput {
 /**
  * The POST /api/dnd5e/items/:id/duplicate body: the short form above, or (recognised by its
  * `placement`) a full ItemCreateRequest, validated as POST /items validates it. A full input makes the
- * item POST /items would make from it, plus `derivedFromId` :id; nothing else comes from the original.
+ * item POST /items would make from it, plus `derivedFromId` :id and, where it says nothing of uses, those
+ * the original has from its family; nothing else comes from the original.
  * This is how a "Duplicate as homebrew" draft is saved.
  */
 export type ItemDuplicateRequest = ItemDuplicateInput | ItemCreateRequest;
@@ -696,11 +701,12 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
         const level = whole(entry, "level", "Cast level", 1, 9, prefix);
         const saveDc = whole(entry, "saveDc", "Save DC", 1, ITEM_LIMITS.saveDc, prefix);
         const attackBonus = whole(entry, "attackBonus", "Spell attack bonus", -bonusLimit, bonusLimit, prefix);
+        const timing = isAbsent(entry.timing) ? undefined : choice(entry, "timing", "Casting time", ITEM_SPELL_TIMINGS, prefix);
         const noConcentration = flag(entry, "noConcentration", "No Concentration", false, prefix) || undefined;
         const spellNote = text(entry, "note", "Note", ITEM_LIMITS.spellNote, false, prefix);
         const cost = readCost(entry.cost, `${prefix}cost.`);
         return spellName && cost
-          ? dropUndefined({ kind, spellId, name: spellName, source: spellSource, level, saveDc, attackBonus, noConcentration, note: spellNote, cost }) : undefined;
+          ? dropUndefined({ kind, spellId, name: spellName, source: spellSource, level, saveDc, attackBonus, timing, noConcentration, note: spellNote, cost }) : undefined;
       }
     }
   };

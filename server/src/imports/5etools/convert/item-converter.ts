@@ -19,7 +19,7 @@ import { DEFENSE_MODES } from "shared/domain/dnd5e/statChange.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
-import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, wornSpeeds } from "./item-effect-exceptions.js";
+import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, spellTimings, wornSpeeds } from "./item-effect-exceptions.js";
 import { itemUsesOf } from "./itemUses/index.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
@@ -98,7 +98,17 @@ export interface ItemImportPlan {
 const ITEM_TEXT_OPTIONS = { keepTags: ["spell"] } as const;
 const DEFAULT_REF_SOURCE = "DMG";
 // Uses the prose states and upstream has no field for.
-const PROSE_USES: ReadonlyMap<string, { charges: number; recharge?: string }> = new Map([
+const PROSE_USES: ReadonlyMap<string, { charges: number | string; recharge?: string }> = new Map<string, { charges: number | string; recharge?: string }>([
+  ["named:bag of beans|xdmg", { charges: "3d4" }],
+  ["named:bag of tricks, gray|xdmg", { charges: 3, recharge: "dawn" }],
+  ["named:bag of tricks, rust|xdmg", { charges: 3, recharge: "dawn" }],
+  ["named:bag of tricks, tan|xdmg", { charges: 3, recharge: "dawn" }],
+  ["named:chime of opening|xdmg", { charges: 10 }],
+  ["named:deck of illusions|xdmg", { charges: 34 }],
+  ["named:dust of dryness|xdmg", { charges: "1d6 + 4" }],
+  ["named:healer's kit|xphb", { charges: 10 }],
+  ["named:keoghtom's ointment|xdmg", { charges: "1d4 + 1" }],
+  ["named:necklace of fireballs|xdmg", { charges: "1d6 + 3" }],
   ["named:cube of summoning|xdmg", { charges: 1, recharge: "dawn" }],
   ["named:eagle whistle|tftyp", { charges: 3, recharge: "dawn" }],
   ["named:ring of three wishes|xdmg", { charges: 3 }],
@@ -911,8 +921,12 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
   }
   effects.push(...addedSpells.get(key) ?? []);
   const passiveReview = reviewedPassives.get(key);
-  const notes = spellNotes.get(key);
-  const noteOn = (effect: ItemEffect | undefined) => effect?.kind === "spell" && notes?.[effect.name.toLowerCase()] ? { ...effect, note: notes[effect.name.toLowerCase()] } : effect;
+  const notes = spellNotes.get(key), timings = spellTimings.get(key);
+  const noteOn = (effect: ItemEffect | undefined) => {
+    if (effect?.kind !== "spell") return effect;
+    const note = notes?.[effect.name.toLowerCase()], timing = timings?.[effect.name.toLowerCase()];
+    return { ...effect, ...(timing && { timing }), ...(note && { note }) };
+  };
   const spellReview = reviewedSpells.get(key);
   const wielder = limitedWielders.get(key);
   return effects.flatMap((effect): ItemEffect[] => {

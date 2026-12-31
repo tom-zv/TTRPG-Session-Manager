@@ -1,4 +1,4 @@
-import type { ItemEffect, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
+import type { ItemEffect, ItemSpellCost, ItemSpellTiming, ItemWielder } from "shared/domain/dnd5e/item.js";
 
 // Key specifics by their originating family, so a base weapon's name or a reprint cannot opt in.
 type Passive = Exclude<ItemEffect, { kind: "spell" }>;
@@ -123,8 +123,7 @@ const oneCharge: ItemSpellCost = { kind: "charges", amount: 1 };
 export const addedSpells: ReadonlyMap<string, readonly SpellEffect[]> = new Map([
   ["named:amulet of the planes|xdmg", casts(atWill, ["plane shift"])],
   ["named:axe of the dwarvish lords|xdmg", casts(atWill, ["teleport"])],
-  ["named:candle of invocation|xdmg", casts(atWill, ["gate"])],
-  ["named:chime of opening|xdmg", casts(atWill, ["knock"])],
+  ["named:chime of opening|xdmg", casts(oneCharge, ["knock"])],
   ["named:crystal ball|xdmg", casts(atWill, ["scrying"], { saveDc: 17 })],
   ["named:crystal ball of mind reading|xdmg", [...casts(atWill, ["scrying"], { saveDc: 17 }), ...casts(atWill, ["detect thoughts"], { saveDc: 17, noConcentration: true })]],
   ["named:crystal ball of true seeing|xdmg", casts(atWill, ["scrying"], { saveDc: 17 })],
@@ -133,20 +132,19 @@ export const addedSpells: ReadonlyMap<string, readonly SpellEffect[]> = new Map(
   ["named:cubic gate|xdmg", casts(oneCharge, ["gate", "plane shift"])],
   ["named:figurine of wondrous power, silver raven|xdmg", casts(atWill, ["animal messenger"])],
   ["named:helm of brilliance|xdmg", [...casts(atWill, ["fireball", "prismatic spray", "wall of fire"], { saveDc: 18 }), ...casts(atWill, ["daylight"])]],
-  ["named:necklace of fireballs|xdmg", casts(atWill, ["fireball"], { level: 3, saveDc: 15 })],
+  ["named:necklace of fireballs|xdmg", casts(oneCharge, ["fireball"], { level: 3, saveDc: 15 })],
   ["named:necklace of prayer beads|xdmg", [...casts(daily, ["bless", "greater restoration", "guardian of faith", "shining smite", "wind walk"]), ...casts(daily, ["cure wounds"], { level: 2 })]],
   ["named:wave|xdmg", casts(daily, ["globe of invulnerability"], { level: 9 })],
 ]);
 
 const noted = (note: string, ...spells: string[]) => Object.fromEntries(spells.map(spell => [spell, note]));
-const HAND = "Then use Hand compulsion.", LEVEL_NINE = "Naming only Fiends: at level 9, and the Fiend saves with Disadvantage.", BEAD = "Only with its bead, as a Bonus Action.";
+const HAND = "Then use Hand compulsion.", LEVEL_NINE = "Naming only Fiends: at level 9, and the Fiend saves with Disadvantage.", BEAD = "Only with its bead.";
 
 /** What an item changes about a spell it casts and no number says, in our own short words. */
 export const spellNotes: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map([
   ["named:amulet of the planes|xdmg", noted("First a DC 15 Intelligence (Arcana) check. On a failure you and all within 15 feet land somewhere at random.", "plane shift")],
   ["named:axe of the dwarvish lords|xdmg", noted("Touch it to worked dwarven stone. Once in 3 days.", "teleport")],
   ["named:boots of levitation|xdmg", noted("Only on yourself.", "levitate")],
-  ["named:candle of invocation|xdmg", noted("Only when it is first lit, which destroys the candle. The GM chooses or rolls the Outer Plane.", "gate")],
   ["named:cape of the mountebank|xdmg", noted("Smoke Lightly Obscures the space you left until the end of your next turn.", "dimension door")],
   ["named:chime of opening|xdmg", noted("Breaks after its tenth use.", "knock")],
   ["named:cloak of arachnida|xdmg", noted("Fills twice its normal area.", "web")],
@@ -166,7 +164,7 @@ export const spellNotes: ReadonlyMap<string, Readonly<Record<string, string>>> =
   ["named:helm of brilliance|xdmg", { ...noted("Uses up one opal.", "daylight"), ...noted("Uses up one fire opal.", "fireball"), ...noted("Uses up one diamond.", "prismatic spray"), ...noted("Uses up one ruby.", "wall of fire") }],
   ["named:instrument of the bards, canaith mandolin|xdmg", noted("Only Lightning.", "protection from energy")],
   ["named:instrument of the bards, doss lute|xdmg", noted("Only Fire.", "protection from energy")],
-  ["named:necklace of fireballs|xdmg", noted("Throws one bead up to 60 feet. Each further bead adds 1d6, up to 12d6.", "fireball")],
+  ["named:necklace of fireballs|xdmg", noted("Throws one bead up to 60 feet. Each further bead adds 1d6, up to 12d6, and takes another charge.", "fireball")],
   ["named:necklace of prayer beads|xdmg", noted(BEAD, "bless", "cure wounds", "greater restoration", "guardian of faith", "shining smite", "wind walk")],
   ["named:ring of animal influence|xdmg", noted("Only Beasts.", "fear")],
   ["named:ring of jumping|xdmg", noted("Only on yourself.", "jump")],
@@ -176,6 +174,24 @@ export const spellNotes: ReadonlyMap<string, Readonly<Record<string, string>>> =
   ["named:wand of fear|xdmg", { ...noted("Only Flee or Grovel.", "command"), ...noted("A 60-foot Cone.", "fear") }],
   ["named:wave|xdmg", noted("Only a Beast with a Swim Speed.", "dominate beast")],
   ["named:wind fan|xdmg", noted("Each use after the first before dawn adds 20 percent that the fan tears and nothing happens.", "gust of wind")],
+]);
+
+const bonus = (...spells: string[]): Readonly<Record<string, ItemSpellTiming>> => Object.fromEntries(spells.map(spell => [spell, "bonus action"]));
+
+/** The casting time an item prints in place of the spell's. */
+export const spellTimings: ReadonlyMap<string, Readonly<Record<string, ItemSpellTiming>>> = new Map([
+  ["named:blackstaff|wdh", bonus("dispel magic")],
+  ["named:breastplate of balance|bmt", bonus("lesser restoration")],
+  ["named:luminous war pick|pabtso", bonus("daylight")],
+  ["named:necklace of prayer beads|xdmg", bonus("bless", "cure wounds", "greater restoration", "guardian of faith", "shining smite", "wind walk")],
+  ["named:orb of the stein rune|skt", bonus("meld into stone")],
+  ["named:pennant of the vind rune|skt", bonus("levitate")],
+  ["named:radiance|cm", bonus("enhance ability")],
+  ["named:ruby rod of asmodeus|coa", { "lesser restoration": "reaction", "greater restoration": "reaction" }],
+  ["named:shadow's edge|icc", bonus("blight", "cone of cold", "evard's black tentacles")],
+  ["named:watchful helm|cm", bonus("see invisibility")],
+  ["family:armor of weightlessness|bmt", bonus("jump", "levitate")],
+  ["family:weapon of throne's command|bmt", bonus("command", "zone of truth", "banishment", "compulsion", "dominate person")],
 ]);
 
 const each = (value: number, spells: string[]) => Object.fromEntries(spells.map(spell => [spell, value]));
@@ -285,7 +301,7 @@ export const reviewedSpells = new Map<string, SpellReview>([
   ["named:blade of broken mirrors (exalted)|egw", dc(17, "hallucinatory terrain", "major image", "phantasmal killer")],
   ["named:bridle of capturing|imr", dc(17, "dominate beast")],
   ["named:crystal ball of ominous portent|aud", dc(17, "scrying")],
-  ["named:crystal ball of telepathy|xdmg", dc(17, "scrying", "suggestion")],
+  ["named:crystal ball of telepathy|xdmg", { ...dc(17, "scrying", "suggestion"), noConcentration: ["suggestion"] }],
   ["named:cube of force|xdmg", dc(17, "otiluke's resilient sphere")],
   ["named:drown|pota", dc(17, "dominate monster")],
   ["named:grave reaper|au", dc(17, "spirit lantern")],

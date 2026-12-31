@@ -4,6 +4,7 @@ import {
   itemAliasKey,
   itemUid,
   type ItemCategory,
+  type ItemDetails,
   type ItemKind,
   type ItemOrigin,
   type ItemRarity,
@@ -14,6 +15,7 @@ import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/
 import type { RecordUsage } from "shared/domain/dnd5e/references.js";
 import { readRecordUsage } from "src/api/compendium/references/recordUsage.js";
 import { means, readNamedRecord, type RecordName } from "src/api/compendium/references/renameReferences.js";
+import type { SqlExecutor } from "src/db.js";
 import { HAS_INVENTORY_SQL } from "../entities/dnd5e/dnd5eEntityModel.js";
 import type { ItemDB, ItemLockDB, ItemOfficial, ItemSummaryDB, ItemViewer, ItemWriteDB } from "./types.js";
 
@@ -50,8 +52,8 @@ function visibleTo(viewer: ItemViewer): string {
 }
 
 // A base item never has a family (the service enforces it), so its own campaigns and visibility
-// decide. Where the base is not available, the item reads as having none.
-function baseVisibleTo(viewer: ItemViewer): string {
+// decide. Where the base is not available, the item reads as having none. Needs `b` and `cs`.
+export function baseVisibleTo(viewer: Pick<ItemViewer, "isGm">): string {
   const row = "SELECT bv.is_hidden FROM dnd5e.item_campaigns bv WHERE bv.item_id = b.id AND bv.campaign_id = cs.id";
   const available = `b.deleted_at IS NULL AND (b.availability = 'all' OR EXISTS (${row}))`;
   return viewer.isGm ? available : `${available} AND COALESCE((${row}), b.is_hidden) = 0`;
@@ -525,6 +527,14 @@ export async function lockMemberCandidates(db: PoolConnection, ids: number[]): P
     source: row.source as string,
     deleted: row.deleted_at !== null,
   }));
+}
+
+/** The uses that an item without its own has from its family. */
+export async function fetchFamilyUses(db: SqlExecutor, id: number): Promise<ItemDetails["uses"]> {
+  const [[row]] = await db.execute<RowDataPacket[]>(
+    `SELECT JSON_EXTRACT(f.details, '$.uses') AS uses FROM dnd5e.items i JOIN dnd5e.items f ON f.id = i.family_id
+     WHERE i.id = ? AND i.details->'$.uses' IS NULL`, [id]);
+  return typeof row?.uses === "string" ? JSON.parse(row.uses) as ItemDetails["uses"] : row?.uses ?? undefined;
 }
 
 /**

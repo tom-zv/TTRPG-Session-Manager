@@ -697,26 +697,23 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     await command({ kind: 'setCharges', rowId: charged.rowId, current: 1, expected: (await read()).revisions }).expect(200);
     expect((await correction(second))?.correction).toMatchObject({ ok: false, reason: 'resource' });
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(1);
+    // A Rewind would have to leave the charge spent, so it is refused as well.
+    const charges = async () => [(await read()).inventory.items[1].copy?.charges?.current, reactionSpent(board.state, 0)];
+    await expect(group(second, 'rewind')).rejects.toThrow('resource');
+    expect(await charges()).toEqual([1, true]);
+    await command({ kind: 'setCharges', rowId: charged.rowId, current: 2, expected: (await read()).revisions }).expect(200);
     await group(second, 'rewind');
-    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(1);
-    expect(reactionSpent(board.state, 0)).toBe(false);
-    // The original payment suddenly fits, but the preceding Rewind had left it alone.
-    await command({ kind: 'setCharges', rowId: charged.rowId, current: 3, expected: (await read()).revisions }).expect(200);
+    expect(await charges()).toEqual([3, false]);
     await group(second, 'redo');
-    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(3);
-    expect(reactionSpent(board.state, 0)).toBe(true);
+    expect(await charges()).toEqual([2, true]);
     // A third reaction fits exactly. The older reaction on the same copy no longer does.
     // Returning just the third charge would erase part of the independent edit.
     await send(reactionMark(board.state, 0, false));
     await command({ kind: 'setCharges', rowId: charged.rowId, current: 1, expected: (await read()).revisions }).expect(200);
     await use({ ...action, rowId: charged.rowId });
     expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
-    await group(first, 'rewind');
-    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
-    expect(reactionSpent(board.state, 0)).toBe(false);
-    await group(first, 'redo');
-    expect((await read()).inventory.items[1].copy?.charges?.current).toBe(0);
-    expect(reactionSpent(board.state, 0)).toBe(true);
+    await expect(group(first, 'rewind')).rejects.toThrow('resource');
+    expect(await charges()).toEqual([0, true]);
     expect(JSON.stringify(operations)).not.toMatch(/rowId|classId|sheetUse|keptArtificer/);
   });
 

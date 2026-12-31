@@ -9,7 +9,7 @@ import type { EffectRules } from "shared/DTO/effects/types.js";
 import { printedNeeds } from "shared/domain/dnd5e/featureUse.js";
 import { validateItemUses, type ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import { buildItemImportPlan } from "../item-converter.js";
-import { addedSpells, spellNotes } from "../item-effect-exceptions.js";
+import { addedSpells, spellNotes, spellTimings } from "../item-effect-exceptions.js";
 import { ITEM_USE_KEYS, itemUsesOf } from "./index.js";
 
 const all = ITEM_USE_KEYS.flatMap(key => itemUsesOf(key)!.map((use): [id: string, use: ItemUse] => [`${key} / ${use.key}`, use]));
@@ -51,7 +51,7 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
     expect(records.filter(({ details }) => details.uses?.length).map(({ importKey }) => importKey).sort()).toEqual([...ITEM_USE_KEYS].sort());
     expect(ITEM_USE_KEYS.flatMap(key => {
       const { charges } = byKey.get(key)!.details;
-      return itemUsesOf(key)!.filter(({ cost }) => cost?.charges && !(typeof charges === "number" && charges >= cost.charges)).map(use => `${key} / ${use.key}: ${String(charges)} charges`);
+      return itemUsesOf(key)!.filter(({ cost }) => cost?.charges && !(typeof charges === "string" || charges !== undefined && charges >= cost.charges)).map(use => `${key} / ${use.key}: ${String(charges)} charges`);
     })).toEqual([]);
   });
 
@@ -59,7 +59,9 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
     const byKey = new Map(recordsOf().map(({ importKey, details }) => [importKey, details.effects?.flatMap(effect => effect.kind === "spell" ? [effect] : []) ?? []]));
     const missing = [...addedSpells].flatMap(([key, spells]) => spells.filter(({ name }) => byKey.get(key)?.filter(own => own.name === name).length !== 1).map(({ name }) => `${key}: ${name}`));
     const unnoted = [...spellNotes].flatMap(([key, notes]) => Object.entries(notes).filter(([name, note]) => !byKey.get(key)?.some(own => own.name.toLowerCase() === name && own.note === note)).map(([name]) => `${key}: ${name}`));
-    expect([missing, unnoted]).toEqual([[], []]);
+    const untimed = [...spellTimings].flatMap(([key, timings]) => Object.entries(timings).filter(([name, timing]) => !byKey.get(key)?.some(own => own.name.toLowerCase() === name && own.timing === timing)).map(([name]) => `${key}: ${name}`));
+    expect([missing, unnoted, untimed]).toEqual([[], [], []]);
+    expect(byKey.get("named:crystal ball of telepathy|xdmg")!.find(({ name }) => name.toLowerCase() === "suggestion")).toMatchObject({ noConcentration: true });
   });
 
   /** Why a core item whose text speaks of a save or a condition has no use. A new item that reads so has to get a use, a spell or a line here. */

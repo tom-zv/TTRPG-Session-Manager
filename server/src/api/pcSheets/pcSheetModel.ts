@@ -215,7 +215,7 @@ export async function readPcItemRules(db: SqlExecutor, itemIds: number[]): Promi
     unique
   );
   return new Map(rows.map(row => {
-    // Dice, as for a sword with 1d3 wishes, come as text: the table rolls them, so they are no capacity.
+    // Dice, as for a sword with 1d3 wishes, come as text: the table rolls them for each copy.
     const charges: unknown = row.charges;
     const note = row.attunement_note as string | null;
     const recharge = itemRecharge({
@@ -234,7 +234,7 @@ export async function readPcItemRules(db: SqlExecutor, itemIds: number[]): Promi
         : {}),
       ...(typeof charges === "number" && Number.isSafeInteger(charges) && charges >= 1
         ? { chargeCapacity: Math.min(charges, PC_LIMITS.charges) }
-        : {}),
+        : typeof charges === "string" && charges ? { chargeRoll: charges } : {}),
       ...(recharge ? { recharge } : {}),
     };
     return [row.id as number, rules];

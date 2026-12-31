@@ -8,6 +8,7 @@ import { monkGear } from "shared/domain/encounters/dnd5e/pcMonk/gear.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import { isDevoutAmulet } from "shared/domain/encounters/dnd5e/pcPaladin/devout.js";
+import { baseVisibleTo } from "src/api/compendium/items/itemModel.js";
 import { pcCastingItem } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import { guardianRank } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import {
@@ -81,6 +82,9 @@ type CatalogLink = {
   rules: DnD5eInventoryItemRules | undefined;
 };
 
+/** A base weapon that the campaign's players do not see gives nobody its name, so that GM and player read the same sheet. */
+const PLAYERS = { isGm: false };
+
 /** The catalog columns behind DnD5eInventoryItemRules. JSON_OBJECT gives null for a missing detail. */
 const RULES_SQL = `i.requires_attunement, i.revision, f.id AS family_id, f.revision AS family_revision, b.name AS base_name, i.import_key, i.locally_edited, JSON_OBJECT(
               'effects', JSON_EXTRACT(i.details, '$.effects'), 'damage', JSON_EXTRACT(i.details, '$.damage'),
@@ -107,8 +111,9 @@ function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
   const armorTraining = /^(?:specific:elven chain\|xdmg>chain (?:mail|shirt)\|xphb|named:elven chain\|dmg)$/.test(key);
   // An item without uses of its own has those of its family. A weapon's mastery is a use too, of the weapon itself.
   const uses = own ?? familyUses ?? [];
-  const record = !own && uses.length ? { id: row.family_id as number, revision: row.family_revision as number } : { id: row.id as number, revision: row.revision as number };
-  const used = { ...(uses.length ? { uses } : {}), ...(uses.length || (damage && mastery?.length) ? { record } : {}) };
+  const record = { id: row.id as number, revision: row.revision as number,
+    ...(!own && uses.length ? { family: { id: row.family_id as number, revision: row.family_revision as number } } : {}) };
+  const used = { ...(uses.length ? { uses } : {}), ...(uses.length || (damage && mastery?.length) || effects?.some(({ kind }) => kind === "spell") ? { record } : {}) };
   // What a plain item is says whether an infusion can go on it.
   if (!effects?.length && !damage && !gear && !armorTraining && !wizardBook && !castingItem && !devout && !feralGuardian && !directMagic) {
     return row.category || uses.length
@@ -172,7 +177,7 @@ async function fetchCatalogLinks(
      CROSS JOIN (SELECT CAST(? AS SIGNED) AS id) cs
      JOIN JSON_TABLE(?, '$[*]' COLUMNS (id INT PATH '$')) linked ON linked.id = i.id
      LEFT JOIN dnd5e.items f ON f.id = i.family_id
-     LEFT JOIN dnd5e.items b ON b.id = i.base_item_id
+     LEFT JOIN dnd5e.items b ON b.id = i.base_item_id AND ${baseVisibleTo(PLAYERS)}
      LEFT JOIN dnd5e.item_campaigns iv ON iv.item_id = i.id AND iv.campaign_id = cs.id
      LEFT JOIN dnd5e.item_campaigns fv ON fv.item_id = f.id AND fv.campaign_id = cs.id${lock ? " FOR SHARE OF i, f" : ""}`,
     [campaignId, JSON.stringify(unique)]

@@ -1,4 +1,4 @@
-import type { PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcInventoryRow, PcInventoryRowId } from "shared/DTO/pcSheets/types.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { carriedUses, type ItemCast } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
@@ -40,6 +40,14 @@ export function UseItemInEncounter({ row }: { row: PcInventoryRow }) {
   const uses = useInEncounter && !inGrave ? carriedUses(sheet).filter(held => held.row.rowId === row.rowId) : [];
   return uses.map(({ use: { key, name } }) =>
     <Use key={key} name={name} pick={{ kind: "item", rowId: row.rowId, use: key }}>{uses.length > 1 ? name : "Use in encounter"}</Use>);
+}
+
+/** An elixir is drunk through the fight's form, where it heals and Undo gives it back. Off where no board takes it. */
+export function UseElixir({ rowId }: { rowId: PcInventoryRowId }) {
+  const { inGrave, useInEncounter: launch } = usePcSheetAdapter();
+  const closePreview = useCloseSheetPreview();
+  return <Button size="sm" disabled={!launch || inGrave} title={launch ? undefined : "Drink it from the encounter board, with nothing else open"}
+    onClick={() => { closePreview(); launch?.({ kind: "item", rowId, use: "drink" }); }}>Drink</Button>;
 }
 
 /** The same for a spell that an item casts now. */

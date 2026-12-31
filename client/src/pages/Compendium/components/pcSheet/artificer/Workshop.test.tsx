@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -7,7 +7,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { PcSheetAdapterContext } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
-import { newPc, persistentContext, reprojectSheet } from "../testSupport/fixtures.js";
+import { boundNeris, newPc, persistentContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
 import { SpellsTab } from "../spells/SpellsTab.js";
@@ -165,6 +165,25 @@ test.each([true, false])("a Wizard chooses a potion and sees how to access the b
   await user.click(slot);
   expect(recorder.runs).toMatchObject([{ kind: "cast", sourceId, spellId: "brew", payment: { kind: "slot", poolId: "slot:6" },
     potionId: 27, expected: sheet.revisions }]);
+});
+
+test("in a fight an elixir is drunk through the form of the board, and outside it on the sheet", async () => {
+  const user = userEvent.setup(), base = hero(), source = { name: "Experimental Elixir", book: "EFA", catalogId: 28 };
+  const vial = { rowId: "vial", name: "Elixir of Healing", quantity: 1, copy: { artificer: { kind: "elixir", effect: "Healing" } } } as const;
+  const sheet = (context: PcSheet["context"]) => reprojectSheet(base, { context, inventory: [vial], build: { ...base.build,
+    classes: [{ ...base.build.classes[0], subclass: { name: "Alchemist", book: "EFA", catalogId: 24, choices: [] } }], features: [flash, { ...flash, id: "elixir" as PcFeature["id"], name: source.name, source, category: "subclass", poolIds: undefined }] } });
+  const open = async () => { await user.click(screen.getByRole("button", { name: "Artificer workshop" })); await user.click(screen.getByRole("button", { name: "Alchemist" })); };
+  const started = vi.fn();
+  const inFight = renderSheet(adapter => <PcSheetAdapterContext value={{ ...adapter, useInEncounter: started }}><ArtificerButton /></PcSheetAdapterContext>,
+    { sheet: sheet({ ...boundNeris.context, capabilities: { ...boundNeris.context.capabilities, commands: ["artificer"] } }) });
+  await open();
+  await user.click(screen.getByRole("button", { name: "Drink" }));
+  expect(started).toHaveBeenCalledExactlyOnceWith({ kind: "item", rowId: "vial", use: "drink" });
+  expect(inFight.recorder.runs).toEqual([]);
+  cleanup();
+  renderSheet(<ArtificerButton />, { sheet: sheet(persistentContext({ commands: ["artificer"] })) });
+  await open();
+  expect(screen.getByRole("button", { name: "Drink" })).toBeDisabled();
 });
 
 test("old Infuse Item characters do not get the EFA workshop", () => {

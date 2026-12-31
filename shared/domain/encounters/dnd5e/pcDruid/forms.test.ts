@@ -3,6 +3,8 @@ import type { PcCondition, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand, previewPcSheetCommand } from "../pcResources.js";
 import { projectPcSheet, reconcilePcPlayState } from "../pcSheet.js";
 import { validatePcSheetCommand } from "../pcSheetValidation.js";
+import { bindUse } from "../useAction/bind.js";
+import { carriedUses } from "../useAction/itemUses.js";
 import { beast, beasts, cast, druidAction, druidFixture, plan, pool, rest, run, use, ws } from "./fixture.testSupport.js";
 
 const shift = druidAction({ kind: "shape", form: 0 });
@@ -121,6 +123,17 @@ test("merged gear stops working, approved worn gear applies once, and dropped ge
   expect(left.calculated.ac.total).toBe(12);
   expect(use(left, { kind: "recoverGear" }).calculated.ac.total).toBe(13);
   expect(plan(sheet, druidAction({ kind: "shape", form: 0, worn: ["ring"], drop: ["ring"] })).ok).toBe(false);
+});
+
+test("what was dropped or has merged into the form offers no use, also for a form that was open before", () => {
+  const ready = druidFixture(8), record = { id: 3, revision: 1 };
+  const sheet = projectPcSheet({ ...ready, inventory: ["ring", "cloak"].map(rowId => ({ name: rowId, rowId, equipped: true, quantity: 1, rules: { record, uses: [{ key: "glow", name: "Glow", steps: [] }] } })) });
+  const offered = (of: typeof sheet) => carriedUses(of).map(({ row }) => row.rowId);
+  const open = (of: typeof sheet, rowId: string) => bindUse(of, { runId: "", actor: { instanceId: 1, templateId: 1 }, source: { kind: "item", rowId: rowId as never, use: "glow", item: record }, payment: { kind: "none" }, rows: [], totals: [], added: [], effect: null }, {}).ok;
+  expect([offered(sheet), open(sheet, "cloak")]).toEqual([["ring", "cloak"], true]);
+  const shifted = use(sheet, { kind: "shape", form: 0, worn: ["ring"], drop: ["cloak"] });
+  expect([offered(shifted), open(shifted, "ring"), open(shifted, "cloak")]).toEqual([["ring"], true, false]);
+  expect(offered(run(sheet, shift))).toEqual([]);
 });
 
 test("a Warcraft Druid can pay with a prepared shape spell, while another circle cannot", () => {

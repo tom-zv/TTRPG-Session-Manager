@@ -14,5 +14,9 @@ test("an item's spell takes what the catalog prints, and nothing while that is u
   expect(castTiming(wand(), cast, { catalog })?.spends).toBe("bonus");
   expect(castTiming(wand(), cast)?.spends).toBeNull();
   expect(castTiming(wand("driftglobe"), cast, { catalog })).toBeUndefined();
+  // What the item prints comes before the spell's, for a long casting too.
+  const own = wand();
+  own.calculated.itemSpells[0].spells[0].timing = "bonus action";
+  expect(castTiming(own, cast, { catalog: () => ({ castingTime: "1 minute", level: 1, concentration: false }) })).toMatchObject({ longCast: false, spends: "bonus" });
   expect(castTiming(wand(), { ...cast, payment: { kind: "charges", amount: 2 } }, { catalog })).toBeUndefined();
 });

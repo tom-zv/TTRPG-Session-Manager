@@ -1,5 +1,5 @@
 import React from "react";
-import { ITEM_LIMITS, type ItemEffect, type ItemEffectKind, type ItemEffectRequirement } from "shared/domain/dnd5e/item.js";
+import { ITEM_LIMITS, ITEM_SPELL_TIMINGS, type ItemEffect, type ItemEffectKind, type ItemEffectRequirement } from "shared/domain/dnd5e/item.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
 import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
@@ -43,6 +43,7 @@ const COST_OPTIONS = [
   { value: "atWill", label: "at will" },
 ];
 
+const TIMING_OPTIONS = [{ value: "", label: "as the spell says" }, ...ITEM_SPELL_TIMINGS.map(value => ({ value, label: value }))];
 const CONCENTRATION_OPTIONS = [{ value: "spell", label: "as the spell says" }, { value: "none", label: "not needed" }];
 
 const REST_OPTIONS = [
@@ -153,7 +154,7 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
             {id => form.spellName ? (
               <span id={id} className={effectStyles.spell}>
                 {form.spellSource ? `${form.spellName} (${form.spellSource})` : form.spellName}{" "}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ spellName: "", spellSource: "", spellId: undefined, saveDc: "", spellAttack: "", noConcentration: false, note: "" })}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ spellName: "", spellSource: "", spellId: undefined, saveDc: "", spellAttack: "", timing: "", noConcentration: false, note: "" })}>
                   Change
                 </button>
               </span>
@@ -171,6 +172,9 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
           {number("level", "Cast at level", "spell's own")}
           {number("saveDc", "Save DC", "the character's")}
           {number("spellAttack", "Attack bonus", "the character's")}
+          <Field label="Casting time">
+            {id => <Select id={id} value={form.timing} options={TIMING_OPTIONS} onChange={value => set({ timing: value as EffectForm["timing"] })} />}
+          </Field>
           <Field label="Concentration">
             {id => <Select id={id} value={form.noConcentration ? "none" : "spell"} options={CONCENTRATION_OPTIONS} onChange={value => set({ noConcentration: value === "none" })} />}
           </Field>

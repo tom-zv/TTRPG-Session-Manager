@@ -278,6 +278,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (targets.some(({ actionUse, sheetUse }) => actionUse && sheetUse?.pools.some(pool =>
     kept.some(row => row.entityId === sheetUse.entityId && row.poolId === pool.poolId)))) return refuse("resource");
   const keptArtificer = workshop();
+  // Nor from what an item paid for it.
+  if (targets.some(({ operationId, sheetUse }) => sheetUse?.artificer?.charge && keptArtificer.has(operationId))) return refuse("resource");
   const druids = forms();
   const { wizards, casts } = magic();
 

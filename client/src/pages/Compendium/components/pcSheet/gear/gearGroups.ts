@@ -38,7 +38,7 @@ export const GEAR_FILTER_LABELS: Record<GearFilter, string> = {
   charged: "Charged",
 };
 
-export const isCharged = (row: PcInventoryRow): boolean => Boolean(row.copy?.charges || row.chargeCapacity);
+export const isCharged = (row: PcInventoryRow): boolean => Boolean(row.copy?.charges || row.chargeCapacity || row.chargeRoll);
 
 export const chargeCapacity = (row: PcInventoryRow): number => row.copy?.charges?.max ?? row.chargeCapacity ?? 0;
 

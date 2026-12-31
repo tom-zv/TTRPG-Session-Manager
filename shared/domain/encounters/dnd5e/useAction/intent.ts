@@ -21,11 +21,12 @@ const pick = { applicationId: id, recipientId: id, revision: id };
 const typed = { damageType: nullable(damageType), amount };
 
 const record = object({ id: whole(1, ID), revision: whole(1, ID) });
+const itemRecord = object({ id: whole(1, ID), revision: whole(1, ID), family: optional(record) });
 const source = variants("kind", {
   spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), spell: nullable(record) }),
   feature: object({ kind: oneOf("feature"), featureId: text(200), use: text(64), option: record, with: optional(list(object({ featureId: text(200), use: text(64), option: record, variant: optional(nullable(text(64))) }), 1, 20)) }),
-  item: object({ kind: oneOf("item"), rowId: text(200), use: text(64), item: nullable(record) }),
-  itemSpell: object({ kind: oneOf("itemSpell"), rowId: text(200), name: text(255), level: optional(whole(1, 9)), spell: nullable(record),
+  item: object({ kind: oneOf("item"), rowId: text(200), use: text(64), item: nullable(itemRecord) }),
+  itemSpell: object({ kind: oneOf("itemSpell"), rowId: text(200), name: text(255), level: optional(whole(1, 9)), item: itemRecord, spell: nullable(record),
     payment: variants("kind", {
       charges: object({ kind: oneOf("charges"), amount: whole(1) }), perRest: object({ kind: oneOf("perRest"), poolId: text(200) }), atWill: object({ kind: oneOf("atWill") }),
     }) }),

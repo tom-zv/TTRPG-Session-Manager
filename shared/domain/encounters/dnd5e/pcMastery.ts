@@ -1,6 +1,7 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { WeaponMasteryPick } from "shared/DTO/pcSheets/ranger.js";
 import type { PcBuild, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { pcTrainingKey } from "./pcTraining.js";
 
 // ─── Weapon Mastery (catalog-effects-gaps 06, design §5) ──────────────────────
 // A mastery choice is a finite proficiency choice with `mastery: true` on a class, subclass or feat. Its values are
@@ -23,6 +24,9 @@ export const PC_MASTERY_MARK = "mastery.";
 export const pcMasteryMark = (key: string): string => `${PC_MASTERY_MARK}${key}`;
 /** Whether the owner's answer `key` is marked as a mastery award. */
 export const isPcMasteryAnswer = (origin: PcOrigin | undefined, key: string): boolean => origin?.applied?.includes(pcMasteryMark(key)) ?? false;
+
+/** The value of a weapon kind among the mastery picks. The books call one kind by three names. */
+export const pcMasteryKey = (kind: string) => `weapon:${pcTrainingKey(/^(wooden )?staff$/i.test(kind.trim()) ? "Quarterstaff" : kind)}`;
 
 /** One held mastery pick: its owner, award key, position in the answer and weapon-kind value. */
 export interface PcMasteryPick {

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { listedSpell } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
+import type { ItemRecord } from "shared/domain/encounters/dnd5e/inventory.js";
 import { carriedSpell, carriedUses } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
@@ -78,22 +79,22 @@ function Failed({ retry, children, ...props }: EditorProps & { retry: () => void
 
 /** An item that names its spell and no more follows the Compendium's index, as its own page does. */
 function ItemSpellUse({ sheet, pick, ...props }: ActorProps & { sheet: PcSheet; pick: Extract<UsePick, { kind: "itemSpell" }>; back?: () => void }) {
-  const spell = carriedSpell(sheet, pick)?.spell;
+  const { spell, item } = carriedSpell(sheet, pick) ?? {};
   const { resolve, isLoading, error, retry } = useSpellResolver({ enabled: !!spell && spell.spellId === undefined });
   if (isLoading) return <Notice {...props}><p role="status" className={s.line}>Reading the spell…</p></Notice>;
   if (error) return <Failed {...props} retry={() => void retry()}>Could not read the spell.</Failed>;
   const found = spell && spell.spellId === undefined ? resolve(spell) : undefined;
-  return <SpellUse {...props} sheet={sheet} pick={pick} spellId={spell?.spellId ?? (found?.name.toLowerCase() === spell?.name.toLowerCase() ? found?.id : undefined)} />;
+  return <SpellUse {...props} sheet={sheet} pick={pick} item={item} spellId={spell?.spellId ?? (found?.name.toLowerCase() === spell?.name.toLowerCase() ? found?.id : undefined)} />;
 }
 
-function SpellUse({ sheet, pick, spellId, back, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; spellId: number | undefined; back?: () => void }) {
+function SpellUse({ sheet, pick, spellId, item, back, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; spellId: number | undefined; item?: ItemRecord; back?: () => void }) {
   const { data, isError, isFetching, isFetchedAfterMount, refetch } = useSpell(spellId ?? null);
   // A cached spell can be older than the one the server checks the cast against.
   const linked = spellId !== undefined;
   useEffect(() => { if (linked && !isFetchedAfterMount) void refetch(); }, [linked, isFetchedAfterMount, refetch]);
   if (linked && isError && !isFetching) return <Failed {...props} retry={() => void refetch()}>Could not read the spell.</Failed>;
   if (linked && !isFetchedAfterMount) return <Notice {...props}><p role="status" className={s.line}>Reading the spell…</p></Notice>;
-  return <ReadUse {...props} sheet={sheet} pick={pick} noun="spell" records={{ spell: data ?? null }} back={back} />;
+  return <ReadUse {...props} sheet={sheet} pick={pick} noun="spell" records={{ spell: data ?? null, item }} back={back} />;
 }
 
 /** The form on the spell, option or item as it is now, unless the draft was filled in on something else. */

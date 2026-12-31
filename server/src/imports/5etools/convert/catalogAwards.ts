@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PcCatalogChoice, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcMasteryKey } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import type { UpstreamRecord } from "./copy.js";
 import { isRecord } from "./primitives.js";
 
@@ -18,8 +18,8 @@ export function masteryKinds(itemsBase: unknown, meleeOnly = false): PcCatalogVa
         !Array.isArray(item.mastery) || !item.mastery.some(entry => typeof entry === "string" && entry.trim())) continue;
     const name = item.name.trim();
     if (!name) continue;
-    const label = name === "Staff" || name === "Wooden Staff" ? "Quarterstaff" : name;
-    const value = `weapon:${pcTrainingKey(label)}`;
+    const value = pcMasteryKey(name);
+    const label = value === "weapon:quarterstaff" ? "Quarterstaff" : name;
     kinds.set(value, { label, value, weaponCategory: item.weaponCategory });
   }
   return [...kinds.values()].sort((a, b) => a.value.localeCompare(b.value));

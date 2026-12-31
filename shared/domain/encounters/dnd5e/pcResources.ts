@@ -703,7 +703,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
   const row = items.find(entry => entry.rowId === command.rowId);
   if (!row) return conflict("stock", "The carried row is unavailable.", "inventory");
   if (command.kind === "consumeItem") {
-    if (!canConsume(row)) {
+    if (!command.used && !canConsume(row)) {
       return conflict("eligibility", "End attunement or clear copy tracking before consuming this item.", "inventory");
     }
     const amount = command.amount;
@@ -739,6 +739,12 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
       if (command.completedRest !== true) return invalid("completedRest", "Confirm the qualifying rest.");
       return endCopyAttunement(sheet, row.rowId);
     case "setCharges": {
+      if (command.rolled) {
+        if (!(rules?.chargeRoll ?? row.chargeRoll)) return conflict("resource", "This item has a fixed number of charges.", "inventory");
+        if (!isPcInteger(command.current, 0, PC_LIMITS.charges)) return invalid("current", `Expected a whole number up to ${PC_LIMITS.charges}.`);
+        state.charges = { max: Math.max(1, command.current), current: command.current };
+        break;
+      }
       const defaultCapacity = rules?.chargeCapacity ?? shownCap;
       const max = current.charges?.max ?? defaultCapacity;
       if (!isPcInteger(max, 1, PC_LIMITS.charges)) {
@@ -758,6 +764,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
       if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
       const max = current.charges?.max ?? rules?.chargeCapacity ?? shownCap;
       const available = current.charges?.current ?? max;
+      if (max === undefined && (rules?.chargeRoll ?? row.chargeRoll)) return conflict("resource", "Set the charges that were rolled for this item first.", "inventory");
       if (!isPcInteger(max, 1, PC_LIMITS.charges) || available === undefined || command.amount > available) {
         return conflict("resource", "The copy has too few charges remaining.", "inventory");
       }
