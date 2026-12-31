@@ -46,6 +46,11 @@ const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellC
     results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }] }] } },
   Bless: { level: 1, concentration: true, cast: { steps: [{ targets: creatures(3, 1), test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" } } } },
+  Armor: { level: 1, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 5 } } }] }] } },
+  Moonfire: { level: 2, concentration: true, cast: { steps: [
+    { targets: creatures(1), test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["targetTurnStart"], targets: creatures(1), test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 2, sides: 10 } } }] },
+  ], effect: { duration: { kind: "manual" } } } },
   Oddity: { level: 1 },
 };
 const NAMES = Object.keys(CASTS);
@@ -91,15 +96,15 @@ function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<UseInte
       totals: [{ step: 0, result: 0, amount: 29 }], effect: null, added: [], ...intent }, ...changes };
 }
 
-/** The board they join. With `blessed`, Neris already concentrates on Bless for the Orc. */
-function board(blessed = false) {
+/** The board they join. With `held`, Neris already concentrates on that spell for the Orc. */
+function board(held?: string, tempHp = 0) {
   const encounterState = state(3, { id: 7, version: 41, currentTurn: 0, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
-    entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33 }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
+    entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
       entity({ ...copy(ORC), maxHp: 40, currentHp: 40 })] });
-  if (blessed) {
+  if (held) {
     const roster = rosterState(encounterState);
     encounterState.effects = changeEffects(normalizeEffects(roster), roster, {
-      type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: "Bless", concentration: true } })!;
+      type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true } })!;
   }
   socket().autoAck("encounter:join", () => ({ success: true, encounterState }));
 }
@@ -324,7 +329,7 @@ test("rays go around the targets, move from one to another, and each hit takes i
 });
 
 test("Bless says which concentration it ends, and a higher slot makes room for one more", async () => {
-  board(true);
+  board("Bless");
   const { user } = open("phone");
   const form = await useSpell(user, "Bless");
   await choose(user, form, "Neris");
@@ -335,6 +340,33 @@ test("Bless says which concentration it ends, and a higher slot makes room for o
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
   expect(used()[0].intent).toMatchObject({ effect: { kind: "spell" }, replaces: { source: PC, applications: [{}] }, rows: [{ target: copy(PC) }] });
+});
+
+test("fewer temporary HP keep what is there, unless the player replaces their own", async () => {
+  board(undefined, 9);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Armor");
+  await choose(user, form, "Neris");
+  expect(form.getByText("Keeps 9 temporary HP")).toBeVisible();
+  await user.click(form.getByRole("checkbox", { name: "Replace the 9 they have" }));
+  expect(form.getByText("5 temporary HP")).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ target: copy(PC), results: [{ result: 0, replace: true }] }] } }]));
+});
+
+test("a later step is hidden at the cast, and continuing asks for it alone, pays nothing and names the effect", async () => {
+  board("Moonfire");
+  const { user } = open("phone");
+  const form = await useSpell(user, "Moonfire");
+  expect(form.queryByRole("textbox")).toBeNull();
+  await user.selectOptions(form.getByRole("combobox", { name: "Pay with" }), "Continue an earlier cast");
+  await choose(user, form, "Orc");
+  expect(form.queryByText(/^Concentration/)).toBeNull();
+  await type(user, form.getByRole("textbox", { name: "Radiant damage" }), "12");
+  await user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(commands).toMatchObject([{ kind: "send", intent: { payment: { kind: "continues", castLevel: 2, applicationId: expect.any(Number) },
+    effect: null, rows: [{ step: 1, target: copy(ORC) }], totals: [{ step: 1, result: 0, amount: 12 }] } }]));
+  expect(commands[0]).not.toHaveProperty("intent.replaces");
 });
 
 test("a spell without data asks nothing, and Add result records what it did", async () => {
