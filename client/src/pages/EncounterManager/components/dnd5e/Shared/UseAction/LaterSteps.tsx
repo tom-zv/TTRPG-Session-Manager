@@ -19,9 +19,9 @@ export function casterOf({ targets, viewer }: Board, { source }: Pick<EffectAppl
 export const offeredMoments = (board: Board, app: EffectApplication): LaterMoment[] =>
   app.active && casterOf(board, app) ? laterMoments(app.active.rules).filter(moment => moment !== "ends") : [];
 
-/** What follows the end of an effect, by what it leaves or tests: "Apply Lethargy", "Constitution save". */
-function endName({ rules: { steps, effect } }: FollowUp["active"]) {
-  const step = steps.find(({ when }) => when?.includes("ends"))!;
+/** What a notice asks for, by what that leaves or tests: "Apply Lethargy", "Constitution save". */
+function noticeName({ rules: { steps, effect } }: FollowUp["active"], moment: LaterMoment) {
+  const step = steps.find(({ when }) => when?.includes(moment))!;
   const keys = step.results.flatMap(result => result.kind === "effect" && result.variant ? [result.variant] : []);
   const variant = effect?.variants?.find(({ key }) => keys.includes(key));
   const name = stepName(step);
@@ -39,7 +39,7 @@ export function LaterSteps({ board, app, moments, className, opened }: {
   if (!active || !caster || !effects || !moments.length) return null;
   const open = (moment: LaterMoment) => {
     const { instanceId, templateId, controllerRevision = 0 } = caster;
-    const pick = { kind: "laterStep", applicationId: app.id, moment } as const;
+    const pick = { kind: "laterStep", applicationId: "instanceIds" in app ? app.applicationId ?? app.id : app.id, moment } as const;
     const rows = stepsOf(active.rules, pick).flatMap(step => (!("instanceIds" in app) ? pointedAt(app, effects, active.rules.steps[step], moment, acting)
       : active.rules.steps[step].targets.who === "affected" ? app.instanceIds : [])
       .filter(id => targets!.members.some(member => member.instanceId === id)).map(target => ({ step, target })));
@@ -47,6 +47,6 @@ export function LaterSteps({ board, app, moments, className, opened }: {
     opened?.(done);
   };
   return <div className={className} role="group" aria-label={`Later steps of ${active.owner.name}`}>
-    {moments.map(moment => <Button key={moment} size="sm" disabled={held || !!targets?.draft?.pending} onClick={() => open(moment)}>{moment === "ends" ? endName(active) : laterName(moment, active.owner.kind)}</Button>)}
+    {moments.map(moment => <Button key={moment} size="sm" disabled={held || !!targets?.draft?.pending} onClick={() => open(moment)}>{"instanceIds" in app ? noticeName(active, moment) : laterName(moment, active.owner.kind)}</Button>)}
   </div>;
 }

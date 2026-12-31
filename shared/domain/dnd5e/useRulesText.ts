@@ -17,6 +17,7 @@ export const MOMENT_NAMES: Record<Moment, string> = {
   bonusAction: "With a Bonus Action",
   reaction: "With a Reaction",
   trigger: "When something sets it off",
+  saveFails: "When the save fails again",
   ends: "When it ends",
 };
 
@@ -31,6 +32,7 @@ export const LATER_NAMES: Record<LaterMoment, string> = {
   bonusAction: "Bonus Action",
   reaction: "Reaction",
   trigger: "When triggered",
+  saveFails: "Fails the save again",
   ends: "After it ended",
 };
 
@@ -104,9 +106,18 @@ function leftText(effect: LastingEffect | undefined, key: string | undefined, be
 
 /** What a result with a condition would do and when, for whoever answers it: "Prone, if it is Large or smaller". A part named after its condition is told once. */
 export const conditionText = (results: readonly UseResult[], effect?: LastingEffect): string => {
-  const condition = results[0].if!, told = results.map(result => resultText(result, effect, [])).filter(text => !condition.endsWith(text));
-  return told.length ? `${capitalize(all.format(told))}, if ${condition}` : `If ${condition}`;
+  const { condition, told } = conditional(results, effect);
+  return told ? `${capitalize(told)}, if ${condition}` : `If ${condition}`;
 };
+/** The same for what does not come, as nobody said that the condition is met: "Without Paralyzed: if it isn't an Undead". */
+export const unmetText = (results: readonly UseResult[], effect?: LastingEffect): string => {
+  const { condition, told } = conditional(results, effect);
+  return `Without ${told || "this"}: if ${condition}`;
+};
+function conditional(results: readonly UseResult[], effect: LastingEffect | undefined) {
+  const condition = results[0].if!;
+  return { condition, told: all.format(results.map(result => resultText(result, effect, [])).filter(text => !condition.endsWith(text))) };
+}
 
 function resultText(result: UseResult, effect: LastingEffect | undefined, beside: readonly UseResult[], className?: string): string {
   switch (result.kind) {

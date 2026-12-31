@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import type { ActionUse } from "shared/domain/dnd5e/actionUse.js";
 import { creatureSource } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
 import { asToken } from "../../support/http.js";
 
@@ -95,4 +97,26 @@ test("a spell applied by hand from a creature says nothing of what follows its e
   const { spell } = t.cast("rush").intent.source as { spell: { id: number; revision: number } };
   for (const from of [CAPTAIN, LIN]) await t.send({ type: "effect", values: { type: "preset", source: from, effect: { kind: "spell", ...spell }, targets: [{ instanceId: ORIN }] } });
   expect((await t.stored()).effects!.applications.map(({ source: by, snapshot }) => [by, (snapshot.reminders ?? []).map(({ text: said }) => said)])).toEqual([[CAPTAIN, []], [LIN, ["At the end: Weary."]]]);
+});
+
+test("a save failed again at the end of a turn asks the GM alone for the second stage, which settles it, and Undo asks again", async () => {
+  const t = await rays();
+  const petrifying: ActionUse = { ...RAYS, steps: RAYS.steps.map(step => step.when ? { ...step, when: ["saveFails"] } : step) };
+  await t.edit(petrifying);
+  await t.accept(t.pressed(petrifying, [t.row(LIN, "landed", { step: 1 }), t.row(ORIN, "landed", { step: 1 })]), t.table);
+  const [{ id: applicationId }] = (await t.stored()).effects!.applications;
+  const turnOf = async () => { const board = await t.stored(); return board.initiativeOrder[board.currentTurn]; };
+  while (await turnOf() !== ORIN) await t.advance();
+  const [check] = pendingForTurn(rosterState(await t.stored()));
+  await t.advance([{ pendingId: check.id, revision: check.revision, outcome: "failure" }]);
+  const asked = async () => (await t.stored()).effects!.followUps?.map(row => [row.applicationId, row.instanceIds]);
+  expect(await asked()).toEqual([[applicationId, [ORIN]]]);
+  expect((await t.join(t.mira)).state.effects!.followUps).toBeUndefined();
+
+  const stage = await t.accept(t.request({ actor: t.copy(CAPTAIN), source: { kind: "laterStep", applicationId, moment: "saveFails" }, payment: { kind: "none" },
+    rows: [t.row(ORIN, undefined, { step: 2 })], effect: { kind: "own" } }), t.table);
+  expect(await t.left()).toMatchObject([{ name: "Rays: Stiff", on: [LIN] }, { name: "Rays: Stone", on: [ORIN] }]);
+  expect(await asked()).toBeUndefined();
+  expect(await t.undo(stage, true)).toBe(true);
+  expect(await asked()).toEqual([[applicationId, [ORIN]]]);
 });

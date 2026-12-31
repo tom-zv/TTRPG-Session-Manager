@@ -44,7 +44,7 @@ function castCommand(sheet: PcSheet, rowId: string, spell: PcItemSpell): PcSheet
   return { kind: "castItem", rowId, name, ...(level && { level }), payment, expected: sheet.revisions };
 }
 
-const spellLabel = (spell: PcItemSpell) => (spell.level ? `${spell.name} (level ${spell.level})` : spell.name);
+const spellLabel = (spell: PcItemSpell) => `${spell.name.charAt(0).toUpperCase()}${spell.name.slice(1)}${spell.level ? ` (level ${spell.level})` : ""}`;
 
 /** An item spell, and what its item still needs before it can be cast: being equipped or attuned. */
 type ItemSpellEntry = { spell: PcItemSpell; needs?: "equipped" | "attuned" };

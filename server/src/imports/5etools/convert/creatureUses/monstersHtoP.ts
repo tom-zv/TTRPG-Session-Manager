@@ -1,5 +1,5 @@
 import { manual, minutes } from "../effectRules.js";
-import { affected, always, apart, concentrate, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, until, use, type CreatureUses } from "./shared.js";
+import { affected, again, always, apart, concentrate, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersHtoP: CreatureUses = {
   "harpy|xmm": {
@@ -146,7 +146,7 @@ export const monstersHtoP: CreatureUses = {
   "medusa|xmm": {
     "bonus action/Petrifying Gaze (Recharge 5-6)": use([
       save("con", landed("First failure")),
-      later(["trigger"], affected(ends("own"), always("Second failure"))),
+      again("Second failure"),
     ], {
       "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification is removed.", "petrified"),

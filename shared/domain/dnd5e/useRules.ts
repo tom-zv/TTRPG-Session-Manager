@@ -123,11 +123,11 @@ export type LastingRules = Pick<EffectRules, "duration" | "conditions" | "change
 
 /**
  * `enters`: a creature comes into the area or the area comes over it. `trigger`: another moment the text names.
- * `ends`: the spell has ended on a creature, and this follows.
+ * `saveFails`: a repeated save against the effect failed. `ends`: the spell has ended on a creature, and this follows.
  */
 export const MOMENTS = [
   "cast", "enters", "targetTurnStart", "targetTurnEnd", "casterTurnStart", "casterTurnEnd",
-  "action", "bonusAction", "reaction", "trigger", "ends",
+  "action", "bonusAction", "reaction", "trigger", "saveFails", "ends",
 ] as const;
 export type Moment = typeof MOMENTS[number];
 /** While the spell lasts, or right after it. Its steps are opened from the active effect that the cast left, or from the notice that it ended. */

@@ -68,7 +68,7 @@ export function effectClock(duration: EffectDuration, board: RosterState,
   return {
     instanceId, boundary, firstRound: next ? round : round + 1,
     remaining: next ? 1 : duration.count * (duration.kind === "minutes" ? 10 : 1),
-    waitingForStart: next && boundary === "end",
+    waitingForStart: next && boundary === "end" && !duration.current,
   };
 }
 

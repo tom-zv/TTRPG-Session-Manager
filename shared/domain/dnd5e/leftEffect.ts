@@ -18,5 +18,5 @@ export function leftPreset({ name, category, concentration }: { name: string; ca
   const base = { name, category, ...rules, ...(ending && { reminders: [...rules.reminders ?? [], { context: "active" as const, text: ending }] }), concentration };
   if (key === undefined) return { ...base, ...(variants && { variants }) };
   const variant = variants?.find(entry => entry.key === key);
-  return variant && { ...base, name: `${name}: ${variant.name}`, ...variant.rules };
+  return variant && { ...base, name: variant.name === name ? name : `${name}: ${variant.name}`, ...variant.rules };
 }

@@ -25,6 +25,8 @@ export interface ExtraPart {
 
 /** The extra that a step belongs to, by its place, or -1 for the use itself. */
 export const extraAt = ({ extras = [] }: WholeRules, step: number) => extras.filter(({ first }) => step >= first).length - 1;
+/** The effect that a step leaves. */
+export const effectAt = (rules: WholeRules, step: number) => rules.extras?.[extraAt(rules, step)]?.effect ?? rules.effect;
 /** How many of the steps are the use's own. */
 export const ownSteps = ({ steps, extras }: WholeRules) => extras?.at(0)?.first ?? steps.length;
 /** Whether whoever is in this step follows from the marks of the steps before: those under the effect, in an extra. */

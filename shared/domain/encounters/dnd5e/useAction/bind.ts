@@ -335,7 +335,7 @@ function bindItemSpell(sheet: PcSheet, source: Source<"itemSpell">, { payment }:
   const concentration = !!known?.owner.concentration && !direct && !copy.noConcentration;
   const note = [known?.rules.note, copy.note].filter(Boolean).join(" ");
   return { ok: true, use: {
-    name: copy.name, rules: { steps: [], ...known?.rules, ...(note && { note }) }, ...(known && { owner: { ...known.owner, concentration } }),
+    name: printed?.name ?? copy.name, rules: { steps: [], ...known?.rules, ...(note && { note }) }, ...(known && { owner: { ...known.owner, concentration } }),
     command: payment.marked ? null : command,
     level: printed?.level ?? castLevel, castLevel, characterLevel: sheet.calculated.level, modifier, dc, attack, concentration,
     spends: payment.marked ? null : direct ? direct === "etherealArmor" ? "action" : null : castTiming(sheet, command, { printed })?.spends ?? null,

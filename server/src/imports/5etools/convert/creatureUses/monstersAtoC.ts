@@ -1,5 +1,5 @@
 import { manual, minutes } from "../effectRules.js";
-import { affected, always, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, targetEnd, those, under, until, use, type CreatureUses } from "./shared.js";
+import { affected, again, always, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, targetEnd, targetTurn, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersAtoC: CreatureUses = {
   "aberrant cultist|xmm": {
@@ -221,7 +221,7 @@ export const monstersAtoC: CreatureUses = {
   "basilisk|xmm": {
     "bonus action/Petrifying Gaze (Recharge 4-6)": use([
       save("con", landed("First failure")),
-      later(["trigger"], affected(ends("own"), always("Second failure"))),
+      again("Second failure"),
     ], {
       "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification is removed.", "petrified"),
@@ -255,7 +255,7 @@ export const monstersAtoC: CreatureUses = {
       save("str", landed("Restrained")),
       save("wis", landed("Unconscious")),
       save("con", landed("First failure")),
-      under("First failure", later(["trigger"], affected(ends("own"), always("Second failure")))),
+      under("First failure", again("Second failure")),
     ], {
       Charmed: left(minutes(60), "End on damage.", "charmed"),
       Paralyzed: retry(left(minutes(1), undefined, "paralyzed"), "con"),
@@ -343,7 +343,7 @@ export const monstersAtoC: CreatureUses = {
     "action/Chain": use([hit(...onlyIf("it is Large or smaller", landed()))], dependent(left(manual, "Escape DC 14. Clear on release.", "grappled", "restrained"))),
     "action/Conjure Infernal Chain": use([save("dex", hurt({ dice: { base: 2, sides: 4 }, flat: { base: 4 } }, "fire"), landed())], left(sourceEnd, undefined, "restrained")),
     "reaction/Unnerving Gaze": use([save("wis", landed("Gaze"), resisted("Success immunity"))], {
-      Gaze: left(manual, "Clear at the end of the triggering creature’s current turn.", "frightened"),
+      Gaze: left(targetTurn, undefined, "frightened"),
       "Success immunity": left(minutes(1440), "Immune to this ability of this creature."),
     }),
   },
@@ -379,7 +379,7 @@ export const monstersAtoC: CreatureUses = {
   "cockatrice regent|xmm": {
     "action/Petrifying Bite": use([
       save("con", landed("First failure")),
-      later(["trigger"], affected(ends("own"), always("Second failure"))),
+      again("Second failure"),
     ], {
       "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification ends.", "petrified"),
@@ -388,7 +388,7 @@ export const monstersAtoC: CreatureUses = {
   "cockatrice|xmm": {
     "action/Petrifying Bite": use([
       save("con", landed("First failure")),
-      later(["trigger"], affected(ends("own"), always("Second failure"))),
+      again("Second failure"),
     ], {
       "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(minutes(1440), "Replace restraint until petrification ends.", "petrified"),

@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { counterKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
@@ -8,7 +9,7 @@ import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js
 import { reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { RUN, PC, GOBLIN, ORC, blocks, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
+import { RUN, PC, pc, GOBLIN, ORC, blocks, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -609,4 +610,70 @@ test("the form says how long each part lasts that is really left, and whoever ga
   const grant = within(form.getByRole("region", { name: "Target" }));
   await user.click(grant.getByRole("button", { name: "Choose" }));
   expect(grant.getAllByRole("checkbox").map(box => box.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
+});
+
+const claw = { name: "Claw", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Slashing damage. Constitution Saving Throw: DC 10.", actionType: "action", use: { steps: [
+  { targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "melee" }, results: [] },
+  { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect", if: "it isn't an Undead" }] },
+], effect: { duration: { kind: "manual" }, conditions: [{ name: "paralyzed" }] } } };
+const block = (name: string, changes: object) => server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: blocks.map(row => row.name === name ? { ...row, ...changes } : row) })));
+
+test("the save after a hit starts with whoever was hit, and what nobody ticked is said beside Apply and not among what it leaves", async () => {
+  block("Goblin", { actions: [claw, { name: "Multiattack", description: "It makes two Claw attacks.", actionType: "action" }] });
+  board(undefined, 0, { turn: GOBLIN });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Goblin" }));
+  await user.click(await screen.findByRole("button", { name: "Use Claw" }));
+  const form = await formOf("Claw"), save = within(form.getByRole("region", { name: "Constitution save" }));
+  await choose(user, within(form.getByRole("region", { name: /attack/i })), "Orc");
+  expect(save.queryByRole("group", { name: "Orc" })).toBeNull();
+  await user.click(mark(form, "Orc", "Hit"));
+  await user.click(mark(save, "Orc", "Failed"));
+  expect(form.getByText("Without Paralyzed: if it isn't an Undead")).toBeVisible();
+  expect(form.queryByText("Claw", { selector: "strong" })).toBeNull();
+  await user.click(save.getByRole("checkbox", { name: /Paralyzed, if/ }));
+  expect(form.queryByText(/^Without/)).toBeNull();
+  expect(form.getByText("Claw", { selector: "strong" }).parentElement).toHaveTextContent("Paralyzed");
+  // The GM can name somebody else, and that stays.
+  await choose(user, save, "Orc", pc.name);
+  expect(save.queryByRole("group", { name: "Orc" })).toBeNull();
+  await user.click(mark(form, "Orc", "Crit"));
+  expect(save.queryByRole("group", { name: "Orc" })).toBeNull();
+  expect(save.getByRole("group", { name: pc.name })).toBeVisible();
+});
+
+test.each([[true, "Apply"], [false, "Use anyway"]])("further attacks of a creature with a Multiattack (%s) are not warned about", async (several, button) => {
+  block("Orc", { actions: [claw, ...several ? [{ name: "Multiattack", description: "It makes two Claw attacks.", actionType: "action" }] : []] });
+  board(undefined, 0, { drained: ["action"] });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  await user.click(await screen.findByRole("button", { name: "Use Claw" }));
+  expect((await formOf("Claw")).getByRole("button", { name: button })).toBeVisible();
+});
+
+test("a save that nobody rolls is marked already and can be changed, and Evasion is a hint for a stat block and a sheet alike", async () => {
+  block("Goblin", { traits: [{ name: "Evasion", description: "Text." }] });
+  const feature = { id: "evasion" as never, name: "Evasion", category: "class", choices: [], source: { name: "Rogue" } } as unknown as PcSheet["build"]["features"][number];
+  table.sheet = { ...sheet, build: { ...sheet.build, features: [feature] } };
+  board(undefined, 0, { conditions: ["paralyzed"] });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  await user.click(await screen.findByRole("button", { name: "Use Fireball" }));
+  const form = await formOf("Fireball");
+  await choose(user, form, "Goblin", pc.name);
+  expect(mark(form, pc.name, "Failed")).toHaveAttribute("aria-pressed", "true");
+  expect(form.getAllByText(/^Evasion/)).toHaveLength(1);
+  await user.click(mark(form, pc.name, "Saved"));
+  expect(mark(form, pc.name, "Saved")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Evasion of a character comes from the sheet", async () => {
+  table.sheet = { ...sheet, build: { ...sheet.build, features: [{ id: "evasion", name: "Evasion", category: "class", choices: [], source: { name: "Rogue" } } as unknown as PcSheet["build"]["features"][number]] } };
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  await user.click(await screen.findByRole("button", { name: "Use Fireball" }));
+  const form = await formOf("Fireball");
+  await choose(user, form, "Goblin", pc.name);
+  expect(await within(form.getByRole("group", { name: pc.name })).findByText("Evasion · no damage on a success, half on a failure")).toBeVisible();
+  expect(form.getAllByText(/^Evasion/)).toHaveLength(1);
 });

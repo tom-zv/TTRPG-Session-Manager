@@ -17,7 +17,8 @@ export function durationLength(duration: EffectDuration | undefined, source = "s
   if (!duration || duration.kind === "manual") return "Until ended by hand";
   if (duration.kind === "rounds") return plural(duration.count, "round");
   if (duration.kind === "minutes") return minutesText(duration.count);
-  const { anchor, boundary } = duration;
+  if (duration.kind !== "nextTurn") return "";
+  const { anchor, boundary, current } = duration;
   const whose = typeof anchor === "object" ? `combatant #${anchor.instanceId}` : `the ${anchor === "source" ? source : anchor}`;
-  return `Until the ${boundary} of ${whose}’s next turn`;
+  return `Until the ${boundary} of ${whose}’s ${current ? "" : "next "}turn`;
 }

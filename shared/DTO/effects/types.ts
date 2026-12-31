@@ -14,7 +14,8 @@ export type EffectTiming = { anchor: EffectAnchor; boundary: "start" | "end" };
 export type DamageTiming = { anchor: "source" | "target"; boundary: "start" | "end" };
 export type EffectDuration =
   | { kind: "manual" }
-  | (EffectTiming & ({ kind: "nextTurn" } | { kind: "rounds" | "minutes"; count: number }));
+  /** `current`: a turn that is being played counts already. */
+  | (EffectTiming & ({ kind: "nextTurn"; current?: true } | { kind: "rounds" | "minutes"; count: number }));
 
 export type EffectValue =
   | { kind: "fixed"; value: number }

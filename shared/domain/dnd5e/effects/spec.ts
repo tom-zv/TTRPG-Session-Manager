@@ -48,7 +48,7 @@ function duration(value: unknown) {
   if (!record(value)) return false;
   if (value.kind === "manual") return only(value, ["kind"]);
   if (!timing(value)) return false;
-  if (value.kind === "nextTurn") return only(value, ["kind", "anchor", "boundary"]);
+  if (value.kind === "nextTurn") return only(value, ["kind", "anchor", "boundary", "current"]) && (value.current === undefined || value.current === true);
   return only(value, ["kind", "anchor", "boundary", "count"]) && positive(value.count)
     && (value.kind === "rounds" || (value.kind === "minutes" && positive(value.count * 10)));
 }

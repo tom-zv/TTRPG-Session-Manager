@@ -55,3 +55,9 @@ test("a replacement representative, a changed grant and a correction do not spen
   expect(scheduledBoundaries(survivor, { type: "roster", after: lost }).map(e => e.slot.memberIds)).toEqual([[1], [2]]);
   expect(scheduledBoundaries(lost, { type: "restore", after: group })).toEqual([]);
 });
+
+test("until the end of the turn being played is over with it, and until the next one is not", () => {
+  const board = normalizeRoster(state(2)), [end] = scheduledBoundaries(board, { type: "advance" });
+  const after = (current?: true) => tickClock(effectClock({ kind: "nextTurn", anchor: "target", boundary: "end", ...(current && { current }) }, board, 1, 0)!, end).remaining;
+  expect([after(true), after()]).toEqual([0, 1]);
+});

@@ -1,5 +1,5 @@
 import { manual, minutes } from "../effectRules.js";
-import { affected, always, apart, concentrate, dependent, dies, ends, gain, halved, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, targetEnd, targetStart, those, under, until, use, type CreatureUses } from "./shared.js";
+import { affected, again, always, apart, concentrate, dependent, dies, ends, gain, halved, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, targetEnd, targetStart, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersDtoG: CreatureUses = {
   "dao|xmm": {
@@ -47,7 +47,7 @@ export const monstersDtoG: CreatureUses = {
       save("str", landed("Restrained")),
       save("wis", landed("Unconscious")),
       save("con", landed("First failure")),
-      under("First failure", later(["trigger"], affected(ends("own"), always("Second failure")))),
+      under("First failure", again("Second failure")),
     ], {
       Charmed: left(minutes(60), "End on damage.", "charmed"),
       Paralyzed: retry(left(minutes(1), undefined, "paralyzed"), "con"),
@@ -349,7 +349,7 @@ export const monstersDtoG: CreatureUses = {
     "action/Gore": use([hit(...onlyIf("it is Large or smaller, after a charge of 20 feet", landed()))], left(manual, "Clear on standing.", "prone")),
     "action/Petrifying Breath (Recharge 5-6)": use([
       save("con", landed("First failure")),
-      later(["trigger"], affected(ends("own"), always("Second failure"))),
+      again("Second failure"),
     ], {
       "First failure": retry(left(manual, undefined, "restrained"), "con", "manual"),
       "Second failure": left(manual, "Replace restraint until petrification ends.", "petrified"),

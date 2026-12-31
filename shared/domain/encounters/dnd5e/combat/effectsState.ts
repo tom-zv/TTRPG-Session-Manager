@@ -147,6 +147,8 @@ export interface MarkDrop {
 /** What a use left ended on these creatures, and says that something follows. It waits until the table did that or waved it off. */
 export interface FollowUp {
   id: number;
+  /** The effect goes on, and what follows is that they failed its save again. */
+  applicationId?: number;
   source: ApplicationSource;
   formerSources?: number[];
   active: ActiveUse;

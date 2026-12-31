@@ -35,7 +35,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const resolved = form.rowsAt(index);
   const lines = repeat && !test ? linesOf(rows) : rows.map(row => [row]);
   const count = repeat ? rows.length : unique(rows.map(row => row.target)).length;
-  const owner = form.owner?.kind, spell = owner === "spell" || form.pick.kind === "spell" || form.pick.kind === "itemSpell";
+  const owner = form.owner?.kind, spell = form.isSpell;
   const name = stepName(rules.steps[index]);
   const titled = steps.length > 1;
   /** Whoever the use landed on, so nobody is chosen. */
@@ -85,7 +85,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
         note={[repeat && "each", "amount" in result && result.amount === "byHand" && "entered by hand", half && "half on a success", !half && result.on === "resisted" && (test?.kind === "hp" ? "above the limit" : "on a success")].filter(Boolean).join(" · ") || undefined}
         change={text => form.edit({ totals: { ...use.totals, [key]: { ...total, text } } })}>{type}</AmountLine>;
     })}
-    {test?.kind === "save" && (form.isGm ? rows.length > 1 && <div className={s.bulk} data-open={rows.some(row => !row.outcome) || undefined} role="group" aria-label="All targets">
+    {test?.kind === "save" && (form.isGm ? rows.length > 1 && <div className={s.bulk} data-open={rows.some(row => !form.markOf(row)) || undefined} role="group" aria-label="All targets">
       <Button size="sm" onClick={() => markAll("landed")}>All failed</Button>
       <Button size="sm" onClick={() => markAll("resisted")}>All saved</Button>
       {rollable.length > 0 && <Button size="sm" variant="ghost" onClick={() => {

@@ -4,17 +4,27 @@ import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import { allows, gets, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { conditionText } from "shared/domain/dnd5e/useRulesText.js";
 import { dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
+import type { Board } from "../Effects/useEffectPicker.js";
 import { AmountLine, MARKS, resultLabel, TypeSelect } from "./Fields.js";
 import { conditionOptions, conditionPicks, endOptions, type Outcome } from "./outcomes.js";
-import { rollD20, saveOutcome, type D20 } from "./saves.js";
+import { evasionText, rollD20, saveOutcome, type D20 } from "./saves.js";
 import { hasAmount, rolls, takesExtra, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
 type Own = NonNullable<RowDraft["results"]>[number];
+
+/** A character's features stand on the sheet alone. */
+function Evasion({ viewer, member }: { viewer: Board["viewer"]; member: DnD5eEntity }) {
+  const { data } = usePcSheet(viewer, member.templateId, { enabled: member.role === "pc" });
+  const text = evasionText(member, data?.build.features);
+  return text && <span>{text}</span>;
+}
 
 /**
  * One target of a step, or one of several attacks on it. Darts without a test share a line, whose changes count for each.
@@ -63,7 +73,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   return <div className={s.recipient} role="group" aria-label={name}>
     <div className={s.targetLine}>
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
-        {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}</div>
+        {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}
+        {save && test?.kind === "save" && test.ability === "dex" && results.some(result => result.kind === "damage" && result.half) && member && <Evasion viewer={form.board.viewer} member={member} />}</div>
       {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>
         {MARKS[test.kind].map(mark => <button key={mark.outcome} type="button" data-mark={mark.outcome} aria-pressed={outcome === mark.outcome}
           onClick={() => change({ outcome: row.outcome === mark.outcome ? undefined : mark.outcome, rolled: undefined })}>{mark.label}</button>)}
@@ -125,7 +136,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         {options.length > 0 && !picked.length && <span className={s.hint}>Nothing is chosen to end.</span>}
       </div>;
     })}
-    {form.hpMoved(row) && <p className={s.warn} role="alert">Its Hit Points changed since this was filled in. Mark it again.</p>}
+    {form.answerMoved(row) && <p className={s.warn} role="alert">{test?.kind === "hp" ? "Its Hit Points" : "Its conditions"} changed since this was filled in. Mark it again.</p>}
     {(attack || first) && (told?.ruling || ruling || adjusting && isGm && !!resolved?.damage.length) && <AmountLine label="Final damage" name={`Final damage for ${name}`} note="after your ruling"
       value={ruling} change={text => form.edit({ rows: use.rows.map(entry => ruled.includes(entry) ? { ...entry, ruling: text ? { text } : undefined } : entry) })} />}
     {replaceable && held >= replaceable.amount && held > 0 && <label className={s.tick}><input type="checkbox" checked={replaceable.replace} onChange={event =>

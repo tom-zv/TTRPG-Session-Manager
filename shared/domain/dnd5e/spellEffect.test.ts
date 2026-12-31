@@ -26,6 +26,8 @@ test("a variant replaces the fields it names and keeps the slot's", () => {
   const deep = spellEffectPreset(spell, { castLevel: 4, variant: "deep" });
   expect(deep).toMatchObject({ name: "Mire: Deep", duration: day, conditions: [] });
   expect(deep).not.toHaveProperty("variants");
+  // A part that is called like the whole is named once.
+  expect(spellEffectPreset({ ...spell, name: "Deep" }, { variant: "deep" })?.name).toBe("Deep");
 });
 
 test("a spell without an effect, or without that variant, leaves nothing", () => {

@@ -549,7 +549,9 @@
 
 /* 07-player-board #end, moved beside the open sheet's profile on a phone. */
 .nextTurnButton[data-slotted] {
+  flex-shrink: 1;
   width: auto;
+  min-width: 0;
   min-height: var(--control-h-lg);
   padding: 0 9px;
   border: 0;
@@ -561,6 +563,12 @@
   font-weight: var(--fw-semibold);
   line-height: 1.32;
   overflow-wrap: anywhere;
+}
+
+.endName {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
 }
 
 @media (min-width: 821px) and (max-height: 500px) {

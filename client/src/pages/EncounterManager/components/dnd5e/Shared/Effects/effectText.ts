@@ -17,6 +17,7 @@ export type TurnOwners = {
 const turnOf = ({ anchor }: EffectTiming, { source, target, name }: TurnOwners) =>
   `${anchor === "source" ? source ?? "the source" : anchor === "target" ? target ?? "each target" : name(anchor.instanceId) ?? "another combatant"}’s`;
 const edge = ({ boundary }: EffectTiming) => boundary === "start" ? "Start" : "End";
+const nextTurn = ({ current }: { current?: true }) => current ? "turn" : "next turn";
 const units = [["day", 14400], ["hour", 600], ["minute", 10]] as const;
 const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
 
@@ -41,13 +42,13 @@ const counted = (count: number, unit: "rounds" | "minutes") => {
 /** When a duration ends: "End of Seren’s next turn". */
 export function durationText(duration: EffectDuration, owners: TurnOwners) {
   if (duration.kind === "manual") return "Until removed";
-  return duration.kind === "nextTurn" ? `${edge(duration)} of ${turnOf(duration, owners)} next turn` : counted(duration.count, duration.kind);
+  return duration.kind === "nextTurn" ? `${edge(duration)} of ${turnOf(duration, owners)} ${nextTurn(duration)}` : counted(duration.count, duration.kind);
 }
 
 /** What choosing a duration does, in one line. */
 export function expiryText(duration: EffectDuration, owners: TurnOwners) {
   if (duration.kind === "manual") return "No automatic expiry";
-  if (duration.kind === "nextTurn") return duration.anchor === "target" && !owners.target ? `${edge(duration)} of each target’s next turn, separately`
+  if (duration.kind === "nextTurn") return duration.anchor === "target" && !owners.target ? `${edge(duration)} of each target’s ${nextTurn(duration)}, separately`
     : `${durationText(duration, owners)}${owners.target || duration.anchor === "target" ? "" : " · together"}`;
   return `Expires after ${counted(duration.count, duration.kind)}, at the ${duration.boundary} of ${turnOf(duration, owners)} turn`;
 }
@@ -75,6 +76,6 @@ export function effectDetail(preset: EffectPreset, suggestion?: EffectSuggestion
     save && `${save.ability.toUpperCase()} ${dc} at ${save.anchor === "source" ? "source’s " : ""}turn ${save.boundary}`,
     concentration && "Concentration",
     duration && duration.kind !== "manual" && (duration.kind !== "nextTurn" ? counted(duration.count, duration.kind)
-      : `${edge(duration)} of ${duration.anchor === "source" ? "source’s" : duration.anchor === "target" ? "target’s" : "a"} next turn`),
+      : `${edge(duration)} of ${duration.anchor === "source" ? "source’s" : duration.anchor === "target" ? "target’s" : "a"} ${nextTurn(duration)}`),
   ].filter(Boolean).join(" · ") || "Until removed";
 }

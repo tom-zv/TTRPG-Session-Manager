@@ -142,6 +142,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
     <Panel title={name} above={above} close={targets.cancel} aside={aside} footer={<>
       {(problem ?? blocked) && <p role={problem ? "alert" : "status"} className={problem ? s.warn : undefined} {...problem && { "data-refused": true, tabIndex: -1 }}>{problem ?? blocked}</p>}
       {spent && <p role="status" className={s.warn}>{spent}</p>}
+      {form.unmet.map(text => <p key={text} className={s.hint}>{text}</p>)}
       <div className={s.actions}>
         {proposal ? <Button variant="ghost" onClick={() => reviewing ? form.edit({ returning: true }) : form.withdraw()}>{reviewing ? "Send back" : "Withdraw"}</Button>
           : props.back && !inDrawer && <Button variant="ghost" onClick={props.back}>Back</Button>}

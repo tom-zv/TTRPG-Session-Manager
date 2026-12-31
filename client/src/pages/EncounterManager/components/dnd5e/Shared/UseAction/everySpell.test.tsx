@@ -38,6 +38,8 @@ vi.mock("../../../../api/dnd5e/encounters/query/useDamagePreview.js", () => ({
   } } : { status: "idle" }) }),
 }));
 
+vi.mock("src/pages/Compendium/api/query/usePcSheet.js", () => ({ usePcSheet: () => ({ data: undefined }) }));
+
 const RUN = "11111111-1111-4111-8111-111111111111";
 const CASTER = 1, ALLY = 2, DEAD = 9;
 const members = [CASTER, ALLY, 3, 4, 5, 6, 7, 8, DEAD].map(id => ({

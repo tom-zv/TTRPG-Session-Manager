@@ -51,14 +51,17 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   const actor = player && player.sourceCombatants.length > 1
     ? player.activeMembers.filter(member => player.sourceCombatants.some(pc => pc.instanceId === member.instanceId)) : [];
   // Told by the members this player is shown, never by the size of the turn.
-  const endLabel = player && player.activeMembers.length > 1 ? "End shared turn" : actor.length === 1 ? `End ${actor[0].displayName ?? actor[0].name}'s turn` : "End My Turn";
+  const shared = !!player && player.activeMembers.length > 1, named = !shared && actor.length === 1 ? actor[0].displayName ?? actor[0].name : undefined;
+  const endLabel = shared ? "End shared turn" : named !== undefined ? `End ${named}'s turn` : "End My Turn";
+  /** Beside the open sheet's profile and Use there is little room, so there the name gives way. */
+  const ending = endSlot && !retry && !canMutate ? named : undefined;
   const reviews = !!player && !retry && player.handleNextTurn.reviews;
   const nextButton = onNextTurn && (
     <button
       className={styles.nextTurnButton}
       data-slotted={endSlot ? true : undefined}
       data-next-turn={canMutate || undefined}
-      aria-label={reviews ? `${endLabel} · Review saves` : undefined}
+      aria-label={reviews ? `${endLabel} · Review saves` : ending === undefined ? undefined : endLabel}
       onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
       onClick={event => {
         // The first click may have advanced to a new grant already.
@@ -73,7 +76,8 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       aria-keyshortcuts={canMutate ? "t" : undefined}
       title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : endLabel}
     >
-      <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : endLabel}</span>
+      {ending !== undefined ? <span className={styles.endName}>End <TurnName name={ending} /><span className={styles.nameTail}>'s turn</span></span>
+        : <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : endLabel}</span>}
       {reviews && <FiChevronRight aria-hidden="true" />}
       {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
     </button>

@@ -50,11 +50,16 @@ export const gain = (amount: Amount | "byHand"): UseResult => ({ on: "always", k
 /** `own`: the effect that the later step belongs to, on that creature alone. */
 export const ends = (what: StandardCondition[] | "own", on: UseResult["on"] = "always"): UseResult => ({ on, kind: "end", ...(what === "own" ? { own: true } : { conditions: what }) });
 
+/** What a failed repeat of its save makes of the effect. */
+export const again = (part: string): UseStep => later(["saveFails"], affected(ends("own"), always(part)));
+
 // The effect.
 export const sourceStart = next("source", "start");
 export const sourceEnd = next("source", "end");
 export const targetStart = next("target", "start");
 export const targetEnd = next("target", "end");
+/** For what a creature does on the turn of its target: that turn is the one that ends it. */
+export const targetTurn = { ...targetEnd, current: true } as const;
 
 /**
  * `text` is read by everybody at the table, so it says only what is true while the effect lasts. What may come after it is

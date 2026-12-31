@@ -34,8 +34,8 @@ export interface RowDraft {
   results?: Record<number, Partial<AmountDraft> & { applies?: boolean; replace?: true; ends?: EffectPick[] }>;
   extra?: AmountDraft[];
   ruling?: Ruling;
-  /** What the target's own HP answered when this was filled in. */
-  hp?: UseOutcome;
+  /** What the board answered by itself when this was filled in, from its HP or as nobody rolls. */
+  known?: UseOutcome;
   /** The die this mark or attack was rolled with here. */
   rolled?: { text: string; total: number };
 }
@@ -82,7 +82,7 @@ export interface ActionDraft {
   /** The steps that bring back to life. Absent until the form has read the action. */
   raising?: number[];
   rows: RowDraft[];
-  /** The limit each step of repeated targets was last filled up to, or BY_HAND. */
+  /** The limit each step of repeated targets was last filled up to, or BY_HAND, also for a step after a hit whose targets somebody chose. */
   filled: Record<number, number>;
   totals: Record<string, AmountDraft>;
   /** Null is the effect itself, chosen over its variants. */
@@ -107,7 +107,7 @@ export interface ActionDraft {
   retried?: true;
 }
 
-/** Nobody fills these up: they were given out before. */
+/** Nobody fills these up or in: they were given out before. */
 const BY_HAND = -1;
 export const newDraft = (): ActionDraft => ({ useId: newUseId(), rows: [], filled: {}, totals: {}, added: [] });
 
@@ -197,6 +197,13 @@ export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, ste
       return unique(reached.map(row => row.target)).map(target => own.find(row => row.target === target) ?? { step, target });
     }
     if (targets.who === "self") return own.length ? own : [{ step, target: actorId }];
+    // A save after a hit is first of all for whoever was hit, until somebody chooses otherwise.
+    const follows = rules.steps[step].test?.kind === "save" && !(targets.who === "creatures" && targets.repeat) && steps.some(other => other < step && rules.steps[other].test?.kind === "attack");
+    if (follows && step === active) filled[step] = BY_HAND;
+    if (follows && step !== active && filled[step] !== BY_HAND) {
+      const hit = rows.filter(row => rules.steps[row.step].test?.kind === "attack" && ["landed", "critical"].includes(outcomeOf(row) ?? ""));
+      return unique(hit.map(row => row.target)).map(target => own.find(row => row.target === target) ?? { step, target });
+    }
     if (step !== active) return own;
     const limit = targets.who === "creatures" && targets.repeat ? targetLimit(rules.steps[step], scale) : null;
     const next = rowsFor(step, own, here, limit === null ? undefined : { limit, filled: use.filled[step] });

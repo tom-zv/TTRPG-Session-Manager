@@ -4,6 +4,7 @@ import {
   endConcentration, expireEffects, linked, prune, recipientEffect, releaseFrom, spendTurns, withBuried,
 } from "./applications.js";
 import type { DueDamage, EffectsState, PendingEffect, SaveTurn } from "./effectsState.js";
+import { noteFailure } from "./followUps.js";
 import type { RosterState } from "./rosterTypes.js";
 import { countedBoundary, passedTurns, type TurnBoundary } from "./timing.js";
 import { currentSlot } from "./turnSlots.js";
@@ -147,7 +148,7 @@ export function resolveSaves(state: EffectsState, choices: SaveChoice[], concent
       app.recipients = prompt.save.onSuccess === "endApplication" ? []
         : app.recipients.filter(r => r.id !== prompt.recipientId);
       app.revision++;
-    }
+    } else if (outcome === "failure") noteFailure(draft, prompt.applicationId, prompt.instanceId);
   }
   draft.pending.sort((a, b) => a.id - b.id);
   prune(draft, state);

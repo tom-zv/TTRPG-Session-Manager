@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import type { EffectSave } from "shared/DTO/effects/types.js";
 import { state } from "../testSupport.js";
 import { changeEffects, projectEffects, reconcileEffects } from "./applications.js";
+import type { ActiveUse, EffectsState } from "./effectsState.js";
+import { withFollowUps } from "./followUps.js";
 import { normalizeEffects } from "./legacyConditions.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
 import { scheduledBoundaries } from "./timing.js";
@@ -118,4 +120,20 @@ test("checks recorded before their rule was named resolve and pass a turn as the
   const ids = (effects: typeof held) => pendingForTurn({ ...board, effects }).map(p => String(p.id));
   const after = finishBoundary(old, end, ids(old), [], true)!.state;
   expect(after.pending.map(p => [p.status, p.saveIndex])).toEqual([["deferred", undefined], ["deferred", 0]]);
+});
+
+test("a save that failed again is noted once for each creature where its use says what follows, and until the effect is gone from it", () => {
+  const use = (when: "saveFails" | "trigger"): ActiveUse => ({ owner: { kind: "creature", id: 9, key: "bonus action/Gaze", name: "Gaze", concentration: false }, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, byCreature: true,
+    rules: { steps: [{ when: [when], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "end", own: true }] }], effect: { duration: { kind: "manual" } } } });
+  const preset = { ...cast.preset, concentration: false }, on = (active: ActiveUse) => changeEffects(empty, board, { ...cast, preset, active })!;
+  const fail = (effects: EffectsState) => {
+    const due = pendingForTurn({ ...board, effects });
+    return withFollowUps(effects, resolveSaves({ ...effects, pending: due, nextId: due[0].id + 1 }, [{ ...choice(due[0]), outcome: "failure" }])!.state, board.entityStates);
+  };
+  expect(fail(on(use("trigger"))).followUps).toBeUndefined();
+  const once = fail(on(use("saveFails"))), [app] = once.applications;
+  expect(once.followUps).toMatchObject([{ applicationId: app.id, source: 2, instanceIds: [0] }]);
+  expect(fail(once).followUps).toEqual(once.followUps);
+  const ended = changeEffects(once, board, { type: "remove", applicationId: app.id, recipientId: app.recipients[0].id, revision: app.revision })!;
+  expect(withFollowUps(once, ended, board.entityStates).followUps).toBeUndefined();
 });

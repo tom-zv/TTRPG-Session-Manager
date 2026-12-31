@@ -9,6 +9,7 @@ import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRul
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects, seedEffectCarry } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -159,7 +160,7 @@ export function board(held?: string, tempHp = 0, { conditions = [], buried = [],
   for (const name of conditions) {
     const roster = rosterState(encounterState);
     const effects = normalizeEffects(roster);
-    encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, { type: "apply", source: ORC, targets: [{ instanceId: PC }], preset: { name, conditions: [{ name }] } })!;
+    projectBoard(encounterState, changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, { type: "apply", source: ORC, targets: [{ instanceId: PC }], preset: { name, conditions: [{ name }] } })!);
   }
   socket().autoAck("encounter:join", () => ({ success: true, encounterState }));
 }

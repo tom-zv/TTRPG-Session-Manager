@@ -47,7 +47,31 @@ export function withFollowUps(before: EffectsState, after: EffectsState, members
       .filter(instanceId => outlastsHolder(rules) || members.some(row => row.instanceId === instanceId && !row.inGrave && follows(rules, row.tempHp)));
     return instanceIds.length ? [{ id: nextId++, source, ...(formerSources && { formerSources }), active, instanceIds }] : [];
   });
-  return added.length ? { ...after, nextId, followUps: [...after.followUps ?? [], ...added] } : after;
+  const state = withoutSettled(after);
+  return added.length ? { ...state, nextId, followUps: [...state.followUps ?? [], ...added] } : state;
+}
+
+/** Nothing follows a failed save any more once the effect is gone from whoever failed it. */
+function withoutSettled(state: EffectsState): EffectsState {
+  const gone = (state.followUps ?? []).flatMap(({ id, applicationId, instanceIds }) => {
+    if (applicationId === undefined) return [];
+    const held = state.applications.find(app => app.id === applicationId)?.recipients ?? [];
+    const over = instanceIds.filter(member => !held.some(row => row.instanceId === member));
+    return over.length ? [{ id, over }] : [];
+  });
+  if (!gone.length) return state;
+  const draft = { ...state };
+  for (const { id, over } of gone) settleFollowUp(draft, id, over);
+  return draft;
+}
+
+/** Notes on the draft that a creature failed the save of an effect again, where its use says what that leads to. */
+export function noteFailure(draft: EffectsState, applicationId: number, instanceId: number) {
+  const { active, source, formerSources } = draft.applications.find(app => app.id === applicationId) ?? {};
+  if (!active || source === undefined || !active.rules.steps.some(({ when }) => when?.includes("saveFails"))) return;
+  const noted = draft.followUps?.find(row => row.applicationId === applicationId);
+  if (noted) noted.instanceIds = [...new Set([...noted.instanceIds, instanceId])];
+  else draft.followUps = [...draft.followUps ?? [], { id: draft.nextId++, applicationId, source, ...(formerSources && { formerSources }), active, instanceIds: [instanceId] }];
 }
 
 /** Takes these creatures off a notice, or without a list all of it. An empty notice goes. */

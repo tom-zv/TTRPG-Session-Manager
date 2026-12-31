@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
+import { unmetText } from "shared/domain/dnd5e/useRulesText.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
@@ -17,8 +18,8 @@ import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js"
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
 import { castingFeatures, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
-import { appliesDirectly, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
-import { GIVEN_RANGES, type GivenNumbers, type UseActionRequest, type UseExtra, type UseIntent, type UseMember, type UsePayment, type UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { allows, appliesDirectly, effectAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { GIVEN_RANGES, type GivenNumbers, type UseActionRequest, type UseExtra, type UseIntent, type UseMember, type UseOutcome, type UsePayment, type UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
@@ -29,7 +30,7 @@ import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js";
 import { pinned } from "./pins.js";
 import { withRulings } from "./rulings.js";
-import { saveOutcome } from "./saves.js";
+import { saveOutcome, savingThrow } from "./saves.js";
 import { addedSlot, answersOf, raisesAt, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, unique, withoutExtra, type ActionDraft, type RowDraft, type ReadRecords, type UsePick } from "./useDraft.js";
 
 /** Who acts and with what. The sheet or the stat block is read before the form opens. */
@@ -144,20 +145,23 @@ export function useForm(props: FormProps) {
   /** What it takes of the turn: as printed until somebody says otherwise. */
   const takes = stored.spends === undefined ? scale.spends : stored.spends;
 
+  const isSpell = bound?.owner?.kind === "spell" || pick.kind === "spell" || pick.kind === "itemSpell";
   const { limit } = scale, turnMember = board.roster && inThisTurn(board.roster, actor);
 
   const steps = stepsOf(rules, source);
   const fits = (place: number, id: number) => !app || !rules.steps[place] || reachesNow(app, rules.steps[place], id);
   const leaves = steps.filter(step => step < ownSteps(rules)).flatMap(step => rules.steps[step].results.filter(result => result.kind === "effect"));
   const effect = leaves.length ? base.effect : null;
-  const hpAnswer = ({ step, target }: RowDraft) => {
+  /** What the board answers by itself: its HP against a limit, or a save that nobody rolls. */
+  const boardAnswer = ({ step, target }: RowDraft): UseOutcome | undefined => {
     const test = rules.steps[step].test, member = memberOf(target);
-    return isGm && test?.kind === "hp" && member ? member.currentHp <= test.atMost ? "landed" : "resisted" : undefined;
+    if (!isGm || !member) return undefined;
+    return test?.kind === "hp" ? member.currentHp <= test.atMost ? "landed" : "resisted" : test?.kind === "save" ? savingThrow(member, test.ability, isSpell).outcome : undefined;
   };
-  /** Their HP moved to the other side of the limit since this was filled in. */
-  const hpMoved = (row: RowDraft) => !row.outcome && row.hp !== undefined && row.hp !== hpAnswer(row);
-  /** What counts for a row: its mark, or what the GM can read off its HP. */
-  const markOf = (row: RowDraft) => row.outcome ?? (hpMoved(row) ? undefined : hpAnswer(row));
+  /** The board answers something else since this was filled in. */
+  const answerMoved = (row: RowDraft) => !row.outcome && row.known !== undefined && row.known !== boardAnswer(row);
+  /** What counts for a row: its mark, or what the GM can read off the board. */
+  const markOf = (row: RowDraft) => row.outcome ?? (answerMoved(row) ? undefined : boardAnswer(row));
   const use = settleDraft(stored, targets.ids, { rules, scale, steps, actorId: actor.instanceId, outcomeOf: markOf });
   // What costs something is never chosen by itself.
   const endsFor = (id: number, result: UseResult) => scale.cost?.per?.condition && result.kind === "end" && result.conditions ? [] : defaultEnds(board, id, result);
@@ -194,6 +198,20 @@ export function useForm(props: FormProps) {
     const named = unique(resolved.flatMap(({ rows }) => rows).flatMap(row => row.effects).flatMap(row => row.kind === "own" && row.extra === undefined ? [row.variant] : []));
     return named.length || rules.effect.duration.kind === "manual" ? named : [undefined];
   };
+  /** Whether the effect lands on somebody, or still can. Before anybody is chosen it says what the use would leave. */
+  const lands = leaves.length > 0 && steps.filter(step => step < ownSteps(rules)).some(step => {
+    const found = use.rows.filter(row => row.step === step);
+    return rules.steps[step].results.some((result, at) => result.kind === "effect" && (!found.length || found.some(row => {
+      const outcome = markOf(row), applies = row.results?.[at]?.applies;
+      return rules.steps[step].test && !outcome ? result.if === undefined || !!applies : gets(result, outcome, applies);
+    })));
+  });
+  /** What fits how somebody fared and does not land, as nobody ticked that its own condition is met. */
+  const unmet = steps.flatMap(step => {
+    const { test, results } = rules.steps[step], found = use.rows.filter(row => row.step === step && (!test || markOf(row)));
+    const left = results.filter((result, at) => result.if !== undefined && found.some(row => allows(result, markOf(row))) && !found.some(row => row.results?.[at]?.applies));
+    return [...Map.groupBy(left, result => result.if).values()].map(all => unmetText(all, effectAt(rules, step)));
+  });
   /** Worked out as the server does, from the same answers. */
   const price = scale.cost && priceOf(scale.cost, resolved.filter(({ step }) => step < ownSteps(rules)));
   const charged = paid.ok && price?.amount ? bind(payment, intent) : paid;
@@ -254,6 +272,8 @@ export function useForm(props: FormProps) {
       : open.length ? OPEN[open[0].kind] : hurt.length && !preview ? defenses.status === "failed" ? "Could not read the defenses." : "Checking defenses…"
       : outcomes.find(row => row?.issue)?.issue);
 
+  /** One action of a creature with a Multiattack is several attacks, which come here one by one. */
+  const furtherAttack = pick.kind === "creatureAction" && takes === "action" && !!actor.actions?.some(({ name }) => /^multiattack\b/i.test(name)) && steps.some(step => rules.steps[step].test?.kind === "attack");
   const { counter } = scale;
   const empty = counter && spendStatus(board, actor, counter.kind, counter.capacity).spent
     ? `${options.find(row => sameJson(row.casting, payment.kind === "cast" && payment.casting))?.label ?? "This"}: none left` : undefined;
@@ -298,7 +318,7 @@ export function useForm(props: FormProps) {
 
   // As soon as it is shown the draft says what it was shown on, however it was opened.
   const settled = !draft.pending && shown.ok && targets.ready
-    ? pinned(use, { rules, payment, castLevel: scale.castLevel, record: recordOf(source), replaces: endsHeld ? holds ?? null : undefined, hpAnswer, endsFor, basis: ruled.basis, from: filledIn }) : undefined;
+    ? pinned(use, { rules, payment, castLevel: scale.castLevel, record: recordOf(source), replaces: endsHeld ? holds ?? null : undefined, boardAnswer, endsFor, basis: ruled.basis, from: filledIn }) : undefined;
   const { pinUse } = targets;
   useEffect(() => { if (settled && !sameJson(settled, stored)) pinUse(stored, settled); });
 
@@ -329,7 +349,7 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
+    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !furtherAttack ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
     extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
     /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
     chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {
@@ -337,12 +357,13 @@ export function useForm(props: FormProps) {
       edit(at < 0 ? { with: [...chosen, { ...id, ...next }] } : next ? { with: chosen.with(at, { ...id, ...next }) } : withoutExtra(stored, at, main!, offered));
     },
     pending: !!draft.pending, choice: leaves.length ? choice : undefined,
-    left: effect && bound ? leftNow().flatMap(variant => effectOf(bound, variant) ?? []) : [],
+    unmet: unique(unmet),
+    left: effect && bound && lands ? leftNow().flatMap(variant => effectOf(bound, variant) ?? []) : [],
     ends: holds && (replacedHold(board, actor.instanceId)?.description
       ?? ([...unique(holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held)))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
     addedIndex: addedStep(rules),
-    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, hpMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
+    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
     mayMark: (row: RowDraft) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), outcome: "landed" }] }),
     mayOverrule: (row: RowDraft, result: number) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), results: [{ result, applies: true }] }] }),
     rulingOf: (row: RowDraft) => ruled.rowRuling(filledIn.rowDrafts.indexOf(row)),

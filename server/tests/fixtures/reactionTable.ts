@@ -1,3 +1,5 @@
+import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { reactionSeen, reactionSpent } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { expect } from "vitest";
 import type { EncounterHistory, HistoryEntry, HistoryPreview } from "shared/DTO/encounterHistory.js";
@@ -134,7 +136,8 @@ export async function reactionTable(setup?: {
   /** One correction as it was reviewed. */
   const correct = async (client: typeof table, preview: HistoryPreview) => await emitWithAck(client.socket, "encounter:request",
     encounterRequest([{ type: "history", values: preview }], { encounterId, baseVersion: preview.version })) as { success: boolean; error?: string };
-  async function advance() {
+  /** Saves that come due at the end of the turn and are not answered are put off. */
+  async function advance(resolutions: SaveResolution[] = []) {
     const { runId } = JSON.parse(await historyText(gm)) as EncounterHistory;
     const templates = [captain, lin, orin];
     const { entities } = (await asToken(http.post("/api/dnd5e/entities/batch"), gm.token).send({ entityIds: templates }).expect(200))
@@ -146,7 +149,8 @@ export async function reactionTable(setup?: {
     const request = turnRequest(table.state, runId, [{ controllerUserIds: controllerUserIds!, controllerRevision: controllerRevision! }]);
     // A reminder that comes up with the turn is acknowledged as shown and stays pending.
     const reminders = forecastReminders(rosterState(table.state)).map(({ reminderId, round, revision }) => ({ reminderId, round, revision }));
-    await table.send({ ...request, values: { ...request.values, ...(reminders.length && { reminders }) } });
+    const due = pendingForTurn(rosterState(table.state));
+    await table.send({ ...request, values: { ...request.values, pendingIds: due.map(({ id }) => String(id)), defer: due.length > resolutions.length, ...(resolutions.length && { resolutions }), ...(reminders.length && { reminders }) } });
   }
   /** The stored play document, which a client never gets whole. */
   const rawPlay = async (id = lin) => {
