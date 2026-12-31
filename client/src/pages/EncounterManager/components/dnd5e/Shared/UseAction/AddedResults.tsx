@@ -44,7 +44,7 @@ export function AddedResults({ form }: { form: Form }) {
             if (first !== undefined) targets.replace(unique(use.rows.filter(row => row.step === first).map(row => row.target)));
           }} />
         </div>
-        {picking && <TargetList targets={targets} board={board} />}
+        {picking && <TargetList form={form} />}
         {(group.kind === "damage" || group.kind === "tempHp" || group.kind === "heal" && !group.full) && <AmountLine label={KINDS[group.kind]} name={`Added ${KINDS[group.kind].toLowerCase()}${number}`}
           note={group.targets.length > 1 ? "each" : undefined} value={group.text} change={text => change(index, { text })}>
           {group.kind === "damage" && <TypeSelect name={`Added damage type${number}`} value={group.damageType} none="No type" change={damageType => change(index, { damageType })} />}

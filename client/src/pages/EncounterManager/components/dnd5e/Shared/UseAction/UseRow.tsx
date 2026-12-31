@@ -46,7 +46,7 @@ export function UseRow({ form, rows, resolved, repeat, number, save }: {
     <div className={s.targetLine}>
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
         {(row.rolled ?? save?.detail) && <span>{row.rolled ?? save?.detail}</span>}</div>
-      {test && form.mayMark(row) && <div className={s.marks} role="group" aria-label={`Result for ${name}`}>
+      {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>
         {MARKS[test.kind].map(mark => <button key={mark.outcome} type="button" data-mark={mark.outcome} aria-pressed={outcome === mark.outcome}
           onClick={() => change({ outcome: row.outcome === mark.outcome ? undefined : mark.outcome, rolled: undefined })}>{mark.label}</button>)}
       </div>}

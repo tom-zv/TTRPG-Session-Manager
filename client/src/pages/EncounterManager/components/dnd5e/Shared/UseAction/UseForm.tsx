@@ -64,7 +64,7 @@ function Leaves({ form }: { form: Form }) {
   </>;
 }
 
-/** Enter goes to the next amount that is still empty, and then to the button that ends the form. */
+/** Enter goes to the next amount that is still empty, then to a mark that is missing, and then to the button that ends the form. */
 function nextAmount(event: KeyboardEvent<HTMLElement>) {
   const field = event.target;
   if (event.key !== "Enter" || !(field instanceof HTMLInputElement) || !("amount" in field.dataset)) return;
@@ -73,7 +73,7 @@ function nextAmount(event: KeyboardEvent<HTMLElement>) {
   const fields = [...event.currentTarget.querySelectorAll<HTMLInputElement>("input[data-amount]")];
   const at = fields.indexOf(field);
   const next = [...fields.slice(at + 1), ...fields.slice(0, at)].find(input => !input.value);
-  (next ?? event.currentTarget.querySelector<HTMLButtonElement>("button[data-submit]:enabled"))?.focus();
+  (next ?? event.currentTarget.querySelector<HTMLButtonElement>("[data-open] button, button[data-submit]:enabled"))?.focus();
 }
 
 /** One form for every use. It asks for what the cast's steps have, and for nothing else. */

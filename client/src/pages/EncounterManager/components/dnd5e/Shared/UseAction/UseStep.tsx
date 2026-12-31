@@ -11,7 +11,7 @@ import s from "./UseAction.module.css";
 
 /** One step of the cast. It draws a part only where the step has it: targets, one roll for all, a test, and what each target gets. */
 export function UseStep({ form, step: index }: { form: Form; step: number }) {
-  const { cast, use, scale, steps, targets, board } = form;
+  const { cast, use, scale, steps } = form;
   const { targets: who, test, results, when } = cast.steps[index];
   const rows = use.rows.filter(row => row.step === index);
   const self = who.who === "self", limit = form.limitOf(index);
@@ -38,7 +38,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
       {facts && <span>{facts}</span>}
       {!self && <Button variant="ghost" size="sm" aria-expanded={picking} onClick={() => active ? form.edit({ picking: !picking }) : form.activate(index, { picking: true })}>{picking ? "Done" : "Choose"}</Button>}
     </div>}
-    {picking && <TargetList targets={targets} board={board} />}
+    {picking && <TargetList form={form} limit={repeat ? null : limit} />}
     {results.map((result, at) => {
       if (!hasAmount(result)) return null;
       const dice = rolls(result, scale), key = totalKey(index, at), total = use.totals[key];
@@ -59,7 +59,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
         note={[repeat && "each", half && "half on a success", !half && result.on === "resisted" && (test?.kind === "hp" ? "above the limit" : "on a success")].filter(Boolean).join(" · ") || undefined}
         change={text => form.edit({ totals: { ...use.totals, [key]: { ...total, text } } })}>{type}</AmountLine>;
     })}
-    {test?.kind === "save" && (form.isGm ? rows.length > 1 && <div className={s.bulk} role="group" aria-label="All targets">
+    {test?.kind === "save" && (form.isGm ? rows.length > 1 && <div className={s.bulk} data-open={rows.some(row => !row.outcome) || undefined} role="group" aria-label="All targets">
       <Button size="sm" onClick={() => markAll("landed")}>All failed</Button>
       <Button size="sm" onClick={() => markAll("resisted")}>All saved</Button>
       {rollable.length > 0 && <Button size="sm" variant="ghost" onClick={() => {

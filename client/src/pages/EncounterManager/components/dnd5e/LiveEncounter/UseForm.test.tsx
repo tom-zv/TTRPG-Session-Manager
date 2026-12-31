@@ -16,7 +16,7 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
-import { nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { ALL_PC_COMMANDS, nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
@@ -69,7 +69,7 @@ const sheet: PcSheet = reprojectSheet(nerisVoss, {
   context: { campaignId: campaign.id, authority: { kind: "live", encounterId: 7, instanceId: PC, operationVersion: 41,
     vitals: { currentHp: 33, maxHp: 40, tempHp: 0, exhaustion: 0, conditions: [] },
     combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false } },
-  capabilities: { editBuild: true, commands: [], liveActions: true } },
+  capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } },
 });
 const pc = { ...sheet.entity, controllerRevision: 2, controllerUserIds: [player.id] };
 const goblin = { ...pc, templateId: 202, name: "Goblin", role: "creature", controllerUserIds: [],
@@ -161,13 +161,13 @@ const used = () => requests().flatMap(({ requestedEvents }) => requestedEvents).
   return event.values;
 });
 
-function open(seat: "gm" | "desktop" | "phone") {
+function open(seat: "gm" | "desktop" | "phone", sheetOpen = true) {
   installMatchMedia(seat === "phone" ? 390 : 1440, { pointer: seat === "phone" ? "coarse" : "fine" });
   const gm = seat === "gm";
   const view = renderWithProviders(<KeyboardShortcutsProvider>
     {gm ? <LiveEncounter campaignId={campaign.id} encounterId={7} system="dnd5e" isGm /> : <PlayerEncounter />}
   </KeyboardShortcutsProvider>, { user: gm ? testUser() : player, campaigns: [campaign],
-    route: `/encounter-manager/${campaign.id}${gm ? "/7" : `?sheet=${PC}`}` });
+    route: `/encounter-manager/${campaign.id}${gm ? "/7" : sheetOpen ? `?sheet=${PC}` : ""}` });
   return { user: userEvent.setup(), view };
 }
 
@@ -189,7 +189,9 @@ async function useSpell(user: User, name: string, host: "phone" | "desktop" = "p
 async function choose(user: User, form: Region, ...names: string[]) {
   if (!form.queryByRole("group", { name: "Choose targets" })) await user.click(form.getByRole("button", { name: "Choose" }));
   for (const name of names) await user.click(form.getByRole("checkbox", { name: new RegExp(name) }));
-  await user.click(form.getByRole("button", { name: "Done" }));
+  // The list closes by itself once the spell reaches nobody more.
+  const done = form.queryByRole("button", { name: "Done" });
+  if (done) await user.click(done);
 }
 async function review(user: User) {
   await user.click(await screen.findByRole("button", { name: /pending/i }));
@@ -204,7 +206,7 @@ test("Cure Wounds is target, slot, healing and Apply, and an ally's healing need
   const form = await useSpell(user, "Cure Wounds");
   await choose(user, form, "Neris");
   expect(form.getByText("1 of 1")).toBeVisible();
-  expect(form.getByText("2d8 + 4")).toBeVisible();
+  expect(form.getByText("2d8+4")).toBeVisible();
   expect(form.getAllByRole("textbox")).toHaveLength(1);
   expect(buttons(form)).toEqual(["Set aside", "Close action", "Choose", expect.stringMatching(/^Roll Healing/), "Add result", "Back", "Apply"]);
   await type(user, form.getByRole("textbox", { name: "Healing" }), "11{Enter}");
@@ -257,7 +259,7 @@ test("the GM adds a target, marks all at once, corrects one and reads 29, 14 and
   const told = (name: string) => form.getByRole("group", { name });
   await waitFor(() => expect(told("Goblin")).toHaveTextContent(/29/));
   expect(told("Neris Voss")).toHaveTextContent(/14/);
-  expect(told("Orc")).toHaveTextContent(/\b7\b/);
+  expect(told("Orc")).toHaveTextContent("7 damage · 14 before defenses");
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
   expect(used()[0]).toMatchObject({ useId: proposals[0].useId, proposalRevision: 1, controllerRevision: 2, saveDc: sheet.calculated.spells.find(row => row.name === "Fireball")!.dc });
@@ -340,7 +342,7 @@ test("a spell without data asks nothing, and Add result records what it did", as
   const form = await useSpell(user, "Oddity");
   expect(form.queryByRole("textbox")).toBeNull();
   await user.click(form.getByRole("button", { name: "Add result" }));
-  await user.click(await screen.findByRole("button", { name: "Damage" }));
+  expect(form.getByRole("combobox", { name: "Kind of added result" })).toHaveDisplayValue("Damage");
   await choose(user, form, "Goblin");
   await type(user, form.getByRole("textbox", { name: /damage/i }), "9");
   await user.click(form.getByRole("button", { name: "Send to GM" }));
@@ -367,10 +369,11 @@ test("a draft outlives a reload, and one sent without a reply is checked before 
   await type(first.user, form.getByRole("textbox", { name: "Healing" }), "11");
   first.view.unmount();
 
-  const { user } = open("phone");
+  // The sheet left the address when the form opened.
+  const { user } = open("phone", false);
   const again = await formOf("Cure Wounds");
   expect(again.getByRole("textbox", { name: "Healing" })).toHaveDisplayValue("11");
-  socket().autoAck("encounter:request", () => { throw new Error("gone"); });
+  socket().autoAck("encounter:request", () => undefined);
   await user.click(again.getByRole("button", { name: "Apply" }));
   await user.click(await screen.findByRole("button", { name: "Check saved action" }));
   await user.click(await screen.findByRole("button", { name: "Review action" }));

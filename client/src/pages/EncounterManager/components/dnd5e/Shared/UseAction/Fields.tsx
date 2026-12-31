@@ -7,8 +7,8 @@ import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
 import { rollDie } from "../dice.js";
 import { titleCase } from "../Effects/effectText.js";
-import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
-import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
+import { memberLabel } from "../Effects/useEffectPicker.js";
+import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
 const roll = ({ count, sides, flat }: Dice) => Math.max(0, Array.from({ length: count }, () => rollDie(sides)).reduce((sum, die) => sum + die, flat));
@@ -54,10 +54,16 @@ export const MARKS: Record<NonNullable<CastStep["test"]>["kind"], { outcome: "la
   hp: [{ outcome: "landed", label: "Affected" }, { outcome: "resisted", label: "More HP" }],
 };
 
-/** Everyone who can be chosen, for where the board is out of reach. A press on the board does the same. */
-export function TargetList({ targets, board }: { targets: CombatTargets; board: Board }) {
+/** Everyone who can be chosen, for where the board is out of reach. A press on the board does the same. It stays open until
+ * Done, or until as many are chosen as the spell reaches. */
+export function TargetList({ form: { targets, board, edit }, limit = null }: { form: Form; limit?: number | null }) {
+  const press = (id: number) => {
+    const full = !targets.ids.includes(id) && targets.ids.length + 1 === limit;
+    edit({ picking: !full });
+    targets.toggle(id);
+  };
   return <div className={s.targets} role="group" aria-label="Choose targets">
     {targets.members.map(member => <button key={member.instanceId} type="button" role="checkbox" aria-checked={targets.ids.includes(member.instanceId)}
-      disabled={!targets.allows(member.instanceId)} onClick={() => targets.toggle(member.instanceId)}>{memberLabel(member, board.viewer.isGm)}</button>)}
+      disabled={!targets.allows(member.instanceId)} onClick={() => press(member.instanceId)}>{memberLabel(member, board.viewer.isGm)}</button>)}
   </div>;
 }
