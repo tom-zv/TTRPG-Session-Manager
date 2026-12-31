@@ -228,7 +228,7 @@ describe("GM editing on the spell sheet", () => {
     expect(editor.getByRole("checkbox", { name: "Half damage on a success" })).toBeChecked();
     await user.selectOptions(editor.getByRole("combobox", { name: "damage type" }), "Fire");
     await user.click(editor.getByRole("button", { name: "Done" }));
-    expect(editor.getByRole("textbox", { name: "Damage" })).toHaveAccessibleDescription("Expected dice, a number or the modifier.");
+    expect(editor.getByRole("textbox", { name: "Damage" })).toHaveAccessibleDescription("Expected dice, a number or what is added to it.");
     await typeInto(user, editor.getByRole("textbox", { name: "Damage" }), "8d6");
     await typeInto(user, editor.getByRole("textbox", { name: "Damage added per slot level" }), "1d6");
     await user.click(editor.getByRole("button", { name: "Done" }));
