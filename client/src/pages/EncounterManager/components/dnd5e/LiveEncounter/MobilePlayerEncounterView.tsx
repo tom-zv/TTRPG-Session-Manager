@@ -9,7 +9,7 @@ import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
 import { BrowserActiveContext } from "src/pages/Compendium/components/browser/BrowserLayout.js";
-import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { UsePick } from "../Shared/UseAction/useDraft.js";
 import { PcSheetAdapterContext, type PcSheetFocus, type PcSheetTab } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { PcCatalogAdapterContext } from "src/pages/Compendium/components/pcSheet/catalogAdapter.js";
 import { FeaturesTab } from "src/pages/Compendium/components/pcSheet/features/FeaturesTab.js";
@@ -210,7 +210,7 @@ function MobileBoard({ controller, board }: ViewProps & { board: Board }) {
 type SheetPlace = Map<number, { tab: PcSheetTab; offsets: Partial<Record<PcSheetTab, number>> }>;
 
 type SheetProps = ViewProps & {
-  onUse?: (entry?: UseEntry) => void;
+  onUse?: (pick?: UsePick) => void;
   place: RefObject<SheetPlace>;
   viewer: ItemViewer;
   panel: NonNullable<LiveEncounterController["openQuickSheetPanel"]>;

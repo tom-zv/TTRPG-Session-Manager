@@ -2,8 +2,8 @@ import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalo
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { creatureUseEntries } from "shared/domain/encounters/dnd5e/useAction/entries.js";
-import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { creatureCast } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import type { UsePick } from "../../Shared/UseAction/useDraft.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
@@ -33,7 +33,7 @@ const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency B
  * worked out its Use by the name. Only the GM's running board passes them.
  */
 export function CreatureReader({ entity, onOpenDamage, onUse }: {
-  entity: DnD5eEntity; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (entry: UseEntry) => void;
+  entity: DnD5eEntity; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick: UsePick) => void;
 }) {
   const pc = entity.role === "pc";
   const roles = chosen(entity.catalog?.roles);
@@ -101,7 +101,7 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
 
 function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUse, onRoll }: {
   entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean;
-  onOpenDamage?: (hit: PrintedHit) => void; onUse?: (entry: UseEntry) => void; onRoll?: (action: string, bonus: number) => void;
+  onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick: UsePick) => void; onRoll?: (action: string, bonus: number) => void;
 }) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
@@ -115,17 +115,15 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
     return { key, score, mod: formatSignedNumber(mod), save: formatSignedValue(entity.saves?.[key] ?? mod) };
   });
 
-  // In the order of the stat block's own actions.
-  const uses = onUse ? creatureUseEntries(entity) : [];
   const annotate: ActionAnnotator | undefined = onOpenDamage && ((name, description, index) => {
     const numbered = numberedAction(name, description, emphasize, (number, text) => {
       if (number.kind === "attack") onRoll?.(name, number.bonus);
       else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
     });
-    const entry = uses[index];
-    if (!entry?.applies) return numbered;
+    const action = entity.actions?.[index];
+    if (!onUse || !action || !creatureCast(action).cast.steps.length) return numbered;
     return { ...numbered ?? { text: description }, control: <button type="button" className={styles.use}
-      aria-label={`Use ${entry.name}`} onClick={event => { if (event.detail < 2) onUse!(entry); }}>Use</button> };
+      aria-label={`Use ${action.name}`} onClick={event => { if (event.detail < 2) onUse({ kind: "creatureAction", section: action.actionType, name: action.name }); }}>Use</button> };
   });
 
   return (

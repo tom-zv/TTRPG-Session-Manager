@@ -19,7 +19,7 @@ import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { ArmorTrainingNotice } from "../ArmorTraining.js";
-import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
+import { CastPopover, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
 import { GmSlotBand, poolRecoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
 import { useNamedReaction, useReactionBlock } from "../play/ReactionUse.js";
@@ -39,6 +39,7 @@ import { SpellRecall } from "../play/SpellRecall.js";
 import { WizardDialog, WizardTools } from "../wizard/WizardTools.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
 import { SpellListEditor } from "./SpellListEditor.js";
+import { castPoolId } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
 import { UseInEncounter } from "../ui/UseInEncounter.js";
 import rows from "../ui/playerRows.module.css";
 import styles from "./SpellsTab.module.css";
@@ -284,7 +285,7 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           </span>
         </span>
       </div>
-      <UseInEncounter match={({ source }) => source.kind === "pcSpell" && source.sourceId === spell.sourceId && source.spellId === spell.id} />
+      <UseInEncounter pick={{ kind: "spell", sourceId: spell.sourceId, entryId: spell.id }} />
       {castAnchor && <CastPopover anchor={castAnchor} sourceId={spell.sourceId} spellId={spell.id} onClose={() => setCastAnchor(null)} />}
     </li>
   );

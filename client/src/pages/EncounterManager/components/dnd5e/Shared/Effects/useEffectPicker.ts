@@ -8,14 +8,14 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { boardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
-import { selfOnly } from "shared/domain/encounters/dnd5e/useAction/definitions.js";
-import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { actionChoice, SheetActionContext, type SheetAction } from "src/app/contexts/SheetActionContext.js";
+import { SheetActionContext, type SheetAction } from "src/app/contexts/SheetActionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
+import { useKeptUse } from "../../../../hooks/useKeptUse.js";
 import { useCombatTargets, withoutSuggestion, type HitLink, type UseOpening } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
+import type { UsePick } from "../UseAction/useDraft.js";
 import { startingSource } from "../PlayerActions/playerSource.js";
 
 export type EffectPick = {
@@ -185,11 +185,13 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     const { instanceId, templateId, controllerRevision = 0 } = actor;
     const opened = selection.beginUse({
       source: { kind: "combatant", instanceId },
-      ids: request.self ? [instanceId] : selection.selected,
-      use: { actor: { instanceId, templateId, controllerRevision }, ...request.choice },
+      ids: selection.selected,
+      use: { actor: { instanceId, templateId, controllerRevision }, pick: request.pick },
     }, selection.draft?.action === "effect" ? editor : undefined);
     if (!opened) noteRetired("Finish or cancel an open action before starting another.");
   }, [fromSheet, transfer, covered, controller, selection, campaignId, noteRetired, editor]);
+  const { runId } = controller.run ?? {};
+  useKeptUse(runId && selection?.phase === "running" && !covered && controller.sheetRoute.boardActive ? `openUse.${userId}.${controller.encounterId}.${runId}` : undefined, selection);
   // A request opened while a sheet covers a phone's board waits for the board to come back.
   const [waiting, setWaiting] = useState<{ scope: string; opening: UseOpening }>();
   useEffect(() => {
@@ -265,9 +267,8 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     hpDisplay: controller.hpDisplayForEntity,
     roster: controller.board,
     openSheetUse: (entity: DnD5eEntity) => !targets || targets.draft || targets.phase !== "running" ||
-      entity.inGrave || entity.inReserve || !controlsEntity(controller.viewer, entity) ? undefined : (entry?: UseEntry) => {
-      setFromSheet({ scope: targets.scope, instanceId: entity.instanceId, templateId: entity.templateId,
-        choice: entry && actionChoice(entry), self: selfOnly(entry?.definition?.key) });
+      entity.inGrave || entity.inReserve || !controlsEntity(controller.viewer, entity) ? undefined : (pick?: UsePick) => {
+      setFromSheet({ scope: targets.scope, instanceId: entity.instanceId, templateId: entity.templateId, pick });
       if (!controller.restored) controller.sheetRoute.close();
     },
     /** Opens a use from a request or a stat block, over a phone's sheet too. */

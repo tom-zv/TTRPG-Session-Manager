@@ -69,7 +69,8 @@ export function spellTiming(castingTime: string | undefined): PcTiming {
   return unit === "bonus action" || unit === "reaction" || unit === "action" ? unit : "other";
 }
 
-const castable = (spell: PcSpellView) => spell.prepared || (spell.eligible && spell.availability === "learned");
+/** Ready to cast now, slots aside. */
+export const castable = (spell: PcSpellView) => spell.prepared || (spell.eligible && spell.availability === "learned");
 
 /**
  * Whether an attack's row stands for this feature too: it is linked, and the feature has no other use

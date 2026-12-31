@@ -1,5 +1,5 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
-import type { PcCastingPayment, PcPoolView, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeature, PcPoolView, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { CastResult, SpellCast } from "../../../dnd5e/spellCast.js";
 import { spellEffectPreset } from "../../../dnd5e/spellEffect.js";
@@ -115,11 +115,20 @@ const FEATURES: Record<string, (classLevel: number) => SpellCast> = {
     { on: "always", kind: "heal", amount: { dice: { base: 1, sides: 10 }, flat: { base: level } } }] }] }),
 };
 
+const featurePool = ({ build }: PcSheet, feature?: PcFeature) =>
+  build.pools.find(pool => pool.resourceKey !== undefined && pool.resourceKey in FEATURES && feature?.poolIds?.includes(pool.id));
+
+/** The features a sheet can use here, with the counter each one takes from. */
+export const usableFeatures = (sheet: PcSheet) => sheet.build.features.flatMap(feature => {
+  const pool = featurePool(sheet, feature);
+  return pool ? [{ id: feature.id, name: feature.name, poolId: pool.id }] : [];
+});
+
 function bindFeature(sheet: PcSheet, { featureId }: Source<"feature">, { payment }: UseIntent): Binding {
   const { build, calculated } = sheet;
   const feature = build.features.find(entry => entry.id === featureId);
   const owner = build.classes.find(entry => entry.id === feature?.classId);
-  const row = build.pools.find(pool => pool.resourceKey !== undefined && pool.resourceKey in FEATURES && feature?.poolIds?.includes(pool.id));
+  const row = featurePool(sheet, feature);
   const pool = calculated.pools.find(entry => entry.id === row?.id);
   if (!feature || !owner || !row?.resourceKey || !pool) return refuse("This feature is used from the sheet.");
   if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose a use of ${pool.label}.`);

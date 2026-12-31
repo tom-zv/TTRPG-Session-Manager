@@ -12,7 +12,7 @@ import { useCompendiumPcCatalog } from "src/pages/Compendium/components/pcSheet/
 import { SpellsTab } from "src/pages/Compendium/components/pcSheet/spells/SpellsTab.js";
 import { useMountedViewerScope } from "src/pages/Compendium/hooks/useMountedViewerScope.js";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
-import type { UseEntry } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { UsePick } from "../../Shared/UseAction/useDraft.js";
 import { PcSheetAdapterContext, type PcSheetFocus, type PcSheetTab } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { PcSheetFrame } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
 import { CatalogSpellPreviews } from "src/pages/Compendium/components/pcSheet/play/SpellActionPreview.js";
@@ -71,7 +71,7 @@ export type QuickSheetPanelProps = {
   admitted: boolean;
   /** A player's board is out of date: commands wait, the watch stays. */
   paused?: boolean;
-  onUse?: (entry?: UseEntry) => void;
+  onUse?: (pick?: UsePick) => void;
   onClose: () => void;
 };
 

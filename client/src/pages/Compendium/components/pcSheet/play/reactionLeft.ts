@@ -1,6 +1,7 @@
 import type { PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
-import { castPoolId, castUnavailable, pcCastChoices } from "./CastPopover.js";
+import { castPoolId } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
+import { castUnavailable, pcCastChoices } from "./CastPopover.js";
 
 /** `none`: nothing is left to pay with. */
 export type ReactionLeft = { text: string; none: boolean };

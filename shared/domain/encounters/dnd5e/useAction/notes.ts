@@ -1,6 +1,6 @@
 import type { PcBuild } from "../../../../DTO/pcSheets/types.js";
 import { importedAsWords } from "../../../dnd5e/richText.js";
-import { diceOf, targetLimit } from "./amounts.js";
+import { diceOf } from "./amounts.js";
 import type { BoundUse } from "./bind.js";
 import type { ResolvedStep } from "./resolve.js";
 import type { UseIntent } from "./types.js";
@@ -75,11 +75,9 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
     ...(contested.length ? active(intent.actor.instanceId) : []),
     ...steps.flatMap(({ step, rows }): UseNote[] => {
       const rule = use.cast.steps.at(step);
-      const limit = rule ? targetLimit(rule, use) : null;
       const types = rule?.targets.who === "creatures" ? rule.targets.creatureTypes : undefined;
       const targets = [...new Set(rows.map(row => row.target.instanceId))];
       return [
-        ...(limit !== null && rows.length > limit ? [{ step, text: `${rows.length} of ${limit} targets.` }] : []),
         ...(types ? targets.flatMap((id): UseNote[] => {
           const member = memberOf.get(id);
           return member?.creatureType && !isOfType(member.creatureType, types)

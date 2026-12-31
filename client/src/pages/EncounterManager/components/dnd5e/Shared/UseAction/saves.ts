@@ -1,0 +1,32 @@
+import type { CastAbility } from "shared/domain/dnd5e/spellCast.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { rollDie, type Die } from "../dice.js";
+
+type Keep = "higher" | "lower";
+export interface D20 { bonus: number; keep?: Keep }
+
+export const signed = (value: number) => `${value < 0 ? "−" : "+"}${Math.abs(value)}`;
+
+/** What the GM should know before marking a save. `dice` is there when the stat block says enough to roll it here. */
+export function savingThrow(member: DnD5eEntity, ability: CastAbility): { detail: string; dice?: D20 } {
+  const has = (names: RegExp) => member.conditions?.some(row => names.test(row.name.trim()));
+  if ((ability === "str" || ability === "dex") && has(/^(paralyzed|petrified|stunned|unconscious)$/i)) return { detail: "Fails automatically" };
+  const restrained = ability === "dex" && has(/^restrained$/i);
+  const resistant = member.traits?.some(trait => /^magic resistance$/i.test(trait.name.trim()));
+  const keep = restrained === !!resistant ? undefined : resistant ? "higher" : "lower";
+  const rule = restrained && resistant ? "Restrained and Magic Resistance cancel" : restrained ? "Restrained · Disadvantage" : resistant ? "Magic Resistance · Advantage" : undefined;
+  if (member.role === "pc") return { detail: ["Player rolls", rule].filter(Boolean).join(" · ") };
+  const listed = member.saves?.[ability]?.trim();
+  const base = listed ? Number(listed.replace("−", "-")) : listed === undefined ? scoreModifier(member.abilityScores?.[ability]) : NaN;
+  if (!Number.isSafeInteger(base)) return { detail: ["Check the save bonus", rule].filter(Boolean).join(" · ") };
+  const bonus = base - (member.exhaustion ?? 0) * 2;
+  return { dice: { bonus, keep }, detail: [`Save ${signed(bonus)}`, rule].filter(Boolean).join(" · ") };
+}
+
+export function rollD20({ bonus, keep }: D20, die: Die = rollDie) {
+  const first = die(20), second = keep && die(20);
+  const natural = second ? (keep === "lower" ? Math.min : Math.max)(first, second) : first;
+  const total = natural + bonus;
+  return { natural, total, text: `${second ? `${first}, ${second} → ` : ""}${natural} ${signed(bonus)} = ${total}` };
+}

@@ -120,43 +120,15 @@ const pick = (target: () => ReturnType<typeof useCombatTargets>, ids: number[], 
   act(() => target().replace(ids));
 };
 
-test.each(["before opening", "while editing"])("a hit cannot follow a missing target that left %s", when => {
+test.each(["before opening", "while editing"])("whoever left %s takes along what was entered for them, and nobody else does", when => {
   const { target, rerender } = trio();
   if (when === "before opening") rerender({ away: [1] });
-  act(() => { target().beginUse({ ids: [1], use: { attack: "hit", otherTotals: ["4"] }, input: "12" }); });
+  act(() => { target().beginUse({ ids: [1, 2], use: { rows: [{ step: 0, target: 1, outcome: "landed" }, { step: 0, target: 2, outcome: "resisted" }],
+    totals: { "0:0": { text: "12" } } } }); });
   if (when === "while editing") rerender({ away: [1] });
   expect(target().missing).toEqual([1]);
   act(() => target().review());
-  expect(target().draft?.use?.attack).toBeUndefined();
-  act(() => target().toggle(2));
-  expect(target().draft).toMatchObject({ ids: [2], input: "" });
-  expect(target().draft?.use?.attack).toBeUndefined();
-  expect(target().draft?.use?.otherTotals).toBeUndefined();
-});
-
-test("reviewing a cast after temporary HP changed back keeps the roll but requires a fresh choice", () => {
-  const { result, rerender } = renderHook(({ version, tempHp }) => useCombatTargets({
-    scope: "board", phase: "running", seen: { version, play: version }, heading: { current: null },
-    members: [entity({ instanceId: 1, templateId: 1, tempHp })] as never, actionSource: { kind: "unknown" },
-  }), { initialProps: { version: 5, tempHp: 10 } });
-  act(() => { result.current.beginUse({ ids: [1], use: { tempHpChoice: "replace", prior: true }, input: "8" }); });
-  rerender({ version: 6, tempHp: 2 });
-  rerender({ version: 7, tempHp: 10 });
-  expect(result.current.outdated).toBe(true);
-  act(() => result.current.review());
-  expect(result.current.draft).toMatchObject({ input: "8", use: { prior: true } });
-  expect(result.current.draft?.use?.tempHpChoice).toBeUndefined();
-});
-
-test("a player loses an ungraded note and cancellation when its target leaves", () => {
-  const { target, rerender } = trio(false);
-  act(() => { target().beginUse({ ids: [1], use: { attackTotal: "17", canceled: "advantage" } }); });
-  rerender({ away: [1] });
-  act(() => target().review());
-  act(() => target().toggle(0));
-  expect(target().draft?.ids).toEqual([0]);
-  expect(target().draft?.use?.attackTotal).toBeUndefined();
-  expect(target().draft?.use?.canceled).toBeUndefined();
+  expect(target().draft).toMatchObject({ ids: [2], use: { rows: [{ target: 2, outcome: "resisted" }], totals: { "0:0": { text: "12" } } } });
 });
 
 test("who was buried while a draft waited stays out after a return, until the GM reviews it", async () => {

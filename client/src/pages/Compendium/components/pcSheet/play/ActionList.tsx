@@ -12,7 +12,7 @@ import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
 import { pcArmorDisadvantage } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
-import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "./CastPopover.js";
+import { CastPopover, castUnavailable, pcCastChoices } from "./CastPopover.js";
 import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { isNamedReaction, type ActionEntry, type PlayAttack as Attack } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
@@ -24,6 +24,7 @@ import { reactionPrice, UseReaction, useReactionBlock } from "./ReactionUse.js";
 import { FeatureReaction } from "../monk/MonkActions.js";
 import { PaladinActions } from "./paladin/PaladinActions.js";
 import { SpellActionName } from "./SpellActionPreview.js";
+import { castPoolId } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
 import { UseInEncounter } from "../ui/UseInEncounter.js";
 import styles from "./PlayTab.module.css";
 
@@ -255,7 +256,7 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
           </Button>
         )}
         {reaction && !spell && <UseReaction entry={reaction} />}
-        <UseInEncounter match={entry => entry.key === rowKey} />
+        {spell && <UseInEncounter pick={{ kind: "spell", sourceId: spell.sourceId, entryId: spell.id }} />}
       </div>
       {attack.notes && <span className={`${styles.actionMeta} ${styles.actionNotes}`}>{attack.notes}</span>}
     </li>
@@ -288,7 +289,7 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
         <span className={styles.actionName}><SpellActionName spell={spell}>{spell.name}</SpellActionName></span>
         <span className={styles.actionMeta}>{meta}</span>
       </div>
-      {spell.level === 0 && !inGrave && <UseInEncounter match={entry => entry.key === rowKey} />}
+      {spell.level === 0 && !inGrave && <UseInEncounter pick={{ kind: "spell", sourceId: spell.sourceId, entryId: spell.id }} />}
       {spell.level > 0 && !inGrave && (
         <div className={styles.actionSide}>
           {pool && pool.current > 0 && payable && <span className={`${styles.actionMeta} ${gm ? styles.freeUses : ""}`}>
@@ -309,7 +310,7 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
           >
             Cast
           </Button>
-          <UseInEncounter match={entry => entry.key === rowKey} />
+          <UseInEncounter pick={{ kind: "spell", sourceId: spell.sourceId, entryId: spell.id }} />
         </div>
       )}
     </li>
@@ -368,7 +369,7 @@ function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { fea
       {((feature.poolIds ?? []).length > 0 || reaction || launch) && <div className={styles.actionSide}>
         <FeaturePools feature={feature} rowKey={rowKey} />
         {reaction && <FeatureReaction entry={reaction} />}
-        <UseInEncounter match={entry => entry.key === rowKey} />
+        <UseInEncounter pick={{ kind: "feature", featureId: feature.id }} />
       </div>}
     </li>
   );

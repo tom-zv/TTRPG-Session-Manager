@@ -1,4 +1,4 @@
-import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useActionRequest.js";
+import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
@@ -17,8 +17,9 @@ export class DnD5eCombatActions {
     private sendFrom: (event: DnD5eEncounterEvent, openingVersion: number) => Promise<void>,
   ) {}
 
-  useAction = (values: UseActionRequest, expectedVersion: number): Promise<boolean> =>
-    this.sendBatch([{ type: "useAction", values }], expectedVersion);
+  /** Rejects with the reason. */
+  useAction = (values: UseActionRequest, version: number): Promise<void> =>
+    this.sendFrom({ type: "useAction", values }, version);
 
   /** Resolves whether the server accepted the mark. It sets a named state, so a repeat never flips it back. */
   setReactionUsed = (targetId: number, used: boolean): Promise<boolean> =>

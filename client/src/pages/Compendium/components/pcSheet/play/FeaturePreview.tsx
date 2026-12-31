@@ -107,7 +107,7 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
       <FeatureUse feature={feature} />
-      <UseInEncounter match={({ source }) => source.kind === "pcFeature" && source.featureId === feature.id} />
+      <UseInEncounter pick={{ kind: "feature", featureId: feature.id }} />
       <ItemPick feature={feature} editable={linked} />
       {full ? (
         <>

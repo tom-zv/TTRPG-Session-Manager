@@ -3,8 +3,8 @@ import type { PcCastingPayment, PcPlantGrowth, PcSheet, PcSheetCommand, PcSpellI
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
 import { activeWizardForm, canCastTransmuted } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { WizardCastOptions, WizardSpellNotes } from "../wizard/CastOptions.js";
+import { castCandidates, castPoolId } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
 import { needsAtlas } from "shared/domain/encounters/dnd5e/artificer/spellcraft.js";
-import { pcTelekinesisDie } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { pcPlantGrowth } from "shared/domain/encounters/dnd5e/pcPlantGrowth.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
@@ -12,7 +12,7 @@ import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResource
 import { paladinCastDialog } from "./paladin/PaladinCast.js";
 import { WarcraftReactionNotice } from "./paladin/Warcraft.js";
 import { paladinCastingHint } from "shared/domain/encounters/dnd5e/pcPaladin/turn.js";
-import { druidSpellBlock, naturalRecoveryCast } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
+import { druidSpellBlock } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { deflectionIssue, heldWizardConcentration } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, chosenCasting, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
@@ -46,11 +46,6 @@ export type PcCastChoice = {
 };
 
 const paymentKey = (payment: PcCastingPayment) => "poolId" in payment ? `${payment.kind}:${payment.poolId}` : payment.kind;
-
-/** A bound spell can only use the pool resolved for this grant. */
-export function castPoolId(spell: PcSpellView) {
-  return spell.binding ? spell.rights?.poolId : spell.freeUsePoolId;
-}
 
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   if (sheet.calculated.untrainedArmor) return "Untrained armor";
@@ -88,22 +83,10 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   if (!spell || (spell.binding && (!spell.eligible || !spell.rights))) return [];
   const pools = sheet.calculated.pools;
   const poolId = castPoolId(spell);
-  const natural = naturalRecoveryCast(sheet.build, spell);
-  const psi = pcTelekinesisDie(sheet, spell);
   const resource = spell.binding?.kind === "resource" ? spell.binding : undefined;
   const use = spell.binding?.kind === "pactSlot" ? pools.find(entry => entry.id === poolId) : undefined;
-  const candidates: { payment: PcCastingPayment; label: string }[] = [
-    { payment: { kind: "atWill" }, label: spell.binding?.kind === "chain" ? "Magic action, no slot" : "At will" },
-    { payment: { kind: "ritual" }, label: "Ritual, no slot" },
-    ...(psi ? [{ payment: { kind: "resource", poolId: psi } as const, label: "Psionic Energy Die" }] : []),
-    ...(natural ? [{ payment: { kind: "freeUse", poolId: natural } as const, label: "Natural Recovery" }] : []),
-    ...(poolId ? [{ payment: { kind: resource ? "resource" : "freeUse", poolId } as const, label: "Free use" }] : []),
-    // A feat's own slot, Spellcasting slots by level, then Pact Magic: display order only; eligibility comes from the planner.
-    ...[...pools.filter(pool => pool.slotFor), ...pools.filter(pool => pool.kind === "slot"), ...pools.filter(pool => pool.kind === "pact")]
-      .map(pool => ({ payment: { kind: "slot", poolId: pool.id } as const, label: pool.label })),
-  ];
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
-  return candidates.flatMap(({ payment, label }) => {
+  return castCandidates(sheet, spell).flatMap(({ payment, label }) => {
     const result = previewPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected, ...chosen }, rules);
     if (!result.ok || !result.cast) return [];
     const pool = "poolId" in payment ? pools.find(entry => entry.id === payment.poolId) : undefined;

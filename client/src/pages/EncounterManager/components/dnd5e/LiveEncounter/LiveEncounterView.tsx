@@ -1,8 +1,6 @@
 import { Link, Navigate } from "react-router-dom";
 import { boardReaction, LostUseNote } from "./boardReaction.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
-import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { sameJson } from "shared/domain/sameJson.js";
 import { HeaderArt, HeaderShield } from "./HeaderArt.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
@@ -287,8 +285,6 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
       reveal={controller.activityRequest}
       review={controller.turnReview && { node: <TurnReview review={controller.turnReview} next={controller.nextEntityName ?? "the next turn"} />, close: controller.turnReview.close }}
       cue={gmBoard && isRunning && encounter ? openPending => <ReminderCue encounter={encounter} notice={controller.reminderNotice}
-        actions={controller.board && controller.run?.runId ? sent.proposals.filter(row => row.status === "pending"
-          && !sameJson(row.intent.turn, turnToken(controller.board!, controller.run!.runId!))).map(row => row.useId) : undefined}
         checks={controller.newChecks} moved={controller.movedNote} dismiss={controller.dismissNotice} open={openPending} /> : undefined}
       pendingSeen={controller.pendingSeen}
       marks={gmBoard ? { Schedule: <ScheduleMark userId={currentUser.id} encounterId={encounterId} />,
@@ -719,10 +715,10 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
                             : gmBoard && selectedEntity
                             ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity}
                               onOpenDamage={targets && isRunning ? hit => targets.beginPrinted(selectedEntity.instanceId, hit) : undefined}
-                              onUse={targets && isRunning && !selectedEntity.inGrave && !selectedEntity.inReserve ? entry => effectBoard.openUse({
+                              onUse={targets && isRunning && !selectedEntity.inGrave && !selectedEntity.inReserve ? pick => effectBoard.openUse({
                                 // The copy that is read acts, on turn or not, and a queued next source stays queued.
                                 use: { actor: { instanceId: selectedEntity.instanceId, templateId: selectedEntity.templateId,
-                                  controllerRevision: selectedEntity.controllerRevision ?? 0 }, key: entry.key, fingerprint: entry.fingerprint },
+                                  controllerRevision: selectedEntity.controllerRevision ?? 0 }, pick },
                                 ids: [...targets.selected], source: { kind: "combatant", instanceId: selectedEntity.instanceId },
                               }) : undefined} />
                             : <DnD5eEntityCard

@@ -3,6 +3,7 @@ import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
 import type { SourceOption } from "../components/dnd5e/LiveEncounter/TurnDock.js";
 import { printedEdits, rollPrinted, type PrintedHit } from "../components/dnd5e/Shared/printedDamage.js";
+import { newDraft, type ActionDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
 import type { ReopenedInput } from "../components/dnd5e/Shared/reopenDraft.js";
 import { hasLapsed, isTempAction, vitalsKey, vitalsOf, type VitalsChoice } from "../components/dnd5e/Shared/vitalsDraft.js";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -14,13 +15,14 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import {
-  basisOf, chooseRecipients, clearAttack, guardAmounts, retireDraft, settleMode, singleTarget, withoutDeparted, withTargets,
-  type ActionDraft, type Draft, type HitLink, type Reopened, type Selection,
+  basisOf, chooseRecipients, guardAmounts, retireDraft, settleMode, singleTarget, withoutDeparted, withTargets,
+  type Draft, type HitLink, type Reopened, type Selection,
 } from "./combatDraft.js";
 
 export { withoutSuggestion, type Before, type HitLink, type Reopened } from "./combatDraft.js";
 
-export type UseOpening = { use: ActionDraft; ids: number[]; input?: string; source?: CombatEventSource };
+/** `unconfirmed`: it was sent before a reload, and its answer never came. */
+export type UseOpening = { use: Partial<ActionDraft>; ids: number[]; source?: CombatEventSource; unconfirmed?: boolean };
 
 /** `selecting`: a press on a row chooses it instead of opening it. Only a player's board has this mode. */
 type BoardSelection = Selection & { selecting?: boolean };
@@ -254,7 +256,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     const ordinary = gm && (["damage", "heal", "effect", "setTempHp"].includes(action) || (action === "use" && !initialSource));
     if (ordinary) nominate(undefined);
     // A player's forms open filled with the balance as it is, which is no work. An amount the GM brought along is.
-    setDraft({ opening: ++openings.current, action, input, dirty: !!gm && !!input, onAccepted, turn, turnName: gm?.turnName, nominated: !!ordinary && !!nomination,
+    setDraft({ opening: ++openings.current, action, input, ...(action === "use" && { use: newDraft() }), dirty: !!gm && !!input, onAccepted, turn, turnName: gm?.turnName, nominated: !!ordinary && !!nomination,
       people: eligible, hp: hpNow(), typed: hpNow(),
       source: ordinary ? nomination?.source ?? actionSource : gm && action === "setCurrentHp" ? actionSource : initialSource,
       guard: nomination ? undefined : guardedDamageTargetId, roller: initial[0], seen: opened, ids: initial, anchor: rowId ?? initial.at(-1) });
@@ -308,7 +310,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
    * Opens a use from somewhere else than the board's Use: a stat block, a request that waits or one that came back.
    * A queued next source stays queued and an open draft is set aside. Answers false when there is no room for that.
    */
-  function beginUse({ use, ids: chosen, input = "", source: credit }: UseOpening, effect?: Editor): boolean {
+  function beginUse({ use, ids: chosen, source: credit, unconfirmed }: UseOpening, effect?: Editor): boolean {
     if (draft?.pending || reserved) return false;
     const same = (value?: Draft) => !!use.proposal && value?.use?.proposal?.useId === use.proposal.useId
       && value.use.proposal.revision === use.proposal.revision;
@@ -326,8 +328,8 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     arriving.current = true;
     const here = chosen.filter(id => eligible.has(id));
     const left = chosen.filter(id => !eligible.has(id));
-    setDraft({ opening: ++openings.current, action: "use", use, input, turn, turnName: gm?.turnName, people: eligible, hp: hpNow(), typed: hpNow(),
-      source: credit, seen, ids: here, ...(left.length && { left, ...clearAttack(use) }), anchor: here.at(-1) });
+    setDraft({ opening: ++openings.current, action: "use", use: { ...newDraft(), ...use }, input: "", turn, turnName: gm?.turnName, people: eligible, hp: hpNow(), typed: hpNow(),
+      source: credit, seen, ids: here, ...(left.length && { left }), ...(unconfirmed && { failed: true, unconfirmed, sentTo: here, since: readStates.current }), anchor: here.at(-1) });
     return true;
   }
 
@@ -388,17 +390,23 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   // A late acknowledgement must never close a newer draft on another board.
   async function submit(send: (ids: number[], openingVersion: number) => Promise<boolean>,
     use?: NonNullable<Draft["use"]>["submitted"]) {
-    if (paused || !members || !draft || draft.pending || draft.failed || draft.was || missing.length || !ids.length || ids.length > 500) return;
-    const pending = { ...draft, pending: true, ...(use && { use: { ...draft.use, submitted: use } }) };
+    if (paused || !members || !draft || draft.pending || draft.failed || draft.was || missing.length || draft.action !== "use" && !ids.length || ids.length > 500) return;
+    const pending = { ...draft, pending: true, ...(draft.use && use && { use: { ...draft.use, submitted: use } }) };
     setDraft(pending);
     // A sender that throws leaves the draft to review, like one that answers false.
-    let applied = false;
+    let applied = false, refused: string | undefined;
     try {
-      applied = await send(ids, versionFor(draft.seen));
-    } catch { /* stays false */ }
+      // The form of a use shows the board as it is now, so it is judged on that one.
+      applied = await send(ids, draft.use ? seen.version : versionFor(draft.seen));
+    } catch (error) {
+      if (error instanceof Error) refused = error.message;
+    }
     if (applied && currentDraft.current === pending) draft.onAccepted?.();
     // A retry can conflict with a late original. Look it up again before allowing another attempt.
-    const outcome = applied ? undefined : settle(!!lastSendUnconfirmed?.() || !!draft.use?.retryId);
+    const unconfirmed = !applied && (!!lastSendUnconfirmed?.() || !!draft.use?.retried);
+    // A plain refusal wrote nothing. The form of a use says why and stays open for another answer.
+    if (!applied && !unconfirmed && draft.use) return setDraft(value => value !== pending ? value : { ...draft, use: { ...draft.use!, refused: refused ?? "This was not applied. Check it and try again." } });
+    const outcome = applied ? undefined : settle(unconfirmed);
     setDraft(value => value !== pending ? value : outcome ? { ...draft, ...(outcome.unconfirmed && use && { use: pending.use }), failed: true, sentTo: ids, ...outcome } : undefined);
   }
 
@@ -442,7 +450,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     }
     if (draft.pending) return false;
     if (draft.use?.picking && !force && !whole) {
-      change(({ use }) => ({ use: { ...use, picking: false } }));
+      change(({ use }) => use && ({ use: { ...use, picking: false } }));
       return false;
     }
     if (draft.was && !force && !whole) {
@@ -539,9 +547,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
     version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
     toggle, replace, begin, beginPrinted, beginUse, submit, handOff,
-    editUse: (use: Draft["use"], input?: string) => change(() => ({
-      use, dirty: true, blocked: false, ...(input !== undefined && { input }),
-    }), "all"),
+    editUse: (use: ActionDraft) => change(() => ({ use, dirty: true, blocked: false }), "all"),
     /** A new amount starts over: only a recipient who was left out stays out. */
     enter: (input: string) => change(({ choices = {}, ids, left = [] }) => ({
       dirty: true, blocked: false, input, typed: hpNow(), lapsed: undefined, again: undefined,
@@ -635,9 +641,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       // A hit that may have applied waits for the next read, then for the GM to look at Activity.
       if (draft.unconfirmed && (paused || !(syncs > (draft.since ?? Infinity)))) return;
       setDraft(singleTarget({ ...draft,
-        // Keep the physical roll, but ask again even if the balance changed back.
-        ...(draft.use && { use: { ...draft.use, tempHpChoice: undefined,
-          ...(draft.use.submitted && { retryId: draft.use.submitted.useId, submitted: undefined }) } }),
+        ...(draft.use?.submitted && { use: { ...draft.use, retried: true, submitted: undefined } }),
         failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
         // A hit that ended its own effect leaves nobody it is owed by, but what it recorded still stands.
         ids: ids.filter(id => mayHit(draft, id) && !(draft.link && gm?.linked(draft.link)?.settled.some(row => row.instanceId === id))),

@@ -1,6 +1,4 @@
-import type { ActionProposal } from "shared/DTO/actionProposals.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import type { RestorationCause, UseIntent, UseSaveMark } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { BoardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -9,60 +7,12 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { parseAmount } from "../components/dnd5e/Shared/amount.js";
 import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
+import { newDraft, withoutTargets, type ActionDraft } from "../components/dnd5e/Shared/UseAction/useDraft.js";
 import type { PrintedDraft } from "../components/dnd5e/Shared/printedDamage.js";
 import type { Vitals, VitalsChoices } from "../components/dnd5e/Shared/vitalsDraft.js";
 
 type Action = "damage" | "heal" | "setTempHp" | "correctTempHp" | "setCurrentHp" | "group" | "split" | "hide" | "reveal" | "effect" | "use";
 
-export interface ActionDraft {
-  actor?: { instanceId: number; templateId: number; controllerRevision: number };
-  key?: string;
-  fingerprint?: string;
-  poolId?: import("shared/DTO/pcSheets/types.js").PcPoolId;
-  otherTotals?: string[];
-  /** A divided heal as typed, by instance ID. A target that is taken off keeps its amount for its return. */
-  amounts?: Record<number, string>;
-  /** The Hit Dice picked for a heal that spends them, by pool. */
-  hitDice?: Partial<Record<import("shared/DTO/pcSheets/types.js").PcPoolId, number>>;
-  retryId?: string;
-  prior?: boolean;
-  tempHpChoice?: Extract<UseIntent["rolls"], { kind: "tempHp" }>["choice"];
-  attack?: "hit" | "critical" | "miss";
-  attackTotal?: string;
-  bladeWard?: number;
-  rolledAttack?: string;
-  /** The faces of a damage roll made here, when the table needs them. Typing a total drops them. */
-  rolledDamage?: string;
-  canceled?: import("../components/dnd5e/Shared/UseAction/strikes.js").AttackModifier;
-  agonizing?: boolean;
-  /** The Hex die on a single attack, as typed. */
-  hex?: string;
-  impairment?: UseIntent["impairment"];
-  damageType?: UseIntent["damageType"];
-  choice?: UseIntent["choice"];
-  cure?: RestorationCause;
-  /** HP category when the GM entered a variable damage roll. */
-  wounded?: boolean;
-  /** What the GM was shown for the target's HP, and answered. */
-  branch?: import("shared/domain/encounters/dnd5e/useAction/types.js").UseBranchKey;
-  strikes?: import("../components/dnd5e/Shared/UseAction/strikes.js").StrikeDraft[];
-  /** The concentration the player confirmed this cast ends. */
-  replaces?: import("shared/domain/encounters/dnd5e/combat/applications.js").HeldConcentration;
-  picking?: boolean;
-  /** The request this draft answers: the GM's review of it, or the player's correction once it came back. */
-  proposal?: ActionProposal;
-  /** Saves the GM marked, by instance ID. A target that is taken off loses its mark. */
-  marks?: Record<number, UseSaveMark>;
-  /** How a mark was rolled here, to show beside it. */
-  rolled?: Record<number, string>;
-  /** The GM writes the note that goes back with a returned request. */
-  returning?: boolean;
-  note?: string;
-  /** The turn on which the GM checked a request made on an earlier one. */
-  timedTurn?: string;
-  /** Enough to check an uncertain reply without retaining the sheet or private defenses. */
-  submitted?: { runId: string; useId: string };
-}
 export type Selection = { ids: number[]; anchor?: number };
 /** An adjustment's way back: the edits, who was left out of a heal, and whose amount was still asked for. */
 export type Before = DamageEdits & { choices?: VitalsChoices; again?: number[] };
@@ -236,29 +186,12 @@ export function settleMode(latest: Draft, table: boolean): Partial<Draft> | unde
   return { ...next, damage: { ...shares && { shares }, ...!table && { answers: Object.fromEntries(ownAmounts(latest).map(id => [id, answers![id]])) } } };
 }
 
-export function clearAttack(use?: ActionDraft) {
-  if (!use?.attack && !use?.attackTotal && !use?.canceled && use?.bladeWard === undefined) return;
-  return { input: "", use: { ...use, attack: undefined, attackTotal: undefined, bladeWard: undefined, rolledAttack: undefined, canceled: undefined, otherTotals: undefined, hex: undefined } };
-}
-
 /** Choosing another target restores the shared hit if the one left alone still has its original amount. */
 export function withTargets({ people, single, ...latest }: Draft, selection: Selection, eligible: ReadonlyMap<number, DnD5eEntity>, gm: boolean): Draft {
   const joins = single?.input === latest.input && selection.ids.some(id => !latest.ids.includes(id));
   const { damage, again, ...rest } = joins ? { ...latest, ...single.was, single: undefined } : { ...latest, single };
   return singleTarget({
     ...rest, dirty: true, ...selection,
-    ...(rest.use?.cure && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
-      { use: { ...rest.use, cure: undefined } }),
-    ...(rest.use?.marks && { use: { ...rest.use, marks: keepOnly(rest.use.marks, selection.ids), rolled: keepOnly(rest.use.rolled, selection.ids) } }),
-    ...(rest.use?.wounded !== undefined && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
-      { input: "", use: { ...rest.use, wounded: undefined, marks: {}, rolled: {} } }),
-    // The answer was about the old target's HP.
-    ...(rest.use?.branch && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
-      { input: "", use: { ...rest.use, branch: undefined } }),
-    // A physical note can precede the first pick. A grade always belongs to a target,
-    // even on a request reopened after that creature left play.
-    ...((rest.ids.length > 0 || rest.use?.attack) && (selection.ids.length !== 1 || selection.ids[0] !== rest.ids[0]) &&
-      clearAttack(rest.use)),
     ...(rest.action === "effect" && { listed: joined(joined(rest.listed, rest.ids), selection.ids) }),
     people: new Map([...people ?? [], ...eligible]), again: again?.filter(id => selection.ids.includes(id)), damage,
     // A player's amounts belong to the targets they were entered for, so a removed target takes its answer along.
@@ -266,9 +199,6 @@ export function withTargets({ people, single, ...latest }: Draft, selection: Sel
       Object.entries(damage.answers).filter(([id]) => selection.ids.includes(Number(id)))) } }),
   });
 }
-
-const keepOnly = <T,>(entries: Record<number, T> | undefined, ids: number[]) =>
-  entries && Object.fromEntries(Object.entries(entries).filter(([id]) => ids.includes(Number(id))));
 
 /** Remember the original recipients so Cancel can restore those still on the board. */
 export function chooseRecipients({ was, ids, left, listed, dirty }: Draft): Partial<Draft> | undefined {
@@ -287,16 +217,14 @@ function without<Edits extends Before>(damage: Edits | undefined, gone: number[]
 /** Strip a departure from both the current edits and the ones Back would restore. */
 export function withoutDeparted(value: Draft, away: (id: number) => boolean, gm: boolean): Draft {
   const { was } = value;
-  const gone = [...new Set([...value.ids, ...value.listed ?? [], ...was?.ids ?? []])].filter(away);
+  const named = [...value.use?.rows ?? [], ...value.use?.added.flatMap(group => group.targets.map(target => ({ target }))) ?? []].map(row => row.target);
+  const gone = [...new Set([...value.ids, ...value.listed ?? [], ...was?.ids ?? [], ...named])].filter(away);
   if (!gone.length) return value;
   const here = (ids: number[]) => ids.filter(id => !away(id));
   const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(away));
   const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
-  const lostTarget = value.ids.some(id => gone.includes(id));
-  return { ...value, ids: here(value.ids), left: lost(value),
-    ...(lostTarget && clearAttack(value.use)),
-    ...(lostTarget && value.use?.cure && { use: { ...value.use, cure: undefined } }),
-    ...(value.use?.marks && { use: { ...value.use, marks: keepOthers(value.use.marks, gone), rolled: keepOthers(value.use.rolled, gone) } }), listed: value.listed && here(value.listed),
+  return { ...value, ids: here(value.ids), left: joined(lost(value), named.filter(away)),
+    ...(value.use && { use: withoutTargets(value.use, gone) }), listed: value.listed && here(value.listed),
     was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
     damage: without(value.damage, gone), before: without(value.before, gone), choices: keepOthers(value.choices, gone),
     // The GM still reads who left. A player's draft forgets them at once, also while it is set aside.
@@ -335,7 +263,8 @@ export function retireDraft(draft: Draft | undefined): Draft | undefined {
     || draft.damage?.answers?.[id]?.hit.facts.status === "known" && draft.damage.answers[id].finalAmount !== undefined);
   const again = joined(draft.again, lost);
   const before = draft.before && entered({ ...draft.before, choices: skips(draft.before.choices) });
-  const use = draft.use?.submitted && (Object.keys(draft.use).length === 1 ? draft.use : { submitted: draft.use.submitted });
+  // Enough to check the reply, without the sheet or anything private.
+  const use = draft.use?.submitted && (draft.use.pick ? { ...newDraft(), useId: draft.use.useId, submitted: draft.use.submitted } : draft.use);
   const kept: Draft = { action, use, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened,
     dirty: true, failed: true, unconfirmed: true, again, damage: entered(draft.damage), choices: skips(draft.choices),
     before: before && draft.before && (Object.keys(before) as (keyof Before)[]).every(key => before[key] === draft.before![key]) ? draft.before : before,

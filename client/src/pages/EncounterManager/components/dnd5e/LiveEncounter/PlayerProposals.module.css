@@ -39,3 +39,8 @@
     overflow: auto;
   }
 }
+
+.line {
+  margin: 0;
+  padding: 10px 16px;
+}

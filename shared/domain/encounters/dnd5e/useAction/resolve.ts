@@ -61,7 +61,8 @@ function fits(cast: SpellCast, intent: UseIntent) {
 }
 
 const landed = (outcome?: UseOutcome) => outcome === "landed" || outcome === "critical";
-const reaches = ({ on }: CastResult, outcome?: UseOutcome) => on === "always" || (on === "landed" ? landed(outcome) : outcome === "resisted");
+/** Whether this outcome earns the result, half damage aside. */
+export const reaches = ({ on }: CastResult, outcome?: UseOutcome) => on === "always" || (on === "landed" ? landed(outcome) : outcome === "resisted");
 
 const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effects: [], ends: [] });
 

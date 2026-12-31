@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { FiZap } from "react-icons/fi";
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
@@ -8,9 +7,9 @@ import { Button } from "src/components/Button/Button.js";
 import { getUseReceipt } from "../../../api/dnd5e/encounters/historyApi.js";
 import { useProposals, useSendProposal, type ProposalBoard } from "../../../api/dnd5e/encounters/query/useProposals.js";
 import { memberLabel, type Board } from "../Shared/Effects/useEffectPicker.js";
-import { ActionReview } from "../Shared/UseAction/ActionReview.js";
-import { proposalOpening } from "../Shared/UseAction/openProposal.js";
-import { proposalAction, proposalLine } from "../Shared/UseAction/proposalText.js";
+import { Panel } from "../Shared/UseAction/Panel.js";
+import { openProposal, unique } from "../Shared/UseAction/useDraft.js";
+import { proposalLine } from "../Shared/UseAction/proposalText.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import styles from "./PlayerProposals.module.css";
 
@@ -31,17 +30,17 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
   return <div className={styles.requests}>
     {failed && <p role="alert">Could not load your pending actions. <Button size="sm" onClick={retry}>Retry</Button></p>}
     {own.filter(row => row.useId !== open).map(proposal => {
-      const action = proposalAction(proposal);
+      const action = proposal.name;
       const returned = proposal.status === "returned";
       return <div key={proposal.useId} className={styles.request} role="group" aria-label={`${action} request`}>
         <span><strong>{action}</strong> · {returned ? `GM returned it${proposal.note ? ` · ${proposal.note}` : ""}` : "Waiting for GM"}</span>
-        {returned ? <Button size="sm" disabled={!targets || !!controller.hold} onClick={() => board.openUse(proposalOpening(proposal, false,
-          targets?.members.find(member => member.instanceId === proposal.intent.actor.instanceId)))}>Fix {action}</Button>
+        {returned ? <Button size="sm" disabled={!targets || !!controller.hold} onClick={() => board.openUse(openProposal(proposal, false,
+          targets?.members.find(member => member.instanceId === proposal.intent.actor.instanceId)?.controllerRevision))}>Fix {action}</Button>
           : <Button size="sm" variant="ghost" onClick={() => setViewing(proposal.useId)}>View {action}</Button>}
       </div>;
     })}
     {applied && <div key={applied.useId} className={styles.request} role="status">
-      <span><strong>{proposalAction(applied)}</strong> · Applied</span>
+      <span><strong>{applied.name}</strong> · Applied</span>
       <Button size="sm" variant="ghost" onClick={() => { dismiss(); controller.showActivity(); }}>Activity</Button>
       <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
     </div>}
@@ -91,7 +90,8 @@ function Waiting({ proposal, where, members, close }: {
     const member = members.find(row => row.instanceId === instanceId);
     return member ? memberLabel(member, false) : "Unavailable target";
   };
-  const action = proposalAction(proposal);
+  const action = proposal.name;
+  const targets = unique([...intent.rows, ...intent.added].map(row => row.target.instanceId));
   const withdraw = async () => {
     if (busy) return;
     setBusy(true);
@@ -102,10 +102,10 @@ function Waiting({ proposal, where, members, close }: {
     close();
   };
   return <Dialog isOpen title={action} hideHeader className={styles.dialog} onClose={close}>
-    <ActionReview actor={name(intent.actor.instanceId)} action={action} icon={<FiZap />} source="Sent to the GM" subtitle={proposalLine(proposal)}
-      mode="waiting" targets={intent.targets.map(target => ({ instanceId: target.instanceId, name: name(target.instanceId) }))}
-      alert={problem} reason={intent.payment.kind !== "slot" ? undefined : intent.payment.marked
-        ? "Your slot is already marked." : "Your slot stays available until the GM applies it."} submit={busy ? "Withdrawing…" : "Withdraw"}
-      blocked={busy ? "Withdrawing…" : undefined} onSubmit={() => void withdraw()} onClose={close} />
+    <Panel title={action} above={`${name(intent.actor.instanceId)} · Waiting for GM`} close={close} footer={<Button disabled={busy} onClick={() => void withdraw()}>{busy ? "Withdrawing…" : "Withdraw"}</Button>}>
+      <p className={styles.line}>{proposalLine(proposal)}</p>
+      {targets.length > 0 && <p className={styles.line}>{targets.map(name).join(", ")}</p>}
+      {problem && <p role="alert" className={styles.line}>{problem}</p>}
+    </Panel>
   </Dialog>;
 }

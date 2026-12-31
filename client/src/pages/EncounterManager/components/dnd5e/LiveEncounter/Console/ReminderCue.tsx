@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { FiBell, FiCheck, FiInfo, FiShield, FiX } from "react-icons/fi";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { pendingReminders, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
@@ -12,23 +12,15 @@ import { placeText } from "./scheduleText.js";
 import styles from "./Schedule.module.css";
 
 /** The GM's one notice over the bar: answers that came too late, checks that came up, and the reminders a turn passed. */
-export function ReminderCue({ encounter, notice, checks, moved, actions = [], open, dismiss }: {
+export function ReminderCue({ encounter, notice, checks, moved, open, dismiss }: {
   encounter: DnD5eEncounter; notice?: ReminderNotice; checks: SaveRow[]; moved?: string; open: () => void; dismiss: () => void;
-  /** Actions still waiting whose turn has moved on. */
-  actions?: string[];
 }) {
-  const [seen, setSeen] = useState<string[]>([]);
-  const waiting = actions.filter(useId => !seen.includes(useId)).length;
   const reminder = notice && reminderLine(encounter, notice);
-  if (!reminder && !checks.length && !moved && !waiting) return null;
-  const settled = reminder?.settled && !checks.length && !moved && !waiting;
+  if (!reminder && !checks.length && !moved) return null;
+  const settled = reminder?.settled && !checks.length && !moved;
   return <div className={styles.cue} data-settled={settled || undefined}>
     <div className={styles.cueLines}>
       {moved && <CueLine icon={<FiInfo aria-hidden="true" />} title={moved} />}
-      {waiting > 0 && <CueLine icon={<FiInfo aria-hidden="true" />} title={waiting === 1 ? "An action is still pending" : `${waiting} actions are still pending`}
-        text="The turn has moved. Review it or send it back.">
-        <button type="button" className={styles.review} onClick={open}>Open Pending</button>
-      </CueLine>}
       {checks.length > 0 && <CueLine icon={<FiShield aria-hidden="true" />} {...checkLine(checks)}>
         <button type="button" className={styles.review} onClick={open}>Resolve</button>
       </CueLine>}
@@ -36,7 +28,7 @@ export function ReminderCue({ encounter, notice, checks, moved, actions = [], op
         {!reminder.settled && <button type="button" className={styles.review} onClick={open}>Review</button>}
       </CueLine>}
     </div>
-    <button type="button" aria-label="Close notification" onClick={() => { setSeen(actions); dismiss(); }}><FiX aria-hidden="true" /></button>
+    <button type="button" aria-label="Close notification" onClick={dismiss}><FiX aria-hidden="true" /></button>
   </div>;
 }
 

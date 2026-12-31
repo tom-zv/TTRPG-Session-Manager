@@ -1,0 +1,63 @@
+import { GiDiceSixFacesFive } from "react-icons/gi";
+import type { CastResult, CastStep } from "shared/domain/dnd5e/spellCast.js";
+import type { Dice } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { Button } from "src/components/Button/Button.js";
+import { AmountField } from "../AmountField.js";
+import { parseAmount } from "../amount.js";
+import { rollDie } from "../dice.js";
+import { titleCase } from "../Effects/effectText.js";
+import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
+import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
+import s from "./UseAction.module.css";
+
+const roll = ({ count, sides, flat }: Dice) => Math.max(0, Array.from({ length: count }, () => rollDie(sides)).reduce((sum, die) => sum + die, flat));
+
+/** An amount rolled at the table. Typing the total is the way in, and the app rolls only when asked. */
+export function AmountLine({ label, name = label, dice, note, value, change, children }: {
+  label: string; name?: string; dice?: Dice; note?: string; value: string; change: (text: string) => void; children?: React.ReactNode;
+}) {
+  return <div className={s.amount}>
+    <div className={s.identity}><strong>{label}</strong>{(dice || note) && <span>{[dice?.text, note].filter(Boolean).join(" · ")}</span>}</div>
+    {children}
+    <AmountField inline brief inputMode="numeric" enterKeyHint="next" data-amount placeholder="Total" aria-label={name}
+      value={value} amount={parseAmount(value, true)} onChange={event => change(event.target.value)} />
+    {dice && dice.count > 0 && <Button variant="ghost" size="sm" iconOnly icon={<GiDiceSixFacesFive />} aria-label={`Roll ${name}, ${dice.text}`} title={`Roll ${dice.text}`}
+      onClick={() => change(String(roll(dice)))} />}
+  </div>;
+}
+
+export function TypeSelect({ name = "Damage type", types = DAMAGE_TYPES, value, none, change }: {
+  name?: string; types?: readonly string[]; value?: string; none?: string; change: (type?: string) => void;
+}) {
+  return <select aria-label={name} value={value ?? ""} onChange={event => change(event.target.value || undefined)}>
+    <option value="" disabled={!none}>{none ?? "Type…"}</option>
+    {types.map(type => <option key={type} value={type}>{titleCase(type)}</option>)}
+  </select>;
+}
+
+export function resultLabel(result: CastResult): string {
+  switch (result.kind) {
+    case "damage": return result.damageTypes.length === 1 ? `${titleCase(result.damageTypes[0])} damage` : "Damage";
+    case "heal": return "Healing";
+    case "tempHp": return "Temporary HP";
+    case "effect": return "Effect";
+    case "end": return "Ends an effect";
+    case "life": return result.becomes === "dead" ? "Death" : "Life";
+  }
+}
+
+/** What each mark of a test is called, in the order they are offered. */
+export const MARKS: Record<NonNullable<CastStep["test"]>["kind"], { outcome: "landed" | "critical" | "resisted"; label: string }[]> = {
+  attack: [{ outcome: "landed", label: "Hit" }, { outcome: "critical", label: "Crit" }, { outcome: "resisted", label: "Miss" }],
+  save: [{ outcome: "landed", label: "Failed" }, { outcome: "resisted", label: "Saved" }],
+  hp: [{ outcome: "landed", label: "Affected" }, { outcome: "resisted", label: "More HP" }],
+};
+
+/** Everyone who can be chosen, for where the board is out of reach. A press on the board does the same. */
+export function TargetList({ targets, board }: { targets: CombatTargets; board: Board }) {
+  return <div className={s.targets} role="group" aria-label="Choose targets">
+    {targets.members.map(member => <button key={member.instanceId} type="button" role="checkbox" aria-checked={targets.ids.includes(member.instanceId)}
+      disabled={!targets.allows(member.instanceId)} onClick={() => targets.toggle(member.instanceId)}>{memberLabel(member, board.viewer.isGm)}</button>)}
+  </div>;
+}
