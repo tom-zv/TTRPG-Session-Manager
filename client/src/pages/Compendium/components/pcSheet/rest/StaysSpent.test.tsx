@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcClassId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { wizardBuild, wizardPlay, wizardSheet } from "shared/domain/encounters/dnd5e/pcWizard/fixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
-import { NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
+import { NERIS_IDS, nerisVoss, newPc, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 
 beforeEach(() => {
@@ -109,6 +110,45 @@ describe("Stays spent", () => {
 
     await user.click(within(dialog).getByLabelText("The rest lasts past dawn"));
     expect(row(dialog, "Dawn Charm")).toBe("Available above: The rest lasts past dawn 0 / 1");
+  });
+
+  test("created slots say that they end, beside the slots that come back", async () => {
+    const font = { id: "font" as PcFeatureId, name: "Font of Magic", category: "class" as const, choices: [], paragraphs: [], classId: NERIS_IDS.wizard,
+      source: { name: "Font of Magic", applied: ["effect.slotConversion=sorcery-points:create:2,3,5"] } };
+    const { user, dialog } = await openRest(reprojectSheet(nerisVoss, {
+      build: { ...nerisVoss.build, features: [...nerisVoss.build.features, font] },
+      play: { ...nerisVoss.play, spent: { "slot:1": 5, "slot:3": 1, [`arcane-recovery:${NERIS_IDS.wizard}`]: 1 }, createdSlots: { "slot:1": 1, "slot:3": 1 } },
+    }), "Short rest");
+    await user.click(summary(dialog)!);
+    expect(row(dialog, "Level 1 spell slots")).toBe("All on long rest · 1 created, ends on a long rest 0 / 5");
+    expect(row(dialog, "Level 3 spell slots")).toBe("1 created, ends on a long rest 0 / 1");
+  });
+
+  test("a Bladesong comes back with Arcane Recovery", async () => {
+    const { user, dialog } = await openRest(wizardSheet(wizardBuild("bladesinger", ["bladesong", "bladesong", 4]),
+      wizardPlay({}, { spent: { ["bladesong" as PcManualPoolId]: 4, "slot:1": 1 } })), "Short rest");
+    await user.click(summary(dialog)!);
+    expect(row(dialog, "bladesong")).toBe("Available above: Arcane Recovery · All on long rest 0 / 4");
+    await user.type(within(dialog).getByLabelText(/Level 1 spell slots/), "1");
+    expect(summary(dialog)).not.toBeInTheDocument();
+  });
+
+  test("Focus refilled and paid out again is not said to wait", async () => {
+    const monk = "monk" as PcClassId;
+    const { user, dialog } = await openRest(reprojectSheet(newPc, {
+      build: {
+        ...newPc.build, classes: [{ id: monk, origin: { name: "Monk" }, level: 7, hitDie: 8, spellcasting: "third" }],
+        features: [{ id: "mystic" as PcFeatureId, name: "Mystic Focus", classId: monk, category: "subclass", choices: [], paragraphs: [],
+          source: { name: "Mystic Focus", applied: ["effect.slotConversion=focus-points:recover:2@6,3@7,5@13,6@19"] } }],
+        pools: [pool("focus", "Focus Points", 7, [{ on: "short", kind: "all" }],
+          { resourceKey: "focus-points", scaling: { kind: "fixed", amount: 7, classId: monk } })],
+      },
+      play: { ...newPc.play, spent: { [poolId("focus")]: 3, "slot:2": 1 } },
+    }), "Short rest");
+    await user.click(summary(dialog)!);
+    expect(row(dialog, "Level 2 spell slots")).toBe("Available above: Mystic Focus · All on long rest 1 / 2");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Mystic Focus" }), "slot:2");
+    expect(row(dialog, "Focus Points")).toBe("Recovers on this rest, then pays for a choice above 4 / 7");
   });
 
   test("is absent when nothing stays spent", async () => {

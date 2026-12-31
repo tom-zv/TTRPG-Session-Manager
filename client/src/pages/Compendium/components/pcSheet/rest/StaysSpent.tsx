@@ -19,12 +19,18 @@ function recoveryNote(sheet: PcSheet, pool: PcPoolView, kind: PcRestKind, offere
     if (locked.length) return recoveryLabel(locked);
     return described.length ? ["No automatic recovery", ...described].join(" · ") : "Tracked by hand · no automatic recovery";
   }
-  // The rules of this rest already ran, or are the choices above.
+  // Refilled, then paid out again, such as Focus for a Mystic Focus slot: the count only looks untouched.
+  if (recovery.some(rule => rule.on === kind && (rule.kind === "all" || (rule.kind === "fixed" && !rule.condition)))) {
+    return "Recovers on this rest, then pays for a choice above";
+  }
+  // The other rules of this rest are the choices above.
   const later = recovery.flatMap(rule => {
     if (rule.on === kind || rule.on === "manual" || (rule.on === "dawn" && kind === "long")) return [];
     return [rule.on === "dawn" ? "All on a long rest that lasts past dawn" : recoveryLabel([rule])];
   });
-  return [...above, ...later, ...described].join(" · ") || recoveryLabel(recovery);
+  // Created slots end with the long rest that restores the others.
+  const ends = createdLabel(pool);
+  return [...above, ...later, ...described, ...(ends ? [ends] : [])].join(" · ") || recoveryLabel(recovery);
 }
 
 /**

@@ -5,6 +5,7 @@ import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { applyPcSheetCommand, pcRestRecovery } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { arcaneGrimoire, arcaneRecoveryBudget } from "shared/domain/encounters/dnd5e/pcWizard/items.js";
 import { wizardFeature, isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import { wizardPool } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
 import { mysticFocus } from "shared/domain/encounters/dnd5e/pcMonk/mysticFocus.js";
 import { canReceiveCharm } from "shared/domain/encounters/dnd5e/pcWarcraft/renown.js";
 import { WizardDialog } from "../wizard/WizardTools.js";
@@ -165,6 +166,10 @@ function openChoices(sheet: PcSheet, kind: PcRestKind, draft: Draft, pool: PcPoo
         choices.push(["Natural Recovery", { ...draft, druid: { ...draft.druid, natural: { ...draft.druid?.natural, [id]: 1 } } }]);
       }
     }
+    // Recovering any slot also restores a Bladesong.
+    const wizard = sheet.build.classes.find(entry => isWizard(entry) && wizardPool(sheet, entry, "bladesong")?.id === id);
+    const slot = wizard && sheet.calculated.pools.find(entry => entry.kind === "slot" && (entry.slotLevel ?? 9) <= 5 && entry.spent > 0);
+    if (slot) choices.push(["Arcane Recovery", { ...draft, arcane: { [slot.id]: 1 } }]);
     if ((pool.kind === "slot" || pool.kind === "pact") && !draft.mysticSlot && mysticFocus(sheet.build)) choices.push(["Mystic Focus", { ...draft, mysticSlot: id }]);
   }
   return choices.flatMap(([label, next]) => {
