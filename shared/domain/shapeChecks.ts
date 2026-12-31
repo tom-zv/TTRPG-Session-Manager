@@ -18,7 +18,7 @@ export const whole = (min: number, max = MAX): Check => (value, path) =>
     `Expected a whole number from ${min} to ${max}.`);
 export const list = (check: Check, min: number, max: number = 20): Check => (value, path) =>
   !Array.isArray(value) || value.length < min || value.length > max
-    ? [{ path, message: `Expected ${min} to ${max} entries.` }]
+    ? [{ path, message: Array.isArray(value) && value.length < min ? "Choose at least one." : `Expected ${min} to ${max} entries.` }]
     : Array.from(value as unknown[], (entry, index) => check(entry, at(path, index))).flat();
 /** Every field is named, and a field that is not named is refused. */
 export const object = (fields: Record<string, Check>, rule?: (value: Fields, path: string) => WriteIssue[]): Check => (value, path) => {
