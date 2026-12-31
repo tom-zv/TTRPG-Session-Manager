@@ -1061,6 +1061,11 @@
   font-size: var(--fs-md);
 }
 
+/* Free casts take the room of a phone's row: they go below the name, with Cast. */
+:global([data-player-reader]) .spellLine:has(.freeCast) {
+  flex-wrap: wrap;
+}
+
 :global([data-player-reader]) .spellName {
   min-width: 0;
   flex: 1 1 auto;
@@ -1084,7 +1089,7 @@
   flex: none;
   align-items: center;
   gap: 4px;
-  margin: 0;
+  margin: 0 0 0 auto;
 }
 
 :global([data-player-reader]) .castSlot {
