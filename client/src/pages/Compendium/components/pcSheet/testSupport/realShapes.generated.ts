@@ -434,6 +434,50 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "uses": [
+    {
+     "key": "inspire",
+     "cost": {
+      "pool": "bardic-inspiration",
+      "amount": 1
+     },
+     "name": "Bardic Inspiration",
+     "note": "Somebody else within 60 feet who sees or hears you. One die each.",
+     "steps": [
+      {
+       "test": null,
+       "results": [
+        {
+         "on": "always",
+         "kind": "effect"
+        }
+       ],
+       "targets": {
+        "who": "creatures",
+        "count": {
+         "base": 1
+        }
+       }
+      }
+     ],
+     "effect": {
+      "shows": "printed",
+      "duration": {
+       "kind": "minutes",
+       "count": 60,
+       "anchor": "source",
+       "boundary": "start"
+      },
+      "reminders": [
+       {
+        "text": "Roll the die after a failed D20 Test and add it. End this once it is rolled.",
+        "context": "active"
+       }
+      ]
+     },
+     "timing": "bonus action"
+    }
+   ],
    "resources": [
     {
      "key": "bardic-inspiration",
@@ -5257,6 +5301,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "9037": {
     "kind": "lineage",
     "origin": "imported",
+    "revision": 1,
     "progression": [
      {
       "key": "spells-1-known-1-_-1",
@@ -5266,7 +5311,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    },
    "9040": {
     "kind": "species",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    }
   },
   "catalogStates": {
@@ -5533,7 +5579,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
   "featureCatalog": {
    "9040": {
     "kind": "species",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    }
   },
   "catalogStates": {
@@ -5873,6 +5920,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "page": 59,
       "applied": [
        "effect.dice=1d6,1d6,1d6,1d6,1d8,1d8,1d8,1d8,1d8,1d10,1d10,1d10,1d10,1d10,1d12",
+       "consumes.bardic-inspiration",
        "award.class:class-1"
       ],
       "catalogId": 9004,
@@ -6034,6 +6082,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "9001": {
     "kind": "background",
     "origin": "imported",
+    "revision": 1,
     "grantedFeatIds": [
      43
     ],
@@ -6041,15 +6090,62 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    },
    "9004": {
     "kind": "classFeature",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1,
+    "uses": [
+     {
+      "key": "inspire",
+      "cost": {
+       "pool": "bardic-inspiration",
+       "amount": 1
+      },
+      "name": "Bardic Inspiration",
+      "note": "Somebody else within 60 feet who sees or hears you. One die each.",
+      "steps": [
+       {
+        "test": null,
+        "results": [
+         {
+          "on": "always",
+          "kind": "effect"
+         }
+        ],
+        "targets": {
+         "who": "creatures",
+         "count": {
+          "base": 1
+         }
+        }
+       }
+      ],
+      "effect": {
+       "shows": "printed",
+       "duration": {
+        "kind": "minutes",
+        "count": 60,
+        "anchor": "source",
+        "boundary": "start"
+       },
+       "reminders": [
+        {
+         "text": "Roll the die after a failed D20 Test and add it. End this once it is rolled.",
+         "context": "active"
+        }
+       ]
+      },
+      "timing": "bonus action"
+     }
+    ]
    },
    "9016": {
     "kind": "classFeature",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    },
    "9021": {
     "kind": "class",
     "origin": "imported",
+    "revision": 1,
     "progression": [
      {
       "key": "featProgression-1-19",
@@ -6060,16 +6156,19 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "9023": {
     "kind": "feat",
     "origin": "imported",
+    "revision": 1,
     "originFeat": true
    },
    "9024": {
     "kind": "feat",
     "origin": "imported",
+    "revision": 1,
     "originFeat": true
    },
    "9041": {
     "kind": "species",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    }
   },
   "catalogStates": {
@@ -6424,19 +6523,23 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
   "featureCatalog": {
    "9002": {
     "kind": "background",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    },
    "9012": {
     "kind": "classFeature",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    },
    "9018": {
     "kind": "classFeature",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    },
    "9022": {
     "kind": "class",
     "origin": "imported",
+    "revision": 1,
     "progression": [
      {
       "key": "featProgression-1-19",
@@ -6709,11 +6812,13 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
   "featureCatalog": {
    "9033": {
     "kind": "lineage",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    },
    "9039": {
     "kind": "species",
-    "origin": "imported"
+    "origin": "imported",
+    "revision": 1
    }
   },
   "catalogStates": {
