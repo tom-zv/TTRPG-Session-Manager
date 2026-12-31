@@ -18,7 +18,7 @@ import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEn
 import { readEntity, type EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
-import { reactionCast } from "src/api/pcSheets/pcReactionCast.js";
+import { publicRecall, reactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { reactionPayment } from "src/api/pcSheets/pcReactionUse.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { commandOnLockedSheet } from "src/api/pcSheets/pcSheetService.js";
@@ -183,13 +183,12 @@ export async function prepareActionUse(
   const { row, input } = result;
   const { pools, costs } = reactionPayment(result);
   const costly = intent.payment.kind === "pool" || (intent.payment.kind === "cast" && "poolId" in intent.payment.casting);
-  const cast = row.play && reactionCast(input.play, row.play, input.revisions.build);
+  const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
   const recall = cast?.recall?.after;
   // Spell Recall can give the slot straight back. Anything else that costs nothing is not understood here.
   if ((costly && !costs.length && !recall?.retained) || result.inventory) throw refuse("Mark this on the sheet first. Then choose that it is already marked.");
-  const spellRecall = recall && { roll: recall.roll, slotLevel: recall.slotLevel, retained: recall.retained };
-  const sheetUse: SheetUse = { entityId: member.templateId, pools,
-    use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell", costs, ...(spellRecall && { spellRecall }) },
+  const sheetUse: SheetUse = { entityId: member.templateId, instanceId: member.instanceId, pools,
+    use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell", costs, ...publicRecall(cast) },
     ...(cast && { cast }) };
   // What happens on the board can also end the caster's form, on the sheet this has just paid from.
   const boardConsequences = steps.length > 0 || !!intent.replaces;

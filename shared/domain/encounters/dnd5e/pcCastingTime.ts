@@ -39,7 +39,7 @@ export function itemCastSpell(sheet: PcSheet, command: Extract<PcSheetCommand, {
 export const itemSpellLevel = (spell: PcItemSpell, catalog?: PcCastingLookup) => spell.level ?? catalog?.(spell)?.level;
 
 /** `spends`: what the cast takes of a turn. Nothing for a longer casting or one whose time is unknown. */
-type PcCastTiming = { longCast: boolean; sustained: boolean; spends: TurnKind | null };
+export type PcCastTiming = { longCast: boolean; sustained: boolean; spends: TurnKind | null };
 export const replacesConcentration = ({ longCast, sustained }: Pick<PcCastTiming, "longCast" | "sustained">) => longCast || sustained;
 type Payment = Pick<PcCastOutcome, "payment" | "castLevel"> | { payment: { kind: "item" }; castLevel: number };
 type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" | "binding">>;

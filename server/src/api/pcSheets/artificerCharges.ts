@@ -13,13 +13,13 @@ export interface ArtificerCharge {
   split?: { source: string; quantity: number };
 }
 
-export function spentArtificerCharge(rowId: string, before: Item[], after: Item[]): ArtificerCharge {
+export function spentArtificerCharge(rowId: string, before: Item[], after: Item[], amount = 1): ArtificerCharge {
   const source = before.find(item => item.rowId === rowId);
   const split = source && source.quantity > 1;
   const copy = after.find(item => split ? !before.some(row => row.rowId === item.rowId) : item.rowId === rowId);
   const paid = copy?.copy?.charges;
   if (!source?.itemId || source.itemId !== copy?.itemId || copy.quantity !== 1 || !paid
-    || paid.current + 1 !== (source.copy?.charges?.current ?? paid.max)) throw new Error("Missing paid charge.");
+    || paid.current + amount !== (source.copy?.charges?.current ?? paid.max)) throw new Error("Missing paid charge.");
   return { rowId: copy.rowId, itemId: source.itemId, before: source.copy?.charges, after: paid,
     ...(split && { split: { source: source.rowId, quantity: source.quantity } }) };
 }

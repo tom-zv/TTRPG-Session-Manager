@@ -791,7 +791,7 @@ export async function commandOnLockedSheet(
     || chosen.kind === "wizardVolume" && chosen.action.kind === "tome"
     || walkerSpell(chosen)
     || (chosen.kind === "cast"
-    && input.calculated.spells.some(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId && !spell.details))) {
+    && input.calculated.spells.some(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId && !spell.details?.castingTime))) {
     catalog ??= await readCastingCatalog(connection, viewer);
   }
   const rangerGrant = chosen.kind === "cast"
@@ -875,7 +875,7 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.stone !== undefined || change.build !== undefined || change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, winterTempHp: change.winterTempHp, artificerVitals: change.artificerVitals };
+  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, spends: outcome.spends, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, winterTempHp: change.winterTempHp, artificerVitals: change.artificerVitals };
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {

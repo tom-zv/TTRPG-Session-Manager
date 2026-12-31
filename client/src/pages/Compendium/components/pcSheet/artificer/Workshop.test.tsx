@@ -89,7 +89,7 @@ test.each([["another spend", { start: 3, count: 2 }], ["a turn of their own that
       return children(seen);
     }
     renderSheet(adapter => <Board>{seen => (
-      <PcSheetAdapterContext.Provider value={{ ...adapter, reactions: { name: "Crafter", spent: true, seen, locked: false, use } }}>
+      <PcSheetAdapterContext.Provider value={{ ...adapter, reactions: { name: "Crafter", spent: true, used: () => undefined, seen, locked: false, use } }}>
         <SpellsTab layout="wide" />
       </PcSheetAdapterContext.Provider>)}</Board>, { sheet });
     await user.click(screen.getByRole("button", { name: "Cast Absorb Elements" }));
@@ -108,7 +108,7 @@ test("a named spell reaction sends the selected focus and its inventory revision
   const user = userEvent.setup();
   const sheet = absorber();
   const sent: unknown[] = [];
-  const reactions = { name: "Crafter", spent: false, seen: { start: 3, count: 0 }, locked: false, use: async (name: string, request: unknown) => {
+  const reactions = { name: "Crafter", spent: false, used: () => undefined, seen: { start: 3, count: 0 }, locked: false, use: async (name: string, request: unknown) => {
     sent.push([name, request]);
     return { kind: "ok" as const, sheet };
   } };

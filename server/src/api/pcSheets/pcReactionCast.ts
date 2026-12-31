@@ -13,6 +13,12 @@ export function reactionCast(before: PcPlayState, after: PcPlayState, build: num
   return recall && { build, recall };
 }
 
+/** The die alone, as everyone at the table may read it. */
+export function publicRecall(cast: ReactionCast | undefined) {
+  const result = cast?.recall.after;
+  return result && { spellRecall: { roll: result.roll, slotLevel: result.slotLevel, retained: result.retained } };
+}
+
 /** A newer roll wins. Replaying the original roll never draws another die.
  * The pool planner separately verifies current counts, stamps and retained payments. */
 export function reverseReactionCasts(play: PcPlayState, build: number, casts: readonly ReactionCast[], redo: boolean) {

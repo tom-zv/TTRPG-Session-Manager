@@ -21,7 +21,7 @@ import { wizardEncounter } from "./wizardEncounter.js";
 
 export const mark = "Hunter's Mark";
 export type Cast = Extract<PcSheetCommand, { kind: "cast" }>;
-type Mark = Extract<DnD5eEncounterEvent, { type: "useMark" }>["values"];
+type Mark = Extract<DnD5eEncounterEvent, { type: "useCast" }>["values"];
 export const pool = (sheet: PcSheet, id: string) => sheet.calculated.pools.find(row => row.id === id || row.label === id)!;
 export const spent = (sheet: PcSheet) => sheet.calculated.pools.filter(row => row.spent).map(row => [row.label, row.spent]);
 export const slot = (rank: number) => ({ kind: "slot", poolId: `slot:${rank}` }) as Cast["payment"];
@@ -142,7 +142,7 @@ export async function hunt({ master = false, older, klass = "Ranger", second = f
     const paying = async (rank: number, name = mark): Promise<Cast> => ({ ...await free(name), payment: slot(rank) });
     const cast = async (command: Cast, quarryId: number | null = goblin, change: Partial<Mark> = {}, version?: number) => {
       const replaces = await held();
-      return board.send([{ type: "useMark", values: { targetId: 0, command, ...(quarryId !== null && { quarryId }), ...(replaces && { replaces }), ...change } }], version);
+      return board.send([{ type: "useCast", values: { targetId: 0, command, ...(quarryId !== null && { quarryId }), ...(replaces && { replaces }), ...change } }], version);
     };
     const history = async (gm = false) => ((await asToken(app.http.get(`/api/dnd5e/encounters/${board.encounterId}/history`), (gm ? app.gm : app.owner).token)
       .query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory).entries;

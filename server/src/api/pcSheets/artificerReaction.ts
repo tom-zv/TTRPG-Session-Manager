@@ -6,7 +6,8 @@ import { type ArtificerCharge, reverseArtificerCharges } from "./artificerCharge
 /** The owner's reaction can remove one of several companions, spend a charge or pay with a stamped pool. */
 export interface ArtificerReaction {
   build: number;
-  classId: ArtificerState["classId"];
+  /** Absent for a charge that anybody's item paid. */
+  classId?: ArtificerState["classId"];
   charge?: ArtificerCharge;
   companions?: { before: ArtificerState["companions"]; after: ArtificerState["companions"] };
 }
@@ -32,7 +33,7 @@ export function canRestoreWorkshop(stand: ArtificerStand, changes: readonly Arti
   let held = stand.state?.companions;
   const charges: ArtificerCharge[] = [];
   for (const { build, classId, charge, companions } of changes) {
-    if (build !== stand.buildRevision || (stand.state && stand.state.classId !== classId)) return false;
+    if (build !== stand.buildRevision || (classId && stand.state && stand.state.classId !== classId)) return false;
     if (charge) charges.push(charge);
     if (!companions) continue;
     if (!sameJson(held, redo ? companions.before : companions.after)) return false;
@@ -45,7 +46,7 @@ export function canRestoreWorkshop(stand: ArtificerStand, changes: readonly Arti
 export function restoreCompanions(play: PcPlayState, build: number, changes: readonly ArtificerReaction[], redo: boolean): PcPlayState {
   for (const { build: at, classId, companions } of changes) {
     const state = play.artificer;
-    if (at !== build || !companions || (state && state.classId !== classId)) continue;
+    if (at !== build || !companions || !classId || (state && state.classId !== classId)) continue;
     play = { ...play, artificer: { ...state, classId, companions: redo ? companions.after : companions.before } };
   }
   return play;

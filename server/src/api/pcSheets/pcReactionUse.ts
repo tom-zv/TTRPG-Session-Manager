@@ -13,7 +13,7 @@ import type { PcSheetViewer } from "./pcSheetAccess.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
 import { commandOnLockedSheet, readScopedSheet } from "./pcSheetService.js";
 import type { ArtificerReaction } from "./artificerReaction.js";
-import { reactionCast, type ReactionCast } from "./pcReactionCast.js";
+import { publicRecall, reactionCast, type ReactionCast } from "./pcReactionCast.js";
 import { readPcSheetRow } from "./pcSheetModel.js";
 
 /** A pool's stored count and the play revision that count is from. Null while no change was ever stamped. */
@@ -119,10 +119,8 @@ export async function payForReaction(
   const { drake } = input.play;
   const beside = drake && entry?.kind === "feature" && isResistance(input, entry.feature)
     ? { classId: drake.classId, featureId: drake.featureId, stamp: drake.stamp } : undefined;
-  const result = cast?.recall?.after;
-  const spellRecall = result && { roll: result.roll, slotLevel: result.slotLevel, retained: result.retained };
   return {
-    use: { name: entry!.label, spell, costs, ...(override && { override }), ...(spellRecall && { spellRecall }) },
+    use: { name: entry!.label, spell, costs, ...(override && { override }), ...publicRecall(cast) },
     pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(cast && { cast }),
   };
 }

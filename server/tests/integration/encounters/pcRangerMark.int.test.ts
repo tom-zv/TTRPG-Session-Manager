@@ -79,7 +79,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     await t.board.send({ type: "setHidden", values: { targetId: t.ogre, hidden: true } });
     const command = await t.free();
     for (const quarryId of [0, 99, t.ogre]) await t.refused(() => t.cast(command, quarryId), "Not authorized");
-    await t.refused(() => t.cast(command, t.goblin, {}, version), "Review the current board");
+    await t.refused(() => t.cast(command, t.goblin, {}, version), "The board changed meanwhile");
     await t.refused(() => t.cast(command, t.goblin, { targetId: 1 }));
     await t.refused(() => t.cast({ ...command, expected: { ...command.expected, play: command.expected.play + 1 } }));
     await t.refused(() => t.cast({ ...command, payment: { kind: "freeUse", poolId: "slot:1" as never } }));
@@ -104,7 +104,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     const command = await t.free();
     const { version } = await t.stored();
     expect(await t.cast(command, t.goblin, {}, version)).toEqual({ success: true });
-    await t.refused(() => t.cast(command, t.goblin, {}, version), "Review the current board");
+    await t.refused(() => t.cast(command, t.goblin, {}, version), "The board changed meanwhile");
     await t.refused(() => t.cast(command));
     expect(spent(await app.read())).toEqual([["Favored Enemy", 1]]);
     await asToken(app.http.put(`/api/dnd5e/entities/${app.id}/controllers`), app.gm.token).send({ userIds: [] }).expect(200);
@@ -171,7 +171,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     const shaped = await app.read();
     const send = async () => {
       const held = heldConcentration((await t.stored()).effects!, 0);
-      return t.send([{ type: "useMark", values: { targetId: 0, quarryId: 1, ...(held.applications.length && { replaces: held }),
+      return t.send([{ type: "useCast", values: { targetId: 0, quarryId: 1, ...(held.applications.length && { replaces: held }),
         command: { kind: "cast", sourceId, spellId: "mark" as PcSpellId, payment: slot(3), expected: (await app.read()).revisions } } }]);
     };
     expect(await send()).toEqual({ success: false, error: expect.stringMatching(/shape-shifted/) as string });
@@ -184,7 +184,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     expect(marked.play.spent["slot:3"]).toBe(1);
     // Shape-Shifter still asks for the mark to be ended first, and spends nothing.
     expect(await t.apply(shape(marked))).toMatchObject({ success: false });
-    expect(await t.send([{ type: "useMark", values: { targetId: 0, replaces: heldConcentration((await t.stored()).effects!, 0), command: shape(marked) } }]))
+    expect(await t.send([{ type: "useCast", values: { targetId: 0, replaces: heldConcentration((await t.stored()).effects!, 0), command: shape(marked) } }]))
       .toMatchObject({ success: false });
     expect([await app.read(), (await t.stored()).effects!.applications]).toEqual([marked, marks]);
   });
@@ -280,7 +280,7 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     await app.command(await t.free()).expect(200);
   });
 
-  test("other players receive the effect alone: no payment, class, spell link or command", async () => {
+  test("other players receive the effect and the spent Bonus Action alone: no payment, class, spell link or command", async () => {
     const app = await hunt();
     const t = await app.table();
     const other = await createPlayer();
@@ -290,8 +290,8 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
     viewer.socket.on("encounter:operation", (operation: EncounterOperation) => seen.push(operation));
     expect(await t.cast(await t.free())).toEqual({ success: true });
     await vi.waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].appliedEvents.map(event => event.type)).toEqual(["effectChange"]);
-    expect(JSON.stringify(seen)).not.toMatch(/useMark|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:/);
+    expect(seen[0].appliedEvents.map(event => event.type)).toEqual(["setSpend", "effectChange"]);
+    expect(JSON.stringify(seen)).not.toMatch(/useCast|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:/);
     const { text } = await asToken(app.http.get(`/api/dnd5e/encounters/${t.encounterId}/history`), other.token).query({ mine: 0, undone: "show" }).expect(200);
     expect(text).not.toMatch(/Favored|poolId|spellId|slot:/);
   });

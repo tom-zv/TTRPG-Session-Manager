@@ -619,7 +619,7 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, held, earned.revisions.build + 1));
     const table = await wizardEncounter(app, true);
     const marks = async () => (await table.stored()).effects!.applications;
-    expect(await table.send([{ type: "useMark", values: { targetId: 0, quarryId: 1, command: { kind: "cast", sourceId: slot.sourceId,
+    expect(await table.send([{ type: "useCast", values: { targetId: 0, quarryId: 1, command: { kind: "cast", sourceId: slot.sourceId,
       spellId: id, payment: { kind: "slot", poolId: "slot:1" as never }, expected: (await app.read()).revisions } } }])).toEqual({ success: true });
     const before = { marks: await marks(), sheet: await app.read() };
     expect(before.marks).toMatchObject([{ cast: { name: "huntersMark" }, recipients: [{ instanceId: 1 }], clock: { remaining: 600 } }]);
@@ -637,10 +637,10 @@ describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved cla
     for (const away of [slot, free()]) await app.reject(away);
     const replaces = heldConcentration((await table.stored()).effects!, 0);
     for (const values of [{ command: { ...slot, feyMinute: true, expected: revisions } as never, replaces }, { command }]) {
-      expect(await table.send([{ type: "useMark", values: { targetId: 0, ...values } }])).toMatchObject({ success: false });
+      expect(await table.send([{ type: "useCast", values: { targetId: 0, ...values } }])).toMatchObject({ success: false });
     }
     expect((await app.read()).play.spent).toEqual(play.spent);
-    expect(await table.send([{ type: "useMark", values: { targetId: 0, command, replaces } }])).toEqual({ success: true });
+    expect(await table.send([{ type: "useCast", values: { targetId: 0, command, replaces } }])).toEqual({ success: true });
     expect(await marks()).toEqual([]);
     expect((await app.read()).play.spent["slot:3"]).toBe(payment === "slot" ? 2 : 1);
     await table.correct();

@@ -277,19 +277,19 @@ export class PcEncounterAuthority {
   }
 
   /** The board pass skips a paid command. Journal every class affected by that command
-   * from its one before/after pair. A named reaction already owns its pools.
+   * from its one before/after pair. A named reaction or a cast already owns its pools.
    * When the board still has to resolve damage or a new temporary HP grant on this
    * character, continue the class passes from the paid sheet. */
   stageCommand(
     { templateId: entityId, instanceId }: DnD5eEntityState, before: PcSheetRow, after: PcSheetRow,
-    use: { kind: "druid" | "wizard" | "mark"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction },
+    use: { kind: "druid" | "wizard"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction },
     { boardConsequences = false } = {},
   ) {
     const pc = this.pcs.get(entityId);
     if (!pc || !this.isBound(entityId, instanceId)) throw new Error("Missing bound character");
     const change = druidChange(entityId, instanceId, before, after, use.kind === "druid" ? use.pools : [], use.kind);
     if (change) this.druidChanges.push(change);
-    const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" || use.kind === "mark" ? use.pools : [], use.kind);
+    const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" ? use.pools : [], use.kind);
     if (wizard) this.wizardChanges.push(wizard);
     pc.row = { ...after, playRevision: Math.max(pc.row.playRevision, after.playRevision) };
     pc.playChanged ||= before.play !== after.play;

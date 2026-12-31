@@ -246,7 +246,7 @@ test("a board restriction on the Druid’s reactions leaves a familiar’s react
       authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: base.vitals,
         combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionSpent: false, isConcentrating: false } } },
   });
-  const reactions = { name: sheet.entity.name, spent: false, seen: { start: 3, count: 0 }, locked: false, blockedReason: "Reaction blocked.",
+  const reactions = { name: sheet.entity.name, spent: false, used: () => undefined, seen: { start: 3, count: 0 }, locked: false, blockedReason: "Reaction blocked.",
     use: async () => ({ kind: "ok" as const, sheet }) };
   renderSheet(adapter => <PcSheetAdapterContext.Provider value={{ ...adapter, reactions, druidBoard: true }}>
     <DruidActions />

@@ -21,8 +21,7 @@ export interface WizardChange {
   decisions: { classId: PcClassId; before: Status; after: Status }[];
   pools: PoolFact[];
   cast?: ReactionCast;
-  /** `mark`: the payment of a cast that marks a quarry, by a caster of any class. */
-  use?: "wizard" | "mark" | "druid" | "reaction";
+  use?: "wizard" | "druid" | "reaction";
 }
 
 const worn = (play: PcPlayState | null): WizardForms =>
@@ -42,14 +41,14 @@ export function wizardChange(
     before.get(classId) === after.get(classId) && used.get(classId) === uses.get(classId) ? []
       : [{ classId, before: status(before.get(classId), used.get(classId)), after: status(after.get(classId), uses.get(classId)) }]);
   const cast = use !== "reaction" && reactionCast(row.play ?? initialPcPlayState(), next, row.buildRevision);
-  if (decisions.length || pools.length || cast || use === "wizard" || use === "mark") {
+  if (decisions.length || pools.length || cast || use === "wizard") {
     return { entityId, instanceId, build: row.buildRevision, decisions, pools, ...(use && { use }), ...(cast && { cast }) };
   }
 }
 
 /** A form that somebody else's hit ended isn't a deliberate payment. */
 export function wizardPayments(action: Pick<ActionRecord, "wizard">) {
-  return action.wizard?.filter(row => row.use === "wizard" || row.use === "mark" || row.pools.length) ?? [];
+  return action.wizard?.filter(row => row.use === "wizard" || row.pools.length) ?? [];
 }
 
 export function wizardStand({ play, buildRevision: build }: Pick<PcSheetRow, "play" | "buildRevision">) {

@@ -80,7 +80,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     expect((await t.stored()).version).toBe(version + 1);
     expect(await t.now()).toMatchObject({ tempHp: 23, marks: [applied(t.goblin)], spent: [["Favored Enemy", 1]] });
     expect((await t.marks())[0].snapshot.reminders).toMatchObject([{ text: expect.stringContaining("can't take the Disengage action") as string }]);
-    await t.refused(() => t.cast(withRoll(free), t.goblin, {}, version), "Review the current board");
+    await t.refused(() => t.cast(withRoll(free), t.goblin, {}, version), "The board changed meanwhile");
     await t.refused(() => t.cast(withRoll(free, 6, { tempHp: answer("replace", 23) })));
     const next = await t.paying(3);
     await t.refused(() => t.cast(withRoll(next)), "Your temporary HP changed");
@@ -117,7 +117,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     expect((await t.stored()).entityStates[0]).toMatchObject({ currentHp, tempHp: 23 });
   });
 
-  test("a quarry off the board brings the temporary HP there with the payment, and keeping the old ones is paid on the sheet", async () => {
+  test("a quarry off the board brings the temporary HP there with the payment, and keeping the old ones leaves them", async () => {
     const app = await winterHunt();
     const t = await table(app);
     const off = async (more: Partial<WinterCasting> = {}, roll = 6): Promise<Cast> => ({ ...withRoll(await t.paying(1), roll, more), noQuarry: true });
@@ -130,10 +130,8 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     await t.correct();
     expect([await t.tempHp(), spent(await app.read())]).toEqual([0, []]);
     await t.correct();
-    const { version } = await t.stored();
-    await t.refused(async () => t.cast(await off({ tempHp: answer("keep", 23) }), null, { replaces: undefined }), /changes nothing on the board/);
-    await app.command(await off({ tempHp: answer("keep", 23) })).expect(200);
-    expect([await t.tempHp(), (await t.stored()).version, spent(await app.read())]).toEqual([23, version, [["Level 1 spell slots", 2]]]);
+    expect(await t.cast(await off({ tempHp: answer("keep", 23) }), null, { replaces: undefined })).toEqual({ success: true });
+    expect([await t.tempHp(), spent(await app.read())]).toEqual([23, [["Level 1 spell slots", 2]]]);
     // With a mark of their own on the board, that one ends in the same operation.
     expect(await t.cast(withRoll(await t.free(), 6, { tempHp: answer("keep", 23) }))).toEqual({ success: true });
     await t.refused(async () => t.cast(await off({ tempHp: answer("replace", 23) }), null, { replaces: undefined }), "Concentration changed");
@@ -389,8 +387,8 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     await t.refused(() => t.cast(command, t.goblin, { targetId: 1 }));
     expect(await t.cast(command)).toEqual({ success: true });
     await vi.waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].appliedEvents.map(event => event.type)).toEqual(["effectChange", "setTempHp", "effectChange"]);
-    expect(JSON.stringify(seen)).not.toMatch(/useMark|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:|"roll"|winter/i);
+    expect(seen[0].appliedEvents.map(event => event.type)).toEqual(["setSpend", "effectChange", "setTempHp", "effectChange"]);
+    expect(JSON.stringify(seen)).not.toMatch(/useCast|"command"|poolId|payment|spellId|sourceId|Favored|Ranger|slot:|"roll"|winter/i);
     const entry = (await t.history())[0].correction;
     if (!entry?.ok) throw new Error(JSON.stringify(entry));
     const next = withRoll(await t.free(), 6, { tempHp: answer("replace", 23) });

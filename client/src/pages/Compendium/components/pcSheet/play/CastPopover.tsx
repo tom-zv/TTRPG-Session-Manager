@@ -12,7 +12,7 @@ import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResource
 import { paladinCastDialog } from "./paladin/PaladinCast.js";
 import { druidSpellBlock } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
 import { castNeedsConcentration, chosenCasting, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
-import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
+import { castTiming, concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -249,6 +249,12 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
     if (outcome?.kind === "ok") finish();
   };
 
+  // A payment can change the time: a ritual takes nothing of the turn.
+  const used = desk ? [] : [...new Set(options.flatMap(({ payment }) => {
+    const spends = castTiming(sheet, { kind: "cast", sourceId, spellId, payment, ...chosen, expected: sheet.revisions }, { catalog })?.spends;
+    return spends && reactions?.use ? reactions.used(spends) ?? [] : [];
+  }))];
+
   const paladin = !desk && canRun(context, "paladin") && paladinCastDialog(sheet, spell, command, pcCastChoices, finish, owner);
   if (paladin) return paladin;
   return (
@@ -311,6 +317,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
           : options.length > 0 ? (
           <>
           {desk && <p className={desk.spent ? styles.costAlert : styles.willSpend}>{desk.spent ? "Reaction already spent. Choose a payment to review an exception." : `Also spends ${desk.name}’s reaction.`}</p>}
+          {used.map(text => <p key={text} className={styles.costAlert}>{text}</p>)}
           {!desk && <WizardCastOptions sheet={sheet} spell={spell} choices={options} brief={rules?.brief} locked={command.locked || timing} cast={cast} />}
           <div ref={listRef} role="group" aria-labelledby={useLabelId} className={styles.choices}>
             <span id={useLabelId} className={styles.useLabel}>{options.some(option => "poolId" in option.payment) ? "Use" : "Cast"}</span>

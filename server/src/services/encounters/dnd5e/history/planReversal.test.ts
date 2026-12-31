@@ -127,7 +127,7 @@ function paidTable() {
   function pay(entityId: number, poolId: PcPoolId) {
     const row = t.record({ type: "namedReaction", values: { targetId: entityId - 100 } });
     const before = stand(entityId, poolId);
-    row.sheetUse = { entityId, use: { name: "Guard", spell: false, costs: [] }, pools: [{ poolId, label: poolId, before, after: change(entityId, poolId, 1) }] };
+    row.sheetUse = { entityId, instanceId: entityId - 100, use: { name: "Guard", spell: false, costs: [] }, pools: [{ poolId, label: poolId, before, after: change(entityId, poolId, 1) }] };
     return row;
   }
   /** Commits it as reviewed, and the counters it gives back or takes with it. */
@@ -202,7 +202,7 @@ test("an Overchannel count travels with the slot that paid for it through Undo, 
   const cast = (slot: PcPoolId, overchannel: number) => {
     const action = pay(100, slot);
     const next = wizardPlay({ overchannel });
-    action.wizard = [wizardChange(100, 0, { play, buildRevision: 1 }, next, [], "mark")!];
+    action.wizard = [wizardChange(100, 0, { play, buildRevision: 1 }, next, [], "reaction")!];
     play = next;
     stand();
     return action;
@@ -288,7 +288,7 @@ test("a free deliberate Druid use requires access at both review and commit even
 test("a retained slot still requires permission for its private cast and never enters the pool walk", () => {
   const { context, record, preview } = table();
   const row = record({ type: "namedReaction", values: { targetId: 0 } });
-  row.sheetUse = { entityId: 100, use: { name: "Shield", spell: true, costs: [] }, pools: [] };
+  row.sheetUse = { entityId: 100, instanceId: 0, use: { name: "Shield", spell: true, costs: [] }, pools: [] };
   row.druid = [{ entityId: 100, instanceId: 0, buildRevision: 1, use: "reaction", pools: [],
     before: { spiritHp: 20 }, after: {} }];
   context.druids = new Map([[100, { buildRevision: 1, state: {} }]]);

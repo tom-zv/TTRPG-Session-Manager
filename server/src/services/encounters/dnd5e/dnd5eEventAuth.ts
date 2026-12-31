@@ -239,7 +239,7 @@ const DND5E_EVENT_AUTH_RULES = {
   useDruid: marksReaction,
   useArtificer: marksReaction,
   useWizard: marksReaction,
-  useMark: (context, event) => marksReaction(context, event) && (event.values.quarryId === undefined
+  useCast: (context, event) => marksReaction(context, event) && (event.values.quarryId === undefined
     || context.state.entityStates.some(member => member.instanceId === event.values.quarryId && canBeQuarry(member, event.values.targetId))),
   moveMark: (context, event) => marksReaction(context, event) &&
     context.state.entityStates.some(member => member.instanceId === event.values.quarryId && canBeQuarry(member, event.values.targetId)),

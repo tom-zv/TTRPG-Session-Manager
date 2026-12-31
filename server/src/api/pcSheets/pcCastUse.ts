@@ -1,0 +1,75 @@
+import type { PoolConnection } from "mysql2/promise";
+import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
+import { hauntEffect, winterCast } from "shared/domain/encounters/dnd5e/pcWinterWalker.js";
+import { markCopy, markEffect } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { FOE_SLAYER_LEVEL, hasFoeSlayer } from "shared/domain/encounters/dnd5e/pcRangerFocus.js";
+import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { spentArtificerCharge } from "./artificerCharges.js";
+import { publicRecall, reactionCast } from "./pcReactionCast.js";
+import { reactionPayment, type PaidReaction } from "./pcReactionUse.js";
+import type { PcSheetViewer } from "./pcSheetAccess.js";
+import { readRangerPrintings, type PcSheetRow } from "./pcSheetModel.js";
+import { commandOnLockedSheet } from "./pcSheetService.js";
+
+type CastRequest = Extract<DnD5eEncounterEvent, { type: "useCast" }>["values"];
+
+const castName = (sheet: PcSheet, command: CastRequest["command"]) => command.kind === "castItem" ? command.name
+  : sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId)!.name;
+
+/** What the cast takes of the turn, under its name. Nobody is told what a hidden combatant does. */
+export const castMark = (sheet: PcSheet, command: CastRequest["command"], member: DnD5eEntityState, kind: TurnKind): DnD5eEncounterEvent =>
+  ({ type: "setSpend", values: { targetId: member.instanceId, kind, used: true, ...(!member.hidden && { on: castName(sheet, command) }) } });
+
+/** Pays for the cast and says what it does to the board. The caller has checked the caster, the quarry and `replaces`. */
+export async function payForCast(
+  db: PoolConnection, viewer: PcSheetViewer, member: DnD5eEntityState,
+  { targetId, command, quarryId, replaces }: CastRequest, before: PcSheetRow,
+) {
+  const result = await commandOnLockedSheet(db, viewer, member.templateId, command, { row: before, markLive: true });
+  const { locked, input, row, inventory, currentHp, castLevel, takesConcentration, wizardBoard, winterTempHp, spends } = result;
+  const { authority } = input.context;
+  // Only an item that pays with its own charges changes anything carried.
+  const charge = inventory && command.kind === "castItem" && command.payment.kind === "charges"
+    ? spentArtificerCharge(command.rowId, locked.inventory.items, inventory.items, command.payment.amount) : undefined;
+  if (authority.kind !== "live" || authority.instanceId !== targetId
+    || (inventory && !charge) || wizardBoard || currentHp !== locked.currentHp
+    || (member.tempHp ?? 0) !== authority.vitals.tempHp) throw new Error("The character changed. Review the cast and try again.");
+  const { currentHp: hp, exhaustion, conditions } = member;
+  if (takesConcentration && pcIncapacitated({ currentHp: hp, exhaustion: exhaustion ?? 0, conditions: conditions ?? [] })) {
+    throw new Error("A character who cannot concentrate cannot cast this.");
+  }
+  // The locked cast decides whether anything ends, not the request.
+  if (!takesConcentration && (replaces || quarryId !== undefined)) throw new Error(quarryId === undefined ? "This cast ends no concentration." : "Only Hunter's Mark takes a quarry.");
+  // A quarry off the board leaves a concentration that is no mark to the table, as an ordinary cast does.
+  let effect: EffectChange | undefined = replaces && { type: "endConcentration", instanceId: targetId };
+  const copy = command.kind === "cast" ? markCopy(input.huntersMarks, command) : undefined;
+  if (quarryId === undefined) {
+    if (copy && command.kind === "cast" && !command.noQuarry) throw new Error("Choose a quarry, or say that it is not on the board.");
+  } else {
+    if (!copy || command.kind !== "cast" || castLevel === undefined) throw new Error("Only Hunter's Mark takes a quarry.");
+    const slayer = !!before.build?.classes.some(entry => entry.level >= FOE_SLAYER_LEVEL) && hasFoeSlayer(before.build, await readRangerPrintings(db));
+    effect = { type: "apply", source: targetId, preset: markEffect(castLevel, copy.printing, slayer ? "1d10" : "1d6", !!winterCast(input, command)), targets: [{ instanceId: quarryId }],
+      cast: { name: "huntersMark", printing: copy.printing }, ...(replaces && { concentration: "replace", replaces }) };
+  }
+  const events: DnD5eEncounterEvent[] = [];
+  if (spends) events.push(castMark(input, command, member, spends));
+  if (effect) events.push({ type: "effect", values: effect });
+  if (winterTempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp: winterTempHp } });
+  // An operation has to change the board. The sheet's own cast pays for one that does not.
+  if (!events.length) throw new Error("This cast changes nothing on the board. Review it and try again.");
+  // The board shows the form beside the spell it lasts for, so without a mark there it stays at the table.
+  const form: EffectChange | undefined = quarryId !== undefined && command.kind === "cast" && command.winter?.haunt !== undefined
+    ? { type: "apply", source: targetId, preset: hauntEffect, targets: [{ instanceId: targetId }] } : undefined;
+  const { pools, costs } = reactionPayment(result, command.kind === "cast" ? command.payment : undefined);
+  if (charge && command.payment.kind === "charges") costs.push({ kind: "pool", label: "Charge", amount: command.payment.amount });
+  const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
+  const reaction: PaidReaction = {
+    use: { name: castName(input, command), spell: true, costs, ...(spends !== "reaction" && { took: spends ?? null }), ...publicRecall(cast) },
+    pools, ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
+  };
+  return { events, effect, form, after: row, takesConcentration, payment: { kind: "reaction" as const, reaction } };
+}

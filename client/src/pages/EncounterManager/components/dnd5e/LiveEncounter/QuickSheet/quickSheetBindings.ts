@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { calculatePcSheetPreview, previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js";
 import { catalogSpellRef } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
@@ -11,7 +11,7 @@ import type { BoardReaction } from "../boardReaction.js";
 import type { MarkMoveRequest } from "../../../../services/dnd5e/Actions/CombatActions.js";
 import type { UseAnswer } from "../useNamedUses.js";
 import type { PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
-import { endsConcentration } from "shared/domain/encounters/dnd5e/pcConcentration.js";
+import { castTiming, endsConcentration } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
 import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
@@ -39,6 +39,12 @@ const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
   "paladin", "druid", "artificer", "wizard", "wizardVolume", "warcraft", "primalBeast",
   "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot", "exchangePool",
 ];
+
+/** Whether a cast takes its price and nothing else. One that also changes gear or HP is paid on the sheet, and its mark is made by hand. */
+function paysAlone(sheet: PcSheet, command: PcSheetCommand, rules: PcCastRules) {
+  const plan = previewPcSheetCommand(sheet, command, rules);
+  return plan.ok && !plan.change.items && plan.change.currentHp === undefined;
+}
 
 /** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
 const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "primalBeast", "druid", "artificer", "wizard", "wizardVolume", "warcraft", "spendPool", "cast", "castItem", "spendCharge", "answerRecovery", "convertSlot", "exchangePool"];
@@ -279,9 +285,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity, reaction?.spent);
-  const { hunt, sendMark } = reaction ?? {};
+  const { hunt, sendCast } = reaction ?? {};
   const { resolve } = useSpellResolver({
-    enabled: !!data && !!hunt?.marked && data.calculated.spells.some(row => !row.details),
+    enabled: !!data && !!reaction && (data.calculated.spells.some(row => !row.details?.castingTime) || data.calculated.itemSpells.length > 0),
   });
   const { run: runSheet, refresh, latest } = sheet;
 
@@ -386,9 +392,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       druidBoard: bound && !!reaction?.sendDruid,
       retired: onRetired,
       reactions,
-      markBoard: bound ? { quarries: [], ...hunt, ...(sendMark && {
+      markBoard: bound ? { quarries: [], ...hunt, ...(sendCast && {
         cast: async (command, quarryId, replaces) =>
-          await held("cast") ?? settle(() => sendMark({ command, quarryId, ...(replaces && { replaces }) })),
+          await held("cast") ?? settle(() => sendCast({ command, quarryId, ...(replaces && { replaces }) })),
       }) } : undefined,
       wizardBoard: bound && !!reaction?.sendWizard && !reaction.barred,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
@@ -399,18 +405,20 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         if (refusal) return refusal;
         let send;
         const rules: PcCastRules = { catalog: spell => resolve(catalogSpellRef(spell)) };
-        const ending = command.kind === "cast" && endsConcentration(liveSheet, command, rules) ? command : undefined;
-        const rimed = command.kind === "cast" && command.winter && command.winter.tempHp?.choice !== "keep" ? command : undefined;
+        const cast = bound && sendCast && (command.kind === "cast" || command.kind === "castItem") ? command : undefined;
+        // The temporary HP of a Winter Walker's cast is the board's to give.
+        const rimed = cast?.kind === "cast" && cast.winter && cast.winter.tempHp?.choice !== "keep";
         if (requiresWizardBoard(liveSheet, command)) {
           const dispatch = reaction?.sendWizard;
           if (!bound || !dispatch) return PAUSED;
           send = () => dispatch(command);
         // The board holds the mark, so it ends there together with the payment.
-        } else if (bound && sendMark && hunt?.marked && ending) {
-          send = () => sendMark({ command: ending, replaces: hunt.held });
-        // So do the temporary HP of a Winter Walker's cast. Keeping what is there leaves nothing for the board to do.
-        } else if (bound && sendMark && rimed) {
-          send = () => sendMark({ command: rimed });
+        } else if (cast && sendCast && hunt?.marked && endsConcentration(liveSheet, cast, rules)) {
+          send = () => sendCast({ command: cast, replaces: hunt.held });
+        // So is what a cast takes of the turn.
+        } else if (cast && sendCast && castTiming(liveSheet, cast, rules)?.spends
+          && (cast.kind === "castItem" || rimed || paysAlone(liveSheet, cast, rules))) {
+          send = () => sendCast({ command: cast });
         }
         if (command.kind === "artificer" && authority.kind === "live" && artificerReactionName(command.action)) {
           const dispatch = reaction?.sendArtificer;

@@ -191,6 +191,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
     // Whoever kept their own left no event, so the row reads the same with or without one.
     if (actionUse.grantsTempHp) labels.add("Temporary HP");
   }
+  if (action.sheetUse && !actionUse) labels.add(reactionUseText(action.sheetUse.use));
   let added = 0;
   // What a defense stopped in a use is the GM's. A player reads the damage that was dealt.
   const paired = gm && !!actionUse?.steps.some(({ damage }) => damage.length);
@@ -220,16 +221,16 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "stabilize": if (exact) labels.add("Stabilized"); break;
       case "setSpend": {
         // The mark of a use is part of it, and says nothing about whose it was.
-        if (actionUse) break;
-        const { kind, used, targetId } = event.values;
+        if (actionUse || action.sheetUse) break;
+        const { kind, used, targetId, on } = event.values;
         // Only the reaction of a creature is on every board.
         if (!gm && !own && !seesSpend({ isGm: false, userId: undefined }, kind,
           { role: action.participants.find(row => row.instanceId === targetId)?.role ?? "creature" })) return null;
         // One mark of maybe several, so it does not say what is left.
-        labels.add(`${spendLabel(kind)} ${used ? "marked" : "mark cleared"}`);
+        labels.add(on ? `${on} · ${spendLabel(kind)}` : `${spendLabel(kind)} ${used ? "marked" : "mark cleared"}`);
         break;
       }
-      case "namedReaction": labels.add(action.sheetUse ? reactionUseText(action.sheetUse.use) : "Reaction used"); break;
+      case "namedReaction": if (!action.sheetUse) labels.add("Reaction used"); break;
       case "setConditions": labels.add("Conditions updated"); break;
       case "effectChange":
         // A turn that only asked the GM for damage has its ordinary row, for everyone. So has the hit that felled a
@@ -392,12 +393,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
   };
   const poolsOf: Reading["poolsOf"] = ({ preview, targets, pools }) => {
     // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
-    const owners = new Map(targets.flatMap(({ sheetUse, actionUse, appliedEvents }): [number, number][] => {
-      if (!sheetUse) return [];
-      if (actionUse) return [[sheetUse.entityId, actionUse.request.intent.actor.instanceId]];
-      return appliedEvents.flatMap((event): [number, number][] =>
-        event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : []);
-    }));
+    const owners = new Map(targets.flatMap(({ sheetUse }): [number, number][] => sheetUse ? [[sheetUse.entityId, sheetUse.instanceId]] : []));
     for (const target of targets) for (const change of target.beasts ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);

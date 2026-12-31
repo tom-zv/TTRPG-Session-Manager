@@ -15,6 +15,7 @@ import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/e
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { beast, druidFixture } from "shared/domain/encounters/dnd5e/pcDruid/fixture.testSupport.js";
 import { beastMaster, companion, drakewarden, rangerFixture } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { turnLabel } from "src/test/turnLabel.js";
@@ -241,27 +242,26 @@ describe("Hunter's Mark on the board", () => {
     await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Goblin");
     await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
     await waitFor(() => expect(asked()).toHaveLength(1));
-    expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [{ type: "useMark", values: { targetId: 0, quarryId: 1,
+    expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [{ type: "useCast", values: { targetId: 0, quarryId: 1,
       command: { kind: "cast", sourceId: "source", spellId: "mark", payment: { kind: "freeUse" } } } }] });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Hunter's Mark" })).toBeNull());
     expect(commands).toEqual([]);
   });
 
-  test("a quarry off the board pays on the sheet alone", async () => {
+  test("a quarry off the board pays there without a mark on anyone", async () => {
     liveRanger();
     const user = userEvent.setup();
-    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
-      commands.push(await request.json() as PcSheetCommand);
-      return json(served);
-    }));
+    socket().autoAck("encounter:request", () => ({ success: true }));
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     const dialog = await castDialog(user, "Hunter's Mark");
     await user.selectOptions(dialog.getByRole("combobox", { name: /Quarry/ }), "Not on the board");
     expect(dialog.getByText("Pays for the cast. The board shows no mark.")).toBeVisible();
     await user.click(dialog.getByRole("button", { name: /Level 1 slot/ }));
-    await waitFor(() => expect(commands).toMatchObject([{ kind: "cast", noQuarry: true, payment: { kind: "slot" } }]));
-    expect(asked()).toEqual([]);
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    const [{ type, values }] = (asked()[0][0] as { requestedEvents: { type: string; values: object }[] }).requestedEvents;
+    expect([type, values]).toMatchObject(["useCast", { command: { kind: "cast", noQuarry: true, payment: { kind: "slot" } } }]);
+    expect(values).not.toHaveProperty("quarryId");
   });
 
   test.each([390, 1440])("a Winter Walker's roll and form go to the board with the mark, and new temporary HP asks again at %i px", async width => {
@@ -289,7 +289,7 @@ describe("Hunter's Mark on the board", () => {
     await user.selectOptions(dialog.getByRole("combobox", { name: /Temporary HP/ }), "Replace with new 11");
     await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
     await waitFor(() => expect(asked()).toHaveLength(1));
-    expect(asked()[0][0]).toMatchObject({ baseVersion: 5, requestedEvents: [{ type: "useMark", values: { targetId: 0, quarryId: 1,
+    expect(asked()[0][0]).toMatchObject({ baseVersion: 5, requestedEvents: [{ type: "useCast", values: { targetId: 0, quarryId: 1,
       command: { winter: { roll: 6, tempHp: { choice: "replace", over: 12 } } } } }] });
     expect(commands).toEqual([]);
   });
@@ -300,10 +300,6 @@ describe("Hunter's Mark on the board", () => {
     joinState.entityStates[0].tempHp = 3;
     const user = userEvent.setup();
     socket().autoAck("encounter:request", () => ({ success: true }));
-    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
-      commands.push(await request.json() as PcSheetCommand);
-      return json(served);
-    }));
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     for (const choice of ["Keep existing 3", "Replace with new 11"]) {
@@ -314,9 +310,8 @@ describe("Hunter's Mark on the board", () => {
       await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Hunter's Mark" })).toBeNull());
     }
-    expect(commands).toMatchObject([{ noQuarry: true, winter: { roll: 6, tempHp: { choice: "keep", over: 3 } } }]);
-    expect(asked()).toHaveLength(1);
-    expect(asked()[0][0]).toMatchObject({ requestedEvents: [{ type: "useMark", values: { targetId: 0, command: { noQuarry: true, winter: { roll: 6, tempHp: { choice: "replace", over: 3 } } } } }] });
+    expect(asked().map(([request]) => request)).toMatchObject((["keep", "replace"] as const).map(choice =>
+      ({ requestedEvents: [{ type: "useCast", values: { targetId: 0, command: { noQuarry: true, winter: { roll: 6, tempHp: { choice, over: 3 } } } } }] })));
   });
 
   test("a refused answer about temporary HP that a hit has since changed is asked again in the same dialog", async () => {
@@ -325,10 +320,7 @@ describe("Hunter's Mark on the board", () => {
     joinState.entityStates[0].tempHp = 23;
     const user = userEvent.setup();
     const message = "Your temporary HP changed. Choose again whether to keep or replace it.";
-    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
-      commands.push(await request.json() as PcSheetCommand);
-      return commands.length > 1 ? json(served) : json({ message, reason: "stale", domain: "play", sheet: served }, 409);
-    }));
+    socket().autoAck("encounter:request", () => asked().length > 1 ? { success: true } : { success: false, error: message });
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     const dialog = await castDialog(user, "Hunter's Mark");
@@ -342,10 +334,48 @@ describe("Hunter's Mark on the board", () => {
     expect(await dialog.findByRole("option", { name: "Keep existing 3" })).toBeInTheDocument();
     expect(dialog.getByRole("combobox", { name: /Temporary HP/ })).toHaveValue("");
     await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
-    expect(commands).toHaveLength(1);
+    expect(asked()).toHaveLength(1);
     await user.selectOptions(dialog.getByRole("combobox", { name: /Temporary HP/ }), "Keep existing 3");
     await user.click(dialog.getByRole("button", { name: /Favored Enemy/ }));
-    await waitFor(() => expect(commands).toMatchObject([{ winter: { tempHp: { over: 23 } } }, { winter: { tempHp: { over: 3 } } }]));
+    await waitFor(() => expect(asked().map(([request]) => request)).toMatchObject([23, 3].map(over =>
+      ({ requestedEvents: [{ values: { command: { winter: { tempHp: { over } } } } }] }))));
+  });
+
+  test.each([390, 1440])("a bonus action spell says what the bonus action went on, asks nothing and is cast on the board at %i px", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    liveRanger();
+    const details = (castingTime: string) => ({ castingTime, range: "60 feet", components: "V", duration: "Instantaneous", paragraphs: [] });
+    const spells = served.calculated.spells;
+    for (const rows of [spells, served.build.spellSources[0].spells]) Object.assign(rows.find(row => row.name === "Bless")!, { name: "Healing Word", details: details("1 bonus action") });
+    joinState.spends = spend(joinState, joinState.entityStates[0], "bonus", "Lay on Hands");
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await castDialog(user, "Healing Word");
+    expect(dialog.getByText("Bonus action already used: Lay on Hands")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: /Level 1 slot/ }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({ baseVersion: 4, requestedEvents: [{ type: "useCast", values: { targetId: 0, command: { spellId: "bless", payment: { kind: "slot" } } } }] });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Healing Word" })).toBeNull());
+    expect(commands).toEqual([]);
+  });
+
+  test("a spell that takes longer than a turn stays on the sheet", async () => {
+    liveRanger();
+    for (const rows of [served.calculated.spells, served.build.spellSources[0].spells]) {
+      Object.assign(rows.find(row => row.name === "Bless")!, { name: "Vigil", details: { castingTime: "10 minutes", range: "Self", components: "V", duration: "Instantaneous", paragraphs: [] } });
+    }
+    const user = userEvent.setup();
+    recordCommands();
+    server.use(http.get("/api/dnd5e/pc-options/:id", () => HttpResponse.json({ error: "Not found" }, { status: 404 })));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await user.click(await screen.findByRole("tab", { name: "Spells" }));
+    const dialog = await castDialog(user, "Vigil");
+    await user.click(dialog.getByRole("button", { name: /Level 1 slot/ }));
+    await waitFor(() => expect(commands).toMatchObject([{ kind: "cast", spellId: "bless" }]));
+    expect(asked()).toEqual([]);
   });
 
   test("names what ends, and asks again when that or the quarry changed", async () => {

@@ -23,8 +23,8 @@ export interface DruidChange {
   entityId: number;
   instanceId: number;
   buildRevision: number;
-  /** Deliberate command. A reaction's payment already lives on sheetUse. */
-  use?: "druid" | "reaction" | "wizard" | "mark";
+  /** Deliberate command. A reaction's or a cast's payment already lives on sheetUse. */
+  use?: "druid" | "reaction" | "wizard";
   before: State;
   after: State;
   pools: PoolFact[];

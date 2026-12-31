@@ -8,6 +8,7 @@ import { paladinActions } from "./pcPaladin/reactions.js";
 import { artificerReactions } from "./artificer/rules.js";
 import { pcRecallText } from "./pcSpellRecall.js";
 import { pcCastingRows } from "./pcClassPreparations.js";
+import { spendLabel } from "./combat/turnSpends.js";
 import { spellTiming } from "./pcCastingTime.js";
 import { buildSpellLookup, resolveSpell, type SpellRef, type SpellSummary } from "../../dnd5e/spell.js";
 
@@ -165,8 +166,8 @@ export const reactionCostText = (cost: ReactionCost) => cost.kind === "freeUse" 
   : cost.kind === "slot" ? `${cost.amount} ${cost.label}` : `${cost.label} × ${cost.amount}`;
 
 /** "1 level 1 slot · Reaction used": what a use took, beside its name. */
-export const reactionUseCost = ({ costs, override, spellRecall }: ReactionUse) =>
-  [...costs.map(reactionCostText), ...(spellRecall ? [pcRecallText(spellRecall)] : []), override ? "Reaction stayed used" : "Reaction used"].join(" · ");
+export const reactionUseCost = ({ costs, override, spellRecall, took = "reaction" }: ReactionUse) =>
+  [...costs.map(reactionCostText), ...(spellRecall ? [pcRecallText(spellRecall)] : []), ...(override ? ["Reaction stayed used"] : took ? [`${spendLabel(took)} used`] : [])].join(" · ");
 
 /** "Cast Shield · 1 level 1 slot · Override": a named use for everyone who sees who made it. */
 export const reactionUseText = ({ name, spell, costs, override, spellRecall }: ReactionUse) =>

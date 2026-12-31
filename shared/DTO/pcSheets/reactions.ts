@@ -1,4 +1,4 @@
-import type { SpendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import type { SpendSeen, TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { ArtificerCast } from "./artificer.js";
 import type { PcCastingPayment, PcPoolId, PcRevisions, PcSpellRecall } from "./types.js";
 
@@ -26,6 +26,8 @@ export interface ReactionUse {
   name: string;
   spell: boolean;
   costs: ReactionCost[];
+  /** What a cast from the sheet took of the turn instead, or that it took nothing. Absent: the reaction. */
+  took?: TurnKind | null;
   /** Public die result only. Local spell IDs and payment revisions stay on the sheet. */
   spellRecall?: Pick<PcSpellRecall, "roll" | "slotLevel" | "retained">;
   /** The reaction was spent already. */

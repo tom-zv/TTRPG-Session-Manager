@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { PcInventoryRow, PcItemSpell, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { pcArmorCastingIssue } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
 import { pcItemRequirement } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
+import { castTiming, concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { lostWizardSpell } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
 import { castNeedsConcentration, itemSpellLevel } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { useCatalogCasting } from "../play/SpellActionPreview.js";
@@ -97,7 +97,7 @@ function characterRolls({ rolls, spells }: ItemSpellGroup): string | undefined {
 }
 
 function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGroup; entry: ItemSpellEntry }) {
-  const { sheet, context } = usePcSheetAdapter();
+  const { sheet, context, reactions } = usePcSheetAdapter();
   const command = useCommand();
   const reasonId = useId();
   const left = needs ? undefined : remaining(sheet, group.rowId, spell);
@@ -108,8 +108,12 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
   const verb = direct ? "Use" : "Cast";
   const castable = canRun(context, "castItem") && !(direct && cost.kind === "atWill");
   const level = itemSpellLevel(spell, catalog);
-  const warning = !direct && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
+  const cast = castCommand(sheet, group.rowId, spell);
+  const spends = cast && castTiming(sheet, cast, { catalog })?.spends;
+  const used = spends && reactions?.use ? reactions.used(spends) : undefined;
+  const ends = !direct && castNeedsConcentration(spell, { payment: { kind: "item" }, castLevel: level ?? 0 }, { catalog })
     && concentrationWarning(sheet);
+  const warning = [used, ends].filter(Boolean).join(" · ");
   const blocked = !direct && pcArmorCastingIssue(sheet.calculated);
   const unit = cost.kind === "charges" ? "charges" : "uses";
   const reason = needs ? NEEDS_TEXT[needs]

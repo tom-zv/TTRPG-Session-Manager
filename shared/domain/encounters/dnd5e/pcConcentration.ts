@@ -1,5 +1,5 @@
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { chosenCasting, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
+import { chosenCasting, itemCastSpell, itemSpellLevel, pcCastTiming, replacesConcentration, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
 import { wizardCastingTime } from "./pcWizard/cast.js";
 
 /** The reminder on a cast that needs concentration, while the board holds another. */
@@ -7,9 +7,20 @@ export function concentrationWarning({ context: { authority } }: PcSheet) {
   return authority.kind === "live" && authority.combat.isConcentrating ? "End the previous concentration effect on the combat board" : undefined;
 }
 
+/** How this cast from the sheet or from an item goes, by its printing, payment and choices. Undefined for any other command,
+ * and for an item that gives the effect of a spell without casting it. */
+export function castTiming(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules): PcCastTiming | undefined {
+  if (command.kind === "castItem") {
+    const spell = !sheet.inventory.items.some(row => row.rowId === command.rowId && row.rules?.directMagic) && itemCastSpell(sheet, command);
+    return spell ? pcCastTiming(spell, { payment: { kind: "item" }, castLevel: itemSpellLevel(spell, rules?.catalog) ?? 0 }, rules) : undefined;
+  }
+  if (command.kind !== "cast") return undefined;
+  const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);
+  return spell && wizardCastingTime(sheet, spell, command.payment, command.wizard, chosenCasting(spell, command, rules));
+}
+
 /** Whether this cast would end the caster's concentration. */
 export function endsConcentration(sheet: PcSheet, command: PcSheetCommand, rules?: PcCastRules) {
-  if (command.kind !== "cast") return false;
-  const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);
-  return !!spell && replacesConcentration(wizardCastingTime(sheet, spell, command.payment, command.wizard, chosenCasting(spell, command, rules)));
+  const timing = command.kind === "cast" ? castTiming(sheet, command, rules) : undefined;
+  return !!timing && replacesConcentration(timing);
 }

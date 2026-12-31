@@ -143,6 +143,8 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     }
   }
 
+  /** Whose cast from the sheet this is. */
+  const caster = action.sheetUse?.instanceId;
   // Check intentions against the would-be pre-action board with today's grants.
   // A generated burial belongs to its hit, never to a separate player command.
   for (let index = 0; index < appliedEvents.length; index++) {
@@ -175,15 +177,15 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         if (appliedEvents.length !== 1 || !change.resolved.applications.every(({ source }) => typeof source === "number" && controls(source))) return false;
       } else {
         if (change.kind !== "manual" && change.kind !== "resolution") return false;
-        const paired = action.wizard?.some(row => (row.use === "wizard" || row.use === "mark") && change.affectedIds.includes(row.instanceId)
+        const paired = action.wizard?.some(row => (row.use === "wizard" || caster === row.instanceId) && change.affectedIds.includes(row.instanceId)
           && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
           && appliedEvents.every(other => other === event || ((other.type === "setTempHp" || other.type === "setSpend")
             && other.values.targetId === row.instanceId))
           && row.decisions.some(d => d.before.form || d.after.form));
         // A Winter Walker's cast can also give its caster temporary HP and a form. Each part is judged on its own as well.
-        const cast = action.wizard?.some(row => row.use === "mark" && controls(row.instanceId) && entity(row.instanceId)?.templateId === row.entityId
-          && [...change.affectedIds, ...change.references].includes(row.instanceId)
-          && appliedEvents.every(other => other.type === "effectChange" || (other.type === "setTempHp" && other.values.targetId === row.instanceId)));
+        const cast = caster !== undefined && controls(caster) && entity(caster)?.templateId === action.sheetUse?.entityId
+          && [...change.affectedIds, ...change.references].includes(caster)
+          && appliedEvents.every(other => other.type === "effectChange" || ((other.type === "setTempHp" || other.type === "setSpend") && other.values.targetId === caster));
         if (appliedEvents.length !== 1 && !paired && !cast) return false;
       }
       // Only a new preset requires control of its caster. Existing applications

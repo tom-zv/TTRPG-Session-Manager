@@ -73,9 +73,11 @@ export interface ReviewedDamage {
   outcomes: PreparedDamage["results"];
 }
 
-/** A named reaction and the exact cost it took from the sheet. Private: the counts and IDs are for those who may read it. */
+/** A named reaction or a cast, and the exact cost it took from the sheet. Private: the counts and IDs are for those who may read it. */
 export interface SheetUse extends PaidReaction {
   entityId: number;
+  /** The copy that the sheet was bound to. */
+  instanceId: number;
 }
 
 /** Server-only. appliedEvents includes generated consequences in canonical replay order. */

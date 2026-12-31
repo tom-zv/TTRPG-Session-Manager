@@ -32,7 +32,7 @@ import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PoolConnection } from "mysql2/promise";
 import { holdsMark, movableMark, moveMark, recordMarkDrop, withoutLostMarks } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { readRelentlessHunters } from "./rangerFocus.js";
-import { payForMark } from "src/api/pcSheets/pcRangerUse.js";
+import { payForCast } from "src/api/pcSheets/pcCastUse.js";
 import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
 import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
@@ -380,9 +380,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.pcAuthority = result.pcAuthority;
             return;
         }
-        const sheetUse = events.find(event => event.type === "useWizard" || event.type === "useMark" || event.type === "useDruid" || event.type === "useArtificer");
+        const sheetUse = events.find(event => event.type === "useWizard" || event.type === "useCast" || event.type === "useDruid" || event.type === "useArtificer");
         if (sheetUse && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
-            throw new Error("Review the current board and submit this sheet action separately.");
+            throw new Error(sheetUse.type === "useCast" ? "The board changed meanwhile. Nothing was spent. Look again before you cast this."
+                : "Review the current board and submit this sheet action separately.");
         }
         const move = events.find(event => event.type === "moveMark");
         if (move && (events.length !== 1 || !running || !await this.unchangedSince(baseVersion))) {
@@ -435,7 +436,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "useReaction" || event.type === "moveMark") instanceIds.add(event.values.targetId);
-            if (event.type === "useWizard" || event.type === "useMark" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
+            if (event.type === "useWizard" || event.type === "useCast" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "reviewDamage") {
                 const { source, recipients } = event.values;
@@ -505,17 +506,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (!this.transaction || !this.campaign?.active || !this.pcAuthority?.isBound(member.templateId, member.instanceId)
                 || member.inGrave || member.inReserve) throw new Error("Use the character's active, bound copy.");
             const viewer = { isGm: this.isGm, userId: user.id, campaignId: this.campaign.id };
-            if (sheetUse.type === "useMark") {
+            const effects = normalizeEffects(rosterState(this.state));
+            const held = heldConcentration(effects, member.instanceId);
+            if (sheetUse.type === "useCast" && (sheetUse.values.quarryId !== undefined || sheetUse.values.replaces)) {
                 // The player saw what this cast ends. Refuse to end anything else.
-                const { targetId, quarryId, replaces, command } = sheetUse.values;
-                const effects = normalizeEffects(rosterState(this.state));
-                const held = heldConcentration(effects, targetId);
-                // Off the board it can still bring temporary HP. Then only a mark of its own stands in the way.
-                const apart = quarryId === undefined && !replaces && !!command.winter && !holdsMark(effects, held);
-                if (!apart && (held.manual || held.applications.length ? !replaces || !sameConcentration(held, replaces) : replaces)) {
+                const { quarryId, replaces } = sheetUse.values;
+                if (held.manual || held.applications.length ? !replaces || !sameConcentration(held, replaces) : replaces) {
                     throw new Error("Concentration changed. Choose again.");
                 }
-                if (!apart && quarryId === undefined && !holdsMark(effects, held)) throw new Error("There is no mark to replace.");
+                if (quarryId === undefined && !holdsMark(effects, held)) throw new Error("There is no mark to replace.");
             }
             const before = this.pcAuthority.commandRow(member);
             const paid = sheetUse.type === "useDruid"
@@ -523,14 +522,18 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 : sheetUse.type === "useWizard"
                 ? await payForWizard(this.transaction as PoolConnection, viewer, member, sheetUse.values, before,
                     rosterState(this.state).effects)
-                : sheetUse.type === "useMark"
-                ? await payForMark(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
+                : sheetUse.type === "useCast"
+                ? await payForCast(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
+            // A mark ends on its board, and only when the player saw that it does.
+            if (sheetUse.type === "useCast" && "takesConcentration" in paid && paid.takesConcentration && !paid.effect && holdsMark(effects, held)) {
+                throw new Error("Concentration changed. Choose again.");
+            }
             if ("effect" in paid && paid.effect) this.effect = this.resolveEffect(paid.effect);
-            const ownEffect = (event: DnD5eEncounterEvent) => sheetUse.type === "useMark" && event.type === "effect";
-            if (sheetUse.type === "useMark") this.authorizeMark(paid.events.filter(ownEffect), sheetUse.values.targetId, user);
+            const ownEffect = (event: DnD5eEncounterEvent) => sheetUse.type === "useCast" && event.type === "effect";
+            if (sheetUse.type === "useCast") this.authorizeMark(paid.events.filter(ownEffect), sheetUse.values.targetId, user);
             for (const event of paid.events) if (!ownEffect(event)) this.authorizeEvent(event, user);
-            if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, ...paid.payment.reaction };
+            if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, instanceId: member.instanceId, ...paid.payment.reaction };
             this.pcAuthority.stageCommand(member, before, paid.after, paid.payment);
             this.sheetEvents = paid.events;
             if ("form" in paid) this.markForm = paid.form;
@@ -767,7 +770,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const { changed, after, ...paid } = await this.payForReaction(transaction as PoolConnection,
             { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request, before);
         if (changed) pcAuthority.stageCommand(member, before, after, { kind: "reaction", reaction: paid });
-        this.paidReaction = { entityId: member.templateId, ...paid };
+        this.paidReaction = { entityId: member.templateId, instanceId: member.instanceId, ...paid };
     }
 
     /** A player's request says nothing about reminders and is never refused over one. */
@@ -776,7 +779,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
-        if (requested.type === "useWizard" || requested.type === "useMark" || requested.type === "useDruid" || requested.type === "useArtificer") {
+        if (requested.type === "useWizard" || requested.type === "useCast" || requested.type === "useDruid" || requested.type === "useArtificer") {
             if (!this.sheetEvents?.length) throw new Error("Missing live sheet payment");
             const applied = this.sheetEvents.flatMap(event => this.applyRequested(event));
             if (this.markForm) {

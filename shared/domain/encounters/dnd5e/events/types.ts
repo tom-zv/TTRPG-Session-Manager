@@ -79,9 +79,9 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'useArtificer', { command: Extract<PcSheetCommand, { kind: "artificer" }> }>
   /** The board replays the public consequences only. Spell choices stay on the bound sheet. */
   | TargetedEventBase<'useWizard', { command: WizardLiveCommand }>
-  /** Request only. Casts Hunter's Mark on a quarry, or without one a spell that takes the place of the caster's mark.
-   * `replaces` is the concentration the player saw ending. */
-  | TargetedEventBase<'useMark', { command: Extract<PcSheetCommand, { kind: "cast" }>; quarryId?: number; replaces?: HeldConcentration }>
+  /** Request only. A cast from the sheet or from an item, which marks what it takes of the turn. `quarryId`: whom Hunter's Mark
+   * goes on. `replaces`: the concentration the player saw ending, on a cast that takes the place of the caster's mark. */
+  | TargetedEventBase<'useCast', { command: Extract<PcSheetCommand, { kind: "cast" | "castItem" }>; quarryId?: number; replaces?: HeldConcentration }>
   /** Request only. Moves the caster's own mark once its quarry has fallen. It costs no slot and no use. */
   | TargetedEventBase<'moveMark', { applicationId: number; quarryId: number }>
   // Replay only. Spends the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
@@ -137,11 +137,11 @@ export type DnD5eEncounterEvent =
     correction?: true }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
-export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useWizard' | 'useMark' | 'moveMark' | 'useDruid' | 'useArtificer' }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useWizard' | 'useMark' | 'moveMark' | 'useDruid' | 'useArtificer' | 'addParty' | 'history' | 'reviewDamage' | 'useAction' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
+export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useWizard' | 'useCast' | 'moveMark' | 'useDruid' | 'useArtificer' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'useWizard' | 'useCast' | 'moveMark' | 'useDruid' | 'useArtificer' | 'addParty' | 'history' | 'reviewDamage' | 'useAction' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
-  return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useWizard' && e.type !== 'useMark' && e.type !== 'moveMark' && e.type !== 'useDruid' && e.type !== 'useArtificer';
+  return 'targetId' in e.values && e.type !== 'useReaction' && e.type !== 'useWizard' && e.type !== 'useCast' && e.type !== 'moveMark' && e.type !== 'useDruid' && e.type !== 'useArtificer';
 }
 
 export type GlobalHandlerMap = {
