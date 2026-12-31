@@ -424,14 +424,14 @@ test("The copy joins, starts and deploys its reserve in play, and the first figh
 test("A stale binding is repaired once, with the revision the copy was seeded from", async () => {
   const f = await endedFight();
   await act(f.current, f.gm.user, end);
-  // Bound to a fight that is over, with temporary HP a Wizard form had when that fight opened.
+  // Bound to a fight that is over. The temporary HP are the character's own, so the repair leaves them.
   await dnd5ePool.execute("UPDATE dnd5e.pc_sheets SET bound_encounter_id = ?, bound_instance_id = 0, play = ? WHERE entity_id = ?",
-    [f.source, JSON.stringify({ ...initialPcPlayState(), tempHp: 5, wizards: [{ classId: "w", openingFormAt: 1 }] }), f.mira]);
+    [f.source, JSON.stringify({ ...initialPcPlayState(), tempHp: 5 }), f.mira]);
   const stale = await readPcSheetRow(dnd5ePool, f.mira);
   const id = await f.duplicate();
   const repaired = await readPcSheetRow(dnd5ePool, f.mira);
-  expect(repaired).toMatchObject({ binding: null, carryRevision: stale.carryRevision + 1, play: { tempHp: 0 } });
-  expect((await f.board(id)).entityStates[0]).toMatchObject({ tempHp: 0, pcCarryRevision: repaired.carryRevision });
+  expect(repaired).toMatchObject({ binding: null, carryRevision: stale.carryRevision, play: { tempHp: 5 } });
+  expect((await f.board(id)).entityStates[0]).toMatchObject({ tempHp: 5, pcCarryRevision: repaired.carryRevision });
   await f.duplicate();
   expect(await readPcSheetRow(dnd5ePool, f.mira)).toEqual(repaired);
 });
