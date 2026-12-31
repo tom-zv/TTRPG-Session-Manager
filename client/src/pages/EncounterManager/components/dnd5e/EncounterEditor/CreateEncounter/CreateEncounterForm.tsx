@@ -171,19 +171,24 @@ function SavedElsewhere({ id, name, onOpen, startOver }: {
   </div>;
 }
 
-function CheckList({ campaignId, name, onOpen, startOver }: {
-  campaignId: number; name: string; onOpen: (id: number) => void; startOver: () => void;
+/** After a lost answer: the GM finds the new encounter in the refreshed list, or starts over. */
+export function CheckList({ campaignId, name, except, onOpen, startOver }: {
+  campaignId: number; name: string;
+  /** An encounter that cannot be the new one. */
+  except?: number;
+  onOpen: (id: number) => void; startOver: () => void;
 }) {
   const list = useDnD5eEncounterSummaries(campaignId);
   const ready = list.isFetchedAfterMount && list.isSuccess && list.fetchStatus === "idle";
+  const rows = list.data?.filter(row => row.id !== except) ?? [];
   // The form it replaces had the focus.
   const notice = React.useRef<HTMLParagraphElement>(null);
   React.useLayoutEffect(() => notice.current?.focus(), []);
   return <div className={styles.form}>
     <p ref={notice} tabIndex={-1} role="alert">Creation of {name} is unconfirmed. Check the list before trying again to avoid duplicates.</p>
     {list.isError ? <p role="alert">{list.error.message}</p> : !ready ? <p>Refreshing encounters…</p>
-      : list.data.length === 0 ? <p>No encounters found.</p>
-      : list.data.map(row => <Button key={row.id} onClick={() => onOpen(row.id)}>
+      : rows.length === 0 ? <p>No encounters found.</p>
+      : rows.map(row => <Button key={row.id} onClick={() => onOpen(row.id)}>
         Open #{row.id} · {row.name} · {new Date(row.createdAt).toLocaleString()}
       </Button>)}
     <Button aria-disabled={list.isFetching || undefined}

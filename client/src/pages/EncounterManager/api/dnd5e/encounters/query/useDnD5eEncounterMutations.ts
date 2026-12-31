@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient, type QueryFilters } from "@tanstack/react-query";
+import type { DuplicateEncounterRequest } from 'shared/DTO/encounterDuplicate.js';
 import type { DnD5eEncounterDetails } from 'shared/domain/encounters/dnd5e/encounter.js';
 import type { CreatePayload } from 'src/pages/EncounterManager/types.js';
 import DnD5eEncounterApi from '../dnd5eEncounterApi.js';
@@ -16,6 +17,17 @@ export function useCreateDnD5eEncounter() {
       DnD5eEncounterApi.createEncounter(campaignId, encounter),
     // Not awaited: the caller opens the new encounter without waiting for the list.
     onSuccess: (_, { campaignId }) => { void refreshEncounterLists(queryClient, campaignId); },
+  });
+}
+
+export function useDuplicateDnD5eEncounter() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ sourceId, ...body }: DuplicateEncounterRequest & { sourceId: number }) =>
+      DnD5eEncounterApi.duplicateEncounter(sourceId, body),
+    // Also after a lost reply, which only the list can answer. Not awaited, as for an ordinary creation.
+    onSettled: (_id, _error, { campaignId }) => { void refreshEncounterLists(queryClient, campaignId); },
   });
 }
 

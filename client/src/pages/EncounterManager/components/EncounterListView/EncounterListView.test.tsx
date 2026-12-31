@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { BoardLibrary } from "../dnd5e/Shared/Prep/CompositionLibrary.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
+import type { EncounterDuplicateReview } from "shared/DTO/encounterDuplicate.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -594,4 +595,257 @@ test("leaving a saved encounter and starting another begins with an empty name",
   const name = screen.getByLabelText("Encounter name");
   expect(name).toHaveValue("");
   expect(name).toHaveFocus();
+});
+
+describe("duplicating an ended fight", () => {
+  const siege: DnD5eEncounterSummary = { ...ambush, id: 310, name: "Siege of the mill", phase: "ended" };
+  const RECEIPT = "duplicateEncounter.91.11";
+  const reviewed = (more: Partial<EncounterDuplicateReview> = {}): EncounterDuplicateReview => ({
+    encounterId: siege.id, campaignId: campaign.id, name: siege.name, description: "", location: "",
+    field: [{ name: "Mira", count: 1 }, { name: "Guard", count: 2 }], reserve: [{ name: "Archer", count: 3 }],
+    reminders: [{ text: "Sound the horn", round: 3, repeat: false, count: null, side: "start" }, { text: "Rain", round: 1, repeat: true, count: 12, side: "end" }],
+    review: "first", ...more,
+  });
+  const receipt = () => JSON.parse(sessionStorage.getItem(RECEIPT) ?? "null") as unknown;
+
+  /** `reviews` answers each read in turn, the last one from then on. `reply` answers each POST. */
+  function mill({ reviews = [reviewed()], reply = () => json({ insertId: 777 }, 201), summaries = [siege], selection }: {
+    reviews?: (EncounterDuplicateReview | number)[];
+    reply?: (count: number) => Response | Promise<Response>;
+    summaries?: DnD5eEncounterSummary[];
+    selection?: PlayerSelectionState;
+  } = {}) {
+    const sent: unknown[] = [];
+    const others: string[] = [];
+    let reads = 0;
+    const onOpen = vi.fn();
+    const onCreated = vi.fn();
+    server.use(
+      http.get("/api/dnd5e/encounters/310/duplicate", () => {
+        const next = reviews[Math.min(reads++, reviews.length - 1)];
+        return typeof next === "number" ? apiError(next, "Only an ended fight can be duplicated.") : json(next);
+      }),
+      http.post("/api/dnd5e/encounters/310/duplicate", async ({ request }) => { sent.push(await request.json()); return reply(sent.length); }),
+      http.post("/api/dnd5e/encounters", ({ request }) => { others.push(request.url); return json({ insertId: 1 }); }),
+      http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...siege, id: 777, name: "Copy of Siege of the mill", phase: "setup" }, siege, ambush] })),
+    );
+    const Shown = ({ isShown = true }: { isShown?: boolean }) => <EncounterListView system="dnd5e" campaign={campaign} setSystem={vi.fn()}
+      onOpen={onOpen} onCreated={onCreated} onLibraryCreated={onCreated} list={listed(summaries, selection)} place={useEncounterListPlace()}
+      userId={91} isGm showStats={false} isShown={isShown} />;
+    const view = renderWithProviders(<Shown />, { user: testUser({ id: 91 }) });
+    return { sent, onOpen, onCreated, others, reads: () => reads, show: (isShown: boolean) => view.rerender(<Shown isShown={isShown} />),
+      remount: () => { view.rerender(<></>); view.rerender(<Shown />); }, queryClient: view.queryClient };
+  }
+  const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+    const group = screen.getByRole("button", { name: /^Ended/ });
+    if (group.getAttribute("aria-expanded") === "false") await user.click(group);
+    await user.click(screen.getByRole("button", { name: `More actions for ${siege.name}` }));
+    await user.click(await screen.findByRole("menuitem", { name: "Duplicate…" }));
+    return within(await screen.findByRole("dialog", { name: /^Duplicate / }));
+  };
+  const ready = async (dialog: ReturnType<typeof within>) => {
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Duplicate" })).toBeEnabled());
+    return dialog.getByRole("button", { name: "Duplicate" });
+  };
+
+  test("is offered by click and right click on a fight whose stored phase is ended, also the pinned one, and on no other", async () => {
+    const user = userEvent.setup();
+    const pinned = { ...siege, id: 311, name: "Last stand" };
+    const rows = [siege, ambush, { ...ambush, id: 302, name: "Bridge", phase: "running" as const }, { ...ambush, id: 303, name: "Cave", phase: "setup" as const },
+      // Its label says it is over. Its board does not.
+      { ...ambush, id: 304, name: "Old", phase: null, status: "completed" as const }, pinned];
+    mill({ summaries: rows, selection: { status: "selected", encounter: pinned, summary: pinned, phase: "ended" } });
+    await user.click(screen.getByRole("button", { name: /^Other ended/ }));
+    const offered: string[] = [];
+    for (const { name } of rows) {
+      const more = screen.getByRole("button", { name: `More actions for ${name}` });
+      for (const target of [more, screen.getByRole("button", { name: name === pinned.name ? /as GM/ : new RegExp(`^(Open|Prepare) ${name}$`) })]) {
+        await user.pointer({ target, keys: target === more ? "[MouseLeft]" : "[MouseRight]" });
+        await screen.findByRole("menu");
+        if (screen.queryByRole("menuitem", { name: "Duplicate…" })) offered.push(name);
+        await user.keyboard("{Escape}");
+      }
+    }
+    expect(offered).toEqual([siege.name, siege.name, pinned.name, pinned.name]);
+  });
+
+  test("shows the lineup with its name selected, and Cancel or Escape writes nothing and returns to the row", async () => {
+    const user = userEvent.setup();
+    const { sent, others } = mill();
+    let dialog = await openMenu(user);
+    const field = dialog.getByRole<HTMLInputElement>("textbox", { name: "Encounter name" });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveValue("Copy of Siege of the mill");
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
+    await ready(dialog);
+    expect(within(dialog.getByRole("region", { name: "On the field · 3" })).getAllByRole("listitem").map(item => item.textContent)).toEqual(["Mira", "Guard × 2"]);
+    expect(within(dialog.getByRole("region", { name: "In reserve · 3" })).getByRole("listitem")).toHaveTextContent("Archer × 3");
+    expect(dialog.getByText("This is the lineup as the fight ended. Anyone who fell is back on the field.")).toBeVisible();
+    expect(dialog.getByText("Copied with today’s character sheets and campaign settings. HP changes, initiative, effects and notes stay behind.")).toBeVisible();
+    expect(dialog.getByRole("checkbox", { name: "Bring planned reminders (2)" })).not.toBeChecked();
+    expect(within(dialog.getByRole("list", { name: "Planned reminders" })).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+      "Round 3 · Start of round · Sound the horn", "Round 1 · Initiative 12 · End · Every round · Rain"]);
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    const row = screen.getByRole("button", { name: `More actions for ${siege.name}` }).closest("li");
+    await waitFor(() => expect(row).toContainElement(document.activeElement as HTMLElement));
+
+    // From a right click too.
+    await user.pointer({ target: screen.getByRole("button", { name: `Open ${siege.name}` }), keys: "[MouseRight]" });
+    await user.click(await screen.findByRole("menuitem", { name: "Duplicate…" }));
+    dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() => expect(dialog.getByRole("textbox")).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(row).toContainElement(document.activeElement as HTMLElement));
+    expect(sent).toEqual([]);
+    expect(others).toEqual([]);
+    expect(receipt()).toBeNull();
+  });
+
+  test("one confirmation sends the reviewed choice once and opens the copy plainly", async () => {
+    const user = userEvent.setup();
+    const reply = Promise.withResolvers<void>();
+    const { sent, onOpen, onCreated, others } = mill({ reply: async () => { await reply.promise; return json({ insertId: 777 }, 201); } });
+    const dialog = await openMenu(user);
+    await ready(dialog);
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("textbox"));
+    await user.keyboard("{Enter>3/}{Escape}");
+    await user.dblClick(dialog.getByRole("button", { name: "Duplicate" }));
+    expect(dialog.getByRole("button", { name: "Duplicate" })).toBeDisabled();
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(receipt()).toEqual({ sourceId: 310, sourceName: siege.name, name: "Copy of Siege of the mill" });
+    await act(async () => reply.resolve());
+    await waitFor(() => expect(onOpen.mock.calls).toEqual([[777]]));
+    expect(sent).toEqual([{ campaignId: 11, name: "Copy of Siege of the mill", review: "first", includeReminders: true }]);
+    // Neither arrival step of the other creations, and it waits for its join.
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(others).toEqual([]);
+    expect(receipt()).toMatchObject({ encounterId: 777 });
+  });
+
+  test("an overlong suggestion stays for correction, and its fixed name is what is sent", async () => {
+    const user = userEvent.setup();
+    const name = "🦉".repeat(128);
+    const { sent } = mill({ reviews: [reviewed({ name })] });
+    const dialog = await openMenu(user);
+    await ready(dialog);
+    const field = dialog.getByRole("textbox");
+    expect(field).toHaveValue(`Copy of ${name}`);
+    await user.click(field);
+    await user.keyboard("{Enter}");
+    expect(dialog.getByRole("alert")).toHaveTextContent(/128/);
+    expect(field).toHaveValue(`Copy of ${name}`);
+    expect(sent).toEqual([]);
+    await user.clear(field);
+    await user.type(field, "Owls{Enter}");
+    await waitFor(() => expect(sent).toMatchObject([{ name: "Owls" }]));
+  });
+
+  test("a fight that cannot be copied says why, and broken links hold back only the reminders", async () => {
+    const user = userEvent.setup();
+    const { sent } = mill({ reviews: [409, reviewed({ blocked: "No longer available: Archer." }), reviewed({ remindersBlocked: "Ambush was split." })] });
+    let dialog = await openMenu(user);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Only an ended fight can be duplicated.");
+    await user.click(dialog.getByRole("button", { name: "Check again" }));
+    expect(await dialog.findByText("No longer available: Archer.")).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Duplicate" })).toBeDisabled();
+    await user.type(dialog.getByRole("textbox"), "{Enter}");
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    dialog = await openMenu(user);
+    await user.click(await ready(dialog));
+    expect(sent).toEqual([expect.objectContaining({ includeReminders: false })]);
+  });
+
+  test("a changed fight is read again and needs a second confirmation, with the draft kept", async () => {
+    const user = userEvent.setup();
+    const { sent, onOpen } = mill({
+      reviews: [reviewed(), reviewed({ review: "second", field: [{ name: "Mira", count: 1 }] })],
+      reply: count => count === 1 ? apiError(409, "Changed") : json({ insertId: 777 }, 201),
+    });
+    const dialog = await openMenu(user);
+    await ready(dialog);
+    await user.clear(dialog.getByRole("textbox"));
+    await user.type(dialog.getByRole("textbox"), "Second wave{Enter}");
+    expect(await dialog.findByText("The fight changed. Check the lineup again.")).toBeVisible();
+    await dialog.findByRole("region", { name: "On the field · 1" });
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    expect(dialog.getByRole("textbox")).toHaveValue("Second wave");
+    expect(receipt()).toBeNull();
+    expect(sent).toHaveLength(1);
+    await user.click(await ready(dialog));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith(777));
+    expect(sent).toMatchObject([{ review: "first" }, { review: "second", name: "Second wave" }]);
+  });
+
+  test.each([400, 404])("a %i leaves the draft and no receipt", async status => {
+    const user = userEvent.setup();
+    const { onOpen } = mill({ reply: () => apiError(status, "Refused") });
+    const dialog = await openMenu(user);
+    await user.click(await ready(dialog));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Refused");
+    expect(dialog.getByRole("textbox")).toHaveValue("Copy of Siege of the mill");
+    expect(receipt()).toBeNull();
+    await ready(dialog);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  test.each(["dropped", "500"])("a lost answer (%s) is settled by the GM in the refreshed list and never sent again", async how => {
+    const user = userEvent.setup();
+    const { sent, onOpen, remount } = mill({ reply: () => how === "500" ? apiError(500, "Broken") : HttpResponse.error() });
+    await user.click(await ready(await openMenu(user)));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/unconfirmed/);
+    // The fight itself cannot be its copy.
+    await waitFor(() => expect(dialog.getAllByRole("button", { name: /^Open #/ }).map(row => row.textContent?.match(/#\d+/)?.[0])).toEqual(["#777", "#301"]));
+    expect(onOpen).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: /^Open #777/ }));
+    expect(onOpen.mock.calls).toEqual([[777]]);
+    // It was not joined, so the list still leads back to that one.
+    remount();
+    await user.click(screen.getByRole("button", { name: "Review duplicate" }));
+    await user.click(await screen.findByRole("button", { name: "Open encounter #777" }));
+    expect(onOpen.mock.calls).toEqual([[777], [777]]);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("starting over after a lost answer is explicit and returns to the draft", async () => {
+    const user = userEvent.setup();
+    const { sent } = mill({ reply: () => HttpResponse.error() });
+    const dialog = await openMenu(user);
+    await user.click(await ready(dialog));
+    const back = await dialog.findByRole("button", { name: "Return to draft" });
+    await waitFor(() => expect(back).toBeEnabled());
+    await user.click(back);
+    expect(await dialog.findByRole("textbox")).toHaveValue("Copy of Siege of the mill");
+    await ready(dialog);
+    expect(sent).toHaveLength(1);
+    expect(receipt()).toBeNull();
+  });
+
+  test.each(["left the list", "signed out"])("a late answer opens nothing once the GM %s, and keeps the copy's ID", async how => {
+    const user = userEvent.setup();
+    const reply = Promise.withResolvers<void>();
+    const { onOpen, show, queryClient } = mill({ reply: async () => { await reply.promise; return json({ insertId: 777 }, 201); } });
+    await user.click(await ready(await openMenu(user)));
+    await waitFor(() => expect(receipt()).not.toBeNull());
+    if (how === "signed out") localStorage.setItem("sessionToken", "another");
+    else show(false);
+    await act(async () => reply.resolve());
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    await waitFor(() => expect(receipt()).toMatchObject({ encounterId: 777 }));
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  test("a waiting copy belongs to one account and leaves the other creations free", async () => {
+    sessionStorage.setItem("duplicateEncounter.92.11", JSON.stringify({ sourceId: 310, sourceName: siege.name, name: "Theirs", encounterId: 5 }));
+    const user = userEvent.setup();
+    const { remount } = mill();
+    expect(screen.queryByRole("button", { name: "Review duplicate" })).toBeNull();
+    await user.click(await ready(await openMenu(user)));
+    await waitFor(() => expect(receipt()).toMatchObject({ encounterId: 777 }));
+    remount();
+    expect(screen.getByRole("button", { name: "Review duplicate" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New Encounter" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Encounter library" })).toBeVisible();
+  });
 });

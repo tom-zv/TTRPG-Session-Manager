@@ -16,11 +16,11 @@ import styles from './EncounterListView.module.css';
 import { useKeyboardShortcuts } from 'src/app/contexts/KeyboardShortcutsContext.js';
 import { KeyHint } from 'src/components/KeyboardShortcuts/KeyHint.js';
 import { useDeleteDnD5eEncounter} from '../../api/dnd5e/encounters/query/useDnD5eEncounterMutations.js';
-import { type EncounterPhase, isEncounterPhase, isSupportedSystem, supportedSystems, SystemType } from 'shared/domain/encounters/coreEncounter.js';
+import { type AnySystemEncounterSummary, type EncounterPhase, isEncounterPhase, isSupportedSystem, supportedSystems, SystemType } from 'shared/domain/encounters/coreEncounter.js';
 import Dialog from 'src/components/Dialog/Dialog.js';
 import { ConfirmDialog } from 'src/components/ConfirmDialog/ConfirmDialog.js';
 import { GiCrossedSwords } from 'react-icons/gi';
-import { MdArrowForward, MdBarChart, MdFormatListBulleted, MdLibraryBooks, MdSearch, MdVisibility } from 'react-icons/md';
+import { MdArrowForward, MdBarChart, MdContentCopy, MdFormatListBulleted, MdLibraryBooks, MdSearch, MdVisibility } from 'react-icons/md';
 import { CreateButton } from 'src/components/CreateButton/CreateButton.js';
 import { EmptyState } from 'src/components/EmptyState/EmptyState.js';
 import { HeaderArt } from '../dnd5e/LiveEncounter/HeaderArt.js';
@@ -30,6 +30,8 @@ import { encounterPaths } from 'src/app/campaignSelection.js';
 import type { ActionMenuHandle } from 'src/pages/Compendium/components/ActionMenu/ActionMenu.js';
 import { hasOpenModalDialog } from 'src/services/keyboard/shortcuts.js';
 import { CampaignStatsView } from '../Stats/CampaignStatsView.js';
+import { DuplicateDialog } from './DuplicateDialog.js';
+import { usePendingDuplicate } from '../../api/dnd5e/encounters/query/usePendingDuplicate.js';
 import { EncounterGroups, EncounterMenu, openFocus, type EncounterGroup } from './EncounterGroups.js';
 
 const PHASES: Record<EncounterPhase, string> = { setup: 'In prep', running: 'Running', ended: 'Ended' };
@@ -213,6 +215,11 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
   const deleteTarget = isGm && isShown && !showStats && encounters?.find(e => e.id === deleting);
   if (deleting !== null && !deleteTarget) setDeleting(null);
 
+  /** The ended fight the GM is copying. Not bound to the list: a lost answer is settled without it. */
+  const duplicate = usePendingDuplicate(userId ?? 0, campaign.id);
+  const [duplicating, setDuplicating] = useState<Pick<AnySystemEncounterSummary, 'id' | 'name'> | null>(null);
+  if (duplicating && (!isGm || !isShown || showStats || lost)) setDuplicating(null);
+
   /** Moves focus through the shown encounters, the pinned one first. */
   const moveFocus = (delta: 1 | -1) => {
     const rows = [...listFocus.ref.current?.querySelectorAll<HTMLElement>('[data-list-open]') ?? []]
@@ -348,6 +355,8 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
             <>
               {system === "dnd5e" && userId && <ListLibrary key={userId + "/" + campaign.id}
                 userId={userId} campaignId={campaign.id} onOpen={onOpen} onCreated={onLibraryCreated} />}
+              {duplicate.pending && <Button className={styles.library} icon={<MdContentCopy />}
+                onClick={() => setDuplicating({ id: duplicate.pending!.sourceId, name: duplicate.pending!.sourceName })}>Review duplicate</Button>}
               <CreateButton className={styles.create} onClick={openCreation} title="New Encounter (n)" aria-keyshortcuts="n">
                 {creation.pending ? "Review new encounter" : "New Encounter"}
               </CreateButton>
@@ -380,7 +389,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
         <>
           {selection.status !== 'unavailable' && (
             <PlayersSee selection={selection} onOpen={onOpen} onRetry={retryFrom}
-              onDelete={setDeleting} deletePending={deleteMutation.isPending} />
+              onDuplicate={setDuplicating} onDelete={setDeleting} deletePending={deleteMutation.isPending} />
           )}
 
           <div className={styles.encounterToolbar} role="search" aria-label="Filter encounters">
@@ -439,6 +448,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
               closed={closed}
               onToggle={toggleGroup}
               onOpen={onOpen}
+              onDuplicate={setDuplicating}
               onDelete={setDeleting}
               deletePending={deleteMutation.isPending}
             />
@@ -488,6 +498,9 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
         close={() => setDeleting(null)}
         commit={async review => await deleteMutation.mutateAsync({ id: deleteTarget.id, campaignId: campaign.id, review })
           ? "accepted" : "refused"} />}
+
+      {duplicating && <DuplicateDialog key={`${userId}/${campaign.id}/${duplicating.id}`} source={duplicating} campaignId={campaign.id}
+        duplicate={duplicate} close={() => setDuplicating(null)} onOpen={onOpen} />}
     </div>
   );
 };
@@ -496,12 +509,13 @@ interface PlayersSeeProps {
   selection: Exclude<PlayerSelectionState, { status: 'unavailable' }>;
   onOpen: (encounterId: number) => void;
   onRetry: (part: HTMLElement | null) => void;
+  onDuplicate: (encounter: AnySystemEncounterSummary) => void;
   onDelete: (encounterId: number) => void;
   deletePending: boolean;
 }
 
 /** What the campaign's players see, whatever the filters hide. Opening it as GM changes nobody's board. */
-function PlayersSee({ selection, onOpen, onRetry, onDelete, deletePending }: PlayersSeeProps) {
+function PlayersSee({ selection, onOpen, onRetry, onDuplicate, onDelete, deletePending }: PlayersSeeProps) {
   const ref = useRef<HTMLElement>(null);
   const selected = selection.status === 'selected' ? selection : null;
   const menu = useRef<ActionMenuHandle>(null);
@@ -529,7 +543,7 @@ function PlayersSee({ selection, onOpen, onRetry, onDelete, deletePending }: Pla
             aria-label={`Open ${selected.encounter.name} as GM`} onClick={() => onOpen(selected.encounter.id)}>
             Open as GM <MdArrowForward aria-hidden="true" />
           </button>
-          {selected.summary && <EncounterMenu ref={menu} encounter={selected.summary} openLabel="Open as GM" onOpen={onOpen} onDelete={onDelete} deletePending={deletePending} />}
+          {selected.summary && <EncounterMenu ref={menu} encounter={selected.summary} openLabel="Open as GM" onOpen={onOpen} onDuplicate={onDuplicate} onDelete={onDelete} deletePending={deletePending} />}
         </React.Fragment>
       )}
     </section>

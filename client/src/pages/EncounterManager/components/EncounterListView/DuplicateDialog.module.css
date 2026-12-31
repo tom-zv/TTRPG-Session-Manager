@@ -1,0 +1,39 @@
+.lineup {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem 1.25rem;
+  margin: 1.125rem 0 0.75rem;
+}
+
+.lineup h3 {
+  margin: 0 0 0.25rem;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.lineup ul,
+.reminders {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lineup li {
+  font-size: var(--fs-md);
+}
+
+.said {
+  margin: 0.5rem 0 0;
+  color: #b2c1d4;
+  font-size: var(--fs-sm);
+}
+
+.reminders {
+  margin: 0.5rem 0 0 1.75rem;
+  color: #b2c1d4;
+  font-size: var(--fs-sm);
+}
+
+.reminders li {
+  padding: 0.1875rem 0;
+}

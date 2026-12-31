@@ -21,6 +21,7 @@ import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { PREP_KEYS } from "../api/dnd5e/encounters/prepApi.js";
 import { useDnD5eEncounterDetails, useDnD5eEncounterState } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { usePendingCreation } from "../api/dnd5e/encounters/query/usePendingCreation.js";
+import { usePendingDuplicate } from "../api/dnd5e/encounters/query/usePendingDuplicate.js";
 import { type PlayerSelectionState, useEncounterListState } from "../api/dnd5e/encounters/query/useEncounterListState.js";
 import { GmLiveEncounter } from "./dnd5e/LiveEncounter/GmLiveEncounter.js";
 import { EncounterApiError } from "../api/encounterApi.js";
@@ -158,7 +159,8 @@ const CampaignPrep: React.FC<{
   const [session, setSession] = useState({ token: sessionToken, revision: 0 });
   if (session.token !== sessionToken) setSession({ token: sessionToken, revision: session.revision + 1 });
   const isGm = Boolean(currentUser?.isGm);
-  const { pending, remember } = usePendingCreation(currentUser?.id ?? 0, campaign.id);
+  const creation = usePendingCreation(currentUser?.id ?? 0, campaign.id);
+  const duplicate = usePendingDuplicate(currentUser?.id ?? 0, campaign.id);
   // Only the direct transition from this submission carries permission for its next step: the party of an
   // ordinary encounter, or the setup of one from the library.
   // History, reload and explicit receipt recovery open the saved ID without replaying it.
@@ -180,6 +182,8 @@ const CampaignPrep: React.FC<{
   useCurrentEncounterWatch(isGm ? campaign.id : null);
 
   if (encounterId !== null) {
+    // The creations that wait for a join of this encounter.
+    const joining = [creation, duplicate].filter(({ pending }) => pending?.encounterId === encounterId);
     const step = isShown && arrival?.id === encounterId && arrival.session === session.revision ? arrival.step : undefined;
     return (
       <OpenEncounter
@@ -187,9 +191,9 @@ const CampaignPrep: React.FC<{
         campaign={campaign}
         includeParty={step === "party"}
         onLibraryArrival={step === "library" ? () => setArrival(undefined) : undefined}
-        onJoined={pending?.encounterId === encounterId ? () => {
+        onJoined={joining.length ? () => {
           setArrival(undefined);
-          remember(null);
+          for (const receipt of joining) receipt.remember(null);
         } : undefined}
         selection={list.selection}
         summary={encounters?.find(row => row.id === encounterId && row.campaignId === campaign.id)}

@@ -409,3 +409,29 @@ describe("returning from Notes by keyboard after the focused encounter is gone",
     expect(link()).toHaveFocus();
   });
 });
+
+test("a duplicate waits through a failed join and a reload, and is over once joined, with nothing sent to the board", async () => {
+  const user = userEvent.setup();
+  const key = `duplicateEncounter.${gm.id}.${ASHES}`;
+  sessionStorage.setItem(key, JSON.stringify({ sourceId: 12, sourceName: "Blackwater Ford", name: "Bridge Patrol", encounterId: bridge.id }));
+  const socket = fakeSocket("/encounter");
+  let refused = true;
+  socket.autoAck("encounter:join", () => refused ? { success: false, error: "Unavailable" }
+    : { success: true, encounterState: state(1, { id: bridge.id, phase: "setup", entityStates: [entity({ instanceId: 0, templateId: goblin.templateId })] }) });
+  const enter = async () => {
+    await user.click(await screen.findByRole("button", { name: "Review duplicate" }));
+    await user.click(await screen.findByRole("button", { name: `Open encounter #${bridge.id}` }));
+    await waitFor(() => expect(currentUrl()).toBe(`${LIST}/${bridge.id}`));
+  };
+  const before = open();
+  await enter();
+  await screen.findByRole("button", { name: `Retry joining encounter #${bridge.id}` });
+  expect(sessionStorage.getItem(key)).not.toBeNull();
+  before.unmount();
+  refused = false;
+  open();
+  await enter();
+  await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+  expect(socket.emitsOf("encounter:request")).toEqual([]);
+  expect(writes).toEqual([]);
+});

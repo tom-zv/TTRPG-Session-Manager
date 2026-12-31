@@ -1,6 +1,6 @@
 import { useId, useRef, type Ref } from "react";
 import { GiCrossedSwords } from "react-icons/gi";
-import { MdArrowForward, MdChevronRight, MdDelete, MdEditNote, MdHelpOutline, MdHistory, MdMoreHoriz } from "react-icons/md";
+import { MdArrowForward, MdChevronRight, MdContentCopy, MdDelete, MdEditNote, MdHelpOutline, MdHistory, MdMoreHoriz } from "react-icons/md";
 import type { AnySystemEncounterSummary, EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import { ActionMenu, type ActionMenuHandle, type ActionMenuItem } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import styles from "./EncounterListView.module.css";
@@ -29,12 +29,13 @@ function formatDate(iso: string) {
 
 type RowActions = {
   onOpen: (encounterId: number) => void;
+  onDuplicate: (encounter: AnySystemEncounterSummary) => void;
   onDelete: (encounterId: number) => void;
   deletePending: boolean;
 };
 
 /** The encounter's "⋯". A right click on its row opens it through `ref`, with `openLabel` first. */
-export function EncounterMenu({ encounter, openLabel, onOpen, onDelete, deletePending, ref }: {
+export function EncounterMenu({ encounter, openLabel, onOpen, onDuplicate, onDelete, deletePending, ref }: {
   encounter: AnySystemEncounterSummary;
   openLabel: string;
   ref: Ref<ActionMenuHandle>;
@@ -42,6 +43,9 @@ export function EncounterMenu({ encounter, openLabel, onOpen, onDelete, deletePe
   const remove: ActionMenuItem = {
     label: "Delete encounter…", icon: <MdDelete />, danger: true, disabled: deletePending, onSelect: () => onDelete(encounter.id),
   };
+  // By the stored phase. A fight without one may still be running.
+  const duplicate: ActionMenuItem[] = encounter.phase === "ended"
+    ? [{ label: "Duplicate…", icon: <MdContentCopy />, onSelect: () => onDuplicate(encounter) }] : [];
   return (
     <ActionMenu
       ref={ref}
@@ -49,9 +53,10 @@ export function EncounterMenu({ encounter, openLabel, onOpen, onDelete, deletePe
       icon={<MdMoreHoriz aria-hidden="true" />}
       triggerClassName={styles.more}
       label={`More actions for ${encounter.name}`}
-      items={[remove]}
+      items={[...duplicate, { ...remove, ruleBefore: duplicate.length > 0 }]}
       itemsAtPointer={[
         { label: openLabel, icon: <MdArrowForward />, onSelect: () => onOpen(encounter.id) },
+        ...duplicate,
         { ...remove, ruleBefore: true },
       ]}
     />
