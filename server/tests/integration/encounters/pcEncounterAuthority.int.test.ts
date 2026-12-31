@@ -1229,7 +1229,8 @@ test("starting HP replaces only current HP on a prepared board and may cross zer
   const before = await board.stored();
   await board.apply(await review(board, { 0: 15, 1: 0 }));
   const after = await board.stored();
-  expect(after.entityStates[0]).toEqual({ ...before.entityStates[0], currentHp: 15 });
+  // Their turn begins with the fight.
+  expect(after.entityStates[0]).toEqual({ ...before.entityStates[0], currentHp: 15, lastStart: 1 });
   // A caster who opens at 0 is not concentrating.
   expect([before, after].map(state => state.effects?.applications.length)).toEqual([1, 0]);
   expect(after.entityStates[1]).toMatchObject({ currentHp: 0, deathSaveSuccesses: 0, deathSaveFailures: 0 });
