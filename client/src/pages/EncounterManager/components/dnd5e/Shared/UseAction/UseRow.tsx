@@ -20,9 +20,9 @@ type Own = NonNullable<RowDraft["results"]>[number];
 export function UseRow({ form, rows, resolved, told, repeat, first, number, save }: {
   form: Form; rows: RowDraft[]; resolved?: ResolvedRow; told?: Outcome; repeat?: boolean; first: boolean; number?: number; save?: { detail: string; dice?: D20 };
 }) {
-  const { cast, use, scale, isGm } = form;
+  const { rules, use, scale, isGm } = form;
   const [row] = rows;
-  const { test, results } = cast.steps[row.step];
+  const { test, results } = rules.steps[row.step];
   const [adjusting, setAdjusting] = useState(false);
   const attack = test?.kind === "attack";
   const name = `${form.nameOf(row.target)}${number ? ` ${number}` : ""}`;
@@ -47,7 +47,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   // Darts and other rows of one step are one hit on their target, so they have one ruling.
   const ruled = attack ? rows : same;
   const dice = save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack } : undefined);
-  const extra = takesExtra(cast.steps[row.step], outcome) ? row.extra ?? [] : [];
+  const extra = takesExtra(rules.steps[row.step], outcome) ? row.extra ?? [] : [];
   const extraName = (at: number, what = "") => `Extra damage${what}${extra.length > 1 ? ` ${at + 1}` : ""} for ${name}`;
   const notes = first ? form.notes.filter(note => note.step === row.step && note.instanceId === row.target) : [];
   const refused = first && form.refusedAt === row.target ? form.stored.refused : undefined;
@@ -117,7 +117,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         change={text => change({ extra: extra.map((entry, place) => place === at ? { ...entry, text } : entry) })}>
         <TypeSelect name={extraName(at, " type")} value={part.damageType} none="No type" change={damageType => change({ extra: extra.map((entry, place) => place === at ? { ...entry, damageType } : entry) })} />
       </AmountLine>)}
-      {adjusting && takesExtra(cast.steps[row.step], outcome) && <Button variant="ghost" size="sm" icon={<FiPlus />} onClick={() => change({ extra: [...extra, { text: "" }] })}>Extra damage</Button>}
+      {adjusting && takesExtra(rules.steps[row.step], outcome) && <Button variant="ghost" size="sm" icon={<FiPlus />} onClick={() => change({ extra: [...extra, { text: "" }] })}>Extra damage</Button>}
     </div>}
     {told?.text && <p className={s.result}>{told.text}</p>}
     {(refused ?? told?.issue) && <p className={s.warn} role="alert" {...refused && { "data-refused": true, tabIndex: -1 }}>{refused ?? told?.issue}</p>}

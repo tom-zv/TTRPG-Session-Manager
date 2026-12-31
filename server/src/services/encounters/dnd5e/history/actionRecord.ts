@@ -4,7 +4,7 @@ import type { PublicIdentity } from "shared/domain/encounters/dnd5e/publicIdenti
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { KeptPool } from "shared/DTO/encounterHistory.js";
-import type { CastTest } from "shared/domain/dnd5e/spellCast.js";
+import type { UseTest } from "shared/domain/dnd5e/useRules.js";
 import type { UseActionRequest, UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { PaidReaction } from "src/api/pcSheets/pcReactionUse.js";
@@ -120,7 +120,7 @@ export interface NewAction extends ActionRun, EncounterOperation {
     /** What it rested on beyond what its events write. */
     observed: { read: string[]; write: string[] };
     /** In order, with the reviewed damage of each. `hit`: which of those an attack dealt. Absent where it dealt none, and on older records. */
-    steps: { step: number; test: CastTest["kind"] | null; rows: { targetId: number; outcome?: UseOutcome; hit?: number }[]; damage: ReviewedDamage[] }[];
+    steps: { step: number; test: UseTest["kind"] | null; rows: { targetId: number; outcome?: UseOutcome; hit?: number }[]; damage: ReviewedDamage[] }[];
   };
   /** Exact sheet counters changed by a reaction or action. */
   sheetUse?: SheetUse;

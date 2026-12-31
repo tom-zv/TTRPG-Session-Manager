@@ -4,7 +4,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { linked, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import type { ActiveCast } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { ActiveUse } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { PcBuild, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
@@ -16,7 +16,7 @@ import { commandOnLockedSheet } from "./pcSheetService.js";
 
 const POLYMORPH = "Polymorph";
 
-export function shapeEffect(id: number, active?: ActiveCast): Extract<EffectChange, { type: "apply" }> {
+export function shapeEffect(id: number, active?: ActiveUse): Extract<EffectChange, { type: "apply" }> {
   return {
     type: "apply", source: id, targets: [{ instanceId: id }], ...(active && { active }),
     preset: { name: POLYMORPH, concentration: true, endsWhen: ["sourceDead", "sourceIncapacitated"],
@@ -25,7 +25,7 @@ export function shapeEffect(id: number, active?: ActiveCast): Extract<EffectChan
 }
 
 /** The board says when this Polymorph is over, as for any cast of it. What is left of its temporary HP goes with the form. */
-async function shapeCast(db: PoolConnection, viewer: PcSheetViewer, build: PcBuild, spellId: PcSpellId, castLevel: number): Promise<ActiveCast | undefined> {
+async function shapeCast(db: PoolConnection, viewer: PcSheetViewer, build: PcBuild, spellId: PcSpellId, castLevel: number): Promise<ActiveUse | undefined> {
   const listed = build.spellSources.flatMap(source => source.spells).find(row => row.id === spellId);
   const row = listed?.spellId && await fetchSpellById(db, listed.spellId, viewer);
   if (!row) return;

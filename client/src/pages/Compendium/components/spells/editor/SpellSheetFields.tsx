@@ -1,5 +1,5 @@
 import React from "react";
-import { castTags } from "shared/domain/dnd5e/spellCastText.js";
+import { castTags } from "shared/domain/dnd5e/spellTags.js";
 import { capitalize } from "src/utils/text.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
 import { commitParse } from "../../sheetEditor/fieldSpec.js";

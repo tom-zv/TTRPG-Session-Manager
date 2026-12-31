@@ -2,8 +2,9 @@ import React, { useEffect, useId, useState } from "react";
 import { FiTrash2, FiX } from "react-icons/fi";
 import { isStandardCondition, STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
-import { CAST_ABILITIES, MOMENTS, type CastTest, type SpellEffect } from "shared/domain/dnd5e/spellCast.js";
-import { growthNote, LIFE_NAMES, MOMENT_NAMES, OUTCOME_NAMES, uncountedText } from "shared/domain/dnd5e/spellCastText.js";
+import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import { MOMENTS, USE_ABILITIES, type UseTest } from "shared/domain/dnd5e/useRules.js";
+import { growthNote, LIFE_NAMES, MOMENT_NAMES, OUTCOME_NAMES, uncountedText } from "shared/domain/dnd5e/useRulesText.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { Button } from "src/components/Button/Button.js";
 import { capitalize } from "src/utils/text.js";
@@ -25,7 +26,7 @@ const TESTS: readonly FieldOption[] = [
   { value: "none", label: "No roll" },
   { value: "attack.ranged", label: "Ranged spell attack" },
   { value: "attack.melee", label: "Melee spell attack" },
-  ...CAST_ABILITIES.map(ability => ({ value: `save.${ability}`, label: `${ABILITY_NAMES[ability]} save` })),
+  ...USE_ABILITIES.map(ability => ({ value: `save.${ability}`, label: `${ABILITY_NAMES[ability]} save` })),
   { value: "hp", label: "Hit Point limit" },
 ];
 
@@ -123,7 +124,7 @@ type ResultProps = {
 const ResultFields: React.FC<ResultProps> = ({ result, index, test, level, effect, problems, change, remove }) => {
   const at = `results.${index}`;
   const { kind } = result;
-  const outcomes = test === "none" ? undefined : OUTCOME_NAMES[test.split(".")[0] as CastTest["kind"]];
+  const outcomes = test === "none" ? undefined : OUTCOME_NAMES[test.split(".")[0] as UseTest["kind"]];
   const amount = (label: string, recovery = false) => (
     <GrowingField label={label} path={`${at}.amount`} base={result.amount} growth={result.growth} level={level} problems={problems}
       placeholder={recovery ? "2d8 + modifier, all, by hand" : "8d6, 1d10 + modifier, 20"} suggestions={recovery ? RECOVERY_WORDS : undefined}

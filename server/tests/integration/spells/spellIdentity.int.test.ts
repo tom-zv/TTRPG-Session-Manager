@@ -6,7 +6,7 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { Item } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellInput, SpellLists, SpellListsChange, SpellSummary, SpellUsage, SpellWriteResult } from 'shared/domain/dnd5e/spell.js';
 import type { SpellCast } from 'shared/domain/dnd5e/spellCast.js';
-import { addedSpellTags } from 'shared/domain/dnd5e/spellCastText.js';
+import { addedSpellTags } from 'shared/domain/dnd5e/spellTags.js';
 import { dnd5ePool, withTransaction } from '../../../src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';

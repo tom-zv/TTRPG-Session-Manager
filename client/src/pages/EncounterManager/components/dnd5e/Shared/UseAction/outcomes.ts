@@ -1,5 +1,5 @@
-import type { CastResult } from "shared/domain/dnd5e/spellCast.js";
-import { LIFE_NAMES } from "shared/domain/dnd5e/spellCastText.js";
+import type { UseResult } from "shared/domain/dnd5e/useRules.js";
+import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import { activeConditions, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
@@ -16,7 +16,7 @@ const list = new Intl.ListFormat("en", { type: "conjunction" });
 export interface EndOption { pick: EffectPick; name: string }
 
 /** The active effects on a creature that a result can end. */
-export function endOptions({ effects, viewer, members, impliedConditions }: Board, target: number, result?: CastResult): EndOption[] {
+export function endOptions({ effects, viewer, members, impliedConditions }: Board, target: number, result?: UseResult): EndOption[] {
   const wanted = result?.kind === "end" ? result.conditions : undefined;
   return (effects?.applications ?? []).flatMap(app => app.recipients.filter(row => row.instanceId === target && !row.dormant).flatMap(row => {
     const effect = recipientEffect(app, row), active = activeConditions(effect, impliedConditions);
@@ -35,7 +35,7 @@ export const changedEnds = (board: Board, target: number, ends: readonly EffectP
 };
 
 /** What ends while nobody chose: everything that fits, unless the caster ends only one of several. */
-export const defaultEnds = (board: Board, target: number, result: CastResult): EffectPick[] => {
+export const defaultEnds = (board: Board, target: number, result: UseResult): EffectPick[] => {
   const options = endOptions(board, target, result);
   if (result.kind !== "end" || !result.conditions && options.length > 1 || result.one && options.length > 1) return [];
   return options.map(option => option.pick);

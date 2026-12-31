@@ -1,25 +1,25 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastingPayment, PcFeature, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { Spell } from "../../../dnd5e/spell.js";
-import type { CastResult, SpellCast } from "../../../dnd5e/spellCast.js";
+import type { UseResult, UseRules } from "../../../dnd5e/useRules.js";
 import { spellEffectPreset } from "../../../dnd5e/spellEffect.js";
 import { readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import { castingTools } from "../artificer/casting.js";
-import type { ActiveCast, CastSpell, EffectApplication } from "../combat/effectsState.js";
+import type { ActiveUse, CastSpell, EffectApplication } from "../combat/effectsState.js";
 import { endsWithMore } from "../combat/followUps.js";
 import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { pcCastTiming } from "../pcCastingTime.js";
 import { previewPcSheetCommand } from "../pcResources.js";
-import type { CastScale } from "./amounts.js";
+import type { UseScale } from "./amounts.js";
 import { laterMoments, stepsOf } from "./resolve.js";
 import type { UseIntent, UsePayment, UseSource } from "./types.js";
 
 /** What a use rests on: the cast to fill in, the numbers it grows with, and what it takes from the sheet. */
-export interface BoundUse extends CastScale {
+export interface BoundUse extends UseScale {
   name: string;
-  cast: SpellCast;
+  rules: UseRules;
   /** Absent for a feature, a creature's action, and a sheet's copy of a spell that the Compendium does not have. */
   spell?: CastSpell;
   dc?: number;
@@ -106,7 +106,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   // The spell and its slot decide, never the part that one target gets.
   const preset = known && spellEffectPreset(known, { castLevel });
   return { ok: true, use: {
-    name: copy.name, cast: known?.cast ?? { steps: [] }, ...(known && { spell: known }), command,
+    name: copy.name, rules: known?.cast ?? { steps: [] }, ...(known && { spell: known }), command,
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     concentration: !!(preset ?? known ?? copy.details)?.concentration,
     spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed: known }).spends,
@@ -114,7 +114,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
 }
 
 /** Features that heal from a counter of their own, by that counter's key. */
-const FEATURES: Record<string, (classLevel: number) => SpellCast> = {
+const FEATURES: Record<string, (classLevel: number) => UseRules> = {
   "second-wind": level => ({ steps: [{ targets: { who: "self" }, test: null, results: [
     { on: "always", kind: "heal", amount: { dice: { base: 1, sides: 10 }, flat: { base: level } } }] }] }),
 };
@@ -139,7 +139,7 @@ function bindFeature(sheet: PcSheet, { featureId }: Source<"feature">, { payment
   const command: PcSheetCommand = { kind: "spendPool", poolId: pool.id, amount: 1, expected: expected(sheet) };
   const result = askSheet(sheet, command, payment.marked);
   if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
-  return { ok: true, use: { name: feature.name, cast: FEATURES[row.resourceKey](owner.level), command: payment.marked ? null : command,
+  return { ok: true, use: { name: feature.name, rules: FEATURES[row.resourceKey](owner.level), command: payment.marked ? null : command,
     spends: payment.marked ? null : timingSpends(feature.timing), level: 0, castLevel: 0, characterLevel: calculated.level, modifier: 0, concentration: false } };
 }
 
@@ -153,13 +153,13 @@ function printedAmount({ dice, average = 0 }: ActionDamagePart) {
 export type UseCreature = Pick<DnD5eEntityDetails, "name" | "role" | "actions">;
 
 /** The attack and damage a stat block prints. Whatever else the action does is an added result. */
-export function creatureCast(action: { name: string; description: string }): Pick<BoundUse, "cast" | "dc" | "attack"> {
+export function creatureRules(action: { name: string; description: string }): Pick<BoundUse, "rules" | "dc" | "attack"> {
   const { attack, hit, saves } = readActionFacts({ name: action.name, text: action.description });
-  const damage = (parts: readonly ActionDamagePart[], half?: true) => parts.map((part): CastResult =>
+  const damage = (parts: readonly ActionDamagePart[], half?: true) => parts.map((part): UseResult =>
     ({ on: "landed", kind: "damage", damageTypes: [part.type], amount: printedAmount(part), ...(half && { half }) }));
   return {
     attack: attack?.bonus, dc: saves[0]?.dc,
-    cast: { steps: [
+    rules: { steps: [
       ...(attack ? [{ targets: { who: "creatures", count: { base: 1 } } as const, test: { kind: "attack", reach: /\branged\b/i.test(action.description) ? "ranged" : "melee" } as const, results: damage(hit?.parts ?? []) }] : []),
       // One DC is reviewed for the whole use, so a save against another one stays with the table.
       ...saves.filter(save => save.dc === saves[0].dc).map(save => ({ targets: { who: "creatures", count: null } as const,
@@ -171,11 +171,11 @@ export function creatureCast(action: { name: string; description: string }): Pic
 export function bindCreature({ role, actions = [] }: UseCreature, { section, name }: Source<"creatureAction">): Binding {
   const [action, other] = actions.filter(row => row.actionType === section && row.name === name);
   if (role === "pc" || !action || other) return refuse("This action is no longer on the stat block.");
-  return { ok: true, use: { name, ...creatureCast(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: timingSpends(section) } };
+  return { ok: true, use: { name, ...creatureRules(action), level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: timingSpends(section) } };
 }
 
 /** What an effect keeps of the cast that left it. Nothing for a spell that has no more to do or to say. */
-export function activeCast({ spell, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveCast | undefined {
+export function activeUse({ spell, castLevel, characterLevel, modifier, dc, attack }: BoundUse): ActiveUse | undefined {
   if (!spell || !laterMoments(spell.cast).length && !endsWithMore(spell.cast)) return undefined;
   const { id, revision, name, source, origin, level, school, concentration, cast } = spell;
   return { spell: structuredClone({ id, revision, name, source, origin, level, school, concentration, cast }), castLevel, characterLevel, modifier,
@@ -188,7 +188,7 @@ export function bindLaterStep(app: Pick<EffectApplication, "active" | "source"> 
   if (!active || app?.source !== actor.instanceId) return refuse("This spell is no longer active.");
   if (payment.kind !== "none" || !stepsOf(active.spell.cast, source).length) return refuse("The spell does not do this. Open it again.");
   const { spell, ...numbers } = active;
-  return { ok: true, use: { ...numbers, name: spell.name, spell, cast: spell.cast, level: spell.level, concentration: false, command: null, spends: timingSpends(source.kind === "laterStep" ? source.moment : undefined) } };
+  return { ok: true, use: { ...numbers, name: spell.name, spell, rules: spell.cast, level: spell.level, concentration: false, command: null, spends: timingSpends(source.kind === "laterStep" ? source.moment : undefined) } };
 }
 
 /** The same reading on both sides. `spell` is the Compendium spell the source names, as this viewer may read it. */

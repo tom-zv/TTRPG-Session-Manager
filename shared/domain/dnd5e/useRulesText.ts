@@ -1,9 +1,9 @@
 import type { EffectTiming } from "../../DTO/effects/types.js";
-import type { SpellAttackKind } from "./spell.js";
-import type { Amount, CastAbility, CastResult, CastStep, CastTargets, CastTest, Growing, LaterMoment, Moment, SpellCast, SpellEffect } from "./spellCast.js";
+import type { Amount, UseResult, UseStep, UseTargets, UseTest, Growing, LaterMoment, Moment, LastingEffect } from "./useRules.js";
+import type { SpellEffect } from "./spellCast.js";
 import { ABILITY_NAMES, durationLength } from "./effects/words.js";
 
-/** A spell's cast in the words of the table, for the Compendium and any form that casts it. */
+/** The rules of a use in the words of the table, for the Compendium and any form that fills them in. */
 
 export const MOMENT_NAMES: Record<Moment, string> = {
   cast: "On the cast",
@@ -34,7 +34,7 @@ export const LATER_NAMES: Record<LaterMoment, string> = {
 };
 
 /** What each outcome is called, by the test it depends on. */
-export const OUTCOME_NAMES: Record<CastTest["kind"], Record<CastResult["on"], string>> = {
+export const OUTCOME_NAMES: Record<UseTest["kind"], Record<UseResult["on"], string>> = {
   attack: { landed: "on a hit", resisted: "on a miss", always: "hit or miss" },
   save: { landed: "on a failed save", resisted: "on a success", always: "whatever the save" },
   hp: { landed: "at or under the limit", resisted: "above the limit", always: "at any Hit Points" },
@@ -56,20 +56,20 @@ export function amountText({ dice, flat, modifier }: Amount, key: keyof Growing 
     || (key === "base" ? "0" : "");
 }
 
-export const testText = (test: CastTest): string => test.kind === "attack" ? `${capitalize(test.reach)} spell attack`
+export const testText = (test: UseTest): string => test.kind === "attack" ? `${capitalize(test.reach)} spell attack`
   : test.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : `${test.atMost} Hit Points or fewer`;
 
-const RESULT_NAMES: Record<CastResult["kind"], string> = {
+const RESULT_NAMES: Record<UseResult["kind"], string> = {
   damage: "damage", heal: "healing", tempHp: "temporary Hit Points", effect: "effect", end: "effect to end", life: "recovery",
 };
 /** A step in a word or two, to tell it from the others of its cast: "Dexterity save", "ranged attack", "healing". */
-export const stepName = ({ test, results }: CastStep): string => test?.kind === "attack" ? `${test.reach} attack`
+export const stepName = ({ test, results }: UseStep): string => test?.kind === "attack" ? `${test.reach} attack`
   : test?.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : test ? "Hit Point check" : RESULT_NAMES[results[0].kind];
 
 /** Those a step reaches without a count. Later it may be an area or one creature, and the format does not say which. */
 export const uncountedText = (when: readonly Moment[] = ["cast"]) => when.includes("cast") || when.includes("enters") ? "Area" : "Each target";
 
-function targetsText(targets: CastTargets, when?: readonly Moment[]): string {
+function targetsText(targets: UseTargets, when?: readonly Moment[]): string {
   if (targets.who === "self") return "Self";
   if (targets.who === "affected") return "Those under the effect";
   const { count, repeat, creatureTypes } = targets;
@@ -83,14 +83,14 @@ function targetsText(targets: CastTargets, when?: readonly Moment[]): string {
 }
 
 /** `beside`: the other results in the same phrase. "Leaves" keeps the effect from reading as what they heal or end. */
-function leftText(effect: SpellEffect | undefined, key: string | undefined, beside: readonly CastResult[]): string {
+function leftText(effect: LastingEffect | undefined, key: string | undefined, beside: readonly UseResult[]): string {
   const name = key !== undefined ? effect?.variants?.find(variant => variant.key === key)?.name ?? key
     : effect?.conditions?.length ? all.format(names(effect.conditions.map(condition => condition.name))) : undefined;
   const leaves = beside.some(({ kind }) => name === undefined || ["heal", "tempHp", "end"].includes(kind)) ? "leaves " : "";
   return leaves + (name ?? ((effect?.variants?.length ?? 0) > 1 ? "one of its effects" : "its effect"));
 }
 
-function resultText(result: CastResult, effect: SpellEffect | undefined, beside: readonly CastResult[]): string {
+function resultText(result: UseResult, effect: LastingEffect | undefined, beside: readonly UseResult[]): string {
   switch (result.kind) {
     case "damage": return `${amountText(result.amount)} ${any.format(result.damageTypes)}`;
     case "heal":
@@ -106,13 +106,13 @@ function resultText(result: CastResult, effect: SpellEffect | undefined, beside:
 }
 
 /** When a result counts, put after it. A hit goes without saying. */
-function outcomeText(result: CastResult, test: CastTest | null): string {
+function outcomeText(result: UseResult, test: UseTest | null): string {
   if (test === null) return "";
   if (result.kind === "damage" && result.half) return `, half ${OUTCOME_NAMES[test.kind].resisted}`;
   return test.kind === "attack" && result.on === "landed" ? "" : ` ${OUTCOME_NAMES[test.kind][result.on]}`;
 }
 
-function growthTexts({ targets, results }: CastStep, level: number): string[] {
+function growthTexts({ targets, results }: UseStep, level: number): string[] {
   const note = growthNote(level);
   const rolls = results.flatMap(result => {
     const added = "amount" in result && typeof result.amount === "object" ? amountText(result.amount, "perLevel") : "";
@@ -127,10 +127,10 @@ function growthTexts({ targets, results }: CastStep, level: number): string[] {
 }
 
 /** One line for one step: "Area · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level". `level` is the spell's own. */
-export function castStepText(step: CastStep, { level, effect }: { level: number; effect?: SpellEffect }): string {
+export function stepText(step: UseStep, { level, effect }: { level: number; effect?: LastingEffect }): string {
   const { when, targets, test, results } = step;
   const moments = when?.map(moment => MOMENT_NAMES[moment]).map(name => name.charAt(0).toLowerCase() + name.slice(1));
-  const outcomes: { on: string; together: CastResult[] }[] = [];
+  const outcomes: { on: string; together: UseResult[] }[] = [];
   for (const result of results) {
     const on = outcomeText(result, test);
     if (outcomes.at(-1)?.on === on) outcomes.at(-1)!.together.push(result);
@@ -149,7 +149,7 @@ const turnText = ({ anchor, boundary }: EffectTiming) =>
   `the ${boundary} of ${anchor === "source" ? "the caster’s" : anchor === "target" ? "the target’s" : "a combatant’s"} turn`;
 
 /** One line for what the spell leaves: "1 minute · Paralyzed · Wisdom save at the end of the target’s turn ends it". */
-export function spellEffectText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: SpellEffect): string {
+export function lastingText({ duration, conditions = [], saves = [], variants, bySlot = [], endsWithoutTempHp, losesTempHp, afterwards }: LastingEffect & Pick<SpellEffect, "bySlot">): string {
   const changes = bySlot.filter(({ duration: longer, concentration }) => longer || concentration === false);
   const bands = changes.map(({ from, duration: longer, concentration }) =>
     `${[longer && durationLength(longer, "caster"), concentration === false && "no concentration"].filter(Boolean).join(", ")} from slot level ${from}`);
@@ -163,44 +163,4 @@ export function spellEffectText({ duration, conditions = [], saves = [], variant
     ...(losesTempHp ? ["Its temporary Hit Points go when it ends"] : []),
     ...(afterwards ? [`When it ends: ${afterwards}`] : []),
   ].join(" · ");
-}
-
-/** The lists a spell is filtered by that its cast can fill. */
-export interface CastTags {
-  damageTypes: string[];
-  saves: string[];
-  conditions: string[];
-  attacks: SpellAttackKind[];
-}
-
-const unique = <T>(values: T[]): T[] => [...new Set(values)];
-const saveName = (ability: CastAbility) => ABILITY_NAMES[ability].toLowerCase();
-
-/** What the steps and the effect say about damage, saves, attacks and conditions. */
-export function castTags({ steps, effect }: SpellCast): CastTags {
-  const rules = effect ? [effect, ...(effect.variants ?? []).map(variant => variant.rules)] : [];
-  const tests = steps.flatMap(({ test }) => test ?? []);
-  return {
-    damageTypes: unique(steps.flatMap(({ results }) => results.flatMap(result => result.kind === "damage" ? result.damageTypes : []))),
-    saves: unique([...tests.flatMap(test => test.kind === "save" ? test.ability : []), ...rules.flatMap(({ saves = [] }) => saves.map(({ ability }) => ability))].map(saveName)),
-    conditions: unique(rules.flatMap(({ conditions = [] }) => conditions.map(({ name }) => name))),
-    attacks: unique(tests.flatMap(test => test.kind === "attack" ? test.reach : [])),
-  };
-}
-
-type TaggedSpell = { damageTypes: string[]; saves: string[]; conditions: string[]; attack?: SpellAttackKind; cast: SpellCast };
-
-/**
- * The tags a person added: those of a spell that its cast does not say. Nothing marks them in storage. An added
- * attack counts only while the steps have none, because a spell shows one.
- */
-export function addedSpellTags({ damageTypes, saves, conditions, attack, cast }: TaggedSpell): Omit<TaggedSpell, "cast"> {
-  const derived = castTags(cast);
-  const beyond = (tags: string[], own: string[]) => tags.filter(tag => !own.includes(tag.toLowerCase()));
-  return {
-    damageTypes: beyond(damageTypes, derived.damageTypes),
-    saves: beyond(saves, derived.saves),
-    conditions: beyond(conditions, derived.conditions),
-    ...(attack && derived.attacks.length === 0 ? { attack } : {}),
-  };
 }

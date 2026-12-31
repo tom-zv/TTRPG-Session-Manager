@@ -7,7 +7,7 @@ import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyCo
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { activeCast, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { LeftEffect, ResolvedRow, ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { spellApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
@@ -88,7 +88,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   const effectsNow = () => normalizeEffects(rosterState(board.state));
   /** The application that this use concentrates on. */
   let started: number | undefined;
-  const active = intent.source.kind === "laterStep" ? undefined : activeCast(use);
+  const active = intent.source.kind === "laterStep" ? undefined : activeUse(use);
   let carried = false;
   const died = new Set<number>();
 
@@ -228,8 +228,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   if (intent.source.kind === "laterStep" && intent.source.moment === "ends") {
     const { applicationId } = intent.source;
     const waiting = board.state.effects?.followUps?.find(row => row.id === applicationId)?.instanceIds ?? [];
-    const own = plan.steps.filter(({ step }) => use.cast.steps[step]?.targets.who === "affected");
-    const done = plan.steps.some(({ step }) => !own.some(row => row.step === step) && step < use.cast.steps.length) ? waiting
+    const own = plan.steps.filter(({ step }) => use.rules.steps[step]?.targets.who === "affected");
+    const done = plan.steps.some(({ step }) => !own.some(row => row.step === step) && step < use.rules.steps.length) ? waiting
       : waiting.filter(id => own.some(({ rows }) => rows.some(row => row.target.instanceId === id)));
     if (done.length) run(board.effect({ type: "followed", followUpId: applicationId, instanceIds: done }));
   }

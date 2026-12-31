@@ -51,8 +51,8 @@ async function bindLive(db: PoolConnection, state: DnD5eEncounterState, viewer: 
   return binding.use;
 }
 
-function checkFit({ cast }: BoundUse, intent: UseIntent) {
-  const result = resolveUse(cast, intent);
+function checkFit({ rules }: BoundUse, intent: UseIntent) {
+  const result = resolveUse(rules, intent);
   if (!result.ok) throw new HttpError(409, result.message);
 }
 
@@ -65,9 +65,9 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   checkRequester(state, intent, profile, viewer.userId, controllerRevision);
   const use = await bindLive(db, state, viewer, intent);
   checkFit(use, intent);
-  if (!playerMaySend(use.cast, intent)) throw new ValidationError("Send the action without results of saves or HP. The GM records those.");
-  const { name, cast, castLevel } = use;
-  const dc = cast.steps.some(step => step.test?.kind === "save") ? use.dc : undefined;
+  if (!playerMaySend(use.rules, intent)) throw new ValidationError("Send the action without results of saves or HP. The GM records those.");
+  const { name, rules, castLevel } = use;
+  const dc = rules.steps.some(step => step.test?.kind === "save") ? use.dc : undefined;
   // Another level, DC or revision of the spell makes the GM's answers about another cast.
   const review = previous?.review && sameJson(previous.intent.source, intent.source) && previous.castLevel === castLevel && previous.dc === dc
     ? carryReview(previous.intent, previous.review, intent) : undefined;

@@ -1,6 +1,6 @@
 import React from "react";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
-import { castStepText, spellEffectText } from "shared/domain/dnd5e/spellCastText.js";
+import { lastingText, stepText } from "shared/domain/dnd5e/useRulesText.js";
 import styles from "./SpellCard.module.css";
 
 /** What casting the spell does, one line per step, what it leaves, and the note for the table. Nothing for a spell without any. */
@@ -12,12 +12,12 @@ export const SpellCastLines: React.FC<{ spell: Pick<Spell, "level" | "cast"> }> 
           <dt>When cast</dt>
           <dd>
             <ol className={styles.castLines}>
-              {steps.map((step, index) => <li key={index}>{castStepText(step, { level, effect })}</li>)}
+              {steps.map((step, index) => <li key={index}>{stepText(step, { level, effect })}</li>)}
             </ol>
           </dd>
         </div>
       )}
-      {effect && <div><dt>Effect</dt><dd>{spellEffectText(effect)}</dd></div>}
+      {effect && <div><dt>Effect</dt><dd>{lastingText(effect)}</dd></div>}
       {note && <div><dt>Note</dt><dd>{note}</dd></div>}
     </dl>
   )

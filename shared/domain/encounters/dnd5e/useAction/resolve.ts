@@ -1,6 +1,6 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
-import type { CastResult, CastStep, CastTest, LaterMoment, SpellCast } from "../../../dnd5e/spellCast.js";
-import { LATER_MOMENTS } from "../../../dnd5e/spellCast.js";
+import type { LaterMoment, UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
+import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
 import type { DnD5eEntityState } from "../entity.js";
 import { publicIdentityOf, type IdentityProfile } from "../publicIdentity.js";
 import type { AddedResult, EffectPick, TypedAmount, UseEffect, UseIntent, UseMember, UseOutcome, UseRow, UseSource } from "./types.js";
@@ -25,7 +25,7 @@ export interface ResolvedRow {
 /** `step` counts the cast's steps. Added results come after the last of them. */
 export interface ResolvedStep {
   step: number;
-  test: CastTest | null;
+  test: UseTest | null;
   rows: ResolvedRow[];
 }
 
@@ -39,11 +39,11 @@ export type UseResolution =
   | { ok: false; message: string };
 
 const MISFIT = { ok: false, message: "The spell or action does not fit this use. Open it again." } as const;
-const takesAmount = ({ kind }: CastResult) => kind === "damage" || kind === "heal" || kind === "tempHp";
+const takesAmount = ({ kind }: UseResult) => kind === "damage" || kind === "heal" || kind === "tempHp";
 const unique = (rows: readonly unknown[]) => new Set(rows).size === rows.length;
 
-function fitsRow(cast: SpellCast, { actor }: UseIntent, { step: index, target, outcome, results = [] }: UseRow) {
-  const step = cast.steps.at(index);
+function fitsRow(rules: UseRules, { actor }: UseIntent, { step: index, target, outcome, results = [] }: UseRow) {
+  const step = rules.steps.at(index);
   return !!step && (step.targets.who !== "self" || target.instanceId === actor.instanceId) &&
     (outcome === undefined || (step.test !== null && (outcome !== "critical" || step.test.kind === "attack"))) &&
     unique(results.map(row => row.result)) && results.every(({ result, amount, damageType, replace, ends }) => {
@@ -53,34 +53,34 @@ function fitsRow(cast: SpellCast, { actor }: UseIntent, { step: index, target, o
   });
 }
 
-const fitsEffect = ({ effect: left }: SpellCast, effect: UseEffect | null) => effect?.kind !== "spell" ||
+const fitsEffect = ({ effect: left }: UseRules, effect: UseEffect | null) => effect?.kind !== "spell" ||
   (!!left && (effect.variant == null || !!left.variants?.some(({ key }) => key === effect.variant)));
 
-function fits(cast: SpellCast, intent: UseIntent) {
+function fits(rules: UseRules, intent: UseIntent) {
   const { rows, totals, effect, added, source } = intent;
-  const steps = stepsOf(cast, source);
-  return rows.every(({ step }) => steps.includes(step)) && rows.every(row => fitsRow(cast, intent, row)) && unique(totals.map(({ step, result }) => `${step}:${result}`)) &&
+  const steps = stepsOf(rules, source);
+  return rows.every(({ step }) => steps.includes(step)) && rows.every(row => fitsRow(rules, intent, row)) && unique(totals.map(({ step, result }) => `${step}:${result}`)) &&
     totals.every(({ step, result, damageType }) => {
-      const found = cast.steps.at(step)?.results.at(result);
+      const found = rules.steps.at(step)?.results.at(result);
       return !!found && takesAmount(found) && (damageType === undefined || found.kind === "damage");
-    }) && fitsEffect(cast, effect) && added.every(entry => entry.kind !== "effect" || fitsEffect(cast, entry.effect));
+    }) && fitsEffect(rules, effect) && added.every(entry => entry.kind !== "effect" || fitsEffect(rules, entry.effect));
 }
 
 const landed = (outcome?: UseOutcome) => outcome === "landed" || outcome === "critical";
 /** Whether this outcome earns the result, half damage aside. */
-const reaches = ({ on }: CastResult, outcome?: UseOutcome) => on === "always" || (on === "landed" ? landed(outcome) : outcome === "resisted");
+const reaches = ({ on }: UseResult, outcome?: UseOutcome) => on === "always" || (on === "landed" ? landed(outcome) : outcome === "resisted");
 
 /** A target that resists still takes half of it. */
-const halves = (result: CastResult, outcome?: UseOutcome) => result.kind === "damage" && !!result.half && outcome === "resisted";
+const halves = (result: UseResult, outcome?: UseOutcome) => result.kind === "damage" && !!result.half && outcome === "resisted";
 /** Whether a target gets the result. `own` is the table's word over the outcome's. */
-export const gets = (result: CastResult, outcome?: UseOutcome, own?: boolean) => own ?? (reaches(result, outcome) || halves(result, outcome));
+export const gets = (result: UseResult, outcome?: UseOutcome, own?: boolean) => own ?? (reaches(result, outcome) || halves(result, outcome));
 
 /** The steps a use fills in: those of the cast, or those of one later moment. */
-export const stepsOf = ({ steps }: SpellCast, source: UseSource) =>
+export const stepsOf = ({ steps }: UseRules, source: UseSource) =>
   steps.flatMap(({ when = ["cast"] }, index) => when.includes(source.kind === "laterStep" ? source.moment : "cast") ? [index] : []);
 
 /** The later moments at which a spell does something, in the order of the table. */
-export const laterMoments = ({ steps }: SpellCast): LaterMoment[] =>
+export const laterMoments = ({ steps }: UseRules): LaterMoment[] =>
   LATER_MOMENTS.filter(moment => steps.some(({ when }) => when?.includes(moment)));
 
 /**
@@ -88,7 +88,7 @@ export const laterMoments = ({ steps }: SpellCast): LaterMoment[] =>
  * `asked`: the effect alone says too little to be meant by default. One that imposes a condition is.
  * An effect applied by hand has no steps, so there the table names every part itself.
  */
-export function variantsOf({ steps, effect }: Pick<SpellCast, "steps"> & { effect?: Pick<EffectPreset, "conditions" | "variants"> }): { variants: { key: string; name: string }[]; asked: boolean } | undefined {
+export function variantsOf({ steps, effect }: Pick<UseRules, "steps"> & { effect?: Pick<EffectPreset, "conditions" | "variants"> }): { variants: { key: string; name: string }[]; asked: boolean } | undefined {
   const named = steps.some(({ results }) => results.some(row => row.kind === "effect" && row.variant !== undefined));
   return !effect?.variants || named ? undefined : { variants: effect.variants, asked: !effect.conditions?.length };
 }
@@ -101,7 +101,7 @@ const leftEffect = (effect: UseEffect, part?: string): LeftEffect => {
 
 const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effects: [], ends: [] });
 
-function resolveRow(intent: UseIntent, cast: SpellCast, step: CastStep, row: UseRow, index: number, open: OpenAnswer[]): ResolvedRow {
+function resolveRow(intent: UseIntent, rules: UseRules, step: UseStep, row: UseRow, index: number, open: OpenAnswer[]): ResolvedRow {
   const { outcome, extra = [], finalDamage } = row;
   const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), damage: [...extra],
     ...(finalDamage !== undefined && { finalDamage }) };
@@ -135,7 +135,7 @@ function resolveRow(intent: UseIntent, cast: SpellCast, step: CastStep, row: Use
       case "effect": {
         const { effect } = intent;
         if (!effect) break;
-        if (effect.kind === "spell" && effect.variant === undefined && variantsOf(cast)?.asked) open.push({ kind: "variant", step: row.step });
+        if (effect.kind === "spell" && effect.variant === undefined && variantsOf(rules)?.asked) open.push({ kind: "variant", step: row.step });
         resolved.effects.push({ ...leftEffect(effect, entry.variant), ...(own?.applies && { forced: true as const }) });
       }
     }
@@ -157,14 +157,14 @@ function addedRow(entry: AddedResult): ResolvedRow {
 }
 
 /** The one reading of a use: what every row gets, step by step. Nothing here knows a spell by name. */
-export function resolveUse(cast: SpellCast, intent: UseIntent): UseResolution {
-  if (!fits(cast, intent)) return MISFIT;
+export function resolveUse(rules: UseRules, intent: UseIntent): UseResolution {
+  if (!fits(rules, intent)) return MISFIT;
   const open: OpenAnswer[] = [];
-  const steps = cast.steps.flatMap((step, number): ResolvedStep[] => {
-    const rows = intent.rows.flatMap((row, index) => row.step === number ? resolveRow(intent, cast, step, row, index, open) : []);
+  const steps = rules.steps.flatMap((step, number): ResolvedStep[] => {
+    const rows = intent.rows.flatMap((row, index) => row.step === number ? resolveRow(intent, rules, step, row, index, open) : []);
     return rows.length ? [{ step: number, test: step.test, rows }] : [];
   });
-  if (intent.added.length) steps.push({ step: cast.steps.length, test: null, rows: intent.added.map(addedRow) });
+  if (intent.added.length) steps.push({ step: rules.steps.length, test: null, rows: intent.added.map(addedRow) });
   return { ok: true, steps, open };
 }
 
@@ -180,7 +180,7 @@ export function isFriend(target: DnD5eEntityState, profile: IdentityProfile | un
  * leave the spell's effect where the spell itself does so without a test or damage. Temporary HP that somebody else has
  * are not replaced this way. A use without targets only pays.
  */
-export function appliesDirectly({ steps: rules }: SpellCast, steps: readonly ResolvedStep[],
+export function appliesDirectly({ steps: rules }: UseRules, steps: readonly ResolvedStep[],
   friend: (target: UseMember) => boolean, own: (target: UseMember) => boolean) {
   return steps.every(({ step, test, rows }) => {
     // An added effect and one against the rules are forced. The GM judges both.
@@ -192,7 +192,7 @@ export function appliesDirectly({ steps: rules }: SpellCast, steps: readonly Res
 }
 
 /** A player enters what they rolled. Saves, HP and rulings on them, also for a single result, are the GM's. */
-export const playerMaySend = ({ steps }: SpellCast, { rows, added }: UseIntent) => added.every(entry => entry.kind !== "damage" || entry.finalDamage === undefined) && rows.every(({ step, outcome, results = [], finalDamage }) => {
+export const playerMaySend = ({ steps }: UseRules, { rows, added }: UseIntent) => added.every(entry => entry.kind !== "damage" || entry.finalDamage === undefined) && rows.every(({ step, outcome, results = [], finalDamage }) => {
   const rule = steps.at(step);
   if (finalDamage !== undefined) return false;
   if (!rule?.test) return outcome === undefined;

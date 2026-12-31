@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { GiDiceSixFacesFive } from "react-icons/gi";
-import type { CastResult, CastStep } from "shared/domain/dnd5e/spellCast.js";
+import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { Dice } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { Button } from "src/components/Button/Button.js";
@@ -41,7 +41,7 @@ export function TypeSelect({ name = "Damage type", types = DAMAGE_TYPES, value, 
   </select>;
 }
 
-export function resultLabel(result: CastResult): string {
+export function resultLabel(result: UseResult): string {
   switch (result.kind) {
     case "damage": return result.damageTypes.length === 1 ? `${titleCase(result.damageTypes[0])} damage` : "Damage";
     case "heal": return "Healing";
@@ -53,7 +53,7 @@ export function resultLabel(result: CastResult): string {
 }
 
 /** What each mark of a test is called, in the order they are offered. */
-export const MARKS: Record<NonNullable<CastStep["test"]>["kind"], { outcome: "landed" | "critical" | "resisted"; label: string }[]> = {
+export const MARKS: Record<NonNullable<UseStep["test"]>["kind"], { outcome: "landed" | "critical" | "resisted"; label: string }[]> = {
   attack: [{ outcome: "landed", label: "Hit" }, { outcome: "critical", label: "Crit" }, { outcome: "resisted", label: "Miss" }],
   save: [{ outcome: "landed", label: "Failed" }, { outcome: "resisted", label: "Saved" }],
   hp: [{ outcome: "landed", label: "Affected" }, { outcome: "resisted", label: "More HP" }],

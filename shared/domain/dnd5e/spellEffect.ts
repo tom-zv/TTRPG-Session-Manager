@@ -1,6 +1,7 @@
 import type { EffectOffer } from "../../DTO/effects/library.js";
 import type { EffectPreset } from "../../DTO/effects/types.js";
-import { lyingRules, type SpellCast, type SpellEffect } from "./spellCast.js";
+import type { SpellCast, SpellEffect } from "./spellCast.js";
+import { lyingRules } from "./useRules.js";
 
 interface EffectSpell {
   name: string;

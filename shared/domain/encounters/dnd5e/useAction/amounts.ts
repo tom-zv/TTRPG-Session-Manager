@@ -1,7 +1,7 @@
-import type { Amount, CastStep, Growing, SpellCast } from "../../../dnd5e/spellCast.js";
+import type { Amount, Growing, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
-export interface CastScale {
+export interface UseScale {
   /** The spell's own level. Zero for a cantrip. */
   level: number;
   castLevel: number;
@@ -23,13 +23,13 @@ export interface Dice {
 }
 
 /** A slot adds for every level above the spell's own. A cantrip adds at character levels 5, 11 and 17. */
-export function grown({ base, perLevel = 0 }: Growing, { level, castLevel, characterLevel }: CastScale): number {
+export function grown({ base, perLevel = 0 }: Growing, { level, castLevel, characterLevel }: UseScale): number {
   const steps = level === 0 ? [5, 11, 17].filter(at => characterLevel >= at).length : Math.max(0, castLevel - level);
   return base + perLevel * steps;
 }
 
 /** What to roll. A critical hit doubles the dice and nothing else. */
-export function diceOf({ dice, flat, modifier }: Amount, scale: CastScale, critical = false): Dice {
+export function diceOf({ dice, flat, modifier }: Amount, scale: UseScale, critical = false): Dice {
   const count = dice ? grown(dice, scale) * (critical ? 2 : 1) : 0;
   const { sides = 0, orSides } = dice ?? {};
   const added = (flat ? grown(flat, scale) : 0) + (modifier ? scale.modifier : 0);
@@ -41,8 +41,8 @@ export function diceOf({ dice, flat, modifier }: Amount, scale: CastScale, criti
 }
 
 /** How many targets a step allows with this slot. Null when nothing limits them. */
-export const targetLimit = ({ targets }: CastStep, scale: CastScale) =>
+export const targetLimit = ({ targets }: UseStep, scale: UseScale) =>
   targets.who === "self" ? 1 : targets.who === "creatures" && targets.count ? grown(targets.count, scale) : null;
 
 /** The step number that the defenses of added results are listed under. */
-export const addedStep = (cast: SpellCast) => cast.steps.length;
+export const addedStep = (rules: UseRules) => rules.steps.length;

@@ -5,7 +5,8 @@ import { StrictMode } from "react";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
-import type { CastStep, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
@@ -246,11 +247,11 @@ describe("GM editing on the spell sheet", () => {
 
   test("a spell of two steps with an effect keeps the rest when one step and the effect change", async () => {
     const user = userEvent.setup();
-    const bolt: CastStep = {
+    const bolt: UseStep = {
       targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "ranged" },
       results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 1, sides: 10 } } }],
     };
-    const chill: CastStep = {
+    const chill: UseStep = {
       targets: { who: "creatures", count: null }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect" }],
     };
     const spell: Spell = {
@@ -346,7 +347,7 @@ describe("GM editing on the spell sheet", () => {
 
   test("Move, Remove and removing the effect keep what an open editor holds", async () => {
     const user = userEvent.setup();
-    const strike = (type: string): CastStep => ({
+    const strike = (type: string): UseStep => ({
       targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "damage", damageTypes: [type], amount: { flat: { base: 5 } } }],
     });
     const library = serveSpells([{ ...fireball, cast: { steps: [strike("fire"), strike("cold"), strike("acid")], effect: { duration: { kind: "manual" } } } }]);

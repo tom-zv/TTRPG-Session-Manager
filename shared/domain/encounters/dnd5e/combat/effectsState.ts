@@ -14,7 +14,7 @@ export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidin
 export type CastSpell = Pick<Spell, "id" | "revision" | "name" | "source" | "origin" | "level" | "school" | "concentration" | "cast">;
 
 /** A cast as it was made, for its later steps. An edit of the spell or the sheet never reaches it. */
-export interface ActiveCast {
+export interface ActiveUse {
   spell: CastSpell;
   castLevel: number;
   characterLevel: number;
@@ -46,7 +46,7 @@ export interface EffectApplication {
   readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };
   /** On the one effect that keeps a spell with later steps going. It goes when the effect is given another source. */
-  active?: ActiveCast;
+  active?: ActiveUse;
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
   /** Frozen on application. Older entries always included the standard implications. */
@@ -127,7 +127,7 @@ export interface FollowUp {
   id: number;
   source: ApplicationSource;
   formerSources?: number[];
-  active: ActiveCast;
+  active: ActiveUse;
   instanceIds: number[];
 }
 

@@ -7,7 +7,7 @@ import {
   type Spell,
   type SpellSummary,
 } from "shared/domain/dnd5e/spell.js";
-import { addedSpellTags } from "shared/domain/dnd5e/spellCastText.js";
+import { addedSpellTags } from "shared/domain/dnd5e/spellTags.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { RichText, type SpellTokenRenderer } from "../RichText/RichText.js";
 import { useReferenceLinks } from "../RichText/ReferenceLinks.js";

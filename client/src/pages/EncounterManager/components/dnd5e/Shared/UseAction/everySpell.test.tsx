@@ -4,7 +4,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
-import type { LaterMoment, SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import type { LaterMoment } from "shared/domain/dnd5e/useRules.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -12,7 +13,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { activeCast, bindLaterStep, bindUse, paymentOptions } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse, bindLaterStep, bindUse, paymentOptions } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { isUseIntent } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { laterMoments, playerMaySend, resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -77,7 +78,7 @@ function castBefore(spell: Spell, sheet: PcSheet, moment: LaterMoment) {
     payment: { kind: "cast", casting }, rows: [], totals: [], effect: null, added: [] }, spell);
   if (!bound.ok) throw new Error(bound.message);
   const state = changeEffects(effects, roster, { type: "apply", source: CASTER, targets: [{ instanceId: ALLY }], preset: { name: spell.name },
-    origin: { kind: "spell", id: spell.id, revision: 1 }, active: activeCast(bound.use) })!;
+    origin: { kind: "spell", id: spell.id, revision: 1 }, active: activeUse(bound.use) })!;
   const app = state.applications.at(-1)!;
   if (moment !== "ends") return { state, app };
   const after = withFollowUps(state, changeEffects(state, roster, { type: "remove", applicationId: app.id, revision: app.revision })!, members);
@@ -161,12 +162,12 @@ async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise
     if (!isUseIntent(intent)) return "the wrong shape was sent";
     const bound = before ? bindLaterStep(before.app, intent) : bindUse(sheet, intent, spell);
     if (!bound.ok) return bound.message;
-    const result = resolveUse(bound.use.cast, intent);
+    const result = resolveUse(bound.use.rules, intent);
     if (!result.ok) return result.message;
     // The GM's marks are the one thing a player leaves open.
-    const open = result.open.filter(({ kind, step }) => gm || kind !== "outcome" || bound.use.cast.steps[step].test?.kind === "attack");
+    const open = result.open.filter(({ kind, step }) => gm || kind !== "outcome" || bound.use.rules.steps[step].test?.kind === "attack");
     if (open.length) return `open: ${open.map(row => row.kind).join(", ")}`;
-    return !gm && !playerMaySend(bound.use.cast, intent) ? "a player may not send this" : undefined;
+    return !gm && !playerMaySend(bound.use.rules, intent) ? "a player may not send this" : undefined;
   } finally { cleanup(); }
 }
 

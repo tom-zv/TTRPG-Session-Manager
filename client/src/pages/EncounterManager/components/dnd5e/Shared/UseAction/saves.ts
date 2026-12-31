@@ -1,4 +1,4 @@
-import type { CastAbility } from "shared/domain/dnd5e/spellCast.js";
+import type { UseAbility } from "shared/domain/dnd5e/useRules.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { rollDie, type Die } from "../dice.js";
@@ -9,7 +9,7 @@ export interface D20 { bonus: number; keep?: Keep }
 export const signed = (value: number) => `${value < 0 ? "−" : "+"}${Math.abs(value)}`;
 
 /** What the GM should know before marking a save. `dice` is there when the stat block says enough to roll it here. */
-export function savingThrow(member: DnD5eEntity, ability: CastAbility): { detail: string; dice?: D20 } {
+export function savingThrow(member: DnD5eEntity, ability: UseAbility): { detail: string; dice?: D20 } {
   const has = (names: RegExp) => member.conditions?.some(row => names.test(row.name.trim()));
   if ((ability === "str" || ability === "dex") && has(/^(paralyzed|petrified|stunned|unconscious)$/i)) return { detail: "Fails automatically" };
   const restrained = ability === "dex" && has(/^restrained$/i);

@@ -1,6 +1,6 @@
 import { FiPlus, FiX } from "react-icons/fi";
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { LIFE_NAMES } from "shared/domain/dnd5e/spellCastText.js";
+import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import type { UseEffect } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";

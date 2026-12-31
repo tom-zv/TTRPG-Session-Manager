@@ -1,4 +1,4 @@
-import type { CastStep, LaterMoment } from "../../../dnd5e/spellCast.js";
+import type { LaterMoment, UseStep } from "../../../dnd5e/useRules.js";
 import type { EffectApplication, EffectsState } from "../combat/effectsState.js";
 
 const TURN: readonly LaterMoment[] = ["targetTurnStart", "targetTurnEnd"];
@@ -17,7 +17,7 @@ function affectedBy(app: EffectApplication, { applications }: EffectsState): num
 }
 
 /** Whom a moment points at before anybody is chosen. `acting`: whose turn it is. */
-export function pointedAt(app: EffectApplication, effects: EffectsState, { targets }: CastStep, moment: LaterMoment, acting: readonly number[]): number[] {
+export function pointedAt(app: EffectApplication, effects: EffectsState, { targets }: UseStep, moment: LaterMoment, acting: readonly number[]): number[] {
   if (targets.who === "self") return [];
   if (targets.who === "affected") {
     const affected = affectedBy(app, effects);

@@ -1,4 +1,5 @@
-import type { Amount, CastAbility, CastResult, CastStep, CastTargets, Moment, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { Amount, Moment, UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
 
 // The row of one spell, and the words that rows are written in: spellRules.ts for the revised book, otherSpellRules.ts for the rest.
 
@@ -19,11 +20,11 @@ export interface SpellRule {
 export interface Correction {
   page: number;
   /** What the import derives from the pinned record. Anything else means that the text or the reading changed, and stays. */
-  from: CastStep[];
-  to: CastStep[];
+  from: UseStep[];
+  to: UseStep[];
 }
 
-type Creatures = Extract<CastTargets, { who: "creatures" }>;
+type Creatures = Extract<UseTargets, { who: "creatures" }>;
 
 export const creatures = (count: number | null, perLevel?: number): Creatures =>
   ({ who: "creatures", count: count === null ? null : { base: count, ...(perLevel ? { perLevel } : {}) } });
@@ -32,21 +33,21 @@ export const humanoids = (count: number | null) => only(creatures(count), "human
 export const OUTSIDERS = ["celestial", "elemental", "fey", "fiend", "undead"];
 export const area = creatures(null);
 export const dice = (base: number, sides: number, perLevel?: number): Amount => ({ dice: { base, sides, ...(perLevel ? { perLevel } : {}) } });
-export const always = (targets: CastTargets, ...results: CastResult[]): CastStep => ({ targets, test: null, results });
-export const save = (targets: CastTargets, ability: CastAbility, ...results: CastResult[]): CastStep => ({ targets, test: { kind: "save", ability }, results });
-export const attack = (reach: "melee" | "ranged", ...results: CastResult[]): CastStep => ({ targets: creatures(1), test: { kind: "attack", reach }, results });
-export const damage = (on: CastResult["on"], amount: Amount, ...damageTypes: string[]): CastResult => ({ on, kind: "damage", damageTypes, amount });
-export const halved = (amount: Amount, ...damageTypes: string[]): CastResult => ({ on: "landed", kind: "damage", damageTypes, amount, half: true });
-export const effect = (on: CastResult["on"], variant?: string): CastResult => ({ on, kind: "effect", ...(variant ? { variant } : {}) });
-export const on = (when: Moment[], step: CastStep): CastStep => ({ when, ...step });
-export const heal = (amount: Extract<CastResult, { kind: "heal" | "tempHp" }>["amount"]): CastResult => ({ on: "always", kind: "heal", amount });
-export const tempHp = (amount: Extract<CastResult, { kind: "heal" | "tempHp" }>["amount"]): CastResult => ({ on: "always", kind: "tempHp", amount });
-export const self: CastTargets = { who: "self" };
+export const always = (targets: UseTargets, ...results: UseResult[]): UseStep => ({ targets, test: null, results });
+export const save = (targets: UseTargets, ability: UseAbility, ...results: UseResult[]): UseStep => ({ targets, test: { kind: "save", ability }, results });
+export const attack = (reach: "melee" | "ranged", ...results: UseResult[]): UseStep => ({ targets: creatures(1), test: { kind: "attack", reach }, results });
+export const damage = (on: UseResult["on"], amount: Amount, ...damageTypes: string[]): UseResult => ({ on, kind: "damage", damageTypes, amount });
+export const halved = (amount: Amount, ...damageTypes: string[]): UseResult => ({ on: "landed", kind: "damage", damageTypes, amount, half: true });
+export const effect = (on: UseResult["on"], variant?: string): UseResult => ({ on, kind: "effect", ...(variant ? { variant } : {}) });
+export const on = (when: Moment[], step: UseStep): UseStep => ({ when, ...step });
+export const heal = (amount: Extract<UseResult, { kind: "heal" | "tempHp" }>["amount"]): UseResult => ({ on: "always", kind: "heal", amount });
+export const tempHp = (amount: Extract<UseResult, { kind: "heal" | "tempHp" }>["amount"]): UseResult => ({ on: "always", kind: "tempHp", amount });
+export const self: UseTargets = { who: "self" };
 /** The caster keeps the spell going. */
 export const held = always(self, effect("always"));
-export const affected: CastTargets = { who: "affected" };
+export const affected: UseTargets = { who: "affected" };
 /** A later save that ends it. */
-export const released: CastResult = { on: "resisted", kind: "end" };
+export const released: UseResult = { on: "resisted", kind: "end" };
 
 /** What the table does once a spell of these kinds has ended. */
 export const SUMMON_GONE = "The summoned creature disappears. Take it off the board.";

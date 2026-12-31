@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
 import type { EffectDuration, EffectSave } from "shared/DTO/effects/types.js";
 import { isStandardCondition, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { MOMENTS, type Amount, type CastAbility, type CastResult, type CastStep, type CastTargets, type CastTest, type Moment, type SpellCast, type SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import { MOMENTS, type Amount, type Moment, type UseAbility, type UseResult, type UseStep, type UseTargets, type UseTest } from "shared/domain/dnd5e/useRules.js";
 import { asArray, asString, isRecord, unique } from "./primitives.js";
 
 /**
@@ -101,9 +102,9 @@ function damageIn(text: string, types: string[]): Found<{ damageTypes: string[];
   return result;
 }
 
-function recoveryIn(text: string): (CastResult & { on: "always" })[] {
+function recoveryIn(text: string): (UseResult & { on: "always" })[] {
   const shared = /divide[ds]?\b/.test(text) ? { shared: true as const } : {};
-  const results: (CastResult & { on: "always" })[] = [];
+  const results: (UseResult & { on: "always" })[] = [];
   const temporary = new RegExp(`(?:${DICE}|(\\d+)) Temporary Hit Points`, "i").exec(text);
   if (temporary) {
     const amount = temporary[4] ? { flat: { base: Number(temporary[4]) } } : amountOf(temporary[1], temporary[2], temporary[3]);
@@ -142,7 +143,7 @@ function conditionsGiven(text: string, tested: boolean): StandardCondition[] {
 }
 
 /** "End the Poisoned condition on it", "one condition: Blinded, Deafened or Poisoned". */
-function conditionsEnded(text: string): (CastResult & { kind: "end" }) | undefined {
+function conditionsEnded(text: string): (UseResult & { kind: "end" }) | undefined {
   if (/saving throw|\bsaves?\b/i.test(text)) return undefined;
   const conditions = conditionNames(text);
   if (/\bends? (?:one|the)\b|\bends <|conditions? removed|\bcondition ends\b|\bcures?\b|remove one/i.test(text) && conditions.length > 0) {
@@ -153,16 +154,16 @@ function conditionsEnded(text: string): (CastResult & { kind: "end" }) | undefin
 
 // ─── Tests, moments and targets ───────────────────────────────────────────────
 
-const ABILITY: Record<string, CastAbility> = { strength: "str", dexterity: "dex", constitution: "con", intelligence: "int", wisdom: "wis", charisma: "cha" };
+const ABILITY: Record<string, UseAbility> = { strength: "str", dexterity: "dex", constitution: "con", intelligence: "int", wisdom: "wis", charisma: "cha" };
 const SAVE = new RegExp(`(?:makes?|making|succeeds? on|fails) (?:an? |another )?(?:DC )?(?:\\d+ )?(${Object.keys(ABILITY).join("|")}) saving throw(?!s)`, "i");
 const ATTACK = /makes? (?:a|one) (ranged|melee) spell attack/i;
 const HP_LIMIT = /(?:target|creature|it) has (\d+) Hit Points or fewer/i;
 
-function testIn(text: string): { test: CastTest; index: number; end: number } | undefined {
+function testIn(text: string): { test: UseTest; index: number; end: number } | undefined {
   const found = ATTACK.exec(text) ?? SAVE.exec(text) ?? HP_LIMIT.exec(text);
   if (!found) return undefined;
   const word = found[1].toLowerCase();
-  const test: CastTest = word === "ranged" || word === "melee" ? { kind: "attack", reach: word }
+  const test: UseTest = word === "ranged" || word === "melee" ? { kind: "attack", reach: word }
     : word in ABILITY ? { kind: "save", ability: ABILITY[word] } : { kind: "hp", atMost: Number(word) };
   return { test, index: found.index, end: found.index + found[0].length };
 }
@@ -211,7 +212,7 @@ const AT_CAST = /\bwhen you cast (?:the|this) spell\b|\bappears\b|\bif the wall 
 const CREATURE = `(?:creatures?|targets?|${TYPES.replace("|plant", "")}s?)`;
 
 /** `asked`: the sentence with the test, where "each creature" counts before any other and "the target" was named before. */
-function targetsIn(text: string, asked = false): Extract<CastTargets, { who: "creatures" }> | undefined {
+function targetsIn(text: string, asked = false): Extract<UseTargets, { who: "creatures" }> | undefined {
   const adjectives = "(?:(?:willing|falling|other|dead|Tiny|Small|Large|Huge|nearby) )*";
   const patterns: [string, (match: RegExpExecArray) => number | null][] = [
     [`\\b(?:each|every|any|all) (?:other )?${CREATURE.replace("targets?|", "")}\\b|\\bany number of (?:willing )?${CREATURE}\\b|through a creature's space|(?<!\\w )\\b(?:creatures of your choice|creatures in|creatures (?:standing |fully )?(?:in|within) (?:the|it|that))\\b`, () => null],
@@ -231,8 +232,8 @@ function targetsIn(text: string, asked = false): Extract<CastTargets, { who: "cr
 // ─── Reading ──────────────────────────────────────────────────────────────────
 
 /** `conditions`: what the text says the effect imposes there. They tell which part of the effect it is. */
-type ReadResult = CastResult & { conditions?: StandardCondition[] };
-type ReadStep = Omit<CastStep, "results" | "when"> & { results: ReadResult[] };
+type ReadResult = UseResult & { conditions?: StandardCondition[] };
+type ReadStep = Omit<UseStep, "results" | "when"> & { results: ReadResult[] };
 /** `follows`: it comes from what the cast left on its targets. `named`: its words are about the target, whom an effect may be on. */
 type ReadLater = ReadStep & { when: Moment[]; follows?: true; named?: true };
 
@@ -243,7 +244,7 @@ interface Draft {
   /** The words its targets are named in, from the last to the first place to look. */
   text: string;
   /** The outcome the text is talking about. */
-  on: CastResult["on"];
+  on: UseResult["on"];
   /** A repeat save of the effect, kept only if it also hurts or heals. */
   repeated?: true;
 }
@@ -255,14 +256,14 @@ const HALF = /\bhalf (?:as much|the (?:initial )?damage|of the)\b/i;
 const STAYS = /\bfor the duration\b|\buntil\b|\bfor \d+ (?:minute|hour|day|round)s?\b|\bcan't\b|\bnext (?:attack roll|saving throw|turn)\b|\baffected by\b|\bmaximum is reduced\b/i;
 const HARMLESS = /\b(?:unaffected|isn't affected|no effect|you can't|(?<!until the )spell ends|immune to this spell)\b|half as much|half the/i;
 
-function addEffect(step: ReadStep, on: CastResult["on"], conditions: StandardCondition[] = []) {
+function addEffect(step: ReadStep, on: UseResult["on"], conditions: StandardCondition[] = []) {
   const same = step.results.find(result => result.kind === "effect" && result.on === on);
   if (!same) step.results.push({ on, kind: "effect", ...(conditions.length > 0 ? { conditions } : {}) });
   else if (conditions.length > 0) same.conditions = unique([...same.conditions ?? [], ...conditions]);
 }
 
 /** What one clause says happens to a target on that outcome. */
-function readClause(draft: Draft, clause: string, on: CastResult["on"], types: string[]): ReadLater[] {
+function readClause(draft: Draft, clause: string, on: UseResult["on"], types: string[]): ReadLater[] {
   const { step } = draft;
   const delayed: ReadLater[] = [];
   for (const { damageTypes, amount, index, end } of damageIn(clause, types)) {
@@ -464,8 +465,8 @@ function nameParts(steps: ReadStep[], effect: SpellEffect | undefined) {
 }
 
 /** One step for the same thing at several moments. */
-function folded(steps: ReadStep[], later: ReadLater[]): CastStep[] {
-  const result: CastStep[] = [];
+function folded(steps: ReadStep[], later: ReadLater[]): UseStep[] {
+  const result: UseStep[] = [];
   const add = ({ targets, test, results }: ReadStep, when: Moment[]) => {
     if (test === null && results.length === 0) return;
     const same = result.find(step => isDeepStrictEqual([step.targets, step.test, step.results], [targets, test, results]));

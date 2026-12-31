@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
-import type { CastStep, SpellCast, SpellEffect } from "./spellCast.js";
-import { addedSpellTags, castStepText, castTags, spellEffectText } from "./spellCastText.js";
+import type { SpellCast, SpellEffect } from "./spellCast.js";
+import type { UseStep } from "./useRules.js";
+import { addedSpellTags, castTags } from "./spellTags.js";
+import { lastingText, stepText } from "./useRulesText.js";
 
 const clock = { anchor: "source", boundary: "start" } as const;
 const held: SpellEffect = {
@@ -9,16 +11,16 @@ const held: SpellEffect = {
   saves: [{ ability: "wis", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end", onSuccess: "endRecipient", onFailure: "continue" }],
   bySlot: [{ from: 5, duration: { kind: "minutes", count: 480, ...clock } }],
 };
-const blast: CastStep = {
+const blast: UseStep = {
   targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
   results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 8, sides: 6, perLevel: 1 } }, half: true }],
 };
-const hold: CastStep = {
+const hold: UseStep = {
   targets: { who: "creatures", count: { base: 1, perLevel: 1 }, creatureTypes: ["humanoid"] }, test: { kind: "save", ability: "wis" },
   results: [{ on: "landed", kind: "effect" }],
 };
 
-test.each<[string, CastStep, number]>([
+test.each<[string, UseStep, number]>([
   ["Area · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level", blast, 3],
   ["1 Humanoid · Wisdom save · Paralyzed on a failed save · +1 target per slot level", hold, 2],
   ["1 creature · Ranged spell attack · 1d10 fire or cold · +1d10 at levels 5, 11 and 17", {
@@ -38,14 +40,14 @@ test.each<[string, CastStep, number]>([
   }, 3],
   ["When something sets it off · Each target · Dexterity save · 8d6 fire, half on a success · +1d6 per slot level", { ...blast, when: ["trigger"] }, 3],
 ])("a step reads as one line: %s", (line, step, level) => {
-  expect(castStepText(step, { level, effect: held })).toBe(line);
+  expect(stepText(step, { level, effect: held })).toBe(line);
 });
 
 const left = { on: "always", kind: "effect" } as const;
-const ends: CastStep["results"][number] = { on: "always", kind: "end", conditions: ["poisoned"] };
+const ends: UseStep["results"][number] = { on: "always", kind: "end", conditions: ["poisoned"] };
 const named = (...keys: string[]): SpellEffect => ({ duration: { kind: "manual" }, variants: keys.map(key => ({ key, name: `Part ${key}`, rules: {} })) });
 
-test.each<[string, CastStep["results"], SpellEffect]>([
+test.each<[string, UseStep["results"], SpellEffect]>([
   ["Self · Its effect", [left], named("a")],
   ["Self · One of its effects", [left], named("a", "b")],
   ["Self · Ends Poisoned and leaves its effect", [ends, left], named("a")],
@@ -53,12 +55,12 @@ test.each<[string, CastStep["results"], SpellEffect]>([
   ["Self · Leaves its effect and gives temporary Hit Points entered by hand", [left, { on: "always", kind: "tempHp", amount: "byHand" }], named("a")],
   ["Self · 2 fire and Paralyzed", [{ on: "always", kind: "damage", damageTypes: ["fire"], amount: { flat: { base: 2 } } }, left], held],
 ])("an effect is never what the step ends or heals: %s", (line, results, effect) => {
-  expect(castStepText({ targets: { who: "self" }, test: null, results }, { level: 1, effect })).toBe(line);
+  expect(stepText({ targets: { who: "self" }, test: null, results }, { level: 1, effect })).toBe(line);
 });
 
 test("an effect reads as one line, with what a higher slot changes", () => {
-  expect(spellEffectText(held)).toBe("1 hour · Paralyzed · Wisdom save at the end of the target’s turn ends it · 8 hours from slot level 5");
-  expect(spellEffectText({ duration: { kind: "manual" }, bySlot: [{ from: 5 }] })).toBe(spellEffectText({ duration: { kind: "manual" } }));
+  expect(lastingText(held)).toBe("1 hour · Paralyzed · Wisdom save at the end of the target’s turn ends it · 8 hours from slot level 5");
+  expect(lastingText({ duration: { kind: "manual" }, bySlot: [{ from: 5 }] })).toBe(lastingText({ duration: { kind: "manual" } }));
 });
 
 test("tags come from the steps and the effect, and the rest were added by a person", () => {

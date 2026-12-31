@@ -1,5 +1,5 @@
 import type { ActionProposal } from "shared/DTO/actionProposals.js";
-import { MOMENT_NAMES } from "shared/domain/dnd5e/spellCastText.js";
+import { MOMENT_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import { unique } from "./useDraft.js";
 
 /** "3 targets · 29 rolled · Slot already marked": what was sent, in one line. */

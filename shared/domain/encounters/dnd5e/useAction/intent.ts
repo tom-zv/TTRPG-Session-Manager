@@ -1,5 +1,5 @@
 import { STANDARD_CONDITIONS } from "../../../dnd5e/effects/conditionRules.js";
-import { LATER_MOMENTS } from "../../../dnd5e/spellCast.js";
+import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
 import { isRecord, list, nullable, object, oneOf, optional, variants, when, whole, type Check } from "../../../shapeChecks.js";
 import { knownDefenseFacts } from "../combat/damageRequest.js";
 import { TURN_KINDS } from "../combat/turnSpends.js";

@@ -1,20 +1,21 @@
-import type { SpellCast, CastResult, CastStep, CastTest, Amount, Growing, Moment, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { Amount, Growing, Moment, UseResult, UseStep, UseTest } from "shared/domain/dnd5e/useRules.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { EffectDuration } from "shared/DTO/effects/types.js";
 import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
-import { amountText } from "shared/domain/dnd5e/spellCastText.js";
+import { amountText } from "shared/domain/dnd5e/useRulesText.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
 // One step of a spell as its editor holds it: every field flat, numbers and rolls as typed. `formToStep` builds the
 // step, and the shared `validateSpellCast` alone decides whether it can be saved: text that says nothing becomes a
 // value it refuses.
 
-type TestChoice = "none" | "attack.melee" | "attack.ranged" | `save.${Extract<CastTest, { kind: "save" }>["ability"]}` | "hp";
+type TestChoice = "none" | "attack.melee" | "attack.ranged" | `save.${Extract<UseTest, { kind: "save" }>["ability"]}` | "hp";
 
 /** All fields of all kinds of result, so another kind keeps what was typed. */
 export interface ResultForm {
-  on: CastResult["on"];
-  kind: CastResult["kind"];
+  on: UseResult["on"];
+  kind: UseResult["kind"];
   damageTypes: string[];
   /** "8d6", "2d8 + modifier", "20"; for healing also "all" or "by hand". */
   amount: string;
@@ -26,7 +27,7 @@ export interface ResultForm {
   variant: string;
   conditions: StandardCondition[];
   one: boolean;
-  becomes: Extract<CastResult, { kind: "life" }>["becomes"];
+  becomes: Extract<UseResult, { kind: "life" }>["becomes"];
 }
 
 export interface StepForm {
@@ -101,7 +102,7 @@ export const isWord = (amount: string) => [WHOLE, BY_HAND].includes(amount.trim(
 
 // ─── Step ↔ form ──────────────────────────────────────────────────────────────
 
-function resultToForm(result: CastResult): ResultForm {
+function resultToForm(result: UseResult): ResultForm {
   const form = { ...BLANK_RESULT, on: result.on, kind: result.kind };
   switch (result.kind) {
     case "damage":
@@ -121,7 +122,7 @@ function resultToForm(result: CastResult): ResultForm {
   }
 }
 
-export function stepToForm({ when = ["cast"], targets, test, results }: CastStep): StepForm {
+export function stepToForm({ when = ["cast"], targets, test, results }: UseStep): StepForm {
   const counted = targets.who === "creatures" ? targets : undefined;
   return {
     when,
@@ -136,7 +137,7 @@ export function stepToForm({ when = ["cast"], targets, test, results }: CastStep
   };
 }
 
-function formToResult(form: ResultForm, test: TestChoice): CastResult {
+function formToResult(form: ResultForm, test: TestChoice): UseResult {
   const on = test === "none" ? "always" : form.on;
   switch (form.kind) {
     case "damage": return {
@@ -156,14 +157,14 @@ function formToResult(form: ResultForm, test: TestChoice): CastResult {
   }
 }
 
-function formToTest(test: TestChoice, atMost: string): CastTest | null {
+function formToTest(test: TestChoice, atMost: string): UseTest | null {
   if (test === "none") return null;
   if (test === "hp") return { kind: "hp", atMost: toNumber(atMost) };
   const [kind, value] = test.split(".");
-  return (kind === "attack" ? { kind, reach: value } : { kind: "save", ability: value }) as CastTest;
+  return (kind === "attack" ? { kind, reach: value } : { kind: "save", ability: value }) as UseTest;
 }
 
-export function formToStep({ when, who, count, growth, repeat, creatureTypes, test, atMost, results }: StepForm): CastStep {
+export function formToStep({ when, who, count, growth, repeat, creatureTypes, test, atMost, results }: StepForm): UseStep {
   return {
     // The cast alone goes without saying.
     ...(!(when.length === 1 && when[0] === "cast") && { when }),

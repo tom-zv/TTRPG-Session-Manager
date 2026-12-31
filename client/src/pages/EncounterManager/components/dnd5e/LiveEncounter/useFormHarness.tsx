@@ -14,7 +14,7 @@ import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyCo
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { activeCast } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
@@ -130,7 +130,7 @@ export function board(held?: string, tempHp = 0, { conditions = [], buried = [],
     const effects = normalizeEffects(roster);
     encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, {
       type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true },
-      ...(held in CASTS && { active: activeCast({ name: held, spell: spellOf(held), cast: spellOf(held).cast, level: CASTS[held].level, castLevel: 4, characterLevel: 7,
+      ...(held in CASTS && { active: activeUse({ name: held, spell: spellOf(held), rules: spellOf(held).cast, level: CASTS[held].level, castLevel: 4, characterLevel: 7,
         modifier: 4, dc: 15, concentration: true, command: null, spends: null }) }) })!;
   }
   if (ended) {

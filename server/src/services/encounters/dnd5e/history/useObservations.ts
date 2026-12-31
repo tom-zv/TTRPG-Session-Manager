@@ -11,7 +11,7 @@ const riderKey = (name: SpellRider, id: number) => `linkEdit:${name}:${id}`;
  * What a use rested on, besides what its events write. It is the same whether a target was hit or missed, saved or not,
  * and kept its temporary HP or not, so a correction that is refused later says nothing about that.
  */
-export function useObservations({ cast, concentration, spends }: BoundUse, steps: readonly ResolvedStep[], { actor: { instanceId: actor }, source }: UseIntent, gm: boolean):
+export function useObservations({ rules, concentration, spends }: BoundUse, steps: readonly ResolvedStep[], { actor: { instanceId: actor }, source }: UseIntent, gm: boolean):
   Pick<NonNullable<NewAction["actionUse"]>, "observed" | "grantsTempHp"> {
   const read = new Set<string>();
   const write = new Set<string>();
@@ -22,7 +22,7 @@ export function useObservations({ cast, concentration, spends }: BoundUse, steps
   if (source.kind === "laterStep") read.add(`${source.moment === "ends" ? "followUp" : "application"}:${source.applicationId}`);
   const grantsTempHp = new Set<number>();
   for (const { step, test, rows } of steps) {
-    const kinds = new Set(cast.steps.at(step)?.results.map(result => result.kind));
+    const kinds = new Set(rules.steps.at(step)?.results.map(result => result.kind));
     const hurts = test?.kind === "hp" || kinds.has("damage") || kinds.has("heal") || kinds.has("tempHp") || kinds.has("life");
     if (test?.kind === "attack") read.add(riderKey("viciousMockery", actor));
     for (const { target: { instanceId: id }, damage, heal, tempHp, life } of rows) {

@@ -1,5 +1,6 @@
 import React from "react";
-import { lyingRules, type SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import { lyingRules } from "shared/domain/dnd5e/useRules.js";
 import { Button } from "src/components/Button/Button.js";
 import { FiTrash2 } from "react-icons/fi";
 import { replaceAt } from "../../effects/effectDraft.js";

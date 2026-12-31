@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
+import type { UseRules } from "shared/domain/dnd5e/useRules.js";
 import type { FollowUp } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { entity } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { EndNotices } from "./EndNotices.js";
@@ -9,7 +9,7 @@ import type { Board } from "./useEffectPicker.js";
 
 const ME = 2, CASTER = 1, FRIEND = 2, WOLF = 3, GONE = 9;
 const duration = { kind: "manual" } as const;
-const CAST: Record<string, SpellCast> = {
+const CAST: Record<string, UseRules> = {
   form: { steps: [], effect: { duration, losesTempHp: true } },
   flight: { steps: [], effect: { duration, afterwards: "It falls." } },
   bead: { steps: [{ when: ["ends"], targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },

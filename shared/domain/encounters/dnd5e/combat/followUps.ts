@@ -1,17 +1,17 @@
 import type { DnD5eEntityState } from "../entity.js";
-import type { SpellCast } from "../../../dnd5e/spellCast.js";
+import type { UseRules } from "../../../dnd5e/useRules.js";
 import type { EffectsState, FollowUp } from "./effectsState.js";
 
 /** Whether the table has something to do once this spell has ended on a creature. */
-const follows = ({ steps, effect }: SpellCast, tempHp: number) => !!effect?.afterwards || (!!effect?.losesTempHp && tempHp > 0) ||
+const follows = ({ steps, effect }: UseRules, tempHp: number) => !!effect?.afterwards || (!!effect?.losesTempHp && tempHp > 0) ||
   steps.some(({ when }) => when?.includes("ends"));
 
 /** Whether that is still to do when the creature itself has left play: something the table does, or an area it only stood for. */
-export const outlastsHolder = ({ steps, effect }: SpellCast) => !!effect?.afterwards || steps.some(({ when, targets: { who } }) =>
+export const outlastsHolder = ({ steps, effect }: UseRules) => !!effect?.afterwards || steps.some(({ when, targets: { who } }) =>
   when?.includes("ends") && who !== "affected" && who !== "self");
 
 /** Whether an effect has to keep its cast for that, beside what the spell does while it lasts. */
-export const endsWithMore = ({ effect }: SpellCast) => !!(effect?.afterwards || effect?.losesTempHp || effect?.endsWithoutTempHp);
+export const endsWithMore = ({ effect }: UseRules) => !!(effect?.afterwards || effect?.losesTempHp || effect?.endsWithoutTempHp);
 
 /**
  * Adds a notice for every creature that a spell ended on, however it ended, when its spell says that something follows.
@@ -43,5 +43,5 @@ export function settleFollowUp(state: EffectsState, id: number, done?: readonly 
 }
 
 /** What a later step belongs to: the effect that keeps the spell going, or the notice that it ended. */
-export const castBehind = (effects: EffectsState | undefined, { applicationId, moment }: { applicationId: number; moment: string }) =>
+export const ownerBehind = (effects: EffectsState | undefined, { applicationId, moment }: { applicationId: number; moment: string }) =>
   moment === "ends" ? effects?.followUps?.find(row => row.id === applicationId) : effects?.applications.find(app => app.id === applicationId);

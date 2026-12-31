@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { CastStep } from "shared/domain/dnd5e/spellCast.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { deriveSpellCast } from "./spell-cast.js";
 
 // Invented spells in the regular wording the derivation reads.
@@ -12,7 +12,7 @@ const higher = (text: string) => ({ entriesHigherLevel: [{ type: "entries", name
 
 const area = { who: "creatures", count: null } as const;
 const one = { who: "creatures", count: { base: 1 } } as const;
-const held: CastStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
+const held: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
 
 describe("deriveSpellCast", () => {
   test("an area save for half, with what a higher slot adds", () => {

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { CastStep, SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../encounterEffects/spellVariants.js";
 import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
@@ -1889,7 +1890,7 @@ export function effectOf({ effect, variants, bySlot }: SpellRule): SpellEffect |
   };
 }
 
-const amountsOf = (steps: CastStep[]) => steps.flatMap(({ results }) => results.flatMap(result =>
+const amountsOf = (steps: UseStep[]) => steps.flatMap(({ results }) => results.flatMap(result =>
   "amount" in result && typeof result.amount === "object" ? [result.amount] : [])).flatMap(({ dice: roll, flat }) => [
   ...(roll ? [`${roll.base}d${roll.sides}`] : []), ...(flat ? [String(flat.base)] : []),
 ]);

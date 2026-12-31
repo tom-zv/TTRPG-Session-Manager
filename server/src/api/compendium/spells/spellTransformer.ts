@@ -1,6 +1,6 @@
 import { formerSpellName } from "src/imports/5etools/convert/spell-references.js";
 import { validateSpellCast, type SpellCast } from "shared/domain/dnd5e/spellCast.js";
-import { castTags } from "shared/domain/dnd5e/spellCastText.js";
+import { castTags } from "shared/domain/dnd5e/spellTags.js";
 import type { SpellDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types.js";
 import type { Spell, SpellAttackKind, SpellGmState, SpellInput, SpellSummary, SpellVisibility } from "shared/domain/dnd5e/spell.js";
 

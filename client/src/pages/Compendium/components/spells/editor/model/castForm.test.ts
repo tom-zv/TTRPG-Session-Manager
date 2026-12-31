@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
-import type { CastStep, SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { effectDuration, placeEffect, placeStep, removeEffect, STEP_SHAPES, stepToForm } from "./castForm.js";
 
 const effect: SpellEffect = {
   duration: { kind: "manual" },
   variants: [{ key: "slow", name: "Slow", rules: {} }, { key: "numb", name: "Numb", rules: {} }],
 };
-const steps: CastStep[] = [{
+const steps: UseStep[] = [{
   targets: { who: "creatures", count: { base: 3, perLevel: 1 }, repeat: true, creatureTypes: ["beast"] },
   test: { kind: "attack", reach: "melee" },
   results: [

@@ -1,5 +1,5 @@
-import type { LaterMoment } from "shared/domain/dnd5e/spellCast.js";
-import { LATER_NAMES, stepName } from "shared/domain/dnd5e/spellCastText.js";
+import type { LaterMoment } from "shared/domain/dnd5e/useRules.js";
+import { LATER_NAMES, stepName } from "shared/domain/dnd5e/useRulesText.js";
 import type { EffectApplication, FollowUp } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { pointedAt } from "shared/domain/encounters/dnd5e/useAction/later.js";
 import { laterMoments, stepsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";

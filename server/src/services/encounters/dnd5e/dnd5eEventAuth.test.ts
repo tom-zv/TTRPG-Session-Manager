@@ -8,7 +8,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { encounterEntity, encounterState, turnRequest } from "../../../../tests/fixtures/encounters.js";
 import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
-import type { ActiveCast } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { ActiveUse } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { authorizeDnD5eEvent, type DnD5eAuthContext } from "./dnd5eEventAuth.js";
 import { effectDelta, effectReplay } from "./dnd5eRequestExecutor.js";
 
@@ -98,7 +98,7 @@ test("A player cannot name a hidden source or anchor, nor end a hidden caster's 
 test("The end of a spell is settled by who controls its caster, or else every creature taken off, whoever else stays on the notice", () => {
   const base = context();
   const { effects } = rosterState(base.state);
-  const before: EffectsState = { ...effects!, followUps: [{ id: 5, source: 1, instanceIds: [0, 1, 2], active: { spell: { name: "Fly" } } as ActiveCast }] };
+  const before: EffectsState = { ...effects!, followUps: [{ id: 5, source: 1, instanceIds: [0, 1, 2], active: { spell: { name: "Fly" } } as ActiveUse }] };
   base.state.effects = before;
   const attempt = (controls: number[], instanceIds?: number[], isGm = false) => {
     const change: EffectChange = { type: "followed", followUpId: 5, ...(instanceIds && { instanceIds }) };

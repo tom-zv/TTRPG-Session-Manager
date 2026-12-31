@@ -7,7 +7,7 @@ import {
   type SpellSchool,
 } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
-import { addedSpellTags } from "shared/domain/dnd5e/spellCastText.js";
+import { addedSpellTags } from "shared/domain/dnd5e/spellTags.js";
 
 // The spell sheet's draft: text for every typed value, converted to a SpellInput on save. Damage types, saves,
 // conditions and the attack are only the ones added to what the cast says, which the server fills in.

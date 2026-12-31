@@ -1,6 +1,6 @@
-import type { CastResult } from "shared/domain/dnd5e/spellCast.js";
+import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
-import { stepName, testText } from "shared/domain/dnd5e/spellCastText.js";
+import { stepName, testText } from "shared/domain/dnd5e/useRulesText.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, resultLabel, TargetList, TypeSelect } from "./Fields.js";
@@ -22,8 +22,8 @@ function linesOf(rows: RowDraft[]): RowDraft[][] {
 
 /** One step of the cast. It draws a part only where the step has it: targets, one roll for all, a test, and what each target gets. */
 export function UseStep({ form, step: index }: { form: Form; step: number }) {
-  const { cast, use, scale, steps } = form;
-  const { targets: who, test, results } = cast.steps[index];
+  const { rules, use, scale, steps } = form;
+  const { targets: who, test, results } = rules.steps[index];
   const rows = use.rows.filter(row => row.step === index);
   const self = who.who === "self", limit = form.limitOf(index);
   const repeat = who.who === "creatures" && !!who.repeat;
@@ -33,7 +33,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const resolved = form.rowsAt(index);
   const lines = repeat && !test ? linesOf(rows) : rows.map(row => [row]);
   const count = repeat ? rows.length : unique(rows.map(row => row.target)).length;
-  const name = stepName(cast.steps[index]);
+  const name = stepName(rules.steps[index]);
   const titled = steps.length > 1;
   const title = self ? "On the caster" : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
   const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test), test.kind === "save" ? scale.dc !== undefined && `DC ${scale.dc}` : each && scale.attack !== undefined && signed(scale.attack)].filter(Boolean).join(" · ");
@@ -44,7 +44,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const markAll = (outcome: "landed" | "resisted") => form.editRows(row => row.step === index ? { outcome, rolled: undefined } : undefined);
   /** Results with the same types to choose from are one roll of the spell, so its type is chosen once, beside the first that is asked. */
   const typed = new Set<string>();
-  const typeOf = ({ damageTypes: types }: Extract<CastResult, { kind: "damage" }>) => {
+  const typeOf = ({ damageTypes: types }: Extract<UseResult, { kind: "damage" }>) => {
     const list = JSON.stringify(types), all = results.flatMap((other, at) => other.kind === "damage" && JSON.stringify(other.damageTypes) === list ? [totalKey(index, at)] : []);
     if (types.length < 2 || typed.has(list)) return undefined;
     typed.add(list);
@@ -63,7 +63,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
     {results.map((result, at) => {
       if (!hasAmount(result)) return null;
       const dice = rolls(result, scale), key = totalKey(index, at), total = use.totals[key];
-      const type = result.kind === "damage" && (each || asksTotal(cast.steps[index], at, rows, form.markOf)) && typeOf(result);
+      const type = result.kind === "damage" && (each || asksTotal(rules.steps[index], at, rows, form.markOf)) && typeOf(result);
       const shared = "shared" in result && !!result.shared;
       if (each || shared && !dice?.count) {
         const given = shared ? resolved.reduce((sum, row) => sum + Number(row.heal ?? row.tempHp?.amount ?? 0), 0) : 0;
@@ -71,7 +71,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
           : type ? <div key={at} className={s.amount}><strong className={s.identity}>Damage type</strong>{type}</div> : null;
       }
       const half = result.kind === "damage" && !!result.half;
-      if (!asksTotal(cast.steps[index], at, rows, form.markOf)) return null;
+      if (!asksTotal(rules.steps[index], at, rows, form.markOf)) return null;
       if (dice && !dice.count) return type ? <div key={at} className={s.amount}><strong className={s.identity}>{dice.text} damage</strong>{type}</div> : null;
       if ("amount" in result && result.amount === "full") return null;
       return <AmountLine key={at} label={resultLabel(result)} dice={dice} value={total?.text ?? ""}

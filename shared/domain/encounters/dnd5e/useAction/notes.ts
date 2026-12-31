@@ -1,6 +1,6 @@
 import type { PcBuild } from "../../../../DTO/pcSheets/types.js";
 import { importedAsWords } from "../../../dnd5e/richText.js";
-import { stepName } from "../../../dnd5e/spellCastText.js";
+import { stepName } from "../../../dnd5e/useRulesText.js";
 import { diceOf } from "./amounts.js";
 import type { BoundUse } from "./bind.js";
 import { stepsOf, type ResolvedStep } from "./resolve.js";
@@ -39,10 +39,10 @@ const aType = (type: string) => `${/^[aeiou]/i.test(type) ? "an" : "a"} ${typeNa
 const typesName = (type: string) => /^(?:undead|fey)$/i.test(type) ? typeName(type) : typeName(type).replace(/y$/, "ie") + "s";
 
 /** The character's features that speak of casting, and of what this cast does. Read as a prompt, never as a rule. */
-export function castingFeatures({ features }: Pick<PcBuild, "features">, { name, cast, spell }: Pick<BoundUse, "name" | "cast" | "spell">): string[] {
-  const results = cast.steps.flatMap(step => step.results);
+export function castingFeatures({ features }: Pick<PcBuild, "features">, { name, rules, spell }: Pick<BoundUse, "name" | "rules" | "spell">): string[] {
+  const results = rules.steps.flatMap(step => step.results);
   const deals = results.some(({ kind }) => kind === "damage"), heals = results.some(({ kind }) => kind === "heal" || kind === "tempHp");
-  const subject = [deals && "damage", heals && "hit points", cast.steps.some(({ test }) => test?.kind === "save") && "saving throw", spell?.school]
+  const subject = [deals && "damage", heals && "hit points", rules.steps.some(({ test }) => test?.kind === "save") && "saving throw", spell?.school]
     .filter(word => typeof word === "string").join("|");
   return features.filter(feature => (feature.paragraphs ?? []).flatMap(text => importedAsWords(text).toLowerCase().split(/(?<=[.!?])\s/)).some(sentence =>
     sentence.includes(name.toLowerCase()) || (!!subject && /\b(?:spells?|cantrips?)\b/.test(sentence) && new RegExp(subject).test(sentence)))).map(row => row.name);
@@ -50,7 +50,7 @@ export function castingFeatures({ features }: Pick<PcBuild, "features">, { name,
 
 function amountNotes(use: BoundUse, intent: UseIntent): UseNote[] {
   const check = (step: number, result: number, amount: number, critical: boolean, instanceId?: number): UseNote[] => {
-    const found = use.cast.steps[step].results[result];
+    const found = use.rules.steps[step].results[result];
     if (!("amount" in found) || typeof found.amount === "string") return [];
     const { text, min, max } = diceOf(found.amount, use, critical);
     return amount >= min && amount <= max ? [] : [{ step, ...(instanceId !== undefined && { instanceId }), text: `${amount} is outside ${text}.` }];
@@ -58,11 +58,11 @@ function amountNotes(use: BoundUse, intent: UseIntent): UseNote[] {
   return [
     ...intent.totals.flatMap(({ step, result, amount }) => check(step, result, amount, intent.rows.some(row => row.step === step && row.outcome === "critical"))),
     ...intent.rows.flatMap(({ step, target, outcome, results = [] }) => results.flatMap(({ result, amount }) => {
-      const found = use.cast.steps[step].results[result];
+      const found = use.rules.steps[step].results[result];
       // Shares are judged together.
       return amount === undefined || ("shared" in found && found.shared) ? [] : check(step, result, amount, outcome === "critical", target.instanceId);
     })),
-    ...use.cast.steps.flatMap(({ results }, step) => results.flatMap((found, result) => {
+    ...use.rules.steps.flatMap(({ results }, step) => results.flatMap((found, result) => {
       if (!("shared" in found) || !found.shared) return [];
       const shares = intent.rows.filter(row => row.step === step).map(row => row.results?.find(own => own.result === result)?.amount ?? 0);
       const sum = shares.reduce((total, share) => total + share, 0);
@@ -87,11 +87,11 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
   const contested = steps.filter(({ test, rows }) => test || rows.some(row => row.damage.length));
   // What the caster has on counts for their own attack. A save is rolled by its target.
   const attacks = contested.some(({ test }) => test?.kind === "attack");
-  const open = stepsOf(use.cast, intent.source).filter(step => use.cast.steps[step].targets.who !== "self");
+  const open = stepsOf(use.rules, intent.source).filter(step => use.rules.steps[step].targets.who !== "self");
   const missing = open.filter(step => !intent.rows.some(row => row.step === step));
   const untargeted = missing.length === open.length
     // A form asks for the counted targets of a cast that has none yet.
-    ? missing.filter(step => { const { targets } = use.cast.steps[step]; return targets.who !== "creatures" || !targets.count; })
+    ? missing.filter(step => { const { targets } = use.rules.steps[step]; return targets.who !== "creatures" || !targets.count; })
     // Of several later steps, one at a time comes back.
     : intent.source.kind === "laterStep" ? [] : missing;
   const { source } = intent, actor = memberOf.get(intent.actor.instanceId);
@@ -102,9 +102,9 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
       : actor.incapacitated ? [{ text: `${actor.name} is Incapacitated and cannot act.` }] : []),
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
     ...(attacks ? active(intent.actor.instanceId) : []),
-    ...untargeted.map((step): UseNote => ({ step, text: `No targets for the ${stepName(use.cast.steps[step])}.` })),
+    ...untargeted.map((step): UseNote => ({ step, text: `No targets for the ${stepName(use.rules.steps[step])}.` })),
     ...steps.flatMap(({ step, test, rows }): UseNote[] => {
-      const rule = use.cast.steps.at(step);
+      const rule = use.rules.steps.at(step);
       const types = rule?.targets.who === "creatures" ? rule.targets.creatureTypes : undefined;
       const targets = unique(rows.map(row => row.target.instanceId));
       return [

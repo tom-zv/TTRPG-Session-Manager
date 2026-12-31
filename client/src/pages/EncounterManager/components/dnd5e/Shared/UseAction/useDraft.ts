@@ -1,6 +1,6 @@
 import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
-import type { CastResult, CastStep, SpellCast } from "shared/domain/dnd5e/spellCast.js";
-import { diceOf, targetLimit, type CastScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
+import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import type { AddedResult, EffectPick, UseEffect, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { gets } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -127,22 +127,22 @@ function rowsFor(step: number, rows: RowDraft[], ids: number[], repeats: { limit
 }
 
 /** The draft with the board's present choice in it. `steps` are those this use shows. */
-export function settleDraft(use: ActionDraft, ids: number[], { cast, scale, steps, actorId }: {
-  cast: SpellCast; scale: CastScale; steps: number[]; actorId: number;
+export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, steps, actorId }: {
+  rules: UseRules; scale: UseScale; steps: number[]; actorId: number;
 }): ActionDraft {
-  const chosen = steps.filter(step => cast.steps[step].targets.who !== "self");
+  const chosen = steps.filter(step => rules.steps[step].targets.who !== "self");
   const places = [...chosen, ...use.added.map((_, index) => addedSlot(index))];
   const kept = use.active !== undefined && places.includes(use.active), active = kept ? use.active : places.at(0);
   // The board's choice was made for a known place. One that is first by default keeps whom it has.
   const own = kept || active === undefined ? [] : targetsOf(use, active), here = own.length ? own : ids;
-  const raising = cast.steps.flatMap(({ results }, step) => results.some(result => result.kind === "life" && result.becomes === "alive") ? [step] : []);
+  const raising = rules.steps.flatMap(({ results }, step) => results.some(result => result.kind === "life" && result.becomes === "alive") ? [step] : []);
   const filled = { ...use.filled };
   const rows = steps.flatMap(step => {
-    const { targets } = cast.steps[step];
+    const { targets } = rules.steps[step];
     const own = use.rows.filter(row => row.step === step);
     if (targets.who === "self") return own.length ? own : [{ step, target: actorId }];
     if (step !== active) return own;
-    const limit = targets.who === "creatures" && targets.repeat ? targetLimit(cast.steps[step], scale) : null;
+    const limit = targets.who === "creatures" && targets.repeat ? targetLimit(rules.steps[step], scale) : null;
     const next = rowsFor(step, own, here, limit === null ? undefined : { limit, filled: use.filled[step] });
     if (limit !== null && here.length) filled[step] = limit;
     return next;
@@ -171,16 +171,16 @@ export const withoutTargets = (use: ActionDraft, gone: (place: number, id: numbe
 
 /** Undefined while empty, null when it is no whole amount. */
 const read = (text = "") => text.trim() ? parseAmount(text, true) : undefined;
-export const hasAmount = (result: CastResult) => result.kind === "damage" || result.kind === "heal" || result.kind === "tempHp";
+export const hasAmount = (result: UseResult) => result.kind === "damage" || result.kind === "heal" || result.kind === "tempHp";
 /** The dice of a result, or undefined when the table or the target's own HP sets it. */
-export const rolls = (result: CastResult, scale: CastScale, critical?: boolean) =>
+export const rolls = (result: UseResult, scale: UseScale, critical?: boolean) =>
   "amount" in result && typeof result.amount === "object" ? diceOf(result.amount, scale, critical) : undefined;
 
 /** Damage from something else comes with a hit, and with whatever a step without attacks does. */
-export const takesExtra = ({ test }: CastStep, outcome?: UseOutcome) => test?.kind !== "attack" || outcome === "landed" || outcome === "critical";
+export const takesExtra = ({ test }: UseStep, outcome?: UseOutcome) => test?.kind !== "attack" || outcome === "landed" || outcome === "critical";
 
 /** Whether a step asks for one amount for everybody. Once all are marked, a roll that nobody takes is not asked for. */
-export const asksTotal = ({ test, results }: CastStep, at: number, rows: readonly RowDraft[], outcomeOf: (row: RowDraft) => UseOutcome | undefined) =>
+export const asksTotal = ({ test, results }: UseStep, at: number, rows: readonly RowDraft[], outcomeOf: (row: RowDraft) => UseOutcome | undefined) =>
   test?.kind !== "attack" && !(test && rows.length && rows.every(row => { const outcome = outcomeOf(row); return outcome && !gets(results[at], outcome, row.results?.[at]?.applies); }));
 
 export type Answers = {
@@ -195,10 +195,10 @@ export type Answers = {
  * Only what the form shows now: a field that its outcome took away is neither read nor sent, and comes back with it.
  * `problem`: something typed that cannot be read, or an added result without its answer.
  */
-export function answersOf(use: ActionDraft, { cast, scale, steps, effect, memberOf, endsFor, outcomeOf }: {
-  cast: SpellCast; scale: CastScale; steps: number[]; effect: UseEffect | null;
+export function answersOf(use: ActionDraft, { rules, scale, steps, effect, memberOf, endsFor, outcomeOf }: {
+  rules: UseRules; scale: UseScale; steps: number[]; effect: UseEffect | null;
   memberOf: (id: number) => UseMember | undefined;
-  endsFor: (target: number, result: CastResult) => EffectPick[];
+  endsFor: (target: number, result: UseResult) => EffectPick[];
   /** What counts while nobody marked it, such as the HP the GM can read. */
   outcomeOf: (row: RowDraft) => UseOutcome | undefined;
 }): Answers {
@@ -208,16 +208,16 @@ export function answersOf(use: ActionDraft, { cast, scale, steps, effect, member
     if (value === null) problem ??= "Use whole numbers for the amounts.";
     return value ?? undefined;
   };
-  const totals = steps.flatMap(step => cast.steps[step].results.flatMap((found, result): UseTotal[] => {
+  const totals = steps.flatMap(step => rules.steps[step].results.flatMap((found, result): UseTotal[] => {
     if (!hasAmount(found)) return [];
     const { text, damageType } = use.totals[totalKey(step, result)] ?? {};
     const dice = rolls(found, scale);
-    const value = (asksTotal(cast.steps[step], result, use.rows.filter(row => row.step === step), outcomeOf) ? amount(text) : undefined) ?? (dice && !dice.count ? dice.max : undefined);
+    const value = (asksTotal(rules.steps[step], result, use.rows.filter(row => row.step === step), outcomeOf) ? amount(text) : undefined) ?? (dice && !dice.count ? dice.max : undefined);
     return value === undefined ? [] : [{ step, result, amount: value, ...(damageType && { damageType }) }];
   }));
   const rowDrafts = use.rows.filter(row => memberOf(row.target));
   const rows = rowDrafts.map((row): UseRow => {
-    const { results: found, test } = cast.steps[row.step];
+    const { results: found, test } = rules.steps[row.step];
     const outcome = test ? outcomeOf(row) : undefined;
     const results = found.flatMap((entry, result) => {
       const { text, applies, replace, damageType: own, ends } = row.results?.[result] ?? {};
@@ -229,7 +229,7 @@ export function answersOf(use: ActionDraft, { cast, scale, steps, effect, member
       const answer = { ...(value !== undefined && { amount: value }), ...(damageType && { damageType }), ...(applies !== undefined && { applies }), ...(taken && replace && { replace }), ...(picks && { ends: picks }) };
       return Object.keys(answer).length ? [{ result, ...answer }] : [];
     });
-    const extra = takesExtra(cast.steps[row.step], outcome) ? row.extra?.flatMap(part => {
+    const extra = takesExtra(rules.steps[row.step], outcome) ? row.extra?.flatMap(part => {
       const value = amount(part.text);
       return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value }];
     }) : undefined;

@@ -1,5 +1,5 @@
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
-import type { LaterMoment } from "../../../dnd5e/spellCast.js";
+import type { LaterMoment } from "../../../dnd5e/useRules.js";
 import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { RecipientDefenses } from "../combat/damageDefenses.js";
@@ -7,7 +7,7 @@ import type { SpendChoice } from "../combat/turnSpends.js";
 
 /**
  * One use of a spell, a feature or a creature's action, as the table resolved it. What the spell does comes from its
- * `SpellCast` alone. The rows and totals below fill in that cast, and `added` holds whatever it does not say.
+ * `UseRules` alone. The rows and totals below fill in those rules, and `added` holds whatever it does not say.
  */
 export interface UseIntent {
   /** The fight this belongs to. */

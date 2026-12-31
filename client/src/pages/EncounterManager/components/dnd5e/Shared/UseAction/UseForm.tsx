@@ -1,6 +1,6 @@
 import { useContext, type KeyboardEvent } from "react";
 import { FiCheck, FiSend } from "react-icons/fi";
-import { MOMENT_NAMES, spellEffectText } from "shared/domain/dnd5e/spellCastText.js";
+import { lastingText, MOMENT_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import { spendLabel, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { UsePayment } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -56,7 +56,7 @@ function Leaves({ form }: { form: Form }) {
   const { left, choice, scale, ends, use } = form;
   const { conditions, saves, duration } = left ?? {};
   const unchosen = choice?.asked && use.variant === undefined;
-  const text = left && duration && spellEffectText({ duration, ...(conditions && { conditions }), ...(saves && { saves }) });
+  const text = left && duration && lastingText({ duration, ...(conditions && { conditions }), ...(saves && { saves }) });
   return <>
     {left && <div className={s.leaves}>
       <span><strong>{unchosen ? "Effect" : left.name}</strong> · {text}</span>
@@ -119,7 +119,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
       {!isGm && proposal?.note && <p role="status" className={s.alert}>GM returned · {proposal.note}</p>}
       {form.late && <p role="status" className={s.alert}>{form.late}</p>}
       <div className={s.cost}><Payment form={form} /><Takes form={form} /></div>
-      {form.cast.note && <p className={s.hint}>{form.cast.note}</p>}
+      {form.rules.note && <p className={s.hint}>{form.rules.note}</p>}
       {steps.map(step => <UseStep key={step} form={form} step={step} />)}
       <Leaves form={form} />
       {general.map(note => <p key={note.text} className={s.hint}>{note.text}</p>)}

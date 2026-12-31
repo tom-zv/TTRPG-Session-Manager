@@ -1,21 +1,21 @@
 import { expect, test } from "vitest";
-import type { SpellCast } from "../../../dnd5e/spellCast.js";
+import type { UseRules } from "../../../dnd5e/useRules.js";
 import { state } from "../testSupport.js";
 import { changeEffects, reconcileEffects } from "./applications.js";
-import type { ActiveCast } from "./effectsState.js";
+import type { ActiveUse } from "./effectsState.js";
 import { withFollowUps } from "./followUps.js";
 import { normalizeEffects } from "./legacyConditions.js";
 import { normalizeRoster } from "./roster.js";
 import type { RosterState } from "./rosterTypes.js";
 
 const CASTER = 0, TARGET = 1;
-const cast = (steps: SpellCast["steps"], effect: Omit<NonNullable<SpellCast["effect"]>, "duration"> = {}): ActiveCast =>
-  ({ spell: { id: 1, name: "Bead", level: 7, cast: { steps, effect: { duration: { kind: "manual" }, ...effect } } } as unknown as ActiveCast["spell"], castLevel: 7, characterLevel: 13, modifier: 4 });
-const ending = (who: "area" | "affected"): SpellCast["steps"] =>
+const cast = (steps: UseRules["steps"], effect: Omit<NonNullable<UseRules["effect"]>, "duration"> = {}): ActiveUse =>
+  ({ spell: { id: 1, name: "Bead", level: 7, cast: { steps, effect: { duration: { kind: "manual" }, ...effect } } } as unknown as ActiveUse["spell"], castLevel: 7, characterLevel: 13, modifier: 4 });
+const ending = (who: "area" | "affected"): UseRules["steps"] =>
   [{ when: ["ends"], targets: who === "area" ? { who: "creatures", count: null } : { who }, test: null, results: [] }];
 
 /** Cast by one on themselves, who is then buried or, once buried, taken off the board. */
-function buried(active: ActiveCast, tempHp = 0, remove = false) {
+function buried(active: ActiveUse, tempHp = 0, remove = false) {
   const board = normalizeRoster(state(3));
   const before = changeEffects(normalizeEffects(board), board, { type: "apply", source: CASTER, targets: [{ instanceId: CASTER }],
     preset: { name: "Bead", concentration: true }, active })!;
@@ -37,7 +37,7 @@ test("a spell whose holder was buried or removed keeps its notice for an area or
 test("a waiting notice goes with a creature that is buried only where nothing outlasts it", () => {
   const board = normalizeRoster(state(3));
   const grave: RosterState = { ...board, entityStates: board.entityStates.map(row => row.instanceId === TARGET ? { ...row, inGrave: true } : row) };
-  const left = (active: ActiveCast) => {
+  const left = (active: ActiveUse) => {
     const effects = { ...normalizeEffects(board), followUps: [{ id: 9, source: CASTER, active, instanceIds: [CASTER, TARGET] }] };
     return reconcileEffects(effects, { ...board, effects }, { ...grave, effects }).followUps?.map(row => row.instanceIds);
   };

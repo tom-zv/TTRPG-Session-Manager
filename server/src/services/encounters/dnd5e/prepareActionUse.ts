@@ -1,9 +1,9 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
-import { MOMENT_NAMES } from "shared/domain/dnd5e/spellCastText.js";
+import { MOMENT_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { castBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
+import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -39,7 +39,7 @@ export async function readUseSpell(db: PoolConnection, viewer: PcSheetViewer, { 
 
 /** What on this board keeps the cast whose later step an intent takes. */
 export const activeEffect = (state: DnD5eEncounterState, { source }: UseIntent) => source.kind === "laterStep"
-  ? castBehind(normalizeEffects(rosterState(state)), source) : undefined;
+  ? ownerBehind(normalizeEffects(rosterState(state)), source) : undefined;
 
 const OPEN: Record<OpenAnswer["kind"], string> = {
   outcome: "Say how each target fared.", amount: "Enter every amount that applies.", damageType: "Choose the damage type.", variant: "Choose which form the effect takes.",
@@ -49,7 +49,7 @@ const OPEN: Record<OpenAnswer["kind"], string> = {
 function resolve(binding: Binding, { intent, saveDc }: UseActionRequest) {
   if (!binding.ok) throw refuse(binding.message);
   const { use } = binding;
-  const result = resolveUse(use.cast, intent);
+  const result = resolveUse(use.rules, intent);
   if (!result.ok) throw refuse(result.message);
   if (result.open.length) throw refuse(OPEN[result.open[0].kind]);
   if (result.steps.some(({ rows }) => rows.some(row => row.finalDamage !== undefined && !row.damage.length))) {
@@ -76,8 +76,8 @@ function checkSteps(state: DnD5eEncounterState, steps: readonly ResolvedStep[], 
   const effects = normalizeEffects(rosterState(state));
   const part = (applicationId: number, recipientId: number) => effects.applications.find(app => app.id === applicationId &&
     app.recipients.some(row => row.id === recipientId));
-  const waiting = source.kind === "laterStep" && source.moment === "ends" ? castBehind(effects, source) : undefined;
-  if (waiting && "instanceIds" in waiting && steps.some(({ step, rows }) => use.cast.steps[step]?.targets.who === "affected" &&
+  const waiting = source.kind === "laterStep" && source.moment === "ends" ? ownerBehind(effects, source) : undefined;
+  if (waiting && "instanceIds" in waiting && steps.some(({ step, rows }) => use.rules.steps[step]?.targets.who === "affected" &&
       rows.some(({ target }) => !waiting.instanceIds.includes(target.instanceId)))) {
     throw refuse("The spell did not end on every target, or that was settled already. Review the targets.");
   }
@@ -135,7 +135,7 @@ export async function prepareActionUse(
     checkSteps(state, resolved.steps, resolved.use, intent);
     const friend = ({ instanceId, templateId }: UseMember) => isFriend(state.entityStates.find(row => row.instanceId === instanceId)!, profiles.get(templateId));
     const own = ({ templateId }: UseMember) => !!profiles.get(templateId)?.controllerUserIds.includes(viewer.userId);
-    if (!viewer.isGm && !appliesDirectly(resolved.use.cast, resolved.steps, friend, own)) throw refuse("The GM resolves this action.");
+    if (!viewer.isGm && !appliesDirectly(resolved.use.rules, resolved.steps, friend, own)) throw refuse("The GM resolves this action.");
     // Pact slots can change level while keeping the same pool ID.
     if (approval && resolved.use.castLevel !== approval.castLevel) throw refuse("The chosen slot changed. Send it back for the player to choose again.");
     return resolved;

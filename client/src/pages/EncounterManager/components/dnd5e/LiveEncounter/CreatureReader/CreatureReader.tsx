@@ -2,7 +2,7 @@ import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalo
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { creatureCast } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { creatureRules } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UsePick } from "../../Shared/UseAction/useDraft.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
@@ -122,7 +122,7 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
       else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
     });
     const action = entity.actions?.[index];
-    if (!onUse || !action || !creatureCast(action).cast.steps.length) return numbered;
+    if (!onUse || !action || !creatureRules(action).rules.steps.length) return numbered;
     return { ...numbered ?? { text: description }, control: <button type="button" className={styles.use}
       aria-label={`Use ${action.name}`} onClick={event => { if (event.detail < 2) onUse({ kind: "creatureAction", section: action.actionType, name: action.name }); }}>Use</button> };
   });
