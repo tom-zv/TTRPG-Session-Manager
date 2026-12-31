@@ -285,6 +285,32 @@ describe("GM editing on the spell sheet", () => {
     });
   });
 
+  test("a note can be added to a cast without steps, refused when too long, and removed", async () => {
+    const user = userEvent.setup();
+    const library = serveSpells([fireball]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const fields = await startEditing("Fireball");
+    await user.click(fields.getByRole("button", { name: "+ note for the table" }));
+    const editor = within(screen.getByRole("dialog"));
+    const text = () => editor.getByRole("textbox", { name: "Note" });
+    fireEvent.change(text(), { target: { value: "x".repeat(301) } });
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    expect(editor.getByText(/1 to 300 characters/)).toBeVisible();
+    await retype(user, text(), " Constructs save with Disadvantage. ");
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    await user.click(saveButton());
+    await waitFor(() => expect(library.writes).toHaveLength(1));
+    expect(library.writes[0].body.cast).toEqual({ steps: [], note: "Constructs save with Disadvantage." });
+    expect(await within(await card("Fireball")).findByText("Constructs save with Disadvantage.")).toBeVisible();
+    const again = await startEditing("Fireball");
+    await user.click(again.getByRole("button", { name: "Edit Note, Constructs save with Disadvantage." }));
+    await user.clear(within(screen.getByRole("dialog")).getByRole("textbox", { name: "Note" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+    await user.click(saveButton());
+    await waitFor(() => expect(library.writes).toHaveLength(2));
+    expect(library.writes[1].body.cast).toEqual({ steps: [] });
+  });
+
   test("slot levels of an effect can be edited, added and removed", async () => {
     const user = userEvent.setup();
     const lasts = (count: number) => ({ kind: "minutes", count, anchor: "source", boundary: "start" }) as const;

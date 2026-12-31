@@ -47,6 +47,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Animal Shapes": {
     effect: { duration: minutes(1440), ...remind("The Temporary HP are granted once, never again on a later transformation, and clear when the spell ends. Each target can revert as a Bonus Action, which ends it for that target only. Transformed targets can't cast spells or use their equipment. A Magic action on later turns transforms them again.") },
+    note: "Temporary HP: the Hit Points of each target's first form.",
   },
   "Animate Dead": {
     effect: { duration: minutes(1440), ...remind("Raise one servant, or renew control of up to four before their 24 hours end, plus two per slot level above 3. A Bonus Action commands them within 60 feet. Without orders they Dodge.") },
@@ -82,6 +83,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Arcane Lock": {
     effect: { duration: manual, ...remind("Record who can open it and any password until dispelled. The password spoken within 5 feet unlocks it for 1 minute.") },
+  },
+  "Arcane Vigor": {
+    note: "Roll one or two of your unspent Hit Point Dice, one more per slot level above 2, and add your spellcasting modifier.",
   },
   "Armor of Agathys": {
     effect: { duration: minutes(60), ...remind("A creature hitting with a melee attack roll takes the Cold damage. Ends when no Temporary HP remain.") },
@@ -182,6 +186,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Bless": {
     effect: { duration: minutes(1), ...remind("Add 1d4 to attack rolls and saves.") },
   },
+  "Blight": {
+    note: "A Plant creature fails at once.",
+  },
   "Blinding Smite": {
     effect: { duration: minutes(1), ...impose("blinded"), ...repeat("con") },
   },
@@ -224,6 +231,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Chill Touch": {
     effect: { duration: next("source", "end"), ...remind("Block healing.") },
+  },
+  "Chromatic Orb": {
+    note: "Equal numbers on two d8s: a new attack with new damage on another target within 30 feet. At most one leap per slot level, and never the same creature twice.",
   },
   "Circle of Power": {
     effect: { duration: minutes(10), ...remind("You and allies within 30 feet have Advantage on saves against spells and magical effects, and take no damage on a successful save that would halve it.") },
@@ -368,6 +378,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Cordon of Arrows": {
     effect: { duration: minutes(480), ...remind("Ignores you and designated creatures. Others take a shot when they come within 30 feet or end a turn there. Each shot uses one piece; the spell ends when none remain. Four pieces, plus two per slot level above 2.") },
   },
+  "Counterspell": {
+    note: "A failure wastes the other spell and its action, but not its slot.",
+  },
   "Create Food and Water": {
     effect: { duration: minutes(1440), ...remind("Mark food spoilage after 24 hours.") },
   },
@@ -446,8 +459,14 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       { name: "Sense Thoughts", rules: { ...remind("Senses thinking creatures within 30 feet that know a language or are telepathic. 1 foot of stone, dirt or wood, 1 inch of metal or thin lead blocks it. A Magic action switches effect.") } },
     ],
   },
+  "Dimension Door": {
+    note: "If the destination is occupied, nobody teleports and each traveler takes 4d6 Force.",
+  },
   "Disguise Self": {
     effect: { duration: minutes(60) },
+  },
+  "Disintegrate": {
+    note: "A creature that this leaves at 0 HP is dust, and only True Resurrection or Wish brings it back.",
   },
   "Dispel Evil and Good": {
     // Dismissal.
@@ -458,11 +477,17 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     },
     effect: { duration: minutes(1), ...remind("Celestials, Elementals, Fey, Fiends and Undead have Disadvantage attacking you. Break Enchantment or Dismissal ends the spell early.") },
   },
+  "Dispel Magic": {
+    note: "Ends a spell of up to the slot's level. A higher one takes an ability check with your spellcasting ability, DC 10 + its level.",
+  },
   "Divination": {
     effect: { duration: manual, ...remind("Count this caster's uses of this spell. Each cast after the first adds 25% to the risk of no answer. Reset after a long rest.") },
   },
   "Divine Favor": {
     effect: { duration: minutes(1), ...remind("Your weapon hits deal an extra 1d4 Radiant damage.") },
+  },
+  "Divine Smite": {
+    note: "1d8 more against a Fiend or an Undead.",
   },
   "Divine Word": {
     steps: {
@@ -809,6 +834,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [],
       to: [always(creatures(1), { on: "always", kind: "end", conditions: ["charmed", "petrified"], one: true })],
     },
+    note: "Or remove one of these by hand: an Exhaustion level, a curse, a lowered ability score or a lowered Hit Point maximum.",
   },
   "Guardian of Faith": {
     effect: { duration: minutes(480), ...remind("Tests an enemy that first moves within 10 feet on a turn or starts its turn there. Gone after 60 damage dealt.") },
@@ -1021,6 +1047,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [save(area, "dex", damage("always", dice(4, 8, 1), "lightning"), halved(dice(2, 8, 1), "lightning"))],
       to: [attack("ranged", halved(dice(4, 8, 1), "lightning")), save(area, "dex", halved(dice(2, 8, 1), "lightning"))],
     },
+    note: "The weapon's own damage doesn't apply. The burst reaches 10 feet around the target.",
   },
   "Locate Creature": {
     effect: { duration: minutes(60), ...remind("Know the direction to the creature within 1,000 feet. Fails through lead or if the creature has changed form.") },
@@ -1221,6 +1248,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Polymorph": {
     effect: { duration: minutes(60), ...remind("The spell ends on the target when the Temporary HP are gone, and remove what is left when the spell ends. Use the Beast's statistics but keep HP and creature type. No speech, spellcasting or gear.") },
+    note: "Temporary HP: the Beast's Hit Points.",
   },
   "Power Word Stun": {
     steps: {
@@ -1262,6 +1290,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       { name: "Petrified", rules: { duration: manual, ...impose("petrified"), ...remind("Clear when restored.") } },
       { name: "Violet", rules: { duration: next("source", "start"), ...impose("blinded"), ...remind("At expiry make a Wisdom save. Blindness ends either way; a failure sends it to another plane.") } },
     ],
+    note: "Roll 1d8 for each target: 1 Fire, 2 Acid, 3 Lightning, 4 Poison, 5 Cold. 6 and 7 deal no damage: after a failed save add Indigo or Violet by hand. 8: two rays, rerolling any 8.",
   },
   "Prismatic Wall": {
     // Near the wall, and then in it: one save for each layer, five of which hurt.
@@ -1360,6 +1389,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     variants: [
       { name: "Caster fatigue", rules: { ...remind("Only if the dead creature had been dead 365 days or more: no spellcasting and Disadvantage on D20 Tests until a Long Rest.") } },
     ],
+    note: "Dead for 365 days or more: also add Caster fatigue to yourself.",
   },
   "Reverse Gravity": {
     steps: {
@@ -1371,6 +1401,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Rope Trick": {
     effect: { duration: minutes(60), ...remind("Up to eight Medium or smaller creatures. No attacks or effects cross the portal; occupants see out. Contents drop out when it ends.") },
+  },
+  "Sacred Flame": {
+    note: "Half and Three-Quarters Cover don't help the save.",
   },
   "Sanctuary": {
     // Whoever attacks it is tested.
@@ -1423,6 +1456,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Shapechange": {
     effect: { duration: minutes(60), ...remind("The Temporary HP are granted once; remove what is left when the spell ends. A Magic action changes form without a new grant. Keep HP and your Intelligence, Wisdom and Charisma.") },
+    note: "Temporary HP: the first form's Hit Points.",
+  },
+  "Shatter": {
+    note: "Constructs save with Disadvantage.",
   },
   "Shield": {
     effect: { duration: next("source", "start"), ...remind("Raise AC by five including the triggering attack. Block Magic Missile.") },
@@ -1470,6 +1507,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Slow": {
     effect: { duration: minutes(1), ...repeat("wis"), ...remind("Speed halved, -2 AC and Dexterity saves, no Reactions, an action or a Bonus Action but not both, only one attack when taking the Attack action, 25% chance a Somatic spell fails.") },
+  },
+  "Sorcerous Burst": {
+    note: "Each 8 adds another d8, up to your spellcasting modifier in all.",
   },
   "Speak with Animals": {
     effect: { duration: minutes(10), ...remind("Understand and speak with Beasts, and use any Influence skill option on them.") },
@@ -1650,6 +1690,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Telepathy": {
     effect: { duration: minutes(1440), ...remind("Words and senses pass between you. Ends at once if you are no longer on the same plane.") },
   },
+  "Teleport": {
+    note: "The GM rolls 1d100 on the outcome table. Each mishap deals 3d10 Force to every traveler, and the GM rolls again.",
+  },
   "Teleportation Circle": {
     effect: { duration: next("source", "end"), ...remind("Close the portal after the caster's next turn.") },
   },
@@ -1671,6 +1714,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Time Stop": {
     effect: { duration: manual, ...remind("Take 1d4 + 1 turns in a row. Ends if an action or effect affects another creature or what it wears or carries, or if you move over 1,000 feet from where you cast it.") },
   },
+  "Toll the Dead": {
+    note: "Roll d12s instead of d8s if the target is missing HP.",
+  },
   "Tongues": {
     effect: { duration: minutes(60), ...remind("Understands any spoken or signed language. Anyone who knows a language understands its speech or signs.") },
   },
@@ -1691,6 +1737,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "True Seeing": {
     effect: { duration: minutes(60), ...remind("Truesight out to 120 feet.") },
+  },
+  "True Strike": {
+    note: "A weapon attack with your spellcasting modifier for attack and damage, of its own type or Radiant. It adds 1d6 Radiant from level 5, 2d6 from 11 and 3d6 from 17.",
   },
   "Tsunami": {
     // The wall moves over them, not they into the wall.
@@ -1789,6 +1838,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       { name: "Resistance", rules: { ...remind("Up to ten creatures, permanent Resistance to one damage type.") } },
       { name: "Spell Immunity", rules: { duration: minutes(480), ...remind("Up to ten creatures, all immune to the same spell or magical effect.") } },
     ],
+    note: "A copied spell of level 8 or lower: add its results by hand. Any other use: also add this spell's effect to yourself, for the stress.",
   },
   "Witch Bolt": {
     // The arc holds the target even after a miss.
@@ -1859,7 +1909,8 @@ export function spellCastOf(spell: Record<string, unknown>): SpellCast {
   const rule = ruleOf(asString(spell.source) ?? "", asString(spell.name)?.trim() ?? "");
   if (!rule) return deriveSpellCast(spell);
   const derived = deriveSpellCast(spell, effectOf(rule) ?? null);
-  const { steps: correction } = rule;
-  return correction && spell.page === correction.page && isDeepStrictEqual(derived.steps, correction.from) && printsAdded(correction, spell)
-    ? { ...derived, steps: correction.to } : derived;
+  const { steps: correction, note } = rule;
+  const steps = correction && spell.page === correction.page && isDeepStrictEqual(derived.steps, correction.from) && printsAdded(correction, spell)
+    ? correction.to : derived.steps;
+  return { ...derived, steps, ...(note !== undefined && { note }) };
 }

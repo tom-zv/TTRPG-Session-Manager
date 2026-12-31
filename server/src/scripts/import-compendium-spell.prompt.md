@@ -53,6 +53,7 @@ Each step has `targets`, `test` and `results`:
   - `effect`, which leaves the spell's `effect`.
 - An `amount` has `dice` (`{"base": 8, "sides": 6, "perLevel": 1}`), `flat` (`{"base": 5}`), `"modifier": true` for the spellcasting modifier, or several of them. `perLevel` is what each higher slot level adds. Leave it out when nothing grows.
 - A second attack or save is a second step.
+- `note`, beside `steps`, is an optional short text (up to 300 characters) shown while the cast is filled in: what the table must know to resolve it that no step can say, such as "Constructs save with disadvantage."
 
 The `effect` needs a `duration`: `{"kind": "manual"}`, or `{"kind": "minutes", "count": 10, "anchor": "source", "boundary": "start"}` (also `rounds`). It can have `conditions` (`[{"name": "paralyzed"}]`) and `reminders` (`[{"context": "active", "text": "..."}]`).
 

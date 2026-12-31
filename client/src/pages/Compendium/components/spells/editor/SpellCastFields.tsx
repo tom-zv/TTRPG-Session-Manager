@@ -3,10 +3,12 @@ import { FiArrowDown, FiArrowUp } from "react-icons/fi";
 import type { CastStep } from "shared/domain/dnd5e/spellCast.js";
 import { castStepText, spellEffectText } from "shared/domain/dnd5e/spellCastText.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
+import { SpecsEditor } from "../../sheetEditor/SpecsEditor.js";
 import { RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { CastStepEditor } from "./CastStepEditor.js";
 import { SpellEffectEditor } from "./SpellEffectEditor.js";
 import { useActiveSpellEdit } from "./SpellEditContext.js";
+import { CAST_NOTE_FIELD } from "./model/fields.js";
 import { removeEffect, STEP_SHAPES } from "./model/castForm.js";
 import cardStyles from "../SpellCard.module.css";
 import styles from "./CastEditor.module.css";
@@ -20,7 +22,7 @@ const SHAPE_NAMES = Object.keys(STEP_SHAPES) as (keyof typeof STEP_SHAPES)[];
 export const SpellCastFields: React.FC = () => {
   const edit = useActiveSpellEdit();
   const { cast, level } = edit.draft;
-  const { steps, effect } = cast;
+  const { steps, effect, note } = cast;
   const text = (index: number) => castStepText(steps[index], { level: Number(level), effect });
   const changeSteps = (change: (latest: CastStep[]) => CastStep[]) => edit.commit(latest => ({ cast: { ...latest.cast, steps: change(latest.cast.steps) } }));
   const move = (index: number, to: number) => {
@@ -68,6 +70,14 @@ export const SpellCastFields: React.FC = () => {
               <RemoveLiveEntry label="Remove the effect" focusId="castingTime" onRemove={() => edit.commit(latest => ({ cast: removeEffect(latest.cast) }))} />
             </>
           ) : <EditTarget id="cast.effect" label="what it leaves" placeholder size="wide" editor={<SpellEffectEditor />} />}
+        </dd>
+      </div>
+      <div>
+        <dt>Note</dt>
+        <dd className={styles.line}>
+          <EditTarget id={CAST_NOTE_FIELD.id} label={note ? `Note, ${note}` : "note for the table"} placeholder={!note} editor={<SpecsEditor specs={[CAST_NOTE_FIELD]} />}>
+            {note && <span className={styles.value}>{note}</span>}
+          </EditTarget>
         </dd>
       </div>
     </dl>

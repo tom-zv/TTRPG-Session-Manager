@@ -107,6 +107,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
     </>}>
       {!isGm && proposal?.note && <p role="status" className={s.alert}>GM returned · {proposal.note}</p>}
       <Payment form={form} />
+      {form.cast.note && <p className={s.hint}>{form.cast.note}</p>}
       {steps.map(step => <UseStep key={step} form={form} step={step} />)}
       <Leaves form={form} />
       {general.map(note => <p key={note.text} className={s.hint}>{note.text}</p>)}

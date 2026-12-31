@@ -51,8 +51,8 @@ const FIELD_REGIONS: Record<string, string> = {
   materialConsumed: "components",
 };
 
-/** A step's or the effect's line, whose editor fixes every path below it. */
-const CAST_LINE = /^cast\.(?:steps\.\d+|effect)/;
+/** A step's, the effect's or the note's line, whose editor fixes every path below it. */
+const CAST_LINE = /^cast\.(?:steps\.\d+|effect|note)/;
 
 /** The live field that fixes a path (`range`, `classes.1`), or null when none does. */
 const liveIssueTargetId = (path: string): string | null => {
@@ -90,7 +90,7 @@ const FIELD_PLACES: Record<string, string> = {
 const describePath = (path: string): string => {
   const id = liveIssueTargetId(path);
   if (id === null) return path === "" ? "Spell" : path;
-  if (CAST_LINE.test(id)) return id === "cast.effect" ? "Effect" : `When cast: step ${Number(id.split(".")[2]) + 1}`;
+  if (CAST_LINE.test(id)) return id === "cast.effect" ? "Effect" : id === "cast.note" ? "Note" : `When cast: step ${Number(id.split(".")[2]) + 1}`;
   const [field, index] = id.split(".");
   const place = FIELD_PLACES[field] ?? field;
   return index === undefined ? place : `${place}: entry ${Number(index) + 1}`;

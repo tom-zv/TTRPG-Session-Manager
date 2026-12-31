@@ -203,13 +203,14 @@ export function effectDuration(duration: string): EffectDuration {
 export function placeStep(cast: SpellCast, index: number, form: StepForm, duration: string): Checked {
   const step = formToStep(form);
   const effect = cast.effect ?? (step.results.some(({ kind }) => kind === "effect") ? { duration: effectDuration(duration) } : undefined);
-  return check({ steps: cast.steps.toSpliced(index, 1, step), ...(effect && { effect }) }, `steps.${index}`);
+  return check({ ...cast, steps: cast.steps.toSpliced(index, 1, step), ...(effect && { effect }) }, `steps.${index}`);
 }
 
 /** The cast with this effect. A step that left a part of it that is gone lets the table pick instead. */
-export function placeEffect({ steps }: SpellCast, effect: SpellEffect): Checked {
+export function placeEffect({ steps, ...cast }: SpellCast, effect: SpellEffect): Checked {
   const keys = effect.variants?.map(({ key }) => key) ?? [];
   return check({
+    ...cast,
     steps: steps.map(step => ({
       ...step,
       results: step.results.map(result => result.kind === "effect" && result.variant !== undefined && !keys.includes(result.variant) ? { on: result.on, kind: "effect" } : result),
@@ -219,8 +220,9 @@ export function placeEffect({ steps }: SpellCast, effect: SpellEffect): Checked 
 }
 
 /** Without the effect, and without what only makes sense with it. */
-export function removeEffect({ steps }: SpellCast): SpellCast {
+export function removeEffect({ steps, effect: _, ...cast }: SpellCast): SpellCast {
   return {
+    ...cast,
     steps: steps.filter(({ targets }) => targets.who !== "affected")
       .map(step => ({ ...step, results: step.results.filter(({ kind }) => kind !== "effect") }))
       .filter(({ test, results }) => test !== null || results.length > 0),

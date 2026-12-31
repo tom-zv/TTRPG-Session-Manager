@@ -33,10 +33,15 @@ describe("validateSpellCast", () => {
   test("accepts a cast with several results, a step that comes back and an effect, and one that leaves nothing to record", () => {
     expect(paths(bolt)).toEqual([]);
     expect(paths({ steps: [] })).toEqual([]);
+    expect(paths({ steps: [], note: "x".repeat(300) })).toEqual([]);
   });
 
   test.each([
-    ["a field it does not know", { ...bolt, note: "x" }, "cast.note"],
+    ["a field it does not know", { ...bolt, notes: "x" }, "cast.notes"],
+    ["an empty note", { ...bolt, note: "" }, "cast.note"],
+    ["an untrimmed note", { ...bolt, note: " Roll 1d8." }, "cast.note"],
+    ["a note that is too long", { steps: [], note: "x".repeat(301) }, "cast.note"],
+    ["a note that is no text", { steps: [], note: 8 }, "cast.note"],
     ["a kind it does not know", { steps: [{ ...step, results: [{ on: "landed", kind: "push" }] }] }, "cast.steps.0.results.0.kind"],
     ["a field of another kind", { effect, steps: [{ ...step, test: { kind: "save", ability: "wis", reach: "melee" } }] }, "cast.steps.0.test.reach"],
     ["zero dice", { steps: [{ ...step, results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 0, sides: 6 } } }] }] }, "cast.steps.0.results.0.amount.dice.base"],

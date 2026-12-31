@@ -27,7 +27,8 @@ const steps: CastStep[] = [{
     { on: "always", kind: "tempHp", amount: { dice: { base: 1, sides: 8, perLevel: 2 }, flat: { base: 0, perLevel: 5 } } },
   ],
 }];
-const cast: SpellCast = { steps, effect };
+const note = "Equal dice leap.";
+const cast: SpellCast = { steps, effect, note };
 
 describe("a step in its form", () => {
   test.each([0, 1, 2])("comes back as it was stored (step %i)", index => {
@@ -53,11 +54,11 @@ test("a step that leaves an effect starts one as long as the spell, and removing
   const placed = placeStep({ steps: [] }, 0, STEP_SHAPES.effect, "Concentration, up to 1 hour");
   expect(placed).toMatchObject({ cast: { effect: { duration: { kind: "minutes", count: 60 } } } });
   expect(effectDuration("Until dispelled")).toEqual({ kind: "manual" });
-  expect(removeEffect(cast)).toEqual({ steps: [{ ...steps[0], results: [steps[0].results[0]] }, steps[2]] });
+  expect(removeEffect(cast)).toEqual({ steps: [{ ...steps[0], results: [steps[0].results[0]] }, steps[2]], note });
 });
 
 test("a step that left a removed part of the effect lets the table pick", () => {
   const placed = placeEffect(cast, { ...effect, variants: [effect.variants![1]] });
-  expect(placed).toMatchObject({ ok: true, cast: { steps: [{ results: [{}, { on: "resisted", kind: "effect" }] }, {}, {}] } });
+  expect(placed).toMatchObject({ ok: true, cast: { note, steps: [{ results: [{}, { on: "resisted", kind: "effect" }] }, {}, {}] } });
   expect(placed.ok && placed.cast.steps[0].results[1]).not.toHaveProperty("variant");
 });

@@ -712,9 +712,9 @@ describe('official versions, copies and usage', () => {
     await put(id, { ...rest, description: 'Our fire.' }).expect(200);
     expect(await read(id)).toMatchObject({ revision: 2, origin: 'edited', cast: imported });
 
-    const refused = await put(id, { ...rest, cast: { steps: [], note: 'x' } }).expect(400);
+    const refused = await put(id, { ...rest, cast: { steps: [], note: '' } }).expect(400);
     expect(refused.body).toMatchObject({ details: [{ path: 'cast.note' }] });
-    const own = { steps: [], effect: { duration: { kind: 'manual' } } };
+    const own = { steps: [], effect: { duration: { kind: 'manual' } }, note: 'Constructs save with Disadvantage.' };
     await put(id, { ...rest, cast: own }).expect(200);
     expect(await read(id)).toMatchObject({ revision: 3, cast: own });
 

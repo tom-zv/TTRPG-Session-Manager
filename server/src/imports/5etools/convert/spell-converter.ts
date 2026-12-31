@@ -171,7 +171,7 @@ function readCast(spell: FiveEToolsSpell, warnings: string[]): SpellCast {
   const cast = validateSpellCast(derived, "cast");
   if (cast.ok) return cast.value;
   warnings.push(`Left out what the cast does: ${cast.issues.map(issue => `${issue.path} ${issue.message}`).join(" ")}`);
-  const kept = validateSpellCast({ steps: [], ...(derived.effect && { effect: derived.effect }) });
+  const kept = validateSpellCast({ steps: [], ...(derived.effect && { effect: derived.effect }), ...(derived.note !== undefined && { note: derived.note }) });
   return kept.ok ? kept.value : { steps: [] };
 }
 

@@ -40,9 +40,9 @@ const creatures = (base: number, perLevel?: number) => ({ who: "creatures", coun
 /** One spell for each shape a cast can have. The last has no data in the Compendium. */
 const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellCast }> = {
   "Cure Wounds": { level: 1, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 8, perLevel: 2 }, modifier: true } }] }] } },
-  "Misty Step": { level: 2, cast: { steps: [] } },
+  "Misty Step": { level: 2, cast: { steps: [], note: "Only to a free space." } },
   Fireball: { level: 3, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
-    results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], half: true, amount: { dice: { base: 8, sides: 6, perLevel: 1 } } }] }] } },
+    results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], half: true, amount: { dice: { base: 8, sides: 6, perLevel: 1 } } }] }], note: "Plants save with Disadvantage." } },
   "Scorching Ray": { level: 2, cast: { steps: [{ targets: { ...creatures(3, 1), repeat: true }, test: { kind: "attack", reach: "ranged" },
     results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }] }] } },
   Bless: { level: 1, concentration: true, cast: { steps: [{ targets: creatures(3, 1), test: null, results: [{ on: "always", kind: "effect" }] }],
@@ -51,7 +51,7 @@ const CASTS: Record<string, { level: number; concentration?: true; cast?: SpellC
   Moonfire: { level: 2, concentration: true, cast: { steps: [
     { targets: creatures(1), test: null, results: [{ on: "always", kind: "effect" }] },
     { when: ["targetTurnStart"], targets: creatures(1), test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 2, sides: 10, perLevel: 1 } } }] },
-  ], effect: { duration: { kind: "manual" } } } },
+  ], effect: { duration: { kind: "manual" } }, note: "Shapechangers save with Disadvantage." } },
   Frost: { level: 1, cast: { steps: [
     { targets: creatures(1), test: { kind: "attack", reach: "ranged" }, results: [{ on: "landed", kind: "damage", damageTypes: ["piercing"], amount: { dice: { base: 1, sides: 10 } } }] },
     { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 6, perLevel: 1 } } }] },

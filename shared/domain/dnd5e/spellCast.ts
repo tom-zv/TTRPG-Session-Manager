@@ -6,12 +6,14 @@ import { validateEffectPreset } from "./effects/spec.js";
 
 /**
  * What casting a spell does and what it leaves, as data: `dnd5e.spells.cast_rules`. The import derives it, and
- * homebrew uses the same fields. What does not fit is a reminder on the effect or stays with the table.
+ * homebrew uses the same fields. What does not fit is the note, for resolving it, or a reminder on the effect, for later.
  */
 export interface SpellCast {
   /** In order. Empty when a cast has nothing to record, as with a teleport. */
   steps: CastStep[];
   effect?: SpellEffect;
+  /** What the table must know to resolve the cast and the steps cannot say. Shown with the steps, at the cast and later. */
+  note?: string;
 }
 
 /** Some targets, at most one test, and what happens. A second attack or save is a second step. */
@@ -98,7 +100,7 @@ export type Moment = typeof MOMENTS[number];
 export type LaterMoment = Exclude<Moment, "cast">;
 export const LATER_MOMENTS = MOMENTS.filter((moment): moment is LaterMoment => moment !== "cast");
 
-const LIMITS = { steps: 10, name: 64 } as const;
+const LIMITS = { steps: 10, name: 64, note: 300 } as const;
 
 const flag = optional(oneOf(true));
 const names = list((value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.name && value === value.trim().toLowerCase(),
@@ -181,7 +183,10 @@ const effect = object({
   ];
 });
 
-const cast = object({ steps: list(step, 0, LIMITS.steps), effect: optional(effect) }, (value, path) => {
+const note: Check = (value, path) => when(typeof value === "string" && value !== "" && value.length <= LIMITS.note && value === value.trim(),
+  path, `Expected a trimmed text of 1 to ${LIMITS.note} characters.`);
+
+const cast = object({ steps: list(step, 0, LIMITS.steps), effect: optional(effect), note: optional(note) }, (value, path) => {
   const { steps, effect: left } = value as unknown as SpellCast;
   const nobody = steps.flatMap(({ targets: { who } }, index) =>
     when(left !== undefined || who !== "affected", at(at(at(at(path, "steps"), index), "targets"), "who"), "Without an effect nobody is under it."));

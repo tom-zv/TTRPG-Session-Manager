@@ -28,12 +28,26 @@ test("Cure Wounds is target, slot, healing and Apply, and an ally's healing need
 test("Misty Step is a slot and Apply, and a higher slot is one choice", async () => {
   const { user } = open("phone");
   const form = await useSpell(user, "Misty Step");
+  expect(form.getByText("Only to a free space.")).toBeVisible();
   expect(form.queryByRole("textbox")).toBeNull();
   expect(buttons(form)).toEqual(["Cancel", "Add result", "Apply"]);
   await user.selectOptions(form.getByRole("combobox"), form.getByRole("option", { name: /Level 3 slot/ }));
   await user.click(form.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
   expect(used()[0].intent).toMatchObject({ payment: { casting: { poolId: "slot:3" } }, rows: [], totals: [], effect: null });
+});
+
+test("the note of a cast stands over its steps for the player, and in the GM's review", async () => {
+  const player = open("phone");
+  const fireballForm = await useSpell(player.user, "Fireball");
+  const note = fireballForm.getByText("Plants save with Disadvantage.");
+  expect(note.compareDocumentPosition(fireballForm.getByRole("heading", { name: /^Target/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(note).not.toHaveAttribute("role");
+  player.view.unmount();
+
+  table.proposals = [fireball()];
+  const gm = open("gm");
+  expect((await review(gm.user)).getByText("Plants save with Disadvantage.")).toBeVisible();
 });
 
 test("a player sends Fireball without the saves, spends nothing while it waits and can withdraw it", async () => {
@@ -165,6 +179,7 @@ test("the turn of a target offers the spell's later step, which opens on them at
   await user.click(steps.getByRole("button", { name: "Start of its turn" }));
   const form = await formOf("Moonfire");
   expect(form.getByText(/4d10/)).toBeVisible();
+  expect(form.getByText("Shapechangers save with Disadvantage.")).toBeVisible();
   expect(form.queryByRole("combobox", { name: "Pay with" })).toBeNull();
   expect(form.queryByText(/^Concentration/)).toBeNull();
   expect(used()).toEqual([]);
