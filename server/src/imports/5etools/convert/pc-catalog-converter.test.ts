@@ -3039,7 +3039,6 @@ describe("named counters and existing resource costs", () => {
 
   // PHB p. 72, TCE p. 143, TCE p. 45 and EFA p. 10: counts that grow or refill by level, and two abilities in one feature.
   test.each([
-    ["classFeature:wild shape|druid|phb|2|phb", [["wild-shape", { kind: "table", by: "classLevel", table: [0, 2], unlimitedFrom: 20 }, either]]],
     ["classFeature:indomitable|fighter|phb|9|phb", [["indomitable", { kind: "table", by: "classLevel", table: [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3] }, long]]],
     ["classFeature:action surge|fighter|phb|2|phb", [["action-surge", { kind: "table", by: "classLevel", table: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2] }, either]]],
     ["classFeature:flash of genius|artificer|efa|7|efa", [["flash-of-genius", { kind: "formula", by: "proficiency", factor: 0, ability: "int", minimum: 1 },

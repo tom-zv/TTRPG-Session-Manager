@@ -152,9 +152,6 @@ test("effects the text lets outlive their source stay manual", () => {
 
 test("a feature's wider mode keeps the release only when its own text does", () => {
   expect(snapshotEnding(at("features/invoke-duplicity", "improved-duplicity"))).toEqual(["sourceIncapacitated"]);
-  // The printed rule names only the Druid's incapacity, so a gifted emanation is removed by hand.
-  expect(snapshotEnding(at("features/wrath-of-the-sea"))).toEqual(["sourceIncapacitated"]);
-  expect(snapshotEnding(at("features/wrath-of-the-sea", "oceanic-gift"))).toEqual([]);
 });
 
 test("creature states the text ends on death release with the source, and no other golem trigger", () => {

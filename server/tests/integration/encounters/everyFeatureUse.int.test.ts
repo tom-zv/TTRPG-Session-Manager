@@ -147,10 +147,15 @@ type Affected = (rows: UseRow[]) => UseMember[];
 
 /** Answers a use as a table would: the right people, every other one resisting, and the first of every choice. */
 function filled(t: Table, board: DnD5eEncounterState, { rules, dc, spends, limit }: BoundUse, intent: Filled, affected: Affected, counts: (result: UseResult) => boolean = () => true): Request {
-  const roster = rosterState(board), { applications } = normalizeEffects(roster), [actor, ...others] = t.members;
+  const roster = rosterState(board), { applications } = normalizeEffects(roster), [actor, ...all] = t.members;
   const rows: UseRow[] = [];
   for (const step of stepsOf(rules, intent.source)) {
     const { targets, test, results } = rules.steps[step];
+    // Nobody strikes the one creature that the same use protects.
+    const guarded = new Set([...applications.flatMap(({ recipients }) => recipients).map(row => row.instanceId),
+      ...rows.filter(row => rules.steps[row.step].results.some(({ kind }) => kind === "effect")).map(row => row.target.instanceId)]);
+    const spares = rules.effect?.changes && results.some(({ kind }) => kind === "damage");
+    const others = spares ? all.filter(({ instanceId }) => !guarded.has(instanceId)) : all;
     const who = targets.who === "self" ? [actor] : targets.who === "affected" ? affected(rows) : others.slice(0, targets.count?.base ?? others.length);
     who.forEach((target, index) => {
       const outcome = !test ? undefined : index % 2 ? "resisted" as const : "landed" as const;

@@ -127,7 +127,8 @@ const channelDivinity = (...from: Array<[level: number, value: number]>): PcCata
 // The Paladin's table names Sacred Oath, and the oath text holds the Channel Divinity rule. P. 164 gives a character of both
 // classes one pool. The 2024 classes each keep their own.
 // PHB p. 47 prints the 2014 Rages column with the word Unlimited at 20, so the column reader leaves it out. Only a Long Rest
-// returns them.
+// returns them. PHB pp. 66-67 print Wild Shape in prose: twice between rests, and any number of times from Archdruid (20). It is
+// the class's, as the circles of other books pay with it.
 const PRINTED_CLASS_POOLS: Readonly<Record<string, PrintedClassPool>> = {
   "class:cleric|phb": {
     resource: channelDivinity([2, 1], [6, 2], [18, 3]),
@@ -140,6 +141,10 @@ const PRINTED_CLASS_POOLS: Readonly<Record<string, PrintedClassPool>> = {
   "class:barbarian|phb": {
     resource: counter("rages", "Rages", { kind: "table", by: "classLevel", table: steps([1, 2], [3, 3], [6, 4], [12, 5], [17, 6]), unlimitedFrom: 20 }),
     progression: ["classFeature:rage|barbarian|phb|1|phb"], nested: [],
+  },
+  "class:druid|phb": {
+    resource: { ...counter("wild-shape", "Wild Shape", { kind: "table", by: "classLevel", table: steps([2, 2]), unlimitedFrom: 20 }), recovery: shortOrLong },
+    progression: ["classFeature:wild shape|druid|phb|2|phb"], nested: [],
   },
 };
 
@@ -157,8 +162,9 @@ export function withPrintedClassPool(
   return [...resources ?? [], structuredClone(resource)];
 }
 
-// Printed text that spends a use although the record has no `consumes` field (PHB options of PSA pp. 24, 26 and DMG p. 97).
+// Printed text that spends a use although the record has no `consumes` field (PHB p. 66, and PHB options of PSA pp. 24, 26 and DMG p. 97).
 const UNMARKED_COSTS: Readonly<Record<string, string>> = {
+  "classFeature:wild shape|druid|phb|2|phb": "Wild Shape",
   "subclassFeature:runic power|death knight|wow|ebon blade|wow|3|wow": "Channel Divinity",
   "subclassFeature:oketra's blessing|cleric|phb|solidarity (psa)|psa|6|psa": "Channel Divinity",
   "subclassFeature:rhonas's blessing|cleric|phb|strength (psa)|psa|6|psa": "Channel Divinity",
@@ -247,10 +253,6 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   // PHB p. 72: Action Surge twice from 17, Indomitable twice from 13 and three times from 17.
   "classFeature:action surge|fighter|phb|2|phb": [use("action-surge", "Action Surge", byClass([2, 1], [17, 2]), shortOrLong)],
   "classFeature:indomitable|fighter|phb|9|phb": [use("indomitable", "Indomitable", byClass([9, 1], [13, 2], [17, 3]))],
-  // PHB pp. 66-67: twice between rests, and any number of times from Archdruid (20).
-  "classFeature:wild shape|druid|phb|2|phb": [
-    use("wild-shape", "Wild Shape", { kind: "table", by: "classLevel", table: steps([2, 2]), unlimitedFrom: 20 }, shortOrLong),
-  ],
   // TCE p. 143: the Warrior sidekick's second use comes at 20 and at 18.
   "classFeature:second wind|warrior sidekick|tce|2|tce": [use("second-wind", "Second Wind", byClass([2, 1], [20, 2]), shortOrLong)],
   "classFeature:indomitable|warrior sidekick|tce|11|tce": [use("indomitable", "Indomitable", byClass([11, 1], [18, 2]))],

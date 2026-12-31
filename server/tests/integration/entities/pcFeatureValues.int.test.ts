@@ -138,10 +138,10 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
     expect(shown(await made.levels({ name: 'bard', level: 10 }))).toEqual({ 'Bardic Inspiration': ['1d10'] });
   });
 
-  test('a Druid of the Sea with Wisdom 10 reads 1d6', async () => {
+  test('a Druid of the Sea with Wisdom 10 reads 1d6 and DC 10', async () => {
     const made = await world(classes(['druid', 'XPHB', 'Sea|XPHB']));
     await made.scores({ wis: 10 });
-    expect(shown(await made.levels({ name: 'druid', subclass: 'subclass:sea|druid|xphb|xphb', level: 3 }))['Wrath of the Sea']).toEqual(['1d6']);
+    expect(shown(await made.levels({ name: 'druid', subclass: 'subclass:sea|druid|xphb|xphb', level: 3 }))['Wrath of the Sea']).toEqual(['1d6', 'DC 10']);
   });
 
   test('a Red Dragonborn at 11 with Constitution 15 shows 3d10 and DC 14 once, also to a player the GM hides it from', async () => {

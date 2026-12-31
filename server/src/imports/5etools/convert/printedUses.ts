@@ -29,6 +29,8 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "classFeature:arcane recovery|wizard|xphb|1|xphb": "built-in pool",
   // XPHB p. 51: the reviewed Bardic Inspiration counter, restated under "Number of Uses".
   "classFeature:bardic inspiration|bard|xphb|1|xphb": "reviewed counter",
+  // PHB pp. 66-67: the class's reviewed Wild Shape counter, which has no limit from Druid 20.
+  "classFeature:wild shape|druid|phb|2|phb": "reviewed counter",
   // DSotDQ p. 36: three benefits with one use each, reviewed in resourceGrants.
   "subclassFeature:lunar phenomenon|sorcerer|phb|lunar|dsotdq|18|dsotdq": "reviewed counters",
   // UATheMysticClass: these end the psychic focus until a rest, which is not a use.

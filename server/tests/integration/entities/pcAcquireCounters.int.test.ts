@@ -965,15 +965,14 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
   test('Update gives a Wild Shape saved as a fixed two its level rule, with its counter and spent use', async () => {
     const made = await catalog();
     const [druid, shape] = await Promise.all(['class:druid|phb', 'classFeature:wild shape|druid|phb|2|phb'].map(made.byKey));
-    const uses = shape.metadata.resources![0];
-    await made.edit(shape.id, { metadata: { ...shape.metadata, resources: [{ ...uses, capacity: { kind: 'fixed', amount: 2 } }] } });
-    await made.classes([{ id: ID, option: druid, level: 20, features: [await made.detail(shape.id)] }]);
+    const [uses] = druid.metadata.resources!;
+    await made.edit(druid.id, { metadata: { ...druid.metadata, resources: [{ ...uses, capacity: { kind: 'fixed', amount: 2 } }] } });
+    await made.classes([{ id: ID, option: await made.detail(druid.id), level: 20, features: [shape] }]);
     await made.spend('wild-shape', 1);
     const before = await made.current();
     expect(before.counts).toEqual({ 'wild-shape': [1, 2] });
-    await made.edit(shape.id, { metadata: shape.metadata });
-    const feature = before.sheet.build.features.find(entry => entry.source.catalogId === shape.id)!;
-    await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: before.expected.build } }).expect(200);
+    await made.edit(druid.id, { metadata: druid.metadata });
+    await made.command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: before.expected.build } }).expect(200);
     const after = await made.read();
     expect(after.calculated.pools.find(pool => pool.id === before.id('wild-shape'))).toMatchObject({ unlimited: true });
     expect(after.play.spent).toEqual({ [before.id('wild-shape')]: 1 });

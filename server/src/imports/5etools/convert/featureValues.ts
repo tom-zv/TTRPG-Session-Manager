@@ -60,6 +60,8 @@ const DICE_TABLES: Readonly<Record<string, PcCatalogDice[]>> = {
   "classFeature:foe slayer|ranger|xphb|20|xphb": table([20, 1, 10]),
   "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": table([3, 2, 6], [10, 3, 6], [14, 4, 6]),
   "subclassFeature:halo of spores|druid|phb|spores|tce|2|tce": table([2, 1, 4], [6, 1, 6], [10, 1, 8], [14, 1, 10]),
+  // The cube deals the damage of Halo of Spores.
+  "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": table([10, 1, 8], [14, 1, 10]),
   "subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce": PSI_DIE,
   "subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce": PSI_DIE,
   "subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au": table([3, 1, 6], [10, 1, 8], [15, 1, 10], [18, 1, 12]),
@@ -84,6 +86,10 @@ const intDc = dc(["int"]), maneuverDc = dc(["str", "dex"]);
 
 const plusLevel = (level: number) => [byClass(10, [[level, 1]], { plus: "classLevel" })];
 const starForm = (level: number) => [byClass(8, [[level, 1], [10, 2]], { plus: "wis" })];
+const starArrow = (level: number) => [...starForm(level), attack(["wis"])];
+// What a use of a later feature does again stands on its card too, as a use rests on the numbers of its own card.
+const starChange = [byClass(8, [[10, 2]], { plus: "wis", label: "Archer and Chalice" }), attack(["wis"], "Archer")];
+const seaSpray = (level: number) => [byClass(6, [[level, 1]], { count: "wis" }), spellDc("wis")];
 const breath = (faces: Faces, steps: Steps) => [byCharacter(faces, steps, { label: "Breath Weapon" }), dc(["con"], "Breath Weapon")];
 const dragonBreath = breath(10, [[1, 1], [5, 2], [11, 3], [17, 4]]);
 // MPMM p. 7 and XPHB p. 186: Healing Hands, and Necrotic Shroud from level 3. An MPMM Aasimar chooses one revelation, a
@@ -133,11 +139,22 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   // Soul Shatter (15) raises Soul Cleave.
   "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [byClass(12, [[3, 1], [15, 2]], { plus: "wis" })],
   "classFeature:sear undead|cleric|xphb|5|xphb": [byClass(8, [[5, 1]], { count: "wis" })],
-  "subclassFeature:wrath of the sea|druid|xphb|sea|xphb|3|xphb": [byClass(6, [[3, 1]], { count: "wis" })],
-  "subclassFeature:archer|druid|xphb|stars|xphb|3|xphb": starForm(3),
+  "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": [spellDc("wis")],
+  "subclassFeature:wrath of the sea|druid|xphb|sea|xphb|3|xphb": seaSpray(3),
+  "subclassFeature:stormborn|druid|xphb|sea|xphb|10|xphb": seaSpray(10),
+  "subclassFeature:oceanic gift|druid|xphb|sea|xphb|14|xphb": seaSpray(14),
+  "subclassFeature:archer|druid|xphb|stars|xphb|3|xphb": starArrow(3),
   "subclassFeature:chalice|druid|xphb|stars|xphb|3|xphb": starForm(3),
-  "subclassFeature:archer|druid|phb|stars|tce|2|tce": starForm(2),
+  "subclassFeature:archer|druid|phb|stars|tce|2|tce": starArrow(2),
   "subclassFeature:chalice|druid|phb|stars|tce|2|tce": starForm(2),
+  "subclassFeature:twinkling constellations|druid|xphb|stars|xphb|10|xphb": starChange,
+  "subclassFeature:twinkling constellations|druid|phb|stars|tce|10|tce": starChange,
+  "subclassFeature:full of stars|druid|xphb|stars|xphb|14|xphb": starChange,
+  "subclassFeature:full of stars|druid|phb|stars|tce|14|tce": starChange,
+  "subclassFeature:halo of spores|druid|phb|spores|tce|2|tce": [spellDc("wis")],
+  "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": [spellDc("wis")],
+  "subclassFeature:summon wildfire spirit|druid|phb|wildfire|tce|2|tce": [spellDc("wis")],
+  "subclassFeature:cauterizing flames|druid|phb|wildfire|tce|10|tce": [byClass(10, [[10, 2]], { plus: "wis" })],
   // The 2024 printing has its DC with the other Monk rules.
   "classFeature:stunning strike|monk|phb|5|phb": [dc(["wis"])],
   "classFeature:second wind|fighter|xphb|1|xphb": plusLevel(1),
