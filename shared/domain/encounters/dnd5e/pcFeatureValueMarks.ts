@@ -43,7 +43,7 @@ const SHAPES: Record<PcCatalogFeatureValue["kind"], Record<string, Check>> = {
     count: optional(oneOf(...ABILITY_KEYS, "proficiency")), plus: optional(oneOf(...terms)), upgrade: optional(oneOf(true)),
   },
   number: { label, by, steps: byLevel({ value: integer(0, 999) }) },
-  dc: { label, abilities, answeredBy: optional(name), from: optional(integer(1, MAX_LEVEL)) },
+  dc: { label, spell: optional(oneOf(true)), abilities, answeredBy: optional(name), from: optional(integer(1, MAX_LEVEL)) },
   attack: { label, abilities, answeredBy: optional(name), from: optional(integer(1, MAX_LEVEL)) },
 };
 

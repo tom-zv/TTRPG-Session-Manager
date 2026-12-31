@@ -31,7 +31,7 @@ function written(value: PcCatalogFeatureValue): string {
   const label = value.label ? `${value.label} ` : "";
   if (value.kind === "number") return `${label}${value.steps.map(step => `${step.value}@${step.level}`).join(" ")}`;
   if (value.kind !== "dice") {
-    return `${label}${value.kind === "dc" ? "DC" : "Attack"} ${value.abilities.join("/")}${value.answeredBy ? ` of ${value.answeredBy}` : ""}${value.from ? ` from ${value.from}` : ""}`;
+    return `${label}${value.kind === "dc" ? value.spell ? "spell DC" : "DC" : "Attack"} ${value.abilities.join("/")}${value.answeredBy ? ` of ${value.answeredBy}` : ""}${value.from ? ` from ${value.from}` : ""}`;
   }
   const steps = value.steps.map(step => `${value.count ? `(${value.count})` : step.count}d${value.facesFrom ?? step.faces}@${step.level}`).join(" ");
   return `${value.upgrade ? "^" : ""}${label}${steps}${value.plus ? ` +${value.plus}` : ""}`;
@@ -64,9 +64,9 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:mighty impel|barbarian|phb|giant|bgg|10|bgg": ["DC str"],
   "subclassFeature:branches of the tree|barbarian|xphb|world tree|xphb|6|xphb": ["DC str"],
   "subclassFeature:raging elements|barbarian|xphb|elements|wow|3|wow": ["Raging Elements DC con", "Icefury Attack con"],
-  "classFeature:divine spark|cleric|xphb|2|xphb": ["1d8@2 2d8@7 3d8@13 4d8@18 +wis", "DC wis"],
-  "classFeature:turn undead|cleric|xphb|2|xphb": ["DC wis"],
-  "classFeature:channel divinity: turn undead|cleric|phb|2|phb": ["DC wis"],
+  "classFeature:divine spark|cleric|xphb|2|xphb": ["1d8@2 2d8@7 3d8@13 4d8@18 +wis", "spell DC wis"],
+  "classFeature:turn undead|cleric|xphb|2|xphb": ["spell DC wis"],
+  "classFeature:channel divinity: turn undead|cleric|phb|2|phb": ["spell DC wis"],
   "classFeature:death coil|death knight|wow|1|wow": ["(cha)d8@1"],
   "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": ["1d12@3 2d12@15 +wis"],
   "classFeature:sear undead|cleric|xphb|5|xphb": ["(wis)d8@5"],

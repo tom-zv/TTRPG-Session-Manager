@@ -1,6 +1,7 @@
 import type { PcCatalogFeatureValue, PcCatalogValueTerm } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcCalculatedSheet, PcFeature } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcCalculatedSheet, PcClass, PcFeature } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginText, pcLinksOwnOrigin } from "./pcAcquire/origins.js";
+import { pcSpellItemBonuses } from "./pcCastingItems.js";
 import { pcDiceLabel, pcFeatureDice } from "./pcFeatureDice.js";
 import { pcMarkedValues } from "./pcFeatureValueMarks.js";
 import { pcEffectMark } from "./pcSheet.js";
@@ -25,7 +26,7 @@ const textOf = (value: FeatureValue): string => value.kind === "dice" ? `${value
 
 const traitOf = (value: PcCatalogFeatureValue): string => `${value.kind}:${value.label ?? ""}`;
 
-type Numbers = Pick<PcCalculatedSheet, "abilities" | "proficiency" | "level" | "monkDcBonus">;
+type Numbers = Pick<PcCalculatedSheet, "abilities" | "proficiency" | "level" | "monkDcBonus" | "itemModifiers">;
 
 /** A species' lineage, which prints the species' traits again. */
 const isLineage = (feature: Pick<PcFeature, "from">): boolean => feature.from?.ref === "species" && feature.from.choice === "lineage";
@@ -57,6 +58,12 @@ function heldValues(feature: PcFeature, build: PcBuild): PcCatalogFeatureValue[]
   return [...own, ...pcMarkedValues(species).filter(value => !shown.has(traitOf(value)))];
 }
 
+/** The spell save DC of a class, as its own list of spells has it. `abilities` where that names none. */
+function classSpellDc(caster: PcClass, build: PcBuild, { proficiency, abilities, itemModifiers }: Numbers, [named]: readonly PcAbility[]): number {
+  const own = build.spellSources.find(source => source.classId === caster.id && source.featureId === undefined);
+  return own?.dcOverride ?? 8 + proficiency + abilities[own?.ability ?? named].modifier + pcSpellItemBonuses(itemModifiers, caster).dc;
+}
+
 /** Each line the card of a held feature shows beside its die. */
 export function pcFeatureValues(feature: PcFeature, build: PcBuild, numbers: Numbers): PcFeatureValueLine[] {
   return currentValues(feature, build, numbers).map(value => ({ ...(value.label !== undefined ? { label: value.label } : {}), text: textOf(value) }));
@@ -84,6 +91,8 @@ function currentValues(feature: PcFeature, build: PcBuild, numbers: Numbers): Fe
       if (level < (value.from ?? 1)) return [];
       const abilities = value.answeredBy === undefined ? value.abilities : answered(feature, build, value.answeredBy, value.abilities);
       if (abilities.length === 0) return [];
+      const caster = value.kind === "dc" && value.spell ? build.classes.find(entry => entry.id === feature.classId) : undefined;
+      if (caster) return [{ ...label, kind: "dc", value: classSpellDc(caster, build, numbers, abilities) }];
       const bonus = numbers.proficiency + Math.max(...abilities.map(ability => numbers.abilities[ability].modifier));
       const belt = numbers.monkDcBonus && [...pcMonk(build)?.features.values() ?? []].some(row => row.id === feature.id) ? numbers.monkDcBonus : 0;
       return [{ ...label, kind: value.kind, value: value.kind === "dc" ? 8 + bonus + belt : bonus }];

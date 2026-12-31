@@ -42,6 +42,15 @@ describe("feature values", () => {
     expect(read(feature([{ kind: "dc", abilities: ["con"], from: 3 }], { classId: undefined }), 3)).toEqual(["DC 10"]);
   });
 
+  test("a spell save DC is that of the class: with its items, by its own list's ability, or as typed there", () => {
+    const entry = feature([{ kind: "dc", spell: true, abilities: ["wis"] }]);
+    const cards = (list: object, itemModifiers: object[] = []) => pcFeatureNumbers(entry, build([entry], 5, { spellSources: [{ id: "list", classId: fighter, spells: [], ...list }] } as never), { ...numbers(5, { wis: 16, cha: 20 }), itemModifiers } as never);
+    expect(cards({})).toEqual(["DC 14"]);
+    expect(cards({}, [{ effect: { kind: "spellDc", bonus: 1 } }, { effect: { kind: "spellAttack", bonus: 2 } }])).toEqual(["DC 15"]);
+    expect(cards({ ability: "cha" })).toEqual(["DC 16"]);
+    expect(cards({ dcOverride: 19 })).toEqual(["DC 19"]);
+  });
+
   test("a DC takes the higher ability; a chosen one shows only once it is answered", () => {
     expect(read(feature([{ kind: "dc", abilities: ["str", "dex"] }]), 5, { str: 18, dex: 13 })).toEqual(["DC 15"]);
     expect(read(feature([{ kind: "dc", abilities: ["str", "dex"] }]), 5, { str: 8, dex: 16 })).toEqual(["DC 14"]);

@@ -20,6 +20,8 @@ const byCharacter = (faces: Faces, steps: Steps, extras?: ValueExtras) => dice("
 
 const dc = (abilities: PcAbility[], label?: string, from?: number): PcCatalogFeatureValue =>
   ({ kind: "dc", abilities, ...(label ? { label } : {}), ...(from ? { from } : {}) });
+/** Where the rule names the spell save DC of the class. */
+const spellDc = (ability: PcAbility): PcCatalogFeatureValue => ({ kind: "dc", spell: true, abilities: [ability] });
 const attack = (abilities: PcAbility[], label?: string): PcCatalogFeatureValue => ({ kind: "attack", abilities, ...(label ? { label } : {}) });
 
 /** A DC by the ability that feat's own increase was answered with. */
@@ -105,9 +107,9 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   // FTD p. 13: two rolls of the Martial Arts die, three from level 11. The PHB and the XPHB Monk both take it.
   "subclassFeature:breath of the dragon|monk|phb|ascendant dragon|ftd|3|ftd": [
     { kind: "dice", by: "classLevel", facesFrom: "martialArts", steps: [{ level: 3, count: 2 }, { level: 11, count: 3 }] }],
-  "classFeature:divine spark|cleric|xphb|2|xphb": [byClass(8, [[2, 1], [7, 2], [13, 3], [18, 4]], { plus: "wis" }), dc(["wis"])],
-  "classFeature:turn undead|cleric|xphb|2|xphb": [dc(["wis"])],
-  "classFeature:channel divinity: turn undead|cleric|phb|2|phb": [dc(["wis"])],
+  "classFeature:divine spark|cleric|xphb|2|xphb": [byClass(8, [[2, 1], [7, 2], [13, 3], [18, 4]], { plus: "wis" }), spellDc("wis")],
+  "classFeature:turn undead|cleric|xphb|2|xphb": [spellDc("wis")],
+  "classFeature:channel divinity: turn undead|cleric|phb|2|phb": [spellDc("wis")],
   "classFeature:death coil|death knight|wow|1|wow": [byClass(8, [[1, 1]], { count: "cha" })],
   // Soul Shatter (15) raises Soul Cleave.
   "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [byClass(12, [[3, 1], [15, 2]], { plus: "wis" })],

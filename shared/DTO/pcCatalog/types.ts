@@ -413,9 +413,10 @@ export type PcCatalogFeatureValue = { label?: string } & (
   | { kind: "number"; by: "classLevel" | "characterLevel"; steps: Array<{ level: number; value: number }> }
   /**
    * 8 (a `dc` only) + Proficiency Bonus + the higher modifier of `abilities`. With `answeredBy`, the ability is the one
-   * answered on the held feature of that name among them. `from`: the character level it starts at.
+   * answered on the held feature of that name among them. `from`: the character level it starts at. `spell`: it is the
+   * spell save DC of the class the feature follows, with what its items add.
    */
-  | ({ kind: "dc" } & PcCatalogBonusTerms)
+  | ({ kind: "dc"; spell?: true } & PcCatalogBonusTerms)
   | ({ kind: "attack" } & PcCatalogBonusTerms)
 );
 
