@@ -2,7 +2,6 @@ import type { KeptPool } from "shared/DTO/encounterHistory.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import type { ActionRecord } from "./actionRecord.js";
-import { artificerFieldUsers } from "./artificerFieldReplay.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
 import { wizardPayments } from "./wizardHistory.js";
 import type { ReversalContext } from "./planReversal.js";
@@ -19,7 +18,7 @@ export function sheetPayments(action: ActionRecord) {
 
 /** Shared by the consistent read and the locked commit. */
 export function paymentOwners(action: ActionRecord) {
-  return [...sheetPayments(action).map(use => use.entityId), ...artificerFieldUsers(action)];
+  return sheetPayments(action).map(use => use.entityId);
 }
 
 interface PoolWalk {

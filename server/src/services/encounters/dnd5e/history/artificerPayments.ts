@@ -10,7 +10,7 @@ interface Decision {
   payment: ReplayField;
 }
 
-/** Last cast, companion list and each charged copy have independent histories.
+/** The companion list and each charged copy have independent histories.
  * Share the payment with the other journals of this reaction. */
 export function planArtificerPayments(
   { artificerOf, mayReadCast }: ReversalContext, ordered: readonly ActionRecord[], replay: FieldReplay,
@@ -20,9 +20,8 @@ export function planArtificerPayments(
     if (!sheetUse?.artificer) continue;
     const { entityId, artificer } = sheetUse;
     if (!mayReadCast?.(entityId)) return "forbidden";
-    const { owner } = artificer;
-    const field = !owner ? "cast" : owner.charge ? "charge:" + owner.charge.rowId
-      : owner.companions ? "companions" : "pool:" + operationId;
+    const field = artificer.charge ? "charge:" + artificer.charge.rowId
+      : artificer.companions ? "companions" : "pool:" + operationId;
     const key = `${entityId}/${field}`;
     const group = groups.get(key) ?? [];
     const payment = replay.payment(entityId, operationId);

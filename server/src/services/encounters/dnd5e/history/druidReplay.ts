@@ -1,6 +1,5 @@
 import type { PcDruidShape } from "shared/DTO/pcSheets/druid.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import type { FieldGear } from "src/api/pcSheets/artificerReaction.js";
 import type { ActionRecord } from "./actionRecord.js";
 import { fields, type DruidChange, type DruidStand } from "./druidHistory.js";
 import type { FieldReplay, ReplayField } from "./fieldReplay.js";
@@ -55,13 +54,4 @@ export function planDruidChanges(
     for (const [entityId, state] of states) if (sameJson(state, stands!.get(entityId)!.state)) states.delete(entityId);
     return states;
   };
-}
-
-/** The armor check at each raise sees exactly the form transitions accepted for Redo. */
-export function replayDruidGear(gear: FieldGear, { before, after, entityId }: DruidChange, replay: FieldReplay) {
-  for (const key of ["shape", "dropped"] as const) {
-    if (!sameJson(before[key], after[key]) && !replay.field(entityId, "druid/" + key).kept) {
-      Object.assign(gear, { [key]: after[key] });
-    }
-  }
 }

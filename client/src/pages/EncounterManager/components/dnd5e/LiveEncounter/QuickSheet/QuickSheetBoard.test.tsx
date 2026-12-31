@@ -673,7 +673,6 @@ describe("encounter quick sheet", () => {
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     await user.click(await screen.findByRole("button", { name: "Artificer workshop" }));
     await user.click(screen.getByRole("button", { name: "Armorer" }));
-    await user.type(screen.getByRole("textbox", { name: "Creature in range" }), "Ogre");
     const pull = () => screen.getByRole("button", { name: "Use pull reaction" });
     expect(pull()).toBeDisabled();
     expect(screen.getByText("Your reaction is already spent.")).toBeVisible();
@@ -688,35 +687,8 @@ describe("encounter quick sheet", () => {
     await user.click(pull());
     await waitFor(() => expect(socket().emitsOf("encounter:request").map(args => args[0])).toMatchObject([
       { baseVersion: 6, requestedEvents: [{ type: "useArtificer", values: { targetId: 0, command: {
-        kind: "artificer", expected: served.revisions, action: { type: "guardianPull", target: "Ogre", inRange: true },
+        kind: "artificer", expected: served.revisions, action: { type: "guardianPull" },
       } } }] },
-    ]));
-    expect(commands).toHaveLength(0);
-  });
-
-  test.each([1440, 390])("a Guardian sees the live Bloodied threshold and confirms a Field replacement on a %i px board", async width => {
-    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
-    const user = userEvent.setup();
-    served = liveGuardian();
-    socket().autoAck("encounter:request", () => ({ success: true }));
-    await openPlayerBoard();
-    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
-    await user.click(await screen.findByRole("button", { name: "Artificer workshop" }));
-    await user.click(screen.getByRole("button", { name: "Armorer" }));
-    const raise = () => screen.getByRole("button", { name: "Raise field" });
-    // The sheet was Bloodied at its last read, but the board has 33 out of 40 HP.
-    expect(raise()).toBeDisabled();
-    deliver(operation(5, [{ type: "damage", values: { targetId: 0, amount: 13 } }]));
-    await waitFor(() => expect(raise()).toBeEnabled());
-    deliver(operation(6, [{ type: "setTempHp", values: { targetId: 0, tempHp: 15 } }]));
-    await user.selectOptions(await screen.findByRole("combobox", { name: "Temporary HP · You" }), "keep");
-    expect(raise()).toBeDisabled();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Temporary HP · You" }), "replace");
-    await user.click(raise());
-    await waitFor(() => expect(socket().emitsOf("encounter:request").map(args => args[0])).toMatchObject([
-      { baseVersion: 6, requestedEvents: [{ type: "useArtificer", values: { targetId: 0,
-        command: { kind: "artificer", expected: served.revisions, action: { type: "defensiveField", tempHp: "replace" } },
-      } }] },
     ]));
     expect(commands).toHaveLength(0);
   });

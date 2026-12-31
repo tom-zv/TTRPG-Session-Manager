@@ -118,7 +118,6 @@ export function wizardCast(sheet: PcSheet, wizard: WizardCasting | undefined, pl
   if (lostWizardSpell(sheet, spell)) return insufficient("One with the Word temporarily prevents casting this spell from any source.");
   let play = plan.change.play ?? sheet.play;
   let castLevel = plan.cast.castLevel;
-  let replacedTempHp = plan.change.replacedTempHp;
   if (activeWizardForm(sheet.build, play) && !canCastTransmuted(spell)) {
     return insufficient("While shape-shifted, cast only Transmutations without costly or consumed components.");
   }
@@ -149,10 +148,7 @@ export function wizardCast(sheet: PcSheet, wizard: WizardCasting | undefined, pl
           return unavailable("Choose a visible Beast with a Challenge Rating no higher than your level.");
         }
         if (sheet.context.authority.kind !== "persistent" && !services.wizardLive) return unavailable("Use the live encounter to apply Shape-Shifter.");
-        if (!choices.shape.keepTemp || !play.tempHp) {
-          if (play.tempHp) replacedTempHp = true;
-          play = { ...play, tempHp: found.beast.hp };
-        }
+        if (!choices.shape.keepTemp || !play.tempHp) play = { ...play, tempHp: found.beast.hp };
         state.form = { beast: found.beast, at: sheet.revisions.play + 1 };
       }
     }
@@ -162,6 +158,6 @@ export function wizardCast(sheet: PcSheet, wizard: WizardCasting | undefined, pl
   }
   return {
     ...plan, cast: { ...plan.cast, castLevel },
-    change: { ...plan.change, ...(replacedTempHp && { replacedTempHp }), ...(play !== sheet.play && { play }) },
+    change: { ...plan.change, ...(play !== sheet.play && { play }) },
   };
 }

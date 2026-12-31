@@ -42,7 +42,6 @@ export function hauntPayments(pools: readonly PcPoolView[], { haunt }: WinterWal
 type Refusal = { field: string; message: string } | { reason: PcConflictReason; domain: keyof PcRevisions; message: string };
 interface WinterPlan {
   play?: PcPlayState;
-  replacedTempHp?: true;
   /** For the board, which holds a bound character's temporary HP. */
   winterTempHp?: number;
   /** Paid once the cast's own payment is settled, so that neither is taken for the other. */
@@ -91,7 +90,6 @@ export function planWinterCast(
   }
   if (tempHp?.choice === "keep") return plan;
   const amount = rimeHp(held, roll);
-  if (sheet.vitals.tempHp) plan.replacedTempHp = true;
   if (persistent) plan.play = { ...(plan.play ?? paid ?? sheet.play), tempHp: amount };
   else plan.winterTempHp = amount;
   return plan;

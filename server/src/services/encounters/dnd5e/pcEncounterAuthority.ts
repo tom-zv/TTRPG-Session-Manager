@@ -13,7 +13,7 @@ import {
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
 import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
-import { restoreArtificerReactions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
+import { restoreCompanions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { setSpentCount } from "shared/domain/encounters/dnd5e/pcPoolCounts.js";
 import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
@@ -24,7 +24,6 @@ import type { DnD5eEncounterEvent, OpeningHp } from "shared/domain/encounters/dn
 import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
-import { artificerBoardEffects, artificerFieldChange, releaseArtificerField, restoreArtificerFields, type ArtificerFieldChange } from "./history/artificerField.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { restoreWizardForms, wizardChange, type WizardChange } from "./history/wizardHistory.js";
 import { sameJson } from "shared/domain/sameJson.js";
@@ -195,13 +194,6 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"], { reset }: { r
   }
   pc.row.binding = binding;
   pc.bindingChanged = true;
-  if (!binding && pc.row.play) {
-    const released = releaseArtificerField(pc.row.play, reset);
-    if (released !== pc.row.play) {
-      pc.row.play = released;
-      pc.playChanged = true;
-    }
-  }
   if (!binding && pc.row.play?.offers?.length) {
     pc.row.play = { ...pc.row.play, offers: [] };
     pc.playChanged = true;
@@ -257,7 +249,7 @@ export interface RestorePoolExtras {
   /** Whether its Ranger's death hides the companion. */
   companionHidden?: boolean;
   redo: boolean;
-  artificer?: { reactions?: ArtificerReaction[]; fields?: ArtificerFieldChange[] };
+  artificer?: ArtificerReaction[];
   druid?: DruidChange["after"];
   wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizardForms>[1] };
 }
@@ -267,7 +259,6 @@ export class PcEncounterAuthority {
   private readonly now = Date.now();
   /** A command or correction already resolved all the affected classes for this member. */
   private readonly written = new Set<number>();
-  readonly artificerFields: ArtificerFieldChange[] = [];
   readonly druidChanges: DruidChange[] = [];
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
 
@@ -291,7 +282,7 @@ export class PcEncounterAuthority {
    * character, continue the class passes from the paid sheet. */
   stageCommand(
     { templateId: entityId, instanceId }: DnD5eEntityState, before: PcSheetRow, after: PcSheetRow,
-    use: { kind: "druid" | "wizard" | "mark"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction } | { kind: "field" },
+    use: { kind: "druid" | "wizard" | "mark"; pools: PoolFact[] } | { kind: "reaction"; reaction: PaidReaction },
     { boardConsequences = false } = {},
   ) {
     const pc = this.pcs.get(entityId);
@@ -300,9 +291,6 @@ export class PcEncounterAuthority {
     if (change) this.druidChanges.push(change);
     const wizard = after.play && wizardChange(entityId, instanceId, before, after.play, use.kind === "wizard" || use.kind === "mark" ? use.pools : [], use.kind);
     if (wizard) this.wizardChanges.push(wizard);
-    const field = before.play && artificerFieldChange(entityId, instanceId, before.play, after.play ?? undefined,
-      before.buildRevision, use.kind === "field");
-    if (field) this.artificerFields.push(field);
     pc.row = { ...after, playRevision: Math.max(pc.row.playRevision, after.playRevision) };
     pc.playChanged ||= before.play !== after.play;
     if (!boardConsequences) this.written.add(entityId);
@@ -324,21 +312,6 @@ export class PcEncounterAuthority {
   }
 
   readonly wizardChanges: WizardChange[] = [];
-
-  updateArtificers(state: DnD5eEncounterState, applied: readonly DnD5eEncounterEvent[]) {
-    if (state.phase !== "running" || this.selection !== state.id) return;
-    for (const member of state.entityStates) {
-      const { templateId, instanceId } = member;
-      const pc = this.pcs.get(templateId);
-      if (!pc?.row.play?.artificer?.field || this.written.has(templateId) || !this.isBound(templateId, instanceId)) continue;
-      const result = artificerBoardEffects(pc.row.play, member, applied, pc.row.buildRevision);
-      if (!result) continue;
-      this.artificerFields.push(result.change);
-      pc.row.play = result.play;
-      if (pc.original.playRevision === pc.row.playRevision) pc.row.playRevision = advance(pc.row.playRevision);
-      pc.playChanged = true;
-    }
-  }
 
   /** A form ends with its owner's consciousness, and a borrowed body with its temporary HP. */
   updateForms(state: DnD5eEncounterState) {
@@ -370,8 +343,7 @@ export class PcEncounterAuthority {
     const current = row.play ?? initialPcPlayState();
     const { redo = false, artificer, druid, wizard } = extras ?? {};
     // Each class restores its own private fields, in one fixed order, before the counts and the single write below.
-    let play = restoreArtificerReactions(current, row.buildRevision, artificer?.reactions ?? [], redo);
-    play = restoreArtificerFields(play, artificer?.fields ?? [], redo);
+    let play = restoreCompanions(current, row.buildRevision, artificer ?? [], redo);
     play = reverseReactionCasts(play, row.buildRevision, wizard?.casts ?? [], redo);
     play = restoreWizardForms(play, wizard?.state);
     play = restoreDruidState(play, druid);
@@ -537,7 +509,6 @@ export class PcEncounterAuthority {
     if (event.type === "resetEncounter") {
       this.release(state, false);
       this.transitions.length = 0;
-      this.artificerFields.length = 0;
       this.druidChanges.length = 0;
       this.wizardChanges.length = 0;
       if (this.selection === state.id && state.phase !== "setup") this.selection = null;

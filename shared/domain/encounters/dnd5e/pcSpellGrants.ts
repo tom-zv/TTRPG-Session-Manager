@@ -6,6 +6,7 @@ import type {
   PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcPoolId, PcPoolView,
   PcSheet, PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
+import { isToolCantrip } from "./artificer/rules.js";
 import { classCasting, spellcastingSlots, type PcClassCasting } from "./pcClassRules.js";
 
 /** Level choices count known spells or filled preparation places. A spell kept after a swap
@@ -107,7 +108,7 @@ export function pcSpellPlaces(build: PcBuild, entry: PcClass): (spell: PcSpell) 
   const extra = new Set([...own.filter(mark => !mark.choice), ...others.flatMap(pcSpellMarks)]
     .filter(mark => mark.mark.startsWith(PC_SPELL_MARK)).map(mark => mark.id));
   return spell => {
-    if ("toolHours" in spell) return undefined;
+    if (isToolCantrip(spell.id)) return undefined;
     if (inactive.has(spell.id)) return undefined;
     if (awards.has(spell.id)) return "spell";
     if (extra.has(spell.id) && (spell.level === 0 || spell.availability === "learned")) return undefined;

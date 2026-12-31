@@ -1,12 +1,10 @@
 import { useState } from "react";
 import { activeGear } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
-import { ELIXIRS, type Elixir, type TempHpChoice } from "shared/DTO/pcSheets/artificer.js";
+import { ELIXIRS, type Elixir } from "shared/DTO/pcSheets/artificer.js";
 import type { PcInventoryRowId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { category, elixirDice, elixirEffect, firearmEligible, planName, wornArcaneArmor } from "shared/domain/encounters/dnd5e/artificer/rules.js";
-import { Act, Check, Entry, FeatureLink, fits, namedChoice, NumberField, Pick, poolOf, rowChoice, SlotPicker, slots, TempHpPicker, uses, type Desk } from "./Controls.js";
-import { canGrow } from "shared/domain/encounters/dnd5e/artificer/armor.js";
-import { usePcSheetAdapter } from "../adapter.js";
-import { ArmorHits, ArmorWeapon, GuardianPull } from "./ArmorWeapon.js";
+import { Act, Check, Entry, FeatureLink, fits, namedChoice, NumberField, Pick, poolOf, rowChoice, SlotPicker, slots, uses, type Desk } from "./Controls.js";
+import { ArmorWeapon, GuardianPull } from "./ArmorWeapon.js";
 import { Allies } from "./Allies.js";
 import styles from "./Workshop.module.css";
 
@@ -57,59 +55,29 @@ function Elixirs({ desk }: { desk: Desk }) {
       </Act>
       {sheet.inventory.items.map(row => row.copy?.artificer?.kind === "elixir" &&
         <Drink key={row.rowId} desk={desk} rowId={row.rowId} effect={row.copy.artificer.effect} />)}
-      {state.effects?.map(current => <div key={current} className={styles.line}>
-        <span>{elixirEffect(current, owner.level, casting.int)}</span>
-        <Act desk={desk} action={{ type: "endEffect", effect: current }}>{`End ${current}`}</Act>
-      </div>)}
     </Entry>
   );
 }
 
 function ArmorPowers({ desk }: { desk: Desk }) {
-  const { state, owner, sheet } = desk;
-  const model = owner.model;
-  const [tempHp, setTempHp] = useState<TempHpChoice>();
-  const { artificerBoard } = usePcSheetAdapter();
-  const bound = sheet.context.authority.kind !== "persistent";
-  const board = bound && !!artificerBoard;
-  const existing = sheet.vitals.tempHp;
+  const { owner } = desk;
+  const { model } = owner;
   const perfected = owner.has("Perfected Armor");
-  const large = canGrow(sheet.calculated.size, "Large");
-  const huge = perfected && canGrow(sheet.calculated.size, "Huge");
-  const [size, setSize] = useState<"Large" | "Huge" | "unchanged">(large ? "Large" : huge ? "Huge" : "unchanged");
-  const bloodied = sheet.vitals.currentHp > 0 && sheet.vitals.currentHp * 2 <= sheet.vitals.maxHp;
   if (!model) return null;
   if (model === "Dreadnaught") return (
     <Entry title="Giant Stature" meta={uses(desk, "giant-stature")}>
-      <p>Bonus Action · Increase reach by {perfected ? 10 : 5} ft. for 1 minute.{perfected && " Gain Advantage on Strength checks and saves."}</p>
-      {state.stature ? <Act desk={desk} action={{ type: "endEffect", effect: "Giant Stature" }}>End Giant Stature</Act> : <>
-        <Pick<"Large" | "Huge" | "unchanged"> label="Size" value={size} change={setSize}
-          choices={[...large ? [namedChoice("Large")] : [], ...huge ? [namedChoice("Huge")] : [],
-            ["unchanged", large || huge ? "No room to grow" : "Stay your size"]]} />
-        <Act desk={desk} action={!!poolOf(desk, "giant-stature")?.current && { type: "armorPower", model, size }}>Use Giant Stature</Act>
-      </>}
+      <p>Bonus Action · For 1 minute, grow to Large{perfected && " or Huge"} if you fit and increase your reach by {perfected ? 10 : 5} ft.{perfected &&
+        " Gain Advantage on Strength checks and saves."}</p>
     </Entry>
   );
-  const key = planName(model);
   return (
     <>
       {model === "Guardian" ? <Entry title="Defensive Field" meta="Bonus Action">
         <p>While Bloodied, gain {owner.level} temporary HP until you doff this armor.</p>
-        {!!existing && state.field && <p className={styles.hint}>{existing} Field points remaining.</p>}
-        {bound && !board ? <p className={styles.hint}>Raise the field from My Sheet on the live board.</p>
-          : !bloodied ? <p className={styles.hint}>Requires at least 1 HP and no more than half your maximum.</p> : <>
-            {!!existing && <TempHpPicker recipient="You" current={existing} grant={owner.level} value={tempHp} change={setTempHp} />}
-            {existing > 0 && tempHp === "keep" && <p className={styles.hint}>Keep your current points. No action needed.</p>}
-          </>}
-        <Act desk={desk} action={(!bound || board) && bloodied && (!existing || tempHp === "replace")
-          && { type: "defensiveField", ...(existing && { tempHp }) }}>Raise field</Act>
       </Entry> : <p>+5 ft. Speed · Advantage on Stealth cancels armor Disadvantage. Add 1d6 Lightning to one launcher hit on your turn.</p>}
-      {perfected && <Entry title={`Perfected ${model}`} meta={uses(desk, key)}>
-        {model === "Guardian" ? <GuardianPull desk={desk} /> : <>
-          <p>Bonus Action · Gain a Fly Speed equal to twice your Speed until the end of this turn.</p>
-          {state.flight ? <Act desk={desk} action={{ type: "endEffect", effect: "Perfected Flight" }}>End flight</Act> :
-            <Act desk={desk} action={!!poolOf(desk, key)?.current && { type: "armorPower", model }}>Fly this turn</Act>}
-        </>}
+      {perfected && <Entry title={`Perfected ${model}`} meta={uses(desk, planName(model))}>
+        {model === "Guardian" ? <GuardianPull desk={desk} />
+          : <p>Bonus Action · Gain a Fly Speed equal to twice your Speed until the end of this turn.</p>}
       </Entry>}
     </>
   );
@@ -131,9 +99,8 @@ function Armor({ desk }: { desk: Desk }) {
           ? <FeatureLink desk={desk} name="Armor Model">{owner.model ? "Change armor model" : "Choose armor model"}</FeatureLink>
           : state.modelChanged && <p className={styles.hint}>Model changed at this rest.</p>}
       </Entry>
-      <ArmorHits desk={desk} />
       {armor && owner.model && <ArmorWeapon key={`weapon-${sheet.revisions.play}`} desk={desk} model={owner.model} />}
-      {armor && <ArmorPowers key={`${sheet.revisions.play}-${sheet.vitals.tempHp}`} desk={desk} />}
+      {armor && <ArmorPowers desk={desk} />}
     </>
   );
 }
@@ -158,25 +125,21 @@ function Firearm({ desk }: { desk: Desk }) {
 function Atlas({ desk }: { desk: Desk }) {
   const { sheet, owner, casting, state } = desk;
   const [names, setNames] = useState("You, ");
-  const [holder, setHolder] = useState("");
   const maps = state.maps ?? [];
   const holders = names.split(",").map(entry => entry.trim()).filter(Boolean);
   const limit = Math.max(2, 1 + casting.int);
   const valid = holders.length >= 2 && holders.length <= limit && holders.length === new Set(holders.map(planName)).size;
-  const speed = sheet.calculated.speeds.walk ?? 0;
   const superior = owner.has("Superior Atlas");
   return (
     <>
       <Entry title="Adventurer’s Atlas" meta={`${maps.length} holders`}>
         {!!maps.length && <>
           <p>+1d4 Initiative · Track positions on the same plane. Holders can target one another through cover and without sight if in range.</p>
-          {maps.map(name => <div className={styles.line} key={name}>
-            <strong>{name}</strong>
-            {superior && <Act desk={desk} danger confirm={`Use Safe Haven for ${name} at 0 HP without dying outright? Destroy this map, set HP to ${2 * owner.level} and teleport to within 5 ft. of you or another holder.`}
-              action={(name !== "You" || !sheet.vitals.currentHp) && { type: "haven", holder: name, notKilled: true }}>Safe Haven</Act>}
-          </div>)}
+          <p>Held by {maps.join(", ")}.</p>
         </>}
-        {superior && <p className={styles.hint}>{maps.includes("You") ? "You can use Unerring Path in Spells." : "Keep a map for yourself to use Unerring Path."}</p>}
+        {superior && <p className={styles.hint}>{maps.includes("You") ? "You can use Unerring Path in Spells." : "Keep a map for yourself to use Unerring Path."}
+          {" "}Safe Haven · A holder reduced to 0 HP without dying outright can destroy the map to have {2 * owner.level} HP instead and
+          teleport to within 5 ft. of you or another holder.</p>}
         {state.rest === "long" && !state.mapped && !desk.quick ? <>
           <label className={styles.input}>Touch 2–{limit} holders · comma-separated names, “You” for yourself
             <input value={names} onChange={event => setNames(event.target.value)} />
@@ -185,10 +148,8 @@ function Atlas({ desk }: { desk: Desk }) {
             confirm={maps.length ? "Replace all previous maps?" : undefined}>Make with Cartographer’s Tools</Act>
         </> : <p>Make maps at the end of a Long Rest in the full sheet.</p>}
       </Entry>
-      <Entry title="Portal Jump" meta={`Spend ${Math.floor(speed / 2)} ft. of movement`}>
-        <Pick label="Visible, unoccupied destination" value={holder} change={setHolder}
-          choices={[["", "Within 10 ft. of you"], ...maps.filter(name => name !== "You").map(name => [name, `Within 5 ft. of ${name} · holder within 30 ft.`] as const)]} />
-        <Act desk={desk} action={speed > 0 && (!holder || maps.includes(holder)) && { type: "portal", holder: holder || undefined }}>Jump</Act>
+      <Entry title="Portal Jump" meta={`Spend ${Math.floor((sheet.calculated.speeds.walk ?? 0) / 2)} ft. of movement`}>
+        <p>Teleport to a visible, unoccupied space within 10 ft. of you, or within 5 ft. of a holder who is within 30 ft.</p>
       </Entry>
     </>
   );

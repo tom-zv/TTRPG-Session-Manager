@@ -45,9 +45,6 @@ export function commandCastingTime(
     const spell = itemCastSpell(sheet, command);
     if (spell) return pcCastTiming(spell, { payment: { kind: "item" }, castLevel: spell.level ?? 0 }, rules);
   }
-  if (command.kind === "artificer" && change.castsSpell && command.action.type === "mendCannon") {
-    return { longCast: true, sustained: false };
-  }
   const walker = change.castsSpell && walkerSpell(command);
   if (walker) {
     const spell = spells.find(row => row.id === walker);

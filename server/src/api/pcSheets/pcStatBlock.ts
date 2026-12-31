@@ -177,14 +177,12 @@ export async function syncPcStatBlock(
   if (!sameJson(current, next)) await updateEntity(connection, entityId, dnd5eEntityToWriteDb(next));
   if (play?.artificer && !sameJson(play, workshopGear(play, rows))) {
     const row = settled?.row ?? await lockPcSheetRow(connection, entityId);
-    const updated = workshopGear(play, rows, !!await readLivePc(connection, entityId, row));
-    const carried = updated.tempHp !== play.tempHp;
+    const updated = workshopGear(play, rows);
     const moved = settled && entity.hp !== settled.hp;
     const playRevision = row.playRevision + Number(!moved);
-    const carryRevision = row.carryRevision + Number(carried && !moved);
-    if (playRevision > PC_LIMITS.revision || carryRevision > PC_LIMITS.revision) throw revisionLimit();
-    await storePcPlay(connection, entityId, updated, { play: playRevision, carry: carryRevision });
-    return { row: { ...row, play: updated, playRevision, carryRevision }, currentHp: settled ? settled.currentHp : await readPcCurrentHp(connection, entityId) };
+    if (playRevision > PC_LIMITS.revision) throw revisionLimit();
+    await storePcPlay(connection, entityId, updated, { play: playRevision, carry: row.carryRevision });
+    return { row: { ...row, play: updated, playRevision }, currentHp: settled ? settled.currentHp : await readPcCurrentHp(connection, entityId) };
   }
   return settled;
 }

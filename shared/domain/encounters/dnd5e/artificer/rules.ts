@@ -1,4 +1,3 @@
-import { sheetReactionIssue } from "../pcConditions.js";
 import { ARTISAN_TOOLS } from "../pcTools.js";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { ARMOR_MODELS, ELIXIRS, type ArtificerCopy, type ArtificerState, type Elixir, type Modification } from "shared/DTO/pcSheets/artificer.js";
@@ -78,12 +77,6 @@ export function artificerPool(sheet: PcSheet, owner: Artificer, key: string): Pc
   return held && sheet.calculated.pools.find(pool => pool.id === held.id);
 }
 
-/** A live use must mark the reaction in the same operation as the payment. */
-export function flashCommandIssue(sheet: PcSheet) {
-  return sheetReactionIssue(sheet) ?? (sheet.context.authority.kind === "persistent" ? undefined
-    : "Use Flash of Genius on the live board so your reaction is marked.");
-}
-
 /** Build acquires the printed counter without a timing. Keep any timing the player has set. */
 export function withFlashTiming(sheet: PcSheet, features: PcFeature[]): PcFeature[] {
   const owner = artificerOf(sheet.build);
@@ -122,6 +115,10 @@ export function elixirEffect(effect: Elixir, level: number, int: number) {
     case "Flight": return `Fly ${10 + 10 * tier} ft. for 10 minutes`;
   }
 }
+
+/** A cantrip borrowed with an All-Purpose Tool. It is never one of the character's own choices. */
+export const TOOL_CANTRIP = "tool-cantrip-";
+export const isToolCantrip = (id: string) => id.startsWith(TOOL_CANTRIP);
 
 export const signed = (amount: number) => amount >= 0 ? `+${amount}` : String(amount);
 export const modCount = (level: number) => level >= 15 ? 3 : level >= 9 ? 2 : level >= 5 ? 1 : 0;

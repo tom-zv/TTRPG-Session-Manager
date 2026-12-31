@@ -685,8 +685,6 @@ export interface PcPoolView {
 export interface PcSpellView extends PcSpell {
   /** A custom, edited, mismatched or unavailable link keeps ordinary casting only. */
   unpublished?: true;
-  /** A temporary cantrip from an attuned All-Purpose Tool, projected without changing the class's choices. */
-  toolHours?: number;
   /** On the actual Fey Wanderer awards only: casting guidance, and the right to a one-minute Summon Fey (`feyMinute`). */
   rangerGrant?: "reinforcements" | "wanderer";
   druidGrant?: "circle" | "companion" | "dreams";

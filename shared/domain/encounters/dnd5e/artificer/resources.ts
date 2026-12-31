@@ -35,7 +35,6 @@ export function trimGear(state: ArtificerState, items: readonly PcInventoryRow[]
   if (state.firearm && !remains(state.firearm)) delete state.firearm;
   if (state.armor && !remains(state.armor)) state.armor = null;
   if (state.refueled) state.refueled = state.refueled.filter(remains);
-  if (state.litWeapons) state.litWeapons = state.litWeapons.filter(remains);
   const held = (entry: { rowId: string; itemId: number }) => items.some(row => row.rowId === entry.rowId && row.itemId === entry.itemId);
   if (state.toolForms) state.toolForms = state.toolForms.filter(held);
   if (state.toolUses) state.toolUses = state.toolUses.filter(held);
@@ -49,20 +48,9 @@ export function restArtificer(
   const state = { ...artificerState(sheet, owner), rest: kind };
   rested.artificer = state;
   delete state.modelChanged;
-  delete state.last;
-  delete state.joltUsed;
-  delete state.turnBonuses;
-  delete state.cast;
-  delete state.stature;
-  delete state.struck;
-  delete state.flight;
-  state.effects = kind === "short" && owner.level >= 15 && state.effects?.includes("Resilience") ? ["Resilience"] : undefined;
-  if (state.stored) state.stored = { ...state.stored, usedThisTurn: undefined };
-  if (state.toolUses) {
-    if (dawn) delete state.toolUses;
-    else state.toolUses = state.toolUses.map(({ grant, ...spent }) => grant && kind === "short" && grant.hours > 1
-      ? { ...spent, grant: { ...grant, hours: grant.hours - 1 } } : spent);
-  }
+  // A borrowed cantrip lasts 8 hours, so a Long Rest outlasts it even before dawn.
+  if (dawn) delete state.toolUses;
+  else if (kind === "long") state.toolUses = state.toolUses?.map(({ rowId, itemId }) => ({ rowId, itemId }));
   if (kind === "short") {
     state.companions = state.companions?.filter(ally => ally.kind !== "cannon");
     return recharged;
@@ -74,15 +62,13 @@ export function restArtificer(
   delete state.made;
   delete state.mapped;
   delete state.builtDefender;
-  delete state.field;
-  delete state.fieldOnReset;
   if (dawn) delete state.refueled;
   // A long rest outlasts a cannon. A defender or homunculus that is still alive can rest with its maker.
   if (state.companions) state.companions = state.companions.flatMap(ally => {
     if (ally.kind === "cannon" || ally.kind === "companion") return [];
     if (ally.hp <= 0) return [ally];
     const dice = ally.kind === "defender" ? owner.level : ally.spellLevel ?? 2;
-    return [{ ...ally, hp: 5 + dice * 5, repairs: 0, hitDiceSpent: 0, tempHp: 0 }];
+    return [{ ...ally, hp: 5 + dice * 5, repairs: 0, hitDiceSpent: 0 }];
   });
   const items = recharged ?? sheet.inventory.items;
   const kept = items.filter(row => row.copy?.artificer?.kind !== "elixir" && row.copy?.artificer?.kind !== "tinker");

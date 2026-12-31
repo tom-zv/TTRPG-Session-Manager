@@ -6,7 +6,6 @@ import { canConsumeVial, planCauldron, withCauldron } from "./bubblingCauldron.j
 import type { ArtificerOptions } from "shared/DTO/pcSheets/artificer.js";
 import { withCastingTools } from "./artificer/casting.js";
 import { withHomunculus } from "./artificer/companions.js";
-import { settleArtificerField } from "./artificer/benefits.js";
 import { planArtificer } from "./artificer/actions.js";
 import { needsAtlas } from "./artificer/spellcraft.js";
 import { restArtificer } from "./artificer/resources.js";
@@ -143,9 +142,7 @@ export interface PcCommandOptions {
 
 interface PcCommandChange {
   wizardBoard?: WizardBoardUpdate;
-  /** Planner only. The character accepted a new grant over existing temporary HP, even if the values match. */
-  replacedTempHp?: true;
-  artificerVitals?: { tempHp: number } | { reaction: true; currentHp?: number };
+  artificerVitals?: { reaction: true; currentHp?: number };
   /** Hunter's Rime on a bound character: the board writes it in the operation that pays. */
   winterTempHp?: number;
   /** Planner only. The payment of Frozen Haunt, taken after the cast's own. */
@@ -808,7 +805,6 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "startingGear":
       return planStartingGear(sheet, command.choices, options);
     case "artificer":
-      // `checkedCommand` already applied the workshop effects to `sheet.calculated`.
       return planArtificer(sheet, command.action, options, rowId => planGear(sheet, {
         kind: "spendCharge", rowId, amount: 1, expected: { inventory: sheet.revisions.inventory },
       }, options));
@@ -905,7 +901,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       }
       const paid = planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions });
       if ("ok" in paid || tempHp === "keep") return paid;
-      return { change: { play: { ...(paid.change.play ?? play), tempHp: tirelessHp(sheet, roll) }, replacedTempHp: true } };
+      return { change: { play: { ...(paid.change.play ?? play), tempHp: tirelessHp(sheet, roll) } } };
     }
     case "primalBeast":
       return planPrimalBeast(sheet, command.action, poolId => planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions }), options);
@@ -1069,12 +1065,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     if (play !== paid) change.play = play;
   }
   if (options.wizardLive && !splitWizardBoard(sheet, command, change)) return unavailable("The board no longer needs this Wizard action.");
-  // Settle the source last. Other classes can replace or clear temporary HP even on a tie.
-  if (change.play?.artificer?.field) {
-    const raisedField = command.kind === "artificer" && command.action.type === "defensiveField";
-    const replaced = command.kind === "setTempHp" || (change.replacedTempHp === true && !raisedField);
-    change.play = settleArtificerField(change.play, { live: sheet.context.authority.kind === "live", replaced });
-  }
   // The companion vanishes with its Ranger's death, never at a mere 0 HP. A fight settles its own dead when it ends.
   if (sheet.context.authority.kind === "persistent" && (change.play?.primalBeast || change.play?.drake) && activeDeath(change.play, options.asOf)) {
     change.play = { ...change.play };

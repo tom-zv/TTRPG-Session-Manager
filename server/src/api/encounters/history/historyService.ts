@@ -4,7 +4,6 @@ import { proposalChanged } from "./proposalChanges.js";
 import { druidStands } from "src/services/encounters/dnd5e/history/druidHistory.js";
 import { paymentOwners, sheetPayments } from "src/services/encounters/dnd5e/history/sheetPayments.js";
 import type { PoolConnection } from "mysql2/promise";
-import { artificerFieldStands } from "src/services/encounters/dnd5e/history/artificerFieldReplay.js";
 import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
 } from "shared/DTO/encounterHistory.js";
@@ -97,7 +96,6 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
     beasts: state.phase === "running" ? await beastStands(db, history) : undefined,
     wizards: state.phase === "running" ? await wizardStands(db, history) : undefined,
     druids: state.phase === "running" ? await druidStands(db, history) : undefined,
-    artificerBoardFields: state.phase === "running" ? await artificerFieldStands(db, campaignId, history) : undefined,
   };
   const sheets = state.phase === "running" ? await paidSheets(db, scope, campaignId, history) : new Map<number, PoolStands>();
   context.mayReadCast = entityId => sheets.has(entityId);

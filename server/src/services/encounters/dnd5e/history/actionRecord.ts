@@ -62,8 +62,6 @@ export interface ActionReversal {
   kept?: KeptPool[];
   /** Private reaction operations preserved by this Rewind, including ones without a pool. */
   keptArtificer?: string[];
-  /** One Defensive Field per bound character. Redo preserves the same private ownership decisions. */
-  keptArtificerFields?: number[];
   /** Server-only class fields preserved across the whole range. */
   keptFields?: KeptField[];
 }
@@ -124,8 +122,6 @@ export interface NewAction extends ActionRun, EncounterOperation {
   };
   /** Exact sheet counters changed by a reaction or action. */
   sheetUse?: SheetUse;
-  /** Bound Defensive Fields raised, refreshed or spent by this action. Private journal data only. */
-  artificerFields?: import("./artificerField.js").ArtificerFieldChange[];
   /** Private sheet costs and status changes. Never replayed to clients. */
   druid?: import("./druidHistory.js").DruidChange[];
   /** Companions that their Ranger's death took with them. Never sent on the board. */

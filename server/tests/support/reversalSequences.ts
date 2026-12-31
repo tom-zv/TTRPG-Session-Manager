@@ -65,7 +65,7 @@ function correct(scenario: ReversalScenario, current: ReversalContext, kind: Kin
   const operationId = `correction-${version}`;
   const { targets, kept } = plan.preview;
   const reversal: ActionReversal = { kind, targets, kept, keptFields: plan.keptFields,
-    keptArtificer: [...plan.keptArtificer], keptArtificerFields: plan.keptArtificerFields };
+    keptArtificer: [...plan.keptArtificer] };
   const history = current.history.map(row => plan.targets.includes(row)
     ? { ...row, isEffective: kind === "redo", lastReversalId: operationId } : row);
   history.push({

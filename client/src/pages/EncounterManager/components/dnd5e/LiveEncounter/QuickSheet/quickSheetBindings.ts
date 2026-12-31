@@ -12,7 +12,7 @@ import type { MarkMoveRequest } from "../../../../services/dnd5e/Actions/CombatA
 import type { UseAnswer } from "../useNamedUses.js";
 import type { PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { endsConcentration } from "shared/domain/encounters/dnd5e/pcConcentration.js";
-import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
+import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
 import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { liveDruid } from "./druidSheet.js";
@@ -412,7 +412,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         } else if (bound && sendMark && rimed) {
           send = () => sendMark({ command: rimed });
         }
-        if (command.kind === "artificer" && authority.kind === "live" && artificerBoardAction(command.action)) {
+        if (command.kind === "artificer" && authority.kind === "live" && artificerReactionName(command.action)) {
           const dispatch = reaction?.sendArtificer;
           if (!bound || !dispatch) return PAUSED;
           send = () => dispatch(command);

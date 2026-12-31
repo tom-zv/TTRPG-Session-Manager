@@ -77,7 +77,7 @@ export async function resolveArtificerAction(connection: PoolConnection, sheet: 
   const { campaignId } = sheet.context;
   const project = sheet.play.artificer?.project;
   const itemId = "itemId" in action ? action.itemId : action.type === "work" ? project?.itemId
-    : "rowId" in action && ["refuel", "shapeTool", "borrowCantrip", "sharpener", "repel", "dazzle", "dazzlingLight", "windingPath"].includes(action.type)
+    : "rowId" in action && ["refuel", "shapeTool", "borrowCantrip", "sharpener", "repel", "dazzle"].includes(action.type)
       ? sheet.inventory.items.find(row => row.rowId === action.rowId)?.itemId : undefined;
   const names = action.type === "tinker" ? [action.item] : undefined;
   const items = itemId ? await artificerItems(connection, campaignId, { ids: [itemId] })

@@ -4,27 +4,14 @@ import { ARTISAN_TOOLS } from "shared/domain/encounters/dnd5e/pcTools.js";
 import { planName, signed, transformedTool } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { activeMagicTool, toolUse } from "shared/domain/encounters/dnd5e/artificer/tools.js";
 import { checkTerms, trainedTools } from "shared/domain/encounters/dnd5e/artificer/toolChecks.js";
-import { Act, Entry, fits, FlashUse, namedChoice, NumberField, Pick, poolOf, type Desk } from "./Controls.js";
+import { Act, Entry, fits, namedChoice, NumberField, Pick, type Desk } from "./Controls.js";
 import styles from "./Workshop.module.css";
 
 function Borrow({ desk, row }: { desk: Desk; row: PcInventoryRow }) {
   const [picked, setPicked] = useState<number>();
   const [filter, setFilter] = useState("");
-  const [elapsed, setElapsed] = useState<number>(1);
   const use = toolUse(desk.state, row);
-  const grant = use?.grant;
-  if (grant) return (
-    <>
-      <p>{grant.spell.name} · {grant.hours} h left. Cast as an Artificer cantrip in Spells.</p>
-      <div className={styles.fields}>
-        <Pick label="Time passed outside rests" choices={Array.from({ length: grant.hours }, (_, i) => [i + 1, `${i + 1} h`] as const)}
-          value={elapsed} change={setElapsed} />
-        <Act desk={desk} action={elapsed <= grant.hours && { type: "toolTime", rowId: row.rowId, hours: elapsed }}>
-          {elapsed === grant.hours ? "End borrowed cantrip" : "Advance time"}
-        </Act>
-      </div>
-    </>
-  );
+  if (use?.cantrip) return <p>{use.cantrip.name} · for 8 hours after borrowing. Cast as an Artificer cantrip in Spells.</p>;
   if (use) return <p className={styles.hint}>Cantrip spent until dawn.</p>;
   const known = new Set(desk.sheet.calculated.spells.filter(spell => !spell.level).map(spell => planName(spell.name)));
   const choices = (desk.options?.toolCantrips ?? []).filter(spell =>
@@ -83,8 +70,6 @@ function Utilize({ desk }: { desk: Desk }) {
   const [task, dc] = tool.uses.find(([key]) => key === action) ?? tool.uses[0];
   const total = fits(first, 1, 20) && (!terms.advantage || fits(second, 1, 20))
     ? Math.max(first, terms.advantage ? second! : first) + terms.bonus : undefined;
-  const success = total !== undefined && total >= dc;
-  const flash = poolOf(desk, "flash-of-genius");
   return (
     <Entry title="Tool check" meta="Utilize action">
       <div className={styles.fields}>
@@ -100,11 +85,7 @@ function Utilize({ desk }: { desk: Desk }) {
         {terms.advantage && <NumberField label="Second d20" min={1} max={20} value={second} change={setSecond} />}
       </div>
       <p role="status">{total === undefined ? `Roll ${terms.advantage ? "twice and take the higher" : "once"} · ${signed(terms.bonus)} vs DC ${dc}`
-        : `${total} vs DC ${dc} · ${success ? "Success" : "Failure"}`}</p>
-      {total !== undefined && !success && flash && flash.current > 0 &&
-        <FlashUse desk={desk} action={{ type: "flash", roll: total, target: tool.name }}>
-          {`Flash of Genius · Reaction for ${total + desk.casting.bonus}`}
-        </FlashUse>}
+        : `${total} vs DC ${dc} · ${total >= dc ? "Success" : "Failure"}`}</p>
     </Entry>
   );
 }

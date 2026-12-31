@@ -31,7 +31,7 @@ import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
 import { withToolCantrips } from "./artificer/tools.js";
 import { modelAttacks } from "./artificer/armor.js";
-import { inactiveArmor, withWorkshopEffects } from "./artificer/benefits.js";
+import { inactiveArmor } from "./artificer/benefits.js";
 import { artificerRecovery, withDrainedSlot } from "./artificer/resources.js";
 import { pcCreatedSlots, withoutLostCreatedSlots } from "./pcSlotConversion.js";
 import {
@@ -853,8 +853,7 @@ export function hasPcConditionExpired(condition: PcCondition, asOf?: number): bo
 }
 
 /**
- * What a command plans against. A Wizard or Druid form replaces the body first, then the Artificer's passing workshop
- * effects apply to that result, each once. Stat-block and HP writes keep using `calculatePcSheet`.
+ * What a command plans against. A Wizard or Druid form replaces the body. Stat-block and HP writes keep using `calculatePcSheet`.
  */
 function currentBody(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
@@ -864,7 +863,7 @@ function currentBody(
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);
   pcRangerPayments(shown.ranger, calculated.spells);
-  return { calculated: withWorkshopEffects(build, play, worn, calculated), worn };
+  return { calculated, worn };
 }
 
 export function calculatePcCommandSheet(

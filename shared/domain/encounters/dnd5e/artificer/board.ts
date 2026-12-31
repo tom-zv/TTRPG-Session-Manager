@@ -2,7 +2,7 @@ import type { ArtificerAction } from "shared/DTO/pcSheets/artificer.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { sheetReactionIssue } from "../pcConditions.js";
 
-/** Reactions taken by the inventor. Deflect Attack and Channel Magic belong to the companions. */
+/** Reactions taken by the inventor. */
 export function artificerReactionName(action: ArtificerAction) {
   switch (action.type) {
     case "guardianPull": return "Perfected Armor · Guardian";
@@ -21,9 +21,4 @@ export function artificerReactionIssue(sheet: PcSheet, onBoard: boolean) {
   if (issue || authority.kind === "persistent") return issue;
   if (authority.kind === "live" && authority.combat.reactionSpent) return "Your reaction is already spent.";
   if (authority.kind !== "live" || !onBoard) return "Use this reaction from My Sheet on the live board.";
-}
-
-/** Only these actions can accompany a change to the bound combatant. */
-export function artificerBoardAction(action: ArtificerAction) {
-  return action.type === "defensiveField" || !!artificerReactionName(action);
 }

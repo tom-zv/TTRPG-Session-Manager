@@ -16,15 +16,12 @@ export function artificerRestChanges(sheet: PcSheet, play: PcPlayState, inventor
     const lost = sheet.inventory.items.filter(row => row.copy?.artificer && !inventory.some(kept => kept.rowId === row.rowId));
     if (lost.length) changes.push({ label: "Items vanish", ends: lost.map(row => row.name).join(", ") });
   }
-  for (const { rowId, grant } of before.toolUses ?? []) {
+  for (const { rowId, cantrip } of before.toolUses ?? []) {
     const retained = after.toolUses?.find(entry => entry.rowId === rowId);
     const name = sheet.inventory.items.find(row => row.rowId === rowId)?.name;
     if (!name) continue;
     if (!retained) changes.push({ label: name, before: 0, after: 1, of: 1 });
-    if (grant && !retained?.grant) changes.push({ label: "Borrowed cantrip ends", ends: grant.spell.name });
-    else if (grant && retained?.grant && grant.hours !== retained.grant.hours) {
-      changes.push({ label: `${grant.spell.name} · hours`, before: grant.hours, after: retained.grant.hours });
-    }
+    if (cantrip && !retained?.cantrip) changes.push({ label: "Borrowed cantrip ends", ends: cantrip.name });
   }
   for (const id of before.refueled ?? []) {
     const ring = sheet.inventory.items.find(row => row.rowId === id);
@@ -37,9 +34,5 @@ export function artificerRestChanges(sheet: PcSheet, play: PcPlayState, inventor
     else if (next.hp !== ally.hp) changes.push({ label: `${ALLY_NAMES[ally.kind]} HP`, before: ally.hp, after: next.hp });
   }
   if (lostAllies.length) changes.push({ label: "Expires", ends: lostAllies.join(", ") });
-  const ended = (before.effects ?? []).filter(effect => !after.effects?.includes(effect));
-  if (ended.length) changes.push({ label: "Elixir effects end", ends: ended.join(", ") });
-  if (before.stature && !after.stature) changes.push({ label: "Armor effect ends", ends: "Giant Stature" });
-  if (before.flight && !after.flight) changes.push({ label: "Armor effect ends", ends: "Perfected Flight" });
   return changes;
 }

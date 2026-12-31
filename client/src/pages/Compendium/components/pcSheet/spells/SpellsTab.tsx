@@ -10,6 +10,7 @@ import { paladinPreparation } from "shared/domain/encounters/dnd5e/pcPaladin/cho
 import { PaladinPreparationLink } from "../play/paladin/Choices.js";
 import { Button } from "src/components/Button/Button.js";
 import { CauldronButton } from "./BubblingCauldron.js";
+import { isToolCantrip } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { ArtificerButton } from "../artificer/Workshop.js";
 import { SpellCard } from "../../spells/SpellCard.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -227,7 +228,7 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
             {spell.name}
           </SpellActionName>
           {blocked && <small className={styles.timing}>{blocked}</small>}
-          {spell.toolHours && <small className={styles.timing}>All-Purpose Tool · {spell.toolHours} h</small>}
+          {isToolCantrip(spell.id) && <small className={styles.timing}>All-Purpose Tool</small>}
           {gm && <small className={styles.timing}>{timingLine(spell, spell.details?.castingTime || catalogTime?.(spell))}</small>}
         </span>
         {player && <small className={styles.playerNote} data-spent={spent || undefined}>

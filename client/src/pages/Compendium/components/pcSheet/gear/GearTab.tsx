@@ -10,7 +10,7 @@ import { Button } from "src/components/Button/Button.js";
 import { pcUpdatedWeaponCopy } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { canConsumeVial } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
 import { CauldronButton } from "../spells/BubblingCauldron.js";
-import { ArtificerButton, LiveFieldCue } from "../artificer/Workshop.js";
+import { ArtificerButton } from "../artificer/Workshop.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { canReadItems } from "../../../api/query/itemKeys.js";
 import { currentTerms } from "../../../api/query/libraryVocabulary.js";
@@ -1039,7 +1039,6 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
       <ArmorTrainingNotice />
       {!gm && !player && holdings}
       {!gm && !player && inventoryEdit && <StartingGear />}
-      <LiveFieldCue />
       {(gm || player) && <div className={styles.finder}>{finder}</div>}
       {chargedRows.length > 0 && (
         <SheetSection

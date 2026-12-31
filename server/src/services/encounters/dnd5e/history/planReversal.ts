@@ -11,7 +11,6 @@ import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { ArtificerStand } from "src/api/pcSheets/artificerReaction.js";
 import { planArtificerPayments } from "./artificerPayments.js";
-import { planArtificerFields, type artificerFieldStands } from "./artificerFieldReplay.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
@@ -43,7 +42,6 @@ export interface ReversalContext extends ActionRun {
   /** How a character's pool stands now. Null without such a pool, undefined when the viewer may not read the sheet. */
   poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
   artificerOf?: (entityId: number) => ArtificerStand | undefined;
-  artificerBoardFields?: Awaited<ReturnType<typeof artificerFieldStands>>;
 }
 
 export type ReversalPreview = HistoryPreview;
@@ -266,8 +264,6 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (typeof payments === "string") return refuse(payments);
   const workshop = planArtificerPayments(context, ordered, replay);
   if (typeof workshop === "string") return refuse(workshop);
-  const armor = planArtificerFields(context, targets, replay);
-  if (typeof armor === "string") return refuse(armor);
   const forms = planDruidChanges(context.druids, ordered, replay);
   if (typeof forms === "string") return refuse(forms);
   const companions = planBeastChanges(context.beasts, ordered, replay);
@@ -279,8 +275,6 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (targets.some(({ actionUse, sheetUse }) => actionUse && sheetUse?.pools.some(pool =>
     kept.some(row => row.entityId === sheetUse.entityId && row.poolId === pool.poolId)))) return refuse("resource");
   const keptArtificer = workshop();
-  const fieldPlan = armor();
-  if (typeof fieldPlan === "string") return refuse(fieldPlan);
   const druids = forms();
   const { wizards, casts } = magic();
 
@@ -302,7 +296,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     ...(kept.length && { kept }),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
-  return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer, ...fieldPlan,
+  return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer,
     beasts, druids, wizards, casts, statistics, targets, restored };
 }
 

@@ -1,7 +1,6 @@
 import type { ArtificerState } from "shared/DTO/pcSheets/artificer.js";
 import { pcWithRestingPools } from "../pcAcquire/replacements.js";
 import type { PcBuild, PcFeature, PcFeatureChoice, PcInventoryRow, PcPlayState } from "shared/DTO/pcSheets/types.js";
-import { afterFieldEnds } from "./benefits.js";
 import { ALLY_NAMES, companionMax } from "./companions.js";
 import { replicas } from "./gear.js";
 import { knownPlans, PLAN_LEVELS, planAnswer, planFromChoices, withinLimit, type KnownPlan } from "./plans.js";
@@ -84,20 +83,11 @@ function keepValidState(owner: Artificer, state: ArtificerState) {
     delete state.mapped;
   }
   if (!owner.has("Steel Defender")) delete state.builtDefender;
-  if (!owner.has("Arcane Jolt")) delete state.joltUsed;
   if (!owner.has("Arcane Armor")) {
     delete state.armor;
     delete state.modelChanged;
   }
-  if (owner.model !== "Guardian") {
-    delete state.field;
-    delete state.fieldOnReset;
-  }
   if (!owner.model) delete state.armorAbility;
-  if (state.struck && (state.struck.model !== owner.model || (owner.model === "Infiltrator" && owner.level < 15))) delete state.struck;
-  if (owner.model !== "Dreadnaught" || (state.stature === "Huge" && owner.level < 15)) delete state.stature;
-  if (owner.model !== "Infiltrator" || owner.level < 15) delete state.flight;
-  if (!owner.has("Experimental Elixir")) delete state.effects;
   let cannon = false;
   state.companions = state.companions?.filter(ally => {
     if (ally.kind === "cannon") {
@@ -142,26 +132,16 @@ export function reconcileWorkshop(before: PcBuild | null, next: PcBuild, stored:
     return { build, play, lost: [], added: after, issue };
   }
   const lost = lostArtificerItems(before, build, items);
-  const clearedField = afterFieldEnds(stored);
   if (!owner || old.id !== owner.id) {
-    const play = { ...stored, tempHp: clearedField };
+    const play = { ...stored };
     if (newArmor) play.artificer = newArmor;
     else delete play.artificer;
     return { build, play, lost, added: after, issue };
   }
   const state: ArtificerState = stored.artificer?.classId === owner.id ? { ...stored.artificer } : { classId: owner.id };
   if (newArmor) state.armor = null;
-  if (old.specialist !== owner.specialist) {
-    delete state.last;
-    delete state.cast;
-    delete state.turnBonuses;
-  }
   keepValidState(owner, state);
   trimGear(state, items.filter(row => !lost.includes(row)));
-  if (!state.armor) {
-    delete state.field;
-    delete state.fieldOnReset;
-  }
   const added = after.filter(plan => !prior.some(row => row.key === plan.key && row.armorOnly === plan.armorOnly));
   if (owner.level >= old.level) {
     for (const held of prior) {
@@ -187,13 +167,9 @@ export function reconcileWorkshop(before: PcBuild | null, next: PcBuild, stored:
       state.exchanged = [...state.exchanged ?? [], { level: owner.level, slot: plan.slot, before: was.choices }];
     }
   }
-  if (old.model && owner.model && old.model !== owner.model) {
-    state.modelChanged = true;
-    delete state.last;
-  }
-  if (lost.length) state.last = `Vanished from Gear · ${lost.map(row => row.name).join(", ")}. Leave any contents in place.`;
-  const used = newArmor || stored.artificer || state.exchanged || state.cleared || state.last || state.modelChanged;
-  const play = used ? { ...stored, tempHp: state.field || state.fieldOnReset ? stored.tempHp : clearedField, artificer: state } : stored;
+  if (old.model && owner.model && old.model !== owner.model) state.modelChanged = true;
+  const used = newArmor || stored.artificer || state.exchanged || state.cleared || state.modelChanged;
+  const play = used ? { ...stored, artificer: state } : stored;
   return { build, play, lost, added: owner.level < old.level ? [] : added, issue };
 }
 
@@ -205,14 +181,9 @@ export function previewWorkshop(before: PcBuild, next: PcBuild, play: PcPlayStat
   if (old) {
     const state = settled.artificer?.classId === old.classId ? settled.artificer : undefined;
     if (old.armor && !state?.armor) losses.push("Arcane Armor designation");
-    if (play.tempHp > settled.tempHp) losses.push(`Defensive Field (${play.tempHp} temporary HP)`);
-    if (old.stature && !state?.stature) losses.push("Giant Stature");
-    if (old.flight && !state?.flight) losses.push("Perfected Flight");
-    if (old.struck && !state?.struck) losses.push(`Armor hit effects · ${old.struck.targets.join(", ")}`);
     if (old.stored && !state?.stored) losses.push(`Stored spell · ${old.stored.spell.name}`);
     if (old.firearm && !state?.firearm) losses.push("Arcane Firearm sigils");
     if (old.maps?.length && !state?.maps?.length) losses.push(`Atlas maps · ${old.maps.join(", ")}`);
-    if (old.effects?.length && !state?.effects?.length) losses.push(`Elixir effects · ${old.effects.join(", ")}`);
     if (old.project && !state?.project) losses.push(`Crafting progress · ${old.project.name}`);
     const kept = [...state?.companions ?? []];
     for (const ally of old.companions ?? []) {

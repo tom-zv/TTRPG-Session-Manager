@@ -171,14 +171,12 @@ export function craftAction(draft: Workshop, action: Extract<ArtificerAction, { 
     }
     play.coins = coins;
     state.project = { ...terms, name, hours, costCp, worked: 0 };
-    state.last = `Started ${name} · Paid ${costCp / 100} GP for materials.`;
     return;
   }
   const project = state.project;
   requireAction(project, "No project is in progress.");
   if (action.type === "abandon") {
     delete state.project;
-    state.last = `${project.name} abandoned. Materials were already spent.`;
     return;
   }
   const details = checkProject(draft, project);
@@ -187,7 +185,6 @@ export function craftAction(draft: Workshop, action: Extract<ArtificerAction, { 
   const worked = Math.min(project.hours, project.worked + action.hours);
   if (worked < project.hours) {
     state.project = { ...project, worked };
-    state.last = `Recorded ${action.hours} hours on ${project.name}.`;
     return;
   }
   const spell = project.scroll && draft.sheet.calculated.spells.find(spell => spell.id === project.scroll);
@@ -195,5 +192,4 @@ export function craftAction(draft: Workshop, action: Extract<ArtificerAction, { 
     : { itemId: project.itemId };
   draft.add({ name: project.name, ...row });
   delete state.project;
-  state.last = `${project.name} completed and added to Gear.`;
 }

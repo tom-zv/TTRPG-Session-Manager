@@ -13,7 +13,7 @@ import { reactionMark, reactionSpent, withExtraTurn } from "shared/domain/encoun
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import type { PcClassId, PcFeatureId, PcPoolId, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { wizardPlay } from "shared/domain/encounters/dnd5e/pcWizard/fixtures.testSupport.js";
 import { wizardChange, wizardStand } from "./wizardHistory.js";
 import { reactionCast, reverseReactionCasts } from "src/api/pcSheets/pcReactionCast.js";
@@ -208,16 +208,13 @@ test("a retained Wizard roll with no pool still needs access and a current choic
   expect(planReversal(context, review)).toMatchObject({ ok: false, reason: "resource" });
 });
 
-test.each(["pool", "body", "armor", "build"] as const)("a moved %s keeps just the linked form, price and Field across Rewind and Redo", moved => {
+test.each(["pool", "body", "build"] as const)("a moved %s keeps just the linked form and price across Rewind and Redo", moved => {
   const { context, change, pay, preview, commit } = paidTable();
   const shape = pay(100, "wild" as PcPoolId);
   const state = { shape: { form: 0, worn: [] } };
   shape.druid = [{ entityId: 100, instanceId: 0, buildRevision: 2, use: "druid", pools: shape.sheetUse!.pools,
     before: {}, after: state }];
   delete shape.sheetUse;
-  shape.artificerFields = [{ entityId: 100, instanceId: 0, amount: 12 }];
-  const field = { classId: "guardian" as PcClassId, fieldOnReset: 12 };
-  context.artificerBoardFields = new Map([[100, { buildRevision: 2, wearsGuardian: moved !== "armor", state: field }]]);
   context.druids = new Map([[100, { buildRevision: moved === "build" ? 3 : 2, state: moved === "body" ? {} : state }]]);
   if (moved === "pool") change(100, "wild", 0);
   expect(previewReversal(context, "undo", shape.operationId)).toMatchObject({ ok: false, reason: "resource" });
@@ -229,17 +226,14 @@ test.each(["pool", "body", "armor", "build"] as const)("a moved %s keeps just th
   if (!plan.ok) throw new Error(plan.reason);
   expect(plan.druids.size).toBe(0);
   expect(plan.keptFields).toContainEqual({ entityId: 100, key: "druid/shape" });
-  expect(plan.keptArtificerFields).toEqual([100]);
   expect([...plan.pools.get(100)!.keys()]).toEqual(["slot:1"]);
   commit(review);
-  Object.assign(context.history.at(-1)!.reversal!, { keptFields: plan.keptFields, keptArtificerFields: plan.keptArtificerFields });
+  Object.assign(context.history.at(-1)!.reversal!, { keptFields: plan.keptFields });
   context.druids = new Map([[100, { buildRevision: 2, state: {} }]]);
-  context.artificerBoardFields = new Map([[100, { buildRevision: 2, wearsGuardian: true, state: { classId: field.classId, field: 12 } }]]);
   context.poolOf = () => ({ spent: 0, at: null });
   const redo = planReversal(context, preview("redo", shape));
   if (!redo.ok) throw new Error(redo.reason);
   expect(redo.druids.size).toBe(0);
-  expect(redo.artificerFields.size).toBe(0);
   expect(redo.pools.get(100)?.get("slot:1" as PcPoolId)?.spent).toBe(1);
 });
 
@@ -274,16 +268,15 @@ test("a retained slot still requires permission for its private cast and never e
   expect(planReversal(context, offer)).toEqual({ ok: false, reason: "forbidden" });
 });
 
-test("a kept Guardian pool on the same PC never skips an unrelated Artificer cast and slot", () => {
+test("a kept Guardian pool on the same PC never skips an unrelated Artificer reaction and slot", () => {
   const { context, pay, change, preview } = paidTable();
   const classId = "inventor" as PcClassId;
   const guardian = pay(100, "guardian" as PcPoolId);
-  guardian.sheetUse!.artificer = { build: 1, after: { classId }, owner: {} };
-  const cast = { spellId: "shield" as PcSpellId, revision: 5, focus: "held:tinker's tools" };
+  guardian.sheetUse!.artificer = { build: 1, classId };
   const shield = pay(100, "slot:1" as PcPoolId);
-  shield.sheetUse!.artificer = { build: 1, before: { classId }, after: { classId, cast } };
+  shield.sheetUse!.artificer = { build: 1, classId };
   context.mayReadCast = () => true;
-  context.artificerOf = () => ({ buildRevision: 1, state: { classId, cast, last: "Later message" }, items: [] });
+  context.artificerOf = () => ({ buildRevision: 1, state: { classId }, items: [] });
   change(100, "guardian", 0); // Same count, different stamp.
   const review = preview("rewind", guardian);
   expect(review.kept).toEqual([{ entityId: 100, poolId: "guardian" }]);
@@ -292,42 +285,9 @@ test("a kept Guardian pool on the same PC never skips an unrelated Artificer cas
   if (!plan.ok) throw new Error(plan.reason);
   expect(plan.keptArtificer).toEqual(new Set([guardian.operationId]));
   expect(plan.pools.get(100)?.get("slot:1" as PcPoolId)).toEqual({ spent: 0, at: null });
-  context.artificerOf = () => ({ buildRevision: 2, state: { classId, cast }, items: [] });
+  context.artificerOf = () => ({ buildRevision: 2, state: { classId }, items: [] });
   expect(planReversal(context, review)).toMatchObject({ ok: false, reason: "stale" });
   expect(preview("rewind", guardian).kept).toEqual([{ entityId: 100, poolId: "guardian" }, { entityId: 100, poolId: "slot:1" }]);
-});
-
-test("an automatic Field skip follows only its owner through Redo, and legacy reversals skipped none", () => {
-  const { context, record, preview, commit } = table();
-  const classId = "guardian" as PcClassId;
-  const second = { ...binding, entityId: 101, instanceId: 1, bindingGeneration: "run:12:1" };
-  context.bindings = [binding, second];
-  record({ type: "setTempHp", values: { targetId: 0, tempHp: 9 } }, { type: "setTempHp", values: { targetId: 1, tempHp: 9 } });
-  const hit = record(damage(0, 9), damage(1, 9));
-  hit.pcAuthority = [binding, second];
-  hit.artificerFields = hit.pcAuthority.map(({ entityId, instanceId }) => ({ entityId, instanceId, amount: 9 }));
-  const spent = { buildRevision: 2, wearsGuardian: true, state: { classId, fieldOnReset: 9 } };
-  context.artificerBoardFields = new Map([[100, { ...spent, wearsGuardian: false }], [101, spent]]);
-  const undo = preview("undo", hit);
-  expect(undo).not.toHaveProperty("keptArtificerFields");
-  const plan = planReversal(context, undo);
-  if (!plan.ok) throw new Error(plan.reason);
-  expect(plan.keptArtificerFields).toEqual([100]);
-  commit(undo);
-  const prior = context.history.at(-1)!.reversal!;
-  prior.keptArtificerFields = plan.keptArtificerFields;
-  const active = { ...spent, state: { classId, field: 9 } };
-  context.artificerBoardFields = new Map([[100, active], [101, active]]);
-  const redo = preview("redo", hit);
-  expect(redo).not.toHaveProperty("keptArtificerFields");
-  const replayed = () => {
-    const result = planReversal(context, redo);
-    if (!result.ok) throw new Error(result.reason);
-    return [...result.artificerFields.keys()];
-  };
-  expect(replayed()).toEqual([101]);
-  delete prior.keptArtificerFields;
-  expect(replayed()).toEqual([100, 101]);
 });
 
 test("A rewind lists what it keeps in a fixed order, still refuses a sheet that cannot be read, and an older record kept nothing", () => {

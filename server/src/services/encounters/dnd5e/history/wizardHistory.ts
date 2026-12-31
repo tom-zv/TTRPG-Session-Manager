@@ -20,7 +20,7 @@ export interface WizardChange {
   pools: PoolFact[];
   cast?: ReactionCast;
   /** `mark`: the payment of a cast that marks a quarry, by a caster of any class. */
-  use?: "wizard" | "mark" | "druid" | "reaction" | "field";
+  use?: "wizard" | "mark" | "druid" | "reaction";
 }
 
 const worn = (play: PcPlayState | null): WizardForms =>

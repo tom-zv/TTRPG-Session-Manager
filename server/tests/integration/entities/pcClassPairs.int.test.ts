@@ -221,23 +221,12 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     const walk = sheet.calculated.speeds.walk!;
     // Wearing ordinary armor alone does not activate the Arcane Armor model.
     expect(lines(sheet)).toEqual([]);
-    const { rowId, itemId, name } = sheet.inventory.items[0];
+    const { rowId } = sheet.inventory.items[0];
     await command({ kind: 'artificer', action: { type: 'armor', rowId, tools: true }, expected: sheet.revisions }).expect(200);
     sheet = await read();
     // Int 20 is +5, the proficiency bonus at 15 is +5.
     expect(lines(sheet)).toEqual([['Thunder Pulse', 11, '1d10+6']]);
-    await command({ kind: 'setHp', hp: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
-    const field = async () => {
-      await command({ kind: 'artificer', action: { type: 'defensiveField' }, expected: (await read()).revisions }).expect(200);
-      expect((await read()).vitals.tempHp).toBe(15);
-    };
-    await field();
-    await replaceInventory([{ name, rowId, itemId, quantity: 1, equipped: false }]);
-    expect((await read()).vitals.tempHp).toBe(0);
-    await replaceInventory([{ name, rowId, itemId, quantity: 1, equipped: true }]);
-    await field();
     sheet = await choose('Infiltrator');
-    expect(sheet.vitals.tempHp).toBe(0);
     expect([lines(sheet), sheet.calculated.speeds.walk]).toEqual([[['Lightning Launcher', 11, '2d6+6']], walk + 5]);
     const { before, after } = await unchanged();
     expect(after).toEqual(before);

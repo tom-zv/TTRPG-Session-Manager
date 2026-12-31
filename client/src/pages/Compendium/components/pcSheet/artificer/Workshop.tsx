@@ -13,7 +13,6 @@ import { Tools } from "./Tools.js";
 import { SpellItems } from "./SpellItems.js";
 import { Projects } from "./Projects.js";
 import { Specialist } from "./Specialist.js";
-import { Bonuses } from "./Casting.js";
 import { Allies } from "./Allies.js";
 import styles from "./Workshop.module.css";
 
@@ -48,13 +47,6 @@ export function ArtificerButton({ start = "actions", onTabChange, quick = false,
   );
 }
 
-export function LiveFieldCue() {
-  const { sheet, context } = usePcSheetAdapter();
-  const owner = artificerOf(sheet.build);
-  if (context.authority.kind !== "live" || !sheet.vitals.tempHp || !sheet.play.artificer?.field || owner?.model !== "Guardian") return null;
-  return <p className={styles.hint}>Doffing Arcane Armor ends your {sheet.vitals.tempHp} remaining Defensive Field points. Remove them on the board.</p>;
-}
-
 function Workshop({ owner, quick, start, onTabChange, close }: {
   owner: Artificer; quick: boolean; start: Page; onTabChange?: PcSheetTabChange; close: () => void;
 }) {
@@ -72,9 +64,7 @@ function Workshop({ owner, quick, start, onTabChange, close }: {
     sheet, owner, state, casting: artificerCasting(sheet, owner), quick, locked: command.locked,
     openFeature: onTabChange ? feature => { close(); onTabChange("features", { featureId: feature.id }); } : undefined,
     run: action => {
-      void command.submit({ kind: "artificer", action, expected: sheet.revisions }, {
-        describe: fresh => fresh.play.artificer?.last,
-      });
+      void command.submit({ kind: "artificer", action, expected: sheet.revisions });
     },
   };
   return (
@@ -85,10 +75,9 @@ function Workshop({ owner, quick, start, onTabChange, close }: {
             onClick={() => setPage(key)}>{label}</Button>
         ))}
       </div>
-      {context.authority.kind === "live" && <p className={styles.hint}>Handle movement, conditions and any manual HP adjustments on the live board.</p>}
-      {state.last && <p className={styles.result} role="status">{state.last}</p>}
+      {context.authority.kind === "live" && <p className={styles.hint}>Handle movement, conditions and your own HP on the live board.</p>}
       <CommandNote command={command} />
-      {active === "actions" && <><ArtificerActions desk={desk} /><Bonuses desk={desk} /><Allies desk={desk} servant /></>}
+      {active === "actions" && <><ArtificerActions desk={desk} /><Allies desk={desk} servant /></>}
       {active === "specialist" && <Specialist desk={desk} />}
       {(active === "plans" || active === "spells" || active === "tools") && <CatalogPage desk={desk} page={active} />}
       {active === "craft" && <Projects key={state.project?.worked} desk={desk} />}

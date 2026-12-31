@@ -7,14 +7,12 @@ import { sheetReactionIssue } from "shared/domain/encounters/dnd5e/pcConditions.
 import { isResistance } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
-import { activeGear } from "shared/domain/encounters/dnd5e/pcDruid/projection.js";
 import { INNERVATE_LABEL, INNERVATE_SLOT } from "shared/domain/encounters/dnd5e/pcDruid/innervate.js";
-import { wearsGuardian } from "src/services/encounters/dnd5e/history/artificerField.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
 import { commandOnLockedSheet, readScopedSheet } from "./pcSheetService.js";
-import { artificerReaction, type ArtificerReaction, type FieldGear } from "./artificerReaction.js";
+import type { ArtificerReaction } from "./artificerReaction.js";
 import { reactionCast, type ReactionCast } from "./pcReactionCast.js";
 import { readPcSheetRow } from "./pcSheetModel.js";
 
@@ -113,7 +111,6 @@ export async function payForReaction(
     return commandFor(sheet, entry, request);
   }, { row: before });
   const { costs, pools } = reactionPayment({ locked, input, row }, payment);
-  const artificer = request.artificer && row.play && artificerReaction(input.play, row.play, input.revisions.build);
   const spell = entrySpell(input, entry!) !== undefined;
   const cast = row.play && row.playRevision !== input.revisions.play
     ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
@@ -126,7 +123,7 @@ export async function payForReaction(
   const spellRecall = result && { roll: result.roll, slotLevel: result.slotLevel, retained: result.retained };
   return {
     use: { name: entry!.label, spell, costs, ...(override && { override }), ...(spellRecall && { spellRecall }) },
-    pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(cast && { cast }), ...artificer && { artificer },
+    pools, changed, after: row, ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(cast && { cast }),
   };
 }
 
@@ -137,7 +134,6 @@ export async function readPoolStands(connection: PoolConnection, entityId: numbe
   if (!sheet) return null;
   const row = await readPcSheetRow(connection, entityId, lock);
   const { spentAt, buildRevision, play } = row;
-  const armor = play?.artificer?.armor;
   const pools = new Map(sheet.calculated.pools.map(({ id, label, capacity }) =>
     [id, { label, capacity, spent: pcPoolSpent(sheet.play.spent, id), at: spentAt[id] ?? null }]));
   // The last use disappears from the spell picker. History still needs the exact paid stand until the grant expires.
@@ -146,16 +142,7 @@ export async function readPoolStands(connection: PoolConnection, entityId: numbe
     spent: pcPoolSpent(play.spent, INNERVATE_SLOT), at: spentAt[INNERVATE_SLOT] ?? null,
   });
   return {
-    // Wild Shape can meld an equipped suit. It still owns earlier points but cannot raise a new Field.
-    artificer: {
-      buildRevision, state: play?.artificer, items: sheet.inventory.items,
-      wearsGuardian: !!armor && wearsGuardian(row, sheet.inventory.items),
-      canRaiseField: (gear: FieldGear) => {
-        const { druid } = sheet.play;
-        const projected = druid ? { ...sheet.play, druid: { ...druid, ...gear } } : sheet.play;
-        return activeGear({ ...sheet, play: projected }).some(item => item.rowId === armor);
-      },
-    },
+    artificer: { buildRevision, state: play?.artificer, items: sheet.inventory.items },
     pools,
   };
 }

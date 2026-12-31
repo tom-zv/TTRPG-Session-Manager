@@ -88,9 +88,7 @@ function Storage({ desk }: { desk: Desk }) {
           <summary>{spell.details.range} · {spell.details.duration}</summary>
           {spell.details.paragraphs.map((text, i) => <RichText key={i} text={text} />)}
         </details>}
-        {stored.usedThisTurn ?
-          <Act desk={desk} action={{ type: "nextTurn" }}>Start holder’s next turn</Act> :
-          <Act desk={desk} action={!!pool?.current && { type: "useStored" }}>Use stored spell</Act>}
+        <Act desk={desk} action={!!pool?.current && { type: "useStored" }}>Use stored spell</Act>
       </div>}
       <p className={styles.hint}>The spell lasts until its uses run out or you store a new one. Using it costs no spell slot.</p>
       {!desk.quick && state.rest === "long" && !state.storedToday ? <>

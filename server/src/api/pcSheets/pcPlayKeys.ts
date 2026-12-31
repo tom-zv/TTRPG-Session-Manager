@@ -1,3 +1,4 @@
+import type { ArtificerCompanion, ArtificerState } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type { PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { WizardForm, WizardState, WizardVolume } from "shared/DTO/pcSheets/wizard.js";
@@ -25,6 +26,15 @@ const wizard: Keys<WizardState> = {
 const volume: Keys<WizardVolume> = { rowId: true, spells: true, sealed: true, usedTongue: true };
 const wizardForm: Keys<WizardForm> = { beast: true, at: true, ended: true };
 
+const artificer: Keys<ArtificerState> = {
+  classId: true, rest: true, made: true, exchanged: true, cleared: true, drainedSlot: true, stored: true, storedToday: true,
+  cantripChanged: true, armor: true, modelChanged: true, armorAbility: true, firearm: true, carved: true, maps: true, mapped: true,
+  companions: true, builtDefender: true, refueled: true, toolForms: true, toolUses: true, project: true,
+};
+const companion: Keys<ArtificerCompanion> = {
+  kind: true, hp: true, hitDiceSpent: true, repairs: true, modifications: true, spellLevel: true, size: true, carried: true,
+};
+
 function pick<T extends object>(value: T, keys: Keys<T>): T {
   return Object.fromEntries(Object.entries(value).filter(([key]) => Object.hasOwn(keys, key))) as T;
 }
@@ -33,6 +43,10 @@ function pick<T extends object>(value: T, keys: Keys<T>): T {
 export function keepPcPlayKeys(stored: PcPlayState): PcPlayState {
   const kept = pick(stored, play);
   if (kept.druid) kept.druid = pick(kept.druid, druid);
+  if (kept.artificer) {
+    kept.artificer = pick(kept.artificer, artificer);
+    kept.artificer.companions = kept.artificer.companions?.map(row => pick(row, companion));
+  }
   kept.wizards = kept.wizards?.map(stored => {
     const state = pick(stored, wizard);
     if (state.volumes) state.volumes = state.volumes.map(row => pick(row, volume));

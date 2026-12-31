@@ -1,7 +1,6 @@
-import type { ArtificerAction, ArtificerCast, ArtificerCompanion, CannonMode } from "shared/DTO/pcSheets/artificer.js";
+import type { ArtificerAction, ArtificerCompanion, CannonMode } from "shared/DTO/pcSheets/artificer.js";
 import type { PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
-import { castingTools } from "./casting.js";
-import { acceptTempHp, requireAction, type ActionPlan, type Workshop } from "./draft.js";
+import { requireAction, type ActionPlan, type Workshop } from "./draft.js";
 import { artificerCasting, artificerOf, artificerState, modsFit, planName, signed, type Artificer } from "./rules.js";
 
 export const ALLY_NAMES = {
@@ -9,8 +8,7 @@ export const ALLY_NAMES = {
 };
 
 export const companionMax = (ally: ArtificerCompanion, level: number) => ally.kind === "cannon" ? 5 * level : 5 + 5 * (ally.spellLevel ?? level);
-export const joltDice = (level: number) => level >= 17 ? 4 : level >= 11 ? 3 : 2;
-export const cannonDice = (level: number) => level >= 9 ? 3 : 2;
+const cannonDice = (level: number) => level >= 9 ? 3 : 2;
 
 /** The companion's own checks and saves include Steel Bond or Magic Bond. The Swipe uses the creator's spell attack. */
 export function allyStats(ally: ArtificerCompanion, owner: Artificer, { int, attack, dc, proficiency }: ReturnType<typeof artificerCasting>) {
@@ -81,7 +79,7 @@ export function withHomunculus(sheet: PcSheet, plan: ActionPlan): ActionPlan {
   const kept = (state.companions ?? []).filter(row => row.kind !== "homunculus");
   const ally: ArtificerCompanion = { kind: "homunculus", spellLevel: castLevel, hp: 5 + 5 * castLevel };
   const play = { ...plan.change.play ?? sheet.play, artificer: {
-    ...state, companions: [...kept, ally], last: `Homunculus Servant summoned at level ${castLevel} · ${ally.hp} HP.`,
+    ...state, companions: [...kept, ally],
   } };
   return { ...plan, change: { ...plan.change, play } };
 }
@@ -118,19 +116,6 @@ function create(draft: Workshop, action: Extract<ArtificerAction, { type: "creat
     }
   }
   state.companions = [...held.filter(ally => kind !== "defender" || ally.kind !== kind), ...allies];
-  state.last = `${twin ? "Two Eldritch Cannons" : ALLY_NAMES[kind]} created · ${allies[0].hp} HP${twin ? " each" : ""}.`;
-}
-
-/** A local healing target resolves against this sheet, independently of its position in the list. */
-function healConstruct(allies: ArtificerCompanion[], kind: "defender" | "homunculus", level: number, amount: number) {
-  const index = allies.findIndex(ally => ally.kind === kind);
-  const ally = allies[index];
-  requireAction(ally?.hp > 0, "Choose a living Construct on this sheet.");
-  const max = companionMax(ally, level);
-  requireAction(ally.hp < max, "This companion already has full HP.");
-  const hp = Math.min(max, ally.hp + Math.max(0, amount));
-  allies[index] = { ...ally, hp };
-  return `${ALLY_NAMES[kind]} · ${hp}/${max} HP.`;
 }
 
 function operate(draft: Workshop, action: Extract<ArtificerAction, { type: "companion" }>) {
@@ -149,17 +134,11 @@ function operate(draft: Workshop, action: Extract<ArtificerAction, { type: "comp
   };
   let removed = false;
   switch (operation) {
-    case "damage": {
+    case "damage":
       requireAction(amount, "Enter the damage after resistance and immunity.");
-      const temp = ally.tempHp ?? 0;
-      ally.tempHp = Math.max(0, temp - amount);
-      ally.hp = Math.max(0, ally.hp - Math.max(0, amount - temp));
-      if (!ally.hp && !defender) {
-        removed = true;
-        state.last = stats.burst ?? `${stats.name} was destroyed.`;
-      }
+      ally.hp = Math.max(0, ally.hp - amount);
+      removed = !ally.hp && !defender;
       break;
-    }
     case "heal": case "lightning":
       requireAction(amount && (operation !== "lightning" || ally.kind === "companion"), "Only a Reanimated Companion absorbs Lightning.");
       heal(amount);
@@ -175,8 +154,11 @@ function operate(draft: Workshop, action: Extract<ArtificerAction, { type: "comp
         "Repair needs a remaining use and a 2d8 roll.");
       const repaired = Math.max(0, amount + casting.int);
       if (operation === "repair") heal(repaired);
-      else if (operation === "repairServant") state.last = `Repair · ${healConstruct(allies, "homunculus", owner.level, repaired)}`;
-      else state.last = `Repair · Restore ${repaired} HP to a visible Construct or object within 5 ft.`;
+      if (operation === "repairServant") {
+        const at = allies.findIndex(row => row.kind === "homunculus" && row.hp < companionMax(row, owner.level));
+        requireAction(allies[at], "Choose an injured Homunculus Servant on this sheet.");
+        allies[at] = { ...allies[at], hp: Math.min(companionMax(allies[at], owner.level), allies[at].hp + repaired) };
+      }
       ally.repairs = (ally.repairs ?? 0) + 1;
       break;
     }
@@ -184,148 +166,27 @@ function operate(draft: Workshop, action: Extract<ArtificerAction, { type: "comp
       requireAction(defender && !ally.hp && action.withinHour, "Touch a defender that died within the last hour.");
       draft.slot(action.slot);
       ally.hp = stats.max;
-      state.last = "Steel Defender revived after 1 minute with full HP.";
       break;
     case "detonate":
       requireAction(cannon && owner.has("Explosive Cannon"), "Detonation requires Explosive Cannon.");
       removed = true;
-      state.last = `Detonated · 20 ft. · Dex DC ${casting.dc} for half of 3d10 Force.`;
       break;
     case "transfer":
       requireAction(ally.kind === "companion" && owner.has("Refined Reanimation"), "Life Transfer requires Refined Reanimation.");
       removed = true;
-      state.last = `Life Transfer · Gain ${ally.hp} HP. ${stats.burst}`;
       draft.heal(ally.hp);
       break;
     case "dismiss":
       requireAction(cannon || ally.kind === "companion", "Only a cannon or reanimated companion can be dismissed.");
       removed = true;
-      state.last = `${stats.name} dismissed harmlessly.`;
-      break;
-    case "attack": case "rend":
-      requireAction(stats.attack && (operation === "attack" || (defender && owner.has("Extra Attack"))), "Only Extra Attack can pay for this Rend.");
-      state.last = `${operation === "rend" ? "Replace one attack" : ally.kind === "homunculus" ? "No action" : "Bonus Action"} · ${stats.attack}`;
-      break;
-    case "deflect": case "channel":
-      requireAction(stats.reaction && (operation === "deflect" ? defender : ally.kind === "homunculus"), "This companion does not have that reaction.");
-      state.last = stats.reaction;
       break;
   }
   if (removed) allies.splice(index, 1);
   else allies[index] = ally;
   state.companions = allies;
-  state.last ??= `${stats.name} · ${ally.hp}/${stats.max} HP.`;
 }
 
-function activate(draft: Workshop, action: Extract<ArtificerAction, { type: "activate" }>) {
-  const { state, casting, owner } = draft;
-  const cannons = state.companions?.filter(ally => ally.kind === "cannon") ?? [];
-  const at = action.second ? 1 : 0;
-  requireAction(owner.has("Eldritch Cannon") && action.modes.length + at <= cannons.length
-    && (action.modes.length + at <= 1 || owner.has("Fortified Position")), "Choose active cannons within 60 ft.");
-  const rolls = [...action.protector ?? []];
-  const results: string[] = [];
-  let grant = 0;
-  const changes = new Map<ArtificerCompanion, ArtificerCompanion>();
-  for (const [index, mode] of action.modes.entries()) {
-    const cannon = cannons[index + at];
-    const ally = { ...cannon, mode };
-    if (mode === "Protector") {
-      const burst = rolls.shift();
-      const dice = cannonDice(owner.level) - 1;
-      requireAction(burst && burst.roll >= dice && burst.roll <= dice * 8, `Enter the ${dice}d8 Protector roll for each cannon.`);
-      const hp = burst.roll + casting.bonus;
-      const number = index + at + 1;
-      if (action.self?.cannon === number) grant = hp;
-      const accepted = acceptTempHp(ally.tempHp ?? 0, burst.tempHp);
-      if (accepted) ally.tempHp = hp;
-      results.push(`Protector ${number} · ${hp} temporary HP within 10 ft.${accepted ? "" : ` Cannon kept ${ally.tempHp}.`}`);
-    } else results.push(`${mode} · ${cannonEffect(mode, owner.level, casting)}`);
-    changes.set(cannon, ally);
-  }
-  requireAction(!rolls.length && (!action.self || grant > 0), "Use Protector to grant temporary HP.");
-  state.companions = state.companions?.map(ally => changes.get(ally) ?? ally);
-  state.last = results.join(" · ");
-  if (action.self && draft.tempHp(grant, action.self.tempHp)) state.last += ` You gained ${grant} temporary HP.`;
-}
-
-/** Tinker's Magic and Reanimator Spells supply Artificer cantrips even when another source knows them. */
-export function companionCantrip(sheet: PcSheet, owner: Artificer, name: "Mending" | "Spare the Dying") {
-  const own = sheet.build.spellSources.filter(source => source.classId === owner.id && !source.featureId);
-  return sheet.calculated.spells.find(spell => own.some(source => source.id === spell.sourceId) &&
-    planName(spell.name) === planName(name) && spell.level === 0 && spell.eligible && spell.prepared);
-}
-
-function castCantrip(draft: Workshop, name: "Mending" | "Spare the Dying", { focus, conduit }: ArtificerCast) {
-  const spell = companionCantrip(draft.sheet, draft.owner, name);
-  const tools = spell && castingTools(draft.sheet, spell);
-  requireAction(spell && tools?.focuses.some(entry => entry.key === focus) && (!conduit || tools.conduit),
-    `Check ${name}, your focus and companion.`);
-  draft.castsSpell = true;
-  draft.state.cast = { spellId: spell.id, sourceId: spell.sourceId, focus, ...(name === "Spare the Dying" && { jolt: true }) };
-}
-
-export function companionAction(
-  draft: Workshop, action: Extract<ArtificerAction, { type: "createCompanion" | "companion" | "mendCannon" | "gaunt" | "moist" | "activate" | "jolt" | "joltToLife" | "newTurn" }>,
-) {
-  const { owner, state } = draft;
-  switch (action.type) {
-    case "createCompanion": return create(draft, action);
-    case "companion": return operate(draft, action);
-    case "mendCannon": {
-      const ally = state.companions?.[action.index];
-      requireAction(ally?.kind === "cannon" && owner.has("Eldritch Cannon") && action.roll >= 2 && action.roll <= 12,
-        "Touch an Eldritch Cannon and enter its 2d6 repair roll.");
-      castCantrip(draft, "Mending", action.cast);
-      operate(draft, { type: "companion", operation: "heal", index: action.index, amount: action.roll });
-      state.last = `Mending · ${state.last}`;
-      break;
-    }
-    case "gaunt": case "moist": {
-      const ally = state.companions?.find(row => row.kind === "companion" && row.hp > 0);
-      const mod = action.type === "gaunt" ? "Gaunt" : "Moist";
-      requireAction(owner.has("Reanimated Companion") && owner.level >= 9 && ally?.modifications?.includes(mod),
-        `Create a companion with ${mod} first.`);
-      const { dc, int } = draft.casting;
-      if (action.type === "gaunt") {
-        const effect = action.save < dc ? "Frightened until the start of its next turn" : "Saved";
-        state.last = `Gaunt · ${action.target} · Wisdom ${action.save} vs DC ${dc} · ${effect}.`;
-      } else {
-        state.last = `Moist · ${action.target} takes ${Math.max(0, int)} Acid damage for hitting the companion.`;
-      }
-      break;
-    }
-    case "activate": return activate(draft, action);
-    case "jolt": {
-      const dice = owner.has("Improved Defender") ? 4 : 2;
-      requireAction(!state.joltUsed && action.amount && action.amount >= dice && action.amount <= dice * 6, `Arcane Jolt is once per turn. Enter ${dice}d6.`);
-      draft.use("arcane-jolt");
-      state.joltUsed = true;
-      if (typeof action.target === "string") {
-        state.last = `${action.target} · ${action.amount} ${action.mode === "healing" ? "HP restored" : "additional Force damage"}.`;
-        if (action.mode === "healing" && action.target === "You") draft.heal(action.amount);
-      } else {
-        requireAction(action.mode === "healing", "Only a healing Jolt restores a Construct’s HP.");
-        const allies = [...state.companions ?? []];
-        state.last = `Arcane Jolt · ${healConstruct(allies, action.target.ally, owner.level, action.amount)}`;
-        state.companions = allies;
-      }
-      break;
-    }
-    case "newTurn":
-      requireAction(state.joltUsed || state.turnBonuses?.length || state.flight || (action.own && state.struck), "Your turn abilities are ready.");
-      if (action.own) delete state.struck;
-      delete state.joltUsed;
-      delete state.turnBonuses;
-      delete state.flight;
-      state.last = "A new turn has begun.";
-      break;
-    case "joltToLife": {
-      castCantrip(draft, "Spare the Dying", action.cast);
-      draft.use("jolt-to-life");
-      state.last = `${action.target} regains ${owner.level} HP. Within 10 ft. · Dex DC ${draft.casting.dc} for half of ${joltDice(owner.level)}d4 Lightning to chosen creatures.`
-        + (action.cast.conduit ? " Cast from your companion’s space." : "");
-      break;
-    }
-  }
+export function companionAction(draft: Workshop, action: Extract<ArtificerAction, { type: "createCompanion" | "companion" }>) {
+  if (action.type === "createCompanion") create(draft, action);
+  else operate(draft, action);
 }

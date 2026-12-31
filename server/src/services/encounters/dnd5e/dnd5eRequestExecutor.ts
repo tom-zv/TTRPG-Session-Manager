@@ -700,7 +700,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // the outcomes. Running this pass on the outer request would add a second save.
         if (processConsequences) {
             this.pcAuthority?.updateForms(this.state);
-            this.pcAuthority?.updateArtificers(this.state, applied);
             if (before) this.pcAuthority?.updateBeasts(this.state);
             const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
             const answers = requested.type === "advanceTurn" ? this.reminderAnswers(requested.values) : [];

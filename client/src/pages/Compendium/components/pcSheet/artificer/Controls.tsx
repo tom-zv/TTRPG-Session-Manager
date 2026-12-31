@@ -2,11 +2,11 @@ import { useState, type ReactNode } from "react";
 import type { ArtificerAction, ArtificerOptions, ArtificerState, TempHpChoice } from "shared/DTO/pcSheets/artificer.js";
 import type { PcFeature, PcInventoryRow, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { artificerReactionIssue } from "shared/domain/encounters/dnd5e/artificer/board.js";
-import { artificerPool, flashCommandIssue, type artificerCasting, type Artificer } from "shared/domain/encounters/dnd5e/artificer/rules.js";
+import { artificerPool, type artificerCasting, type Artificer } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { UseReaction, useNamedReaction, useReactionBlock } from "../play/ReactionUse.js";
+import { useReactionBlock } from "../play/ReactionUse.js";
 import styles from "./Workshop.module.css";
 
 export interface Desk {
@@ -101,32 +101,6 @@ export function SlotPicker({ desk, value, change, restore, other, label }: {
   const choices = options.map(pool => [pool.id,
     `${pool.kind === "pact" ? "Pact " : ""}Level ${pool.slotLevel} · ${pool.current} / ${pool.capacity} left`] as const);
   return <Pick label={label ?? (restore ? "Expended slot" : "Spend a spell slot")} choices={choices} value={value} change={change} />;
-}
-
-/** On the board the marked reaction and its counter travel together, including an exception or Undo. */
-export function FlashUse({ desk, action, children }: {
-  desk: Desk; action: Extract<ArtificerAction, { type: "flash" }> | false; children: string;
-}) {
-  const feature = desk.owner.feature("Flash of Genius");
-  const reaction = useNamedReaction(entry => !!feature && entry.kind !== "spell" && entry.feature?.id === feature.id);
-  const { reactions } = usePcSheetAdapter();
-  const blocked = useReactionBlock();
-  if (!reaction || !reactions?.use || !action) {
-    const issue = reaction && reactions?.use ? blocked : flashCommandIssue(desk.sheet);
-    return (
-      <>
-        <Act desk={desk} action={!issue && action}>{children}</Act>
-        {issue && <span role="status" className={styles.hint}>{issue}</span>}
-      </>
-    );
-  }
-  return (
-    <>
-      <span role="status">{action.target} · {action.roll} + {desk.casting.bonus} = {action.roll + desk.casting.bonus}
-        {action.teleport && ` · ${action.teleport} can teleport up to 30 ft.`}</span>
-      <UseReaction entry={reaction} inline />
-    </>
-  );
 }
 
 interface ButtonProps {

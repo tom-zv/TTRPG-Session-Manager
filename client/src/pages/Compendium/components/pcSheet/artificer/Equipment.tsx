@@ -4,38 +4,9 @@ import { deathEffects, displaced, replicas } from "shared/domain/encounters/dnd5
 import { knownPlans, planFits, planFromChoices, withinLimit } from "shared/domain/encounters/dnd5e/artificer/plans.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
 import { isArmor, TINKER_ITEMS } from "shared/domain/encounters/dnd5e/artificer/rules.js";
-import { Act, Check, Entry, FeatureLink, fits, FlashUse, namedChoice, NumberField, Pick, poolOf, SlotPicker, slots, uses, type Desk } from "./Controls.js";
+import { Act, Check, Entry, FeatureLink, fits, namedChoice, NumberField, Pick, poolOf, SlotPicker, slots, uses, type Desk } from "./Controls.js";
 import { ItemPowers } from "./ItemPowers.js";
 import styles from "./Workshop.module.css";
-
-function Flash({ desk }: { desk: Desk }) {
-  const [target, setTarget] = useState("You");
-  const [roll, setRoll] = useState<number>();
-  const [teleport, setTeleport] = useState("");
-  const { owner, casting, sheet } = desk;
-  const genius = poolOf(desk, "flash-of-genius");
-  const recover = owner.has("Soul of Artifice") && sheet.calculated.attunement.used ? "All uses" : owner.level >= 14 ? "One use" : "";
-  return (
-    <Entry title="Flash of Genius" meta={uses(desk, "flash-of-genius")}>
-      <p>Reaction · Add {casting.bonus} to your failed check or save, or one by a creature you see within 30 ft.</p>
-      <div className={styles.fields}>
-        <label>Target<input value={target} onChange={event => setTarget(event.target.value)} maxLength={80} /></label>
-        <NumberField label="Failed total" value={roll} min={-100} max={1000} change={setRoll} />
-      </div>
-      {owner.has("Ingenious Movement") &&
-        <label className={styles.input}>Also teleport up to 30 ft. · optional
-          <input value={teleport} onChange={event => setTeleport(event.target.value)} maxLength={80} placeholder="You or a willing creature in sight within 30 ft." />
-        </label>}
-      <div className={styles.line}>
-        <FlashUse desk={desk} action={!!genius?.current && !!target.trim() && fits(roll, -100, 1000) &&
-          { type: "flash", target: target.trim(), roll, ...(teleport.trim() && { teleport: teleport.trim() }) }}>
-          {fits(roll, -100, 1000) ? `Use reaction · total ${roll + casting.bonus}` : "Use reaction"}
-        </FlashUse>
-        <span className={styles.hint}>{recover && `${recover} on a Short Rest · `}All on a Long Rest</span>
-      </div>
-    </Entry>
-  );
-}
 
 function Refuel({ desk, row }: { desk: Desk; row: PcInventoryRow }) {
   const [slot, setSlot] = useState<PcPoolId>();
@@ -51,12 +22,15 @@ function Refuel({ desk, row }: { desk: Desk; row: PcInventoryRow }) {
 }
 
 export function ArtificerActions({ desk }: { desk: Desk }) {
-  const { owner, sheet } = desk;
+  const { owner, sheet, casting } = desk;
   const [item, setItem] = useState<string>();
   const magic = poolOf(desk, "tinker-s-magic");
   return (
     <>
-      {owner.has("Flash of Genius") && <Flash desk={desk} />}
+      {owner.has("Flash of Genius") && <Entry title="Flash of Genius" meta={uses(desk, "flash-of-genius")}>
+        <p>Reaction · Add {casting.bonus} to your failed check or save, or one by a creature you see within 30 ft.
+          {owner.has("Ingenious Movement") && " You or a willing creature you see there can also teleport up to 30 ft."}</p>
+      </Entry>}
       {owner.has("Tinker's Magic") && <Entry title="Tinker’s Magic" meta={uses(desk, "tinker-s-magic")}>
         <p>Magic action · Hold Tinker’s Tools. The item vanishes at your next Long Rest.</p>
         <div className={styles.fields}>

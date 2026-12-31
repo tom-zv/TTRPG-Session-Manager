@@ -3,7 +3,7 @@ import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { isEffectRef, validCastLevel } from "shared/domain/dnd5e/effects/effectRef.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
-import { artificerBoardAction } from "shared/domain/encounters/dnd5e/artificer/board.js";
+import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { isUseActionRequest } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -377,7 +377,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "useArtificer": {
       const checked = validatePcSheetCommand(values.command);
       return Object.keys(e).length === 2 && Object.keys(values).length === 2 && id(values.targetId)
-        && checked.ok && checked.value.kind === "artificer" && artificerBoardAction(checked.value.action);
+        && checked.ok && checked.value.kind === "artificer" && artificerReactionName(checked.value.action) !== undefined;
     }
     case "useDruid": {
       const checked = validatePcSheetCommand(values.command);

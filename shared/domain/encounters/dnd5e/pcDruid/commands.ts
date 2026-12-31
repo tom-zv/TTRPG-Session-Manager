@@ -289,7 +289,6 @@ export function planDruid(sheet: PcSheet, action: PcDruidAction, options: PcComm
     change: {
       play: { ...play, spent, druid: state, ...(innervate && { innervate }), ...(!live && tempChange ? { tempHp } : {}) },
       ...(castSlot ? { castSlot } : (action.kind === "guardian" || action.kind === "companion") && { castsSpell: true as const }),
-      ...(replacedTempHp ? { replacedTempHp: true } : {}),
       ...(board ? { druidVitals: { ...(tempChange ? { tempHp } : {}), ...(reaction ? { reaction: true as const } : {}) } } : {}),
     },
   };

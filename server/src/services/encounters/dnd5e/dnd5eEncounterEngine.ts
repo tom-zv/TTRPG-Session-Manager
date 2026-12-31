@@ -126,7 +126,6 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
             if (!store) return;
             run ??= await store.ensureRun(previous.id, transaction);
             const authority = executor.pcAuthority;
-            if (authority?.artificerFields.length) action.artificerFields = authority.artificerFields;
             if (authority?.druidChanges.length) action.druid = authority.druidChanges;
             const selected = authority?.originalSelection;
             const outgoing = starts && selected != null && selected !== previous.id

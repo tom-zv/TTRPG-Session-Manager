@@ -92,17 +92,6 @@ test("a paid Moonlight Step may be restored only with a second-rank or higher sl
   expect(pool(restored, "slot:2").spent).toBe(1);
 });
 
-test("only an accepted grant over positive temporary HP reports replacement, even at the same value", () => {
-  const form = (keepTemp?: true) => druidAction({ kind: "shape", form: 0, keepTemp });
-  for (const hp of [1, 10, 40]) {
-    const sea = druidFixture(10, "sea", { play: { tempHp: hp } });
-    expect(plan(sea, form())).toMatchObject({ change: { replacedTempHp: true, play: { tempHp: 10 } } });
-    expect(plan(sea, form(true))).not.toHaveProperty("change.replacedTempHp");
-    expect(plan(sea, { kind: "damage", amount: 1 })).not.toHaveProperty("change.replacedTempHp");
-  }
-  expect(plan(druidFixture(10, "sea"), form())).not.toHaveProperty("change.replacedTempHp");
-});
-
 test("a Shepherd’s summons use the individual Beast Hit Dice", () => {
   const summons = druidAction({ kind: "summons", beasts: [1, 1, 3, 4] });
   const shepherd = druidFixture(14, "shepherd");

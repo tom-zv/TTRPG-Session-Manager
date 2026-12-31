@@ -50,7 +50,6 @@ function prepare(draft: Workshop, changes: Extract<ArtificerAction, { type: "pre
   const known = new Set(sheet.build.spellSources.filter(source => source.classId === owner.id)
     .flatMap(source => source.spells.filter(spell => spell.withSlot !== false).map(spell => planName(spell.name))));
   let build = sheet.build;
-  const names = [];
   for (const change of changes) {
     const old = held.find(spell => spell.id === change.from);
     const next = draft.options.artificer?.preparations?.find(spell => spell.id === change.spellId);
@@ -58,10 +57,8 @@ function prepare(draft: Workshop, changes: Extract<ArtificerAction, { type: "pre
       "Choose a new, eligible Artificer spell for each ordinary preparation. Use Spells for ones already on the sheet.");
     build = replaceSpell(build, owner, old, next);
     known.add(planName(next.name));
-    names.push(next.name);
   }
   draft.build = build;
-  draft.state.last = `Prepared ${names.join(", ")}.`;
 }
 
 export function needsAtlas(sheet: PcSheet, poolId: PcPoolId) {
@@ -72,7 +69,7 @@ export function needsAtlas(sheet: PcSheet, poolId: PcPoolId) {
 }
 
 export function spellAction(
-  draft: Workshop, action: Extract<ArtificerAction, { type: "store" | "useStored" | "nextTurn" | "swapCantrip" | "prepare" }>,
+  draft: Workshop, action: Extract<ArtificerAction, { type: "store" | "useStored" | "swapCantrip" | "prepare" }>,
 ) {
   const { sheet, state, owner } = draft;
   const build = sheet.build;
@@ -87,7 +84,6 @@ export function spellAction(
     "You already know this Artificer cantrip.");
     draft.build = replaceSpell(build, owner, old, next);
     state.cantripChanged = true;
-    state.last = `Replaced ${old.name} with ${next.name}.`;
     return;
   }
 
@@ -102,21 +98,9 @@ export function spellAction(
     state.stored = { rowId: row.rowId, spell: { name, level, source, concentration, details } };
     state.storedToday = true;
     draft.setSpent(pool, 0);
-    state.last = `Stored ${name} in ${row.name} · ${pool.capacity} uses.`;
     return;
   }
-  const stored = state.stored;
-  requireAction(stored, "Store a spell in a carried item first.");
-  if (action.type === "nextTurn") {
-    requireAction(stored.usedThisTurn, "The stored spell is ready.");
-    state.stored = { ...stored, usedThisTurn: undefined };
-    state.last = "The holder’s turn has begun. The stored spell is ready.";
-    return;
-  }
-  requireAction(!stored.usedThisTurn, "Wait until the start of the holder’s next turn.");
+  requireAction(state.stored, "Store a spell in a carried item first.");
   draft.use("spell-storing-item");
-  const remaining = pool.capacity - draft.count(pool);
-  if (remaining) state.stored = { ...stored, usedThisTurn: true };
-  else delete state.stored;
-  state.last = `${stored.spell.name} · ${remaining} uses left.${stored.spell.concentration ? " The holder concentrates." : ""}`;
+  if (draft.count(pool) >= pool.capacity) delete state.stored;
 }

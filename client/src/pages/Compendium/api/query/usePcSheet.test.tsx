@@ -189,39 +189,6 @@ describe("PC sheet scoped data", () => {
     expect(down.calculated.saves.dex.derived).toBe(pc.calculated.saves.dex.derived - 3);
   });
 
-  test("a refresh or newer inventory keeps active elixirs exactly once", async () => {
-    const owner = nerisVoss.build.classes[0];
-    const classId = owner.id;
-    const base = reprojectSheet(nerisVoss, {
-      inventory: [],
-      build: {
-        ...nerisVoss.build,
-        classes: [{ ...owner, origin: { name: "Artificer", book: "EFA", catalogId: 31, choices: [] },
-          subclass: { name: "Alchemist", book: "EFA", catalogId: 32, choices: [] }, level: 5 }],
-        features: [{ ...nerisVoss.build.features[0], name: "Experimental Elixir",
-          source: { name: "Experimental Elixir", book: "EFA", catalogId: 33 }, classId, category: "subclass" }],
-      },
-    });
-    const api = serverSheet(base);
-    const { result, queryClient } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
-    await waitFor(() => expect(result.current.data?.revisions).toEqual(base.revisions));
-    api.replace(reprojectSheet(base, {
-      play: { ...base.play, artificer: { classId, effects: ["Resilience", "Swiftness", "Flight"] } },
-      revisions: { ...base.revisions, play: base.revisions.play + 1 },
-    }));
-    const bonuses = {
-      ac: { total: base.calculated.ac.total + 1 },
-      speeds: { walk: (base.calculated.speeds.walk ?? 0) + 10, fly: 10 },
-    };
-    await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
-    await waitFor(() => expect(result.current.data?.calculated).toMatchObject(bonuses));
-    const inventory = { revision: base.revisions.inventory + 1, items: [{ rowId: "rope", name: "Rope", quantity: 1 }] };
-    queryClient.setQueryData(INVENTORY_KEYS.projection(viewer, entityId), inventory);
-    await act(async () => { await refreshPcSheet(queryClient, viewer, entityId); });
-    await waitFor(() => expect(result.current.data?.inventory).toEqual(inventory));
-    expect(result.current.data?.calculated).toMatchObject(bonuses);
-  });
-
   test("two tabs spending the last use receive a conflict with the current amount", async () => {
     const api = serverSheet();
     const first = renderHookWithProviders(() => usePcSheet(viewer, entityId));
