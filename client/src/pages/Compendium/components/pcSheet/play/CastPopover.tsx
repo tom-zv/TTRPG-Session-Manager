@@ -110,8 +110,6 @@ type CastPopoverProps = {
   spellId: PcSpellId;
   /** The Play row it was pressed on. Without one, the spell's own. */
   entryKey?: string;
-  /** Paid through the bound encounter when answering a confirmed critical hit. */
-  clearcasting?: Extract<PcSheetCommand, { kind: "cast" }>["clearcasting"];
   onClose: () => void;
 };
 
@@ -120,7 +118,7 @@ type CastPopoverProps = {
  * The spell's name opens its full rules. The granting source's attack and DC stay the same whichever
  * pool pays (design §4).
  */
-export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting, onClose }: CastPopoverProps) {
+export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: CastPopoverProps) {
   const { sheet, context, inGrave, owner, reactions, markBoard, retired: tellRetired } = usePcSheetAdapter();
   const command = useCommand();
   // A reaction of a running fight is paid, marked and recorded by the board. Any other cast stays the sheet's.
@@ -128,7 +126,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     const own = entrySpell(from, entry);
     return own?.sourceId === sourceId && own.id === spellId && (entryKey === undefined || entry.key === entryKey);
   });
-  const desk = !clearcasting && reaction && reactions?.use ? reactions : undefined;
+  const desk = reaction && reactions?.use ? reactions : undefined;
   const blocked = useReactionBlock(!!reaction);
   const sendReaction = useSendReaction(command);
   const [sent, setSent] = useState(false);
@@ -189,7 +187,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
   const chosen: CastChoices = { ...(growth && { plantGrowth }), ...(reinforcements && feyMinute && { feyMinute }),
     ...(quarry?.off && { noQuarry: true as const }) };
   const rules = chosenCasting(spell, chosen, { catalog });
-  const options = pcCastChoices(sheet, sourceId, spellId, rules, { ...chosen, ...(winter?.preview && { winter: winter.preview }) }).filter(row => !clearcasting || row.payment.kind !== "ritual");
+  const options = pcCastChoices(sheet, sourceId, spellId, rules, { ...chosen, ...(winter?.preview && { winter: winter.preview }) });
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
@@ -233,7 +231,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
     if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
     const { payment } = choice;
     const request: Extract<PcSheetCommand, { kind: "cast" }> =
-      { kind: "cast", sourceId, spellId, payment, ...chosen, ...(winter?.casting && { winter: winter.casting }), ...(wizard && { wizard }), ...(clearcasting && { clearcasting }),
+      { kind: "cast", sourceId, spellId, payment, ...chosen, ...(winter?.casting && { winter: winter.casting }), ...(wizard && { wizard }),
         ...artificer && { artificer: artificer.input },
         ...cauldron && { potionId: cauldron.potionId }, ...(forms && { druidChoice }),
         expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } };
@@ -271,7 +269,6 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, clearcasting,
           </div>
           <p>{facts}</p>
           <p>{casting}</p>
-          {clearcasting && <p className={styles.willSpend}>Clearcasting · spends your Reaction.</p>}
           <WizardSpellNotes sheet={sheet} spell={spell} choices={options} />
           {pcSpellRecall(sheet.build) === "active" && options.some(choice =>
             choice.payment.kind === "slot" && (poolOf(choice)?.slotLevel ?? 5) <= 4) &&

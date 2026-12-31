@@ -478,8 +478,7 @@ const reactionPayment = taggedVariant<ReactionPayment["kind"]>("kind", {
   slot: payment, freeUse: payment, resource: payment, atWill: payment, ritual: payment,
   pool: object({ kind: choices("pool"), poolId }),
 });
-const artificerFocus = { focus: label, conduit: optional(confirmed) };
-const artificerCast = optional(object(artificerFocus));
+const artificerCast = optional(object({ focus: label }));
 const reactionUse = object({
   targetId: integer(0, Number.MAX_SAFE_INTEGER), key: label, payment: optional(reactionPayment), override: flag, artificer: artificerCast,
   expected: object({ build: integer(0, PC_LIMITS.revision), play: integer(0, PC_LIMITS.revision), reaction: object({ start: integer(0, Number.MAX_SAFE_INTEGER), count: integer(0, Number.MAX_SAFE_INTEGER) }), inventory: optional(integer(0, PC_LIMITS.revision)) }),
@@ -558,7 +557,7 @@ const startingPackage = optional(object({
 }));
 const commandFields = {
   paladin: { action: paladinActionCheck({ object, taggedVariant, choices, integer, list, label, id, payment,
-    artificer: optional(object({ ...artificerFocus, revision: integer(0, PC_LIMITS.revision) })) }) },
+    artificer: optional(object({ focus: label, revision: integer(0, PC_LIMITS.revision) })) }) },
   warcraft: { action: warcraftChecks(checks) },
   wizard: { classId: id, action: wizard.action },
   wizardBook: { classId: id, action: wizard.book },
@@ -581,7 +580,7 @@ const commandFields = {
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), feyMinute: optional(confirmed), noQuarry: optional(confirmed),
     winter: optional(object({ roll: integer(1, 10), tempHp: optional(object({ choice: choices("keep", "replace"), over: integer(1) })), haunt: optional(poolId) })), wizard: optional(wizard.cast),
-    clearcasting: optional(object({ at: integer(1, PC_LIMITS.revision), critical: confirmed })), potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)),
+    potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)),
     hitDice: optional(list(object({ poolId, count: integer(1, 9) }), 9, 1)) }, rest: { rest },
   primalBeast: { action: primalBeast },
   answerRecovery: { allowanceId: manualPoolId, accept: flag, mysticSlot: optional(slotPoolId) },

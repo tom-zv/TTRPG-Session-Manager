@@ -433,12 +433,6 @@ export async function project(
     delete sheet.play.beastOnReset;
     delete sheet.play.drakeOnReset;
   }
-  const cast = sheet.play.mageCast;
-  if (cast?.printing !== undefined) {
-    const local = sheet.calculated.spells.find(spell => spell.sourceId === cast.sourceId && spell.id === cast.spellId);
-    if (!local) sheet.play = { ...sheet.play, mageCast: undefined };
-    else if (local.spellId === undefined) sheet.play = { ...sheet.play, mageCast: { ...cast, printing: undefined } };
-  }
   const cauldron = sheet.play.cauldron;
   if (cauldron && !cauldron.remaining && !cauldronStock(sheet)) {
     sheet.play = { ...sheet.play, cauldron: undefined };

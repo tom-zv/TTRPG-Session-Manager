@@ -45,8 +45,6 @@ import {
 import { activeWizardForm, wizardFormSheet } from "./pcWizard/shape.js";
 import { wizardBonuses } from "./pcWizard/bonuses.js";
 import { withWardPools } from "./pcWizard/pools.js";
-import { reconcileMagePowers } from "./pcWarcraft/mageDamage.js";
-import { reconcileMageCast } from "./pcWarcraft/mage.js";
 import { pcReconcileRecall } from "./pcSpellRecall.js";
 import { pcClassPreparations, pcPreparationViews } from "./pcClassPreparations.js";
 import { arcaneRecoveryUses, extraPrepared, volumePreparations, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
@@ -1058,8 +1056,7 @@ export function reconcilePcPlayState(saved: PcBuild, stored: PcPlayState, items:
   const retained = reconcileDruidPlay(build, withoutLostCreatedSlots(build, active));
   const mystic = prepareMysticSpells(build, reconcileMonk(build, retained));
   const prepared = pcClassPreparations(build, reconcileWizards(build, mystic));
-  const mage = reconcileMageCast(build, pcReconcileRecall(build, prepared));
-  const play = reconcilePaladin(build, reconcileMagePowers(build, mage));
+  const play = reconcilePaladin(build, pcReconcileRecall(build, prepared));
   const validPrepared = new Set(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);

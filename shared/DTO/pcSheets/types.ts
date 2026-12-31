@@ -3,7 +3,7 @@ import type { PcStartingChoices, PcStartingReceipts } from "./startingGear.js";
 import type { WinterCasting, WinterWalker } from "./winterWalker.js";
 import type { ArtificerAction, ArtificerCast, ArtificerCopy, ArtificerState, TempHpChoice } from "./artificer.js";
 import type { PcDruidAction, PcDruidBeastChoice, PcDruidLand, PcDruidOmen, PcDruidPlay } from "./druid.js";
-import type { MageCast, MagePowers, WarcraftAction, WarcraftRenown } from "./warcraft.js";
+import type { WarcraftAction, WarcraftRenown } from "./warcraft.js";
 import type { PcSpellFacts, WizardAction, WizardBookAction, WizardCasting, WizardState, WizardVolumeAction, WizardBeastChoice } from "./wizard.js";
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { PaladinAction, PaladinAtonement, PaladinOathDecision, PaladinState } from "./paladin.js";
@@ -637,8 +637,6 @@ export interface PcPlayState {
   releasedPreparations?: { classId: PcClassId; id: PcSpellId; level: number; index: number }[];
   wizards?: WizardState[];
   warcraftRenown?: WarcraftRenown;
-  mageCast?: MageCast;
-  mage?: MagePowers;
   spellRecall?: PcSpellRecall;
   /** Expended counts by stable ID, including counts above a reduced capacity. */
   spent: Partial<Record<PcPoolId, number>>;
@@ -1095,7 +1093,7 @@ export type PcSheetCommand =
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting; clearcasting?: { at: number; critical: true };
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting;
       /** The Hit Dice Arcane Vigor spends with its slot. No other spell takes them. */
       hitDice?: PcHitDiceSpend[] }
     | { kind: "rest"; rest: PcRest }

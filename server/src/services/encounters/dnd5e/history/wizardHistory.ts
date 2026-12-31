@@ -47,7 +47,7 @@ export function wizardPayments(action: Pick<ActionRecord, "wizard">) {
 
 export function wizardStand({ play, buildRevision: build }: Pick<PcSheetRow, "play" | "buildRevision">) {
   return {
-    build, mage: play?.mageCast, recall: play?.spellRecall, worn: worn(play),
+    build, recall: play?.spellRecall, worn: worn(play),
     /** The one body still kept for each class. */
     kept: new Map(play?.wizards?.flatMap(({ classId, form }) => form ? [[classId, form.at]] : [])),
   };

@@ -16,7 +16,6 @@ import type {
   PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellId, PcSpellSource, PcSpellSourceId, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import type { WizardBeast } from "shared/DTO/pcSheets/wizard.js";
-import type { MageSpell } from "shared/DTO/pcSheets/warcraft.js";
 import type { StoneChange } from "./pcWizard/stone.js";
 import { wizardBook, type WizardBookPick } from "./pcWizard/book.js";
 import { arcaneRecoveryBudget } from "./pcWizard/items.js";
@@ -26,7 +25,6 @@ import { activeWizardForm } from "./pcWizard/shape.js";
 import { reconcileWizardInventory, wizardVolume } from "./pcWizard/volumePowers.js";
 import { absorbWizardDamage } from "./pcWizard/pools.js";
 import { wizardPreparationIssue } from "./pcWizard/writing.js";
-import { checkClearcasting, rememberMageCast } from "./pcWarcraft/mage.js";
 import { sanctuaryRest, warcraftAction } from "./pcWarcraft/actions.js";
 import { wizardRest } from "./pcWizard/rest.js";
 import { unavailable } from "./pcWizard/state.js";
@@ -119,8 +117,6 @@ export interface PcCommandOptions {
   companionBeasts?: ReadonlyMap<number, BondedBeast["beast"]>;
   /** How the spells of this command are printed, for its casting time and concentration. */
   castRules?: PcCastRules;
-  /** From the selected item spell in the player-visible catalog, never from the request. */
-  mageItemSpell?: MageSpell & { level: number };
   /** Allocated by the board executor under the active encounter lock. */
   wizardLive?: true;
   wizardPick?: WizardBookPick;
@@ -810,7 +806,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       }, options));
     case "druid": return planDruid(sheet, command.action, options);
     case "warcraft":
-      return warcraftAction(sheet, command.action, options.rollDie);
+      return warcraftAction(sheet, command.action);
     case "wizardVolume":
       return wizardVolume(sheet, command, amount => planGear(sheet, {
         kind: "spendCharge", rowId: command.rowId, amount, expected: command.expected,
@@ -917,8 +913,6 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "setPrepared":
       return planSpell(sheet, command);
     case "cast": {
-      const denied = checkClearcasting(sheet, command, !!options.wizardLive);
-      if (denied) return denied;
       const cast = withCastingTools(sheet, command.artificer, withHomunculus(sheet, planSpell(sheet, command)), preview);
       return withWinter(sheet, command, withCauldron(sheet, command, options, cast), { board: options.markLive, preview });
     }
@@ -1052,7 +1046,6 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
   const result = plan.cast ? wizardCast(resolved, command.kind === "cast" ? command.wizard : undefined, plan, options) : plan;
   if ("ok" in result) return result;
   const { change } = result;
-  rememberMageCast(resolved, command, result, options.mageItemSpell);
   if (result.cast && command.kind === "cast") {
     const issue = afterDruidCast(resolved, result.cast, command.druidChoice, change);
     if (issue) return conflict("eligibility", issue, "play");
@@ -1064,7 +1057,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
     const play = reconcileWizardInventory(sheet, paid, change.items);
     if (play !== paid) change.play = play;
   }
-  if (options.wizardLive && !splitWizardBoard(sheet, command, change)) return unavailable("The board no longer needs this Wizard action.");
+  if (options.wizardLive && !splitWizardBoard(sheet, change)) return unavailable("The board no longer needs this Wizard action.");
   // The companion vanishes with its Ranger's death, never at a mere 0 HP. A fight settles its own dead when it ends.
   if (sheet.context.authority.kind === "persistent" && (change.play?.primalBeast || change.play?.drake) && activeDeath(change.play, options.asOf)) {
     change.play = { ...change.play };

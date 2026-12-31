@@ -29,35 +29,23 @@ export function planWizardChanges(
       if (!stand) return false;
       const valid = !stale.has(entityId);
       payment?.check(valid);
-      const mage = cast.mage && replay.field(entityId, "wizard/mage");
-      if (mage && cast.mage) {
-        mage.check(valid);
-        mage.walk(stand.mage, cast.mage.before, cast.mage.after);
-        if (payment) mage.pair(payment);
-      }
       // Each roll belongs to one cast. Its payment follows that exact result.
       // A kept result also remains visible in place of older rolls. This
       // one-way dependency must not hold unrelated older slots or effects.
-      let recall: ReplayField | undefined;
-      if (cast.recall) {
-        const previous = rolls.get(entityId);
-        const revision = cast.recall.after.revision;
-        const receipt = replay.field(entityId, "wizard/receipt/" + revision);
-        receipt.check(valid);
-        if (payment) receipt.pair(payment);
-        recall = replay.field(entityId, "wizard/recall/" + revision);
-        recall.dependsOn(receipt);
-        if (!replay.redo || !recall.kept) {
-          receipt.check(sameJson(previous ? previous.value : stand.recall, cast.recall[from]));
-          if (previous) recall.dependsOn(previous.field);
-          rolls.set(entityId, { value: cast.recall[to], field: recall });
-        }
+      const previous = rolls.get(entityId);
+      const revision = cast.recall.after.revision;
+      const receipt = replay.field(entityId, "wizard/receipt/" + revision);
+      receipt.check(valid);
+      if (payment) receipt.pair(payment);
+      const recall = replay.field(entityId, "wizard/recall/" + revision);
+      recall.dependsOn(receipt);
+      if (!replay.redo || !recall.kept) {
+        receipt.check(sameJson(previous ? previous.value : stand.recall, cast.recall[from]));
+        if (previous) recall.dependsOn(previous.field);
+        rolls.set(entityId, { value: cast.recall[to], field: recall });
       }
       casts.push(out => {
-        const row: ReactionCast = { build: cast.build };
-        if (mage && !mage.kept) row.mage = cast.mage;
-        if (recall && !recall.kept) row.recall = cast.recall;
-        if (row.mage || row.recall) out.set(entityId, [...out.get(entityId) ?? [], row]);
+        if (!recall.kept) out.set(entityId, [...out.get(entityId) ?? [], cast]);
       });
       return true;
     };

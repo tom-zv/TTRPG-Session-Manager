@@ -5,13 +5,11 @@ import { insufficient, unavailable, type WizardPlan } from "../pcWizard/state.js
 import { hasRenownClass, warcraftSetting } from "./identity.js";
 import { graduate, trainingChoices } from "./training.js";
 import { canReceiveCharm, endsWithCharm, renown } from "./renown.js";
-import { mageAction } from "./mageDamage.js";
 import { kirinArcana } from "./arcana.js";
 
 export const trainsWithFaction = (action: WarcraftAction) => action.kind === "train";
 
-export function warcraftAction(sheet: PcSheet, action: WarcraftAction, rollDie?: (sides: number) => number): WizardPlan {
-  if (action.kind === "mage") return mageAction(sheet, action.action, rollDie);
+export function warcraftAction(sheet: PcSheet, action: WarcraftAction): WizardPlan {
   const { build, play } = sheet;
   const state = play.warcraftRenown ?? {};
   const changed = (fields: Partial<WarcraftRenown>, next = play, update?: PcBuild): WizardPlan => ({
@@ -97,7 +95,7 @@ export function warcraftAction(sheet: PcSheet, action: WarcraftAction, rollDie?:
       }
       return { change: {
         castsSpell: true,
-        play: { ...next, warcraftRenown: { ...state, charm: state.charm - cost || undefined, lastRestoration: action.spell } },
+        play: { ...next, warcraftRenown: { ...state, charm: state.charm - cost || undefined } },
       } };
     }
   }
@@ -110,6 +108,6 @@ export function sanctuaryRest(sheet: PcSheet, rest: PcRest, result: WizardPlan):
   const faction = rest.earthenSanctuary ? "earthen" : "cenarion";
   if (!canReceiveCharm(sheet.build, sheet.play, faction)) return unavailable("A sanctuary Charm requires Renown 10 or higher with its faction.");
   const next = result.change.play ?? sheet.play;
-  const charm = rest.earthenSanctuary ? { earthenCharm: 3 } : { charm: 3, lastRestoration: undefined };
+  const charm = rest.earthenSanctuary ? { earthenCharm: 3 } : { charm: 3 };
   return { ...result, change: { ...result.change, play: { ...next, warcraftRenown: { ...next.warcraftRenown, ...charm } } } };
 }

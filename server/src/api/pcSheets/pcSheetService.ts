@@ -28,9 +28,8 @@ import {
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { catalogCasting, namedReactions, untimedSpells, type PcCastingLookup } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
-import { fetchAllSpells, fetchSpellById } from "src/api/compendium/spells/spellModel.js";
-import { itemCastSpell, walkerSpell } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
-import { mageFeats } from "shared/domain/encounters/dnd5e/pcWarcraft/identity.js";
+import { fetchAllSpells } from "src/api/compendium/spells/spellModel.js";
+import { walkerSpell } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
 import { isPcBuildOriginRef, parsePcOriginRef, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
@@ -83,7 +82,7 @@ import { bondedCompanion, settleRangerPlay } from "shared/domain/encounters/dnd5
 import { addsLinkedFeature, settleBeastAwards } from "shared/domain/encounters/dnd5e/pcBeastAwards.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import { acquiredSpell, BuildResolver } from "./pcBuildResolver.js";
+import { BuildResolver } from "./pcBuildResolver.js";
 import { FreePickTracker } from "./pcBuildEligibility.js";
 import { acquireDruidLand, landAtRest } from "./pcDruidLand.js";
 
@@ -126,21 +125,6 @@ export async function readScopedSheet(connection: PoolConnection, entityId: numb
 async function readCastingCatalog(connection: PoolConnection, { isGm, campaignId }: PcSheetViewer) {
   const scope = { isGm, campaignId };
   return catalogCasting((await fetchAllSpells(connection, scope)).map(({ spell, tags }) => spellDbToSummary(spell, tags, scope)));
-}
-
-/** Summary rows omit attack tags. Look up just the paid spell, and do not
- * copy a GM-only spell into a follow-up that the player can read. */
-async function mageItemCast(
-  db: PoolConnection, sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "castItem" }>, catalog?: PcCastingLookup,
-) {
-  if (!Object.values(mageFeats(sheet.build)).some(Boolean)) return;
-  const itemSpell = itemCastSpell(sheet, command);
-  const id = itemSpell && catalog?.(itemSpell)?.id;
-  if (!id) return;
-  const row = await fetchSpellById(db, id, { campaignId: sheet.context.campaignId, isGm: false });
-  if (!row) return;
-  const { name, source, level, magic } = acquiredSpell(row);
-  if (magic) return { name, source, level: command.level ?? level, magic };
 }
 
 /** The named reactions of each character among `entityIds` whose sheet this viewer may read. The others are left out whole. */
@@ -812,12 +796,11 @@ export async function commandOnLockedSheet(
   }
   const rangerGrant = chosen.kind === "cast"
     ? input.calculated.spells.find(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId)?.rangerGrant : undefined;
-  const mageItemSpell = chosen.kind === "castItem" ? await mageItemCast(connection, input, chosen, catalog) : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
     rangerGrant, printingChanged: await printingChanged(connection, viewer.campaignId, input, chosen),
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, artificerLive: live?.artificerLive,
     druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
-    rollDie: sides => randomInt(1, sides + 1), castRules: { catalog }, mageItemSpell,
+    rollDie: sides => randomInt(1, sides + 1), castRules: { catalog },
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
   // A mark ends on its board in one operation with the payment. Paid from anywhere else, it would run on.

@@ -355,7 +355,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       };
       reactions = { ...desk, ...(bound && !reaction.barred && { use }) };
     }
-    const board = !entity && bound && authority.kind === "live" && (data.build.classes.some(isWizard) || data.play.mageCast) && reaction?.wizardVitals;
+    const board = !entity && bound && authority.kind === "live" && data.build.classes.some(isWizard) && reaction?.wizardVitals;
     const liveSheet = board && authority.kind === "live" ? {
       ...data, vitals: { ...data.vitals, tempHp: board.tempHp },
       context: { ...data.context, authority: { ...authority, combat: { ...authority.combat, isConcentrating: board.concentrating, reactionSpent: reaction.spent } } },

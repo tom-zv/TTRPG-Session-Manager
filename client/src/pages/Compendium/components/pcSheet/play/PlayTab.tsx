@@ -8,7 +8,7 @@ import { paladinDefenseSummary } from "shared/domain/encounters/dnd5e/pcPaladin/
 import { SpellRecall } from "./SpellRecall.js";
 import { ArmorTrainingNotice } from "../ArmorTraining.js";
 import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
-import { MageTools } from "../warcraft/Mage.js";
+import { MageFeats } from "../warcraft/MageFeats.js";
 import { Renown } from "../warcraft/Renown.js";
 import { wildguard } from "shared/domain/encounters/dnd5e/pcWarcraft/renown.js";
 import { WizardTools } from "../wizard/WizardTools.js";
@@ -413,7 +413,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       aside={<span className={styles.headingTools}>{shownLimited.toggle}{jump}{add("Add a limited use", ["uses"])}<ChooseLimitedUses entries={limitedChoices} /></span>}
     >
       {body(<>
-        <SpellRecall sheet={sheet} /><WizardTools /><MageTools /><Renown />
+        <SpellRecall sheet={sheet} /><WizardTools /><MageFeats /><Renown />
         <CauldronButton />
         <ArtificerButton onTabChange={onTabChange} quick={variant === "quick"} />
         <LimitedUses entries={shownLimited.visible} variant={variant} onTabChange={onTabChange} />

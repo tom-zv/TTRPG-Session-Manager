@@ -50,15 +50,15 @@ export function Cenarion({ panel }: { panel: FactionPanel }) {
   const { sheet, standing: { tier }, locked, run } = panel;
   const [purse, pay] = useState(false);
   const short = purse && !payForWriting(sheet.play, 2_000, "purse");
-  const { charm, mount, lastRestoration } = sheet.play.warcraftRenown ?? {};
+  const { charm, mount } = sheet.play.warcraftRenown ?? {};
   return <>
-    {(tier >= 2 || charm || lastRestoration) && <Group title={"Charm of Restoration · " + (charm ?? 0) + " / 3 charges"}>
+    {(tier >= 2 || charm) && <Group title={"Charm of Restoration · " + (charm ?? 0) + " / 3 charges"}>
       {tier >= 2 && <p>Select the Cenarion sanctuary when finishing a Long Rest to receive the Charm.</p>}
       {charm ? <>
         <p>Touch · no spell slot or components. The Charm vanishes with the last charge.</p>
         <Restoration panel={panel} spell="lesser" />
         <Restoration panel={panel} spell="greater" />
-      </> : lastRestoration && <p>The Charm vanished after {lastRestoration === "greater" ? "Greater" : "Lesser"} Restoration.</p>}
+      </> : null}
     </Group>}
     {tier >= 3 && <p>Wildguard Blessing · Advantage on saving throws against spells.</p>}
     {(mount || tier >= 4) && <Group title={tier >= 4 ? "Guardian of Cenarius" : "War hippogryph"}>

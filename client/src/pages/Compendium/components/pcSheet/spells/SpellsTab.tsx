@@ -35,7 +35,7 @@ import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { wizardClass } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { wizardState } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
-import { MageTools } from "../warcraft/Mage.js";
+import { MageFeats } from "../warcraft/MageFeats.js";
 import { SpellRecall } from "../play/SpellRecall.js";
 import { WizardDialog, WizardTools } from "../wizard/WizardTools.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
@@ -651,7 +651,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
         </section>
       )}
       <SpellRecall sheet={sheet} />
-      <MageTools />
+      <MageFeats />
       {!editing && <InnervateSummary />}
       {!editing && finding && (
         <div className={styles.toolbar}>

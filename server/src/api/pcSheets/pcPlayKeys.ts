@@ -9,7 +9,7 @@ const play: Keys<PcPlayState> = {
   cauldron: true, startingGear: true, artificer: true, druid: true, innervate: true, version: true, paladin: true, primalBeast: true,
   beastOnReset: true, bondedBeast: true, drake: true, drakeOnReset: true, retiredDrakeUses: true, beastMastery: true,
   beastSpellSpent: true, monk: true, xp: true, inspired: true, tempHp: true, conditions: true, exhaustion: true, preparedSpellIds: true,
-  releasedPreparations: true, wizards: true, warcraftRenown: true, mageCast: true, mage: true, spellRecall: true, spent: true,
+  releasedPreparations: true, wizards: true, warcraftRenown: true, spellRecall: true, spent: true,
   createdSlots: true, offers: true, coins: true, grantedLevel: true,
 };
 
