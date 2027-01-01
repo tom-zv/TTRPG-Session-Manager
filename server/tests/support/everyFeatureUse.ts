@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { RowDataPacket } from "mysql2/promise";
 import { describe, expect, test, vi } from "vitest";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
@@ -15,19 +16,16 @@ import { landedOn, ownSteps, variantsOf } from "shared/domain/encounters/dnd5e/u
 import { FEATURE_USE_KEYS, featureUseGrants } from "src/imports/5etools/convert/featureUses/index.js";
 import { dnd5ePool } from "src/db.js";
 import encounterRateLimiter from "src/socket/namespaces/encounters/encounterRateLimiter.js";
-import { addEntity } from "../../fixtures/encounters.js";
-import { reviewed } from "../../fixtures/lifecycle.js";
-import { asToken } from "../../support/http.js";
-import { classWorld, type Answers } from "../../support/pcClassPreview.js";
-import { picks, pinnedClasses, pinnedData } from "../../support/pinnedPcCatalog.js";
-import { filled, laterSteps, send, undo, type Affected, type Filled } from "../../support/tryUse.js";
-import { wizardEncounter } from "../../support/wizardEncounter.js";
+import { addEntity } from "../fixtures/encounters.js";
+import { reviewed } from "../fixtures/lifecycle.js";
+import { asToken } from "./http.js";
+import { classWorld, type Answers } from "./pcClassPreview.js";
+import { picks, pinnedClasses, pinnedData } from "./pinnedPcCatalog.js";
+import { filled, laterSteps, send, undo, type Affected, type Filled } from "./tryUse.js";
+import { wizardEncounter } from "./wizardEncounter.js";
 
 // Every use the import gives: a character of that class and level, as the import makes it, is offered it, sends it and takes it back.
 // It follows the list of the uses, so a new one is covered as it is written. Needs the importer's cache, as pcFeatureValues does.
-
-vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js", () => ({ ChoiceChooser: () => null }));
-vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js", () => ({ PendingOptionTag: () => null }));
 
 const cached = existsSync(join(pinnedData, "class/index.json"));
 
@@ -263,8 +261,16 @@ async function tryAll(app: Awaited<ReturnType<typeof importedClass>>, uses: read
   }
 }
 
-describe.skipIf(!cached)("every use of the imported features is offered, sent and undone", () => {
-  test.each(holders)("%s", async (_, uses) => {
+/**
+ * The cases of one test file. All files named `everyFeatureUse.*` beside it share them, each case in one of them, so that they
+ * can run on several workers. To share them further, copy a file.
+ */
+export const featureUseTests = (testUrl: string) => describe.skipIf(!cached)("every use of the imported features is offered, sent and undone", () => {
+  const file = fileURLToPath(testUrl);
+  const files = readdirSync(dirname(file)).filter(name => /^everyFeatureUse\..+\.int\.test\.ts$/.test(name)).sort();
+  const part = files.indexOf(basename(file));
+  if (part < 0) throw new Error(`${file} has no part of the cases.`);
+  test.each(holders.filter((_, index) => index % files.length === part))("%s", async (_, uses) => {
     // The test sends more in a second than a table may.
     vi.spyOn(encounterRateLimiter, "isRateLimited").mockReturnValue(false);
     const failed: { [use: string]: string } = {};
