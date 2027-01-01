@@ -2005,3 +2005,12 @@ describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 re
     gate.resolve();
   });
 });
+
+test("an open quick sheet follows the board's other speeds when grappled and freed", () => {
+  const member = { ...neris, ...fight().entityStates[0] };
+  const stopped = liveDruid(liveNeris, AMBUSH, { ...member, liveSpeeds: { walk: 0, fly: 0 },
+    conditions: [{ name: "Grappled", duration: null, startedOnRound: null }] });
+  expect(stopped.calculated.speeds).toEqual({ walk: 0, fly: 0 });
+  const freed = liveDruid(stopped, AMBUSH, { ...member, liveSpeeds: { walk: 30, fly: 60 } });
+  expect(freed.calculated.speeds).toEqual({ walk: 30, fly: 60 });
+});

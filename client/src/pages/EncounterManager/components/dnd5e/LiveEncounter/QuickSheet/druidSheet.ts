@@ -14,9 +14,12 @@ export function liveDruid(sheet: PcSheet, encounterId: number, entity?: DnD5eEnt
   const exhaustionChanged = entity?.exhaustion !== undefined && entity.exhaustion !== sheet.vitals.exhaustion;
   const wizard = sheet.build.classes.some(isWizard);
   const paladin = !!paladinOf(sheet.build);
-  if (!entity || sheet.entity.templateId !== entity.templateId || authority.kind !== "live" || authority.encounterId !== encounterId || authority.instanceId !== entity.instanceId
-    || (!exhaustionChanged && !wizard && !paladin && !sheet.ranger?.beasts && !sheet.ranger?.drake && !artificerOf(sheet.build) && !pcFormUser(sheet.build,
-      !!wornGuardian(sheet.inventory.items, sheet.play.druid) || sheet.play.druid?.shape?.form === "guardian"))) return sheet;
+  if (!entity || sheet.entity.templateId !== entity.templateId || authority.kind !== "live" || authority.encounterId !== encounterId || authority.instanceId !== entity.instanceId) return sheet;
+  const movement = (current: PcSheet): PcSheet => entity.liveSpeeds ? {
+    ...current, calculated: { ...current.calculated, speeds: entity.liveSpeeds, speedCard: entity.speedCard },
+  } : current;
+  if (!exhaustionChanged && !wizard && !paladin && !sheet.ranger?.beasts && !sheet.ranger?.drake && !artificerOf(sheet.build) && !pcFormUser(sheet.build,
+      !!wornGuardian(sheet.inventory.items, sheet.play.druid) || sheet.play.druid?.shape?.form === "guardian")) return movement(sheet);
   const { currentHp, maxHp, tempHp, exhaustion, conditions } = entity;
   const now = Date.now();
   const own = { currentHp, maxHp, tempHp: tempHp ?? 0, exhaustion: exhaustion ?? sheet.vitals.exhaustion,
@@ -25,5 +28,5 @@ export function liveDruid(sheet: PcSheet, encounterId: number, entity?: DnD5eEnt
   const live = { ...authority, vitals: own, combat }, vitals = pcShownVitals(own, combat.changes);
   const shown = { ...sheet, vitals, context: { ...sheet.context, authority: live } };
   if (exhaustionChanged || wizard || paladin) shown.calculated = calculatePcSheetPreview(shown);
-  return shown;
+  return movement(shown);
 }
