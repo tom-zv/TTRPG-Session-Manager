@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { FiChevronRight, FiEye, FiEyeOff, FiLink, FiPlus, FiUsers } from "react-icons/fi";
 import { GiCrossedSwords, GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import type { Affiliation, RosterState, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -168,7 +168,7 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, ed
               </button>
               <span className={roster.level}>{levels}</span>
               <span className={roster.ac}>{shared(members.map(member => member.ac))}</span>
-              <span className={roster.pool}>{members.reduce((sum, member) => sum + member.currentHp, 0)}<small> / {members.reduce((sum, member) => sum + member.maxHp, 0)}</small></span>
+              <span className={roster.pool}>{members.reduce((sum, member) => sum + member.currentHp, 0)}<small> / {members.reduce((sum, member) => sum + fullHpOf(member), 0)}</small></span>
               <span className={roster.reveal}>{hidden > 0 && <><FiEyeOff aria-hidden="true" />
                 {hidden === members.length ? <span>Hidden</span>
                   // The narrow pane drops the word but keeps the count, which is what says only some are hidden.
@@ -329,8 +329,8 @@ function Row({ member, board, slots, encounter, facts, actions, inspect, editHp,
     <span className={roster.ac}>{member.ac}</span>
     <span className={roster.hpCell}>
       <button type="button" className={roster.hp} data-hp disabled={disabled} title="Edit starting HP"
-        aria-label={`${name} · Edit starting HP · ${member.currentHp} of ${member.maxHp}${member.tempHp > 0 ? `, ${member.tempHp} temporary` : ""}`}
-        onClick={() => editHp(member.instanceId)}>{member.currentHp}<small> / {member.maxHp}</small></button>
+        aria-label={`${name} · Edit starting HP · ${member.currentHp} of ${fullHpOf(member)}${member.tempHp > 0 ? `, ${member.tempHp} temporary` : ""}`}
+        onClick={() => editHp(member.instanceId)}>{member.currentHp}<small> / {fullHpOf(member)}</small></button>
       {member.tempHp > 0 && <span className={roster.temp}>+{member.tempHp}<span className="visually-hidden"> temporary HP</span></span>}
     </span>
     <span className={roster.reveal}>{member.hidden && <><FiEyeOff aria-hidden="true" /><span>Hidden</span></>}</span>

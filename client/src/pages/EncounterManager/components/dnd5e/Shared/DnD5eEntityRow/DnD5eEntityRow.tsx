@@ -4,7 +4,7 @@ import { StatusBadges, statusEntries } from "../Effects/StatusBadges.js";
 import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import React, { useCallback, useRef, useState } from "react";
-import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { FiEyeOff } from "react-icons/fi";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
@@ -199,7 +199,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       data-targeted={targets?.draft && checked || undefined}
       style={!gmView && isLive ? {
         "--public-effect": statuses.length === 1 ? JSON.stringify(statuses[0].name) : undefined,
-        "--hp-fill": hpDisplay !== "exact" ? undefined : `${Math.min(100, entity.currentHp * 100 / Math.max(1, entity.maxHp))}%`,
+        "--hp-fill": hpDisplay !== "exact" ? undefined : `${Math.min(100, entity.currentHp * 100 / Math.max(1, fullHpOf(entity)))}%`,
       } as React.CSSProperties : undefined}
       data-single-effect={statuses.length === 1 || undefined}
       data-watching={watching || undefined}
@@ -316,6 +316,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           onOpenTemp={openTemp}
           onOpenHp={openHp}
           onSetArmor={gmView && isLive && !readOnly && canMutate ? ac => actions.combat.setArmorClass(entity.instanceId, ac) : undefined}
+          onSetMaxHp={gmView && isLive && !readOnly && canMutate ? hp => actions.combat.setMaxHp(entity.instanceId, hp) : undefined}
           inline={gmView ? { vital: vitalStatus ? VITAL_STATUS_LABEL[vitalStatus] : null } : undefined}
           hpDisplay={hpDisplay}
           onMaxHpChange={handleMaxHpChange}

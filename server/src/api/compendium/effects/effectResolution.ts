@@ -4,6 +4,7 @@ import type { EffectContext, EffectOverrides, EffectSource } from "shared/DTO/ef
 import { effectContext, spellContext } from "shared/domain/dnd5e/effects/suggestions.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { answeredEffect } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { getEncounterDetailsById } from "src/api/encounters/encounterModel.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { UserDB } from "src/api/users/types.js";
@@ -132,5 +133,5 @@ export async function resolvePreset(
   const { applied: { cast, ...applied }, context, actor } = await effectFrom(db, viewer, found, acts ? templateId! : null, intent);
   // What the engine enforces for a spell comes with a player's hand only from a character that has the spell.
   const rides = cast && (user.is_gm || actor?.spells.has(intent.effect.id));
-  return { change: { type: "apply", ...applied, ...(rides && { cast }), source, targets, overrides, concentration }, context };
+  return { change: { type: "apply", ...applied, preset: answeredEffect(applied.preset, intent.typed ?? {}), ...(rides && { cast }), source, targets, overrides, concentration }, context };
 }

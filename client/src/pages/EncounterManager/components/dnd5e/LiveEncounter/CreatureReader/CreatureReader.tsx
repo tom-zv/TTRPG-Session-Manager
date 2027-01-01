@@ -1,3 +1,4 @@
+import { fullHpOf } from "shared/domain/encounters/dnd5e/entity.js";
 import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalog.js";
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -11,6 +12,7 @@ import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcSkillOf } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
+import { FullHp } from "src/pages/Compendium/components/ArmorCard/HpCard.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { renderSpellLink } from "src/pages/Compendium/components/spells/SpellLink.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
@@ -64,7 +66,7 @@ export function CreatureReader({ entity, choosingUse, turnMarks, onOpenDamage, o
       </header>
       <div className={styles.vitals}>
         <span>AC <b>{entity.armorCard ? <ArmorValue ac={entity.ac} card={entity.armorCard} /> : formatAc(entity)}</b></span>
-        <span>HP <b>{entity.currentHp} / {entity.maxHp}</b>{entity.tempHp > 0 && <em> +{entity.tempHp} temp</em>}</span>
+        <span>HP <b>{entity.currentHp} / <FullHp fullHp={fullHpOf(entity)} card={entity.hpCard} /></b>{entity.tempHp > 0 && <em> +{entity.tempHp} temp</em>}</span>
         {!pc && <span>Speed <b>{formatSpeedLine(entity)}</b></span>}
         {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}
       </div>

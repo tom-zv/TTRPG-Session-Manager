@@ -42,6 +42,13 @@ export class DnD5eHpActions {
     return this.sendBatch(events, "expectedVersion" in command ? command.expectedVersion : undefined);
   }
 
+  /** Exact current HP. `maxHp`: an own maximum that makes room for it first. */
+  correctHp(rows: readonly { id: number; hp: number; maxHp: number | undefined }[], expectedVersion: number | undefined): Promise<boolean> {
+    return this.sendBatch(rows.flatMap(({ id: targetId, hp, maxHp }): DnD5eEncounterEvent[] => [
+      ...(maxHp !== undefined ? [{ type: "setMaxHp" as const, values: { targetId, hp: maxHp } }] : []), { type: "setCurrentHp", values: { targetId, hp } },
+    ]), expectedVersion);
+  }
+
   private emitEvent(event: DnD5eEncounterEvent): void {
     void this.sendEvent(event);
   }

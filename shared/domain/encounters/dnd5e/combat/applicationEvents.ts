@@ -19,10 +19,11 @@ export type SaveChoice = SaveResolution | (Omit<SaveResolution, "outcome"> &
   { outcome: "override"; ability: PendingEffect["save"]["ability"]; dc: number | null });
 export type SaveResult = SaveChoice & { prompt: PendingEffect };
 
-/** Preset requests name a revision of a library effect or a spell. Only the server supplies its rules. `castLevel` is for a spell. */
+/** Preset requests name a revision of a library effect or a spell. Only the server supplies its rules. `castLevel` is for a spell. `typed` answers
+ * the numbers its changes ask for, by the words they ask with. One left out stays for the table to judge. */
 export type ApplicationIntent = ManualEffect
   | { type: "exhaustion"; instanceId: number; level: number; confirmed?: true }
-  | (Omit<Apply, "type"> & { type: "preset"; effect: EffectRef; castLevel?: number; variantKey?: string })
+  | (Omit<Apply, "type"> & { type: "preset"; effect: EffectRef; castLevel?: number; variantKey?: string; typed?: Record<string, number> })
   | ({ type: "resolve" } & SaveChoice)
   | { type: "resolve"; resolutions: SaveResolution[] };
 

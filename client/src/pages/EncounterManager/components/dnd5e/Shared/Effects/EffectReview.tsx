@@ -7,6 +7,7 @@ import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/ef
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { STANDARD_CONDITIONS, isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { grantTexts, resolveEffectSnapshot, rulesOf } from "shared/domain/dnd5e/effects/spec.js";
+import { answeredEffect, askedNumbers } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { asksForSlot, offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { hasUnknownSource } from "shared/domain/encounters/dnd5e/view.js";
@@ -19,6 +20,7 @@ import { TrackingFields } from "src/pages/Compendium/components/effects/Tracking
 import { changeDuration, NEW_SAVE } from "src/pages/Compendium/components/effects/trackingRules.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { once } from "../PlayerActions/PlayerDraftParts.js";
+import { typedOf } from "../UseAction/formState.js";
 import { CastLevel } from "./CastLevel.js";
 import { rememberApplied, useEffectLists } from "./effectLists.js";
 import { pickedConditions } from "./EffectRecipients.js";
@@ -76,7 +78,8 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   const { viewer, members, editor: { source } } = board;
   const { installed, custom, suggestion, castLevel, overrides } = pick;
   const variantKey = pick.variantKey ?? undefined;
-  const preset = installed ? offeredPreset(installed, castLevel) : custom!;
+  const printed = installed ? offeredPreset(installed, castLevel) : custom!;
+  const typed = typedOf(pick.typed), preset = typed ? answeredEffect(printed, typed) : printed;
   // For a spell the same question as in its form: the effect itself or a part of it.
   const choice = installed?.kind === "spell" ? variantsOf({ steps: [], effect: preset }) : undefined;
   const unchosen = !!choice?.asked && pick.variantKey === undefined;
@@ -87,6 +90,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   const snapshot = resolved.ok ? resolved.value : undefined;
   const invalidDefaults = suggestion?.snapshot === null && !pick.usePresetDefaults;
   const base = { ...preset, ...preset.variants?.find(v => v.key === variantKey)?.rules };
+  const asksFor = installed ? askedNumbers({ changes: printed.variants?.find(v => v.key === variantKey)?.rules.changes ?? printed.changes }) : [];
   const rules = overrides.saves ?? base.saves;
   // Only the character's own saves have a server-resolved preview. Edited saves require fresh input.
   const preview = suggestion?.snapshot && !pick.usePresetDefaults
@@ -159,7 +163,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       concentration: needsChoice ? concentration : undefined, overrides: reviewed,
       ...(needsChoice && concentration === "replace" && pick.replaces && { replaces: pick.replaces }) };
     const accepted = await targets.actions!.effects.apply(version, installed
-      ? { ...common, type: "preset", effect: { kind: installed.kind, id: installed.id, revision: installed.revision }, castLevel, variantKey }
+      ? { ...common, type: "preset", effect: { kind: installed.kind, id: installed.id, revision: installed.revision }, castLevel, variantKey, ...(typed && { typed }) }
       : { ...common, type: "apply", preset: custom! });
     if (accepted && installed) rememberApplied(viewer.userId, installed);
     return accepted;
@@ -176,7 +180,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
     </Heading>}>
     {invalidDefaults && <p role="alert">Character defaults need review.{" "}
       <button type="button" onClick={() => reset({})}>Use preset defaults</button></p>}
-    {(custom && !pick.condition || !!preset.variants?.length || asksForSlot(installed)) && <div className={styles.controls}>
+    {(custom && !pick.condition || !!preset.variants?.length || asksForSlot(installed) || asksFor.length > 0) && <div className={styles.controls}>
       {custom && !pick.condition && <>
         {nameField}
         <label>Condition <select value={status} onChange={event => {
@@ -190,7 +194,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       </>}
       {!!preset.variants?.length && <label>{choice ? "Effect" : "Variant"} <select value={unchosen ? "" : String(preset.variants.findIndex(({ key }) => key === variantKey))} onChange={event => {
         const key = preset.variants![Number(event.target.value)]?.key;
-        reset({ castLevel, variantKey: key ?? (choice ? null : undefined), ...(choice && key === undefined && { usePresetDefaults: undefined }) });
+        reset({ castLevel, typed: pick.typed, variantKey: key ?? (choice ? null : undefined), ...(choice && key === undefined && { usePresetDefaults: undefined }) });
       }}>
         {unchosen && <option value="" disabled>Choose…</option>}
         <option value="-1">{choice ? preset.name : "Base"}</option>
@@ -198,6 +202,9 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       </select></label>}
       <CastLevel effect={installed} value={castLevel} change={next => choose({ ...pick, castLevel: next, concentration: undefined, replaces: undefined,
         overrides: { ...overrides, duration: undefined, concentration: undefined } })} />
+      {asksFor.map(ask => <label key={ask} title="Left empty, the table adds it by hand">{titleCase(ask)}
+        <input inputMode="numeric" data-enter placeholder="Optional" value={pick.typed?.[ask] ?? ""}
+          onChange={event => choose({ ...pick, typed: { ...pick.typed, [ask]: event.target.value } })} /></label>)}
     </div>}
     <Timing duration={duration} owners={owners} several={recipients.length > 1} sourced={!!actor}
       change={next => change({ duration: next })} />

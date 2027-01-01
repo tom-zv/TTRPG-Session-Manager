@@ -127,6 +127,11 @@
   text-align: right;
 }
 
+.sheets b {
+  display: block;
+  color: var(--text-primary);
+}
+
 .sheets small {
   display: block;
   color: var(--enc-muted);

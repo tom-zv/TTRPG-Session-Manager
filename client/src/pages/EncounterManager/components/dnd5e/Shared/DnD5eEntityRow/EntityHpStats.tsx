@@ -1,12 +1,14 @@
 import React, { useState } from "react";
-import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { getHpStatus, HP_STATUS_LABEL, type HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { FiShield } from "react-icons/fi";
 import { EditableField } from "src/components/FormControls/index.js";
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
+import { FullHp } from "src/pages/Compendium/components/ArmorCard/HpCard.js";
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
 import { TypedArmor } from "./TypedArmor.js";
+import { TypedMaximum } from "./TypedMaximum.js";
 import amountStyles from "./LiveHpActionControl.module.css";
 import styles from "./DnD5eEntityRow.module.css";
 import { useBoardHeld } from "../BoardHold.js";
@@ -28,6 +30,8 @@ type EntityHpStatsProps = {
   onPrepTempHpChange?: (value: number) => void;
   /** The GM types an Armor Class for this fight. */
   onSetArmor?: (ac: number | null) => Promise<boolean>;
+  /** The GM types the own maximum in a fight. */
+  onSetMaxHp?: (hp: number) => Promise<boolean>;
   /** The GM roster: the temporary HP sits beside the HP numbers, and a 0 HP state reads as a word after them. */
   inline?: { vital?: string | null };
 };
@@ -43,6 +47,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   onOpenHp,
   onPrepTempHpChange,
   onSetArmor,
+  onSetMaxHp,
   inline,
 }) => {
   const held = useBoardHeld();
@@ -60,6 +65,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
     );
   }
 
+  const fullHp = fullHpOf(entity), maximum = <FullHp fullHp={fullHp} card={entity.hpCard} />;
   const word = inline?.vital ? <span className={styles.vitalWord} data-vital={inline.vital.toLowerCase()}>{inline.vital}</span> : null;
   const tempItem = mode === "live" && ((canMutate && onOpenTemp) || entity.tempHp > 0) && (
     <div className={`${styles.statItem} ${styles.statItemTempHp}`} data-empty={entity.tempHp > 0 ? undefined : true}>
@@ -79,7 +85,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
           <div className={styles.hpLiveDisplay}>
             <span className={`${styles.statValue} ${styles.hpCurrent}`}>{entity.currentHp}</span>
             <span className={styles.hpSeparator}>/ </span>
-            <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
+            <span className={`${styles.statValue} ${styles.hpMax}`}>{maximum}</span>
             {word}
             {inline && tempItem}
           </div>
@@ -95,7 +101,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
               onChange={onCurrentHpChange}
               paused={held}
               min={0}
-              max={Math.floor(entity.maxHp)}
+              max={Math.floor(fullHp)}
               className={`${styles.statValue} ${styles.hpCurrent}`}
               displayClassName={styles.inlineNumberDisplay}
               inputClassName={styles.inlineNumberInput}
@@ -116,6 +122,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
               inputClassName={styles.inlineNumberInput}
               compact
             />
+            {fullHp !== entity.maxHp && <span className={styles.hpInUse}>in use {maximum}</span>}
           </div>
         ) : (
           <div className={styles.hpLiveDisplay}>
@@ -123,14 +130,17 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
               aria-label={`Current HP: ${entity.currentHp}`} title="Correct HP" onKeyDown={ignoreRepeat} onClick={onOpenHp}>{entity.currentHp}</button>
               : <span className={`${styles.statValue} ${styles.hpCurrent}`}>{entity.currentHp}</span>}
             <span className={styles.hpSeparator}>/ </span>
-            <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
+            <span className={`${styles.statValue} ${styles.hpMax}`}>
+              {onSetMaxHp ? <FullHp fullHp={fullHp} card={entity.hpCard ?? { total: fullHp, base: { source: "Own maximum", total: entity.maxHp }, counts: [], calls: [], lost: [] }}>
+                <TypedMaximum goesHome={entity.role === "pc"} onSet={onSetMaxHp} /></FullHp> : maximum}
+            </span>
             {word}
             {inline && tempItem}
           </div>
         )}
         {canMutate && (
           <span className={styles.hpBar} aria-hidden="true">
-            <span data-level={hpLevel(entity)} style={{ width: `${Math.min(100, 100 * entity.currentHp / Math.max(1, entity.maxHp))}%` }} />
+            <span data-level={hpLevel(entity)} style={{ width: `${Math.min(100, 100 * entity.currentHp / Math.max(1, fullHp))}%` }} />
           </span>
         )}
       </div>
@@ -153,7 +163,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
 };
 
 const hpLevel = (entity: DnD5eEntity) => {
-  const ratio = entity.currentHp / Math.max(1, entity.maxHp);
+  const ratio = entity.currentHp / Math.max(1, fullHpOf(entity));
   return ratio <= 0.25 ? "low" : ratio <= 0.5 ? "warn" : "ok";
 };
 

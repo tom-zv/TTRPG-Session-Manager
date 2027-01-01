@@ -135,6 +135,17 @@ test("the card of a creature that a player runs names no disguised or hidden sou
   expect(await card(true, {}, true)).toEqual([{ source: "Mimic's gloom", when: "plus the Mimic's die, against the Mimic" }]);
 });
 
+test("the maximum in use comes beside the own one, and a hidden source gives its number without its name", async () => {
+  const wolf: DnD5eEntityDetails = { ...mimic, templateId: 8, name: "Wolf", controllerUserIds: [2] };
+  const entityStates = [entity({ instanceId: 0, templateId: 7, hidden: true }), entity({ instanceId: 1, templateId: 8, currentHp: 12, maxHp: 75 })];
+  const board = normalizeDnD5eEncounterState(state(2, { entityStates, phase: "running" }));
+  const effects = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 1 }],
+    preset: { name: "Mimic's gift", changes: [{ kind: "add", to: "hpMax", amount: 5, current: true }] } })!;
+  const member = async (isGm: boolean) => (await compose(isGm, { entityStates, effects, phase: "running" }, mimic, wolf)).entities.at(-1)!;
+  expect(await member(true)).toMatchObject({ maxHp: 75, fullHp: 80, hpCard: { total: 80, counts: [{ source: "Mimic's gift", amount: 5 }] } });
+  expect(await member(false)).toMatchObject({ maxHp: 75, fullHp: 80, hpCard: { counts: [{ source: "Something", amount: 5 }] } });
+});
+
 test("an effect switched to manual tracking keeps the name and text a player saw, and the GM keeps the full ones", async () => {
   const board = normalizeDnD5eEncounterState(state(3, { entityStates: [0, 1, 2].map(instanceId => entity({ instanceId, templateId: 7 })) }));
   const applied = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 2 }], preset: {

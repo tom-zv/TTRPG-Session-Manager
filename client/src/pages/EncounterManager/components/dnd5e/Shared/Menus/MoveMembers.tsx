@@ -1,3 +1,4 @@
+import { fullHpOf } from "shared/domain/encounters/dnd5e/entity.js";
 import { useId, useRef, useState } from "react";
 import {
   defaultGroupName, modifierOptions, modifiersDiffer, resolveMembership, sharedScore, standingRoller, type MembershipRequest,
@@ -118,7 +119,7 @@ export function MoveMembers({ board, request, cancel, ...sending }: Sending & {
     </div>
     <div className={styles.members} role="group" aria-label={`Members of ${group.name}`} data-mixed={!same || undefined}>
       {all.map(member => <button key={member.instanceId} type="button" aria-pressed={chosen.includes(member.instanceId)}
-        aria-label={`${nameOf(member)}${extraLabel(member) ? `, ${member.privateLabel ? "GM label" : "shown as"} ${extraLabel(member)}` : ""}, ${member.currentHp} of ${member.maxHp} HP`}
+        aria-label={`${nameOf(member)}${extraLabel(member) ? `, ${member.privateLabel ? "GM label" : "shown as"} ${extraLabel(member)}` : ""}, ${member.currentHp} of ${fullHpOf(member)} HP`}
         onClick={event => toggle(member.instanceId, event.shiftKey)}
         onKeyDown={event => {
           if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) return;
@@ -126,7 +127,7 @@ export function MoveMembers({ board, request, cancel, ...sending }: Sending & {
           toggle(member.instanceId, true);
         }}>
         <b><strong>{number(member.instanceId)}</strong><em>{extraLabel(member)}</em></b>
-        <small>{member.currentHp} / {member.maxHp} HP</small>
+        <small>{member.currentHp} / {fullHpOf(member)} HP</small>
       </button>)}
     </div>
     <div className={styles.routing}>

@@ -1874,7 +1874,7 @@ test("a held key or a double-click never confirms, trades back or changes a targ
   expect(button("Apply")).toHaveTextContent("Confirm change");
   expect(requests()).toHaveLength(0);
   await user.clear(amount());
-  await user.keyboard("99");
+  await user.keyboard("0");
   await user.dblClick(button("Apply"));
   expect(button("Apply")).toHaveTextContent("Confirm change");
   expect(requests()).toHaveLength(0);
@@ -1887,7 +1887,19 @@ test("a held key or a double-click never confirms, trades back or changes a targ
   await user.click(button("Switch drafts"));
   expect(button("Apply")).toHaveTextContent("Confirm change");
   await user.keyboard("{Enter}");
-  expect(sent()).toEqual([{ type: "setCurrentHp", values: { targetId: 0, hp: 99 } }]);
+  expect(sent()).toEqual([{ type: "setCurrentHp", values: { targetId: 0, hp: 0 } }]);
+});
+
+test("more exact HP than the maximum stops at it unless the GM raises the own maximum too", async () => {
+  const user = await board();
+  await exact["HP correction"](user);
+  await user.keyboard("15");
+  const question = within(screen.getByRole("group", { name: "Maximum for Seren" }));
+  expect(question.getByText("Raise the own maximum to 15 too?")).toBeVisible();
+  expect(question.getByRole("button", { name: "No, stop at 10" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(question.getByRole("button", { name: "Yes" }));
+  await user.click(button("Apply"));
+  expect(sent()).toEqual([{ type: "setMaxHp", values: { targetId: 0, hp: 15 } }, { type: "setCurrentHp", values: { targetId: 0, hp: 15 } }]);
 });
 
 test("1578 · exact HP leaves the queued source for the next ordinary action and sends no credit", async () => {

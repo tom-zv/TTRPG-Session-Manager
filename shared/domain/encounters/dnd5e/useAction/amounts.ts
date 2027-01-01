@@ -61,7 +61,7 @@ export const heldEffect = (effect: LastingEffect, { dice: card, number }: Holder
 });
 
 /** With what was typed for it. Left empty it stays a line for the table to judge. */
-export const answeredEffect = (effect: LastingEffect, typed: Readonly<Record<string, number>>): LastingEffect =>
+export const answeredEffect = <T extends Parameters<typeof withAmounts>[0]>(effect: T, typed: Readonly<Record<string, number>>): T =>
   withAmounts(effect, row => {
     const asked = askedBy(row);
     if (!asked) return;
@@ -70,7 +70,7 @@ export const answeredEffect = (effect: LastingEffect, typed: Readonly<Record<str
   });
 
 /** What an effect asks somebody to type. */
-export const askedNumbers = (effect: LastingEffect | undefined): string[] =>
+export const askedNumbers = (effect: Pick<LastingEffect, "changes" | "variants"> | undefined): string[] =>
   [...new Set([effect, ...(effect?.variants ?? []).map(({ rules }) => rules)].flatMap(rules => rules?.changes ?? []).flatMap(row => askedBy(row)?.ask ?? []))];
 
 /** What to roll. A critical hit doubles the dice and nothing else. */

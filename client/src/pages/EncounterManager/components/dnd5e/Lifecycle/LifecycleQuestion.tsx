@@ -64,8 +64,9 @@ function Sheets({ facts: { action, phase, sheets } }: { facts: LifecycleReview }
       <div className={styles.sheets}>
         <ul>{sheets.map(sheet => <li key={sheet.entityId}>
           <strong>{sheet.name}</strong>
-          <span>{vitals(reset ? sheet.stored : sheet.live)}
-            <small>{reset ? "Live now" : "Sheet now"} · {vitals(reset ? sheet.live : sheet.stored)}</small></span>
+          <span>{!reset && sheet.board && `${sheet.board.currentHp} / ${sheet.board.fullHp} → `}{vitals(reset ? sheet.stored : sheet.live)}
+            {!reset && sheet.stored.maxHp !== sheet.live.maxHp && <b>Maximum {sheet.stored.maxHp} → {sheet.live.maxHp}</b>}
+            <small>{reset ? "Live now" : "Sheet now"} · {vitals(reset ? { ...sheet.live, ...(sheet.board && { currentHp: sheet.board.currentHp, maxHp: sheet.board.fullHp }) } : sheet.stored)}</small></span>
         </li>)}</ul>
         <p>{actions[action].carry}</p>
       </div>

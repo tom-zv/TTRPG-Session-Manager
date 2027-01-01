@@ -9,7 +9,7 @@ import { CreatureMark } from "./DnD5eEntityRow/CreatureMark.js";
 import { EditableField } from "src/components/FormControls/index.js";
 import { leavesContextMenu } from "src/pages/Compendium/components/ActionMenu/contextMenu.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
@@ -84,7 +84,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
   const count = groupIds.filter(id => targets?.ids.includes(id)).length;
   const checked = targets && groupIds.every(id => targets.ids.includes(id));
   const hp = members.reduce((total, member) => total + member.currentHp, 0);
-  const max = members.reduce((total, member) => total + member.maxHp, 0);
+  const max = members.reduce((total, member) => total + fullHpOf(member), 0);
   const down = members.filter(member => member.currentHp <= 0).length;
   const marking = targets?.reaction;
   const mark = (spend: SpendMark) => targets ? targets.mark(spend) : onMarkReaction?.(spend) ?? Promise.resolve(false);
@@ -134,11 +134,11 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
           {members.map(member => {
             const name = member.privateLabel || member.displayName || member.name;
             const conditions = statusEntries(member, board).map(entry => entry.name).join(", ");
-            const label = [name, member.hidden && "Hidden", `${member.currentHp}/${member.maxHp} HP`, conditions].filter(Boolean).join(" · ");
+            const label = [name, member.hidden && "Hidden", `${member.currentHp}/${fullHpOf(member)} HP`, conditions].filter(Boolean).join(" · ");
             const selected = targets?.ids.includes(member.instanceId);
             const inPlay = !member.inGrave && !member.inReserve;
             const vital = getVitalStatus(member);
-            const level = member.currentHp / Math.max(1, member.maxHp) <= 0.25 ? "low" : member.currentHp / Math.max(1, member.maxHp) <= 0.5 ? "warn" : "ok";
+            const level = member.currentHp / Math.max(1, fullHpOf(member)) <= 0.25 ? "low" : member.currentHp / Math.max(1, fullHpOf(member)) <= 0.5 ? "warn" : "ok";
             return (
               <div key={member.instanceId} data-roster-member={member.instanceId} className={targetStyles.tile}
                 data-tile={member.instanceId} data-inspected={member.instanceId === selectedId || undefined}
@@ -158,9 +158,9 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
               {!sameTemplate && <span className={styles.tileName} title={name}>{name}</span>}
               {/* On a GM board the HP is the action: it opens the reviewed Damage editor on this copy, and H opens Heal.
                   A press while an editor is open only chooses the target, so repeated presses open nothing twice. */}
-              <button type="button" title={hpControls && targets ? (targets.draft ? `${selected ? "Remove" : "Add"} ${name} ${selected ? "from" : "as one of"} the targets` : `Damage ${name} · ${member.hidden ? "hidden, " : ""}${member.currentHp} of ${member.maxHp} HP${member.tempHp > 0 ? `, ${member.tempHp} temporary` : ""} · H to heal`) : label}
+              <button type="button" title={hpControls && targets ? (targets.draft ? `${selected ? "Remove" : "Add"} ${name} ${selected ? "from" : "as one of"} the targets` : `Damage ${name} · ${member.hidden ? "hidden, " : ""}${member.currentHp} of ${fullHpOf(member)} HP${member.tempHp > 0 ? `, ${member.tempHp} temporary` : ""} · H to heal`) : label}
                 aria-label={hpControls && targets
-                  ? `${targets.draft ? "Target" : "Damage"} copy ${member.copyNumber} · ${name} · ${member.hidden ? "hidden, " : ""}${member.currentHp} of ${member.maxHp} HP${member.tempHp > 0 ? `, ${member.tempHp} temporary` : ""}`
+                  ? `${targets.draft ? "Target" : "Damage"} copy ${member.copyNumber} · ${name} · ${member.hidden ? "hidden, " : ""}${member.currentHp} of ${fullHpOf(member)} HP${member.tempHp > 0 ? `, ${member.tempHp} temporary` : ""}`
                   : label}
                 aria-pressed={hpControls && targets ? (targets.draft ? selected : undefined) : member.instanceId === selectedId}
                 aria-keyshortcuts={hpControls && targets && !targets.draft ? "d h" : undefined}
@@ -177,9 +177,9 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
                 }}>
                 <span className={styles.tileHpText}>{member.hidden && <FiEyeOff className={styles.tileHidden} aria-hidden="true" />}{vital
                   ? <b data-vital={vital}>{VITAL_STATUS_LABEL[vital]}</b>
-                  : <><b>{member.currentHp}</b><small>/ {member.maxHp}</small></>}
+                  : <><b>{member.currentHp}</b><small>/ {fullHpOf(member)}</small></>}
                   {member.tempHp > 0 && <em><FiShield aria-hidden="true" />{member.tempHp}</em>}</span>
-                <span className={styles.bar} aria-hidden="true"><span data-level={level} style={{ width: `${Math.min(100, 100 * member.currentHp / Math.max(1, member.maxHp))}%` }} /></span>
+                <span className={styles.bar} aria-hidden="true"><span data-level={level} style={{ width: `${Math.min(100, 100 * member.currentHp / Math.max(1, fullHpOf(member)))}%` }} /></span>
               </button>
               {/* While an editor is open, pending or recovering, only choosing a target stays live, as on a row. */}
               <span className={styles.tileControls} inert={!!targets?.draft}>

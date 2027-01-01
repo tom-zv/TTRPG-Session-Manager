@@ -6,7 +6,7 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { LaterMoment } from "shared/domain/dnd5e/useRules.js";
-import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -59,7 +59,8 @@ function Form({ gm, spell, pick, effects, sheet, apply }: { gm: boolean; spell: 
     scope: "board", phase: "running", members, seen: { version: 1, play: 1 }, actionSource: { kind: "unknown" }, heading: { current: null },
     actions: { combat: { useAction: async (request: UseActionRequest) => { apply(request); } } } as never,
   });
-  const board = { viewer: { userId: 1, isGm: gm, campaignId: 1 }, encounterId: 7, reads: { run: RUN }, members, effects, impliedConditions: true, hpDisplay: () => "exact" } as unknown as Board;
+  const board = { viewer: { userId: 1, isGm: gm, campaignId: 1 }, encounterId: 7, reads: { run: RUN }, members, effects, impliedConditions: true, hpDisplay: () => "exact",
+    dryRun: (command: EffectChange) => changeEffects(effects, roster, command) } as unknown as Board;
   if (!targets.draft) return <button onClick={() => targets.beginUse({ ids: [], use: { ...newDraft(), pick, actor: { instanceId: CASTER, templateId: CASTER, controllerRevision: 0 } } })}>Open</button>;
   return <UseForm board={board} targets={targets} actor={members[0]} pick={pick} sheet={sheet} records={{ spell }} />;
 }

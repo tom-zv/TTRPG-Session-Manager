@@ -1,6 +1,6 @@
 import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { applyDamage, fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
@@ -41,7 +41,7 @@ const help: Partial<Record<HpAction, string>> = {
   setCurrentHp: "Exact value · No damage or healing credit.",
 };
 
-const vitalsText = ({ currentHp, maxHp, tempHp }: Vitals) => `${currentHp}/${maxHp} HP${tempHp ? ` + ${tempHp} temp` : ""}`;
+const vitalsText = (vitals: Vitals) => `${vitals.currentHp}/${fullHpOf(vitals)} HP${vitals.tempHp ? ` + ${vitals.tempHp} temp` : ""}`;
 
 /** The GM's one editor for Damage, Heal, Temporary HP and the exact corrections. Only its submit button sends. */
 export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
@@ -133,7 +133,6 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
     : !plan.sent.length ? plan.rows.some(row => row.protect) ? `Choose ${amount === 0 ? "Clear" : "Replace"} to lower temporary HP.`
       : plan.rows.length ? "No HP values would change." : ""
     : [
-      plan.risky.some(row => row.raises) && `Maximum HP also rises to ${amount}.`,
       plan.risky.some(row => row.crosses) && (amount === 0 ? "Setting HP to zero may cause a down, kill or burial." : "Restoring positive HP records a revival."),
       temp && plan.risky.length > 0 && "This clears temporary HP for the indicated targets.",
     ].filter(Boolean).join(" ");
@@ -191,7 +190,7 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
         // Worked out on this board, balance by balance, so it is sent for this board.
         case "setTempHp": return actions!.hp.applyBatch(chosen, { type: "setTempHp", actionSource, tempHp: value, expectedVersion: targets.version });
         case "correctTempHp": return actions!.hp.applyBatch(chosen, { type: "correctTempHp", actionSource, tempHp: value, expectedVersion });
-        case "setCurrentHp": return actions!.hp.applyBatch(chosen, { type: "setCurrentHp", actionSource, hp: value, expectedVersion });
+        case "setCurrentHp": return actions!.hp.correctHp(plan!.sent.filter(({ id }) => chosen.includes(id)).map(({ id, after, raisedTo }) => ({ id, hp: after, maxHp: raisedTo })), expectedVersion);
       }
     });
   }
@@ -290,7 +289,7 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
         {checkingDefenses}
         {plan && !!plan.rows.length && <div className={styles.preview} role="group" aria-label="Outcome by target" onClick={recover}>
           {plan.rows.map(row => <PreviewRow key={row.id} row={row} action={action as VitalsAction} amount={plan.amount} pending={!!draft.pending}
-            decide={use => decide([row.id], { use, reviewed: undefined })} />)}
+            decide={use => decide([row.id], { use, reviewed: undefined })} raise={raise => decide([row.id], { raise, reviewed: undefined })} />)}
         </div>}
         {ids.length > 500 && <p role="alert">Choose at most 500 targets.</p>}
         {recovery}
@@ -326,8 +325,8 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
   );
 }
 
-function PreviewRow({ row, action, amount, pending, decide }: {
-  row: VitalsRow; action: VitalsAction; amount: number | null; pending: boolean; decide: (use: boolean) => void;
+function PreviewRow({ row, action, amount, pending, decide, raise }: {
+  row: VitalsRow; action: VitalsAction; amount: number | null; pending: boolean; decide: (use: boolean) => void; raise: (raise: boolean) => void;
 }) {
   const { member, old, after, use, protect } = row;
   const temp = isTempAction(action);
@@ -341,9 +340,16 @@ function PreviewRow({ row, action, amount, pending, decide }: {
     <div>
       <b>{name}</b>
       <small data-warn={protect || row.risky || undefined}>
-        {old}{amount !== null && ` → ${after}`}{temp ? " temp" : ` / ${row.raises ? after : member.maxHp} HP`}{status && ` · ${status}`}
+        {old}{amount !== null && ` → ${after}`}{temp ? " temp" : ` / ${row.raisedTo === undefined ? fullHpOf(member) : after} HP`}{status && ` · ${status}`}
       </small>
     </div>
+    {row.excess > 0 && <div className={styles.raise} role="group" aria-label={`Maximum for ${name}`}>
+      <span>Raise the own maximum to {member.maxHp + row.excess} too?</span>
+      <div className={styles.seg}>
+        <button type="button" aria-pressed={row.raisedTo === undefined} disabled={pending} onClick={() => raise(false)}>No, stop at {fullHpOf(member)}</button>
+        <button type="button" aria-pressed={row.raisedTo !== undefined} disabled={pending} onClick={() => raise(true)}>Yes</button>
+      </div>
+    </div>}
     {row.canSkip && <div className={styles.seg} role="group" aria-label={`Change for ${name}`}>
       <button type="button" aria-pressed={!use} disabled={pending} onClick={() => decide(false)}>Keep</button>
       <button type="button" aria-pressed={use} disabled={pending} onClick={() => decide(true)}>{verb}</button>

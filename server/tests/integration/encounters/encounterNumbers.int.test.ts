@@ -5,6 +5,7 @@ import { expect, test, vi } from "vitest";
 import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import type { StatChange } from "shared/domain/dnd5e/statChange.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import { addEntity, removeEntity } from "../../fixtures/encounters.js";
@@ -236,6 +237,46 @@ test("what the GM types on a creature never reaches a player, not by its Undo ei
   await vi.waitFor(() => expect(mine.state.version).toBe(board.state.version));
   expect(sent.length).toBeGreaterThan(0);
   expect(JSON.stringify(sent)).not.toMatch(/typedAc|setArmorClass/);
+});
+
+test("Aid lives on the board, shows in the sheet, is undone whole, and the fight takes home the own maximum alone", async () => {
+  const { id, scope, lin, send, board, mine, sheet, give, undo } = await table();
+  const hp = () => { const { currentHp, maxHp } = board.state.entityStates[0]; return [currentHp, maxHp]; };
+  const shown = async () => { const { currentHp, fullHp } = (await sheet()).vitals; return [currentHp, fullHp]; };
+  const [, own] = hp();
+  await board.send({ type: "setCurrentHp", values: { targetId: 0, hp: 2 } });
+  const aid: StatChange = { kind: "add", to: "hpMax", amount: 5, current: true };
+  await give("Aid", 0, aid, 2);
+  // The state holds the own maximum and never the one in use.
+  expect(hp()).toEqual([7, own]);
+  expect(await shown()).toEqual([7, own + 5]);
+  expect((await sheet()).vitals.hpCard?.counts).toEqual([{ source: "Aid", amount: 5 }]);
+  await undo();
+  expect(hp()).toEqual([2, own]);
+  expect(await shown()).toEqual([2, own]);
+
+  await give("Aid", 0, aid, 2);
+  await board.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  await give("Skulk's vigor", 0, { ...aid, amount: 3 }, 2);
+  const read = (await sheet()).vitals;
+  expect(read.fullHp).toBe(own + 8);
+  expect(JSON.stringify(read)).not.toContain("Skulk");
+
+  await board.send({ type: "setCurrentHp", values: { targetId: 0, hp: own + 8 } });
+  await board.send({ type: "setMaxHp", values: { targetId: 0, hp: own - 1 } });
+  expect(hp()).toEqual([own + 7, own - 1]);
+  await undo();
+  expect(hp()).toEqual([own + 8, own]);
+  await board.send({ type: "setMaxHp", values: { targetId: 0, hp: own - 1 } });
+  await expect(mine.send({ type: "setMaxHp", values: { targetId: 0, hp: own } })).rejects.toThrow();
+
+  const { sheets } = (await send("get", `/encounters/${id}/lifecycle${scope}&action=endCombat`).expect(200)).body as LifecycleReview;
+  expect(sheets.find(row => row.entityId === lin)).toMatchObject({
+    stored: { maxHp: own }, live: { currentHp: own - 1, maxHp: own - 1 }, board: { currentHp: own + 7, fullHp: own + 7 },
+  });
+  await board.send(await reviewed(id, "endCombat"));
+  expect(await shown()).toEqual([own - 1, own - 1]);
+  expect((await sheet()).vitals.hpCard).toBeUndefined();
 });
 
 test("a nearby Paladin grants a choice, once per bearer, only while able and in sight", async () => {

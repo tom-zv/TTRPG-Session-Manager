@@ -103,7 +103,7 @@ function givenOf(typed: ActionDraft["given"] = {}) {
 }
 
 /** What was rolled or decided for an effect. A field that cannot be read stays open. */
-function typedOf(fields: ActionDraft["typed"] = {}) {
+export function typedOf(fields: ActionDraft["typed"] = {}) {
   const typed = Object.fromEntries(Object.entries(fields).flatMap(([ask, text]) => {
     const value = parseAmount(text, true);
     return value !== null && value <= STAT_CHANGE_LIMITS.amount ? [[ask, value]] : [];

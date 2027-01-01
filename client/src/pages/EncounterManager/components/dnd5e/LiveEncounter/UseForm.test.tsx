@@ -230,6 +230,14 @@ test("Bless says which concentration it ends, and a higher slot makes room for o
   expect(used()[0].intent).toMatchObject({ effect: { kind: "own" }, replaces: { source: PC, applications: [{}] }, rows: [{ target: copy(PC) }] });
 });
 
+test("a spell that raises the maximum says what becomes of both numbers, by its slot", async () => {
+  board(undefined, 0, { raging: ORC });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Aid");
+  await choose(user, form, "Neris");
+  expect(form.getByText(/33\/40 → 38\/45 HP/)).toBeVisible();
+});
+
 test("fewer temporary HP keep what is there, unless the player replaces their own", async () => {
   board(undefined, 9);
   const { user } = open("phone");

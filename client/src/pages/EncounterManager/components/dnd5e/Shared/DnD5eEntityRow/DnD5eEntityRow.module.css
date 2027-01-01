@@ -389,6 +389,12 @@ input.inlineNumberInput {
 }
 
 .hpLiveDisplay .hpCurrent,
+.hpInUse {
+  margin-left: var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
 .hpLiveDisplay .hpSeparator,
 .hpLiveDisplay .hpMax {
   display: inline-flex;

@@ -80,8 +80,10 @@ const held = object({
   applications: list(object({ id, recipients: list(id, 0, MAX_USE_ROWS) }), 0, 100),
 });
 
-const typedNumbers: Check = (value, path) => when(isRecord(value) && Object.entries(value).length <= 20 && Object.entries(value).every(([ask, number]) =>
-  ask.length <= STAT_CHANGE_LIMITS.text && Number.isInteger(number) && Math.abs(number as number) <= STAT_CHANGE_LIMITS.amount), path, "Expected whole numbers.");
+/** The answers to what an effect asks for, by the words it asks with. */
+export const isTypedNumbers = (value: unknown) => isRecord(value) && Object.entries(value).length <= 20 && Object.entries(value).every(([ask, number]) =>
+  ask.length <= STAT_CHANGE_LIMITS.text && Number.isInteger(number) && Math.abs(number as number) <= STAT_CHANGE_LIMITS.amount);
+const typedNumbers: Check = (value, path) => when(isTypedNumbers(value), path, "Expected whole numbers.");
 const answers = {
   rows: list(row, 0, MAX_USE_ROWS), totals: list(object({ step, result: step, amount, damageType: optional(damageType) }), 0, 100),
   effect: nullable(effect), added: list(addedResult, 0, MAX_USE_ROWS), typed: optional(typedNumbers),

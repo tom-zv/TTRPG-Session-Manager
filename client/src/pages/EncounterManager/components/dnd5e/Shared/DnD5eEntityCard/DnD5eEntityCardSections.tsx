@@ -1,3 +1,4 @@
+import { fullHpOf } from "shared/domain/encounters/dnd5e/entity.js";
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { capitalize } from "src/utils/text.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
@@ -90,11 +91,11 @@ export const StatSummary: React.FC<{ entity: DnD5eEntityDetails | DnD5eEntity }>
 };
 
 /** What a player reads of a disguised combatant whose HP the table shows exactly. */
-export const PublicVitals: React.FC<{ entity: DnD5eEntity }> = ({ entity: { ac, currentHp, maxHp, tempHp } }) => (
+export const PublicVitals: React.FC<{ entity: DnD5eEntity }> = ({ entity: { ac, currentHp, tempHp, ...member } }) => (
   <div className={styles.statline}>
     <div className={styles.statlineRow}>
       <StatItem label="AC" value={String(ac)} />
-      <StatItem label="HP" value={`${currentHp} / ${maxHp}${tempHp > 0 ? ` (+${tempHp} temp)` : ""}`} />
+      <StatItem label="HP" value={`${currentHp} / ${fullHpOf(member)}${tempHp > 0 ? ` (+${tempHp} temp)` : ""}`} />
     </div>
   </div>
 );

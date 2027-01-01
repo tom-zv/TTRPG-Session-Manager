@@ -26,6 +26,8 @@ export type EffectPick = {
   variantKey?: string | null;
   /** The slot of a spell, when it is not the spell's own level. */
   castLevel?: number;
+  /** What was typed for the numbers it asks for, by the words it asks with. */
+  typed?: Record<string, string>;
   /** The source was changed since, and what the new one offers for this effect is not known yet. */
   moved?: true;
   overrides: EffectOverrides;

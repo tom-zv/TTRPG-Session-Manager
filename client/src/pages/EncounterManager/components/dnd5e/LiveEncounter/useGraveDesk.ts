@@ -3,7 +3,7 @@ import { boardSeen, playVersion } from "shared/domain/encounters/dnd5e/combat/en
 import { moveConsequences, type MoveConsequences } from "shared/domain/encounters/dnd5e/combat/graveMove.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { boardFacts } from "../Shared/Menus/sharedTurns.js";
 import { combatantName } from "../Shared/turnText.js";
@@ -40,9 +40,9 @@ export const byBurial = (members: readonly DnD5eEntity[]) =>
   members.toSorted((a, b) => (b.burial?.version ?? -1) - (a.burial?.version ?? -1));
 
 /** The HP a Restore may send, or null. */
-export function restoredHp(value: string, maxHp: number) {
+export function restoredHp(value: string, fullHp: number) {
   const hp = /^\d+$/.test(value.trim()) ? Number(value) : NaN;
-  return hp <= maxHp ? hp : null;
+  return hp <= fullHp ? hp : null;
 }
 
 /**
@@ -161,7 +161,7 @@ export function useGraveDesk(controller: LiveEncounterController) {
   async function sendDraft() {
     const member = draft && memberOf(draft.judged, draft.id);
     if (!draft || !member || !ready || !actions || !["ready", "unsent"].includes(draft.status) || outdated(draft)) return;
-    const hp = restoredHp(draft.value, member.maxHp);
+    const hp = restoredHp(draft.value, fullHpOf(member));
     if (hp === null) return;
     const pending: Draft = { ...draft, status: "sending" };
     setDraft(pending);

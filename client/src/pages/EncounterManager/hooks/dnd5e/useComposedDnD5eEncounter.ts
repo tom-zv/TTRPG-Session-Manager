@@ -7,6 +7,8 @@ import {
 } from "shared/domain/encounters/dnd5e/encounter.js";
 import { isArmorChange } from "shared/domain/dnd5e/statChange.js";
 import { creatureRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
+import { hitPoints } from "shared/domain/dnd5e/hitPoints.js";
+import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { boardHits, changesNow } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
 import { creatureArmor } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
 import { boardDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
@@ -135,9 +137,17 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       const armorCard = creatureArmor(template, changes.map(change => ({ ...change, rows: change.rows.filter(isArmorChange) })), typedAc);
       return { ac: armorCard.total, armorCard, hits: boardHits(changes), rolls: creatureRolls(template, changes, exhaustion) };
     };
+    /** Everybody gets the maximum in use. What it is made of goes where the Armor Class shows its reasons. */
+    const maximumOf = (template: DnD5eEntityDetails, member: DnD5eEntityState): Pick<DnD5eEntity, "fullHp" | "hpCard"> => {
+      const fullHp = fullHpNow(member, encounterState.effects);
+      const known = ofCharacters.get(member.instanceId);
+      if (known ? !known.card : !controlsEntity({ isGm, userId }, template)) return { fullHp };
+      const { card } = hitPoints(member.maxHp, changesNow(encounterState.effects, member.instanceId, { readerOf, nameOf }));
+      return { fullHp, ...((card.counts.length || card.calls.length) && { hpCard: card }) };
+    };
     const entities = encounterState.entityStates.map((entityState): DnD5eEntity => {
       const template = entityTemplatesById![entityState.templateId]!;
-      const entityDetails = { ...template, ...numbersOf(template, entityState) };
+      const entityDetails = { ...template, ...numbersOf(template, entityState), ...maximumOf(template, entityState) };
       if (!shown) return { ...entityDetails, ...boardDefenses(entityDetails, encounterState.effects, entityState.instanceId), ...entityState };
 
       const { privateLabel, ...publicState } = entityState;

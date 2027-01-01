@@ -21,6 +21,9 @@ export class DnD5eCombatActions {
   useAction = (values: UseActionRequest, version: number): Promise<void> =>
     this.sendFrom({ type: "useAction", values }, version);
 
+  /** Without healing anybody. What runs on them stays on top. */
+  setMaxHp = (targetId: number, hp: number): Promise<boolean> => this.sendEvent({ type: "setMaxHp", values: { targetId, hp } });
+
   /** For this fight. Null goes back to what is worked out. */
   setArmorClass = (targetId: number, ac: number | null): Promise<boolean> =>
     this.sendEvent({ type: "setArmorClass", values: { targetId, ac } });

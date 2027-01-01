@@ -1211,3 +1211,16 @@
 .resume:hover {
   background: #2d466c;
 }
+
+.previewRow .raise {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  font-size: var(--fs-sm);
+}
+
+.previewRow .raise .seg {
+  max-width: none;
+}

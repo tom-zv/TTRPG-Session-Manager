@@ -5,7 +5,7 @@ import { STAT_CHANGE_LIMITS } from "shared/domain/dnd5e/statChange.js";
 import { isEffectRef, validCastLevel } from "shared/domain/dnd5e/effects/effectRef.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/board.js";
-import { isUseActionRequest } from "shared/domain/encounters/dnd5e/useAction/intent.js";
+import { isTypedNumbers, isUseActionRequest } from "shared/domain/encounters/dnd5e/useAction/intent.js";
 import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { isCounter, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -251,8 +251,9 @@ function validEffect(command: Record<string, unknown>) {
             Object.keys(target).every(key => key === "instanceId" || key === "overrides") &&
             rosterId(target.instanceId) && validOverrides(target.overrides, fromPreset))) return false;
       if (fromPreset) {
-        return only("source", "effect", "castLevel", "variantKey", "targets", "overrides", "concentration", "replaces") &&
+        return only("source", "effect", "castLevel", "variantKey", "typed", "targets", "overrides", "concentration", "replaces") &&
           validReplacement(command) && isEffectRef(command.effect) && validCastLevel(command) &&
+          (command.typed === undefined || isTypedNumbers(command.typed)) &&
           (command.variantKey === undefined || typeof command.variantKey === "string" && !!command.variantKey.trim());
       }
       if (!only("source", "preset", "targets", "overrides", "concentration", "replaces") || !validReplacement(command) ||

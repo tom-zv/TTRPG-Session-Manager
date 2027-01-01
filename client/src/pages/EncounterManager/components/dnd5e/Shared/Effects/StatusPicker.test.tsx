@@ -239,6 +239,22 @@ test("a search finds a spell beside a library effect with the same ID, and a hig
   } }] });
 });
 
+test.each(["13", ""])("a number that an effect asks for is typed for this use, and left empty it stays for the table (%j)", async typed => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const { user } = await board(true, snapshot);
+  const feast = { kind: "spell", id: 61, revision: 2, origin: "imported", source: "XPHB", level: 6,
+    preset: { name: "Feast", changes: [{ kind: "add", to: "hpMax", amount: { ask: "2d10" }, current: true }] } };
+  server.use(http.get("/api/dnd5e/effects", () => json([feast])));
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(await screen.findByText("Feast"));
+  fireEvent.change(screen.getByLabelText("2d10"), { target: { value: typed } });
+  await user.click(applyButton());
+  const [{ values }] = (request() as { requestedEvents: { values: object }[] }).requestedEvents;
+  expect(values).toMatchObject({ effect: { kind: "spell", id: 61, revision: 2 }, targets: [{ instanceId: 0 }] });
+  expect("typed" in values && values.typed).toEqual(typed ? { "2d10": 13 } : false);
+});
+
 test("a spell in parts asks for the effect itself or a part", async () => {
   const snapshot = fight();
   snapshot.currentTurn = 0;

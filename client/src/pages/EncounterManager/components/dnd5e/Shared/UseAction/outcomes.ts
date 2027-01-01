@@ -5,8 +5,11 @@ import { activeConditions, endings, keptOff, recipientEffect, spellRiders } from
 import { defenseSources } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { ownConditions } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
+import { currentHpAfter, fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import { isHitPointChange } from "shared/domain/dnd5e/statChange.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -101,9 +104,19 @@ function damageOutcome(rows: readonly ResolvedRow[], member: DnD5eEntity, previe
 /** `exact`: the viewer reads its HP, and nothing before this changes them. */
 function healOutcome(heal: number | "full", member: DnD5eEntity, exact: boolean): string {
   if (!exact) return heal === "full" ? "Regains all HP" : `+${heal} HP`;
-  const missing = Math.max(0, member.maxHp - member.currentHp);
+  const missing = Math.max(0, fullHpOf(member) - member.currentHp);
   const gain = heal === "full" ? missing : Math.min(heal, missing);
   return `+${gain} HP · ${member.currentHp} → ${member.currentHp + gain}${heal !== "full" && gain < heal ? " (full)" : ""}`;
+}
+
+/** What an effect does to the maximum and to current Hit Points, by the rules the board itself goes by. */
+function maximumOutcome({ name, category, changes: all }: EffectPreset, member: DnD5eEntity, { effects, dryRun }: Board): string | undefined {
+  const rows = all?.filter(isHitPointChange);
+  if (!rows?.length || !effects) return;
+  const next = dryRun({ type: "apply", source: "manual", preset: { name, category, changes: rows }, targets: [{ instanceId: member.instanceId }] });
+  if (!next) return;
+  const was = `${member.currentHp}/${fullHpNow(member, effects)}`, is = `${currentHpAfter(member, effects, next, true)}/${fullHpNow(member, next)}`;
+  return is === was ? `HP stay ${was}` : `${was} → ${is} HP`;
 }
 
 const changes = ({ damage, heal, tempHp, life, effects, ends, endsOwn }: ResolvedRow) => !!endsOwn || damage.length > 0 || heal !== undefined || !!tempHp || !!life || effects.length > 0 || ends.length > 0;
@@ -142,6 +155,8 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
         ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : [], preset);
       const left = conditions.map(row => row.name).filter(name => immune || !suppress.includes(name));
       parts.push(`${immune ? "Immune to " : ""}${left.length ? list.format(left.map(titleCase)) : preset?.name ?? use.name}`);
+      const maximum = exact && !immune && preset && maximumOutcome(preset, member, board);
+      if (maximum) parts.push(maximum);
       if (isGm && !immune && left.some(name => isIncapacitatingCondition({ name }))) {
         const stopped = board.effects?.applications.filter(app => app.source === member.instanceId
           && app.recipients.some(row => endings(app, row).includes("sourceIncapacitated")));

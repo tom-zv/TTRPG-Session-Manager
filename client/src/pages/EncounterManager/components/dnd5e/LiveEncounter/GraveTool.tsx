@@ -3,7 +3,7 @@ import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { FiX } from "react-icons/fi";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { forecastChange } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { getVitalStatus } from "../Shared/DnD5eEntityRow/vitalStatus.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
@@ -99,7 +99,7 @@ export function GraveTool({ desk, entities, canMutate, selectedId, pinned, toggl
           </button>
           {id === selectedId && <button type="button" className={styles.quiet} aria-pressed={!!pinned} title={pinned ? "Unpin from inspector" : "Pin in inspector"}
             aria-label={`${pinned ? "Unpin" : "Pin"} ${name}`} onClick={togglePin}>{pinned ? <BsPinAngleFill aria-hidden="true" /> : <BsPinAngle aria-hidden="true" />}</button>}
-          <div className={styles.hp}>{member.currentHp} <span>/ {member.maxHp} HP{member.tempHp > 0 && ` + ${member.tempHp} temp`}</span></div>
+          <div className={styles.hp}>{member.currentHp} <span>/ {fullHpOf(member)} HP{member.tempHp > 0 && ` + ${member.tempHp} temp`}</span></div>
           {canMutate && (removing === id
             ? <InlineConfirm label="Remove from encounter?" confirmLabel={`Permanently remove ${name} from this encounter`}
               onConfirm={() => { setRemoving(undefined); remove(id); }} onCancel={() => {
@@ -147,11 +147,11 @@ function RestoreForm({ desk, draft, name }: { desk: GraveDesk; draft: NonNullabl
     const board = rosterState({ ...judged, entityStates: judged.entities });
     return returnText(board, forecastChange(board, { type: "restore", instanceId: id }, boardFacts(judged.entities)), id);
   }, [judged, id]);
-  const { maxHp, currentHp } = member;
-  const hp = restoredHp(value, maxHp);
-  const hint = hp === null ? /^\d+$/.test(value.trim()) ? `Maximum ${maxHp} HP. Change maximum HP separately.` : `Enter a whole number from 0 to ${maxHp}.`
+  const { currentHp } = member, fullHp = fullHpOf(member);
+  const hp = restoredHp(value, fullHp);
+  const hint = hp === null ? /^\d+$/.test(value.trim()) ? `Maximum ${fullHp} HP. Change maximum HP separately.` : `Enter a whole number from 0 to ${fullHp}.`
     : hp === 0 ? "Returns Down at 0 HP." : currentHp > hp ? `HP will drop from ${currentHp} to ${hp}.` : `Returns with ${hp} HP.`;
-  const presets = [["0", 0], ["1", 1], ["Half", Math.ceil(maxHp / 2)], ["Full", maxHp]] as const;
+  const presets = [["0", 0], ["1", 1], ["Half", Math.ceil(fullHp / 2)], ["Full", fullHp]] as const;
   const sending = status === "sending";
   return <div className={styles.details}>
     <p aria-live="polite">{returning ? <>{"both" in returning ? <strong>{returning.first}</strong> : returning.first} {returning.why}</> : "This return is not possible on the current board."}</p>

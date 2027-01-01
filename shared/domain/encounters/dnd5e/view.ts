@@ -6,6 +6,7 @@
  * are applied by the client only: every client receives the full encounter state, and these
  * functions decide what to draw. They are a table convenience, not a secrecy boundary.
  */
+import { fullHpOf, type DnD5eEntity } from "./entity.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { currentSlot } from "./combat/turnSlots.js";
 import { isCounter } from "./combat/turnSpends.js";
@@ -312,7 +313,7 @@ export const HP_STATUS_LABEL: Record<HpStatus, string> = {
   down: "Down",
 };
 
-export function getHpStatus(entity: { currentHp: number; maxHp: number }): HpStatus {
+export function getHpStatus(entity: Pick<DnD5eEntity, "currentHp" | "maxHp" | "fullHp">): HpStatus {
   if (entity.currentHp <= 0) return "down";
-  return entity.currentHp * 2 <= entity.maxHp ? "bloodied" : "healthy";
+  return entity.currentHp * 2 <= fullHpOf(entity) ? "bloodied" : "healthy";
 }

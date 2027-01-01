@@ -1,4 +1,6 @@
+import { fullHpOf } from "shared/domain/encounters/dnd5e/entity.js";
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
+import { FullHp } from "src/pages/Compendium/components/ArmorCard/HpCard.js";
 import { flipSpend, isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { UseActionEditor } from "../UseAction/UseActionEditor.js";
 import { InDrawer } from "../UseAction/Panel.js";
@@ -420,7 +422,7 @@ function PlayerVitalsForm({ controller, board, targets, titled, onHealing }: {
   const old = row?.old ?? 0;
   // Whether to lower the balance was chosen on one that was not kept.
   const again = !!draft.again?.length;
-  const tooHigh = current && !!member && parsed !== null && parsed > member.maxHp;
+  const tooHigh = current && !!member && parsed !== null && parsed > fullHpOf(member);
   const crossing = current && next === 0 && old > 0;
   const confirmed = crossing && !!row?.reviewed;
   const lapsed = !!member && draft.lapsed?.includes(member.instanceId);
@@ -468,13 +470,13 @@ function PlayerVitalsForm({ controller, board, targets, titled, onHealing }: {
       </fieldset>}
       {again && !failed && <p role="alert">Your choice about the balance could not be kept. Choose it again.</p>}
       {!eligible && <p role="alert">{current ? "Current HP" : "Temporary HP"} can be changed for one character you run with exact HP.</p>}
-      {tooHigh && member && <p role="alert">At most {member.maxHp} HP.</p>}
+      {tooHigh && member && <p role="alert">At most {fullHpOf(member)} HP.</p>}
       {member && eligible && next !== undefined && !tooHigh && <p className={styles.result}>
         {name} · {current ? `${old} → ${next} HP` : next === 0 && old > 0 ? `Temporary HP ${old} → cleared`
           : next === old && parsed !== null && parsed < old ? `Keeps ${old} temporary HP, the higher balance`
           : `Temporary HP ${old} → ${next}`}
       </p>}
-      {lapsed && member && !failed && <p role="status">{name}’s HP changed to {member.currentHp}/{member.maxHp}{member.tempHp > 0 && ` + ${member.tempHp} temp`}. Your choice was cleared, choose again.</p>}
+      {lapsed && member && !failed && <p role="status">{name}’s HP changed to {member.currentHp}/{fullHpOf(member)}{member.tempHp > 0 && ` + ${member.tempHp} temp`}. Your choice was cleared, choose again.</p>}
       {crossing && confirmed && member && <p role="alert">
         This drops {name} to 0 HP. Apply again to confirm. It may start death saves or end concentration.
       </p>}
@@ -516,7 +518,7 @@ export function PublicSummary({ controller, member, phone }: Required<Pick<Props
       </div>
     </div>
     {display === "exact" && <div className={styles.vitals}>
-      <div>{!phone && <span>Hit points</span>}<strong>{member.currentHp} / {member.maxHp}{member.tempHp > 0 && ` (+${member.tempHp} temp)`}</strong></div>
+      <div>{!phone && <span>Hit points</span>}<strong>{member.currentHp} / <FullHp fullHp={fullHpOf(member)} card={member.hpCard} />{member.tempHp > 0 && ` (+${member.tempHp} temp)`}</strong></div>
       <div><span>{phone ? "AC " : "Armor class"}</span><strong><ArmorValue ac={member.ac} card={member.armorCard} /></strong></div>
     </div>}
     {display === "status" && <strong>{HP_STATUS_LABEL[getHpStatus(member)]}</strong>}
