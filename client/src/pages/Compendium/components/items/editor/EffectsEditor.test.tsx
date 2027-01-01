@@ -92,10 +92,9 @@ describe("Item effects in the item editor", () => {
 
     await user.click(fields.getByRole("button", { name: "+ effect" }));
     const armor = popover("Edit effect");
-    expect(armor.getByRole("combobox", { name: "Effect" })).toHaveValue("armorClass");
-    await user.type(armor.getByRole("textbox", { name: "Bonus" }), "1");
+    expect(armor.getByRole("combobox", { name: "Effect" })).toHaveValue("change");
     await user.click(armor.getByRole("button", { name: "Done" }));
-    expect(fields.getByRole("button", { name: "Edit Effect, +1 to Armor Class while equipped" })).toBeVisible();
+    expect(fields.getByRole("button", { name: "Edit Effect, AC +1 while equipped" })).toBeVisible();
 
     await user.click(fields.getByRole("button", { name: "+ effect" }));
     const spell = popover("Edit effect");
@@ -118,7 +117,7 @@ describe("Item effects in the item editor", () => {
     ]);
     const page = await within(await screen.findByLabelText("Item details")).findByRole("article", { name: "Rune Blade" });
     const effects = within(page).getByRole("region", { name: "Effects" });
-    expect(effects).toHaveTextContent("+1 to Armor Class while equipped");
+    expect(effects).toHaveTextContent("AC +1 while equipped");
     expect(effects).toHaveTextContent("Fireball, 3 charges while attuned");
   });
 
@@ -130,14 +129,14 @@ describe("Item effects in the item editor", () => {
 
     await user.click(fields.getByRole("button", { name: "+ effect" }));
     const editor = popover("Edit effect");
-    await user.selectOptions(editor.getByRole("combobox", { name: "Effect" }), "defense");
+    await user.clear(editor.getByRole("textbox", { name: "Number" }));
     await user.click(editor.getByRole("button", { name: "Done" }));
-    expect(editor.getByRole("alert")).toHaveTextContent("Choose a damage type.");
-    expect(editor.getByRole("combobox", { name: "Damage type" })).toHaveAttribute("aria-invalid", "true");
+    expect(editor.getByRole("alert")).toHaveTextContent("Enter a whole number from −30 to 30, but not 0.");
+    expect(editor.getByRole("textbox", { name: "Number" })).toHaveAttribute("aria-invalid", "true");
 
-    await user.selectOptions(editor.getByRole("combobox", { name: "Effect" }), "armorClass");
+    await user.selectOptions(editor.getByRole("combobox", { name: "Effect" }), "abilityScore");
     await user.click(editor.getByRole("button", { name: "Done" }));
-    expect(editor.getByRole("alert")).toHaveTextContent("Armor Class bonus is required.");
+    expect(editor.getByRole("alert")).toHaveTextContent("Ability score is required.");
     await user.click(editor.getByRole("button", { name: "Cancel" }));
     expect(toolbar().getByRole("button", { name: "Save" })).toBeDisabled();
 
@@ -156,14 +155,45 @@ describe("Item effects in the item editor", () => {
     renderItem(bracers);
     const fields = await startEditing("Rune Blade");
 
-    await user.click(fields.getByRole("button", { name: /^Edit Effect, \+2 to Armor Class without armor or a Shield/ }));
+    await user.click(fields.getByRole("button", { name: /^Edit Effect, AC \+2 without armor or a Shield/ }));
     const editor = within(screen.getByRole("dialog", { name: /^Edit Effect/ }));
-    await user.clear(editor.getByRole("textbox", { name: "Bonus" }));
-    await user.type(editor.getByRole("textbox", { name: "Bonus" }), "3");
+    await user.clear(editor.getByRole("textbox", { name: "Number" }));
+    await user.type(editor.getByRole("textbox", { name: "Number" }), "3");
     await user.click(editor.getByRole("button", { name: "Done" }));
     await user.click(toolbar().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].details.effects).toEqual([{ ...bonus, amount: 3 }]);
+  });
+
+  test("a sword gets a bonus to both rolls, cold damage against Fiends, and one save for its bearer", async () => {
+    const user = userEvent.setup();
+    const writes = serveItem(runeBlade);
+    renderItem(runeBlade);
+    const fields = await startEditing("Rune Blade");
+    const add = async (what: string, fill: (editor: ReturnType<typeof popover>) => Promise<void>) => {
+      await user.click(fields.getByRole("button", { name: "+ effect" }));
+      const editor = popover("Edit effect");
+      await user.selectOptions(editor.getByRole("combobox", { name: "What changes" }), what);
+      await fill(editor);
+      await user.click(editor.getByRole("button", { name: "Done" }));
+    };
+    await add("Attack rolls", editor => user.click(editor.getByRole("checkbox", { name: "The same for its damage" })));
+    await add("Damage", async editor => {
+      await user.clear(editor.getByRole("textbox", { name: "Number or dice" }));
+      await user.type(editor.getByRole("textbox", { name: "Number or dice" }), "1d6");
+      await user.selectOptions(editor.getByRole("combobox", { name: "Damage type" }), "Cold");
+      await user.type(editor.getByRole("textbox", { name: "Only when, in your own words" }), "against Fiends");
+      expect(editor.getByText("Damage +1d6 Cold with this weapon, against Fiends")).toBeVisible();
+    });
+    await add("Saving throws", editor => user.selectOptions(editor.getByRole("combobox", { name: "Only for" }), "Constitution"));
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    const only = { with: ["this"] };
+    expect(writes[0].details.effects).toEqual([
+      { kind: "add", to: "attack", amount: 1, only }, { kind: "add", to: "damage", amount: 1, only },
+      { kind: "add", to: "damage", amount: { count: 1, sides: 6 }, only, type: "cold", when: "against Fiends" },
+      { kind: "add", to: "save", amount: 1, only: { abilities: ["con"] } },
+    ]);
   });
 
   test("editing a spell's cost keeps the save DC and attack bonus its item prints", async () => {

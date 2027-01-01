@@ -1180,9 +1180,9 @@ describe("Item effects on gear rows", () => {
       { inventoryEdit: makeInventoryEdit(async replacement => void saves.push(replacement)) });
     expect(row("Belt")).toHaveTextContent("When equipped: +2 to Monk save DC");
     expect(row("Tattoo")).toHaveTextContent("When attuned: Eldritch Maul once per dawn");
-    expect(row("Wraps")).toHaveTextContent("Adds +3 to attack rolls");
+    expect(row("Wraps")).toHaveTextContent("Gives Attack +3 with an Unarmed Strike");
     // Ammunition works from the bag.
-    expect(row("+1 Arrows")).toHaveTextContent("Adds +1 to attack rolls");
+    expect(row("+1 Arrows")).toHaveTextContent("Gives Attack +1 with a ranged weapon, fired with it");
     expect(within(row("+1 Arrows")).queryByRole("button", { name: /^Equip/ })).not.toBeInTheDocument();
     expect(within(row("Odd ring")).queryByRole("button", { name: "Equip Odd ring" })).not.toBeInTheDocument();
     await user.click(within(row("Belt")).getByRole("button", { name: "Equip Belt" }));
@@ -1192,10 +1192,10 @@ describe("Item effects on gear rows", () => {
 
   test("the contributes line names each active bonus, says what waits for equipping, and a hidden item says nothing", () => {
     renderGear(effectsSheet([runeBlade(), cloak, hiddenRing]));
-    expect(row("Cloak of Protection")).toHaveTextContent("Adds +1 to Armor Class · +1 to saving throws");
-    expect(row("Rune Blade")).toHaveTextContent("When equipped: +1 to attack and damage rolls");
-    expect(within(row("Rune Blade")).queryByText(/^Adds/)).not.toBeInTheDocument();
-    expect(row("Odd ring")).not.toHaveTextContent(/Adds|When equipped|When attuned/);
+    expect(row("Cloak of Protection")).toHaveTextContent("Gives AC +1 · +1 to saving throws");
+    expect(row("Rune Blade")).toHaveTextContent("When equipped: Attack and damage +1 with this weapon");
+    expect(within(row("Rune Blade")).queryByText(/^Gives/)).not.toBeInTheDocument();
+    expect(row("Odd ring")).not.toHaveTextContent(/Gives|When equipped|When attuned/);
     // Read-only viewers see the effects too, without the equip control.
     expect(within(row("Rune Blade")).queryByRole("button", { name: "Equip Rune Blade" })).not.toBeInTheDocument();
   });
@@ -1204,7 +1204,7 @@ describe("Item effects on gear rows", () => {
     const user = userEvent.setup();
     const sheet = effectsSheet([runeBlade({ equipped: true })]);
     const { recorder } = renderGear(sheet);
-    expect(row("Rune Blade")).toHaveTextContent("Adds +1 to attack and damage rolls");
+    expect(row("Rune Blade")).toHaveTextContent("Gives Attack and damage +1 with this weapon");
 
     await user.click(within(row("Rune Blade")).getByRole("button", { name: "Add attack: Rune Blade" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -1379,13 +1379,13 @@ describe("Item effects on gear rows", () => {
       sheet: stored, refresh: () => stored, providers: { user: { id: 2, username: "player", isGm: false, createdAt: "", lastLogin: "" } },
     });
     await waitFor(() => expect(recorder.refreshes).toBe(1));
-    expect(row("Odd ring")).not.toHaveTextContent(/Adds/);
+    expect(row("Odd ring")).not.toHaveTextContent(/Gives/);
 
     stored = effectsSheet([shown]);
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     try {
       act(() => void document.dispatchEvent(new Event("visibilitychange")));
-      await waitFor(() => expect(inventory()).toHaveTextContent("Adds +1 to Armor Class"));
+      await waitFor(() => expect(inventory()).toHaveTextContent("Gives AC +1"));
     } finally {
       visibility.mockRestore();
     }

@@ -1,10 +1,11 @@
 import React from "react";
 import { ITEM_LIMITS, ITEM_SPELL_TIMINGS, type ItemEffect, type ItemEffectRequirement } from "shared/domain/dnd5e/item.js";
-import { NUMBER_NAMES, STAT_CHANGE_LIMITS, WORN_NEEDS, WORN_TEXT } from "shared/domain/dnd5e/statChange.js";
+import { CHANGE_HOSTS, type ChangeHost } from "shared/domain/dnd5e/changeForm.js";
+import type { ChangeIssue } from "shared/domain/dnd5e/statChange.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
+import { ChangeFields } from "../../changes/ChangeFields.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
 import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
-import { speedChangeText } from "shared/domain/dnd5e/statChange.js";
 import { Field, PopoverForm } from "../../sheetEditor/PopoverForm.js";
 import { SpellSearch } from "../../sheetEditor/SpellSearch.js";
 import { RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
@@ -13,18 +14,17 @@ import { describeEffect, effectRequirement, EFFECT_REQUIREMENT_TEXT } from "../i
 import { useActiveItemEdit } from "./ItemEditContext.js";
 import {
   EFFECT_KIND_OPTIONS,
-  EFFECT_MODES,
   REQUIREMENT_OPTIONS,
-  SPEED_MODES,
+  SCORE_MODES,
   blankEffectForm,
   effectIssueField,
   effectToForm,
   formToEffects,
   placeEffect,
-  withKind,
   type EffectForm,
   type EffectFormKind,
 } from "./model/effects.js";
+import browser from "../../browser/Browser.module.css";
 import styles from "../Items.module.css";
 import effectStyles from "./Effects.module.css";
 
@@ -45,9 +45,6 @@ const COST_OPTIONS = [
   { value: "perRest", label: "uses per rest" },
   { value: "atWill", label: "at will" },
 ];
-
-const AMOUNT_OPTIONS = [{ value: "", label: "a number" }, ...Object.entries(NUMBER_NAMES).map(([value, label]) => ({ value, label: `the ${label}` }))];
-const WORN_OPTIONS = [{ value: "", label: "whatever is worn" }, ...WORN_NEEDS.map(value => ({ value, label: WORN_TEXT[value] }))];
 
 const TIMING_OPTIONS = [{ value: "", label: "as the spell says" }, ...ITEM_SPELL_TIMINGS.map(value => ({ value, label: value }))];
 const CONCENTRATION_OPTIONS = [{ value: "spell", label: "as the spell says" }, { value: "none", label: "not needed" }];
@@ -77,8 +74,10 @@ const NumberInput: React.FC<{ id: string; value: string; onChange: (value: strin
   <input id={id} inputMode="numeric" value={value} placeholder={placeholder} aria-invalid={invalid || undefined} onChange={event => onChange(event.target.value)} />
 );
 
-/** The fields of one kind of effect. `errors` is keyed by the validator's field (`value`, `cost.amount`). */
-const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Partial<EffectForm>) => void; onEscape: () => void }> = (
+const byLabel = (kind: "damageType" | "condition") => Object.fromEntries(termOptions(kind).map(({ value, label }) => [value, label]));
+
+/** The fields of what only an item has: an ability score or a spell. `errors` is keyed by the validator's field (`value`, `cost.amount`). */
+const OwnFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Partial<EffectForm>) => void; onEscape: () => void }> = (
   { form, errors, set, onEscape },
 ) => {
   const [spellQuery, setSpellQuery] = useEditorState("effect.spellQuery", "");
@@ -87,99 +86,20 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
       {id => <NumberInput id={id} value={String(form[key] ?? "")} invalid={key in errors} placeholder={placeholder} onChange={value => set({ [key]: value })} />}
     </Field>
   );
-  const mode = (label: string) => (
-    <Field label={label}>
-      {id => <Select id={id} value={form.mode} options={EFFECT_MODES[form.kind] ?? []} invalid={"mode" in errors} onChange={value => set({ mode: value })} />}
-    </Field>
-  );
   switch (form.kind) {
-    case "armorClass":
-      return (
-        <>
-          {mode("Type")}
-          {form.mode === "add" && (
-            <Field label="Amount">
-              {id => <Select id={id} value={form.of} options={AMOUNT_OPTIONS} onChange={value => set({ of: value as EffectForm["of"] })} />}
-            </Field>
-          )}
-          {(form.mode !== "add" || !form.of) && number("value", form.mode === "add" ? "Bonus" : "Armor Class")}
-          {form.mode === "base" && number("dexCap", "Maximum Dexterity bonus", "no limit")}
-          {form.mode !== "atLeast" && (
-            <Field label="Armor">
-              {id => <Select id={id} value={form.needs} options={WORN_OPTIONS} onChange={value => set({ needs: value as EffectForm["needs"] })} />}
-            </Field>
-          )}
-          {form.mode === "add" && (
-            <Field label="Only when">
-              {id => <input id={id} value={form.when} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text} aria-invalid={"when" in errors || undefined}
-                onChange={event => set({ when: event.target.value })} />}
-            </Field>
-          )}
-        </>
-      );
-    case "attack":
-      return (
-        <>
-          {number("attackBonus", "Attack bonus", "none")}
-          {number("damageBonus", "Damage bonus", "none, a number or 2d6")}
-          <Field label="Damage type">
-            {id => <Select id={id} value={form.damageType} prompt="as the attack" options={termOptions("damageType")} onChange={value => set({ damageType: value })} />}
-          </Field>
-          <Field label="Only when">
-            {id => <input id={id} value={form.when} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text} aria-invalid={"when" in errors || undefined}
-              onChange={event => set({ when: event.target.value })} />}
-          </Field>
-        </>
-      );
-    case "initiative":
-    case "saves":
-    case "abilityChecks":
-    case "spellAttack":
-    case "spellDc":
-      return number("bonus", "Bonus");
-    case "hitPoints":
-      return number("value", "Hit Points", form.byLevel ? "the character's level" : undefined);
+    case "change":
+      return null;
     case "abilityScore":
       return (
         <>
           <Field label="Ability">
             {id => <Select id={id} value={form.ability} options={ABILITY_OPTIONS} invalid={"ability" in errors} onChange={value => set({ ability: value })} />}
           </Field>
-          {mode("Type")}
+          <Field label="Type">
+            {id => <Select id={id} value={form.mode} options={SCORE_MODES} invalid={"mode" in errors} onChange={value => set({ mode: value })} />}
+          </Field>
           {number("value", form.mode === "set" ? "Score" : "Bonus")}
           {form.mode === "bonus" && number("max", "Maximum score", "30")}
-        </>
-      );
-    case "defense": {
-      const condition = form.mode === "conditionImmune";
-      return (
-        <>
-          {mode("Type")}
-          <Field label={condition ? "Condition" : "Damage type"}>
-            {id => (
-              <Select
-                id={id}
-                value={form.value}
-                prompt={condition ? "Choose a condition" : "Choose a damage type"}
-                options={termOptions(condition ? "condition" : "damageType")}
-                invalid={"value" in errors}
-                onChange={value => set({ value })}
-              />
-            )}
-          </Field>
-        </>
-      );
-    }
-    case "speed":
-      if (form.keptSpeed && (form.keptSpeed.kind !== "gives" || typeof form.keptSpeed.amount !== "number")) return <p>{speedChangeText(form.keptSpeed)}</p>;
-      return (
-        <>
-          <Field label="Movement">
-            {id => <select id={id} value={form.mode} onChange={event => set({ mode: event.target.value })}>
-              {SPEED_MODES.map(mode => <option key={mode}>{mode}</option>)}
-            </select>}
-          </Field>
-          {number("value", "Speed (ft.)")}
         </>
       );
     case "spell":
@@ -236,12 +156,11 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
 /** The validator's field for each form value, so a message marks the right input. */
 const ERROR_KEYS: Record<string, keyof EffectForm> = {
   "cost.amount": "costAmount",
-  amount: "value",
-  base: "value",
   "cost.uses": "costUses",
   "cost.rest": "costRest",
   name: "spellName",
   source: "spellSource",
+  attackBonus: "spellAttack",
 };
 
 /**
@@ -258,6 +177,8 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
     setForm(current => ({ ...current, ...patch }));
     setErrors({});
   };
+  // A bonus to hit from a weapon is that weapon's, from a ring it is for every attack.
+  const host: ChangeHost = /weapon|staff|ammunition/i.test(edit.draft.category ?? "") ? CHANGE_HOSTS.carried : { ...CHANGE_HOSTS.carried, weapon: "picked" };
   const itemDefault = EFFECT_REQUIREMENT_TEXT[edit.draft.requiresAttunement ? "attuned" : "equipped"];
   const limitReached = existing === undefined && effects.length >= ITEM_LIMITS.effects;
   const apply = () => {
@@ -270,9 +191,7 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
     if (!placed.ok) {
       setErrors(Object.fromEntries(placed.issues.map(issue => {
         const field = effectIssueField(issue.path);
-        const row = rows[Number(issue.path.split(".")[2]) - (index ?? effects.length)];
-        const own = form.kind === "attack" ? row && "to" in row && row.to === "damage" ? "damageBonus" : "attackBonus" : ["spellAttack", "spellDc", "abilityChecks", "saves", "initiative"].includes(form.kind) ? "bonus" : undefined;
-        return [field === "amount" && own || (form.kind === "spell" && field === "attackBonus" ? "spellAttack" : ERROR_KEYS[field] ?? field), issue.message];
+        return [form.kind === "change" ? field : ERROR_KEYS[field] ?? field, issue.message];
       })));
       return false;
     }
@@ -281,17 +200,28 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
     return !problem;
   };
   const messages = [...new Set(Object.values(errors))];
+  const issues: ChangeIssue[] = Object.entries(errors).flatMap(([path, message]) => path ? [{ path, message }] : []);
   return (
     <PopoverForm onApply={apply} error={messages.length > 0 ? messages.join(" ") : null}>
       <Field label="Effect">
         {id => (
           <Select id={id} value={form.kind} options={EFFECT_KIND_OPTIONS} onChange={kind => {
-            setForm(current => withKind(current, kind as EffectFormKind));
-            setErrors({});
+            set({ kind: kind as EffectFormKind });
           }} />
         )}
       </Field>
-      <KindFields form={form} errors={errors} set={set} onEscape={() => edit.close(true)} />
+      {form.kind === "change" ? (
+        <>
+          <ChangeFields row={form.row} host={host} issues={issues} change={row => set({ row })}
+            defenses={{ types: byLabel("damageType"), conditions: byLabel("condition") }} />
+          {existing === undefined && form.row.to === "attack" && (
+            <label className={browser.toggle}>
+              <input type="checkbox" checked={form.damageToo} onChange={event => set({ damageToo: event.target.checked })} />
+              The same for its damage
+            </label>
+          )}
+        </>
+      ) : <OwnFields form={form} errors={errors} set={set} onEscape={() => edit.close(true)} />}
       <Field label="Counts">
         {id => (
           <Select

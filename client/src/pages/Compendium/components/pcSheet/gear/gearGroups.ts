@@ -1,5 +1,5 @@
 import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffect, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
-import { isArmorChange, isHitChange } from "shared/domain/dnd5e/statChange.js";
+import { isArmorChange, isHitChange, joinHitTexts } from "shared/domain/dnd5e/statChange.js";
 import { castingItemScope } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
@@ -8,7 +8,7 @@ import { pcUntrainedArmor } from "shared/domain/encounters/dnd5e/pcArmorTraining
 import { pcArmorWearer } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import type { PcSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
-import { describeEffect, effectRequirement, joinRolls } from "../../items/itemFormat.js";
+import { describeEffect, effectRequirement } from "../../items/itemFormat.js";
 
 export type GearGroupBy = "carried" | "type" | "rarity" | "flat";
 export type GearSortBy = "name" | "order";
@@ -103,7 +103,7 @@ export function gearContributions(row: PcInventoryRow, { build, calculated }: Pi
   if (!row.equipped && worn && pcUntrainedArmor(build, [{ ...row, equipped: true }])) {
     waiting.push({ needs: "equipped", text: "No spellcasting, Disadvantage on Strength and Dexterity D20 Tests" });
   }
-  return { active: joinRolls(active), waiting: joinRolls(waiting) };
+  return { active: joinHitTexts(active), waiting: joinHitTexts(waiting) };
 }
 
 const STACKABLE_CATEGORIES = new Set(["potion", "scroll", "ammunition"]);

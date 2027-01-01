@@ -992,8 +992,8 @@ describe("Reset to official", () => {
     const dialog = await openItemAction(await card("Ring of Protection"), "Reset to official…", "Reset Ring of Protection to official?");
     const effects = (await within(dialog).findByRole("rowheader", { name: "Details › Effects" })).closest("tr")!;
     const [now, officially] = within(effects).getAllByRole("cell");
-    expect(now).toHaveTextContent(/^\+2 to Armor Class while attuned$/);
-    expect(officially).toHaveTextContent(/^\+1 to Armor Class while attuned$/);
+    expect(now).toHaveTextContent(/^AC \+2 while attuned$/);
+    expect(officially).toHaveTextContent(/^AC \+1 while attuned$/);
   });
 });
 

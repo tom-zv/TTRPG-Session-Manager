@@ -399,10 +399,16 @@ export function rollChangeText({ to, amount, only: limits, when, reach, rank, pe
 export const hitPointChangeText = ({ amount, current }: HitPointChange): string =>
   `Hit Point maximum${current ? " and current Hit Points" : ""} ${typeof amount === "object" && "of" in amount ? "+ character level" : hitAmountText(amount)}`;
 
+/** The same bonus to attack and damage rolls is one line to read, though each roll has a row of its own. */
+export function joinHitTexts<Line extends { text: string }>(lines: readonly Line[]): Line[] {
+  const pair = (line?: Line, next?: Line) => !!line?.text.startsWith("Attack ") && next?.text === line.text.replace("Attack", "Damage");
+  return lines.flatMap((line, at) => pair(lines[at - 1], line) ? [] : pair(line, lines[at + 1]) ? [{ ...line, text: line.text.replace("Attack", "Attack and damage") }] : [line]);
+}
+
 /** One phrase for each kind of change: "AC +2", "Resistance to Cold and Fire damage", "Immunity to Frightened". */
 export function statChangeTexts(changes: readonly StatChange[] = []): string[] {
   const defenses = changes.filter(isDefenseChange);
-  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...changes.filter(isRollChange).map(rollChangeText), ...changes.filter(isHitPointChange).map(hitPointChangeText), ...changes.filter(isSpeedChange).map(speedChangeText), ...DEFENSE_MODES.flatMap(mode => {
+  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...joinHitTexts(changes.filter(isHitChange).map(row => ({ text: hitChangeText(row) }))).map(({ text }) => text), ...changes.filter(isRollChange).map(rollChangeText), ...changes.filter(isHitPointChange).map(hitPointChangeText), ...changes.filter(isSpeedChange).map(speedChangeText), ...DEFENSE_MODES.flatMap(mode => {
     const values = defenses.filter(row => row.mode === mode).map(row => row.value);
     if (!values.length) return [];
     return `${WORDS[mode]} ${mode === "conditionImmune" ? and.format(values.map(capitalize)) : damageText(values)}`;

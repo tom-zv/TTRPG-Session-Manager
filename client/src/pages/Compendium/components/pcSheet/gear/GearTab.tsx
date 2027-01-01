@@ -487,7 +487,7 @@ function Charges({ row }: { row: PcInventoryRow }) {
 }
 
 /**
- * What the row adds to the sheet now ("+1 to Armor Class"), what waits for equipping or attuning, and
+ * What the row adds to the sheet now ("AC +1"), what waits for equipping or attuning, and
  * its weapon's suggested attack with "Add attack", which puts it into the build's attacks. A copy added
  * before attacks followed their item, or from the item the row was linked to before, says how it differs and can be brought up
  * to date.
@@ -526,7 +526,7 @@ function RowRules({ row }: { row: PcInventoryRow }) {
     <div className={styles.rowRules}>
       {active.length > 0 && (
         <p className={styles.contributes}>
-          <span className={styles.rulesLabel}>Adds</span>{" "}
+          <span className={styles.rulesLabel}>Gives</span>{" "}
           {active.map((entry, index) => (
             <span key={index} className={styles.contribution} data-overruled={entry.overruled || undefined}>
               {index > 0 && " · "}
