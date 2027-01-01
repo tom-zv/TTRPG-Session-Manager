@@ -13,12 +13,11 @@ import { PALADIN_GRANTS } from "shared/domain/encounters/dnd5e/pcPaladin/traits.
 import { PC_MONK_RULES } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { WARCRAFT_RULES } from "shared/DTO/pcSheets/warcraft.js";
 import { WIZARD_RULES } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
-import { isPcRollTarget } from "shared/domain/encounters/dnd5e/pcRollBonuses.js";
 import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import { validateFeatureUses } from "shared/domain/dnd5e/featureUse.js";
-import { validArmorChange, validHitChange } from "shared/domain/dnd5e/statChange.js";
+import { validArmorChange, validHitChange, validRollChange } from "shared/domain/dnd5e/statChange.js";
 import { SPELL_CASTING_UNITS, SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
@@ -27,7 +26,7 @@ import {
   PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcAbilityMinimums, type PcCatalogMetadata, type PcCatalogTableColumn,
   type PcCatalogOptionInput, type PcCatalogReplaceInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
   type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcCatalogSpellList, type PcCatalogSuggestion,
-  type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput, PC_ROLL_BONUS_VALUES, type PcRollBonus, type PcCatalogPoolRule,
+  type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput, type PcCatalogPoolRule,
 } from "./types.js";
 
 export const PC_CATALOG_LIMITS = {
@@ -154,22 +153,6 @@ const poolRuleBySpell = object<Extract<PcCatalogPoolRule, { spell: string }>>({
 });
 const checkPcPoolRule: Check = (value, path) =>
   typeof value === "object" && value !== null && "resourceKey" in value ? poolRuleByKey(value, path) : poolRuleBySpell(value, path);
-const rollBonusShape = object<PcRollBonus>({
-  id: ruleId, value: oneOf(...PC_ROLL_BONUS_VALUES), amount: optional(integer(1, 99)), minimum: optional(integer(0, 1)),
-  to: list(matches(isPcRollTarget, "Expected a save, check, skill, initiative or passive score."), 1),
-});
-/** Refuse a bonus the sheet could not read back from its mark, or that would add nothing. */
-const rollBonus: Check = (value, path) => {
-  const problem = rollBonusShape(value, path);
-  if (problem) return problem;
-  const { id, value: from, amount, to } = value as PcRollBonus;
-  if (id.includes(":")) return issue(`${path}.id`, "A bonus id cannot contain a colon.");
-  if ((from === "flat" || from === "attunedItems") && amount === undefined) return issue(`${path}.amount`, "Expected an amount.");
-  // A passive score already has the proficiency of its check.
-  if (from === "proficiency" && to.includes("passive.perception")) return issue(`${path}.to`, "A passive score takes proficiency from its check.");
-  return undefined;
-};
-
 const featureUses: Check = (value, path) => {
   const checked = validateFeatureUses(value, path);
   return checked.ok ? undefined : checked.issues[0];
@@ -207,7 +190,7 @@ const metadata = object<PcCatalogMetadata>({
   sizes: optional(list(label)),
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
   hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
-  changes: optional(list(object({ row: (value, path) => validArmorChange(value) || validHitChange(value) ? undefined : issue(path, "Expected a change of Armor Class, attacks or damage."), branch: optional(branch) }), 1)),
+  changes: optional(list(object({ row: (value, path) => validArmorChange(value) || validHitChange(value) || validRollChange(value) ? undefined : issue(path, "Expected a change of Armor Class, a roll or a DC."), branch: optional(branch) }), 1)),
   mediumArmorDexterity: optional(integer(3, 10)),
   armorFormulas: optional(list(object({
     id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),
@@ -240,10 +223,8 @@ const metadata = object<PcCatalogMetadata>({
   unarmedRules: optional(list(oneOf(...PC_UNARMED_RULES), 1)),
   unarmedBranches: optional(object(Object.fromEntries(PC_UNARMED_RULES.map(rule => [rule, optional(branch)])))),
   unarmoredMovementByLevel: optional(byLevel(distance)),
-  initiative: optional(oneOf("proficiency", "plusFive")),
   jackOfAllTrades: optional(oneOf("skills", "skillsAndInitiative")),
   toolExpertise: optional(oneOf(true)),
-  rollBonuses: optional(list(rollBonus, 1)),
   attunementLimit: optional(integer(1, PC_LIMITS.combatBonus)),
   arcaneRecovery: optional(flag),
   consumes: optional(list(object({ resourceKey: ruleId, amount: count }), 1)),

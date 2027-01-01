@@ -121,9 +121,9 @@ describe("a feature and a spell that use a built-in pool the change takes away",
 
 describe("initiative, Jack of All Trades and movement go with their accepted owner (08)", () => {
   const sheet = (build: PcBuild, of = entity) => calculatePcSheet(of, build, initialPcPlayState());
-  const alert = option(801, "feat", "Alert", { source: "XPHB", metadata: { initiative: "proficiency" } });
-  const alert2014 = option(802, "feat", "Alert", { source: "PHB", metadata: { initiative: "plusFive" } });
-  const harengon = option(803, "species", "Harengon", { metadata: { speeds: { walk: 30 }, initiative: "proficiency" } });
+  const alert = option(801, "feat", "Alert", { source: "XPHB", metadata: { changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } });
+  const alert2014 = option(802, "feat", "Alert", { source: "PHB", metadata: { changes: [{ row: { kind: "add", to: "initiative", amount: 5, rule: "alert" } }] } });
+  const harengon = option(803, "species", "Harengon", { metadata: { speeds: { walk: 30 }, changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } });
   const owlin = option(804, "species", "Owlin", { metadata: { speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] } });
   const jack = option(805, "classFeature", "Jack of All Trades", { level: 2, metadata: { jackOfAllTrades: "skills" } });
   const table = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
@@ -135,9 +135,9 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
 
   test("XPHB Alert and Harengon each mark their owner; proficiency counts once and goes with the last owner", () => {
     const species = acquire(harengon, withSpecies(harengon), slow).build;
-    expect(species.species?.applied).toEqual(["speed.walk.30", "effect.initiative=proficiency"]);
+    expect(species.species?.applied).toEqual(["speed.walk.30", 'effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}']);
     const both = acquire(alert, species, { characterLevel: 1 }).build;
-    expect(featOf(both, alert).source.applied).toEqual(["effect.initiative=proficiency"]);
+    expect(featOf(both, alert).source.applied).toEqual(['effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}']);
     // DEX 14 and proficiency +2: one rank, never two.
     expect(sheet(both).initiative).toMatchObject({ rank: "proficient", total: 4 });
     const withoutFeat = { ...both, features: both.features.filter(feature => feature.source.catalogId !== alert.id) };
@@ -151,8 +151,8 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
     const build = acquire(alert2014, { ...withClass(classOf({ level: 1 })), initiative: { adjustment: 1 } }, { characterLevel: 1 }).build;
     expect(sheet(build).initiative).toMatchObject({ granted: 5, adjustment: 1, total: 8 });
     const ref = `feature:${featOf(build, alert2014).id}` as const;
-    const reprinted = refreshPcOrigin(build, ref, { ...alert2014, revision: 2, metadata: { initiative: "proficiency" } })!;
-    expect(featOf(reprinted, alert2014).source.applied).toEqual(["effect.initiative=proficiency"]);
+    const reprinted = refreshPcOrigin(build, ref, { ...alert2014, revision: 2, metadata: { changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } })!;
+    expect(featOf(reprinted, alert2014).source.applied).toEqual(['effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}']);
     expect(sheet(reprinted).initiative).toMatchObject({ rank: "proficient", adjustment: 1, total: 5 });
     expect(featOf(refreshPcOrigin(build, ref, { ...alert2014, revision: 3, metadata: {} })!, alert2014).source.applied).toBeUndefined();
   });
@@ -204,7 +204,7 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
     const species = { ...taken.species!, catalogRevision: 1 };
     const held = { ...taken, species };
     // Revision 2 drops the flight, grants initiative and raises the walk: the player takes only the new walk.
-    const revised = { ...owlin, revision: 2, metadata: { speeds: { walk: 35 }, initiative: "proficiency" as const } };
+    const revised = { ...owlin, revision: 2, metadata: { speeds: { walk: 35 }, changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } as const }] } };
     const context = { build: held, entity: { ...entity, speeds: { walk: 30 } }, characterLevel: 1 };
     const walk = resolveAcquirePlan(revised, context).lines.filter(line => line.key === `${owlin.id}:speed:walk`);
     expect(walk).toHaveLength(1);
@@ -219,7 +219,7 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
     expect(applyAcquireLines(free, context, relation, data).build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly"]);
     // The explicit refresh reconciles the revision and the marks together, and offers nothing it dropped silently.
     const refreshed = refreshPcOrigin(next.build, "species", revised)!;
-    expect(refreshed.species).toMatchObject({ catalogRevision: 2, applied: ["speed.walk.35", "effect.initiative=proficiency"] });
+    expect(refreshed.species).toMatchObject({ catalogRevision: 2, applied: ["speed.walk.35", 'effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}'] });
     expect(sheet(refreshed, { ...entity, ...next.entity })).toMatchObject({ speeds: { walk: 35 }, initiative: { rank: "proficient" } });
   });
 

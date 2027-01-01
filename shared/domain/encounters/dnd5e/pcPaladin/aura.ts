@@ -18,12 +18,13 @@ export const auraActive = (paladin: Paladin, sheet: PcSheet) => !!paladin.traits
 /** Applied to the in-memory sheet calculation. A sleeping PC's permanent stat block stays intact. */
 export function applyPaladinAuras(build: PcBuild, conditions: PaladinConditions, effects: PcGrantedEffects) {
   const paladin = paladinOf(build);
-  if (!paladin || !effects.bonuses) return;
+  if (!paladin) return;
   const active = !incapacitated(conditions);
-  effects.bonuses = effects.bonuses.filter(bonus => {
-    if (bonus.id === "aura-of-protection") return active && !!paladin.traits.protection;
-    if (bonus.id === "aura-of-the-sentinel") return active && !!paladin.traits.sentinelAura;
-    return true;
+  for (const change of effects.changes ?? []) change.rows = change.rows.flatMap(row => {
+    if (row.to !== "save" && row.to !== "initiative") return [row];
+    const trait = row.rule === "aura-of-protection" ? "protection" : row.rule === "aura-of-the-sentinel" ? "sentinelAura" : undefined;
+    if (!trait) return [row];
+    return active && paladin.traits[trait] ? [{ ...row, reach: auraRadius(paladin) }] : [];
   });
 }
 

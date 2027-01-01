@@ -286,6 +286,8 @@ export function armorChangeText(row: ArmorChange, name = "AC"): string {
 }
 
 export function rollChangeText({ to, amount, only: limits, when, reach, rank, perAttuned }: RollChange): string {
+  if (!limits && !when && !rank && !reach && !perAttuned && (to === "save" || to === "check"))
+    return `${hitAmountText(amount)} to ${to === "save" ? "saving throws" : "ability checks"}`;
   const stat = { save: "Saves", check: "Checks", initiative: "Initiative", dc: "DC" }[to];
   const scope = limits?.purpose && { death: "Death", concentration: "Concentration", passive: "Passive", spell: "Spell", monk: "Monk", druid: "Druid spell" }[limits.purpose];
   const what = [scope, limits?.abilities && or.format(limits.abilities.map(key => ABILITY_SHORT[key])), limits?.skills && or.format(limits.skills.map(capitalize)), limits?.picked && "Chosen skill", stat].filter(Boolean).join(" ");

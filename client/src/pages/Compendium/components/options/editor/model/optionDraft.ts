@@ -8,7 +8,7 @@ const METADATA_KEYS = [
   "hitDie", "savingThrows", "startingProficiencies", "multiclassProficiencies", "proficiencies", "abilityIncreases",
   "subclassEntryLevel", "sizes", "speeds", "speedBranches", "senses", "spellSuggestions", "spellLists", "equipmentSuggestions", "spellcastingAbility",
   "spellcasting", "spellChanges", "repeatable", "resources", "tableColumns", "poolRules", "primaryAbilities", "groups", "replacesParentGrants", "replacesClassFeatures", "defenses", "senseEffects",
-  "walkingSpeeds", "speedRestrictions", "speedBonus", "saveSwaps", "weaponRules", "unarmedRules", "unarmedBranches", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "toolExpertise", "rollBonuses", "attunementLimit", "arcaneRecovery",
+  "walkingSpeeds", "speedRestrictions", "speedBonus", "saveSwaps", "weaponRules", "unarmedRules", "unarmedBranches", "unarmoredMovementByLevel", "jackOfAllTrades", "toolExpertise", "attunementLimit", "arcaneRecovery",
   "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "changes", "mediumArmorDexterity", "sizeByLevel", "featureDice", "featureValues", "uses", "attacksByLevel", "featSpellSlot", "spellUse", "itemPick", "pactWeaponAttacks", "slotConversion", "owes", "grantedPackages",
   "multiclassRequirements", "requiredSpecies", "wizardRule", "warcraftRule", "spellRecall", "monkRule", "fighterUse",
 ] as const satisfies readonly (keyof PcCatalogMetadata)[];

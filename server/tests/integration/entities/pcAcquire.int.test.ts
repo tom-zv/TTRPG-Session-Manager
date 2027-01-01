@@ -95,7 +95,7 @@ describe('Custom Lineage through Build', () => {
     expect(search.body).toMatchObject({ rows: [{ id: alert.id }], unmetIds: [alert.id] });
     const replaced = await confirm(next, next.build, take(next.build, pick(key, alert.id)));
     expect(replaced.build.features.filter(feature => feature.category === 'feat')).toMatchObject([
-      own, { from: { ref: 'species', choice: key }, source: { catalogId: alert.id, applied: ['effect.initiative=plusFive'] } },
+      own, { from: { ref: 'species', choice: key }, source: { catalogId: alert.id, applied: ['effect.change={"kind":"add","to":"initiative","amount":5,"rule":"alert"}'] } },
     ]);
     expect(replaced.build.species?.choices?.filter(answer => answer.key === key)).toMatchObject([{ selections: [{ catalogId: alert.id }] }]);
     const clear = resolveChangePlan(replaced, { kind: 'species' }, options);

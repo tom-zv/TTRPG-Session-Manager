@@ -6,7 +6,7 @@ import {
   type ItemSpellTiming,
   type ItemEffectRequirement,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES, isArmorChange, isHitChange, isSpellAttackBonus, spellAttackBonus, type HitChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
+import { DEFENSE_MODES, isArmorChange, isRollChange, type RollChange, isHitChange, isSpellAttackBonus, spellAttackBonus, type HitChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { itemVocabulary } from "../../../../api/query/libraryVocabulary.js";
 import { EFFECT_REQUIREMENT_TEXT } from "../../itemFormat.js";
@@ -16,7 +16,7 @@ import { draftToInput, type ItemDraft } from "./itemDraft.js";
 // kind keeps what was typed. `formToEffect` builds the effect the shared validator checks.
 
 /** The form asks for the stat first, then for what happens to it. */
-export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass" | "attack" | "spellAttack";
+export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass" | "attack" | "spellAttack" | "saves" | "abilityChecks" | "initiative" | "spellDc";
 
 export type EffectForm = {
   kind: EffectFormKind;
@@ -40,6 +40,7 @@ export type EffectForm = {
   damageType: string;
   /** An attack or damage row as it was. What the form does not show is kept from it. */
   keptHit?: HitChange;
+  keptRoll?: RollChange;
   bonus: string;
   ability: string;
   max: string;
@@ -65,6 +66,7 @@ const EFFECT_KIND_LABELS: Record<EffectFormKind, string> = {
   armorClass: "Armor Class",
   attack: "Attack and damage",
   saves: "Saving throws",
+  initiative: "Initiative",
   abilityChecks: "Ability checks",
   spellAttack: "Spell attack",
   spellDc: "Spell save DC",
@@ -144,6 +146,11 @@ const hitAmount = (value: string): unknown => {
 
 export function effectToForm(effect: ItemEffect): EffectForm {
   const limits = { requires: effect.requires ?? "", wielder: effect.wielder } as const;
+  if (isRollChange(effect)) {
+    const kind = { save: "saves", check: "abilityChecks", initiative: "initiative", dc: "spellDc" } as const;
+    const { requires: _requires, wielder: _wielder, ...keptRoll } = effect;
+    return { ...blankEffectForm(kind[effect.to]), ...limits, keptRoll, bonus: hitText(effect.amount) };
+  }
   if (isHitChange(effect)) {
     const keptHit = { ...effect };
     delete keptHit.requires;
@@ -167,10 +174,6 @@ export function effectToForm(effect: ItemEffect): EffectForm {
     }
     case "atLeast":
       return { ...form, mode: effect.kind, value: text(effect.amount) };
-    case "saves":
-    case "abilityChecks":
-    case "spellDc":
-      return { ...form, bonus: text(effect.bonus) };
     case "abilityScore":
       return { ...form, ability: effect.ability, mode: effect.mode, value: text(effect.value), max: text(effect.max) };
     case "defense":
@@ -242,10 +245,14 @@ export function formToEffects(form: EffectForm): ItemEffect[] {
         return { kind: form.mode, to: "ac", ...armorFields(form) };
       case "spellAttack":
         return { ...spellAttackBonus(0), amount: number(form.bonus) };
+      case "initiative":
       case "saves":
       case "abilityChecks":
-      case "spellDc":
-        return { kind: form.kind, bonus: number(form.bonus) };
+      case "spellDc": {
+        const to = { saves: "save", abilityChecks: "check", initiative: "initiative", spellDc: "dc" }[form.kind];
+        const amount = !form.bonus && form.keptRoll && !hitText(form.keptRoll.amount) ? form.keptRoll.amount : hitAmount(form.bonus);
+        return { kind: "add", to, ...(form.keptRoll ?? (to === "dc" ? { only: { purpose: "spell" } } : {})), amount };
+      }
       case "abilityScore":
         return { kind: form.kind, ability: form.ability, mode: form.mode, value: number(form.value), max: form.mode === "bonus" ? number(form.max) : undefined };
       case "defense":

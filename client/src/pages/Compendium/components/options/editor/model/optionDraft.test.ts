@@ -78,7 +78,7 @@ describe("option draft", () => {
         defenses: [{ category: "resistances", value: "fire", grantId: "ward", branch: { ...branch, alternativeId: "voice" } }],
         senseEffects: [{ mode: "add", sense: "darkvision", distance: 30 }, { mode: "absolute", sense: "blindsight", distance: 10, conditionNote: "In water" }],
         walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }],
-        initiative: "proficiency", jackOfAllTrades: "skills", attunementLimit: 4, arcaneRecovery: true,
+        changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }], jackOfAllTrades: "skills", attunementLimit: 4, arcaneRecovery: true,
         mediumArmorDexterity: 3, speeds: { swim: 30 }, speedRestrictions: [{ mode: "swim", restriction: "noHeavyArmor" }],
         speedBonus: { amount: 10, modes: ["walk", "climb"], when: "noHeavyArmor" }, weaponRules: ["monk2024"], unarmedRules: ["monk2024"], monkRule: "martialArts", fighterUse: "enemy",
         featureValues: [{ kind: "dc", label: "Breath Weapon", abilities: ["con"] }], attacksByLevel: [1, 1, 1, 1, 2], pactWeaponAttacks: 2, unarmoredMovementByLevel: [0, 10], consumes: [{ resourceKey: "rune-power", amount: 2 }],

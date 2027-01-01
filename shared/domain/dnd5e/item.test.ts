@@ -223,7 +223,7 @@ describe('item effects', () => {
       { kind: 'base', to: 'ac', base: 14, abilities: ['dex'], dexCap: 2, requires: 'equipped' },
       { kind: 'add', to: 'ac', amount: 2, needs: 'noArmorOrShield' },
       ...weaponBonus(1, 2),
-      { kind: 'saves', bonus: -2 },
+      { kind: "add", to: "save", amount: -2 },
       { kind: 'abilityScore', ability: 'str', mode: 'bonus', value: 2, max: 20, requires: 'carried' },
       { kind: 'defense', mode: 'resist', value: 'fire' },
       { kind: 'speed', mode: 'fly', value: 60 },
@@ -239,7 +239,7 @@ describe('item effects', () => {
   test('a problem names the field of the effect it is in', () => {
     const result = withEffects([
       { kind: 'curse' }, { kind: 'add', to: 'ac' }, { kind: 'add', to: 'attack', only: { with: ['this'] } }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },
-      { kind: 'spell', name: 'Light', cost: { kind: 'charges', amount: 0 } }, { kind: 'saves', bonus: 1, requires: 'worn' },
+      { kind: 'spell', name: 'Light', cost: { kind: 'charges', amount: 0 } }, { kind: "add", to: "save", amount: 1, requires: 'worn' },
       { kind: 'spell', name: 'Light', saveDc: 14.5, attackBonus: 99, cost: { kind: 'atWill' } }, { kind: 'spell', name: 'Light', saveDc: 0, cost: { kind: 'atWill' } },
       { kind: 'add', to: 'ac', amount: 2, needs: 'raining' },
     ]);

@@ -1,6 +1,6 @@
 import type { FighterUse } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
-import type { ArmorChange, HitChange } from "shared/domain/dnd5e/statChange.js";
+import type { ArmorChange, HitChange, RollChange } from "shared/domain/dnd5e/statChange.js";
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
@@ -74,30 +74,6 @@ export interface PcCatalogReference {
 
 export type PcCatalogDefense = "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities";
 export type PcCatalogTrainingRank = "proficient" | "expertise";
-
-export const PC_ROLL_BONUS_VALUES = [
-  "str", "dex", "con", "int", "wis", "cha", "proficiency", "flat", "halfUp", "halfDown", "attunedItems",
-] as const;
-
-/** A bonus the sheet adds to saves, checks, initiative or a passive score while its owner is held. */
-export interface PcRollBonus {
-  /** The printed rule. Two printings share it, and it counts once on a number. */
-  id: string;
-  /**
-   * An ability's modifier, the proficiency bonus, `amount`, `amount` per attuned item, or half proficiency for a check
-   * that does not use it, rounded up or down.
-   */
-  value: typeof PC_ROLL_BONUS_VALUES[number];
-  /** `flat` and `attunedItems` only. */
-  amount?: number;
-  /** An ability modifier's lower limit: 1 where the text prints a minimum, else 0, so the bonus never subtracts. */
-  minimum?: 0 | 1;
-  /**
-   * What it applies to: `saves`, `save.<ability>`, `check.<ability>` (its skills, and initiative for Dexterity),
-   * `skill.<skill>`, `initiative`, `passive.perception`, or `picked.<choice key>`: the skills that answer named.
-   */
-  to: string[];
-}
 
 /** Select one alternative per group. Children in the same branch share that decision. */
 export interface PcCatalogBranch {
@@ -517,7 +493,7 @@ export interface PcCatalogMetadata {
   hitPointBonus?: { by: "level" | "class" | "flat"; amount: number };
   armorFormulas?: PcArmorFormula[];
   /** What it changes about whoever has it, always or with one answer. */
-  changes?: { row: ArmorChange | HitChange; branch?: PcCatalogBranch }[];
+  changes?: { row: ArmorChange | HitChange | RollChange; branch?: PcCatalogBranch }[];
   /** The most Dexterity medium armor adds. */
   mediumArmorDexterity?: number;
   speeds?: Record<string, number>;
@@ -550,11 +526,9 @@ export interface PcCatalogMetadata {
   unarmedBranches?: Partial<Record<PcUnarmedRule, PcCatalogBranch>>;
   /** Bonus by owning class level, only without armor or shield. */
   unarmoredMovementByLevel?: PcProgressionTable;
-  initiative?: "proficiency" | "plusFive";
   jackOfAllTrades?: "skills" | "skillsAndInitiative";
   /** Doubled Proficiency Bonus on every tool check the character is proficient in, tools learned later too (TCE p9, Tool Expertise). */
   toolExpertise?: true;
-  rollBonuses?: PcRollBonus[];
   attunementLimit?: number;
   arcaneRecovery?: boolean;
   /** Link only to an existing resource in this owner. No automatic spending. */

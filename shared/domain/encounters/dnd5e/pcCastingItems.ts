@@ -50,4 +50,4 @@ export const castingItemReaches = (item: PcCastingItem | undefined, caster?: PcC
 
 /** One calculation for the character and for encounter suggestions. */
 export const pcSpellItemDc = (modifiers: readonly PcItemModifier[], caster?: PcClass): number =>
-  modifiers.reduce((dc, { effect, castingItem }) => effect.kind === "spellDc" && castingItemReaches(castingItem, caster) ? dc + effect.bonus : dc, 0);
+  modifiers.reduce((dc, { effect, castingItem }) => effect.kind === "add" && effect.to === "dc" && !effect.when && typeof effect.amount === "number" && castingItemReaches(castingItem, caster) ? dc + effect.amount : dc, 0);

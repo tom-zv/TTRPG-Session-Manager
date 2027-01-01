@@ -8,8 +8,8 @@ import { pcHeldFeatSpellSlot, pcHeldSpellUse, pcSpellUsePayments, pcWithFeatSpel
 import { pcHeldPoolRule, pcRuledPools, type PcHeldPoolRule } from "./pcPoolRules.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import type {
-  PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
-  PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcItemModifier, PcModifierInput, PcPlayState,
+  PcAbility, PcBuild, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
+  PcFeature, PcFieldIssue, PcInventoryRow, PcItemModifier, PcModifierInput, PcPlayState,
   PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpell, PcSpellSource, PcSpellView,
   PcSpeedBonus, PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
@@ -22,7 +22,7 @@ import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
-  itemAbilityScore, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
+  itemAbilityScore, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
   pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
 } from "./pcItemEffects.js";
 import { pcItemPickAttacks, pcItemPicks } from "./pcItemPicks.js";
@@ -43,12 +43,11 @@ import {
   pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
 } from "./pcVitals.js";
-import {
-  PC_INITIATIVE_TARGETS, PC_PASSIVE_PERCEPTION_TARGETS, pcHeldBonus, pcNumberBonus, pcSaveTargets, pcSkillTargets,
-  type PcHeldBonus, type PcNumberBonus,
-} from "./pcRollBonuses.js";
+import { applyLiveRolls, calculatePcModifier, heldRolls } from "./pcRolls.js";
+import { rollNumber } from "shared/domain/dnd5e/rollNumbers.js";
+export { calculatePcModifier } from "./pcRolls.js";
 import { activeWizardForm, wizardFormSheet } from "./pcWizard/shape.js";
-import { pcBoardChanges, wizardBonuses } from "./pcWizard/bonuses.js";
+import { pcBoardChanges } from "./pcWizard/bonuses.js";
 import { withWardPools } from "./pcWizard/pools.js";
 import { pcReconcileRecall } from "./pcSpellRecall.js";
 import { pcClassPreparations, pcPreparationViews } from "./pcClassPreparations.js";
@@ -170,47 +169,6 @@ export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "
   const count = pcPoolStored(spent, pool);
   // A free cast a later option raised loses that maximum with the option.
   return pool.scaling || pool.id.startsWith(PC_SPELL_POOL) ? Math.min(count, pool.capacity) : count;
-}
-
-function legacyTotal(text: string): number | string {
-  const trimmed = text.trim();
-  const number = Number(trimmed);
-  return /^[+-]?\d+$/.test(trimmed) && Number.isSafeInteger(number) ? number || 0 : text;
-}
-
-const RANKS: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
-
-/**
- * Use a different ability for a situational check while keeping the skill's training. The stronger of the player's rank
- * and `defaultRank` (what the character's owners give) counts, once. `granted` is an owner's fixed bonus, kept apart from
- * the player's `adjustment`, and `owners` the bonuses that name their owner.
- */
-export function calculatePcModifier(
-  ability: PcAbility, score: number, bonus: number, input: PcModifierInput = {}, defaultRank: PcRank = "none",
-  items: PcItemBonus[] = [], plain = 0, owners?: PcNumberBonus,
-): PcCalculatedModifier {
-  let rank = RANKS.indexOf(input.rank ?? "none") >= RANKS.indexOf(defaultRank) ? input.rank ?? "none" : defaultRank;
-  let proficiency = { none: 0, half: Math.floor(bonus / 2), proficient: bonus, expertise: bonus * 2 }[rank];
-  const grantedBy = [...owners?.bonuses ?? []];
-  // One number has the proficiency bonus once: a whole one replaces any half, and the larger of two halves counts.
-  if (owners && (rank === "none" || rank === "half")) {
-    if (owners.full) {
-      rank = "none";
-      proficiency = 0;
-      grantedBy.push(owners.full);
-    } else if (owners.half > proficiency) {
-      rank = "half";
-      proficiency = owners.half;
-    }
-  }
-  const granted = plain + grantedBy.reduce((sum, entry) => sum + entry.amount, 0);
-  const abilityModifier = scoreModifier(score);
-  const adjustment = input.adjustment ?? 0;
-  const derived = abilityModifier + proficiency + adjustment + granted + itemBonusTotal(items);
-  const override = typeof input.totalOverride === "string" ? legacyTotal(input.totalOverride) : input.totalOverride ?? undefined;
-  return { ability, abilityModifier, rank, proficiency, adjustment, ...(granted ? { granted } : {}), ...(grantedBy.length > 0 ? { grantedBy } : {}), ...(items.length > 0 ? { items } : {}), conditional: input.conditional ?? [], derived, total: override ?? derived, override,
-    overrideText: typeof input.totalOverride === "string" ? input.totalOverride : undefined,
-  };
 }
 
 /** Keep the saved rules intact. Rest previews, commands and combat start see only unlocked rules. */
@@ -422,8 +380,6 @@ export function calculatePcSheet(
   const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items, picks, wielder);
   const context = pcCapacityContext(build, entity.abilityScores, itemModifiers);
   const { characterLevel: level, derivedProficiency, proficiency, scores, modifiers } = context;
-  const checkBonuses = itemBonuses(itemModifiers, "abilityChecks");
-  const saveBonuses = itemBonuses(itemModifiers, "saves");
   const abilities = Object.fromEntries(ABILITY_KEYS.map(key => [
     key, { score: scores[key], modifier: modifiers[key] },
   ])) as PcCalculatedSheet["abilities"];
@@ -436,23 +392,25 @@ export function calculatePcSheet(
   const bonus = pcHitPointBonus(build, build.classes, effects) + pcItemHitPoints(build, entity.abilityScores.con, scores.con);
   const jack = pcJackOfAllTrades(build, effects);
   const attuned = items.filter(item => item.copy?.attuned).length;
-  const bonusesFor = (targets: readonly string[]) => pcNumberBonus(effects.bonuses ?? [], targets, { modifiers, proficiency, attuned });
-  const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank, granted?: number, owners?: PcNumberBonus) =>
-    calculatePcModifier(ability, scores[ability], proficiency,
-      { totalOverride: old, ...input }, rank, bonuses, granted, owners);
+  const rolls = heldRolls(effects, itemModifiers, items, { abilities: modifiers, proficiency });
+  const totalFor = (ability: PcAbility, old: string | undefined, input: PcModifierInput | undefined, rank: PcRank | undefined,
+    to: "save" | "check" | "initiative", skill?: PcSkill) =>
+    calculatePcModifier(ability, scores[ability], proficiency, { totalOverride: old, ...input }, rank, { to, ability, skill }, rolls);
+  const checks = Object.fromEntries(ABILITY_KEYS.map(key => [key, totalFor(key, undefined, undefined,
+    jack === "skillsAndInitiative" ? "half" : "none", "check")])) as PcCalculatedSheet["checks"];
   const skills = Object.fromEntries((Object.entries(PC_SKILL_ABILITIES) as [PcSkill, PcAbility][]).map(([key, ability]) => [
-    key, totalFor(ability, oldSkills.standard[key], checkBonuses, build.skills[key], jack ? "half" : "none",
-      undefined, bonusesFor(pcSkillTargets(ability, key))),
+    key, totalFor(ability, oldSkills.standard[key], build.skills[key], jack ? "half" : "none", "check", key),
   ])) as PcCalculatedSheet["skills"];
   // A swapped save moves the proficiency the character has (Strength of Mind): without one in `from`, nothing moves.
   const swaps = (effects.saveSwaps ?? []).filter(({ from }) => build.saves[from]?.rank === "proficient");
   const saves = Object.fromEntries(ABILITY_KEYS.map(ability => [
-    ability, totalFor(ability, oldSaves.standard[ability], saveBonuses,
+    ability, totalFor(ability, oldSaves.standard[ability],
       swaps.some(({ from }) => from === ability) ? { ...build.saves[ability], rank: "none" } : build.saves[ability],
-      swaps.some(({ to }) => to === ability) ? "proficient" : undefined, undefined, bonusesFor(pcSaveTargets(ability))),
+      swaps.some(({ to }) => to === ability) ? "proficient" : undefined, "save"),
   ])) as PcCalculatedSheet["saves"];
   const perception = skills.perception;
-  const passiveBonus = bonusesFor(PC_PASSIVE_PERCEPTION_TARGETS).bonuses.reduce((sum, entry) => sum + entry.amount, 0);
+  const passiveBonus = rollNumber(0, { to: "check", ability: "wis", skill: "perception", purpose: "passive" },
+    rolls.map(reason => ({ ...reason, rows: reason.rows.filter(row => row.only?.purpose === "passive") }))).total;
   const passive = 10 + (typeof perception.total === "number" ? perception.total : perception.derived) + passiveBonus;
   const passiveOverride = build.passivePerceptionOverride === null
     ? undefined : build.passivePerceptionOverride ?? entity.passivePerception;
@@ -516,15 +474,14 @@ export function calculatePcSheet(
   const limit = pcAttunementLimit(build);
   const monkDc = pcMonk(build) ? monkEquipment(items).dc : 0;
   return {
-    level, proficiency, derivedProficiency, abilities, skills, saves,
+    level, proficiency, derivedProficiency, abilities, skills, saves, checks, rolls,
+    death: rollNumber(0, { to: "save", purpose: "death" }, rolls), concentration: saves.con.card,
     ...(paladinOf(build)?.traits.coil && { creatureType: "undead" as const }),
     ...(untrainedArmor && { untrainedArmor }),
     ...(monkDc && { monkDcBonus: monkDc }),
     customSkills: oldSkills.custom, customSaves: oldSaves.custom,
     passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived + passiveBonus, override: passiveOverride },
-    initiative: totalFor("dex", undefined, checkBonuses, build.initiative,
-      effects.initiative.has("proficiency") ? "proficient" : jack === "skillsAndInitiative" ? "half" : "none",
-      effects.initiative.has("plusFive") ? 5 : 0, bonusesFor(PC_INITIATIVE_TARGETS)),
+    initiative: totalFor("dex", undefined, build.initiative, jack === "skillsAndInitiative" ? "half" : "none", "initiative"),
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac,
@@ -558,9 +515,7 @@ export function calculatePcSheet(
 // ─── Effects of accepted owners (08) ─────────────────────────────────────────
 
 /**
- * Server-owned on an accepted owner's `applied`: an effect its option grants. `effect.initiative=proficiency` or `=plusFive`,
- * `effect.jack=skills` or `=skillsAndInitiative`, `effect.toolExpertise=all`, a bonus to saves, checks, initiative or a passive score
- * `effect.bonus=…` (`pcRollBonuses.ts`), and an accepted speed equal to the walking speed,
+ * Server-owned on an accepted owner's `applied`: an effect its option grants.
  * `effect.walking=fly` or `effect.walking=fly/noMediumOrHeavyArmor`. The sheet derives from the owners that remain, so
  * a removed owner takes its effect with it. A bonus to speeds is `effect.speedBonus=10:walk/noHeavyArmor` or
  * `effect.speedBonus=10:walk+climb+swim`;
@@ -572,7 +527,7 @@ export function calculatePcSheet(
  * An effect one alternative of a group gives names it at the end (`pcBranchMarks.ts`).
  */
 export { PC_EFFECT_MARK };
-export const pcEffectMark = (effect: "initiative" | "jack" | "toolExpertise" | "bonus" | "walking" | "hp" | "armor" | "change" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule" | "shieldTraining" | "featSpellSlot", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
+export const pcEffectMark = (effect: "jack" | "toolExpertise" | "walking" | "hp" | "armor" | "change" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule" | "shieldTraining" | "featSpellSlot", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
 export const pcWalkingMark = ({ mode, restriction, branch }: PcWalkingSpeed): string =>
   pcBranchedMark(pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode), branch);
 export const pcSpeedBonusMark = ({ amount, modes, when }: PcSpeedBonus): string =>
@@ -592,7 +547,6 @@ const WALKING_MODES: readonly string[] = PC_FIXED_SPEED_MODES;
 const RESTRICTIONS: readonly string[] = ["noHeavyArmor", "noMediumOrHeavyArmor"];
 
 export interface PcGrantedEffects extends PcVitalEffects {
-  initiative: Set<"proficiency" | "plusFive">;
   jack: Set<"skills" | "skillsAndInitiative">;
   walking: PcWalkingSpeed[];
   speedBonus?: PcSpeedBonus[];
@@ -601,7 +555,6 @@ export interface PcGrantedEffects extends PcVitalEffects {
   weaponRules?: Set<PcWeaponRule>;
   /** Each with the highest level of a class that gives it, 0 where none does. */
   unarmedRules?: Map<PcUnarmedRule, number>;
-  bonuses?: PcHeldBonus[];
   /** Changes a held option makes to a counter. */
   poolRules?: PcHeldPoolRule[];
   featSpellSlots?: PcFeatSpellSlot[];
@@ -630,18 +583,13 @@ export const pcFixedSpeedMarks = (build: PcBuild): PcFixedSpeed[] =>
 /** The effects the build's remaining owners hold. A mark the sheet does not know counts for nothing. */
 export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
   const owners = pcEffectOwners(build);
-  const effects: PcGrantedEffects = { initiative: new Set(), jack: new Set(), walking: [], ...pcVitalEffects(build, owners) };
+  const effects: PcGrantedEffects = { jack: new Set(), walking: [], ...pcVitalEffects(build, owners) };
   const walking = new Map<string, PcWalkingSpeed>();
   const sped = new Set<ReturnType<typeof pcEffectIdentity>>();
   for (const { origin, classId, choices, mark } of owners.flatMap(({ origin, classId, choices }) => (origin.applied ?? []).map(mark => ({ origin, classId, choices, mark: pcPlainMark(mark) })))) {
     if (!mark.startsWith(PC_EFFECT_MARK)) continue;
     const [effect, value = ""] = mark.slice(PC_EFFECT_MARK.length).split("=", 2);
-    if (effect === "initiative" && (value === "proficiency" || value === "plusFive")) effects.initiative.add(value);
-    else if (effect === "jack" && (value === "skills" || value === "skillsAndInitiative")) effects.jack.add(value);
-    else if (effect === "bonus") {
-      const bonus = pcHeldBonus(mark, origin.name, choices);
-      if (bonus) (effects.bonuses ??= []).push(bonus);
-    }
+    if (effect === "jack" && (value === "skills" || value === "skillsAndInitiative")) effects.jack.add(value);
     else if (effect === "poolRule") {
       const held = pcHeldPoolRule(mark, choices);
       if (held) (effects.poolRules ??= []).push(held);
@@ -844,6 +792,7 @@ function currentBody(
   const calculate: typeof calculatePcSheet = (entity, held, state, gear, more) => calculatePcSheet(entity, held, state, gear, { conditions, board, ...more });
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);
+  applyLiveRolls(calculated, board, shown.vitals.exhaustion);
   pcRangerPayments(shown.ranger, calculated.spells);
   return { calculated, worn };
 }
@@ -854,15 +803,7 @@ export function calculatePcCommandSheet(
   return currentBody(entity, build, play, items, shown).calculated;
 }
 
-/**
- * The sheet as it reads in play. A command plans against the same sheet without the Wizard's passing bonuses.
- */
-export function calculatePcPlaySheet(
-  entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
-): PcCalculatedSheet {
-  const { calculated } = currentBody(entity, build, play, items, shown);
-  return wizardBonuses(calculated, build, shown.context.authority);
-}
+export const calculatePcPlaySheet = calculatePcCommandSheet;
 
 /** Read projection. Missing documents use defaults independently of their revisions. */
 export function projectPcSheet(input: PcSheetInput): PcSheet {

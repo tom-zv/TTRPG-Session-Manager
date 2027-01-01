@@ -1107,7 +1107,7 @@ describe("Item effects on gear rows", () => {
   const cloak: PcInventoryRow = {
     rowId: "r-cloak", name: "Cloak of Protection", quantity: 1, itemId: 41, item: { name: "Cloak of Protection", source: "XDMG", category: "wondrous item", rarity: "uncommon" },
     attunement: {}, copy: { attuned: true },
-    rules: { category: "wondrous item", requiresAttunement: true, effects: [{ kind: "add", to: "ac", amount: 1 }, { kind: "saves", bonus: 1 }] },
+    rules: { category: "wondrous item", requiresAttunement: true, effects: [{ kind: "add", to: "ac", amount: 1 }, { kind: "add", to: "save", amount: 1 }] },
   };
   const wand: PcInventoryRow = {
     rowId: "r-wand", name: "Wand of Fire", quantity: 1, itemId: 42, item: { name: "Wand of Fire", source: "IRONVALE", category: "wand", rarity: "rare" },

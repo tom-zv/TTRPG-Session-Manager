@@ -1,7 +1,7 @@
 import type { SpellRef } from "./spell.js";
 import { validateItemUses, type ItemUse } from "./itemUse.js";
 import {
-  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, validHitChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
+  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, validHitChange, validRollChange, type RollChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
 } from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
@@ -111,8 +111,7 @@ type ItemEffectRule =
   /** A base without `needs` is armor itself. One with it is not (Robe of the Archmagi). */
   | ArmorChange
   | HitChange
-  | { kind: "saves" | "abilityChecks"; bonus: number }
-  | { kind: "spellDc"; bonus: number }
+  | RollChange
   /** `max`: a bonus raises the score no higher than this. */
   | { kind: "abilityScore"; ability: PcAbility; mode: "set" | "bonus"; value: number; max?: number }
   | DefenseChange
@@ -138,7 +137,7 @@ export interface ItemWielder { classes: string[]; alignment: ItemWielderAlignmen
 export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder };
 export type ItemEffectKind = ItemEffect["kind"];
 export const ITEM_EFFECT_KINDS = [
-  "add", "base", "atLeast", "saves", "abilityChecks", "spellDc", "abilityScore", "defense", "speed", "spell",
+  "add", "base", "atLeast", "abilityScore", "defense", "speed", "spell",
 ] as const satisfies readonly ItemEffectKind[];
 
 /** When an item's charges come back, and how many. Without `amount` all of them do. */
@@ -656,7 +655,15 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
       case undefined:
         return undefined;
       case "add": {
-        const to = choice(entry, "to", "What it changes", ["ac", "attack", "damage"], prefix);
+        const to = choice(entry, "to", "What it changes", ["ac", "attack", "damage", "save", "check", "dc", "initiative"], prefix);
+        if (to === "save" || to === "check" || to === "dc" || to === "initiative") {
+          const { only, group, reach, positive, rule } = entry;
+          const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Bonus", -bonusLimit, bonusLimit, prefix);
+          const change = dropUndefined({ kind, to, amount, only, group, reach, positive, rule, when: text(entry, "when", "Condition", STAT_CHANGE_LIMITS.text, false, prefix) });
+          if (validRollChange(change)) return change;
+          if (amount !== undefined) issue(`${prefix}amount`, "Expected a change to a roll or DC.");
+          return undefined;
+        }
         if (to === "attack" || to === "damage") {
           const { type, types, only, of } = entry;
           const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Bonus", -bonusLimit, bonusLimit, prefix);
@@ -679,12 +686,6 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
         choice(entry, "to", "What it changes", ["ac"], prefix);
         const amount = required(entry, "amount", "Armor Class", 1, ITEM_LIMITS.armorClass, prefix);
         return amount === undefined ? undefined : { kind, to: "ac", amount };
-      }
-      case "saves":
-      case "abilityChecks":
-      case "spellDc": {
-        const bonus = required(entry, "bonus", "Bonus", -bonusLimit, bonusLimit, prefix);
-        return bonus === undefined ? undefined : { kind, bonus };
       }
       case "abilityScore": {
         const ability = choice(entry, "ability", "Ability", ["str", "dex", "con", "int", "wis", "cha"], prefix);

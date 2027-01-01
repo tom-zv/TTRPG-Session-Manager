@@ -2338,9 +2338,9 @@ test("Undo across character level five removes Large Form and its spent ID from 
 describe("initiative, Jack of All Trades and movement after a change (08)", () => {
   const table = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
   const monk = option(950, "class", "Monk", { metadata: { hitDie: { count: 1, faces: 8 }, unarmoredMovementByLevel: table } });
-  const harengon = option(951, "species", "Harengon", { metadata: { speeds: { walk: 30 }, initiative: "proficiency" } });
+  const harengon = option(951, "species", "Harengon", { metadata: { speeds: { walk: 30 }, changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } });
   const owlin = option(952, "species", "Owlin", { metadata: { speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] } });
-  const alert = option(953, "feat", "Alert", { metadata: { initiative: "proficiency" } });
+  const alert = option(953, "feat", "Alert", { metadata: { changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } });
   const catalog = new Map([monk, harengon, owlin, alert].map(entry => [entry.id, entry]));
   const sheet = (state: State) => calculatePcSheet(state.entity, state.build, state.play);
   const MONK = "monk" as PcClassId;

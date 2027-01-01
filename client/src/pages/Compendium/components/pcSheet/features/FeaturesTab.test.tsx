@@ -1338,9 +1338,9 @@ describe("Compendium drift (design §2 step 8)", () => {
   test("08-R7: a feature whose initiative rule changed lists the initiative change, though its text is the same", async () => {
     const user = userEvent.setup();
     const [runeguardRow, sight, ward, surge] = runeguardCatalog();
-    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, metadata: { ...ward.metadata, initiative: "proficiency" } }, surge] });
+    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, metadata: { ...ward.metadata, changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } }, surge] });
     const build = { ...runeguardTamsin.build, features: runeguardTamsin.build.features.map(entry => entry.id === RUNE_IDS.wardFeature
-      ? { ...entry, source: { ...entry.source, applied: ["effect.initiative=plusFive"] } } : entry) };
+      ? { ...entry, source: { ...entry.source, applied: ['effect.change={"kind":"add","to":"initiative","amount":5,"rule":"alert"}'] } } : entry) };
     const sheet = reprojectSheet(runeguardTamsin, { build });
     const was = sheet.calculated.initiative.total as number;
     const now = was - 5 + sheet.calculated.proficiency;

@@ -40,8 +40,8 @@ export function knight(level = 14, oath: PaladinOath = "devotion", conditions: s
     if (hero ? ["hands", "restoring", "smite", "radiant"].includes(key) : ebonFeature(key)) continue;
     if (rule.level > level || rule.oath && rule.oath !== oath) continue;
     const applied = [PALADIN_MARK + key];
-    if (key === "protection") applied.push("effect.bonus=aura-of-protection:cha.1:saves");
-    if (key === "sentinelAura") applied.push("effect.bonus=aura-of-the-sentinel:proficiency:initiative");
+    if (key === "protection") applied.push('effect.change={"kind":"add","to":"save","amount":{"atLeast":1,"of":"cha"},"reach":10,"rule":"aura-of-protection"}');
+    if (key === "sentinelAura") applied.push('effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"reach":10,"rule":"aura-of-the-sentinel"}');
     const feature: PcFeature = {
       id: key as PcFeature["id"], name: rule.name, level: rule.level, category: rule.oath ? "subclass" : "class",
       classId: entry.id, source: { name: rule.name, catalogId: 10 + build.features.length, applied }, choices: [], paragraphs: [],

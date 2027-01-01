@@ -144,7 +144,7 @@ test('resetting an edited imported item restores the official version and leaves
 
 test('ordinary re-import preserves custom effects on homebrew and edited catalog items', async () => {
   const { send, create, read, id } = await setup();
-  const effects = [{ kind: 'saves', bonus: 2 }] as const;
+  const effects = [{ kind: "add", to: "save", amount: 2 }] as const;
   const local = await create(homebrew({ details: { effects: [...effects] } }));
   const blade = await read(id('Stonemaker Blade|HB'));
   await send('put', `/items/${blade.id}`, {

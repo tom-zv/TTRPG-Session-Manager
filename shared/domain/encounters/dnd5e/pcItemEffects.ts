@@ -2,7 +2,7 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { isArmorChange, isHitChange } from "shared/domain/dnd5e/statChange.js";
 import type { ItemEffect, ItemEffectRequirement, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
-  PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemBonus, PcItemModifier, PcItemPoolId, PcItemSpell,
+  PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemModifier, PcItemPoolId, PcItemSpell,
   PcItemSpellSource, PcPoolView, PcRecoveryRule,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -84,7 +84,7 @@ export function projectItemEffects(
       if (!applies(row, effect, build)) continue;
       // The Hide's self-only Polymorph and its dawn price are one action in the form controls.
       if (row.rules?.feralGuardian && effect.kind === "spell") continue;
-      const castingItem = isHitChange(effect) || effect.kind === "spellDc" ? row.rules?.castingItem : undefined;
+      const castingItem = isHitChange(effect) || effect.kind === "add" && effect.to === "dc" ? row.rules?.castingItem : undefined;
       if (castingItem && !castingItemActive(row, build?.classes ?? [])) continue;
       if (effect.kind === "spell") projection.spells.push({ row, effect });
       else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect, ...(castingItem && { castingItem }) });
@@ -96,14 +96,6 @@ export function projectItemEffects(
 
 const ofKind = <K extends PcItemModifier["effect"]["kind"]>(modifiers: readonly PcItemModifier[], kind: K): ModifierOf<K>[] =>
   modifiers.filter((modifier): modifier is ModifierOf<K> => modifier.effect.kind === kind);
-
-const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
-
-/** The named item bonuses to one kind of roll. */
-export function itemBonuses(modifiers: readonly PcItemModifier[], kind: "saves" | "abilityChecks"): PcItemBonus[] {
-  return ofKind(modifiers, kind).map(({ rowId, item, effect }) => ({ rowId, item, amount: effect.bonus }));
-}
-export const itemBonusTotal = (bonuses: readonly PcItemBonus[]): number => sum(bonuses.map(bonus => bonus.amount));
 
 /**
  * A score with its items: the highest `set` when it beats the own score, then every bonus, each up to

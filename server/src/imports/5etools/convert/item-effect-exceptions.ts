@@ -6,8 +6,8 @@ import type { ItemEffect, ItemSpellCost, ItemSpellTiming, ItemWielder } from "sh
 type Passive = Exclude<ItemEffect, { kind: "spell" }>;
 type Review = (effect: Passive) => Passive | undefined;
 /** `weapon`: the bonus of the item's own attacks. `armor`: the bonus to Armor Class. */
-const omit = (...kinds: (Exclude<Passive["kind"], "add"> | "weapon" | "armor")[]): Review => effect =>
-  kinds.includes(effect.kind !== "add" ? effect.kind : effect.to === "ac" ? "armor" : "weapon") ? undefined : effect;
+const omit = (...kinds: (Exclude<Passive["kind"], "add"> | "weapon" | "armor" | "save" | "check" | "dc" | "initiative")[]): Review => effect =>
+  kinds.includes(effect.kind !== "add" ? effect.kind : effect.to === "ac" ? "armor" : effect.to === "attack" || effect.to === "damage" ? "weapon" : effect.to) ? undefined : effect;
 const omitDefense = (mode: Extract<Passive, { kind: "defense" }>["mode"]): Review =>
   effect => effect.kind === "defense" && effect.mode === mode ? undefined : effect;
 
@@ -20,12 +20,12 @@ export const reviewedPassives = new Map<string, Review>([
   ["named:stormgirdle (awakened)|egw", stormgirdle(23)],
   ["named:stormgirdle (exalted)|egw", stormgirdle(25)],
   ["named:netherese ring of protection|pabtso", effect =>
-    effect.kind === "saves" ? { ...effect, bonus: 1 } : effect], // +4 only against dropping or disarm
+    effect.kind === "add" && effect.to === "save" ? { ...effect, amount: 1 } : effect], // +4 only against dropping or disarm
   ["named:staff of the spirit aegis|aud", effect =>
     effect.kind === "defense" && effect.mode === "resist" && effect.value !== "necrotic" ? undefined : effect], // Unholy Protection
-  ["named:leather golem armor|llk", omit("saves")], // magic only
-  ["named:statuette of saint markovia|cos", omit("saves")], // good carriers
-  ["named:rod of alertness|xdmg", omit("saves")], // inside activated aura
+  ["named:leather golem armor|llk", omit("save")], // magic only
+  ["named:statuette of saint markovia|cos", omit("save")], // good carriers
+  ["named:rod of alertness|xdmg", omit("save")], // inside activated aura
   ["named:armor of invulnerability|xdmg", omitDefense("immune")], // Metal Shell action
   ["named:baba yaga's mortar and pestle|tce", omit("weapon")], // extended pestle only
   ["named:banner of the krig rune|skt", omit("weapon", "defense")], // transferred ward or activated aura
@@ -33,7 +33,7 @@ export const reviewedPassives = new Map<string, Review>([
   ["named:bloodrage greataxe|bmt", omit("weapon")], // half HP or less
   ["named:book of exalted deeds|xdmg", omit("abilityScore")], // permanent after study
   ["named:deck of many more things|bmt", omit("defense")], // drawn card
-  ["named:deck of wonder|bmt", omit("weapon", "saves", "defense")], // drawn card
+  ["named:deck of wonder|bmt", omit("weapon", "save", "defense")], // drawn card
   ["named:donjon's sundering sphere|bmt", omit("weapon")], // fused weapon
   ["named:elemental essence shard (earth)|tce", omit("defense")], // choose one after Metamagic
   ["named:gauntlets of rage|coa", omit("defense")], // furious

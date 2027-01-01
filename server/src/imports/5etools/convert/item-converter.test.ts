@@ -328,7 +328,7 @@ describe("imported item effects", () => {
       conditionImmune: ["charmed"], ability: { static: { str: 21 }, con: 2 }, entries: ["Your Constitution increases by 2, to a maximum of 20."],
     })).toEqual([
       ...weaponBonus(1, 3),
-      { kind: "saves", bonus: -2 }, { kind: "abilityChecks", bonus: 1 }, { kind: "spellDc", bonus: 3 }, spellAttackBonus(2),
+      { kind: "add", to: "save", amount: -2 }, { kind: "add", to: "check", amount: 1 }, { kind: "add", to: "dc", amount: 3, only: { purpose: "spell" } }, spellAttackBonus(2),
       { kind: "abilityScore", ability: "str", mode: "set", value: 21 },
       { kind: "abilityScore", ability: "con", mode: "bonus", value: 2, max: 20 },
       { kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "charmed" },
@@ -418,7 +418,7 @@ describe("printed limits on standing item effects", () => {
       const effects = (key: string) => project(key).modifiers.map(modifier => modifier.effect);
       expect(effects("named:ioun stone of vitality|imr")).toEqual([]);
       expect(effects("named:ashen band of might|icc")).toEqual(attuned ? itemHits.get("named:ashen band of might|icc") : []);
-      expect(effects("named:rod|hb")).toEqual(attuned ? [{ kind: "spellDc", bonus: 2 }, spellAttackBonus(2)] : []);
+      expect(effects("named:rod|hb")).toEqual(attuned ? [{ kind: "add", to: "dc", amount: 2, only: { purpose: "spell" } }, spellAttackBonus(2)] : []);
       expect(effects("named:hazirawn|hotdq")).toEqual([
         ...(equipped ? [...weaponBonus(1).map(row => ({ ...row, requires: "equipped" }))] : []),
         ...(attuned ? [...weaponBonus(1)] : []),
@@ -435,7 +435,7 @@ describe("printed limits on standing item effects", () => {
       expect(effects("named:staff of the spirit aegis|aud").map(e => e.kind === "defense" && e.value)).toEqual(attuned ? ["necrotic"] : []);
       expect(effects("named:staff of the spirit aegis|aitud")).toHaveLength(attuned ? 2 : 0);
       expect(effects("named:black dragon mask|hotdq")).toEqual(attuned ? [{ kind: "add", to: "ac", amount: { of: "cha" }, needs: "noArmor" }, { kind: "defense", mode: "resist", value: "acid" }] : []);
-      expect(effects("named:netherese ring of protection|pabtso")).toEqual(attuned ? [{ kind: "saves", bonus: 1 }] : []);
+      expect(effects("named:netherese ring of protection|pabtso")).toEqual(attuned ? [{ kind: "add", to: "save", amount: 1 }] : []);
       expect(effects("specific:hammer of thunderbolts|xdmg>longsword|xphb")).toEqual(attuned ? [...weaponBonus(1)] : []);
       expect(effects("family:armor of vulnerability (bludgeoning)|xdmg")).toEqual(attuned ? [
         { kind: "defense", mode: "resist", value: "bludgeoning" },

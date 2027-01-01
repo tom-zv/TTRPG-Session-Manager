@@ -15,7 +15,7 @@ import { isFirearm } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import { CHOICE_ALLOWANCES, REPEATABLE_OPTIONS } from "./choiceRules.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
-import { ROLL_BONUSES } from "./rollBonuses.js";
+import { FEATURE_ROLLS } from "./featureRolls.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { buildItemImportPlan } from "./item-converter.js";
 import { createSourceFilter } from "./source-filter.js";
@@ -875,9 +875,9 @@ describe.skipIf(!existsSync(data))("bonuses to saves, checks, initiative and pas
   const persuasion: PcFeatureChoice[] = [{ key: "skill-1", selections: [{ key: "persuasion", label: "Persuasion" }] }];
 
   test("every entry is on a pinned record, and the record stays valid", () => {
-    for (const [key, bonuses] of Object.entries(ROLL_BONUSES)) {
+    for (const [key, bonuses] of Object.entries(FEATURE_ROLLS)) {
       const found = rows.get(key);
-      expect([key, found?.content.metadata.rollBonuses]).toEqual([key, bonuses]);
+      expect([key, found?.content.metadata.changes]).toEqual([key, expect.arrayContaining(bonuses.map(row => ({ row })))]);
       expect(validatePcCatalogOption({
         kind: found!.kind, name: found!.name, description: "Rules.", level: found!.level, metadata: found!.content.metadata, choices: found!.content.choices,
       } as never)).toMatchObject({ ok: true });

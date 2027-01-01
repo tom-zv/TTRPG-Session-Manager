@@ -6402,7 +6402,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "name": "Alert",
       "page": 200,
       "applied": [
-       "effect.initiative=proficiency"
+       "effect.change={\"kind\":\"add\",\"to\":\"initiative\",\"amount\":{\"of\":\"proficiency\"},\"rank\":\"full\"}"
       ],
       "catalogId": 9023,
       "catalogRevision": 1

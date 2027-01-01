@@ -869,12 +869,12 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
     effects.push(...weaponBonus(attackBonus, damageBonus));
   }
   for (const [kind, value] of [
-    ["saves", record.bonusSavingThrow], ["abilityChecks", record.bonusAbilityCheck],
-    ["spellDc", record.bonusSpellSaveDc],
+    ["save", record.bonusSavingThrow], ["check", record.bonusAbilityCheck],
+    ["dc", record.bonusSpellSaveDc],
   ] as const) {
-    if (kind === "saves" && /bonus to (?:death|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throws/i.test(description)) continue;
+    if (kind === "save" && /bonus to (?:death|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throws/i.test(description)) continue;
     const bonus = signed(value);
-    if (bonus !== undefined) effects.push({ kind, bonus });
+    if (bonus) effects.push({ kind: "add", to: kind, amount: bonus, ...(kind === "dc" && { only: { purpose: "spell" as const } }) });
   }
 
   const spellAttack = signed(record.bonusSpellAttack);

@@ -361,7 +361,7 @@ describe("Play on a wide sheet", () => {
     const sheet = reprojectSheet(nerisVoss, {
       inventory: [{
         rowId: "r-cloak", name: "Cloak of Protection", quantity: 1, copy: { attuned: true },
-        rules: { requiresAttunement: true, effects: [{ kind: "add", to: "ac", amount: 1 }, { kind: "abilityChecks", bonus: 1 }] },
+        rules: { requiresAttunement: true, effects: [{ kind: "add", to: "ac", amount: 1 }, { kind: "add", to: "check", amount: 1 }] },
       }],
     });
     renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet });

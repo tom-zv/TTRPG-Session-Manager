@@ -235,7 +235,7 @@ test("only a Dead condition that still holds ends the beast", () => {
 test("casting items count for the Strike and the escape DC with or without an ordinary Ranger spell", () => {
   const start = beastMaster(rangerFixture(3), "beast-of-the-sea");
   const sickle: PcInventoryRow = { rowId: "sickle", name: "Moon Sickle", itemId: 78, item: { name: "Moon Sickle", source: "TCE" }, copy: { attuned: true }, equipped: true, quantity: 1,
-    rules: { castingItem: "sickle", requiresAttunement: true, effects: [spellAttackBonus(1), { kind: "spellDc", bonus: 1 }] } };
+    rules: { castingItem: "sickle", requiresAttunement: true, effects: [spellAttackBonus(1), { kind: "add", to: "dc", amount: 1, only: { purpose: "spell" } }] } };
   const [spell] = start.build.spellSources[0].spells;
   const numbers = (spells: PcSpell[]) => {
     const build = structuredClone(start.build);

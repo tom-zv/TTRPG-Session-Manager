@@ -877,7 +877,7 @@ describe('official versions, copies and usage', () => {
     const { create, createItem, get } = await setup();
     const lance = await create();
     const other = await create({ source: 'ASHES' });
-    const wand = await createItem({ effects: [{ kind: 'spell', name: 'Ember Lance', source: 'homebrew', cost: { kind: 'atWill' } }, { kind: 'saves', bonus: 1 }] });
+    const wand = await createItem({ effects: [{ kind: 'spell', name: 'Ember Lance', source: 'homebrew', cost: { kind: 'atWill' } }, { kind: "add", to: "save", amount: 1 }] });
     expect(wand.details.spells).toBeUndefined();
     expect((await get<SpellUsage>(`/${lance.id}/usage`)).items).toEqual([{ id: wand.id, name: 'Ember Wand', source: 'homebrew' }]);
     expect((await get<SpellUsage>(`/${other.id}/usage`)).items).toEqual([]);

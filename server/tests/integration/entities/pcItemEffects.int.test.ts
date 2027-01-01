@@ -9,7 +9,7 @@ import { asToken, createHttpAgent } from '../../support/http.js';
 
 const CLOAK: Partial<ItemInput> = {
   name: 'Cloak of Protection', category: 'wondrous item', requiresAttunement: true,
-  details: { effects: [{ kind: 'add', to: 'ac', amount: 1 }, { kind: 'saves', bonus: 1 }] },
+  details: { effects: [{ kind: 'add', to: 'ac', amount: 1 }, { kind: "add", to: "save", amount: 1 }] },
 };
 const SHIELD: Partial<ItemInput> = {
   name: 'Oak Shield', category: 'shield', details: { effects: [{ kind: 'add', to: 'ac', amount: 2 }] },

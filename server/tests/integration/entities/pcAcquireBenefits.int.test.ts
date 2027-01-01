@@ -1169,7 +1169,7 @@ describe('initiative and movement from accepted owners through the real save (08
 
   test('08-R1: a player reads the initiative and flight of hidden owners as the GM does, through an unchanged save, a command and last removal', async () => {
     const made = await setup();
-    const alert = await made.detail((await made.create({ kind: 'feat', name: 'Alert', description: 'Ready.', metadata: { initiative: 'proficiency' } })).id);
+    const alert = await made.detail((await made.create({ kind: 'feat', name: 'Alert', description: 'Ready.', metadata: { changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } })).id);
     const { owlin, taken } = await withOwlin(made);
     await made.save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [take(alert, taken)] }).expect(200);
     const gmBefore = await made.read(made.gm.token);
@@ -1180,7 +1180,7 @@ describe('initiative and movement from accepted owners through the real save (08
 
     const player = await made.read();
     const at = player.build.features.findIndex(feature => feature.name === 'Alert');
-    expect(player.build.features[at].source).toEqual({ name: 'Alert', book: 'homebrew', applied: ['effect.initiative=proficiency'] });
+    expect(player.build.features[at].source).toEqual({ name: 'Alert', book: 'homebrew', applied: ['effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}'] });
     expect(player.build.species).toMatchObject({ name: 'Owlin', applied: ['effect.walking=fly'] });
     expect(player.build.species).not.toHaveProperty('catalogId');
     expect([player.calculated.initiative.total, player.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
@@ -1190,7 +1190,7 @@ describe('initiative and movement from accepted owners through the real save (08
     const resent = (await made.save({ expectedRevision: player.revisions.build, build: player.build }, made.owner.token).expect(200)).body as PcSheet;
     expect([resent.calculated.initiative.total, resent.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
     const kept = await made.stored();
-    expect(kept?.build.features[at].source).toMatchObject({ catalogId: alert.id, applied: ['effect.initiative=proficiency'] });
+    expect(kept?.build.features[at].source).toMatchObject({ catalogId: alert.id, applied: ['effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}'] });
     expect(kept?.build.species).toMatchObject({ catalogId: owlin.id, applied: ['speed.walk.30', 'effect.walking=fly'] });
 
     const inspired = (await made.command({ kind: 'setInspiration', inspired: true, expected: { play: resent.revisions.play } }).expect(200)).body as PcSheet;
@@ -1294,7 +1294,7 @@ describe('initiative and movement from accepted owners through the real save (08
     const line = async () => ((await asToken(made.http.get(`${path}?campaignId=${made.campaign.id}`), made.gm.token).expect(200)).body as { entity: DnD5eEntityDetails }).entity.printedDetails;
     const put = (data: object) => asToken(made.http.put(`${path}?campaignId=${made.campaign.id}`), made.gm.token).send({ data }).expect(200);
     expect(await line()).toBeUndefined();
-    const alert = await made.detail((await made.create({ kind: 'feat', name: 'Alert', description: 'Ready.', metadata: { initiative: 'proficiency' } })).id);
+    const alert = await made.detail((await made.create({ kind: 'feat', name: 'Alert', description: 'Ready.', metadata: { changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } })).id);
     const first = await made.read();
     const plain = (await made.save({ expectedRevision: first.revisions.build, build: first.build }).expect(200)).body as PcSheet;
     expect(await line()).toBeUndefined();
@@ -1320,7 +1320,7 @@ describe('initiative and movement from accepted owners through the real save (08
     const { owlin, taken } = await withOwlin(made);
     expect(taken.build.species).toMatchObject({ catalogRevision: owlin.revision, applied: ['speed.walk.30', 'effect.walking=fly'] });
     // The catalog drops the flight, grants initiative and raises the walk.
-    await made.edit(owlin.id, { metadata: { speeds: { walk: 35 }, initiative: 'proficiency' } });
+    await made.edit(owlin.id, { metadata: { speeds: { walk: 35 }, changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } });
     const revised = await made.detail(owlin.id);
     const walk = take(revised, taken, taken.build, key => key === `${owlin.id}:speed:walk`);
     expect(walk.keys).toEqual([`${owlin.id}:speed:walk`]);
@@ -1329,7 +1329,7 @@ describe('initiative and movement from accepted owners through the real save (08
     expect([walked.calculated.speeds, walked.calculated.initiative.total]).toEqual([{ walk: 35, fly: 35 }, 2]);
 
     const refreshed = (await made.command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: walked.revisions.build } }).expect(200)).body as PcSheet;
-    expect(refreshed.build.species).toMatchObject({ catalogRevision: revised.revision, applied: ['speed.walk.35', 'effect.initiative=proficiency'] });
+    expect(refreshed.build.species).toMatchObject({ catalogRevision: revised.revision, applied: ['speed.walk.35', 'effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}'] });
     expect([refreshed.calculated.speeds, refreshed.calculated.initiative.total]).toEqual([{ walk: 35 }, 4]);
   });
 });
@@ -1743,7 +1743,7 @@ describe('bonuses to saves follow the held feature through acquire, Update, the 
     const skills = ['deception', 'persuasion'].map(value => ({ value, label: value }));
     const talk = await create({
       kind: 'feat', name: 'Silver Tongue', description: 'Talk.', choices: [{ kind: 'skill', key: 'skill-1', label: 'Skill', count: 1, values: skills }],
-      metadata: { rollBonuses: [{ id: 'silver-tongue', value: 'int', minimum: 1, to: ['picked.skill-1'] }] },
+      metadata: { changes: [{ row: { kind: 'add', to: 'check', amount: { of: 'int', atLeast: 1 }, only: { picked: 'skill-1' } } }] },
     });
     const bonuses = (of: PcSheet) => [of.calculated.skills.deception.granted, of.calculated.skills.persuasion.granted];
     const take = async (value: string) => {

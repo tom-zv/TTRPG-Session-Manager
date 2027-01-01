@@ -500,7 +500,7 @@ describe('the build owns the stat-block fields it shares with the entity', () =>
       const { build, entity, revisions } = await read();
       if (sheet) {
         await allowLevels();
-        const grant = observant && await catalogOption('feat', 'Observant', { metadata: { rollBonuses: [{ id: 'observant', value: 'flat', amount: 5, to: ['passive.perception'] }] } });
+        const grant = observant && await catalogOption('feat', 'Observant', { metadata: { changes: [{ row: { kind: 'add', to: 'check', amount: 5, only: { skills: ['perception'], purpose: 'passive' } } }] } });
         await saveBuild(owner.token, {
           expectedRevision: revisions.build, build: { ...wizard(build), ...sheet, ...(grant ? { features: [feature('observant', grant)] } : {}) },
           entity: { abilityScores: { ...entity.abilityScores, wis } },
@@ -545,7 +545,7 @@ describe('the build owns the stat-block fields it shares with the entity', () =>
       const { http, gm, id, editStatBlock, gmTemplates, replaceInventory } = await saved();
       const luckstone = ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
         name: 'Luckstone', source: 'HB', category: 'gear', rarity: 'uncommon', requiresAttunement: false, aliases: [],
-        details: { effects: [{ kind: 'abilityChecks', bonus: 3 }] }, placement: { campaignIds: null, hidden: false },
+        details: { effects: [{ kind: "add", to: "check", amount: 3 }] }, placement: { campaignIds: null, hidden: false },
       } satisfies ItemInput & { placement: unknown }).expect(201)).body as { item: Item }).item;
       await replaceInventory([{ name: 'Luckstone', quantity: 1, itemId: luckstone.id, equipped: true }]);
       expect((await gmTemplates()).map(entity => entity.passivePerceptionState)).toEqual(Array(3).fill({ typed: false, automatic: 15 }));

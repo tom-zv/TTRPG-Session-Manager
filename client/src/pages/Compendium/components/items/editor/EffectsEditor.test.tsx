@@ -124,7 +124,7 @@ describe("Item effects in the item editor", () => {
 
   test("an effect with a missing value is refused with the field's message and never reaches the draft", async () => {
     const user = userEvent.setup();
-    const writes = serveItem({ ...runeBlade, details: { ...runeBlade.details, effects: [{ kind: "saves", bonus: 1 }] } });
+    const writes = serveItem({ ...runeBlade, details: { ...runeBlade.details, effects: [{ kind: "add", to: "save", amount: 1 }] } });
     renderItem(runeBlade);
     const fields = await startEditing("Rune Blade");
 

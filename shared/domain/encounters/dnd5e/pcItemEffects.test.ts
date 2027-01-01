@@ -197,10 +197,10 @@ describe("ability scores, saves and checks", () => {
   test("save and check bonuses are named on each total, reach initiative and passive Perception, and leave overrides alone", () => {
     const build: PcBuild = { ...derived, saves: { wis: { totalOverride: 9 } } };
     const { saves, skills, initiative, passivePerception } = calculate([
-      worn("Cloak", [{ kind: "saves", bonus: 1 }]), worn("Luckstone", [{ kind: "saves", bonus: 1 }, { kind: "abilityChecks", bonus: 1 }]),
+      worn("Cloak", [{ kind: "add", to: "save", amount: 1 }]), worn("Luckstone", [{ kind: "add", to: "save", amount: 1 }, { kind: "add", to: "check", amount: 1 }]),
     ], build);
     expect(saves.dex.total).toBe(4);
-    expect(saves.dex.items?.map(({ item, amount }) => [item, amount])).toEqual([["Cloak", 1], ["Luckstone", 1]]);
+    expect(saves.dex.card.counts.map(({ source, amount }) => [source, amount])).toEqual([["Cloak", 1], ["Luckstone", 1]]);
     expect(saves.wis.total).toBe(9);
     expect(skills.arcana.total).toBe(4);
     expect(initiative.total).toBe(3);
@@ -209,7 +209,7 @@ describe("ability scores, saves and checks", () => {
 });
 
 describe("what makes an effect apply", () => {
-  const saves = (requires?: ItemEffect["requires"]): ItemEffect => ({ kind: "saves", bonus: 1, ...(requires ? { requires } : {}) });
+  const saves = (requires?: ItemEffect["requires"]): ItemEffect => ({ kind: "add", to: "save", amount: 1, ...(requires ? { requires } : {}) });
   const bonus = (row: PcInventoryRow) => calculate([row]).saves.str.total;
 
   test("an item that needs attunement does nothing while only worn", () => {
@@ -274,7 +274,7 @@ describe("spells", () => {
   test("a wand casts its spell for charges, with the character's DC and item bonuses", () => {
     const { itemSpells, pools } = calculate([
       worn("Wand", [fireball({ kind: "charges", amount: 3 })]),
-      worn("Rod", [spellAttackBonus(1), { kind: "spellDc", bonus: 2 }]),
+      worn("Rod", [spellAttackBonus(1), { kind: "add", to: "dc", amount: 2, only: { purpose: "spell" } }]),
     ]);
     expect(itemSpells).toEqual([{
       rowId: "Wand", item: "Wand", attack: 3 + 3 + 1, dc: 8 + 3 + 3 + 2, modifier: 3,
@@ -317,7 +317,7 @@ describe("spells", () => {
 
   test("a spell with the item's own save DC or attack bonus carries it, beside spells that use the character's", () => {
     const { itemSpells } = calculate([worn("Rod", [
-      { kind: "spellDc", bonus: 2 }, fireball({ kind: "charges", amount: 3 }),
+      { kind: "add", to: "dc", amount: 2, only: { purpose: "spell" } }, fireball({ kind: "charges", amount: 3 }),
       { kind: "spell", name: "Banishment", saveDc: 20, cost: { kind: "atWill" } },
       { kind: "spell", name: "Ray of Frost", attackBonus: 5, cost: { kind: "atWill" } },
     ])]);

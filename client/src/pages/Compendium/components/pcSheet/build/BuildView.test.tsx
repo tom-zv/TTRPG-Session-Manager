@@ -1455,7 +1455,7 @@ describe("changing saved Custom Lineage answers", () => {
   });
   const award: PcFeature = {
     id: "feature-alert" as PcFeature["id"], name: alert.name, category: "feat", from: { ref: "species", choice: featKey },
-    source: { ...pcCatalogOrigin(alert), applied: ["effect.initiative=proficiency"] }, choices: [], paragraphs: [],
+    source: { ...pcCatalogOrigin(alert), applied: ['effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}'] }, choices: [], paragraphs: [],
   };
   function saved(trait = dark, feat = award) {
     const base = own(runeguardTamsin);

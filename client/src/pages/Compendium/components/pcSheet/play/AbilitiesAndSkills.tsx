@@ -123,12 +123,6 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
             <dd>{formatModifier(bonus.amount)}</dd>
           </Fragment>
         ))}
-        {value.items?.map((bonus, index) => (
-          <Fragment key={`${bonus.rowId}-${index}`}>
-            <dt>{bonus.item}</dt>
-            <dd>{formatModifier(bonus.amount)}</dd>
-          </Fragment>
-        ))}
         {value.override !== undefined && (
           <>
             <dt>Manual total (derived {formatModifier(value.derived)})</dt>

@@ -129,11 +129,8 @@ function wildShape(
   sheet.passivePerception.total = Math.max(extra + (typeof perception.total === "number" ? perception.total : perception.derived),
     guardian ? 0 : beast?.passivePerception ?? 0);
   if (moon && druid.level >= 6 && wisdom > 0) {
-    const save = sheet.saves.con;
-    save.granted = (save.granted ?? 0) + wisdom;
-    save.grantedBy = [...save.grantedBy ?? [], { source: "Increased Toughness", amount: wisdom }];
-    save.derived += wisdom;
-    if (typeof save.total === "number") save.total += wisdom;
+    sheet.rolls.push({ source: "Increased Toughness", running: true,
+      rows: [{ kind: "add", to: "save", amount: wisdom, only: { abilities: ["con"] } }] });
   }
   return sheet;
 }

@@ -12,7 +12,7 @@ import {
   type ItemVisibility,
 } from "shared/domain/dnd5e/item.js";
 
-import { amountText, armorChangeText, hitAmountText, hitLimitText, isHitChange, isSpellAttackBonus, WORN_TEXT, type HitChange } from "shared/domain/dnd5e/statChange.js";
+import { amountText, armorChangeText, hitAmountText, hitLimitText, isRollChange, rollChangeText, isHitChange, isSpellAttackBonus, WORN_TEXT, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { currentTerms } from "../../api/query/libraryVocabulary.js";
 import { capitalize } from "src/utils/text.js";
 
@@ -145,12 +145,9 @@ export function joinRolls<Line extends { text: string }>(lines: readonly Line[])
 
 function describeRule(effect: ItemEffect): string {
   switch (effect.kind) {
-    case "add": return isHitChange(effect) ? describeHit(effect) : `${amountText(effect.amount)} to Armor Class${effect.needs ? ` ${WORN_TEXT[effect.needs]}` : ""}${effect.when ? `, ${effect.when}` : ""}`;
+    case "add": return isRollChange(effect) ? rollChangeText(effect) : isHitChange(effect) ? describeHit(effect) : `${amountText(effect.amount)} to Armor Class${effect.needs ? ` ${WORN_TEXT[effect.needs]}` : ""}${effect.when ? `, ${effect.when}` : ""}`;
     case "base":
     case "atLeast": return armorChangeText(effect, "Armor Class");
-    case "saves": return `${signed(effect.bonus)} to saving throws`;
-    case "abilityChecks": return `${signed(effect.bonus)} to ability checks`;
-    case "spellDc": return `${signed(effect.bonus)} to spell save DC`;
     case "abilityScore": {
       const name = ABILITY_NAMES[effect.ability] ?? effect.ability;
       if (effect.mode === "set") return `${name} becomes ${effect.value}`;

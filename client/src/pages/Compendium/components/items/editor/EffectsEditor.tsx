@@ -130,6 +130,7 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
           </Field>
         </>
       );
+    case "initiative":
     case "saves":
     case "abilityChecks":
     case "spellAttack":
@@ -269,7 +270,7 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
       setErrors(Object.fromEntries(placed.issues.map(issue => {
         const field = effectIssueField(issue.path);
         const row = rows[Number(issue.path.split(".")[2]) - (index ?? effects.length)];
-        const own = form.kind === "attack" ? row && "to" in row && row.to === "damage" ? "damageBonus" : "attackBonus" : form.kind === "spellAttack" ? "bonus" : undefined;
+        const own = form.kind === "attack" ? row && "to" in row && row.to === "damage" ? "damageBonus" : "attackBonus" : ["spellAttack", "spellDc", "abilityChecks", "saves", "initiative"].includes(form.kind) ? "bonus" : undefined;
         return [field === "amount" && own || (form.kind === "spell" && field === "attackBonus" ? "spellAttack" : ERROR_KEYS[field] ?? field), issue.message];
       })));
       return false;

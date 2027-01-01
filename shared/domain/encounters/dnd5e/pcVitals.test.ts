@@ -253,11 +253,11 @@ describe("Armor alternatives and bonuses", () => {
 
 test("the sheet reads all four accepted effects alongside existing initiative grants", () => {
   const species = { name: "Mixed", applied: [
-    "effect.hp=level:1", "effect.armor=formula:goblin", 'effect.change={"kind":"add","to":"ac","amount":1}', "effect.size=small@1,medium@5", "effect.initiative=plusFive",
+    "effect.hp=level:1", "effect.armor=formula:goblin", 'effect.change={"kind":"add","to":"ac","amount":1}', "effect.size=small@1,medium@5", 'effect.change={"kind":"add","to":"initiative","amount":5,"rule":"alert"}',
   ] };
   expect(pcGrantedEffects({ ...base, species })).toMatchObject({
-    hp: [{ by: "level", amount: 1 }], armor: [{ id: "formula:goblin", classGranted: false }], changes: [{ source: "Mixed", rows: [{ kind: "add", to: "ac", amount: 1 }] }],
-    size: [{ level: 1, size: "small" }, { level: 5, size: "medium" }], initiative: new Set(["plusFive"]),
+    hp: [{ by: "level", amount: 1 }], armor: [{ id: "formula:goblin", classGranted: false }], changes: [{ source: "Mixed", rows: [{ kind: "add", to: "ac", amount: 1 }, { kind: "add", to: "initiative", amount: 5 }] }],
+    size: [{ level: 1, size: "small" }, { level: 5, size: "medium" }],
   });
 });
 

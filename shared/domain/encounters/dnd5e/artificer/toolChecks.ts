@@ -1,7 +1,6 @@
 import type { PcAbility, PcSheet, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { GAMING_SETS, MUSICAL_INSTRUMENTS } from "../pcTools.js";
-import { itemBonuses, itemBonusTotal, projectItemEffects } from "../pcItemEffects.js";
-import { pcItemPicks } from "../pcItemPicks.js";
+import { rollNumber } from "shared/domain/dnd5e/rollNumbers.js";
 import { artificerState, planName, transformedTool, type Artificer } from "./rules.js";
 
 type Use = [task: string, dc: number];
@@ -43,14 +42,13 @@ export function trainedTools(sheet: PcSheet, owner: Artificer) {
 }
 
 export function checkTerms(sheet: PcSheet, tool: { name: string; ability: PcAbility }, skill?: PcSkill) {
-  const { build, calculated, inventory } = sheet;
+  const { build, calculated } = sheet;
   const extra = skill && calculated.skills[skill];
   const advantage = extra?.rank === "proficient" || extra?.rank === "expertise";
   const expert = !!build.toolExpertise?.some(name => planName(name) === planName(tool.name)) || extra?.rank === "expertise";
   const proficiency = calculated.proficiency * (expert ? 2 : 1);
   const modifier = calculated.abilities[tool.ability].modifier;
-  const { modifiers } = projectItemEffects(inventory.items, pcItemPicks(build, inventory.items),
-    { classes: build.classes, story: { alignment: build.story.alignment ?? sheet.entity.alignment } });
-  const other = (extra?.adjustment ?? 0) + (extra?.granted ?? 0) + itemBonusTotal(itemBonuses(modifiers, "abilityChecks"));
-  return { modifier, proficiency, advantage, expert, other, bonus: modifier + proficiency + other };
+  const own = modifier + proficiency + (extra?.adjustment ?? 0);
+  const card = rollNumber(own, { to: "check", skill, ability: tool.ability, rank: extra?.rank }, calculated.rolls, () => calculated.proficiency);
+  return { modifier, proficiency, advantage, expert, other: card.total - modifier - proficiency, bonus: card.total, card };
 }

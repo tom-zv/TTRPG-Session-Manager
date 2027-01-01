@@ -3551,13 +3551,13 @@ describe("calculated initiative, Jack of All Trades and movement (08)", () => {
   test("the real XPHB Alert, Jack of All Trades and Monk carry their reviewed rules", () => {
     const { rows, invalid } = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ["XPHB"] }));
     expect(invalid).toEqual([]);
-    expect(byName(rows, "Alert", "feat").content.metadata.initiative).toBe("proficiency");
+    expect(byName(rows, "Alert", "feat").content.metadata.changes).toMatchObject([{ row: { to: "initiative", rank: "full" } }]);
     expect(byName(rows, "Jack of All Trades").content.metadata.jackOfAllTrades).toBe("skills");
     expect(byName(rows, "Monk", "class").content.metadata.unarmoredMovementByLevel).toEqual(speedTable);
     // A feat or feature without a reviewed rule gets none of them.
     for (const row of rows.filter(entry => !["Alert", "Jack of All Trades", "Monk"].includes(entry.name))) {
-      expect([row.name, row.content.metadata.initiative, row.content.metadata.jackOfAllTrades, row.content.metadata.unarmoredMovementByLevel])
-        .toEqual([row.name, undefined, undefined, undefined]);
+      expect([row.name, row.content.metadata.jackOfAllTrades, row.content.metadata.unarmoredMovementByLevel])
+        .toEqual([row.name, undefined, undefined]);
     }
   });
 
@@ -3568,10 +3568,10 @@ describe("calculated initiative, Jack of All Trades and movement (08)", () => {
       classFiles: [{ file: "class/bard.json", data: { classFeature: [jack("PHB"), jack("XPHB")] } }],
     });
     expect(invalid).toEqual([]);
-    const effects = rows.map(row => [row.key, row.content.metadata.initiative ?? row.content.metadata.jackOfAllTrades]);
+    const effects = rows.map(row => [row.key, row.content.metadata.changes?.[0].row.kind === "add" ? row.content.metadata.changes[0].row.amount : row.content.metadata.jackOfAllTrades]);
     expect(effects).toEqual(expect.arrayContaining([
-      ["feat:alert|phb", "plusFive"], ["feat:alert|xphb", "proficiency"],
-      ["species:harengon|mpmm", "proficiency"], ["species:harengon|wbtw", "proficiency"],
+      ["feat:alert|phb", 5], ["feat:alert|xphb", { of: "proficiency" }],
+      ["species:harengon|mpmm", { of: "proficiency" }], ["species:harengon|wbtw", { of: "proficiency" }],
       ["classFeature:jack of all trades|bard|phb|2|phb", "skillsAndInitiative"], ["classFeature:jack of all trades|bard|xphb|2|xphb", "skills"],
     ]));
     expect(effects).toHaveLength(6);

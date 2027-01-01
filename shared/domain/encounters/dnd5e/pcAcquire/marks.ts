@@ -20,7 +20,6 @@ import { PC_ITEM_PICK_MARK, pcItemPickMark } from "../pcItemPicks.js";
 import { PALADIN_MARK, paladinMarks } from "../pcPaladin/traits.js";
 import { pcPoolRuleMark } from "../pcPoolRules.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_FIXED_SPEED_MODES, PC_LIMITS, PC_RESTING_MARK, pcEffectMark, pcFixedSpeedMark, pcSpeedBonusMark, pcWalkingMark } from "../pcSheet.js";
-import { pcRollBonusMark } from "../pcRollBonuses.js";
 import { pcFixedIdentity, pcHeldIdentity, pcSaveOf, pcTrainingKey, pcTypedFallback } from "../pcTraining.js";
 import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin } from "./origins.js";
 import { druidMarks, PC_DRUID_MARK } from "../pcDruid/rules.js";
@@ -292,8 +291,7 @@ export function pcWithCarriedRanks(
 
 /**
  * An owner's origin with the marks of what its option grants while held: its attunement limit as its one
- * `attunement.<limit>` mark (15), and its initiative and Jack of All Trades as `effect.initiative=` and `effect.jack=` marks
- * (08), its bonuses to saves, checks, initiative and passive scores as `effect.bonus=` marks (`pcRollBonuses.ts`), or none when the option grants none. The sheet reads the held marks (`pcAttunementLimit`, `pcGrantedEffects`), so
+ * `attunement.<limit>` mark (15). The sheet reads the held marks (`pcAttunementLimit`, `pcGrantedEffects`), so
  * each goes with its owner. A speed equal to the walking speed is accepted by its own line; its mark stays only while
  * the option still grants that speed with that restriction. Its vitals (catalog-vitals 02) are automatic too: maximum HP
  * `effect.hp=<by>:<n>`, each armor formula by ID `effect.armor=<id>`, what it changes about Armor Class, attacks and damage `effect.change=<row>`,
@@ -305,14 +303,14 @@ export function pcWithCarriedRanks(
  * drops one drops its mark. What only one alternative of a group gives waits for its answer (`pcWithBranchEffects`).
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, initiative, jackOfAllTrades, rollBonuses, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, spellUse, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, changes, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, slotConversion } = option.metadata;
+  const { attunementLimit, jackOfAllTrades, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, spellUse, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, changes, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, slotConversion } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
   const branched = new Set(branchMarks(option).map(entry => entry.mark));
   // A record that states no proficiency at all says nothing about shields either.
   const trains = [...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []];
   const noShield = option.kind === "class" && trains.length > 0 && !trains
     .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
-  const automatic = [ARTIFICER_MARK, FIGHTER_USE_MARK, PALADIN_MARK, ...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "change", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK, FIGHTER_MARK, ROGUE_MARK, BARBARIAN_MARK, RANGER_MARK, WIZARD_MARK, WARCRAFT_MARK, SPELL_RECALL_MARK];
+  const automatic = [ARTIFICER_MARK, FIGHTER_USE_MARK, PALADIN_MARK, ...(["jack", "toolExpertise", "hp", "armor", "change", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK, FIGHTER_MARK, ROGUE_MARK, BARBARIAN_MARK, RANGER_MARK, WIZARD_MARK, WARCRAFT_MARK, SPELL_RECALL_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !mark.startsWith(PC_MONK_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
@@ -320,10 +318,9 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...fighterUseMarks(option),
     ...druidMarks(option),
     ...kept, ...artificerMark(option), ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
-    ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
+    ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
     ...option.metadata.toolExpertise ? [pcEffectMark("toolExpertise", "all")] : [],
     ...noShield ? [PC_NO_SHIELD_MARK] : [],
-    ...(rollBonuses ?? []).map(pcRollBonusMark),
     ...hitPointBonus ? [pcEffectMark("hp", `${hitPointBonus.by}:${hitPointBonus.amount}`)] : [],
     ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
     ...(changes ?? []).filter(({ branch }) => !branch).map(({ row }) => pcChangeMark(row)),

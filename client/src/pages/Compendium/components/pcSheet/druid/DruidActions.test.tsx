@@ -102,7 +102,7 @@ test("a held Moon Sickle offers one optional healing die for the table without a
   const base = druidFixture(3);
   const sheet = reprojectSheet(base, { inventory: [{
     rowId: "gift", itemId: 41, quantity: 1, equipped: true, copy: { attuned: true }, name: "+3 Moon Sickle",
-    rules: { castingItem: "sickle", requiresAttunement: true, effects: [{ kind: "spellDc", bonus: 3 }] },
+    rules: { castingItem: "sickle", requiresAttunement: true, effects: [{ kind: "add", to: "dc", amount: 3, only: { purpose: "spell" } }] },
   }] });
   const { recorder, unmount } = renderSheet(<DruidActions />, { sheet, rollDie: () => 3 });
   await user.click(button("Moon Sickle healing 1d4"));

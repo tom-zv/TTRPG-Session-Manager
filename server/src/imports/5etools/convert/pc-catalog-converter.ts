@@ -32,7 +32,7 @@ import { FEATURE_HITS } from "./featureHits.js";
 import {
   applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, reviewedCost, vitalGrants, withPrintedClassPool,
 } from "./resourceGrants.js";
-import { ROLL_BONUSES } from "./rollBonuses.js";
+import { FEATURE_ROLLS } from "./featureRolls.js";
 import { featureUseGrants } from "./featureUses/index.js";
 import { featureValueGrants } from "./featureValues.js";
 import { paladinGrants, paladinSpellGroups } from "./paladin.js";
@@ -1254,7 +1254,8 @@ function reviewedPick(
  */
 function featureBenefits(context: NormalizeContext): void {
   const { key } = context.row, benefit = FEATURE_BENEFITS[key];
-  if (Object.hasOwn(FEATURE_HITS, key)) context.row.content.metadata.changes = FEATURE_HITS[key].map(row => ({ row }));
+  const changes = [...FEATURE_HITS[key] ?? [], ...FEATURE_ROLLS[key] ?? []];
+  if (changes.length) context.row.content.metadata.changes = changes.map(row => ({ row }));
   if (!benefit) return;
   const { metadata, choices } = context.row.content;
   if (benefit.fixed) addFixed(context, ...benefit.fixed.map(entry => ({ ...entry })));
@@ -1488,15 +1489,7 @@ function applyPackageResistances({ key, content: { metadata } }: PcCatalogImport
   }
 }
 
-/**
- * Reviewed rules a sheet calculates (08), by catalog key. Initiative: proficiency from XPHB Alert and Harengon (both
- * printings), +5 from the 2014 Alert. Jack of All Trades: skills only in XPHB, skills and initiative in the 2014 printing.
- */
-const CALCULATED_EFFECTS: Readonly<Record<string, Pick<PcCatalogMetadata, "initiative" | "jackOfAllTrades">>> = {
-  "feat:alert|xphb": { initiative: "proficiency" },
-  "feat:alert|phb": { initiative: "plusFive" },
-  "species:harengon|mpmm": { initiative: "proficiency" },
-  "species:harengon|wbtw": { initiative: "proficiency" },
+const CALCULATED_EFFECTS: Readonly<Record<string, Pick<PcCatalogMetadata, "jackOfAllTrades">>> = {
   "classFeature:jack of all trades|bard|xphb|2|xphb": { jackOfAllTrades: "skills" },
   "classFeature:jack of all trades|bard|phb|2|phb": { jackOfAllTrades: "skillsAndInitiative" },
 };
@@ -1555,8 +1548,6 @@ function bonusSpeedTable(raw: UpstreamRecord): number[] | undefined {
 function calculatedEffects({ row, unsupported }: NormalizeContext, raw: UpstreamRecord): void {
   const { metadata } = row.content;
   Object.assign(metadata, CALCULATED_EFFECTS[row.key]);
-  const rollBonuses = ROLL_BONUSES[row.key];
-  if (rollBonuses) metadata.rollBonuses = structuredClone([...rollBonuses]);
   const increases = FEATURE_INCREASES[row.key];
   if (increases) metadata.abilityIncreases = increases.abilities.map(ability => ({ ability, amount: increases.amount, ceiling: increases.ceiling }));
   if (row.kind !== "class" || !UNARMORED_MOVEMENT_CLASSES.has(row.key)) return;

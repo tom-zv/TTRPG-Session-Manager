@@ -69,7 +69,7 @@ describe.skipIf(!existsSync(pinnedData))('spellcasting items from the pinned inv
   test('each canonical item keeps its own printed amounts and class scope', async () => {
     const { linked } = await world();
     const rules = linked.inventory.items.map(row => [
-      row.name, row.rules?.castingItem, row.rules?.effects?.flatMap(effect => isHitChange(effect) && effect.only?.with?.includes('spell') ? [effect.amount] : effect.kind === 'spellDc' ? [effect.bonus] : []),
+      row.name, row.rules?.castingItem, row.rules?.effects?.flatMap(effect => isHitChange(effect) && effect.only?.with?.includes('spell') ? [effect.amount] : effect.kind === 'add' && effect.to === 'dc' ? [effect.amount] : []),
     ]);
     expect(rules).toEqual(expect.arrayContaining([
       ['+1 Moon Sickle', 'sickle', [1, 1]], ['+2 Moon Sickle', 'sickle', [2, 2]], ['+3 Moon Sickle', 'sickle', [3, 3]],

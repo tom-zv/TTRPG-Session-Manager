@@ -76,7 +76,7 @@ test("active copies follow the sheet's attunement and explicit carried rules, in
   expect(grants.has("local:item:7")).toBe(true);
   expect(spells.get(99)?.dc).toBe(14);
   const carried = { ...item, equipped: false, rules: { effects: [
-    { kind: "saves", bonus: 1, requires: "carried" },
+    { kind: "add", to: "save", amount: 1, requires: "carried" },
   ] } } satisfies PcInventoryRow;
   expect(sources(build, [carried]).grants.has("local:item:7")).toBe(true);
 });

@@ -133,13 +133,6 @@ export interface PcModifierInput {
   totalOverride?: number | string | null;
 }
 
-/** A bonus from a carried item, by the row's saved name. */
-export interface PcItemBonus {
-  rowId: PcInventoryRowId;
-  item: string;
-  amount: number;
-}
-
 /** One active effect of a carried item. Unequipping or unattuning the row removes it. */
 export interface PcItemModifier {
   /** Restricts an active spell bonus without changing the catalog's generic effect. */
@@ -191,6 +184,7 @@ export interface PcGrantedBonus {
 }
 
 export interface PcCalculatedModifier {
+  card: import("shared/domain/dnd5e/rollNumbers.js").RollCard;
   ability: PcAbility;
   abilityModifier: number;
   rank: PcRank;
@@ -200,8 +194,6 @@ export interface PcCalculatedModifier {
   granted?: number;
   /** The parts of `granted` that name their owner. */
   grantedBy?: PcGrantedBonus[];
-  /** Included in `derived`. */
-  items?: PcItemBonus[];
   conditional: PcConditionalBonus[];
   derived: number;
   total: number | string;
@@ -734,6 +726,10 @@ export interface PcCalculatedSheet {
   proficiency: number;
   derivedProficiency: number;
   abilities: Record<PcAbility, { score: number; modifier: number }>;
+  rolls: import("shared/domain/dnd5e/rollNumbers.js").RollReason[];
+  checks: Record<PcAbility, PcCalculatedModifier>;
+  concentration: import("shared/domain/dnd5e/rollNumbers.js").RollCard;
+  death: import("shared/domain/dnd5e/rollNumbers.js").RollCard;
   skills: Record<PcSkill, PcCalculatedModifier>;
   saves: Record<PcAbility, PcCalculatedModifier>;
   customSkills: Record<string, string>;

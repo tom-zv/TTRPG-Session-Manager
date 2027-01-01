@@ -75,7 +75,7 @@ export type GearContributions = {
  */
 export function gearContributions(row: PcInventoryRow, { build, calculated }: Pick<PcSheet, "build" | "calculated">): GearContributions {
   const describe = (effect: ItemEffect) => {
-    const scope = (isHitChange(effect) || effect.kind === "spellDc") && castingItemScope(row.rules?.castingItem);
+    const scope = (isHitChange(effect) || effect.kind === "add" && effect.to === "dc") && castingItemScope(row.rules?.castingItem);
     return scope ? `${describeEffect(effect)} · ${scope} spells` : describeEffect(effect);
   };
   const active = calculated.itemModifiers
@@ -88,7 +88,7 @@ export function gearContributions(row: PcInventoryRow, { build, calculated }: Pi
   const waiting = (row.rules?.effects ?? []).flatMap((effect): GearContributions["waiting"] => {
     if (effect.kind === "spell") return [];
     const needs = effectRequirement(effect, row.rules?.requiresAttunement);
-    if (row.rules?.castingItem && !row.equipped && (isHitChange(effect) || effect.kind === "spellDc")) {
+    if (row.rules?.castingItem && !row.equipped && (isHitChange(effect) || effect.kind === "add" && effect.to === "dc")) {
       return [{ needs: "equipped", text: describe(effect) }];
     }
     // Attunement alone does not put armor on.
