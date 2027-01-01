@@ -49,6 +49,7 @@ export const itemRolls: ReadonlyMap<string, ItemRoll[]> = new Map<string, ItemRo
   ["named:book|xphb", [carried(skill(5, ["arcana", "history", "nature", "religion"], "about its topic"))]],
   ["named:portable ram|phb", [carried(rollBonus("check", 4, { only: { abilities: ["str"] }, when: "to break a door" }))]],
   ["named:portable ram|xphb", [carried(rollBonus("check", 4, { only: { abilities: ["str"] }, when: "to break a door" }))]],
+  ["named:rod of lordly might|xdmg", [skill(10, ["athletics"], "as a battering ram, to break through a barrier")]],
   ["named:scorpion armor|toa", [rollBonus("initiative", 5)]],
   ["named:shield of the silver dragon|cos", [rollBonus("initiative", 2)]],
   ["named:sword of kas|xdmg", [rollBonus("initiative", "1d10")]],

@@ -179,7 +179,7 @@ test("unspent temporary HP from Heroism stay at the end while Polymorph's vanish
 
 test("a slot decides what a spell adds, and the result holds plain numbers and dice", () => {
   const rows = (name: string, castLevel: number, variant?: string) => statChangeTexts(apply(name, variant, { castLevel }).changes);
-  expect([2, 4, 7].map(slot => rows("Magic Weapon", slot)[0])).toEqual(["Attack +1 with this weapon", "Attack +2 with this weapon", "Attack +3 with this weapon"]);
+  expect([2, 4, 7].map(slot => rows("Magic Weapon", slot)[0])).toEqual(["Attack and damage +1 with this weapon", "Attack and damage +2 with this weapon", "Attack and damage +3 with this weapon"]);
   expect(rows("Elemental Weapon", 5, "fire")).toEqual(["Attack +2 with this weapon", "Damage +2d4 Fire with this weapon"]);
   expect(rows("Conjure Minor Elementals", 6)).toEqual(["Damage +4d8 Acid, Cold, Fire, or Lightning, against a creature within 15 feet"]);
   // A success leaves the weaker part, which takes nothing off damage.
@@ -193,4 +193,14 @@ test.each([
   const rules = source === "XPHB" ? SPELL_RULES[name] : OTHER_SPELL_RULES[source][name];
   expect(rules?.effect?.reminders).toHaveLength(1);
   for (const variant of variants) expect(rules?.variants?.find(entry => entry.name === variant)?.rules.reminders).toEqual([]);
+});
+
+test("Songal's Elemental Suffusion has one whole part for each Resistance, and a burst that gives neither flight nor Resistance", () => {
+  const variants = OTHER_SPELL_RULES.FRHoF["Songal's Elemental Suffusion"].variants ?? [];
+  expect(variants.map(({ name, rules }) => [name, statChangeTexts(rules.changes ?? [])])).toEqual([
+    ...["Acid", "Cold", "Fire", "Lightning", "Thunder"].map(type => [type, ["Fly speed 30 ft (hover)", `Resistance to ${type} damage`]]), ["Knocked prone", []]]);
+});
+
+test.each([["Wind Walk", "bludgeoning"], ["Aura of Life", "necrotic"], ["Aura of Purity", "poison"]])("%s gives its bearer Resistance to %s as a row", (name, value) => {
+  expect(apply(name).changes).toContainEqual({ kind: "defense", mode: "resist", value });
 });

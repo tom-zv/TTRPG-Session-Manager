@@ -113,6 +113,7 @@ export const FEATURE_HITS: Readonly<Record<string, HitChange[]>> = {
   "subclassFeature:arcane firearm|artificer|efa|artillerist|efa|5|efa": [extra("1d8", undefined, { with: SPELL, when: "on one damage roll, cast through the firearm" })],
   "subclassFeature:arcane firearm|artificer|tce|artillerist|tce|5|tce": [extra("1d8", undefined, { with: SPELL, when: "on one damage roll, cast through the firearm" })],
   "subclassFeature:alchemical savant|artificer|tce|alchemist|tce|5|tce": [extra({ of: "int", atLeast: 1 }, undefined, { with: SPELL, when: "on one Acid, Fire, Necrotic or Poison roll, cast through Alchemist's Supplies" })],
+  "subclassFeature:enhanced bond|druid|phb|wildfire|tce|6|tce": [extra("1d8", undefined, { with: SPELL, when: "on one damage roll of a spell that deals Fire damage, while your wildfire spirit is summoned" })],
   "subclassFeature:guided precision|artificer|efa|cartographer|efa|5|efa": [extra({ of: "int" }, undefined, { with: ANY_DAMAGE, when: "once a turn, with a Cartographer spell or against a creature in your Faerie Fire" })],
   "subclassFeature:strange modifications|artificer|efa|reanimator|rhw|5|rhw": [extra({ of: "int" }, undefined, { with: SPELL, when: "once a turn, with an Evocation or Necromancy near your companion" })],
   "feat:arcane overload|au": [extra(PROFICIENCY, undefined, { with: SPELL, when: "on one damage roll of an Evocation" })],

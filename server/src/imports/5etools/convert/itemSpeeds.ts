@@ -28,6 +28,7 @@ export const itemSpeeds: ReadonlyMap<string, (SpeedChange & { requires?: "carrie
   ["named:ring of elemental command (water)|xdmg", [grantSpeed("swim", 60)]],
   ["named:ascendant scaled ornament|ftd", [grantSpeed("fly", "walk", true)]],
   ["named:calimemnon crystal|fraif", [grantSpeed("fly", 30, true)]],
+  ["named:doomhammer|wow", [{ ...scaleSpeed(2), when: "while you rage" }]],
   ["named:horseshoes of speed|xdmg", [{ ...pace(30), when: "the horse wearing all four" }]],
   ["named:shield of the tortoise|bmt", [scaleSpeed(0.5)]],
   ["named:loadstone|tftyp", [{ ...pace(-5), requires: "carried", when: "cursed" }]],

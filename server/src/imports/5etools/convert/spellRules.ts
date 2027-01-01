@@ -106,10 +106,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Count this caster's uses of this spell. Each cast after the first adds 25% to the risk of no answer. Reset after a long rest.") },
   },
   "Aura of Life": {
-    effect: { duration: minutes(10), ...remind("You and allies within 30 feet have Resistance to Necrotic damage and can't have Hit Point maximums reduced. An ally with 0 HP starting its turn there is healed.") },
+    effect: { duration: minutes(10), ...defend({ resist: ["necrotic"] }), ...remind("Allies within 30 feet have that Resistance too, and nobody there can have Hit Point maximums reduced. An ally with 0 HP starting its turn there is healed.") },
   },
   "Aura of Purity": {
-    effect: { duration: minutes(10), ...remind("You and allies within 30 feet have Resistance to Poison damage and Advantage on saves to avoid or end Blinded, Charmed, Deafened, Frightened, Paralyzed, Poisoned or Stunned.") },
+    effect: { duration: minutes(10), ...defend({ resist: ["poison"] }), ...remind("Allies within 30 feet have that Resistance too, and you all have Advantage on saves to avoid or end Blinded, Charmed, Deafened, Frightened, Paralyzed, Poisoned or Stunned.") },
   },
   "Aura of Vitality": {
     steps: {
@@ -1815,7 +1815,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(11), effect("always"))],
       to: [held, always(creatures(10), effect("always")), on(["trigger"], always(affected, effect("always", "transformation")))],
     },
-    effect: { duration: minutes(480), ...change(grantSpeed("fly", 300, true)), ...remind("You and up to ten: immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler."), afterwards: "Every traveler who still flies as a cloud descends, companions too: add Descent to each." },
+    effect: { duration: minutes(480), ...defend({ resist: ["bludgeoning", "piercing", "slashing"], conditionImmune: ["prone"] }, grantSpeed("fly", 300, true)), ...remind("You and up to ten: only Dash or a Magic action to revert. Track transformations per traveler."), afterwards: "Every traveler who still flies as a cloud descends, companions too: add Descent to each." },
     variants: [
       { name: "Transformation", rules: { ...change(), duration: minutes(1), ...impose("stunned"), ...remind("Reverting from cloud takes this minute Stunned. Returning to cloud also takes a Magic action and a minute, with no stun. The spell's own expiry is unchanged.") } },
       { name: "Descent", rules: { ...change(), duration: minutes(1), ...remind("It descends 60 feet a round and lands safely; still aloft after 1 minute, it falls.") } },

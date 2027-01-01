@@ -9,7 +9,7 @@ const ELEMENTS = ["acid", "cold", "fire", "lightning", "thunder"];
 const CHAOS = ["acid", "cold", "fire", "force", "lightning", "poison", "psychic", "thunder"];
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 /** A choice made at the cast: one part for each, whose reminder says everything. */
-const choices = (names: readonly string[], text: (name: string) => string, more: (name: string) => ReturnType<typeof change> = () => ({})): SpellRule["variants"] =>
+const choices = (names: readonly string[], text: (name: string) => string, more: (name: string) => ReturnType<typeof change> = () => ({})): NonNullable<SpellRule["variants"]> =>
   names.map(name => ({ name: capital(name), rules: { ...remind(text(capital(name))), ...more(name) } }));
 /** A part that a target gets, on its own clock while the caster concentrates. */
 const own = { concentration: false } as const;
@@ -940,7 +940,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["action"], always(creatures(1), heal({ ...dice(4, 10), modifier: true })))],
       },
-      effect: { duration: minutes(1), ...change(...cover(2, 20)), ...remind("Dim Light within 20 feet; there you and allies have Half Cover and resist Cold, Lightning and Radiant. Either ends the spell: a Reaction to succeed on a failed save against Frightened, Grappled or Restrained, or the healing as a Magic action for one in the area.") },
+      effect: { duration: minutes(1), ...defend({ resist: ["cold", "lightning", "radiant"] }, ...cover(2, 20)), ...remind("Dim Light within 20 feet; there allies too have Half Cover and resist Cold, Lightning and Radiant. Either ends the spell: a Reaction to succeed on a failed save against Frightened, Grappled or Restrained, or the healing as a Magic action for one in the area.") },
     },
     "Backlash": {
       note: "You take 4d6 + your spellcasting modifier less, plus 1d6 per slot level above 4. The save is only for a creature in range that dealt the damage.",
@@ -1048,8 +1048,10 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["cast", "casterTurnStart"], save(area, "dex", halved(dice(2, 6), ...ELEMENTS), effect("landed", "knocked-prone")))],
       },
-      effect: { duration: minutes(1), ...change(grantSpeed("fly", 30, true)), ...remind("Record your Resistance: Acid, Cold, Fire, Lightning or Thunder. The burst reaches 15 feet and its type is chosen each time. As a Circle spell it lasts 10 minutes, for more creatures.") },
-      variants: [{ ...prone, rules: { ...prone.rules, ...change() } }],
+      effect: { duration: minutes(1), ...change(grantSpeed("fly", 30, true)), ...remind("Use the part with your Resistance in its place: Acid, Cold, Fire, Lightning or Thunder. The burst reaches 15 feet and its type is chosen each time. As a Circle spell it lasts 10 minutes, for more creatures.") },
+      // The burst names its own part, so the cast does not ask for one of these. They are picked by hand.
+      variants: [...choices(ELEMENTS, () => "The burst reaches 15 feet and its type is chosen each time. As a Circle spell it lasts 10 minutes, for more creatures.",
+        type => defend({ resist: [type] }, grantSpeed("fly", 30, true))), { ...prone, rules: { ...prone.rules, ...change() } }],
     },
     "Spellfire Storm": {
       // Whoever casts a spell inside may lose it.

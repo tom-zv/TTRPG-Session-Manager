@@ -22,7 +22,7 @@ import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
 import { itemMaximums, itemRolls } from "./itemRolls.js";
 import { itemHits } from "./itemHits.js";
-import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, spellTimings, textArmor, wornSpeeds } from "./item-effect-exceptions.js";
+import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, spellTimings, textArmor, textDefenses, wornSpeeds } from "./item-effect-exceptions.js";
 import { itemUsesOf } from "./itemUses/index.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
@@ -948,7 +948,7 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
       : passiveReview ? passiveReview(effect) : effect);
     return reviewed ? [reviewed] : [];
   });
-  return [...passive, ...itemHits.get(key) ?? [], ...itemRolls.get(key) ?? [], ...itemSpeeds.get(key) ?? [], ...itemMaximums.get(key) ?? []].map(effect => wielder ? { ...effect, wielder } : effect);
+  return [...passive, ...textDefenses.get(key) ?? [], ...itemHits.get(key) ?? [], ...itemRolls.get(key) ?? [], ...itemSpeeds.get(key) ?? [], ...itemMaximums.get(key) ?? []].map(effect => wielder ? { ...effect, wielder } : effect);
 }
 
 // "{#itemEntry Armor of Resistance|DMG}" -> the template's entries, with {{item.resist}} filled from the item.

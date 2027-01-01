@@ -64,6 +64,11 @@ for (const tier of ["dormant", "awakened", "exalted"]) {
 }
 
 const MAJESTY: ArmorChange = { kind: "add", to: "ac", amount: { of: "cha" }, needs: "noArmor" };
+/** Defenses that only the text gives. */
+export const textDefenses: ReadonlyMap<string, readonly ItemEffect[]> = new Map([
+  ["named:the codicil of white|idrotf", [{ kind: "defense", mode: "resist", value: "cold", requires: "carried" }]],
+]);
+
 /** Armor Class that only the text of an item gives, or says when it counts. */
 export const textArmor: ReadonlyMap<string, ArmorChange> = new Map([
   ["named:black dragon mask|hotdq", MAJESTY],
