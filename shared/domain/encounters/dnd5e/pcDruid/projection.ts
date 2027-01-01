@@ -1,3 +1,4 @@
+import { MOVEMENTS } from "shared/domain/dnd5e/statChange.js";
 import type { PcDruidBeast, PcDruidPlay } from "shared/DTO/pcSheets/druid.js";
 import type {
   PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcInventoryRow, PcPlayState, PcSheet, PcSheetAuthority, PcSkill,
@@ -65,8 +66,10 @@ function retainedTraits(build: PcBuild, sheet: PcCalculatedSheet, senses: string
       const range = grant.mode === "add" ? old + grant.distance : Math.max(old, grant.distance);
       if (current < 0 || range > old) senses[current < 0 ? senses.length : current] = `${grant.sense} ${range} ft.`;
     } else {
-      sheet.speedCard?.counts.push({ source: "Retained trait", text: grant.mode + " " + grant.distance + " ft" });
-      sheet.speeds[grant.mode] = Math.max(sheet.speeds[grant.mode] ?? 0, grant.distance);
+      const mode = MOVEMENTS.find(value => value === grant.mode);
+      if (mode && sheet.speedCard) {
+        (sheet.speedCard.grants ??= []).push({ source: grant.source, rows: [{ kind: "gives", to: "speed", mode, amount: grant.distance }] });
+      } else sheet.speeds[grant.mode] = Math.max(sheet.speeds[grant.mode] ?? 0, grant.distance);
     }
   }
 }
@@ -143,10 +146,8 @@ function circleEffects(sheet: PcCalculatedSheet, druid: PcDruid) {
     if (terrain) addDefense(sheet, "resist", terrain.resistance);
     addDefense(sheet, "conditionImmune", "poisoned");
   }
-  if (circle === "sea" && level >= 6) {
-    const { speeds } = sheet;
-    sheet.speedCard?.counts.push({ source: "Circle of the Sea", text: "Swim equal to walking speed" });
-    speeds.swim = Math.max(speeds.swim ?? 0, speeds.walk ?? 0);
+  if (circle === "sea" && level >= 6 && sheet.speedCard) {
+    (sheet.speedCard.grants ??= []).push({ source: "Circle of the Sea", rows: [{ kind: "gives", to: "speed", mode: "swim", amount: "walk" }] });
   }
   if (circle === "spores" && level >= 14) {
     addDefense(sheet, "conditionImmune", "blinded", "deafened", "frightened", "poisoned");

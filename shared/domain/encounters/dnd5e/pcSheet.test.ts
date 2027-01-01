@@ -697,6 +697,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
         ({ rowId: "boots", name: "Boots", quantity: 1, equipped, rules: { category: "wondrous item", effects } });
       const striding = boots([{ kind: "gives", to: "speed", mode: "walk", amount: 50 }]);
       const of = build([], { species: restricted });
+      expect(calculate(of, [boots([{ kind: "add", to: "speed", amount: 10, only: { modes: ["walk"] } }])]).speeds).toEqual({ walk: 40, fly: 40 });
       expect(calculate(of, [striding]).speeds).toEqual({ walk: 50, fly: 50 });
       expect(calculate(of, [boots([{ kind: "gives", to: "speed", mode: "walk", amount: 50 }], false)]).speeds).toEqual({ walk: 30, fly: 30 });
       expect(calculate(of, []).speeds).toEqual({ walk: 30, fly: 30 });

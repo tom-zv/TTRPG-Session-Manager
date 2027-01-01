@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { speed, speedConditions } from "./speed.js";
-import { validStatChanges, type SpeedChange } from "./statChange.js";
+import { speedChangeText, validStatChanges, type SpeedChange } from "./statChange.js";
 
 const reason = (id: string, ...rows: SpeedChange[]) => ({ id, source: id, rows });
 const add = (amount: number): SpeedChange => ({ to: "speed", kind: "add", amount });
@@ -41,4 +41,16 @@ test("only the fastest flight counts, and a slower grant cannot lend it hover", 
     expect(card.counts.map(line => line.source)).toEqual(["Wings"]);
     expect(card.lost.map(line => line.source)).toEqual(["Fly"]);
   }
+});
+
+test("a walk-only bonus reaches relative grants once and leaves fixed flight alone", () => {
+  const boots = reason("Boots", { to: "speed", kind: "add", amount: 10, only: { modes: ["walk"] } });
+  const climb = reason("Spider Climb", { kind: "gives", to: "speed", mode: "climb", amount: "walk" });
+  const swim = reason("Fins", { kind: "gives", to: "speed", mode: "swim", amount: "walk x2" });
+  expect(speed(walk, [boots, climb, swim, fly, reason("Longstrider", add(10))]).modes).toEqual({ walk: 50, climb: 50, swim: 90, fly: 70 });
+});
+
+test("a changing distance has a unit on every amount", () => {
+  expect(speedChangeText({ kind: "add", to: "speed", amount: { by: "slot", steps: [[3, 20], [4, 25]] } }))
+    .toBe("Speed +20 ft (+25 ft from a slot of level 4)");
 });

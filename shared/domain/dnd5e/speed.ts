@@ -3,7 +3,13 @@ import { isSpeedChange, speedChangeText, type SpeedChange, type StatChange } fro
 
 export interface SpeedReason { source: string; id?: string; rows: readonly StatChange[] }
 export interface SpeedLine { source: string; text: string }
-export interface SpeedCard { counts: SpeedLine[]; calls: SpeedLine[]; lost: SpeedLine[] }
+export interface SpeedCard {
+  counts: SpeedLine[];
+  calls: SpeedLine[];
+  lost: SpeedLine[];
+  /** Held only between choosing a body and finishing its speeds. */
+  grants?: SpeedReason[];
+}
 type Modes = Record<string, number>;
 
 /** A grant reads the incoming walk. No other change creates a mode. Round only after combining the factors. */
@@ -29,11 +35,15 @@ export function speed(base: Modes, reasons: readonly SpeedReason[], initial: Spe
   }
   for (const { row, counted } of grants.values()) counted.add(row);
   for (const [mode, feet] of Object.entries(modes)) {
+    const grant = grants.get(mode)?.row;
+    const relative = grant?.kind === "gives" && typeof grant.amount !== "number" ? grant.amount : undefined;
     const parts = changes.map(({ source, id, active, counted }) => {
       let add = 0, power = 0, limit = Infinity;
-      const rows = active.filter(row => row.kind !== "gives" && (!row.only || row.only.modes.some(m => m === mode)));
+      const rows = active.filter(row => row.kind !== "gives" && (!row.only || row.only.modes.some(m => m === mode)
+        || relative && row.kind === "add" && row.only.modes.includes("walk")));
       for (const row of rows) {
-        if (row.kind === "add" && typeof row.amount === "number") add += row.amount;
+        if (row.kind === "add" && typeof row.amount === "number") add += row.amount *
+          (relative === "walk x2" && row.only && !row.only.modes.some(m => m === mode) ? 2 : 1);
         if (row.kind === "times") power += row.by === 2 ? 1 : -1;
         if (row.kind === "atMost") limit = Math.min(limit, row.amount);
       }

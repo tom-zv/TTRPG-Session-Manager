@@ -142,7 +142,7 @@ export function speedChangeText(row: SpeedChange): string {
   const value = row.kind === "times" ? (row.by === 2 ? "doubled" : "halved") + (row.while ? " while Stunned" : "")
     : row.kind === "gives" ? (typeof row.amount === "number" ? row.amount + " ft" : row.amount === "walk" ? "equal to walking speed" : "twice walking speed") + (row.hover ? " (hover)" : "")
     : row.kind === "atMost" ? "at most " + row.amount + " ft" + (row.while ? " while " + capitalize(row.while) : "")
-    : hitAmountText(row.amount) + " ft";
+    : amountWithUnit(row.amount, " ft");
   return [name + " " + value, row.when].filter(Boolean).join(", ");
 }
 
@@ -303,14 +303,16 @@ const holderText = ({ times = 1, atLeast }: Omit<HolderAmount, "of">, name: stri
   `+ ${times === 0.5 ? "half " : times > 1 ? `${times} × ` : ""}${name}${atLeast ? ` (at least ${atLeast})` : ""}`;
 
 /** "+1d6", "−1d4", "+1d4 (+1d6 from level 11)". */
-export function hitAmountText(amount: HitAmount): string {
-  if (typeof amount === "number" || "ask" in amount) return amountText(amount);
+export const hitAmountText = (amount: HitAmount): string => amountWithUnit(amount, "");
+
+function amountWithUnit(amount: HitAmount, unit: string): string {
+  if (typeof amount === "number" || "ask" in amount) return amountText(amount) + unit;
   if ("count" in amount) return `${amount.count < 0 ? "−" : "+"}${Math.abs(amount.count)}d${amount.sides}`;
   if ("printed" in amount) return "+ the number of its feature";
   if ("of" in amount) return amount.of === "classLevel" ? holderText(amount, "class level") : amountText({ ...amount, of: amount.of });
   const [[, first], ...later] = amount.steps;
   const from = amount.by === "slot" ? "from a slot of level" : "from level";
-  return `${hitAmountText(first)}${later.length ? ` (${later.map(([level, more]) => `${hitAmountText(more)} ${from} ${level}`).join(", ")})` : ""}`;
+  return `${amountWithUnit(first, unit)}${later.length ? ` (${later.map(([level, more]) => `${amountWithUnit(more, unit)} ${from} ${level}`).join(", ")})` : ""}`;
 }
 
 const or = new Intl.ListFormat("en", { type: "disjunction" });

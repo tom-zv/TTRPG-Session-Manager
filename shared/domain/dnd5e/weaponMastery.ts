@@ -21,3 +21,6 @@ export const MASTERY_USES: ReadonlyMap<string, ItemUse> = new Map([
   afterHit("Vex", "After a hit with this weapon that deals damage.",
     { duration: { kind: "nextTurn", anchor: "source", boundary: "end" }, reminders: remind("The attacker has Advantage on their next attack roll against this creature. Remove once that roll is made.") }),
 ].map(use => [use.name, use]));
+
+/** Masteries that share their printed name with a different effect. */
+export const MASTERY_IDENTITIES: ReadonlyMap<string, string> = new Map([["mastery-slow", "mastery:slow"]]);

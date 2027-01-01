@@ -1,3 +1,4 @@
+import { MASTERY_IDENTITIES } from "shared/domain/dnd5e/weaponMastery.js";
 import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import { isSpeedChange, isArmorChange, isHitChange, isHitPointChange, isRollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 import { activeConditions, recipientEffect } from "./applications.js";
@@ -24,7 +25,8 @@ const shown = (row: StatChange, text: (stored: string) => string): StatChange =>
 
 /** Two creatures can give the same thing, and two printings or another part of it are still the same. The name follows that of its giver, and the part follows the name. */
 function sameAs({ snapshot: { name, variant }, preset }: EffectApplication) {
-  if (preset?.kind === "item" && preset.key === "mastery-slow") return "mastery:slow";
+  const mastery = preset?.kind === "item" && MASTERY_IDENTITIES.get(preset.key);
+  if (mastery) return mastery;
   const part = variant && `: ${variant.name}`, whole = part && name.endsWith(part) ? name.slice(0, -part.length) : name;
   return `effect:${whole.split(" — ").at(-1)!.trim().toLowerCase()}`;
 }

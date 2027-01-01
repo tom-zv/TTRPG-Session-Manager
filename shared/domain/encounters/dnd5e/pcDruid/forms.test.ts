@@ -164,3 +164,16 @@ test("Potent Spellcasting is one reason for each cantrip of the class, on the sh
   // A Beast keeps the feature.
   expect(both(run(sheet, shift))).toEqual(["2d8+4", potent]);
 });
+
+test("a retained trait is named and only the better swim speed counts", () => {
+  const feature = druidFixture(8).build.features[0];
+  const shape = (distance: number) => {
+    const mark = "trait." + JSON.stringify({ kind: "speed", mode: "swim", distance, branch: { groupId: "gift", alternativeId: "fins" } });
+    const fins = { ...feature, name: "Fins", source: { name: "Fins", applied: [mark] } };
+    return use(druidFixture(8, "sea", { build: { features: [fins] } }), { kind: "shape", form: 0 }).calculated.speedCard!.counts.map(line => line.source);
+  };
+  expect(shape(50)).toContain("Fins");
+  expect(shape(50)).not.toContain("Circle of the Sea");
+  expect(shape(20)).not.toContain("Fins");
+  expect(shape(20)).toContain("Circle of the Sea");
+});

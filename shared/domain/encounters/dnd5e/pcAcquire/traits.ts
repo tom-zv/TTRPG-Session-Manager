@@ -95,13 +95,14 @@ function setDefense(entity: PcAcquireEntity, grant: Defense, give: boolean): PcA
     : rows.filter(entry => !same(entry.damageType, value) || (entry.conditionNote ?? undefined) !== conditionNote) };
 }
 
-export function pcAcceptedTraits(build: PcBuild, exceptHeldBy?: PcBuild): AcceptedTrait[] {
+export function pcAcceptedTraits(build: PcBuild, exceptHeldBy?: PcBuild) {
   return pcTrainingOwners(build).flatMap(({ ref, origin }) => {
     const marks = origin.applied ?? [];
     const other = exceptHeldBy && pcOriginAt(exceptHeldBy, ref);
     const retained = other?.catalogId === origin.catalogId ? other?.applied : undefined;
     return marks.filter(mark => !retained?.includes(mark)).flatMap(readTrait)
-      .filter(grant => grant.kind === "speed" || !grant.grantId || !marks.includes(PC_REPLACED_MARK + grant.grantId));
+      .filter(grant => grant.kind === "speed" || !grant.grantId || !marks.includes(PC_REPLACED_MARK + grant.grantId))
+      .map(grant => grant.kind === "speed" ? { ...grant, source: origin.name } : grant);
   });
 }
 

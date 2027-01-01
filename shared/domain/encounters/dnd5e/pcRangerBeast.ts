@@ -1,3 +1,4 @@
+import type { SpeedReason } from "shared/domain/dnd5e/speed.js";
 import type { DnD5eEntityState } from "./entity.js";
 import type { BeastDamage, BeastFamilyChoice, BeastForm, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
 import type { PcAbility, PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -122,6 +123,12 @@ export const petFamily = (grant: PrimalBeastGrant, beast?: PrimalBeast) => grant
 /** The specialization that works now: Beast Mastery at level 6, with a family beast. */
 export const activeSpecialization = (grant: PrimalBeastGrant, beast?: PrimalBeast): BeastSpecialization | undefined =>
   grant.warcraft?.specialized ? petFamily(grant, beast)?.specialization : undefined;
+
+export function companionSpeed(sheet: Pick<PcSheet, "ranger" | "play" | "build">): SpeedReason[] {
+  const companion = primalCompanion(sheet);
+  return companion && activeSpecialization(companion.grant, companion.beast) === "cunning"
+    ? [{ source: "Cunning", rows: [{ kind: "add", to: "speed", amount: 10 }] }] : [];
+}
 
 /** The mastery a Hunter gave up, the weapon that pays for it now, the property of the family it was given up for, and
  * whether the present beast is of that family and gains it. */

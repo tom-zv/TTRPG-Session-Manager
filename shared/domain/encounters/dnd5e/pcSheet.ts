@@ -64,7 +64,7 @@ import { monkEquipment, monkGearPools } from "./pcMonk/gear.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { withOneBeastSpell } from "./pcBeastSpell.js";
 import { speed, speedConditions, type SpeedLine, type SpeedReason } from "shared/domain/dnd5e/speed.js";
-import { activeSpecialization, primalCompanion } from "./pcRangerBeast.js";
+import { companionSpeed } from "./pcRangerBeast.js";
 import { isHitChange } from "shared/domain/dnd5e/statChange.js";
 import { isPcUnarmedRule, pcBuiltInHits, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
 import { hasPcPactRule, isPcWeaponRule, pcStyleHits, type PcWeaponRule } from "./pcWeaponRules.js";
@@ -743,8 +743,7 @@ function pcSpeeds(
   const walk = speeds.walk ?? 0;
   for (const { mode, restriction, source } of effects.walking) {
     if (base[mode] !== undefined || walk <= 0 || barred(restriction)) continue;
-    card.counts.push({ source: source ?? "Feature", text: mode + " equal to walking speed" });
-    speeds[mode] = Math.max(speeds[mode] ?? 0, walk);
+    (card.grants ??= []).push({ source: source ?? "Feature", rows: [{ kind: "gives", to: "speed", mode, amount: "walk" }] });
   }
   const ownSpeed = { speeds, speedCard: card };
   return deferSpeed ? ownSpeed : finishSpeed(ownSpeed, modifiers, []);
@@ -752,7 +751,7 @@ function pcSpeeds(
 
 /** Finish once, after the chosen body has supplied its retained traits. */
 function finishSpeed(sheet: Pick<PcCalculatedSheet, "speeds" | "speedCard">, modifiers: readonly PcItemModifier[], reasons: SpeedReason[]) {
-  const { modes, card } = speed(sheet.speeds, [...itemSpeedReasons(modifiers, false), ...reasons], sheet.speedCard?.counts);
+  const { modes, card } = speed(sheet.speeds, [...sheet.speedCard?.grants ?? [], ...itemSpeedReasons(modifiers, false), ...reasons], sheet.speedCard?.counts);
   card.lost.push(...sheet.speedCard?.lost ?? []);
   return { speeds: modes, speedCard: card };
 }
@@ -821,14 +820,11 @@ function currentBody(
   const calculate: typeof calculatePcSheet = (entity, held, state, gear, more) => calculatePcSheet(entity, held, state, gear, { conditions, board, deferSpeed: true, ...more });
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);
-  const companion = primalCompanion({ build, play, ranger: shown.ranger });
   const authority = shown.context.authority;
   const held = authority.kind === "live" ? authority.combat.conditions : undefined;
   const reasons: SpeedReason[] = [...board?.changes ?? [],
     ...speedConditions([...shown.vitals.conditions, ...held ?? []], shown.vitals.exhaustion)];
-  if (companion && activeSpecialization(companion.grant, companion.beast) === "cunning") {
-    reasons.push({ source: "Cunning", rows: [{ kind: "add", to: "speed", amount: 10 }] });
-  }
+  reasons.push(...companionSpeed({ build, play, ranger: shown.ranger }));
   Object.assign(calculated, finishSpeed(calculated, calculated.itemModifiers, reasons));
   applyLiveRolls(calculated, board, shown.vitals.exhaustion);
   pcRangerPayments(shown.ranger, calculated.spells);
