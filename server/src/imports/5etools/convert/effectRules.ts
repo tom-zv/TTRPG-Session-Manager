@@ -1,6 +1,6 @@
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type DefenseChange } from "shared/domain/dnd5e/statChange.js";
+import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type DefenseChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 
 export function minutes(count: number): EffectDuration {
   return { kind: "minutes", count, anchor: "source", boundary: "start" };
@@ -20,9 +20,13 @@ export function impose(...names: StandardCondition[]): Pick<EffectRules, "condit
 export const allBut = (...types: string[]) => DAMAGE_TYPE_NAMES.filter(type => !types.includes(type));
 export const WEAPON_DAMAGE = ["bludgeoning", "piercing", "slashing"];
 
-/** What the effect defends against. Without anything, for a part that lies on somebody else. */
-export function defend(rows: Partial<Record<DefenseChange["mode"], readonly string[]>> = {}): Pick<EffectRules, "changes"> {
-  return { changes: DEFENSE_MODES.flatMap(mode => (rows[mode] ?? []).map(value => ({ kind: "defense" as const, mode, value }))) };
+/** What the effect changes in numbers. Without anything, for a part that lies on somebody else. */
+export const change = (...changes: StatChange[]): Pick<EffectRules, "changes"> => ({ changes });
+export const ac = (amount: ArmorAdd["amount"], more: Pick<ArmorAdd, "when" | "group" | "needs"> = {}): ArmorAdd => ({ kind: "add", to: "ac", amount, ...more });
+
+/** What the effect defends against, and what it changes beside that. */
+export function defend(rows: Partial<Record<DefenseChange["mode"], readonly string[]>> = {}, ...more: StatChange[]): Pick<EffectRules, "changes"> {
+  return change(...more, ...DEFENSE_MODES.flatMap(mode => (rows[mode] ?? []).map(value => ({ kind: "defense" as const, mode, value }))));
 }
 
 export function repeat(ability: EffectSave["ability"], boundary: EffectSave["boundary"] = "end",

@@ -1,4 +1,4 @@
-import { manual, minutes } from "../effectRules.js";
+import { ac, change, manual, minutes } from "../effectRules.js";
 import { affected, again, always, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, targetEnd, targetTurn, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersAtoC: CreatureUses = {
@@ -61,7 +61,7 @@ export const monstersAtoC: CreatureUses = {
   },
   "adult green dragon|xmm": {
     "legendary/Noxious Miasma": use([save("con", landed("Miasma")), self(always("Reuse"))], {
-      Miasma: left(targetEnd, "Reduce AC by two."),
+      Miasma: { ...left(targetEnd), ...change(ac(-2)) },
       Reuse: left(sourceStart, "It cannot take this action again before then."),
     }),
   },
@@ -131,7 +131,7 @@ export const monstersAtoC: CreatureUses = {
   },
   "ancient green dragon|xmm": {
     "legendary/Noxious Miasma": use([save("con", landed("Miasma")), self(always("Reuse"))], {
-      Miasma: left(targetEnd, "Reduce AC by two."),
+      Miasma: { ...left(targetEnd), ...change(ac(-2)) },
       Reuse: left(sourceStart, "It cannot take this action again before then."),
     }),
   },

@@ -40,7 +40,7 @@ export const potions: ItemUses = {
     steps: [save(target, "con", damage("always", dice(4, 6), "poison"), effect("landed"))], effect: { duration: hour, conditions: [{ name: "poisoned" }] } })],
   "named:potion of pugilism|xdmg": [use("Drink", drunk(lasts(minutes(10), "Unarmed Strikes deal an extra 1d6 Force damage on a hit.")))],
   "named:potion of speed|xdmg": [use("Drink", drunk(asSpell("Haste", {
-    ...remind("Speed doubled, +2 AC, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. No lethargy when it ends.") })))],
+    ...remind("Speed doubled, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. No lethargy when it ends.") })))],
   "named:potion of vitality|xdmg": [use("Drink", { ...drunk(lasts(day, "Hit Point Dice spent restore their highest number."), { on: "always", kind: "end", conditions: ["poisoned"] }), note: "Removes every Exhaustion level too." })],
   "named:potion of water breathing|xdmg": [use("Drink", drunk(lasts(day, "Breathes underwater.")))],
   "named:philter of love|xdmg": [use("Drink", { ...drunk({ ...lasts(minutes(10), "Charmed by the first creature it sees."),

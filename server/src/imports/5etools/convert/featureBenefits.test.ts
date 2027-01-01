@@ -506,6 +506,7 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
         ...(mediumArmorDexterity ? { mediumArmorDexterity } : {}) };
     };
     const always = { changes: [{ row: { kind: "add", to: "ac", amount: 1 } }] };
+    const judged = (when: string) => ({ changes: [{ row: { kind: "add", to: "ac", amount: 1, when } }] });
     expect(Object.fromEntries([
       "species:tortle|mpmm", "feat:dragon hide|xge", "feat:medium armor master|xphb", "feat:medium armor master|phb",
       "classFeature:improved defense|warrior sidekick|tce|10|tce", "species:tauren|wow", ...[...rows.keys()].filter(key => key.startsWith("lineage:tauren;")),
@@ -516,8 +517,8 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
       "classFeature:improved defense|warrior sidekick|tce|10|tce": always,
       "species:tauren|wow": {}, "lineage:tauren; taunka lineage|tauren|wow|wow": always,
       "lineage:tauren; highmountain lineage|tauren|wow|wow": {}, "lineage:tauren; mulgore lineage|tauren|wow|wow": {},
-      // What the hands hold stays text.
-      "feat:dual wielder|phb": {}, "feat:revenant blade|erlw": {},
+      // What the hands hold is for the player to judge.
+      "feat:dual wielder|phb": judged("with a melee weapon in each hand"), "feat:revenant blade|erlw": judged("with a double-bladed scimitar in both hands"),
     });
   });
 

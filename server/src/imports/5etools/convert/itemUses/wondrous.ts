@@ -1,5 +1,5 @@
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../effectRules.js";
+import { ac, change, defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, on, only, save, self } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, plus, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -36,9 +36,19 @@ const rings: ItemUses = {
   "named:ring of x-ray vision|xdmg": [use("X-ray vision", { ...action, note: "Again before a Long Rest: DC 15 Constitution save or 1 Exhaustion level.", steps: [held], effect: xray })],
 };
 
+/** Armor Class for a moment, from something worn or sounded. */
+const guards: ItemUses = {
+  "named:medal of the horizonback|crcotn": [use("Turn aside", { timing: "reaction", note: "As an attack is about to hit you, if you wear the medal and see the attacker. The medal is nonmagical afterwards.",
+    steps: [held], effect: { duration: next("source", "start"), ...change(ac(5)), ...remind("The triggering attack counts too.") } })],
+  "named:war horn of valor|bgg": [use("Invoke the rune", { ...bonusAction, note: `You and those you choose within 30 feet. Blowing the horn also ends Frightened on you. ${dawn}`,
+    steps: [always(self, { on: "always", kind: "end", conditions: ["frightened"] }, effect("always")), always(area, effect("always", "others"))],
+    effect: { ...lasts(next("source", "start"), "Advantage on saves against Frightened."), ...change(ac(1)), variants: [part("Others", { reminders: [] })] } })],
+};
+
 const rodsAndWands: ItemUses = {
-  "named:rod of alertness|xdmg": [use("Protective Aura", { ...action, note: `You and your allies in its light. ${dawn}`, steps: [always(area, effect("always"))],
-    effect: lasts(minutes(10), "In its 60-foot Bright Light, you and allies gain +1 AC and saves and sense Invisible creatures there. Ends if a Magic action pulls the rod out.") })],
+  "named:rod of alertness|xdmg": [use("Protective Aura", { ...action, note: `You and your allies in its light. ${dawn}`, steps: [always(self, effect("always")), always(area, effect("always", "in-the-light"))],
+    effect: { ...lasts(minutes(10), "In its 60-foot Bright Light, you and allies gain +1 AC and saves and sense Invisible creatures there. Ends if a Magic action pulls the rod out."), ...change(ac(1)),
+      variants: [part("In the light", change(ac(1, { when: "in the rod’s Bright Light" })))] } })],
   "named:rod of lordly might|xdmg": [
     use("Press a button", { ...bonusAction, ...runs(manual, "Record the form until the button or another is pushed. The pole reverts above 4,000 pounds or without solid anchoring.") }),
     use("Drain Life", { dc: 17, note: `After a melee hit with it. On a failed save, choose yourself below to regain half the damage. ${dawn}`, steps: [save(target, "con", damage("landed", dice(4, 6), "necrotic")), always(target, heal("byHand"))] }),
@@ -204,4 +214,4 @@ const others: ItemUses = {
 };
 
 /** Everything that is not a potion, a poison, gear or a weapon. */
-export const wondrous: ItemUses = { ...rings, ...rodsAndWands, ...worn, ...artifacts, ...others };
+export const wondrous: ItemUses = { ...rings, ...guards, ...rodsAndWands, ...worn, ...artifacts, ...others };

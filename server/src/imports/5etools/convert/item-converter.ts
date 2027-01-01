@@ -19,7 +19,7 @@ import { DEFENSE_MODES, type ArmorBase } from "shared/domain/dnd5e/statChange.js
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
-import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, spellTimings, wornSpeeds } from "./item-effect-exceptions.js";
+import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, spellTimings, textArmor, wornSpeeds } from "./item-effect-exceptions.js";
 import { itemUsesOf } from "./itemUses/index.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
@@ -854,6 +854,8 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
     const dexCap = bare[2] === undefined ? 0 : bare[3] === undefined ? undefined : Number(bare[3]);
     effects.push({ ...armorBase(Number(bare[1]), dexCap), needs: "noArmor" });
   }
+  const printed = textArmor.get(key);
+  if (printed) effects.push({ ...printed });
 
   const weapon = signed(record.bonusWeapon) ?? 0;
   const attackBonus = weapon + (signed(record.bonusWeaponAttack) ?? 0);

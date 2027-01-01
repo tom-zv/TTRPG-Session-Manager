@@ -1,4 +1,5 @@
 import { STANDARD_CONDITIONS } from "../../../dnd5e/effects/conditionRules.js";
+import { STAT_CHANGE_LIMITS } from "../../../dnd5e/statChange.js";
 import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
 import { isRecord, list, nullable, object, oneOf, optional, variants, when, whole, type Check } from "../../../shapeChecks.js";
 import { knownDefenseFacts } from "../combat/damageRequest.js";
@@ -84,7 +85,9 @@ const answers = {
   effect: nullable(effect), added: list(addedResult, 0, MAX_USE_ROWS),
 };
 const given = object(Object.fromEntries(Object.entries(GIVEN_RANGES).map(([key, range]) => [key, optional(whole(...range))])));
-const intent = object({ runId: uuid, actor: member, source, payment, given: optional(given), spends: optional(spends), limit: optional(seen), replaces: optional(held), ...answers });
+const typedNumbers: Check = (value, path) => when(isRecord(value) && Object.entries(value).length <= 20 && Object.entries(value).every(([ask, number]) =>
+  ask.length <= STAT_CHANGE_LIMITS.text && Number.isInteger(number) && Math.abs(number as number) <= STAT_CHANGE_LIMITS.amount), path, "Expected whole numbers.");
+const intent = object({ runId: uuid, actor: member, source, payment, given: optional(given), typed: optional(typedNumbers), spends: optional(spends), limit: optional(seen), replaces: optional(held), ...answers });
 
 const defense: Check = object({ step, facts: (value, path) => when(isRecord(value) && typeof value.targetId === "number" && knownDefenseFacts(value, value.targetId), path, "Expected known defenses.") });
 const request = object({

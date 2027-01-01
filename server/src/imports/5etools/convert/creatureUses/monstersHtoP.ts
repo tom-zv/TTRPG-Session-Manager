@@ -1,4 +1,4 @@
-import { manual, minutes } from "../effectRules.js";
+import { ac, change, manual, minutes } from "../effectRules.js";
 import { affected, again, always, apart, concentrate, dependent, dies, ends, gain, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersHtoP: CreatureUses = {
@@ -272,7 +272,7 @@ export const monstersHtoP: CreatureUses = {
       Poisoned: left(sourceStart, undefined, "poisoned"),
     }),
     "bonus action/Rally (1/Day)": use([those(3, always())], left(sourceStart, "Up to three other creatures it sees within 30 feet have Advantage on attack rolls and saving throws.")),
-    "reaction/Defensive Stance": use([self(always())], left(sourceStart, "Add four AC against melee attacks.")),
+    "reaction/Defensive Stance": use([self(always())], { ...left(sourceStart), ...change(ac(4, { when: "against melee attacks" })) }),
   },
   "pirate captain|xmm": {
     "action/Rapier": use([hit(), self(...onlyIf("the attack hit", always()))], left(manual, "Advantage on next attack this turn. Clear on attack or turn end.")),

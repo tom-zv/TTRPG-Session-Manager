@@ -34,6 +34,9 @@ export const PC_ARMOR_FORMULAS = {
   thriKreen: formula("thri-kreen", "Chameleon Carapace", 13, ["dex"]),
   dragonHide: formula("dragon-hide", "Dragon Hide", 13, ["dex"]),
   goblin: formula("goblin", "Grit", 11, ["dex"]),
+  lizardfolk: formula("lizardfolk", "Natural Armor (Lizardfolk)", 13, ["dex"]),
+  locathah: formula("locathah", "Natural Armor (Locathah)", 12, ["dex"]),
+  loxodon: formula("loxodon", "Natural Armor (Loxodon)", 12, ["con"]),
   tortle: formula("tortle", "Natural Armor (Tortle)", 17, [], "allowed", "any"),
   tortleTtp: formula("tortle-ttp", "Natural Armor (Tortle)", 17, [], "allowed", "any"),
 };

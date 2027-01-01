@@ -58,6 +58,16 @@ function Given({ form: { scale: { asks }, use: { given }, give } }: { form: Form
   </div>;
 }
 
+/** The numbers that its effect rests on and somebody rolls or decides. */
+function Typed({ form: { scale: { asksFor }, use: { typed }, edit } }: { form: Form }) {
+  return asksFor && <div className={s.cost} role="group" aria-label="For its effect">
+    {asksFor.map(ask => <label key={ask}>{ask[0].toUpperCase() + ask.slice(1)}
+      <input inputMode="numeric" size={4} data-amount placeholder="Optional" value={typed?.[ask] ?? ""}
+        onChange={event => edit({ typed: { ...typed, [ask]: event.target.value } })} /></label>)}
+    <span className={s.hint}>Left empty, the table adds it by hand</span>
+  </div>;
+}
+
 /** What can be done along with it, and with an effect of its own which part of that. */
 function Extras({ form }: { form: Form }) {
   const { extras, rules, reviewing, chooseExtra } = form;
@@ -154,6 +164,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
       {form.late && <p role="status" className={s.alert}>{form.late}</p>}
       <div className={s.cost}><Payment form={form} /><Takes form={form} />{form.price && <output className={s.price}>{form.price}</output>}</div>
       <Given form={form} />
+      <Typed form={form} />
       {form.scale.remark && <p className={s.hint}>Stat block: {form.scale.remark}</p>}
       <Extras form={form} />
       {form.stored.lost && <p role="alert" className={s.warn}>What goes with this changed since it was filled in. Check it again.</p>}

@@ -20,7 +20,7 @@ import { pcMonk } from "../pcMonk/grants.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
-import { plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
+import { answeredEffect, askedNumbers, heldEffect, plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { bindCreatureSpell, type AskedNumber, type SpellCreature, type UseCounter } from "./creatureSpells.js";
 import { carriedSpell, carriedUses, castCommandOf } from "./itemUses.js";
@@ -56,6 +56,8 @@ export interface BoundUse extends UseScale {
   counter?: UseCounter;
   /** The numbers that the stat block leaves out, to be typed. */
   asks?: AskedNumber[];
+  /** What was rolled or decided at the table and its effect rests on, in words. Each may stay empty. */
+  asksFor?: string[];
   /** What the stat block adds to the spell, as words. */
   remark?: string;
   /** Where its price follows from what is entered. `priceOf` works it out, here and for the form. */
@@ -67,6 +69,16 @@ type Source<K extends UseSource["kind"]> = Extract<UseSource, { kind: K }>;
 
 const refuse = (message: string) => ({ ok: false, message }) as const;
 const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+
+/** The use with the numbers that the table typed for its effects, and what of them it asks for. */
+function answered(bound: Binding, { typed = {} }: UseIntent): Binding {
+  if (!bound.ok) return bound;
+  const { rules } = bound.use, { effect, extras } = rules;
+  const asksFor = [...new Set([effect, ...(extras ?? []).map(part => part.effect)].flatMap(askedNumbers))];
+  return !asksFor.length ? bound : { ok: true, use: { ...bound.use, asksFor, rules: { ...rules,
+    ...(effect && { effect: answeredEffect(effect, typed) }),
+    ...(extras && { extras: extras.map(part => part.effect ? { ...part, effect: answeredEffect(part.effect, typed) } : part) }) } } };
+}
 
 const PARTED = "parted" as PcInventoryRowId;
 
@@ -213,7 +225,7 @@ const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) =
 
 /** The rules with every number of the card and its holder filled in. A later step keeps those of the use. */
 const withNumbers = ({ steps, effect, note }: FeatureUse, numbers: HolderNumbers): UseRules => ({
-  ...(effect && { effect }), ...(note !== undefined && { note }),
+  ...(effect && { effect: heldEffect(effect, numbers.number) }), ...(note !== undefined && { note }),
   steps: steps.map(step => ({ ...step, results: step.results.map(result =>
     "amount" in result && typeof result.amount === "object" ? { ...result, amount: plainAmount(result.amount, numbers) } : result) })),
 });
@@ -497,9 +509,9 @@ export interface UseRecords {
 /** The same reading on both sides. */
 export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, options = [] }: UseRecords): Binding {
   const { source } = intent;
-  return source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, options)
+  return answered(source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, options)
     : source.kind === "item" ? bindItem(sheet, source, intent) : source.kind === "itemSpell" ? bindItemSpell(sheet, source, intent, spell)
-    : refuse("Choose an action on the sheet.");
+    : refuse("Choose an action on the sheet."), intent);
 }
 
 /**

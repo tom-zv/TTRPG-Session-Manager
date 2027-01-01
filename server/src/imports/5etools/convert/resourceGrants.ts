@@ -659,7 +659,7 @@ const ac = (amount: number, needs?: WornNeed): NonNullable<Vitals["changes"]>[nu
  * row names its raw record (file, then name|source or the feature's identity). Only the owner that states a rule
  * carries it: a lineage or subrace that inherits its species' rule (the Goblin PSZ tribes) carries nothing of its own,
  * and a printing's copy (Dwarf WoW `_copy` of Dwarf XPHB) is keyed beside the original. Conditional, temporary,
- * item and other-creature rules and what the hands hold (Dual Wielder PHB, Revenant Blade) stay manual (Lizardfolk MPMM/VGM, Loxodon, Locathah, Circle Forms, Tortle Shell
+ * item and other-creature rules stay manual (Circle Forms, Tortle Shell
  * Defense, Undead Thralls, Tenacity, Simic Hybrid Carapace).
  */
 const VITAL_GRANTS: Readonly<Record<string, Vitals>> = {
@@ -707,8 +707,13 @@ const VITAL_GRANTS: Readonly<Record<string, Vitals>> = {
   "species:warforged|efa": { changes: [ac(1)] },
   "species:warforged|erlw": { changes: [ac(1)] },
   "species:troglodyte|dmg": { changes: [ac(1)] },
-  // races.json Lizardfolk|DMG Natural Armor: +3 always (the later MPMM and VGM printings are conditional bases, manual).
+  // races.json Lizardfolk|DMG Natural Armor: +3 always. The later MPMM and VGM printings are 13 + DEX without armor.
   "species:lizardfolk|dmg": { changes: [ac(3)] },
+  "species:lizardfolk|mpmm": { armorFormulas: formulas("lizardfolk") },
+  "species:lizardfolk|vgm": { armorFormulas: formulas("lizardfolk") },
+  // races.json Locathah|LR: 12 + DEX, Loxodon|GGR: 12 + CON, each without armor and with a Shield as normal.
+  "species:locathah|lr": { armorFormulas: formulas("locathah") },
+  "species:loxodon|ggr": { armorFormulas: formulas("loxodon") },
   // races.json Tauren|WoW, the Taunka of its lineages alone: +1 always. The species, which lists all three, carries nothing.
   "lineage:tauren; taunka lineage|tauren|wow|wow": { changes: [ac(1)] },
   // class/class-sidekick.json Improved Defense|Warrior Sidekick|TCE|10: "Armor Class increases by 1".
@@ -716,6 +721,9 @@ const VITAL_GRANTS: Readonly<Record<string, Vitals>> = {
   // feats.json Dragon Hide|XGE: 13 + DEX without armor, Shield allowed.
   "feat:dragon hide|xge": { armorFormulas: formulas("dragonHide") },
   // feats.json Medium Armor Master|XPHB, |PHB: 3 rather than 2 from Dexterity 16 on, which is a cap of 3.
+  // feats.json Revenant Blade|ERLW, Dual Wielder|PHB: nothing here knows what the hands hold, so the table says whether it counts.
+  "feat:revenant blade|erlw": { changes: [{ row: { kind: "add", to: "ac", amount: 1, when: "with a double-bladed scimitar in both hands" } }] },
+  "feat:dual wielder|phb": { changes: [{ row: { kind: "add", to: "ac", amount: 1, when: "with a melee weapon in each hand" } }] },
   "feat:medium armor master|xphb": { mediumArmorDexterity: 3 },
   "feat:medium armor master|phb": { mediumArmorDexterity: 3 },
   // feats.json Defense|XPHB, optionalfeatures.json Defense|PHB (Fighting Style): +1 while wearing armor.

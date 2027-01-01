@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
@@ -136,7 +136,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...impose("incapacitated"), afterwards: `${RETURNS} An Aberration, Celestial, Elemental, Fey or Fiend kept away the full minute stays gone.` },
   },
   "Barkskin": {
-    effect: { duration: minutes(60), ...remind("AC is 17 if it would be lower.") },
+    effect: { duration: minutes(60), ...change({ kind: "atLeast", to: "ac", amount: 17 }) },
   },
   "Beacon of Hope": {
     effect: { duration: minutes(1), ...remind("Maximize healing and check Wisdom and death saves.") },
@@ -888,9 +888,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(1), effect("always"))],
       to: [always(creatures(1), effect("always")), on(["ends"], always(affected, effect("always", "lethargy")))],
     },
-    effect: { duration: minutes(1), extraAction: true, ...remind("Speed doubled, +2 AC, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
+    effect: { duration: minutes(1), extraAction: true, ...change(ac(2)), ...remind("Speed doubled, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
     variants: [
-      { name: "Lethargy", rules: { duration: next("target", "end"), concentration: false, extraAction: false, ...impose("incapacitated"), ...remind("Speed zero.") } },
+      { name: "Lethargy", rules: { duration: next("target", "end"), concentration: false, extraAction: false, ...change(), ...impose("incapacitated"), ...remind("Speed zero.") } },
     ],
   },
   "Heat Metal": {
@@ -1059,7 +1059,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Speed +10 feet.") },
   },
   "Mage Armor": {
-    effect: { duration: minutes(480), ...remind("Base AC 13 plus Dexterity modifier. Ends if the target dons armor.") },
+    effect: { duration: minutes(480), ...change({ kind: "base", to: "ac", base: 13, abilities: ["dex"], needs: "noArmor" }), ...remind("Ends if the target dons armor.") },
   },
   "Mage Hand": {
     effect: { duration: minutes(1), ...remind("A Magic action controls the hand and moves it 30 feet. It can't attack, activate magic items or carry over 10 pounds. Vanishes beyond 30 feet or on recast.") },
@@ -1462,10 +1462,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     note: "Constructs save with Disadvantage.",
   },
   "Shield": {
-    effect: { duration: next("source", "start"), ...remind("Raise AC by five including the triggering attack. Block Magic Missile.") },
+    effect: { duration: next("source", "start"), ...change(ac(5)), ...remind("The triggering attack counts too. Blocks Magic Missile.") },
   },
   "Shield of Faith": {
-    effect: { duration: minutes(10), ...remind("+2 AC.") },
+    effect: { duration: minutes(10), ...change(ac(2)) },
   },
   "Shillelagh": {
     effect: { duration: minutes(1), ...remind("The held club or quarterstaff may use the spellcasting ability for attack and damage, with a d8 die (d10 at level 5, d12 at 11, 2d6 at 17), dealing Force or its normal type. Ends if recast or released.") },
@@ -1506,7 +1506,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Slow": {
-    effect: { duration: minutes(1), ...repeat("wis"), ...remind("Speed halved, -2 AC and Dexterity saves, no Reactions, an action or a Bonus Action but not both, only one attack when taking the Attack action, 25% chance a Somatic spell fails.") },
+    effect: { duration: minutes(1), ...repeat("wis"), ...change(ac(-2)), ...remind("Speed halved, -2 on Dexterity saves, no Reactions, an action or a Bonus Action but not both, only one attack when taking the Attack action, 25% chance a Somatic spell fails.") },
   },
   "Sorcerous Burst": {
     note: "Each 8 adds another d8, up to your spellcasting modifier in all.",
@@ -1797,7 +1797,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("Blocks sight; each foot through it costs 4. The later damage is Slashing, at most once per turn.") },
   },
   "Warding Bond": {
-    effect: { duration: minutes(60), ...defend({ resist: allBut() }), ...remind("The target has +1 AC and saves, and you take the same damage it takes. Ends if you drop to 0 HP, you separate over 60 feet or it is recast on either of you.") },
+    effect: { duration: minutes(60), ...defend({ resist: allBut() }, ac(1)), ...remind("The target has +1 on saves, and you take the same damage it takes. Ends if you drop to 0 HP, you separate over 60 feet or it is recast on either of you.") },
   },
   "Water Breathing": {
     effect: { duration: minutes(1440), ...remind("Breathes underwater and keeps normal breathing.") },

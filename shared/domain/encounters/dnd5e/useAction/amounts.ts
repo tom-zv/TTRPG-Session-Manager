@@ -1,5 +1,7 @@
 import { MAX_WHOLE } from "../../../shapeChecks.js";
-import type { AddedNumber, Amount, Growing, UseRules, UseStep } from "../../../dnd5e/useRules.js";
+import { settledAmount } from "../../../dnd5e/armorClass.js";
+import { STAT_CHANGE_LIMITS, type StatChange } from "../../../dnd5e/statChange.js";
+import type { AddedNumber, Amount, Growing, LastingEffect, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
 export interface UseScale {
@@ -43,6 +45,30 @@ export function plainAmount({ printed, plus, atLeast, ...own }: Amount, { dice: 
   const flat = Math.min(MAX_WHOLE, Math.max(atLeast ?? (dice ? -MAX_WHOLE : 0), added));
   return { ...own, ...(dice && { dice }), ...((flat || own.flat || !dice) && { flat: { base: flat } }) };
 }
+
+/** The words of a number that somebody types for this use: "the Superiority Die". */
+const askedBy = (row: StatChange) => "amount" in row && typeof row.amount === "object" && "ask" in row.amount ? row.amount.ask : undefined;
+
+/** Every number that an effect changes something by, as `settle` has it. What comes to nothing is left out. */
+function withAmounts(effect: LastingEffect, settle: (row: StatChange) => number | undefined): LastingEffect {
+  const settled = <T extends Pick<LastingEffect, "changes">>(rules: T): T => !rules.changes ? rules : { ...rules, changes: rules.changes.flatMap(row => {
+    const amount = settle(row);
+    return amount === undefined ? [row] : amount === 0 ? [] : [{ ...row, amount: Math.max(-STAT_CHANGE_LIMITS.amount, Math.min(STAT_CHANGE_LIMITS.amount, amount)) } as StatChange];
+  }) };
+  return { ...settled(effect), ...(effect.variants && { variants: effect.variants.map(variant => ({ ...variant, rules: settled(variant.rules) })) }) };
+}
+
+/** With the numbers of its holder filled in, so that it stays as it was made. What nobody knows is still asked for. */
+export const heldEffect = (effect: LastingEffect, number: HolderNumbers["number"]): LastingEffect =>
+  withAmounts(effect, row => row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined);
+
+/** With what was typed for it. Left empty it stays a line for the table to judge. */
+export const answeredEffect = (effect: LastingEffect, typed: Readonly<Record<string, number>>): LastingEffect =>
+  withAmounts(effect, row => typed[askedBy(row) ?? ""]);
+
+/** What an effect asks somebody to type. */
+export const askedNumbers = (effect: LastingEffect | undefined): string[] =>
+  [...new Set([effect, ...(effect?.variants ?? []).map(({ rules }) => rules)].flatMap(rules => rules?.changes ?? []).flatMap(row => askedBy(row) ?? []))];
 
 /** What to roll. A critical hit doubles the dice and nothing else. */
 export function diceOf({ dice, flat, modifier }: Amount, scale: UseScale, critical = false): Dice {

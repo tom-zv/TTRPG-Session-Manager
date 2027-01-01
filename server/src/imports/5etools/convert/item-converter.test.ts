@@ -431,7 +431,7 @@ describe("printed limits on standing item effects", () => {
       ] : []);
       expect(effects("named:staff of the spirit aegis|aud").map(e => e.kind === "defense" && e.value)).toEqual(attuned ? ["necrotic"] : []);
       expect(effects("named:staff of the spirit aegis|aitud")).toHaveLength(attuned ? 2 : 0);
-      expect(effects("named:black dragon mask|hotdq")).toEqual(attuned ? [{ kind: "defense", mode: "resist", value: "acid" }] : []);
+      expect(effects("named:black dragon mask|hotdq")).toEqual(attuned ? [{ kind: "add", to: "ac", amount: { of: "cha" }, needs: "noArmor" }, { kind: "defense", mode: "resist", value: "acid" }] : []);
       expect(effects("named:netherese ring of protection|pabtso")).toEqual(attuned ? [{ kind: "saves", bonus: 1 }] : []);
       expect(effects("specific:hammer of thunderbolts|xdmg>longsword|xphb")).toEqual(attuned ? [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] : []);
       expect(effects("family:armor of vulnerability (bludgeoning)|xdmg")).toEqual(attuned ? [

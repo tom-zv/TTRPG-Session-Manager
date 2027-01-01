@@ -1,3 +1,5 @@
+import type { ArmorChange } from "shared/domain/dnd5e/statChange.js";
+import { ac } from "./effectRules.js";
 import type { ItemEffect, ItemSpellCost, ItemSpellTiming, ItemWielder } from "shared/domain/dnd5e/item.js";
 
 // Key specifics by their originating family, so a base weapon's name or a reprint cannot opt in.
@@ -58,6 +60,21 @@ for (const tier of ["dormant", "awakened", "exalted"]) {
   reviewedPassives.set(`named:hide of the feral guardian (${tier})|egw`, omit("attack"));
   reviewedPassives.set(`named:infiltrator's key (${tier})|egw`, omit("attack"));
 }
+
+const MAJESTY: ArmorChange = { kind: "add", to: "ac", amount: { of: "cha" }, needs: "noArmor" };
+/** Armor Class that only the text of an item gives, or says when it counts. */
+export const textArmor: ReadonlyMap<string, ArmorChange> = new Map([
+  ["named:black dragon mask|hotdq", MAJESTY],
+  ...["blue", "green", "red", "white"].map((color): [string, ArmorChange] => [`named:${color} dragon mask|rotos`, MAJESTY]),
+  ["named:mask of the dragon queen|rot", MAJESTY],
+  ["named:badge of the watch|wdh", ac(2, { needs: "noShield" })],
+  ["named:arrow-catching shield|dmg", ac(2, { when: "against ranged attacks" })],
+  ["named:arrow-catching shield|xdmg", ac(2, { when: "against ranged attacks" })],
+  ["named:true-ice shards (dagger)|coa", ac(3, { when: "with the dagger in the other hand" })],
+  ["named:tasha's creeping keelboat|ditlcot", ac(1, { when: "on the boat" })],
+  ["named:flying chariot|mot", ac(1, { when: "riding or pulling it" })],
+  ["group:ashen bands of courage|icc", ac(1, { when: "at Rare or higher" })],
+]);
 
 /**
  * Upstream marks these as consumables because they break with their last charge. Until then they work for whoever carries

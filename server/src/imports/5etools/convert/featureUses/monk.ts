@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { one, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
@@ -198,13 +198,13 @@ export const monk: ClassUses = {
   "subclassFeature:visage of the astral self|monk|phb|astral self|tce|6|tce": [{ key: "visage", name: "Visage of the Astral Self", timing: "bonus action", ...ki(1),
     note: "Together with the arms it takes no Bonus Action of its own.", steps: [onSelf], effect: { ...astral, ...remind(VISAGE) } }],
   "subclassFeature:awakened astral self|monk|phb|astral self|tce|17|tce": [{ key: "awakened", name: "Awakened Astral Self", timing: "bonus action", ...ki(5),
-    steps: [onSelf], effect: { ...astral, reminders: [
-      { context: "active", text: "AC +2. Three attacks in place of the two of Extra Attack, if all are with the arms. The body is there too." },
+    steps: [onSelf], effect: { ...astral, ...change(ac(2)), reminders: [
+      { context: "active", text: "Three attacks in place of the two of Extra Attack, if all are with the arms. The body is there too." },
       { context: "active", text: ARMS }, { context: "active", text: VISAGE }] } }],
 
   "subclassFeature:agile parry|monk|phb|kensei|xge|3|xge": [{ key: "parry", name: "Agile Parry",
     note: "After an unarmed strike of the Attack action, with a melee Kensei weapon in hand.", steps: [onSelf],
-    effect: { duration: next("source", "start"), ...whileAble, ...remind("AC +2 while you hold the Kensei weapon.") } }],
+    effect: { duration: next("source", "start"), ...whileAble, ...change(ac(2)), ...remind("Only while you hold the Kensei weapon.") } }],
   // As many ki as the bonus.
   "subclassFeature:sharpen the blade|monk|phb|kensei|xge|11|xge": [1, 2, 3].map((bonus): FeatureUse => ({
     key: `sharpen-${bonus}`, name: `Sharpen the Blade +${bonus}`, timing: "bonus action", ...ki(bonus), note: "Not for a magic weapon that already has a bonus.",

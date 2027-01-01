@@ -9,7 +9,7 @@ import type { EffectRules } from "shared/DTO/effects/types.js";
 import { printedNeeds } from "shared/domain/dnd5e/featureUse.js";
 import { validateItemUses, type ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import { buildItemImportPlan } from "../item-converter.js";
-import { addedSpells, spellNotes, spellTimings } from "../item-effect-exceptions.js";
+import { addedSpells, spellNotes, spellTimings, textArmor } from "../item-effect-exceptions.js";
 import { ITEM_USE_KEYS, itemUsesOf } from "./index.js";
 
 const all = ITEM_USE_KEYS.flatMap(key => itemUsesOf(key)!.map((use): [id: string, use: ItemUse] => [`${key} / ${use.key}`, use]));
@@ -52,6 +52,15 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
     expect(ITEM_USE_KEYS.flatMap(key => {
       const { charges } = byKey.get(key)!.details;
       return itemUsesOf(key)!.filter(({ cost }) => cost?.charges && !(typeof charges === "string" || charges !== undefined && charges >= cost.charges)).map(use => `${key} / ${use.key}: ${String(charges)} charges`);
+    })).toEqual([]);
+  });
+
+  test("Armor Class that only the text gives is on a real record, beside what the item has as armor and never twice", () => {
+    const byKey = new Map(recordsOf().map(record => [record.importKey, record]));
+    const rows = (key: string) => (byKey.get(key)?.details.effects ?? []).filter(row => row.kind === "add" && row.to === "ac");
+    expect([...textArmor.keys()].flatMap(key => {
+      const own = byKey.get(key)?.category === "shield" ? 2 : 1;
+      return rows(key).length === own ? [] : [`${key}: ${byKey.has(key) ? rows(key).length : "no record"}`];
     })).toEqual([]);
   });
 

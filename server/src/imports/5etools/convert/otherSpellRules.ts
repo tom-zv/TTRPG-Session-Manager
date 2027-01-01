@@ -1,4 +1,4 @@
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,
@@ -68,7 +68,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         { name: "Coming of Age", rules: { ...remind("Can add 1d4 to ability checks. Works once in a lifetime.") } },
         { name: "Dedication", rules: { ...remind("Can add 1d4 to saves. Works once in a lifetime.") } },
         { name: "Funeral Rite", rules: { duration: minutes(10080), ...remind("The corpse can't become Undead except by Wish.") } },
-        { name: "Wedding", rules: { duration: minutes(10080), ...remind("+2 AC while within 30 feet of each other. Again only after being widowed.") } },
+        { name: "Wedding", rules: { duration: minutes(10080), ...change(ac(2, { when: "within 30 feet of the other" })), ...remind("Again only after being widowed.") } },
       ],
       note: "Fill in only the rite you perform. Atonement and Bless Water leave nothing.",
     },
@@ -647,8 +647,8 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Tasha's Otherworldly Guise": {
       effect: { duration: minutes(1) },
       variants: [
-        { name: "Lower Planes", rules: { ...defend({ immune: ["fire", "poison"], conditionImmune: ["poisoned"] }), ...remind("Fly Speed 40 feet, +2 AC; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
-        { name: "Upper Planes", rules: { ...defend({ immune: ["necrotic", "radiant"], conditionImmune: ["charmed"] }), ...remind("Fly Speed 40 feet, +2 AC; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
+        { name: "Lower Planes", rules: { ...defend({ immune: ["fire", "poison"], conditionImmune: ["poisoned"] }, ac(2)), ...remind("Fly Speed 40 feet; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
+        { name: "Upper Planes", rules: { ...defend({ immune: ["necrotic", "radiant"], conditionImmune: ["charmed"] }, ac(2)), ...remind("Fly Speed 40 feet; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
       ],
     },
   },
@@ -803,7 +803,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("Blindsight 30 feet and Fly Speed 60 feet. The 60-foot cone comes at the cast and by a Bonus Action later.") },
     },
     "Fizban's Platinum Shield": {
-      effect: { duration: minutes(1), ...defend({ resist: ["acid", "cold", "fire", "lightning", "poison"] }), ...remind("Half Cover; on Dexterity saves for half damage, none on a success and half on a failure. A Bonus Action passes the field to somebody else, at most 60 feet from it.") },
+      effect: { duration: minutes(1), ...defend({ resist: ["acid", "cold", "fire", "lightning", "poison"] }, ac(2, { group: "cover" })), ...remind("Half Cover; on Dexterity saves for half damage, none on a success and half on a failure. A Bonus Action passes the field to somebody else, at most 60 feet from it.") },
     },
     "Nathair's Mischief": {
       // The d4 picks one of the three, or the ground.
@@ -935,7 +935,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["action"], always(creatures(1), heal({ ...dice(4, 10), modifier: true })))],
       },
-      effect: { duration: minutes(1), ...remind("Dim Light within 20 feet; there you and allies have Half Cover and resist Cold, Lightning and Radiant. Either ends the spell: a Reaction to succeed on a failed save against Frightened, Grappled or Restrained, or the healing as a Magic action for one in the area.") },
+      effect: { duration: minutes(1), ...change(ac(2, { group: "cover" })), ...remind("Dim Light within 20 feet; there you and allies have Half Cover and resist Cold, Lightning and Radiant. Either ends the spell: a Reaction to succeed on a failed save against Frightened, Grappled or Restrained, or the healing as a Magic action for one in the area.") },
     },
     "Backlash": {
       note: "You take 4d6 + your spellcasting modifier less, plus 1d6 per slot level above 4. The save is only for a creature in range that dealt the damage.",
@@ -1027,7 +1027,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held, on(["bonusAction"], attack("ranged", damage("landed", { ...dice(4, 10), modifier: true }, "force", "radiant")))],
         to: [held, on(["cast", "bonusAction"], attack("ranged", damage("landed", { ...dice(4, 10), modifier: true }, "force", "radiant")))],
       },
-      effect: { duration: minutes(1), ...remind("Three-Quarters Cover, Bright Light 5 feet and Dim 5 more. The bolt reaches 120 feet. If you save against a spell of at most level 7 without an area and aimed at you alone, a Reaction makes its caster save against it, by their own DC.") },
+      effect: { duration: minutes(1), ...change(ac(5, { group: "cover" })), ...remind("Three-Quarters Cover, Bright Light 5 feet and Dim 5 more. The bolt reaches 120 feet. If you save against a spell of at most level 7 without an area and aimed at you alone, a Reaction makes its caster save against it, by their own DC.") },
     },
     "Simbul's Synostodweomer": {
       steps: {
@@ -1356,7 +1356,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [always(creatures(1), effect("always"))],
         to: [always(creatures(1), effect("always")), on(["trigger"], always(creatures(1), damage("always", dice(1, 8), "fire")))],
       },
-      effect: { duration: minutes(1), ...remind("+1 AC. Five scales, plus one per slot level above 3: each melee attack roll that hits spends one and burns the attacker. Ends when none are left.") },
+      effect: { duration: minutes(1), ...change(ac(1)), ...remind("Five scales, plus one per slot level above 3: each melee attack roll that hits spends one and burns the attacker. Ends when none are left.") },
     },
     "Breath of Eons": {
       // First the curse, and then the damage it adds.
@@ -1402,7 +1402,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: next("source", "end"), ...remind("Damage from the caster's attack rolls adds 1d6 Necrotic.") },
     },
     "Demon Spikes": {
-      effect: { duration: minutes(1), ...remind("+2 AC. A creature within 5 feet that hits you with a melee attack roll takes the damage.") },
+      effect: { duration: minutes(1), ...change(ac(2)), ...remind("A creature within 5 feet that hits you with a melee attack roll takes the damage.") },
     },
     "Divine Shield": {
       effect: { duration: next("source", "start"), ...defend({ immune: allBut() }), ...remind("The triggering damage counts too. Speed can't be reduced, reductions are suspended, and nothing moves you against your will.") },
@@ -1591,7 +1591,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       variants: [
         { name: "Devourer", rules: { ...remind("On Force damage rolls, dice that show 1 or 2 count as 3.") } },
         { name: "Havoc", rules: { ...remind("Hits with a Melee weapon add 1d6 Fire.") } },
-        { name: "Vengeance", rules: { ...remind("+2 AC. Hit Point maximum and HP +5; take them back at the end.") } },
+        { name: "Vengeance", rules: { ...change(ac(2)), ...remind("Hit Point maximum and HP +5; take them back at the end.") } },
       ],
     },
     "Moonfire": {
@@ -1662,7 +1662,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...impose("poisoned"), ...repeat("con"), ...remind("A failed repeat save deals the later damage.") },
     },
     "Shattering Star": {
-      effect: { duration: next("source", "start"), ...remind("-2 AC.") },
+      effect: { duration: next("source", "start"), ...change(ac(-2)) },
     },
     "Sigil of Chains": {
       steps: {
@@ -1733,7 +1733,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [always(self, tempHp({ flat: { base: 10 } }), effect("always"))],
       },
-      effect: { duration: minutes(1), ...defend({ conditionImmune: ["paralyzed", "restrained"] }), ...remind("Large, +2 AC, Speed 10 feet that nothing reduces and Difficult Terrain doesn't slow. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spells: save DC +1 and Advantage on attack rolls.") },
+      effect: { duration: minutes(1), ...defend({ conditionImmune: ["paralyzed", "restrained"] }, ac(2)), ...remind("Large, Speed 10 feet that nothing reduces and Difficult Terrain doesn't slow. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spells: save DC +1 and Advantage on attack rolls.") },
     },
     "Upheaval": {
       // The ground stays difficult.

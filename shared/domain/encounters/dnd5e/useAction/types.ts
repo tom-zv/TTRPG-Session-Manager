@@ -18,6 +18,8 @@ export interface UseIntent {
   payment: UsePayment;
   /** The numbers that a creature's spell rests on and its stat block does not print, as the GM typed them. */
   given?: GivenNumbers;
+  /** What was typed for the numbers that its effects ask for, by the words they ask with. One left out stays open. */
+  typed?: Record<string, number>;
   /** What it takes of the actor's turn, as its sender chose. Absent: nothing. */
   spends?: SpendChoice;
   /** What its sender saw of a use that is limited to once per turn. Required for one. */

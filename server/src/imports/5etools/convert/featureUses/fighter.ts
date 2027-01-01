@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -67,7 +67,7 @@ const sweeping = (hit: string) => maneuver("sweeping", "Sweeping Attack",
   { note: `On a hit with ${hit}. Another creature within 5 feet of the first and within your reach, if that attack roll hits it too. The attack's damage type.` });
 const baitAndSwitch = maneuver("bait", "Bait and Switch", [gives(one, effect)], {
   note: "On your turn, for 5 feet of movement: swap places with a willing creature within 5 feet that is not Incapacitated. Choose which of you two gets the AC.",
-  effect: { duration: YOUR_TURN, ...remind("AC higher by the die that was rolled.") } });
+  effect: { duration: YOUR_TURN, ...change(ac({ ask: "the Superiority Die" })) } });
 
 /** One Arcane Shot a turn, whichever it is. */
 const arcane = (hit: string) => (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "note" | "effect"> = {}): FeatureUse =>
@@ -171,7 +171,7 @@ export const fighter: ClassUses = {
   "optionalFeature:bait and switch|xphb": [baitAndSwitch],
   "optionalFeature:bait and switch|tce": [baitAndSwitch],
   "optionalFeature:evasive footwork|xphb": [maneuver("footwork", "Evasive Footwork", [gives(self, effect)], { timing: "bonus action", note: "Disengage is part of it.",
-    effect: { duration: YOUR_TURN, ...remind("AC higher by the die that was rolled.") } })],
+    effect: { duration: YOUR_TURN, ...change(ac({ ask: "the Superiority Die" })) } })],
   "optionalFeature:rally|xphb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: { ...printed, ...HALF_LEVEL } })], { timing: "bonus action", note: "An ally within 30 feet who sees or hears you." })],
   "optionalFeature:rally|phb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: printed })], { timing: "bonus action", note: "A friendly creature that sees or hears you." })],
   "optionalFeature:battle shout|wow": [maneuver("battle-shout", "Battle Shout", [gives(some, effect)], { timing: "bonus action", note: "Allies within 30 feet who hear you.",

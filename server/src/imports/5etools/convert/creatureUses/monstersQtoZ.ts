@@ -1,4 +1,4 @@
-import { manual, minutes } from "../effectRules.js";
+import { ac, change, manual, minutes } from "../effectRules.js";
 import { affected, always, back, concentrate, dependent, dies, ends, gain, halved, hit, hurt, landed, later, left, onlyIf, resisted, retried, retry, returns, save, self, shot, sourceEnd, sourceStart, stable, targetEnd, targetStart, those, under, until, use, type CreatureUses } from "./shared.js";
 
 export const monstersQtoZ: CreatureUses = {
@@ -95,7 +95,7 @@ export const monstersQtoZ: CreatureUses = {
     "action/Engulf": use([save("str", landed())], dependent(left(manual, "Escape DC 14. 10 (3d6) Lightning at the start of each of its turns. Moves with the mound at no extra cost. One creature at a time.", "grappled", "blinded", "restrained"))),
   },
   "shield guardian|xmm": {
-    "reaction/Protection": use([those(1, always())], left(sourceStart, "Grant amulet wearer five AC including the triggering attack.")),
+    "reaction/Protection": use([those(1, always())], { ...left(sourceStart, "The triggering attack counts too."), ...change(ac(5)) }, "For the wearer of the amulet."),
     "trait/Spell Storing": use([self(always())], left(manual, "Note the original casting parameters. Replace on storage or expend on cast. Use that spell separately.")),
   },
   "shrieker fungus|xmm": {
@@ -249,7 +249,7 @@ export const monstersQtoZ: CreatureUses = {
   },
   "unicorn|xmm": {
     "legendary/Shimmering Shield": use([those(1, gain({ dice: { base: 3, sides: 6 } }), always("Shield")), self(always("Reuse"))], {
-      Shield: left(sourceEnd, "Grant two AC separately from temporary HP."),
+      Shield: { ...left(sourceEnd), ...change(ac(2)) },
       Reuse: left(sourceStart, "It cannot take this action again before then."),
     }),
   },

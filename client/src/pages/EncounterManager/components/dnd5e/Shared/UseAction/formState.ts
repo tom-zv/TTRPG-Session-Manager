@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { STAT_CHANGE_LIMITS } from "shared/domain/dnd5e/statChange.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { unmetText } from "shared/domain/dnd5e/useRulesText.js";
 import { sameJson } from "shared/domain/sameJson.js";
-import { heldConcentration, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { heldConcentration, recipientEffect, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { inThisTurn, metKind, isSpent, spendChoice, spendSeen, spendStatus, spentOn, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
@@ -16,7 +17,7 @@ import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, 
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
-import { castingFeatures, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
+import { castingFeatures, isCountedAlready, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
 import { allows, appliesDirectly, effectAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { GIVEN_RANGES, type GivenNumbers, type UseActionRequest, type UseExtra, type UseIntent, type UseMember, type UseOutcome, type UsePayment, type UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -26,6 +27,7 @@ import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, replacedHold, shownSpellName, type Board } from "../Effects/useEffectPicker.js";
 import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { reactionRestriction } from "../Reactions/reactionRestriction.js";
+import { parseAmount } from "../amount.js";
 import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js";
 import { pinned } from "./pins.js";
@@ -93,6 +95,15 @@ function givenOf(typed: ActionDraft["given"] = {}) {
   return { given: Object.keys(given).length ? given : undefined, unread };
 }
 
+/** What was rolled or decided for an effect. A field that cannot be read stays open. */
+function typedOf(fields: ActionDraft["typed"] = {}) {
+  const typed = Object.fromEntries(Object.entries(fields).flatMap(([ask, text]) => {
+    const value = parseAmount(text, true);
+    return value !== null && value <= STAT_CHANGE_LIMITS.amount ? [[ask, value]] : [];
+  }));
+  return Object.keys(typed).length ? typed : undefined;
+}
+
 /** What a note may say of somebody. Another's HP stays with the GM. */
 function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals" | "incapacitated"> {
   const status = getVitalStatus(member), told = member.inGrave || board.hpDisplay(member) === "exact";
@@ -128,8 +139,8 @@ export function useForm(props: FormProps) {
   const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
   const read = sourceOf(pick, props.records, payment.kind === "cast" ? options.find(row => sameJson(row.casting, payment.casting))?.castLevel : undefined, actor);
   const source: UseSource = reviewing ? proposal.intent.source : read.kind === "feature" && stored.with?.length ? { ...read, with: stored.with } : read;
-  const { given, unread } = givenOf(stored.given);
-  const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, ...(given && { given }), rows: [], totals: [], added: [], effect: null };
+  const { given, unread } = givenOf(stored.given), typed = typedOf(stored.typed);
+  const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, ...(given && { given }), ...(typed && { typed }), rows: [], totals: [], added: [], effect: null };
   const bind = (paid: UsePayment, answered = unanswered) => later ? bindLaterStep(app, unanswered) : read.kind === "creatureAction" || read.kind === "creatureSpell" ? bindCreatureUse(actor, { ...answered, payment: paid }, props.records)
     : sheet ? bindUse(sheet, { ...answered, payment: paid }, props.records) : { ok: false, message: "Read the character sheet again." } as const;
   const paid = bind(payment);
@@ -246,7 +257,7 @@ export function useForm(props: FormProps) {
   const notes = bound && resolution.ok ? notesOn(bound, intent, resolved, people.map(member => ({
     instanceId: member.instanceId, name: memberLabel(member, isGm), ...(isGm && { creatureType: member.creatureType }),
     ...vitalsOf(board, member), ...(later && turnMember && { met: steps.filter(step => isSpent(board, turnMember, metKind(pick.applicationId, step, member.instanceId))) }),
-    effects: unique((board.effects?.applications ?? []).filter(left => !endedHere.has(left.id) && left.recipients.some(row => row.instanceId === member.instanceId && !row.dormant))
+    effects: unique((board.effects?.applications ?? []).filter(left => !endedHere.has(left.id) && left.recipients.some(row => row.instanceId === member.instanceId && !row.dormant && !isCountedAlready(recipientEffect(left, row))))
       .map(left => shownSpellName(board.viewer, board.members, left))) })), sheet ? castingFeatures(sheet.build, bound).filter(name => !related.has(name)) : [], turnMember && spentText(board, turnMember, TURN_SLOT)) : [];
 
   const counted = steps.some(step => { const { targets: who } = rules.steps[step]; return who.who === "creatures" && who.count; });

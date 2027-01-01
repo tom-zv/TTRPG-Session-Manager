@@ -51,6 +51,18 @@ test("a feature stands among the spells, rolls what its card shows and is paid f
     payment: { kind: "pool", poolId: "breath" }, rows: [{ step: 0, target: copy(PC) }], totals: [{ step: 0, result: 0, amount: 12 }] });
 });
 
+test("a rolled die for Armor Class is one field, which may stay empty", async () => {
+  table.sheet = trained([{ key: "step", name: "Footwork", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, changes: [{ kind: "add", to: "ac", amount: { ask: "the d6" } }] } }]);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Footwork");
+  expect(form.getByRole("button", { name: "Apply" })).toBeEnabled();
+  await type(user, form.getByRole("textbox", { name: "The d6" }), "4");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent).toMatchObject({ typed: { "the d6": 4 }, effect: { kind: "own" } });
+});
+
 test("Misty Step is a slot and Apply, and a higher slot is one choice", async () => {
   const { user } = open("phone");
   const form = await useSpell(user, "Misty Step");

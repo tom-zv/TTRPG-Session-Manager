@@ -1,5 +1,5 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { grappleEndings, impose, manual, minutes, next, remind } from "../effectRules.js";
+import { ac, change, grappleEndings, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -33,7 +33,7 @@ export const origins: ClassUses = {
   "feat:crusher|xphb": [onHit("critical", "Crusher: Critical Hit", "On a Critical Hit with Bludgeoning damage.", "Attack rolls against it have Advantage.")],
   "feat:defensive duelist|xphb": [{
     key: "parry", name: "Parry", timing: "reaction", note: "With a Finesse weapon in hand, as a melee attack hits you.",
-    steps: [gives(self, effect)], effect: { duration: YOUR_TURN, ...remind("Armor Class higher by the Proficiency Bonus against melee attacks, the one that set this off included.") },
+    steps: [gives(self, effect)], effect: { duration: YOUR_TURN, ...change(ac({ of: "proficiency" }, { when: "against melee attacks" })), ...remind("The attack that set this off counts too.") },
   }],
   "feat:grappler|xphb": [{
     key: "punch-and-grab", name: "Punch and Grab", limit: "turn", note: "Once the creature you hit with an Unarmed Strike has failed its save against the grapple.",

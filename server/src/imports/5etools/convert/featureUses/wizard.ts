@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
 const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
@@ -9,7 +9,7 @@ const gains = (kind: "heal" | "tempHp", amount: Amount | "byHand") => ({ on: "al
 
 const bladesong = (text: string, note: string): FeatureUse => ({
   key: "bladesong", name: "Bladesong", timing: "bonus action", cost: { pool: "bladesong", amount: 1 }, note, steps: [onSelf],
-  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind(text) },
+  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...change(ac({ of: "int", atLeast: 1 })), ...remind(text) },
 });
 const thirdEye = (timing: "action" | "bonus action", until: string, sights: [key: string, name: string, text: string][], ends: Pick<NonNullable<FeatureUse["effect"]>, "endsWhen"> = {}): FeatureUse => ({
   key: "third-eye", name: "The Third Eye", timing, cost: { pool: "the-third-eye", amount: 1 }, steps: [onSelf],
@@ -37,10 +37,10 @@ export const wizard: ClassUses = {
   ], { endsWhen: ["sourceIncapacitated"] })],
 
   "subclassFeature:bladesong|wizard|xphb|bladesinger|frhof|3|frhof": [bladesong(
-    "Your Intelligence modifier, at least 1, adds to AC. Speed is 10 feet higher. Advantage on Acrobatics checks. Attack and damage rolls with weapons you are proficient with can use Intelligence. Constitution saves for Concentration add your Intelligence modifier. Ends in armor, with a Shield or on a two-handed weapon attack.",
+    "Speed is 10 feet higher. Advantage on Acrobatics checks. Attack and damage rolls with weapons you are proficient with can use Intelligence. Constitution saves for Concentration add your Intelligence modifier. Ends in armor, with a Shield or on a two-handed weapon attack.",
     "Without armor and Shield.")],
   "subclassFeature:bladesong|wizard|phb|bladesinging|tce|2|tce": [bladesong(
-    "Your Intelligence modifier, at least 1, adds to AC and to Constitution saves for Concentration. Walking speed is 10 feet higher. Advantage on Acrobatics checks. Ends in medium or heavy armor, with a shield or on a two-handed weapon attack.",
+    "Your Intelligence modifier, at least 1, adds to Constitution saves for Concentration. Walking speed is 10 feet higher. Advantage on Acrobatics checks. Ends in medium or heavy armor, with a shield or on a two-handed weapon attack.",
     "Without medium or heavy armor and without a shield.")],
 
   "subclassFeature:durable summons|wizard|xphb|conjurer|au|6|au": [{

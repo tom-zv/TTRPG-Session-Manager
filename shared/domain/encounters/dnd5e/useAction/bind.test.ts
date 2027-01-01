@@ -4,6 +4,7 @@ import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
 import type { PcFeatureId, PcManualPoolId, PcSheet } from "../../../../DTO/pcSheets/types.js";
 import type { FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
+import type { ChangeAmount, StatChange } from "../../../dnd5e/statChange.js";
 import type { Amount } from "../../../dnd5e/useRules.js";
 import { calculatePcSheetPreview } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
@@ -115,16 +116,16 @@ test("a counter without a limit pays any price, one with a limit no more than it
 describe("an amount that follows its holder", () => {
   const DIE: PcCatalogFeatureValue = { kind: "dice", by: "characterLevel", steps: [{ level: 1, count: 1, faces: 8 }] };
   /** A level 7 character: 5 levels in the class of the fixture and 2 in another. */
-  const held = (amount: Amount, by: 0 | 1 | null = 0, more: Partial<FeatureUse> = {}, shows: PcCatalogFeatureValue[] = [DIE]) => {
+  const held = (amount: Amount, by: 0 | 1 | null = 0, more: Partial<FeatureUse> = {}, shows: PcCatalogFeatureValue[] = [DIE], typed?: Record<string, number>) => {
     const sheet = pcCastingFixture("shadow"), { build } = sheet;
     build.classes = [{ ...build.classes[0], level: 5 }, { ...build.classes[0], id: "second" as never, level: 2 }];
     build.features.push({ id: "rally" as PcFeatureId, name: "Rally", category: "class", ...(by !== null && { classId: build.classes[by].id }), choices: [], paragraphs: [],
       source: { name: "Rally", catalogId: 7, applied: shows.map(pcFeatureValueMark) } });
     const calculated = calculatePcSheetPreview(sheet);
-    const abilities = { ...calculated.abilities, wis: { score: 16, modifier: 3 }, cha: { score: 6, modifier: -2 } };
+    const abilities = { ...calculated.abilities, wis: { score: 16, modifier: 3 }, cha: { score: 6, modifier: -2 }, int: { score: 10, modifier: 0 } };
     const uses: FeatureUse[] = [{ key: "rally", name: "Rally", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount }] }], ...more }];
     const next = { ...sheet, calculated: { ...calculated, level: 7, proficiency: 3, abilities } };
-    return bindUse(next, intent(next, { kind: "none" }, { source: { kind: "feature", featureId: "rally" as PcFeatureId, use: "rally", option: { id: 7, revision: 1 } } }), { options: [{ id: 7, revision: 1, uses }] });
+    return bindUse(next, intent(next, { kind: "none" }, { source: { kind: "feature", featureId: "rally" as PcFeatureId, use: "rally", option: { id: 7, revision: 1 } }, ...(typed && { typed }) }), { options: [{ id: 7, revision: 1, uses }] });
   };
   const amountOf = (...args: Parameters<typeof held>) => {
     const bound = held(...args);
@@ -168,6 +169,21 @@ describe("an amount that follows its holder", () => {
   test("never grows past what can be recorded", () => {
     expect(amountOf({ flat: { base: 9999 }, plus: [{ of: "classLevel" }] })).toEqual(flat(9999));
     expect(isUseAnswers({ rows: [], totals: [{ step: 0, result: 0, amount: 9999 }], effect: null, added: [] })).toBe(true);
+  });
+
+  test("is settled in what an effect changes, by the holder's numbers and by what somebody rolled", () => {
+    const add = (amount: ChangeAmount): StatChange => ({ kind: "add", to: "ac", amount });
+    const left = (amount: ChangeAmount, typed?: Record<string, number>) => {
+      const bound = held(flat(1), 0, { effect: { duration: { kind: "manual" }, variants: [{ key: "other", name: "Other", rules: { changes: [add(amount)] } }], changes: [add(amount)] } }, [DIE], typed);
+      if (!bound.ok) throw new Error(bound.message);
+      expect(effectOf(bound.use, "other")?.changes).toEqual(effectOf(bound.use)?.changes);
+      return { asks: bound.use.asksFor, changes: effectOf(bound.use)?.changes };
+    };
+    expect([left({ of: "wis" }), left({ of: "proficiency" }), left({ of: "cha", atLeast: 1 })].map(({ changes }) => changes)).toEqual([[add(3)], [add(3)], [add(1)]]);
+    expect(left({ of: "int" }).changes).toEqual([]);
+    const die = { ask: "the d6" };
+    expect(left(die)).toEqual({ asks: ["the d6"], changes: [add(die)] });
+    expect(left(die, { "the d6": 5, "another die": 2 })).toEqual({ asks: ["the d6"], changes: [add(5)] });
   });
 
   test("stays the number of that moment in what the effect keeps for later", () => {

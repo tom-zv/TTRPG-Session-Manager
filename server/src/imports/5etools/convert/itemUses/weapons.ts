@@ -1,5 +1,5 @@
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
+import { ac, change, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, held, on, only, save, self, tempHp } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -23,8 +23,8 @@ export const weapons: ItemUses = {
   "named:blackrazor|xdmg": [
     use("Haste", { note: `The sword decides when, at the start of your turn. ${dawn}`,
       steps: [held, on(["ends"], always(affected, effect("always", "lethargy")))], effect: { ...asSpell("Haste", {
-        ...remind("Speed doubled, +2 AC, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. The sword can end it only at the end of one of your turns.") }),
-      variants: [part("Lethargy", { duration: next("target", "end"), extraAction: false, conditions: [{ name: "incapacitated" }], ...remind("Speed zero.") })] } }),
+        ...remind("Speed doubled, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. The sword can end it only at the end of one of your turns.") }),
+      variants: [part("Lethargy", { duration: next("target", "end"), extraAction: false, ...change(), conditions: [{ name: "incapacitated" }], ...remind("Speed zero.") })] } }),
     use("Devour Soul", { note: "After it brings a creature other than a Construct or an Undead to 0 Hit Points: as many as that creature's Hit Point maximum.", steps: [always(self, tempHp("byHand"))] }),
   ],
   "named:dagger of venom|xdmg": [use("Coat the blade", { ...bonusAction, dc: 15, note: dawn, steps: [held, on(["trigger"], save(target, "con", damage("landed", dice(2, 10), "poison"), effect("landed", "poisoned")))],
@@ -41,12 +41,16 @@ export const weapons: ItemUses = {
   "named:sword of kas|xdmg": [
     use("Bloodthirst", { dc: 15, note: "When it has drawn no blood within 1 minute of leaving its scabbard.", steps: [save(self, "cha", effect("landed"), damage("resisted", dice(3, 6), "psychic"))],
       effect: { ...lasts(manual, "Dominated by the sword until its demand for blood is met."), conditions: [{ name: "charmed" }] } }),
-    use("Blade of Defense", { note: "When you take an action to attack with the sword.", ...runs(next("source", "start"), "The attack bonus you moved counts for AC in its place.") }),
+    use("Blade of Defense", { note: "When you take an action to attack with the sword.", steps: [held], effect: { duration: next("source", "start"), ...change(ac({ ask: "what you moved from the attack bonus" })), ...remind("What you moved no longer counts for attack rolls.") } }),
   ],
   "named:thunderous greatclub|xdmg": [
     use("Clap of Thunder", { ...action, dc: 15, note: "A 30-foot Cone.", ...forced(area, "str", prone) }),
     use("Earthquake", { ...action, dc: 20, note: `Those on the ground within 50 feet of the blow. Whoever concentrates also saves DC 20 Constitution or loses it. A fissure can open: DC 20 Dexterity or fall in. ${dawn}`, ...forced(area, "dex", prone) }),
   ],
+  "named:quarterstaff of the acrobat|xdmg": [use("Attack Deflection", { timing: "reaction", note: "As an attack hits you, in its quarterstaff form. Once until you finish a Short or Long Rest.",
+    steps: [held], effect: { duration: next("source", "start"), ...change(ac(5, { when: "against the attack that set this off" })) } })],
+  "named:true-ice shards (rapier)|coa": [use("The Best Defense", { timing: "reaction", note: "As you are attacked.",
+    steps: [held], effect: { duration: next("source", "end"), ...change(ac(3)), ...remind("An attack with the rapier has no +3 to its attack and damage rolls.") } })],
   "named:whelm|xdmg": [use("Shock Wave", { ...action, dc: 20, note: `Those you choose on the ground within 60 feet. ${dawn}`, ...forced(area, "con", { duration: minutes(1), conditions: [{ name: "stunned" }], ...repeat("con") }) })],
 
   "named:staff of striking|xdmg": [use("Force", { ...charges(1), note: `${meleeHit} Up to 3 charges, each for its own use.`, steps: [always(target, damage("always", dice(1, 6), "force"))] })],
@@ -64,7 +68,7 @@ export const weapons: ItemUses = {
   "family:berserker axe|xdmg": [use("Berserk", { dc: 15, note: "When another creature damages you while you have the axe.", steps: [save(self, "wis", effect("landed"))],
     effect: lasts(manual, "Each turn move to the nearest creature you see or hear (random on ties) and take the Attack action, or end your turn after using your movement. Ends at turn start with none within 60 feet.") })],
   "family:dancing sword|xdmg": [use("Dance", { ...bonusAction, ...runs(manual, "Count four attacks. End on grasp or beyond 30 feet.") })],
-  "family:defender|xdmg": [use("Defend", { note: "On your first attack with it on your turn.", ...runs(next("source", "start"), "The part of the bonus you moved counts for AC, not for attack and damage rolls, while you hold it.") })],
+  "family:defender|xdmg": [use("Defend", { note: "On your first attack with it on your turn.", steps: [held], effect: { duration: next("source", "start"), ...change(ac({ ask: "what you moved from the attack bonus" })), ...remind("Only while you hold it. What you moved no longer counts for attack and damage rolls.") } })],
   "family:energy bow|xdmg": [use("Arrow of Restraint", { dc: 15, note: "After a hit, in place of its damage.", ...forced(target, "str", { ...lasts(minutes(1), "Action DC 20 Athletics to escape."), conditions: [{ name: "restrained" }] }) })],
   "family:executioner's axe|xdmg": [use("Execute", { note: `${onHit} Your Temporary Hit Points equal the extra damage.`,
     steps: [always(only(creatures(1), "humanoid"), damage("always", dice(2, 6), "slashing")), always(self, tempHp("byHand"))] })],

@@ -71,6 +71,8 @@ export interface ActionDraft {
   payment?: UsePayment;
   /** The numbers a stat block leaves out, as typed. */
   given?: Partial<Record<keyof GivenNumbers, string>>;
+  /** What was typed for the numbers that its effects ask for. */
+  typed?: Record<string, string>;
   /** The extras ticked, in the order of their steps, each as it was read. */
   with?: UseExtra[];
   /** One of them is gone or changed, and what was filled in for it went too. Said until the next edit. */
@@ -369,6 +371,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
     pick: pickOf(source),
     ...(source.kind === "feature" && source.with && { with: source.with }),
+    ...(intent.typed && { typed: Object.fromEntries(Object.entries(intent.typed).map(([ask, number]) => [ask, String(number)])) }),
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),

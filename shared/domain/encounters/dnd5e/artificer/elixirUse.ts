@@ -1,17 +1,19 @@
 import type { Elixir } from "../../../../DTO/pcSheets/artificer.js";
 import type { PcInventoryRow, PcSheet } from "../../../../DTO/pcSheets/types.js";
+import type { StatChange } from "../../../dnd5e/statChange.js";
 import type { ItemUse } from "../../../dnd5e/itemUse.js";
 import type { LastingEffect, UseResult } from "../../../dnd5e/useRules.js";
 import { artificerOf, elixirDice } from "./rules.js";
 
 function doneBy(effect: Elixir, level: number, int: number): { result: UseResult; left?: LastingEffect } {
   const tier = elixirDice(level) - 2;
-  const leaves = (minutes: number, text: string) => ({ result: { on: "always", kind: "effect" } as const,
-    left: { duration: { kind: "minutes", count: minutes, anchor: "source", boundary: "start" }, reminders: [{ context: "active", text }] } satisfies LastingEffect });
+  const leaves = (minutes: number, does: string | StatChange) => ({ result: { on: "always", kind: "effect" } as const,
+    left: { duration: { kind: "minutes", count: minutes, anchor: "source", boundary: "start" },
+      ...(typeof does === "string" ? { reminders: [{ context: "active", text: does }] } : { changes: [does] }) } satisfies LastingEffect });
   switch (effect) {
     case "Healing": return { result: { on: "always", kind: "heal", amount: { dice: { base: tier + 2, sides: 8 }, ...(int > 0 && { flat: { base: int } }) } } };
     case "Swiftness": return leaves(60, `Speed +${10 + 5 * tier} feet.`);
-    case "Resilience": return leaves([10, 60, 480][tier], "+1 AC.");
+    case "Resilience": return leaves([10, 60, 480][tier], { kind: "add", to: "ac", amount: 1 });
     case "Boldness": return leaves([1, 10, 60][tier], "Add 1d4 to attack rolls and saves.");
     case "Flight": return leaves(10, `Fly Speed ${10 + 10 * tier} feet.`);
   }

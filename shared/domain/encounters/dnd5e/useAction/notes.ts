@@ -1,4 +1,6 @@
 import type { PcBuild } from "../../../../DTO/pcSheets/types.js";
+import type { EffectRules } from "../../../../DTO/effects/types.js";
+import { isArmorChange } from "../../../dnd5e/statChange.js";
 import { importedAsWords } from "../../../dnd5e/richText.js";
 import { stepName } from "../../../dnd5e/useRulesText.js";
 import { diceOf } from "./amounts.js";
@@ -26,6 +28,11 @@ export interface NotedMember {
   /** The steps of the same effect that already reached it in this turn. */
   met?: number[];
 }
+
+/** An effect whose every word is in a total that the table sees: it only changes Armor Class, and nobody has to judge when. */
+export const isCountedAlready = ({ changes = [], conditions, reminders, saves, extraAction }: Pick<EffectRules, "changes" | "conditions" | "reminders" | "extraAction"> & { saves?: readonly unknown[] }) =>
+  changes.length > 0 && !conditions?.length && !reminders?.length && !saves?.length && !extraAction
+  && changes.every(row => isArmorChange(row) && !("when" in row) && !(row.kind === "add" && typeof row.amount === "object"));
 
 const unique = <T,>(values: readonly T[]) => [...new Set(values)];
 
