@@ -3,11 +3,11 @@ import type {
   PcOptionalRecovery, PcRecoveryOfferView, PcRecoveryRule, PcRestKind, PcSheetVitals,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { poolCapacity, poolUnlimited } from "./pcClassRules.js";
+import { poolCapacity, poolOwner, poolUnlimited } from "./pcClassRules.js";
 import { pcFeatureDice } from "./pcFeatureDice.js";
 import { hasMysticSlot } from "./pcMonk/mysticFocus.js";
 import { projectItemEffects } from "./pcItemEffects.js";
-import { isPcInteger, pcActiveRecovery, pcCapacityContext, pcPoolSpent, pcPoolUsed, pcRecoveryOwner } from "./pcSheet.js";
+import { isPcInteger, pcActiveRecovery, pcCapacityContext, pcPoolSpent, pcPoolUsed } from "./pcSheet.js";
 
 export type RecoveryBuild = Pick<PcBuild, "classes" | "pools" | "proficiencyOverride" | "story"> & Partial<Pick<PcBuild, "features">>;
 type OptionalRule = Extract<PcRecoveryRule, { kind: "optional" }>;
@@ -22,7 +22,7 @@ interface Recovery {
 /** Both the resource key within its class and the command's allowance ID must resolve unambiguously. */
 function recoveries(build: RecoveryBuild, on: OptionalRule["on"]) {
   const matches = new Map<PcPoolId, Recovery | undefined>();
-  const ownerOf = (pool: PcPoolDefinition) => pcRecoveryOwner(pool, build.classes, build.features);
+  const ownerOf = (pool: PcPoolDefinition) => poolOwner(pool, build.classes, build.features);
   for (const pool of build.pools) {
     const owner = ownerOf(pool);
     if (!owner) continue;
@@ -121,7 +121,7 @@ export function recoveryOfferViews(build: PcBuild, play: PcPlayState, pools: PcP
     if (pool === allowance) return [{ ...offer, poolLabel: pool.label, allowanceLabel: "Ever-Ready Shot" }];
     const use = pools.find(entry => entry.id === allowanceId);
     if (use?.capacity !== 1 || !use.current) return [];
-    const owner = pcRecoveryOwner(allowance, build.classes, build.features);
+    const owner = poolOwner(allowance, build.classes, build.features);
     const feature = build.features.find(entry => entry.classId === owner?.id
       && entry.source.catalogId === allowance.source.catalogId && entry.poolIds?.includes(allowanceId));
     const healing = rule.healsLevelPlusDie && { level, die: feature && pcFeatureDice(feature, build.classes) };

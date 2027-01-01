@@ -6,6 +6,7 @@ import { EFA_SHIFTER_MARK, FLUID_FORMS_MARK, fluidFormsPool, fluidSnapshot, isBe
 import { guardianSnapshot } from "./guardian.js";
 import { reconcileInnervate } from "./innervate.js";
 import { setBeastUses } from "./beastUses.js";
+import { poolOwner } from "../pcClassRules.js";
 import { pcIncapacitated } from "../pcConditions.js";
 
 export const PC_DRUID_MARK = "effect.druid=";
@@ -75,9 +76,11 @@ export interface PcDruid {
 export function pcDruid(build: PcBuild): PcDruid | undefined {
   for (const entry of build.classes) {
     const { origin, level, subclass } = entry;
-    const pool = (key: string) => build.pools.find(row => row.scaling?.classId === entry.id && row.resourceKey === key)?.id;
-    const shapes = pool("wild-shape");
-    const legacy = shapes && !marked(origin, "XPHB") && !marked(origin, "WoW") && origin.name === "Druid"
+    const matches = build.pools.filter(row => row.resourceKey === "wild-shape" && poolOwner(row, build.classes, build.features) === entry);
+    const shapes = matches.length === 1 ? matches[0].id : undefined;
+    const pool = (key: string) => key === "wild-shape" ? shapes
+      : build.pools.find(row => row.scaling?.classId === entry.id && row.resourceKey === key)?.id;
+    const legacy = matches.some(row => row.scaling) && !marked(origin, "XPHB") && !marked(origin, "WoW") && origin.name === "Druid"
       && (origin.book === "XPHB" || origin.book === "WoW");
     if (!(legacy || marked(origin, "XPHB") || marked(origin, "WoW"))) continue;
     const warcraft = marked(origin, "WoW") || origin.book === "WoW";

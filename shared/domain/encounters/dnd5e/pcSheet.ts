@@ -21,7 +21,7 @@ import { pcRangerPayments } from "./pcRanger.js";
 import { pcUntrainedArmor } from "./pcArmorTraining.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
-import { classCasting, hasArcaneRecovery, PC_HIT_DICE, poolCapacity, poolClasses, poolNeedsClass, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
+import { classCasting, hasArcaneRecovery, PC_HIT_DICE, poolCapacity, poolClasses, poolNeedsClass, poolOwner, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemDefenses, itemSpeedReasons, itemSpellPools, itemSpellSources,
   pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
@@ -181,20 +181,10 @@ function waitingForClassLevel(pool: PcPoolDefinition, classes: PcBuild["classes"
   return !pcClassPoolReady(entry, pool.resourceKey, pool.scaling.fromClassLevel);
 }
 
-/** Make manual removes scaling, but keeps the source and feature links. A feature borrowing uses is not their owner. */
-export function pcRecoveryOwner(pool: PcPoolDefinition, classes: PcClass[], features: PcFeature[] = []): PcClass | undefined {
-  if (pool.scaling) return classes.find(entry => entry.id === pool.scaling?.classId);
-  const source = pool.source.catalogId;
-  const owners = classes.filter(entry =>
-    source !== undefined && (entry.origin.catalogId === source || entry.subclass?.catalogId === source)
-    || features.some(feature => feature.classId === entry.id && feature.source.catalogId === source && feature.poolIds?.includes(pool.id)));
-  return owners.length === 1 ? owners[0] : undefined;
-}
-
 /** Keep the saved rules intact. Rest previews, commands and combat start see only unlocked rules. */
 export function pcActiveRecovery(pool: PcPoolDefinition, classes: PcClass[], features?: PcFeature[]) {
   if (waitingForClassLevel(pool, classes)) return [];
-  const level = pcRecoveryOwner(pool, classes, features)?.level ?? 0;
+  const level = poolOwner(pool, classes, features)?.level ?? 0;
   return pool.recovery.filter(rule => rule.fromLevel === undefined || level >= rule.fromLevel);
 }
 

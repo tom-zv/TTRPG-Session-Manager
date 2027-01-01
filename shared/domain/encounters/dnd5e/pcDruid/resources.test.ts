@@ -16,6 +16,22 @@ test("only a paid spell cast reports a slot for Spell Recall on a dedicated Drui
     .toMatchObject({ change: { castSlot: "slot:5" } });
 });
 
+test("Wild Resurgence can spend the Druid's one manual Wild Shape counter, never a second or unrelated copy", () => {
+  const { pools } = druidFixture(8).build;
+  const shapes = pools.find(row => row.id === ws)!;
+  const manual = { ...shapes, capacity: 3, scaling: undefined };
+  const others = pools.filter(row => row.id !== ws);
+  const sheet = (...copies: typeof shapes[]) => druidFixture(8, "moon", { build: { pools: [...others, ...copies] } });
+  const action = druidAction({ kind: "createSlot" });
+  const paid = run(sheet(manual), action);
+  expect(pool(paid, ws).current).toBe(2);
+  expect(pool(paid, "slot:1").current).toBe(5);
+  const copy = { ...manual, id: counter("second") };
+  expect(plan(sheet(manual, copy), action).ok).toBe(false);
+  expect(plan(sheet(shapes, copy), action).ok).toBe(false);
+  expect(plan(sheet({ ...manual, source: { name: "Wild Shape", catalogId: 42 } }), action).ok).toBe(false);
+});
+
 test("Wild Resurgence needs an empty pool, spends a slot and gives a separate first-rank slot once per Long Rest", () => {
   const fresh = druidFixture(5);
   const convert = druidAction({ kind: "resurgence", slot: "slot:1" });

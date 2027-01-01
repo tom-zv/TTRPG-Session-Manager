@@ -151,6 +151,19 @@ test("on a compact sheet the selected shape has its own checks and attacks, reve
   expect(open).toHaveFocus();
 });
 
+test("Wild Companion shows the uses left on the Druid's manual Wild Shape counter", async () => {
+  const user = userEvent.setup();
+  const { pools } = druidFixture(8).build;
+  const sheet = druidFixture(8, "moon", { build: {
+    pools: pools.map(row => row.id === ws ? { ...row, capacity: 3, scaling: undefined } : row),
+  } });
+  sheet.druidBeasts = [{ ...beasts.get(2)!, id: 2 }];
+  renderSheet(<DruidActions />, { sheet });
+  await user.click(button("Companion"));
+  expect(screen.getByRole("option", { name: "1 Wild Shape · 3 left" })).toBeInTheDocument();
+  expect(button("Summon Hawk · 1 Wild Shape")).toBeEnabled();
+});
+
 test("a flying companion appears at level 2 but it cannot be selected as a shape", async () => {
   const user = userEvent.setup();
   const sheet = druidFixture(2, "moon", { known: [] });

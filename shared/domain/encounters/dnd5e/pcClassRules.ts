@@ -1,5 +1,5 @@
 import type { PcCatalogResource, PcCatalogSpellcasting, PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcClass, PcPoolDefinition, PcPoolSharer, PcRulesClass } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcClass, PcFeature, PcPoolDefinition, PcPoolSharer, PcRulesClass } from "shared/DTO/pcSheets/types.js";
 
 export const PC_HIT_DICE: readonly PcClass["hitDie"][] = [4, 6, 8, 10, 12, 20];
 
@@ -224,6 +224,16 @@ export function poolUnlimited({ scaling }: Pick<PcPoolDefinition, "scaling">, co
   if (scaling?.kind !== "table" || scaling.unlimitedFrom === undefined) return false;
   const level = scaling.by === "characterLevel" ? context.characterLevel : context.classes.find(entry => entry.id === scaling.classId)?.level ?? 0;
   return level >= scaling.unlimitedFrom;
+}
+
+/** Make manual removes scaling, but keeps the source and feature links. A feature borrowing uses is not their owner. */
+export function poolOwner(pool: PcPoolDefinition, classes: PcClass[], features: PcFeature[] = []): PcClass | undefined {
+  if (pool.scaling) return classes.find(entry => entry.id === pool.scaling?.classId);
+  const source = pool.source.catalogId;
+  const owners = classes.filter(entry =>
+    source !== undefined && (entry.origin.catalogId === source || entry.subclass?.catalogId === source)
+    || features.some(feature => feature.classId === entry.id && feature.source.catalogId === source && feature.poolIds?.includes(pool.id)));
+  return owners.length === 1 ? owners[0] : undefined;
 }
 
 export const poolNeedsClass = (capacity: PcCatalogResource["capacity"]) =>
