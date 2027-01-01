@@ -1,7 +1,7 @@
 import { classDc, pcDc } from "./pcDc.js";
 import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { expect, test } from "vitest";
-import type { PcBuild, PcClass, PcClassId, PcInventoryRow, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcClassId, PcInventoryRow, PcRulesClass, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcEffectSources } from "../../dnd5e/effects/suggestions.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "./pcSheet.js";
@@ -21,7 +21,8 @@ function focus(castingItem: PcCastingItem, bonus = 2): PcInventoryRow {
 
 const caster = (name: string, catalogId: number): PcClass => ({
   id: name as PcClassId, level: 3, hitDie: 8, origin: { name, catalogId, choices: [], book: name === "Artificer" ? "EFA" : "XPHB" },
-  ...(name === "Artificer" && { rules: { spellcasting: { progression: "half", preparation: "prepared", ability: "int", roundUp: true } } }),
+  ...(name === "Artificer" ? { rules: { spellcasting: { progression: "half", preparation: "prepared", ability: "int", roundUp: true } } }
+    : { rulesClass: name.toLowerCase() as PcRulesClass }),
 });
 
 function result(classes: PcClass[], items: PcInventoryRow[]) {

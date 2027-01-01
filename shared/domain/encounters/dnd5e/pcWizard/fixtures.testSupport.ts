@@ -8,7 +8,7 @@ export const classId = "arcane" as PcClassId;
 const marked = (name: string) => ({ name, applied: [WIZARD_MARK + name] });
 export function wizardBuild(tradition: WizardTradition, ...features: (WizardFeature | [WizardFeature, string, number])[]): PcBuild {
   const build = initialPcBuild(entity);
-  build.classes = [{ id: classId, origin: marked("wizard"), hitDie: 6, level: 14, subclass: marked(tradition) }];
+  build.classes = [{ id: classId, origin: marked("wizard"), rulesClass: "wizard", hitDie: 6, level: 14, subclass: marked(tradition) }];
   for (const grant of features) {
     const name = typeof grant === "string" ? grant : grant[0];
     const source = marked(name);
