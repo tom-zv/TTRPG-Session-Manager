@@ -48,6 +48,9 @@ const CASTS: Record<string, { level: number; concentration?: true; castingTime?:
   "Misty Step": { level: 2, cast: { steps: [], note: "Only to a free space." } },
   Fireball: { level: 3, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
     results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], half: true, amount: { dice: { base: 8, sides: 6, perLevel: 1 } } }] }], note: "Plants save with Disadvantage." } },
+  Hailstorm: { level: 4, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [
+    { on: "landed", kind: "damage", damageTypes: ["bludgeoning"], half: true, amount: { dice: { base: 2, sides: 10 } } },
+    { on: "landed", kind: "damage", damageTypes: ["cold"], half: true, amount: { dice: { base: 4, sides: 6 } } }] }] } },
   "Scorching Ray": { level: 2, cast: { steps: [{ targets: { ...creatures(3, 1), repeat: true }, test: { kind: "attack", reach: "ranged" },
     results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }] }] } },
   Bless: { level: 1, concentration: true, cast: { steps: [{ targets: creatures(3, 1), test: null, results: [{ on: "always", kind: "effect" }] }],

@@ -7,9 +7,10 @@ type Drafts = Pick<CombatTargets, "draft" | "held">;
 function keep({ draft, held }: Drafts): KeptUse[] {
   return [draft, held].flatMap((value, place) => {
     if (!value?.use?.pick && !value?.use?.submitted) return [];
-    const { use, ids, left, source, dirty, sentTo, pending } = value;
+    const { use: { rows, ...use }, ids, left, source, dirty, sentTo, pending } = value;
     const unconfirmed = value.unconfirmed || !!pending && !!use.submitted;
-    return [{ use, ids, left, source, dirty, sentTo: sentTo ?? (unconfirmed ? ids : undefined), failed: value.failed || unconfirmed, unconfirmed, held: place === 1 }];
+    // A tick without an answer is no more than where somebody was in the open form.
+    return [{ use: { ...use, rows: rows.map(({ ticked: _, ...row }) => row) }, ids, left, source, dirty, sentTo: sentTo ?? (unconfirmed ? ids : undefined), failed: value.failed || unconfirmed, unconfirmed, held: place === 1 }];
   });
 }
 

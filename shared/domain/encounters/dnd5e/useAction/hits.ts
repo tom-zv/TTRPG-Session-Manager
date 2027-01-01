@@ -1,4 +1,4 @@
-import { attackNumber, damageNumbers, type DamageCard, type DamagePart, type HitCall, type HitCount, type HitQuestion } from "shared/domain/dnd5e/hitNumbers.js";
+import { attackNumber, damageNumbers, type DamagePart, type HitCall, type HitCount, type HitQuestion } from "shared/domain/dnd5e/hitNumbers.js";
 import { isHitChange, type AttackKind, type ChangeDice, type StatChange } from "shared/domain/dnd5e/statChange.js";
 import type { LastingRules, UseStep } from "../../../dnd5e/useRules.js";
 
@@ -22,16 +22,24 @@ function kindsOf({ test }: UseStep, { isSpell, printed }: UseHitter): readonly A
   return known.length ? known : may;
 }
 
-export interface UseHits { attack: { bonus: number; dice: ChangeDice[]; calls: HitCall[] }; damage: Pick<DamageCard, "counts" | "calls"> }
+/** One damage result that a row gets, by its place in the step, with the type chosen for it. */
+export interface DealtResult { result: number; type?: string }
+/** `dealt`: the damage of the step that it adds to. Where that has several types and nothing says which, `types` are theirs, to choose from. */
+export interface UseCount extends HitCount { dealt?: DealtResult }
+export interface UseHits { attack: { bonus: number; dice: ChangeDice[]; calls: HitCall[] }; damage: { counts: UseCount[]; calls: HitCall[] } }
 
-export function hitsOfUse(step: UseStep, hitter: UseHitter, { target, ticked }: Pick<HitQuestion, "target" | "ticked">): UseHits {
-  const { reasons, number, abilities, told } = hitter, kinds = kindsOf(step, hitter);
-  if (!kinds.length) return { attack: { bonus: 0, dice: [], calls: [] }, damage: { counts: [], calls: [] } };
+/** `deals`: the damage results that the row gets. Without one of them nothing adds to the damage, unless the step has none to begin with. */
+export function hitsOfUse(step: UseStep, hitter: UseHitter, { target, ticked, deals }: Pick<HitQuestion, "target" | "ticked"> & { deals: readonly DealtResult[] }): UseHits {
+  const { reasons, number, abilities, told } = hitter, kinds = kindsOf(step, hitter), none = { counts: [], calls: [] };
+  if (!kinds.length) return { attack: { bonus: 0, dice: [], calls: [] }, damage: none };
   const question: HitQuestion = { attack: { id: "use", with: kinds, abilities }, reasons, number, ticked, ...(target !== undefined && { target }) };
   const { total, dice, calls } = attackNumber(0, question);
   const known = told ? attackNumber(0, { ...question, target: undefined, ticked: undefined }).total : 0;
-  const own = step.results.flatMap((result): DamagePart[] => result.kind === "damage" ? [{ dice: [], flat: 0, ...(result.damageTypes.length === 1 && { type: result.damageTypes[0] }) }] : []);
-  return { attack: { bonus: total - known, dice, calls }, damage: damageNumbers(own, question) };
+  const damage = deals.length || step.results.every(({ kind }) => kind !== "damage") ? damageNumbers(deals.map(({ type }): DamagePart => ({ dice: [], flat: 0, ...(type && { type }) })), question) : none;
+  return { attack: { bonus: total - known, dice, calls }, damage: { calls: damage.calls, counts: damage.counts.map((count): UseCount => {
+    const { part, type, types } = count, open = [...new Set(deals.flatMap(({ type }) => type ?? []))];
+    return { ...count, dealt: deals.at(part ?? 0), ...(part === undefined && !type && !types && open.length > 1 && { types: open }) };
+  }) } };
 }
 
 /** What lowers the damage is no damage of its own, so the table takes it off. */

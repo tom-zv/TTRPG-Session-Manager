@@ -52,6 +52,20 @@ describe("resolveUse", () => {
     expect(steps[0].rows.map(row => row.damage)).toEqual([[{ damageType: "necrotic", amount: 5 }, { damageType: "force", amount: 14 }], []]);
   });
 
+  test("what a reason adds is part of the damage it adds to, and what the table adds by hand is not", () => {
+    const from = "Affinity#0.0", hand = { damageType: "radiant", amount: 5 };
+    const extra = [{ damageType: null, amount: 4, from, result: 0 }, { damageType: "cold", amount: 3, from: "Chill#0.0", result: 0 }, hand];
+    const rows = (["landed", "resisted"] as const).map(outcome => ({ step: 0, target: foe, outcome, extra }));
+    const use = intent({ rows, totals: [{ step: 0, result: 0, amount: 29 }] });
+    const dealt = (half: boolean) => rowsOf({ steps: [{ ...area, results: [{ ...area.results[0], half } as UseStep["results"][number]] }] }, use).steps[0].rows.map(row => row.damage);
+    const whole = [hand, { damageType: "fire", amount: 33 }, { damageType: "cold", amount: 3 }];
+    expect(dealt(true)).toEqual([whole, [hand, { damageType: "fire", amount: 16 }, { damageType: "cold", amount: 1 }]]);
+    // A save that negates leaves nothing of it behind.
+    expect(dealt(false)).toEqual([whole, [hand]]);
+    expect(isUseIntent(use)).toBe(true);
+    expect(resolveUse({ steps: [area], effect }, intent({ rows: [{ step: 0, target: foe, extra: [{ damageType: null, amount: 4, result: 1 }] }] }))).toMatchObject({ ok: false });
+  });
+
   test("the table can overrule a result for one target and add any other", () => {
     const { steps } = rowsOf({ steps: [area], effect }, intent({
       rows: [{ step: 0, target: friend, outcome: "landed", results: [{ result: 0, applies: false }, { result: 1, applies: false }] },

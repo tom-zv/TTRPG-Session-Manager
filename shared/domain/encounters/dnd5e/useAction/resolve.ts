@@ -73,10 +73,11 @@ const MISFIT = { ok: false, message: "The action does not fit this use. Open it 
 const takesAmount = ({ kind }: UseResult) => kind === "damage" || kind === "heal" || kind === "tempHp";
 const unique = (rows: readonly unknown[]) => new Set(rows).size === rows.length;
 
-function fitsRow(rules: UseRules, { actor }: UseIntent, { step: index, target, outcome, results = [] }: UseRow) {
+function fitsRow(rules: UseRules, { actor }: UseIntent, { step: index, target, outcome, results = [], extra = [] }: UseRow) {
   const step = rules.steps.at(index);
   return !!step && (step.targets.who !== "self" || target.instanceId === actor.instanceId) &&
     (outcome === undefined || (step.test !== null && (outcome !== "critical" || step.test.kind === "attack"))) &&
+    extra.every(({ result }) => result === undefined || step.results.at(result)?.kind === "damage") &&
     unique(results.map(row => row.result)) && results.every(({ result, amount, damageType, replace, ends }) => {
     const found = step.results.at(result);
     return !!found && (amount === undefined || takesAmount(found)) && (damageType === undefined || found.kind === "damage") &&
@@ -179,7 +180,7 @@ const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effe
 
 function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: UseRow, index: number, open: OpenAnswer[]): ResolvedRow {
   const { outcome, attack, extra = [], finalDamage } = row;
-  const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), ...(attack !== undefined && { attack }), damage: extra.map(({ damageType, amount }) => ({ damageType, amount })),
+  const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), ...(attack !== undefined && { attack }), damage: extra.flatMap(({ damageType, amount, result }) => result === undefined ? [{ damageType, amount }] : []),
     ...(finalDamage !== undefined && { finalDamage }) };
   if (step.test && !outcome) open.push({ kind: "outcome", step: row.step, row: index });
   for (const [result, entry] of step.results.entries()) {
@@ -196,7 +197,11 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
         const damageType = own?.damageType ?? total?.damageType ?? (entry.damageTypes.length === 1 ? entry.damageTypes[0] : undefined);
         if (amount === undefined) missing("amount");
         else if (damageType === undefined) missing("damageType");
-        else resolved.damage.push({ damageType, amount: halved ? Math.floor(amount / 2) : amount });
+        else {
+          const added = extra.filter(part => part.result === result), joins = (part: TypedAmount) => part.damageType === null || part.damageType === damageType;
+          const all = [{ damageType, amount: added.filter(joins).reduce((sum, part) => sum + part.amount, amount) }, ...added.filter(part => !joins(part))];
+          resolved.damage.push(...all.map(part => ({ damageType: part.damageType, amount: halved ? Math.floor(part.amount / 2) : part.amount })));
+        }
         break;
       }
       case "heal":

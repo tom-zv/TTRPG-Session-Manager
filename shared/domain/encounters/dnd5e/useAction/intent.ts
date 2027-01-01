@@ -54,7 +54,7 @@ const row = object({
   results: optional(list(object({
     result: step, amount: optional(amount), damageType: optional(damageType), applies: optional(oneOf(true, false)), replace: flag, ends: optional(list(object({ ...pick, conditions: optional(list(oneOf(...STANDARD_CONDITIONS), 1)) }), 0)),
   }), 0)),
-  extra: optional(list(object({ ...typed, from: optional(text(400)) }), 0)), finalDamage: optional(amount),
+  extra: optional(list(object({ ...typed, from: optional(text(400)), result: optional(step) }), 0)), finalDamage: optional(amount),
 });
 
 const effect = variants("kind", {

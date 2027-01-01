@@ -8,8 +8,7 @@ import type { AddedResult, EffectPick, ExtraAmount, GivenNumbers, UseEffect, Use
 import { gets, isBareEffect, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import { lowers } from "shared/domain/encounters/dnd5e/useAction/hits.js";
-import type { HitCount } from "shared/domain/dnd5e/hitNumbers.js";
+import { lowers, type DealtResult, type UseCount } from "shared/domain/encounters/dnd5e/useAction/hits.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
@@ -25,6 +24,9 @@ export type ReadRecords = UseRecords & { item?: ItemRecord | null };
 /** Amounts stay as typed until they are sent. */
 export interface AmountDraft { text: string; damageType?: string }
 
+/** `result`: what it was sent with, for when its reason is gone. */
+export interface ReadyDraft extends AmountDraft { result?: number }
+
 /** The GM's word on the damage, and the damage and defenses it was given on. On anything else it says nothing. */
 export interface Ruling { text: string; on?: string }
 
@@ -36,8 +38,8 @@ export interface RowDraft {
   results?: Record<number, Partial<AmountDraft> & { applies?: boolean; replace?: true; ends?: EffectPick[] }>;
   extra?: AmountDraft[];
   /** What was rolled for the extras that the reasons name, by their key. */
-  ready?: Record<string, AmountDraft>;
-  /** The reasons that count this time although only the table can say so, by their key. */
+  ready?: Record<string, ReadyDraft>;
+  /** The reasons that count this time although only the table can say so, by their key. What was rolled for one says it as well (`tickedOf`), so this is for the open form alone. */
   ticked?: string[];
   /** The attack of the target that an effect on a weapon means. */
   attack?: string;
@@ -128,15 +130,28 @@ export const unique = <T,>(values: readonly T[]) => [...new Set(values)];
 const isBlank = ({ outcome, results, extra, ready, ticked, attack, ruling }: RowDraft) => !outcome && !results && !extra && !ready && !ticked && !attack && !ruling;
 
 /** One extra that a reason names. `text`: what was rolled, or its plain number until somebody says otherwise. */
-export interface ReadyExtra extends AmountDraft { key: string; source: string; dice?: { count: number; sides: number }; types?: string[] }
+export interface ReadyExtra extends ReadyDraft { key: string; source: string; dice?: { count: number; sides: number }; types?: string[];
+  /** The type of the damage that it adds to, where it has none of its own. */
+  like?: string }
 
-/** `fresh`: nobody else filled this in, so a plain number counts without an answer. What was sent and no reason names any more is still sent. */
-export function readyExtras({ ready = {}, outcome }: Pick<RowDraft, "ready" | "outcome">, counts: readonly HitCount[], own: string | undefined, fresh: boolean): ReadyExtra[] {
-  const now = counts.filter(count => !lowers(count)).map(({ key, source, amount, type, types }): ReadyExtra => ({
-    key, source, ...(ready[key] ?? { text: typeof amount === "number" && fresh ? String(amount) : "", damageType: type ?? (types ? undefined : own) }), ...(types && { types }),
-    ...(typeof amount !== "number" && { dice: { count: amount.count * (outcome === "critical" ? 2 : 1), sides: amount.sides } }),
-  }));
-  return [...now, ...Object.entries(ready).flatMap(([key, entry]) => entry.text && !counts.some(count => count.key === key) ? [{ key, source: "No longer in use", ...entry }] : [])];
+/** The lines of a row that count: those ticked, and those with an answer. */
+export const tickedOf = ({ ticked = [], ready = {} }: Pick<RowDraft, "ticked" | "ready">): ReadonlySet<string> =>
+  new Set([...ticked, ...Object.entries(ready).flatMap(([key, { text }]) => text.trim() ? [key] : [])]);
+
+/**
+ * `fresh`: nobody else filled this in, so a plain number counts without an answer. `named`: every line that the reasons have for
+ * this row, whether or not it counts now. An answer that none of them names had a reason once. It is still shown and sent.
+ */
+export function readyExtras({ ready = {}, outcome }: Pick<RowDraft, "ready" | "outcome">, { counts, deals, named, fresh }: {
+  counts: readonly UseCount[]; deals: readonly DealtResult[]; named: ReadonlySet<string>; fresh: boolean;
+}): ReadyExtra[] {
+  const now = counts.filter(count => !lowers(count)).map(({ key, source, amount, type, types, dealt }): ReadyExtra => {
+    const { text = typeof amount === "number" && fresh ? String(amount) : "", damageType: chosen } = ready[key] ?? {};
+    const damageType = type ?? (types?.includes(chosen ?? "") ? chosen : undefined), { result } = deals.find(deal => damageType && deal.type === damageType) ?? dealt ?? {};
+    return { key, source, text, ...(damageType && { damageType }), ...(types && { types }), ...(result !== undefined && { result }), ...(!type && !types && dealt?.type && { like: dealt.type }),
+      ...(typeof amount !== "number" && { dice: { count: amount.count * (outcome === "critical" ? 2 : 1), sides: amount.sides } }) };
+  });
+  return [...now, ...Object.entries(ready).flatMap(([key, entry]) => entry.text && !named.has(key) ? [{ key, source: "No longer in use", ...entry }] : [])];
 }
 
 /** The rows of one step for those chosen. Whoever stays keeps their answers, and spare darts or rays go around. */
@@ -317,9 +332,10 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
       const answer = { ...(value !== undefined && { amount: value }), ...(damageType && { damageType }), ...(applies !== undefined && { applies }), ...(taken && replace && { replace }), ...(picks && { ends: picks }) };
       return Object.keys(answer).length ? [{ result, ...answer }] : [];
     });
-    const extra = takesExtra(rules.steps[row.step], outcome) ? [...extrasFor(row), ...row.extra ?? []].flatMap((part: AmountDraft & { key?: string }) => {
+    const extra = takesExtra(rules.steps[row.step], outcome) ? [...extrasFor(row), ...row.extra ?? []].flatMap((part: AmountDraft & Partial<ReadyExtra>) => {
       const value = amount(part.text);
-      return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value, ...(part.key !== undefined && { from: part.key }) }];
+      if (value && part.types && !part.damageType) problem ??= `Choose the damage type of ${part.source}.`;
+      return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value, ...(part.key !== undefined && { from: part.key }), ...(part.result !== undefined && { result: part.result }) }];
     }) : undefined;
     return { step: row.step, target: memberOf(row.target)!, ...(outcome && { outcome }), ...(row.attack && asksWeapon(row) && { attack: row.attack }), ...(results.length && { results }), ...(extra?.length && { extra }) };
   });
@@ -385,11 +401,11 @@ function pickOf(source: UseSource): UsePick {
 }
 
 /** Those that a reason named go back to it. */
-function extrasOf(extra: readonly ExtraAmount[] = []): Pick<RowDraft, "extra" | "ready" | "ticked"> {
+function extrasOf(extra: readonly ExtraAmount[] = []): Pick<RowDraft, "extra" | "ready"> {
   const [byHand, named] = [extra.filter(part => part.from === undefined), extra.filter(part => part.from !== undefined)];
-  const draft = ({ amount, damageType }: ExtraAmount) => ({ text: String(amount), damageType: damageType ?? undefined });
+  const draft = ({ amount, damageType, result }: ExtraAmount) => ({ text: String(amount), damageType: damageType ?? undefined, ...(result !== undefined && { result }) });
   return { ...(byHand.length && { extra: byHand.map(draft) }),
-    ...(named.length && { ready: Object.fromEntries(named.map(part => [part.from!, draft(part)])), ticked: named.map(part => part.from!) }) };
+    ...(named.length && { ready: Object.fromEntries(named.map(part => [part.from!, draft(part)])) }) };
 }
 
 /** A request opened again: by its player as they sent it, by the GM with the answers they had given. */

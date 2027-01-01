@@ -19,7 +19,7 @@ import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounter
 import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
 import { castingFeatures, isCountedAlready, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
-import { isForWeapon, hitsOfUse, type UseHitter } from "shared/domain/encounters/dnd5e/useAction/hits.js";
+import { isForWeapon, hitsOfUse, type DealtResult, type UseHitter } from "shared/domain/encounters/dnd5e/useAction/hits.js";
 import { creatureQuestion, printedKinds } from "shared/domain/encounters/dnd5e/combat/creatureHits.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
@@ -37,7 +37,7 @@ import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js
 import { pinned } from "./pins.js";
 import { withRulings } from "./rulings.js";
 import { saveOutcome, savingThrow } from "./saves.js";
-import { addedSlot, answersOf, raisesAt, readyExtras, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, totalKey, unique, withoutExtra, type ActionDraft, type RowDraft, type ReadRecords, type UsePick } from "./useDraft.js";
+import { addedSlot, answersOf, raisesAt, readyExtras, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, tickedOf, totalKey, unique, withoutExtra, type ActionDraft, type RowDraft, type ReadRecords, type UsePick } from "./useDraft.js";
 
 /** Who acts and with what. The sheet or the stat block is read before the form opens. */
 export interface FormProps {
@@ -198,11 +198,20 @@ export function useForm(props: FormProps) {
   // What costs something is never chosen by itself.
   const endsFor = (id: number, result: UseResult) => scale.cost?.per?.condition && result.kind === "end" && result.conditions ? [] : defaultEnds(board, id, result);
   const hitter = hitterOf(props, scale, isSpell);
-  const hitsOn = (row: RowDraft) => hitter && hitsOfUse(rules.steps[row.step], hitter, { target: row.target, ticked: new Set(row.ticked) });
-  /** The type of the damage that a row deals already. */
-  const ownType = (row: RowDraft) => rules.steps[row.step].results.flatMap((result, at) => result.kind !== "damage" ? [] :
-    [row.results?.[at]?.damageType ?? use.totals[totalKey(row.step, at)]?.damageType ?? (result.damageTypes.length === 1 ? result.damageTypes[0] : undefined)]).at(0);
-  const extrasFor = (row: RowDraft) => readyExtras({ ready: row.ready, outcome: markOf(row) }, hitsOn(row)?.damage.counts ?? [], ownType(row), !proposal);
+  /** The damage that a row gets, or while nobody has marked it all that it could. */
+  const dealsOn = (row: RowDraft) => rules.steps[row.step].results.flatMap((result, at): DealtResult[] => {
+    const own = row.results?.[at], outcome = markOf(row);
+    if (result.kind !== "damage" || !(rules.steps[row.step].test && !outcome ? result.if === undefined ? own?.applies !== false : own?.applies : gets(result, outcome, own?.applies))) return [];
+    return [{ result: at, type: own?.damageType ?? use.totals[totalKey(row.step, at)]?.damageType ?? (result.damageTypes.length === 1 ? result.damageTypes[0] : undefined) }];
+  });
+  const hitsOn = (row: RowDraft, ticked = tickedOf(row)) => hitter && hitsOfUse(rules.steps[row.step], hitter, { target: row.target, ticked, deals: dealsOn(row) });
+  /** Every line that the reasons have for a row, whatever it gets and whatever type is chosen. */
+  const namedFor = ({ step, target }: RowDraft) => {
+    const { counts, calls } = (hitter && hitsOfUse(rules.steps[step], hitter, { target, deals: rules.steps[step].results.flatMap((result, at): DealtResult[] =>
+      result.kind === "damage" ? [{ result: at, type: result.damageTypes.length === 1 ? result.damageTypes[0] : undefined }] : []) }))?.damage ?? { counts: [], calls: [] };
+    return new Set([...counts, ...calls].map(({ key }) => key));
+  };
+  const extrasFor = (row: RowDraft) => readyExtras({ ready: row.ready, outcome: markOf(row) }, { counts: hitsOn(row)?.damage.counts ?? [], deals: dealsOn(row), named: namedFor(row), fresh: !proposal });
   /** An effect on a weapon reaches this row, and somebody has to say which one it is. */
   const asksWeapon = (row: RowDraft) => !!bound && rules.steps[row.step].results.some((result, at) => {
     if (result.kind !== "effect" || !gets(result, markOf(row), row.results?.[at]?.applies)) return false;

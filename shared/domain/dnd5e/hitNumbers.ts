@@ -50,8 +50,8 @@ export interface HitQuestion {
   ticked?: ReadonlySet<string>;
 }
 
-/** `key`: the row it comes from, so that an answer about it finds it again. */
-export interface HitCount { key: string; source: string; amount: number | ChangeDice; type?: string; types?: string[] }
+/** `key`: the row it comes from, so that an answer about it finds it again. `part`: which of the attack's own damage its type names. */
+export interface HitCount { key: string; source: string; amount: number | ChangeDice; type?: string; types?: string[]; part?: number }
 /** Only the table can say whether it counts. Without an amount somebody still has to name it. */
 export interface HitCall extends Omit<HitCount, "amount">, Partial<Pick<HitCount, "amount">> { when: string }
 interface HitReasons { counts: HitCount[]; calls: HitCall[]; lost: { source: string; why: string }[] }
@@ -148,11 +148,16 @@ export function attackNumber(own: number, question: HitQuestion): AttackCard {
 export function damageNumbers(own: readonly DamagePart[], question: HitQuestion): DamageCard {
   const { rows, ...reasons } = reasonsFor("damage", question, own.map(({ type }) => type));
   const parts = own.map(part => ({ ...part, dice: [...part.dice] }));
-  for (const { row: { type, types, only }, amount } of rows) {
-    let part = types ? undefined : type ? parts.find(part => part.type === type) : parts.find(part => part.type && only?.types?.includes(part.type)) ?? parts[0];
+  const counts = reasons.counts.map((count, at) => {
+    const { type, only } = rows[at].row;
+    const part = own.findIndex(part => part.type && (type ? part.type === type : only?.types?.includes(part.type)));
+    return part < 0 ? count : { ...count, part };
+  });
+  for (const [at, { row: { type, types }, amount }] of rows.entries()) {
+    let part = types ? undefined : type ? parts.find(part => part.type === type) : parts.at(counts[at].part ?? 0);
     if (!part) parts.push(part = { dice: [], flat: 0, ...(type && { type }), ...(types && { types }) });
     if (isNumber(amount)) part.flat += amount;
     else part.dice.push(amount);
   }
-  return { parts, ...reasons };
+  return { parts, ...reasons, counts };
 }

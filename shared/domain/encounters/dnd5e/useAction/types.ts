@@ -131,8 +131,12 @@ export interface TypedAmount {
   amount: number;
 }
 
-/** `from`: the key of the reason that it comes from (`HitCount`). Typed by hand it has none. */
-export interface ExtraAmount extends TypedAmount { from?: string }
+/**
+ * `from`: the key of the reason that it comes from (`HitCount`). Typed by hand it has none.
+ * `result`: the damage result of the step that it adds to. It is that damage: whoever does not get the one gets neither, a save
+ * halves both together, and without a type of its own it has the type chosen there. Absent: damage beside everything else.
+ */
+export interface ExtraAmount extends TypedAmount { from?: string; result?: number }
 
 /** One creature's part in an active effect. */
 export interface EffectPick {

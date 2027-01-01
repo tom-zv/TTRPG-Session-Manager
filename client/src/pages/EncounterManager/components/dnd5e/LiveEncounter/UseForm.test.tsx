@@ -814,3 +814,94 @@ test("a line that only the table can judge counts once it is ticked, and dice on
   await user.click(mark(form, "Orc", "Crit"));
   expect(form.getByText(/^4d6.*Fire/)).toBeVisible();
 });
+
+const affinity: BoardChange = { source: "Elemental Affinity", id: "affinity", rows: [{ kind: "add", to: "damage", amount: 4, only: { with: ["spell"] }, when: "on one damage roll of the chosen type" }] };
+const brand: BoardChange = { source: "Brand", id: "effect:brand", rows: [{ kind: "add", to: "damage", amount: { count: 2, sides: 6 }, type: "necrotic", only: { with: ["spell"] }, when: "while ablaze" }] };
+const sentIntent = async () => {
+  await waitFor(() => expect(table.commands.length + requests().length).toBe(1));
+  return table.commands[0]?.kind === "send" ? table.commands[0].intent : used()[0].intent;
+};
+const send = (user: ReturnType<typeof open>["user"], form: Awaited<ReturnType<typeof formOf>>) => user.click(form.getByRole("button", { name: /^(Apply|Send to GM)$/ }));
+
+test("taking a tick back takes its answer along, and no tick outlives the open form", async () => {
+  table.sheet = changed(brand);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Scorching Ray");
+  await choose(user, form, "Orc");
+  for (const label of ["One fewer on Orc", "One fewer on Orc"]) await user.click(form.getByRole("button", { name: label }));
+  await user.click(mark(form, "Orc", "Hit"));
+  await type(user, form.getByRole("textbox", { name: "Fire damage for Orc" }), "7");
+  const line = form.getByRole("checkbox", { name: /Brand/ });
+  const stored = () => Object.values({ ...sessionStorage }).join();
+  await user.click(line);
+  expect(form.getByRole("textbox", { name: /Brand/ })).toBeVisible();
+  await waitFor(() => expect(stored()).toContain("Scorching Ray"));
+  expect(stored()).not.toMatch(/ticked|brand/i);
+  await type(user, form.getByRole("textbox", { name: /Brand/ }), "8");
+  await user.clear(form.getByRole("textbox", { name: /Brand/ }));
+  await type(user, form.getByRole("textbox", { name: /Brand/ }), "9");
+  await user.click(line);
+  expect(line).not.toBeChecked();
+  expect(form.queryByText("No longer in use")).toBeNull();
+  await send(user, form);
+  const [row] = (await sentIntent()).rows;
+  expect(row).toMatchObject({ results: [{ result: 0, amount: 7 }] });
+  expect(row).not.toHaveProperty("extra");
+});
+
+test("a request opens with the lines that were answered, and an answer whose reason has gone since is still there", async () => {
+  table.sheet = changed(brand);
+  const key = "effect:brand#0.0", gone = "effect:hex#0.0";
+  table.proposals = [fireball({}, { rows: [{ step: 0, target: copy(GOBLIN), extra: [{ damageType: "necrotic", amount: 8, from: key, result: 0 }, { damageType: "necrotic", amount: 3, from: gone, result: 0 }] }] })];
+  const { user } = open("gm");
+  const form = await review(user);
+  await user.click(mark(form, "Goblin", "Failed"));
+  expect(await form.findByRole("checkbox", { name: /Brand/ })).toBeChecked();
+  expect(form.getByRole("textbox", { name: "Brand for Goblin" })).toHaveDisplayValue("8");
+  expect(form.getByRole("textbox", { name: "No longer in use for Goblin" })).toHaveDisplayValue("3");
+  expect(form.getByRole("group", { name: "Goblin" })).toHaveTextContent(/40 damage/);
+});
+
+test("what a sheet adds to a spell is halved with it by a save, and then by the defenses", async () => {
+  table.sheet = changed(affinity);
+  table.resistant = [ORC];
+  const player = open("phone");
+  const own = await useSpell(player.user, "Fireball");
+  await choose(player.user, own, "Orc");
+  await type(player.user, own.getByRole("textbox", { name: "Fire damage" }), "29");
+  await player.user.click(own.getByRole("checkbox", { name: /Elemental Affinity/ }));
+  await send(player.user, own);
+  const intent = await sentIntent();
+  expect(intent.rows[0].extra).toEqual([{ damageType: null, amount: 4, from: "affinity#0.0", result: 0 }]);
+  player.view.unmount();
+
+  table.proposals = [fireball({}, intent)];
+  const { user } = open("gm");
+  const form = await review(user);
+  await user.click(mark(form, "Orc", "Saved"));
+  await waitFor(() => expect(form.getByRole("group", { name: "Orc" })).toHaveTextContent("8 damage · 16 before defenses"));
+});
+
+test("an addition goes with the damage that somebody says it is, and one with a choice of types needs it once it has an amount", async () => {
+  table.sheet = changed(affinity, { source: "Minor Elementals", id: "effect:minor", rows: [{ kind: "add", to: "damage", amount: { count: 2, sides: 8 }, types: ["cold", "fire"], only: { with: ["spell"] } }] });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Hailstorm");
+  await choose(user, form, "Orc");
+  await type(user, form.getByRole("textbox", { name: "Bludgeoning damage" }), "10");
+  await type(user, form.getByRole("textbox", { name: "Cold damage" }), "12");
+  const submit = form.getByRole("button", { name: /^(Apply|Send to GM)$/ });
+  // Empty, it is left out, so nothing is asked.
+  expect(submit).toBeEnabled();
+  await type(user, form.getByRole("textbox", { name: "Minor Elementals for Orc" }), "8");
+  expect(submit).toBeDisabled();
+  expect(form.getByText("Choose the damage type of Minor Elementals.")).toBeVisible();
+  await user.selectOptions(form.getByRole("combobox", { name: "Minor Elementals type for Orc" }), "fire");
+  await user.click(form.getByRole("checkbox", { name: /Elemental Affinity/ }));
+  expect(form.getByText("Choose the damage type of Elemental Affinity.")).toBeVisible();
+  const which = form.getByRole("combobox", { name: "Elemental Affinity type for Orc" });
+  expect(within(which).getAllByRole("option").map(option => option.textContent)).toEqual(["Type…", "Bludgeoning", "Cold"]);
+  await user.selectOptions(which, "cold");
+  await send(user, form);
+  expect((await sentIntent()).rows[0].extra).toEqual([
+    { damageType: "cold", amount: 4, from: "affinity#0.0", result: 1 }, { damageType: "fire", amount: 8, from: "effect:minor#0.0", result: 0 }]);
+});
