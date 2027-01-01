@@ -297,3 +297,12 @@ test("a nearby Paladin grants a choice, once per bearer, only while able and in 
   await board.send({ type: "setHidden", values: { targetId: 1, hidden: true } });
   expect(await calls()).toEqual([]);
 });
+
+test("the GM alone reads which copy of a character the sheet belongs to", async () => {
+  const { gm, lin, board, numbers } = await table();
+  await board.send(addEntity(lin));
+  const bound = async (token?: string) => (await numbers(token)).filter(row => row.bound).map(row => row.instanceId);
+  expect((await numbers(gm.token)).map(row => row.instanceId)).toEqual([0, 1, 3]);
+  expect(await bound(gm.token)).toEqual([0, 1]);
+  expect(await bound()).toEqual([]);
+});

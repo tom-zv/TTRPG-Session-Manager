@@ -49,7 +49,7 @@ export async function readConditionImmunities(
  */
 export async function readRosterNumbers(db: PoolConnection, board: DnD5eEncounterState, viewer: PcSheetViewer): Promise<EncounterNumbers> {
   if (board.phase !== "running" && !(viewer.isGm && board.phase === "setup")) return { members: [] };
-  const { visible, sheets, near, profiles } = await readBoard(db, board, viewer);
+  const { visible, sheets, near, profiles, active } = await readBoard(db, board, viewer);
   const readable = new Set<number>();
   for (const id of new Set(visible.map(row => row.templateId))) {
     if (profiles.get(id)?.role === "pc" && (viewer.isGm || await canRead(db, id, viewer))) readable.add(id);
@@ -60,7 +60,7 @@ export async function readRosterNumbers(db: PoolConnection, board: DnD5eEncounte
     const sheet = sheets.get(instanceId);
     if (sheet) {
       const { ac: { card } } = sheet;
-      members.push({ instanceId, ac: card.total, ...(readable.has(templateId) && { card, rolls: characterRolls(sheet) }) });
+      members.push({ instanceId, ac: card.total, ...(viewer.isGm && active.get(templateId) === instanceId && { bound: true as const }), ...(readable.has(templateId) && { card, rolls: characterRolls(sheet) }) });
     } else if (controlsEntity(viewer, profiles.get(templateId) ?? {})) {
       const lines = near(instanceId);
       if (lines.length) nearby[instanceId] = lines;

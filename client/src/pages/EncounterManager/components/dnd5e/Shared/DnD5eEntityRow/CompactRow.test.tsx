@@ -95,3 +95,11 @@ test("the GM types an Armor Class for this fight in its card, and goes back to t
   expect(transmit).toHaveBeenLastCalledWith({ type: "setArmorClass", values: { targetId: bram.instanceId, ac: null } });
   expect(select).not.toHaveBeenCalled();
 });
+
+test.each([true, undefined])("the own maximum is said to stay on the sheet for the one copy that the sheet belongs to (%s)", async ownsSheet => {
+  render(<DnD5eEntityRow entity={{ ...bram, ...(ownsSheet && { ownsSheet }) }} isActive isSelected mode="live" gmView canMutate
+    actions={DnD5eEncounterActions.create(new QueryClient(), 1, vi.fn(async () => {}))} onRemove={vi.fn()} onSelect={vi.fn()} actionSource={{ kind: "unknown" }} canAdjustHp />);
+  await userEvent.click(screen.getByRole("button", { name: /maximum Hit Points$/ }));
+  expect(screen.getByLabelText("Own maximum Hit Points")).toBeInTheDocument();
+  expect(screen.queryAllByText("Stays on their sheet after the fight.")).toHaveLength(ownsSheet ? 1 : 0);
+});

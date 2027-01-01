@@ -128,9 +128,9 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       return member && (member.privateLabel || member.displayName || templateNameOf(id));
     };
     /** A creature has no private sheet: whoever runs it works its numbers out from the board. */
-    const numbersOf = (template: DnD5eEntityDetails, { instanceId, typedAc, exhaustion }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard" | "hits" | "rolls">> => {
+    const numbersOf = (template: DnD5eEntityDetails, { instanceId, typedAc, exhaustion }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard" | "hits" | "rolls" | "ownsSheet">> => {
       const known = ofCharacters.get(instanceId);
-      if (known) return { ac: known.ac, armorCard: known.card, rolls: known.rolls };
+      if (known) return { ac: known.ac, armorCard: known.card, rolls: known.rolls, ...(known.bound && { ownsSheet: true }) };
       if (!running && encounterState.phase !== "setup" || template.role === "pc" || !controlsEntity({ isGm, userId }, template)) return {};
       const nearby = numbers?.nearby?.[instanceId] ?? [];
       const changes = [...changesNow(encounterState.effects, instanceId, { readerOf, nameOf }), ...nearby];

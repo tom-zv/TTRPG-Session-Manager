@@ -132,7 +132,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
             <span className={styles.hpSeparator}>/ </span>
             <span className={`${styles.statValue} ${styles.hpMax}`}>
               {onSetMaxHp ? <FullHp fullHp={fullHp} card={entity.hpCard ?? { total: fullHp, base: { source: "Own maximum", total: entity.maxHp }, counts: [], calls: [], lost: [] }}>
-                <TypedMaximum goesHome={entity.role === "pc"} onSet={onSetMaxHp} /></FullHp> : maximum}
+                <TypedMaximum goesHome={!!entity.ownsSheet} onSet={onSetMaxHp} /></FullHp> : maximum}
             </span>
             {word}
             {inline && tempItem}

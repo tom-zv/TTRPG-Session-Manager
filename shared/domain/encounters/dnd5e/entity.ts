@@ -294,6 +294,8 @@ export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
   fullHp?: number;
   /** What it is made of, where this viewer may know it and something changes it. */
   hpCard?: StatCard;
+  /** For the GM: the one copy of a character whose Hit Points go home to its sheet. */
+  ownsSheet?: true;
   /** What the board adds to a creature's attacks, for whoever runs it. A character's stand on its sheet. */
   hits?: HitReason[];
   rolls?: import("./combat/rollsNow.js").BoardRolls;

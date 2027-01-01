@@ -23,10 +23,9 @@ export const grantsNearby = (build: PcBuild | null | undefined) =>
 export async function activeCopies(db: SqlExecutor, board: DnD5eEncounterState, sheets: CombatSheets) {
   const active = new Map<number, number>();
   for (const [id, row] of sheets) {
-    if (!row.play) continue;
     if (row.binding) {
       if (row.binding.encounterId === board.id) active.set(id, row.binding.instanceId);
-    } else if (!row.authorityInitializedAt && !board.secondaryPcIds?.includes(id)) {
+    } else if (row.play && !row.authorityInitializedAt && !board.secondaryPcIds?.includes(id)) {
       const live = await readLivePc(db, id, row, board);
       if (live?.snapshot.id === board.id) active.set(id, live.instance.instanceId);
     }
@@ -113,7 +112,7 @@ export async function readBoard(db: SqlExecutor, board: DnD5eEncounterState, vie
   if (!projectingSheet) for (const member of visible) if (sheets.has(member.instanceId) && near(member.instanceId).length) {
     sheets.set(member.instanceId, calculate(member, changesOf(member.instanceId)));
   }
-  return { visible, profiles, near, sheets, changesOf };
+  return { visible, profiles, near, sheets, active, changesOf };
 }
 
 export async function readBoardChanges(db: SqlExecutor, board: DnD5eEncounterState, viewer: Viewer) {
