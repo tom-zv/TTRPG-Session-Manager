@@ -81,7 +81,7 @@ test("six outgoing saves use one reviewed turn, with two passes over the filled 
   const checks = screen.getAllByRole("group", { name: /Binding save/ });
   expect(checks).toHaveLength(6);
   expect(checks[0]).toHaveTextContent("+5");
-  expect(checks[1]).toHaveTextContent("-1");
+  expect(checks[1]).toHaveTextContent("−1");
   for (const i of [1, 4]) await user.click(within(checks[i]).getByRole("button", { name: "Pass" }));
   await user.click(button("Resolve & advance to Scout 1"));
   const due = pendingForTurn(board);

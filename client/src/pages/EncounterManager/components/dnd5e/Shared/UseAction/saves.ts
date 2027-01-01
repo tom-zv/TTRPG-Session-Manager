@@ -12,6 +12,10 @@ export interface D20 { bonus: number; keep?: Keep; dice?: readonly ChangeDice[] 
 
 export const signed = (value: number) => `${value < 0 ? "−" : "+"}${Math.abs(value)}`;
 
+/** An edited prompt names the ability to use, even if the original check was Constitution. */
+export const saveCard = (rolls: DnD5eEntity["rolls"], ability: UseAbility, concentration: boolean) =>
+  concentration && ability === "con" ? rolls?.concentration : rolls?.saves[ability];
+
 /**
  * What the GM should know before marking a save. `dice` is there when the stat block says enough to roll it here, `outcome`
  * when nothing is rolled.
@@ -29,7 +33,7 @@ export function savingThrow(member: DnD5eEntity, ability: UseAbility, spell: boo
   const rule = [known, resists && !spell && "Magic Resistance if this is magical"].filter(Boolean).join(" · ");
   const player = member.role === "pc";
   const rolls = member.rolls ?? (!player ? creatureRolls(member, [], member.exhaustion) : undefined);
-  const listed = concentration ? rolls?.concentration : rolls?.saves[ability];
+  const listed = saveCard(rolls, ability, concentration);
   const card = listed && ignoreCover ? withoutCover(listed) : listed;
   const detail = [player && "Player rolls", card ? `Save ${rollText(card)}` : !player && "Check the save bonus", rule].filter(Boolean).join(" · ");
   return { detail, rule, card, ...(!player && card && { dice: saveDice(card, [], keep) }) };

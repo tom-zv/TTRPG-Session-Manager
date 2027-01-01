@@ -4,6 +4,7 @@ import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationE
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { afterDamage, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { characterRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -350,6 +351,9 @@ test("the GM still has the desktop split and turn controls on a phone", async ()
 });
 
 function withSaves() {
+  server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/numbers`, () => json({ members: [
+    { instanceId: 3, ac: pc.ac, rolls: characterRolls(boundNeris.calculated) },
+  ] })));
   const board = normalizeDnD5eEncounterState({ ...fight(), currentTurn: 0 });
   const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary: "start", anchor: "source",
     onSuccess: "endRecipient", onFailure: "continue" } as const;

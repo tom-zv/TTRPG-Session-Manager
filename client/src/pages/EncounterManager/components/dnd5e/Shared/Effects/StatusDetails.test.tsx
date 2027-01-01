@@ -270,7 +270,7 @@ test("replacing manual concentration needs an explicit choice on the captured so
   projectBoard(snapshot, afterDamage(snapshot.effects!, 0, 3, false));
   const { user } = await board(snapshot);
   await user.click(button("Inspect Seren · Pending save, Concentrating"));
-  expect(screen.getByText(/^Manual concentration · CON DC/)).toBeVisible();
+  expect(screen.getByText(/^Manual concentration · CON \+0 vs DC/)).toBeVisible();
   expect(button("End manual concentration")).toBeEnabled();
   // The spell they hold on others is listed with them.
   await editWhole(user);
@@ -349,8 +349,8 @@ test("coincident repeat saves identify the application and update only the selec
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 · Pending save/));
   // Told apart by who caused them, never by a number of the database.
-  expect(screen.getByRole("region", { name: "Lookout 7 · Repeat save · Flash save · WIS DC 15 · from Seren" })).toBeVisible();
-  const second = within(screen.getByRole("region", { name: "Lookout 7 · Repeat save · Flash save · WIS DC 15 · from Lookout 4" }));
+  expect(screen.getByRole("region", { name: "Lookout 7 · Repeat save · Flash save · WIS +0 vs DC 15 · from Seren" })).toBeVisible();
+  const second = within(screen.getByRole("region", { name: "Lookout 7 · Repeat save · Flash save · WIS +0 vs DC 15 · from Lookout 4" }));
   expect(document.body).not.toHaveTextContent(/check #/);
   await user.click(second.getByText("Override this check only"));
   await user.clear(second.getByLabelText("Check DC"));
