@@ -177,7 +177,8 @@ test.each([false, true])("Soul Cleave asks for the total heal only after confirm
     fireEvent.change(getByLabelText("Psychic damage"), { target: { value: "5" } });
     fireEvent.click(getByLabelText(/at least one creature failed/i));
     fireEvent.change(getByLabelText("Healing"), { target: { value: "6" } });
-  } else expect(queryByLabelText("Healing")).toBeNull();
+  }
+  expect(!!queryByLabelText("Healing")).toBe(failed);
   fireEvent.click(container.querySelector("[data-submit]")!);
   await Promise.resolve();
   if (!sent) throw new Error(container.textContent ?? "No request");

@@ -85,7 +85,7 @@ function Panel({ companion, close }: { companion: Companion; close: () => void }
 
 /** An element is chosen afresh for each action. An available free use always goes first. */
 function Payment({ desk, allowance, stamp, breath }: { desk: BeastDesk; allowance: PcPoolId; stamp?: number; breath?: () => void }) {
-  const { sheet, useInEncounter } = usePcSheetAdapter();
+  const { sheet, useInEncounter: openUse } = usePcSheetAdapter();
   const [element, choose] = useState<DrakeEssence>();
   const [slot, select] = useState<PcPoolId>();
   const free = sheet.calculated.pools.find(pool => pool.id === allowance)?.current;
@@ -94,9 +94,9 @@ function Payment({ desk, allowance, stamp, breath }: { desk: BeastDesk; allowanc
   if (rangerUnable(sheet)) return <p>You can’t take an action right now.</p>;
   const live = isBound(sheet.context) && offeredUses(sheet).find(({ feature, use }) =>
     use.key === "drake-breath" && feature.poolIds?.includes(allowance));
-  const launch = live && breath && useInEncounter && <Button variant="primary" disabled={desk.locked} onClick={() => {
+  const launch = live && breath && openUse && <Button variant="primary" disabled={desk.locked} onClick={() => {
     breath();
-    useInEncounter({ kind: "feature", featureId: live.feature.id, use: live.use.key });
+    openUse({ kind: "feature", featureId: live.feature.id, use: live.use.key });
   }}>{free ? "Use Breath in encounter" : "Apply paid Breath"}</Button>;
   if (launch && free) return <>{launch}<p>Choose the damage type and targets there. This spends the free use and marks your action.</p></>;
   const submit = async () => {

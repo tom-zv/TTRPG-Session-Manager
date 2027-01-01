@@ -30,6 +30,8 @@ describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", (
       rows: [{ step: 0, target: { instanceId: t.goblin, templateId: (await t.stored()).entityStates.find(row => row.instanceId === t.goblin)!.templateId } }],
     });
     await t.refused(() => t.send([event], undefined, true), /quarry/);
+    expect(await t.marks()).toEqual([]);
+    expect(spent(await app.read())).toEqual([]);
   });
 
   test("the free use and slots of rank 1, 3 and 5 mark the quarry for 1, 8 and 24 hours, each with one payment", async () => {

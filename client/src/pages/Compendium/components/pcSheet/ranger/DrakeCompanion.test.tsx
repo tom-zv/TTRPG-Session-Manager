@@ -86,10 +86,9 @@ test.each([false, true])("bound Breath opens the awarded cone without a second s
   } } } });
   await user.click(button(/^Drake Companion ·/));
   const dialog = within(screen.getByRole("dialog"));
-  if (spent) {
-    expect(dialog.getByText(/Already marked.*mark your action.*Undo/i)).toBeVisible();
-    expect(dialog.getByRole("button", { name: /Pay.*slot/ })).toBeDisabled();
-  } else expect(dialog.queryByRole("combobox", { name: "Breath damage" })).toBeNull();
+  expect(!!dialog.queryByText(/Already marked.*mark your action.*Undo/i)).toBe(spent);
+  expect(!!dialog.queryByRole("combobox", { name: "Breath damage" })).toBe(spent);
+  expect(dialog.queryByRole("button", { name: /Pay.*slot/ })?.hasAttribute("disabled")).toBe(spent ? true : undefined);
   await user.click(dialog.getByRole("button", { name: spent ? /Apply paid Breath/ : /Use Breath in encounter/ }));
   expect(picks).toEqual([{ kind: "feature", featureId: "Drake's Breath", use: "drake-breath" }]);
   expect(recorder.runs).toEqual([]);
