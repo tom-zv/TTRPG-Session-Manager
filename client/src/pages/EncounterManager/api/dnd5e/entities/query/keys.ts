@@ -8,7 +8,8 @@ export const ENTITY_KEYS = {
   /** Every viewer's and campaign's summary list. */
   summaryLists: () => [...ENTITY_KEYS.all, 'summaries'] as const,
   summaries: (viewer: ItemViewer) => [...ENTITY_KEYS.summaryLists(), ITEM_KEYS.scopeSegment(viewer)] as const,
-  template: (id: number) => [...ENTITY_KEYS.all, 'template', id] as const,
+  templates: () => [...ENTITY_KEYS.all, 'template'] as const,
+  template: (id: number) => [...ENTITY_KEYS.templates(), id] as const,
   /** A disabled summary read (signed out, or not a GM) asks nothing. */
   none: () => [...ENTITY_KEYS.all, 'none'] as const,
 };

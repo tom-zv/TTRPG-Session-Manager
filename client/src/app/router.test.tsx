@@ -13,6 +13,8 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { playlistModule } from "src/pages/SoundManager/services/AudioService/playback.js";
 import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
 import type { AudioCollection } from "src/pages/SoundManager/types/AudioItem.js";
+import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
+import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { AppRoutes } from "./router.js";
 
 vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
@@ -155,6 +157,28 @@ describe("GM audio workspace", () => {
     expect(within(nav()).queryByRole("link", { name: "Sound Manager" })).not.toBeInTheDocument();
     expect(audioRequests).toHaveLength(requestsBefore);
     expect(queryClient.getQueryCache().findAll({ queryKey: collectionKeys.all })).toEqual([]);
+  });
+
+  test("creature copies one account read are dropped before the next account uses the tab", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/campaigns/joinable", () => json({ campaigns: [] })),
+      http.post("/api/auth/logout", () => new HttpResponse(null, { status: 205 })),
+      http.post("/api/auth/login", () => session(gm, "gm-token")),
+    );
+    const { queryClient } = renderWithProviders(<AppRoutes />, { route: "/compendium", user: player });
+    await screen.findByText("Compendium section at /compendium");
+    const keys = [ENTITY_KEYS.template(7), [...ENCOUNTER_KEYS.entityTemplates(3), [7]]];
+    keys.forEach(key => queryClient.setQueryData(key, {}));
+
+    await user.click(screen.getByRole("button", { name: /table-player/ }));
+    await user.click(screen.getByRole("button", { name: "Logout" }));
+    server.use(http.get("/api/auth/user-session", () => session(gm, "gm-token")));
+    await user.type(await screen.findByLabelText("Username"), "table-gm");
+    await user.type(screen.getByLabelText("Password"), "secret{Enter}");
+    await screen.findByRole("link", { name: "Sound Manager" });
+
+    expect(keys.map(key => queryClient.getQueryData(key))).toEqual([undefined, undefined]);
   });
 
   test("the mouse's Back and Forward move through the app's history, and Back stops at its first page", async () => {

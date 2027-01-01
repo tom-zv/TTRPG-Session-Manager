@@ -7,6 +7,7 @@ import { useHistoryButtons } from '../hooks/useHistoryButtons.js';
 import { usePageTransition } from '../hooks/usePageTransition.js';
 import './AppLayout.css';
 import { GmSessionTeardown, withAudioSession } from './GmSessionTeardown.js';
+import { AccountCacheTeardown } from './AccountCacheTeardown.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.js';
 import { KeyboardShortcutsProvider, useKeyboardShortcuts } from './contexts/KeyboardShortcutsContext.js';
 import { ChordHud } from 'src/components/KeyboardShortcuts/ChordHud.js';
@@ -118,6 +119,7 @@ export function AppRoutes() {
   return (
     <>
       <GmSessionTeardown />
+      <AccountCacheTeardown />
       <Routes>
         <Route path="/login" element={<AuthPage />} />
         <Route element={<ProtectedRoute />}>
