@@ -49,9 +49,11 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
 export const effectiveLevel = (spell: Spell | undefined, level: number, options: SelectedOption[] = []) =>
   spell && options.some(row => row.rule.change === "twin") && gainsCreature(spell.cast) ? level + 1 : level;
 
-function changeEffect<T extends LastingRules>(effect: T, extend: boolean, swap: PcCastOption["swap"]): T {
+function changeEffect<T extends LastingRules>(effect: T, extend: boolean, swap: PcCastOption["swap"], variant = false): T {
   const { changes, duration } = effect;
   return { ...effect, ...(extend && duration && { duration: extended(duration) }),
+    ...(swap && (!variant || effect.reminders) && { reminders: [...effect.reminders ?? [],
+      { context: "active", text: `Transmuted: ${swap.from} → ${swap.to}` }] }),
     ...(swap && changes && { changes: changes.map(change => change.kind !== "add" || change.to !== "damage" ? change : {
       ...change, ...(change.type?.toLowerCase() === swap.from && { type: swap.to }),
       ...(change.types && { types: replace(change.types, swap) }),
@@ -75,5 +77,5 @@ export function changedRules(rules: UseRules, options: SelectedOption[] = []): U
     } }), ...(swap && { results: step.results.map(result => result.kind === "damage"
       ? { ...result, damageTypes: replace(result.damageTypes, swap) } : result) }) };
   }), ...(effect && { effect: { ...changeEffect(effect, extend, swap),
-    ...(effect.variants && { variants: effect.variants.map(part => ({ ...part, rules: changeEffect(part.rules, extend, swap) })) }) } }) };
+    ...(effect.variants && { variants: effect.variants.map(part => ({ ...part, rules: changeEffect(part.rules, extend, swap, true) })) }) } }) };
 }

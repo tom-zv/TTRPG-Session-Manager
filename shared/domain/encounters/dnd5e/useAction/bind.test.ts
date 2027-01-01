@@ -485,7 +485,7 @@ test("a higher effect level, longer clock and one substituted type last for ever
   const known = { id: 8, revision: 3 };
   copy.spellId = known.id;
   const printed = { ...known, name: copy.name, level: 2, damageTypes: ["fire", "cold"], cast: {
-    effect: { duration: { kind: "minutes", count: 480, anchor: "source", boundary: "start" } },
+    effect: { reminders: [{ context: "active", text: "More fire next turn." }], duration: { kind: "minutes", count: 480, anchor: "source", boundary: "start" } },
     steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 } }, test: null,
       when: ["cast", "enters"], results: [{ kind: "damage", on: "always", amount: { dice: { base: 2, sides: 6, perLevel: 1 } }, damageTypes: ["fire", "cold"] }] }],
   } } as unknown as Spell;
@@ -503,6 +503,7 @@ test("a higher effect level, longer clock and one substituted type last for ever
   expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, cast: { castLevel: 2 }, change: { play: { spent: { points: 3, "slot:2": 1 } } } });
   const active = activeUse(bound.use);
   expect(active).toMatchObject({ castLevel: 3, paidLevel: 2, rules: { effect: { duration: { count: 960 } } } });
+  expect(active?.rules.effect?.reminders?.map(line => line.text)).toEqual(["More fire next turn.", "Transmuted: fire → acid"]);
   const next = bindLaterStep({ active, source: actor.instanceId }, { ...cast, payment: { kind: "none" }, source: { kind: "laterStep", applicationId: 1, moment: "enters" } });
   expect(next).toMatchObject({ ok: true, use: { castLevel: 3, paidLevel: 2, command: null, rules: { steps: [{ results: [{ damageTypes: ["acid", "cold"] }] }] } } });
   expect(printed.cast.steps[0].results[0]).toMatchObject({ damageTypes: ["fire", "cold"] });
