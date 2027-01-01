@@ -47,7 +47,7 @@ describe("feature values", () => {
     const entry = feature([{ kind: "dc", spell: true, abilities: ["wis"] }]);
     const cards = (list: object, itemModifiers: object[] = []) => pcFeatureNumbers(entry, build([entry], 5, { spellSources: [{ id: "list", classId: fighter, spells: [], ...list }] } as never), { ...numbers(5, { wis: 16, cha: 20 }), itemModifiers } as never);
     expect(cards({})).toEqual(["DC 14"]);
-    expect(cards({}, [{ effect: { kind: "add", to: "dc", amount: 1, only: { purpose: "spell" } } }, { effect: spellAttackBonus(2) }])).toEqual(["DC 15"]);
+    expect(cards({}, [{ rowId: "focus", item: "Focus", effect: { kind: "add", to: "dc", amount: 1, only: { purpose: "spell" } } }, { rowId: "focus", item: "Focus", effect: spellAttackBonus(2) }])).toEqual(["DC 15"]);
     expect(cards({ ability: "cha" })).toEqual(["DC 16"]);
     expect(cards({ dcOverride: 19 })).toEqual(["DC 19"]);
   });
