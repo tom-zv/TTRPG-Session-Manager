@@ -696,6 +696,7 @@ test("a phone's turn labels leave My Sheet for the board and find a single row o
 });
 
 test("U on a group asks for the acting copy and leaves the selection and parked heal intact", async () => {
+  server.use(http.get("/api/dnd5e/effects/suggestions/:id", () => json([])));
   const { user } = board();
   const group = await screen.findByLabelText("Select group Scouts");
   await user.click(group);

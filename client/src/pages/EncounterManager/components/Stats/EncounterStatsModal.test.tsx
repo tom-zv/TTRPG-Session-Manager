@@ -170,7 +170,7 @@ test("GM auto-source follows the turn, leaves automatic self-damage unattributed
     await applyAction(user);
     expect(lastCommand()).toMatchObject({ type: "reviewDamage", values: {
       recipients: [{ recipient: { instanceId } }], expression: "5",
-      actionSource: { kind: "combatant", instanceId: 0 }, guardedDamageTargetId: 0,
+      ...(instanceId === 0 ? { actionSource: { kind: "unknown" } } : { actionSource: { kind: "combatant", instanceId: 0 }, guardedDamageTargetId: 0 }),
     } });
   }
   await user.click(screen.getByRole("button", { name: "Heal Aria" }));
