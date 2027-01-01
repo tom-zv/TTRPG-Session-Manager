@@ -7,7 +7,7 @@ import { hideCompanion, presentCompanion, releaseCompanion, showCompanion, type 
 import { rangerDiedOnBoard } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
-import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { getCombatProfiles, saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
   lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
@@ -28,6 +28,7 @@ import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { restoreWizards, wizardChange, type WizardChange } from "./history/wizardHistory.js";
+import { publicIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
@@ -68,8 +69,22 @@ export async function readLivePc(
   return null;
 }
 
-/** All that the board says of a PC's numbers, on any copy: what is typed, what changes them, and who of those behind it a player knows. */
-function numbersOnBoard(board: DnD5eEncounterState, entityId: number) {
+type PublicNames = (board: DnD5eEncounterState) => ReadonlyMap<number, { name: string }>;
+
+/** What players call each combatant on two states of one board. Copies are numbered among those in sight, so the name of one can change with another. */
+async function publicNames(db: SqlExecutor, previous: DnD5eEncounterState, next: DnD5eEncounterState): Promise<PublicNames> {
+  const roster = ({ entityStates }: DnD5eEncounterState) => entityStates.map(({ instanceId, templateId, hidden, inReserve, displayName, displayNameSource, copyNumber }) =>
+    [instanceId, templateId, hidden, !!inReserve, displayName ?? null, displayNameSource ?? null, copyNumber ?? null]);
+  // Nearly every request leaves it as it is, and then there is nothing to read.
+  if (sameJson(roster(previous), roster(next))) return () => new Map();
+  const profiles = await getCombatProfiles([...new Set([...previous.entityStates, ...next.entityStates].map(({ templateId }) => templateId))], db);
+  const byId = new Map(profiles.map(profile => [profile.id, profile]));
+  return board => publicIdentities(board.entityStates, byId);
+}
+
+/** All that the board says of a PC's numbers, on any copy: what is typed, what changes them, and who of those behind it a player knows, by which name. */
+function numbersOnBoard(board: DnD5eEncounterState, entityId: number, namesOf: PublicNames) {
+  const names = namesOf(board);
   return board.entityStates.filter(({ templateId }) => templateId === entityId).flatMap(({ instanceId, typedAc }) => {
     const applications = (board.effects?.applications ?? []).filter(app => changesNow({ applications: [app] }, instanceId).length);
     if (typedAc === undefined && !applications.length) return [];
@@ -78,7 +93,7 @@ function numbersOnBoard(board: DnD5eEncounterState, entityId: number) {
     return [{
       instanceId, typedAc, changes,
       named: board.entityStates.filter(row => named.has(row.instanceId)).map(row =>
-        [row.instanceId, row.hidden, !!row.inReserve, row.displayName ?? null, row.displayNameSource ?? null, row.publicIdentity ?? null, row.privateLabel ?? null]),
+        [row.instanceId, row.hidden, !!row.inReserve, row.displayName ?? null, row.displayNameSource ?? null, row.publicIdentity ?? null, row.privateLabel ?? null, names.get(row.instanceId)?.name ?? null]),
     }];
   });
 }
@@ -728,6 +743,8 @@ export class PcEncounterAuthority {
   async persist(db: SqlExecutor, next?: DnD5eEncounterState, previous?: DnD5eEncounterState): Promise<PcEncounterChanges> {
     const sheetChanges: PcSheetChange[] = [];
     const templateIds: number[] = [];
+    const before = next?.phase === "running" && this.selection === this.boardId ? previous : undefined;
+    const names = next && before && this.pcs.size ? await publicNames(db, before, next) : undefined;
     for (const pc of this.pcs.values()) {
       const { row, original, entityId } = pc;
       if (pc.carriedHpChanged) {
@@ -747,7 +764,7 @@ export class PcEncounterAuthority {
         sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }
-      if (next?.phase === "running" && previous && this.selection === this.boardId && !sameJson(numbersOnBoard(next, entityId), numbersOnBoard(previous, entityId))) {
+      if (next && before && names && !sameJson(numbersOnBoard(next, entityId, names), numbersOnBoard(before, entityId, names))) {
         sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }

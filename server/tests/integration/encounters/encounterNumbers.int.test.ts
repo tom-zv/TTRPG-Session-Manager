@@ -44,7 +44,7 @@ async function table() {
     if (!correction?.ok) throw new Error(JSON.stringify(correction));
     await board.send({ type: "history", values: correction.preview });
   };
-  return { gm, stranger, send, id, scope, lin, createItem, board, mine, numbers, totals, sheet, give, undo };
+  return { gm, stranger, send, id, scope, lin, createItem, createEntity, board, mine, numbers, totals, sheet, give, undo };
 }
 
 test("a player reads every character's total, but what it is made of for their own alone", async () => {
@@ -76,6 +76,19 @@ test("the sheet knows what is on the character and what it put on others, and lo
   expect(await hits()).toEqual([["Bless", undefined], ["Hex", "Skulk"]]);
   await board.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
   expect(await hits()).toEqual([["Bless", undefined]]);
+});
+
+test("hiding one of three copies numbers the others anew, and the sheet that names one of them is told", async () => {
+  const { board, mine, createEntity, sheet, give } = await table();
+  const goblin = (await createEntity("Goblin")).templateId;
+  await board.send([addEntity(goblin), addEntity(goblin), addEntity(goblin)]);
+  await give("Hex", 4, { kind: "add", to: "damage", amount: { count: 1, sides: 6 }, type: "necrotic", of: "caster" }, 0);
+  const on = async () => (await sheet()).calculated.hits.map(row => row.on?.name);
+  expect(await on()).toEqual(["Goblin 2"]);
+  const changed = waitForEvent(mine.socket, "encounter:numbersChanged");
+  await board.send({ type: "setHidden", values: { targetId: 3, hidden: true } });
+  await changed;
+  expect(await on()).toEqual(["Goblin 1"]);
 });
 
 test("armor put on in the sheet tells the whole table, and its number follows", async () => {
