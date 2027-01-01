@@ -161,7 +161,7 @@ test("an already paid mark directs the player to return its payment before casti
   const entries = entriesOf(members[0], {} as Board, sheet);
   const { container, queryByRole } = render(<UsePicker entries={entries} choose={vi.fn()} />);
   expect(queryByRole("button", { name: /Hunter's Mark/ })).toBeNull();
-  expect(container).toHaveTextContent(/return the use or slot.*Cast.*quarry.*Not on the board/i);
+  expect(container).toHaveTextContent(/Cast.*quarry.*Not on the board.*no mark on the board\? Return what you spent/i);
 });
 
 test.each([false, true])("Soul Cleave asks for the total heal only after confirming failed saves (failed %s)", async failed => {
