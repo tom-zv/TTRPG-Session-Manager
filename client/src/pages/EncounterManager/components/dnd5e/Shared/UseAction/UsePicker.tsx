@@ -58,7 +58,7 @@ export function UsePicker({ entries, choose }: { entries: Entry[]; choose: (pick
   return <>
     {entries.length > 6 && <div className={s.line}><input type="search" aria-label="Search actions" placeholder="Search" value={search} onChange={event => setSearch(event.target.value)} /></div>}
     {found.map(({ pick, name, detail, viaCast }) => viaCast
-      ? <p className={s.line} key={JSON.stringify(pick)}><strong>{name} · {detail}</strong> Open the encounter sheet → Play → Cast. Choose a quarry or “Not on the board”.</p>
+      ? <p className={s.line} key={JSON.stringify(pick)}><strong>{name} · {detail}</strong> Already paid on the sheet? Return the use or slot first. Open the encounter sheet → Play → Cast. Choose a quarry or “Not on the board”.</p>
       : <button key={"effect" in pick ? `effect-${pick.effect.id}` : JSON.stringify(pick)} type="button" className={s.choice} onClick={() => choose(pick)}>
       <span className={s.identity}><strong>{name}</strong>{detail && <span>{detail}</span>}</span></button>)}
     {!found.length && <p className={s.line}>{entries.length ? "No match." : "Nothing here can be used. Record it with Damage, Heal or Effect."}</p>}

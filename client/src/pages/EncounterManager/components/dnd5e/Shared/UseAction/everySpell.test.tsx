@@ -25,6 +25,7 @@ import { ALL_PC_COMMANDS, nerisVoss, reprojectSheet } from "src/pages/Compendium
 import { useCombatTargets } from "../../../../hooks/useCombatTargets.js";
 import type { Board } from "../Effects/useEffectPicker.js";
 import { newDraft, type UsePick } from "./useDraft.js";
+import { entriesOf, UsePicker } from "./UsePicker.js";
 import { UseForm } from "./UseForm.js";
 
 // Every imported spell, as the pinned records have it, through the real form. It is answered by what is on the screen alone, so a
@@ -152,6 +153,16 @@ const once = <T,>(make: (spell: Spell) => T) => {
 const sheetOf = once(sheetWith);
 
 afterEach(() => { cleanup(); sent = []; });
+
+test("an already paid mark directs the player to return its payment before casting", () => {
+  const sheet = rangerFixture(5);
+  const [mark] = sheet.calculated.spells;
+  sheet.huntersMarks = [{ sourceId: mark.sourceId, spellId: mark.id, printing: "revised" }];
+  const entries = entriesOf(members[0], {} as Board, sheet);
+  const { container, queryByRole } = render(<UsePicker entries={entries} choose={vi.fn()} />);
+  expect(queryByRole("button", { name: /Hunter's Mark/ })).toBeNull();
+  expect(container).toHaveTextContent(/return the use or slot.*Cast.*quarry.*Not on the board/i);
+});
 
 test.each([false, true])("Soul Cleave asks for the total heal only after confirming failed saves (failed %s)", async failed => {
   const metadata: PcCatalogMetadata = {};
