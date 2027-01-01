@@ -27,12 +27,14 @@ const entity = {
 } as const;
 const classId = "fighter" as PcClassId;
 
+const fragmentGrant = () => withPrintedClassPool("class:demon hunter|wow", undefined,
+  new Set(["classFeature:demon hunter subclass|demon hunter|wow|3|wow"]), () => true, message => { throw new Error(message); })![0];
+
 test.each([
   [16, [undefined, 3, 3, 4, 4, 5, 5]],
   [8, [undefined, 1, 1, 2, 2, 3, 3]],
 ] as const)("Soul Fragments at Wisdom %i add class bonuses after the minimum", (wis, expected) => {
-  const [grant] = withPrintedClassPool("class:demon hunter|wow", undefined,
-    new Set(["classFeature:demon hunter subclass|demon hunter|wow|3|wow"]), () => true, message => { throw new Error(message); })!;
+  const grant = fragmentGrant();
   const source = { name: "Hero", catalogId: 1, choices: [], applied: ["effect.ranger=Demon Hunter"] };
   const id = "fragments" as PcManualPoolId;
   const maximum = (level: number) => {
@@ -44,6 +46,25 @@ test.each([
     return calculatePcSheet({ ...entity, abilityScores: { ...scores, wis } }, build, initialPcPlayState()).pools.find(row => row.id === id)?.capacity;
   };
   expect([2, 3, 12, 13, 16, 17, 20].map(maximum)).toEqual(expected);
+});
+
+test("a manual Soul Fragments counter still gets one back at Initiative from 15 when empty", () => {
+  const grant = fragmentGrant();
+  const source = { name: "Renamed", catalogId: 7 };
+  const id = "fragments" as PcManualPoolId;
+  const pool: PcPoolDefinition = { id, resourceKey: grant.key, label: grant.label, capacity: 4, source, recovery: grant.recovery };
+  const start = (level: number, count: number) => {
+    const build: PcBuild = { ...initialPcBuild(entity), pools: [pool], classes: [
+      { id: classId, level, hitDie: 10, origin: { name: "Hero", catalogId: 7, choices: [] } },
+      { id: "other" as PcClassId, level: 1, hitDie: 8, origin: { name: "Other" } },
+    ] };
+    const play = { ...initialPcPlayState(), spent: { [id]: count } };
+    const visible = calculatePcSheet(entity, build, play).pools.find(row => row.id === id)!;
+    return [visible.recovery.some(rule => rule.on === "initiative"), recoverPcInitiative(build, play, scores).spent[id]];
+  };
+  expect(start(14, 4)).toEqual([false, 4]);
+  expect(start(15, 4)).toEqual([true, 3]);
+  expect(start(15, 3)).toEqual([true, 3]);
 });
 
 describe.skipIf(!existsSync(data))("resources and payments from the pinned class files", () => {
@@ -101,6 +122,19 @@ describe.skipIf(!existsSync(data))("resources and payments from the pinned class
     return { ...initialPcBuild(entity), features: rows, pools, classes: [{ id: classId, level, hitDie: 10, origin: { name: "Fighter" },
       subclass: pcWithOptionMarks({ name: subclass.name, catalogId: subclass.id, choices: [] }, subclass) }] };
   }
+
+  test("a manual Arcane Shot counter finds its Fighter through the feature that holds it", () => {
+    const build = held(15, option("Arcane Archer", "XGE", "subclass"), option("Arcane Shot", "XGE"));
+    const [pool] = build.pools;
+    delete pool.scaling;
+    pool.capacity = 2;
+    const start = { ...initialPcPlayState(), spent: { [pool.id]: 2 } };
+    expect(recoverPcInitiative(build, start, scores).spent[pool.id]).toBe(1);
+    expect(recoverPcInitiative({ ...build, features: [] }, start, scores)).toBe(start);
+    const other = { ...build.classes[0], id: "other" as PcClassId, level: 1 };
+    const twice = { ...build.features[0], id: "second" as PcFeatureId, classId: other.id };
+    expect(recoverPcInitiative({ ...build, classes: [...build.classes, other], features: [...build.features, twice] }, start, scores)).toBe(start);
+  });
 
   test.each(["XPHB", "WoW", "PHB"])("%s Battle Master pays for Know Your Enemy at 7 and has free maneuvers at 15 only under revised rules", book => {
     const source = book === "PHB" ? book : "XPHB";

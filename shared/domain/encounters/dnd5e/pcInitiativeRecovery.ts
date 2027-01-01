@@ -1,18 +1,19 @@
-import type { PcBuild, PcInventoryRow, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcInventoryRow, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { poolCapacity, poolUnlimited } from "./pcClassRules.js";
 import { projectItemEffects } from "./pcItemEffects.js";
 import { pcActiveRecovery, pcCapacityContext, pcPoolUsed } from "./pcSheet.js";
+import type { RecoveryBuild } from "./pcRecoveryOffers.js";
 import { setSpentCount } from "./pcPoolCounts.js";
 
 /** Apply the strongest eligible recovery to each starting balance. An unchanged play needs no write. */
 export function recoverPcInitiative(
-  build: Pick<PcBuild, "classes" | "pools" | "proficiencyOverride" | "story">, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"], items: readonly PcInventoryRow[] = [],
+  build: RecoveryBuild, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"], items: readonly PcInventoryRow[] = [],
 ): PcPlayState {
   const context = pcCapacityContext(build, scores, projectItemEffects(items, [], build).modifiers);
   let spent = play.spent;
   for (const pool of build.pools) {
-    const rules = pcActiveRecovery(pool, build.classes).filter(rule => rule.on === "initiative" && rule.kind !== "optional");
+    const rules = pcActiveRecovery(pool, build.classes, build.features).filter(rule => rule.on === "initiative" && rule.kind !== "optional");
     // A counter without a limit is not counted: its stored count waits for a level below the limit's.
     if (!rules.length || poolUnlimited(pool, context)) continue;
     const capacity = poolCapacity(pool, context);

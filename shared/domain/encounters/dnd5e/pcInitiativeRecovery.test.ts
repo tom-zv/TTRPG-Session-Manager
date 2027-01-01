@@ -33,6 +33,21 @@ test("only a unique one-use long-rest allowance on the owning class can fund an 
   expect(offers({ ...allowance, scaling: undefined })).toEqual([]);
 });
 
+test("manual uses retain optional recovery only with one owner and one eligible allowance", () => {
+  const source = { name: "Monk", catalogId: 6, choices: [] };
+  const owner = { ...monk, origin: source };
+  const target = { ...pool({ on: "initiative", kind: "optional", allowance: "restore", fromLevel: 2 }), source, scaling: undefined, capacity: 4 };
+  const allowance: PcPoolDefinition = { id: "use" as PcManualPoolId, resourceKey: "restore", label: "Restore", source,
+    capacity: 1, recovery: [{ on: "long", kind: "all", fromLevel: 2 }] };
+  const offers = (classes: PcClass[], ...providers: PcPoolDefinition[]) => recoveryOffers(
+    { story: {}, classes, pools: [target, ...providers] }, spent(3), scores, { currentHp: 10, fullHp: 20 });
+  expect(offers([owner], allowance)).toEqual([{ poolId: id, allowanceId: allowance.id, restores: 3 }]);
+  expect(offers([monk], allowance)).toEqual([]);
+  expect(offers([owner, { ...owner, id: "other" as PcClass["id"] }], allowance)).toEqual([]);
+  expect(offers([owner], allowance, { ...allowance, id: "copy" as PcManualPoolId })).toEqual([]);
+  expect(offers([owner], { ...allowance, capacity: 2 })).toEqual([]);
+});
+
 test("Perfect Focus tops up to four only from Monk 15 and preserves other spends", () => {
   const pools = [pool({ on: "initiative", kind: "floor", amount: 4, fromLevel: 15 })];
   const start = spent(13);

@@ -181,10 +181,20 @@ function waitingForClassLevel(pool: PcPoolDefinition, classes: PcBuild["classes"
   return !pcClassPoolReady(entry, pool.resourceKey, pool.scaling.fromClassLevel);
 }
 
+/** Make manual removes scaling, but keeps the source and feature links. A feature borrowing uses is not their owner. */
+export function pcRecoveryOwner(pool: PcPoolDefinition, classes: PcClass[], features: PcFeature[] = []): PcClass | undefined {
+  if (pool.scaling) return classes.find(entry => entry.id === pool.scaling?.classId);
+  const source = pool.source.catalogId;
+  const owners = classes.filter(entry =>
+    source !== undefined && (entry.origin.catalogId === source || entry.subclass?.catalogId === source)
+    || features.some(feature => feature.classId === entry.id && feature.source.catalogId === source && feature.poolIds?.includes(pool.id)));
+  return owners.length === 1 ? owners[0] : undefined;
+}
+
 /** Keep the saved rules intact. Rest previews, commands and combat start see only unlocked rules. */
-export function pcActiveRecovery(pool: PcPoolDefinition, classes: PcBuild["classes"]) {
+export function pcActiveRecovery(pool: PcPoolDefinition, classes: PcClass[], features?: PcFeature[]) {
   if (waitingForClassLevel(pool, classes)) return [];
-  const level = classes.find(entry => entry.id === pool.scaling?.classId)?.level ?? 0;
+  const level = pcRecoveryOwner(pool, classes, features)?.level ?? 0;
   return pool.recovery.filter(rule => rule.fromLevel === undefined || level >= rule.fromLevel);
 }
 
@@ -193,7 +203,7 @@ function buildPools(
   createdSlots: ReadonlyMap<number, number> = new Map(), items: readonly PcInventoryRow[] = [],
 ): { pools: Omit<PcPoolView, "spent" | "current">[]; effectiveCasterLevel: number } {
   const pools: Omit<PcPoolView, "spent" | "current">[] = build.pools
-    .map(pool => ({ ...pool, recovery: pcActiveRecovery(pool, build.classes), capacity: manualCapacity(pool), kind: "manual" }));
+    .map(pool => ({ ...pool, recovery: pcActiveRecovery(pool, build.classes, build.features), capacity: manualCapacity(pool), kind: "manual" }));
   const long = [{ on: "long", kind: "all" }] as const;
   for (const entry of build.classes) {
     pools.push({

@@ -7,9 +7,9 @@ import { poolCapacity, poolUnlimited } from "./pcClassRules.js";
 import { pcFeatureDice } from "./pcFeatureDice.js";
 import { hasMysticSlot } from "./pcMonk/mysticFocus.js";
 import { projectItemEffects } from "./pcItemEffects.js";
-import { isPcInteger, pcActiveRecovery, pcCapacityContext, pcPoolSpent, pcPoolUsed } from "./pcSheet.js";
+import { isPcInteger, pcActiveRecovery, pcCapacityContext, pcPoolSpent, pcPoolUsed, pcRecoveryOwner } from "./pcSheet.js";
 
-type RecoveryBuild = Pick<PcBuild, "classes" | "pools" | "proficiencyOverride" | "story">;
+export type RecoveryBuild = Pick<PcBuild, "classes" | "pools" | "proficiencyOverride" | "story"> & Partial<Pick<PcBuild, "features">>;
 type OptionalRule = Extract<PcRecoveryRule, { kind: "optional" }>;
 
 interface Recovery {
@@ -22,10 +22,11 @@ interface Recovery {
 /** Both the resource key within its class and the command's allowance ID must resolve unambiguously. */
 function recoveries(build: RecoveryBuild, on: OptionalRule["on"]) {
   const matches = new Map<PcPoolId, Recovery | undefined>();
+  const ownerOf = (pool: PcPoolDefinition) => pcRecoveryOwner(pool, build.classes, build.features);
   for (const pool of build.pools) {
-    const owner = build.classes.find(entry => entry.id === pool.scaling?.classId);
+    const owner = ownerOf(pool);
     if (!owner) continue;
-    for (const rule of pcActiveRecovery(pool, build.classes)) {
+    for (const rule of pcActiveRecovery(pool, build.classes, build.features)) {
       if (rule.kind !== "optional" || rule.on !== on) continue;
       // AU Ever-Ready Shot is limited by the Start offer itself. Its own pool ID identifies
       // the answer, so accepting never needs a second counter or a rest to enable it again.
@@ -33,10 +34,10 @@ function recoveries(build: RecoveryBuild, on: OptionalRule["on"]) {
         matches.set(pool.id, matches.has(pool.id) ? undefined : { pool, allowance: pool, rule, level: owner.level });
         continue;
       }
-      const providers = build.pools.filter(entry => entry.resourceKey === rule.allowance && entry.scaling?.classId === owner.id);
+      const providers = build.pools.filter(entry => entry.resourceKey === rule.allowance && ownerOf(entry) === owner);
       const [allowance] = providers;
       if (providers.length !== 1 || allowance.id === pool.id) continue;
-      const resets = pcActiveRecovery(allowance, build.classes);
+      const resets = pcActiveRecovery(allowance, build.classes, build.features);
       if (!resets.some(reset => reset.on === "long" && (reset.kind === "all" || (reset.kind === "fixed" && !reset.condition)))
         || resets.some(reset => reset.on === "short" || reset.on === "initiative")) continue;
       matches.set(allowance.id, matches.has(allowance.id) ? undefined : { pool, allowance, rule, level: owner.level });
@@ -78,7 +79,7 @@ export function shortRestRecoveries(build: RecoveryBuild, pools: PcPoolView[]): 
 
 /** Called after automatic recovery with the vitals the encounter actually starts with. */
 export function recoveryOffers(
-  build: RecoveryBuild & Partial<Pick<PcBuild, "features">>, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"],
+  build: RecoveryBuild, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"],
   vitals: Pick<PcSheetVitals, "currentHp" | "fullHp">, items: readonly PcInventoryRow[] = [],
 ): PcRecoveryOffer[] {
   const context = pcCapacityContext(build, scores, projectItemEffects(items, [], build).modifiers);
@@ -120,7 +121,8 @@ export function recoveryOfferViews(build: PcBuild, play: PcPlayState, pools: PcP
     if (pool === allowance) return [{ ...offer, poolLabel: pool.label, allowanceLabel: "Ever-Ready Shot" }];
     const use = pools.find(entry => entry.id === allowanceId);
     if (use?.capacity !== 1 || !use.current) return [];
-    const feature = build.features.find(entry => entry.classId === allowance.scaling?.classId
+    const owner = pcRecoveryOwner(allowance, build.classes, build.features);
+    const feature = build.features.find(entry => entry.classId === owner?.id
       && entry.source.catalogId === allowance.source.catalogId && entry.poolIds?.includes(allowanceId));
     const healing = rule.healsLevelPlusDie && { level, die: feature && pcFeatureDice(feature, build.classes) };
     return [{ poolId, allowanceId, restores, poolLabel: pool.label, allowanceLabel: allowance.label, ...(healing && { healing }) }];
