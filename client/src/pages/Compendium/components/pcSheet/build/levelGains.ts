@@ -58,7 +58,7 @@ function buildAt(build: PcSheet["build"], characterLevel: number): PcSheet["buil
  * Ability scores, items and the proficiency bonus stay as they are on both sides, so a number that moves only with the
  * character level is not the class's gain.
  */
-export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: number, characterLevel: number): string[] {
+export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: number, characterLevel: number, added: readonly string[] = []): string[] {
   if (classLevel < 2) return [];
   const then = buildAt(sheet.build, characterLevel);
   const at = (level: number) => ({ ...then, classes: then.classes.map(entry => entry.id === classId ? { ...entry, level } : entry) });
@@ -71,7 +71,7 @@ export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: numbe
   for (const [key, { label, value }] of classNumbers(classId, after, afterBuild)) {
     // A counter the lower level did not have yet (a first slot of a new level) was at none.
     const was = before.get(key)?.value ?? (key.startsWith("pool:") ? "0" : undefined);
-    if (was === value) continue;
+    if (was === value || added.includes(label)) continue;
     // Entries that show one number (a die every maneuver rolls) are named together.
     const change = was === undefined ? value : `${was} → ${value}`;
     changed.set(change, [...new Set([...changed.get(change) ?? [], label])]);
@@ -85,4 +85,11 @@ const proficiencyAt = (level: number) => 2 + Math.floor((level - 1) / 4);
 export function proficiencyGain(build: PcSheet["build"], level: number): string | undefined {
   if (build.proficiencyOverride !== undefined || level < 2 || proficiencyAt(level) === proficiencyAt(level - 1)) return undefined;
   return `Proficiency bonus +${proficiencyAt(level - 1)} → +${proficiencyAt(level)}`;
+}
+
+/** Proficiency accompanies a class gain, but never fills a gap in the class progression on its own. */
+export function levelSummaryGains(sheet: PcSheet, classId: PcClassId, classLevel: number, level: number, added: readonly string[]) {
+  const gains = levelGains(sheet, classId, classLevel, level, added);
+  const bonus = proficiencyGain(sheet.build, level);
+  return gains.length && bonus ? [...gains, bonus] : gains;
 }

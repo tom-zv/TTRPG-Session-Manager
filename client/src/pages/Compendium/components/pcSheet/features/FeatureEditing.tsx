@@ -4,11 +4,9 @@ import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcS
 import { isPcOriginText, pcTrainingOwnerIds, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { withoutRetiredPools } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
-import { pcLostTrainingAndTraits } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
-import { pcReconcileTraits, titleCase } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import { pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcReleasePickedSpeeds } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
-import { pcRemovedEntries } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
-import { isPcManualPoolId, pcGrantedEffects } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { removalNotes } from "../build/useChangePlan.js";
@@ -19,7 +17,7 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
-import { NO_ANSWERS, releaseFeatureTraining } from "./acquireDraft.js";
+import { featureLosses, NO_ANSWERS, releaseFeatureTraining } from "./acquireDraft.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
 import { usePickRefusal } from "./useAcquirePreview.js";
 import { useHeldVitals } from "./useHeldVitals.js";
@@ -212,22 +210,8 @@ export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeat
   const released = useReleasedIncreases(sheet, { build: training.build });
   const traits = pcReconcileTraits(sheet.build, { build: released.build, entity: { ...sheet.entity, abilityScores: released.scores } });
   const after = { build: traits.build, entity: pcReleasePickedSpeeds(sheet.build, traits, details.options) };
-  const { rows } = pcRemovedEntries(sheet.build, after.build, details.options);
+  const { rows, names } = featureLosses(sheet, after, details.options);
   const notes = removalNotes(rows, sheet.build);
-  const names = pcLostTrainingAndTraits(sheet, after);
-  for (const tool of sheet.build.toolExpertise ?? []) {
-    if (!after.build.toolExpertise?.includes(tool)) names.push(`${tool} Expertise`);
-  }
-  for (const sense of sheet.entity.senses ?? []) {
-    if (!after.entity.senses?.includes(sense)) names.push(titleCase(sense));
-  }
-  for (const [mode, distance] of Object.entries(sheet.entity.speeds)) {
-    if (after.entity.speeds[mode] !== distance) names.push(`${titleCase(mode)} speed ${distance} ft.`);
-  }
-  const walking = new Set(pcGrantedEffects(after.build).walking.map(entry => entry.mode));
-  for (const { mode } of pcGrantedEffects(sheet.build).walking) {
-    if (!walking.has(mode) && sheet.entity.speeds[mode] === undefined) names.push(`${titleCase(mode)} speed equal to walking speed`);
-  }
   const checks = without.features.filter(kept => pcCopyOwner(kept) === undefined && sheet.build.features.some(held => held.id === kept.id && held.from?.ref === `feature:${feature.id}` && !held.sourceParagraphs)).map(entry => entry.name);
   // A redacted owner can still supply a benefit. Only the locked save can tell.
   const hidden = pcTrainingOwners(without).some(({ ref, origin }) => origin.catalogId === undefined && sheet.catalogStates?.[ref]);

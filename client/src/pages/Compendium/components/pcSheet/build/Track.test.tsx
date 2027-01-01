@@ -239,6 +239,32 @@ describe("a finished stop reads its level back", () => {
     expect(row(form, "Hit points")).toHaveAccessibleDescription("Done d10: 7 (rolled)");
   });
 
+  test("undoing and retaking a level shows the same growth beside the new feature", async () => {
+    const user = userEvent.setup();
+    const { stored } = renderTrack(withGrantedLevel(tracked(), 4));
+    for (const attempt of [1, 2]) {
+      const draft = await openOn(user, /^Level 4/, "Level 4");
+      const summary = await draft.findByText(/^What this level adds/);
+      await user.click(summary);
+      const plan = within(summary.closest("details")!);
+      expect(plan.getByText("Rune Charges 6 → 8")).toBeVisible();
+      expect(plan.getByText("Runic Surge")).toBeVisible();
+      await user.click(draft.getByRole("button", { name: "Confirm Level 4" }));
+      await waitFor(() => expect(stored.sheet?.calculated.level).toBe(4));
+      const finished = await openOn(user, /^Level 4/, "Finished Level 4");
+      const added = await finished.findByText(/^What this level added/);
+      await user.click(added);
+      const saved = within(added.closest("details")!);
+      expect(saved.getByText("Rune Charges 6 → 8")).toBeVisible();
+      expect(saved.getByText("Runic Surge")).toBeVisible();
+      if (attempt === 1) {
+        await user.click(finished.getByRole("button", { name: "Undo this level" }));
+        await user.click(await screen.findByRole("button", { name: "Confirm change" }));
+        await waitFor(() => expect(stored.sheet?.calculated.level).toBe(3));
+      }
+    }
+  });
+
   test("Level 3 lists its class, subclass, hit points and the features acquired at 3", async () => {
     const user = userEvent.setup();
     renderTrack(tracked());
@@ -252,6 +278,7 @@ describe("a finished stop reads its level back", () => {
     const summary = within(stop).getByText("What this level added · 2 features");
     expect(summary.closest("details")).not.toHaveAttribute("open");
     await user.click(summary);
+    expect(within(summary.closest("details")!).getByText("Rune Charges 4 → 6")).toBeVisible();
     const ward = within(stop).getByRole("button", { name: "Rune Ward" });
     await user.hover(ward);
     expect(await screen.findByText(/a Runeguard feature\./)).toBeVisible();

@@ -123,6 +123,7 @@ test("changing the answer in Features sends the new feature with its training, a
   await user.click(await screen.findByRole("button", { name: "Edit choices" }));
   const form = within(screen.getByRole("form", { name: "Edit choices for Divine Order" }));
   await user.click(form.getByRole("button", { name: /^Sage/ }));
+  expect(await form.findByText("Saving removes: Protector, Heavy proficiency.")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Save choices" }));
 
   await waitFor(() => expect(recorder.saves).toHaveLength(1));
@@ -131,6 +132,27 @@ test("changing the answer in Features sends the new feature with its training, a
   ]);
   expect(names(stored.sheet!.build)).toEqual(["Divine Order", "Sage"]);
   expect(stored.sheet!.build.training.tools).toEqual(["Herbalism Kit"]);
+});
+
+test("Divine Order names lost training or the cantrip, leaving the Tempest domain’s shared training alone", () => {
+  const guard = { ...protector, metadata: { proficiencies: [...protector.metadata.proficiencies!, { kind: "weapon" as const, value: "martial", label: "Martial" }] } };
+  const mage = option(907, "Thaumaturge");
+  const tempest = option(908, "Tempest", { kind: "subclass", metadata: guard.metadata });
+  const divine = option(order.id, order.name, { choices: [{ key: "role", label: "Choose a role", kind: "catalog", count: 1, options: [guard, mage] }] });
+  const known = { ...catalog, options: new Map([cleric, divine, guard, mage, tempest].map(row => [row.id, row])) };
+  const change = (from: PcCatalogOptionDetail, to: PcCatalogOptionDetail, shared = false) => {
+    const { requests } = previewAcquire({ build: base, entity: emptyCaster.entity }, [item], answered(from), known);
+    const build = acquireAsServer(base, emptyCaster.entity, requests, known.options);
+    if (shared) build.classes[0].subclass = pcBuildOrigin(tempest);
+    if (from === mage) build.spellSources = [{ id: "order" as PcSpellSourceId, featureId: build.features[1].id, origin: pcCatalogOrigin(mage),
+      spells: [{ id: "guidance" as PcSpellId, name: "Guidance", level: 0, availability: "learned" }] }];
+    const edited = { optionId: order.id, featureId: build.features[0].id, classId: ID, editing: true };
+    return previewAcquire({ build, entity: emptyCaster.entity, previous: build }, [edited],
+      { ticks: {}, choices: { [`${order.id}@${ID}@${edited.featureId}`]: { role: { picks: pick(to).selections, dirty: true } } } }, known).nodes[0].removes;
+  };
+  expect(change(guard, mage).sort()).toEqual(["Heavy proficiency", "Martial proficiency", "Protector"]);
+  expect(change(guard, mage, true)).toEqual(["Protector"]);
+  expect(change(mage, guard)).toEqual(["Thaumaturge", "Guidance"]);
 });
 
 test("a new role asks again for the training only the old one gave, and leaves what the player or another feature holds", () => {

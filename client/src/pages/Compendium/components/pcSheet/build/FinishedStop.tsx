@@ -9,7 +9,7 @@ import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginKind, pcBuildOrigin, pcTrainingOwnerIds, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcGivenUpCopies } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
@@ -27,7 +27,7 @@ import { isBound, PcSheetAdapterContext, usePcSheetAdapter, type PcSheetAdapter 
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import {
-  acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
+  acquireItemId, changedAcquisitions, replacementNames, releaseFeatureTraining, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
 import { RemoveConfirm } from "../features/FeatureEditing.js";
 import { FeaturePreview } from "../play/FeaturePreview.js";
@@ -48,7 +48,7 @@ import {
   packageDecision, packageSpellsTaken, RefusedLines, summaryGist, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
 } from "./stopLines.js";
 import { ClassPicks, HeldPicks, StopPicksContext } from "./heldPicks.js";
-import { levelGains, proficiencyGain } from "./levelGains.js";
+import { levelSummaryGains } from "./levelGains.js";
 import { asiFeatId, decisionsOn, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
 import styles from "./FinishedStop.module.css";
 
@@ -271,6 +271,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // It starts from the scores less what the features replaced here gave.
   const dropped = useReleasedIncreases(sheet, { build: next });
   const { preview, refresh } = useStandardPreview(catalog, { build: dropped.build, entity: { ...sheet.entity, abilityScores: dropped.scores }, previous }, allItems, answers);
+  // The preview starts after release, so it cannot see the old pick or its grants. Resolve training for the note only.
+  const owners = (catalog?.useDetails ?? noDetails)(displaced.size ? [...new Set([...pcTrainingOwnerIds(previous), ...pcTrainingOwnerIds(preview.build)])] : []);
+  const losses = displaced.size && !preview.loading
+    ? replacementNames([], sheet, { build: releaseFeatureTraining(previous, preview.build, owners.options).build, entity: preview.entity }, owners.options)
+    : [];
   // Held options' lines are earlier here, so only what a feat or subclass taken here adds can be a twin.
   const twins = typedTwins(preview.nodes, previous);
   const nodeOf = (item: AcquireItem): AcquireNode | undefined => preview.nodes.find(node => node.id === acquireItemId(item));
@@ -465,7 +470,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           owner={node.option}
           classId={nodeClassId(preview.build, node)}
         />
-        {draft?.dirty && <RemovesNote names={node.removes} checks={node.checks} />}
+        {draft?.dirty && <RemovesNote names={[...new Set([...node.removes, ...losses])]} checks={node.checks} />}
       </>);
     } else if (view?.state === "add") {
       answered = view.ticked;
@@ -697,7 +702,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
 
   // What was taken at this level, and anything else taken there by hand.
   const level = stop.level;
-  const acquired = sheet.build.features.filter(feature => (status.awardLevels.get(feature.id) ?? feature.acquiredAtLevel) === level);
+  const acquired = useMemo(() => sheet.build.features.filter(feature => (status.awardLevels.get(feature.id) ?? feature.acquiredAtLevel) === level),
+    [sheet.build.features, status.awardLevels, level]);
   const hole = status.holes.includes(key);
   const placing = useMemo(() => placingAt(adapter, level, true), [adapter, level]);
   const [removing, setRemoving] = useState<PcFeatureId>();
@@ -714,12 +720,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   );
   // A level the plan records nothing for may still have raised a counter, a die or a number the sheet applies by itself:
   // the row says what. Only a class linked to the Compendium knows its levels; a typed one is asked.
-  const gains = useMemo(() => hole && entry?.origin.catalogId !== undefined && classLevel !== undefined
-    ? levelGains(sheet, entry.id, classLevel, stop.level) : [], [hole, entry, classLevel, sheet, stop.level]);
-  const raised = gains.length > 0 ? [...gains, proficiencyGain(sheet.build, stop.level) ?? []].flat() : [];
+  const raised = useMemo(() => entry?.origin.catalogId !== undefined && classLevel !== undefined
+    ? levelSummaryGains(sheet, entry.id, classLevel, stop.level, acquired.map(feature => feature.name)) : [], [entry, classLevel, sheet, stop.level, acquired]);
   // A level with nothing recorded is a decision of its own: what it gave is added from its row.
   const bare = hole && raised.length === 0;
-  if (raised.length > 0) rows.push({
+  if (hole && raised.length > 0) rows.push({
     key: "acquired",
     label: "What this level gave",
     state: "auto",
@@ -752,7 +757,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const takenHere = [{ group: "Features", lines: asiFeatures.map(({ feature }) => feature.name) }, { group: "Spells", lines: packageSpellsTaken(preview) }];
   const adding = summaryGroups(preview, takenHere);
   const addingGist = summaryGist(adding);
-  const summary = acquired.length === 0 && adding.length === 0 && answeredHere.length === 0 && spellsHere.length === 0 ? undefined : {
+  const growth = hole ? [] : raised;
+  const summary = growth.length === 0 && acquired.length === 0 && adding.length === 0 && answeredHere.length === 0 && spellsHere.length === 0 ? undefined : {
     label: [
       "What this level added",
       ...(acquired.length > 0 ? [`${acquired.length} ${acquired.length === 1 ? "feature" : "features"}`] : []),
@@ -762,8 +768,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     ].join(" · "),
     content: (
       <>
-        {(acquired.length > 0 || answeredHere.length > 0 || spellsHere.length > 0) && (
+        {(growth.length > 0 || acquired.length > 0 || answeredHere.length > 0 || spellsHere.length > 0) && (
           <ul className={styles.features}>
+            {growth.map(line => <li key={line} className={styles.feature}>{line}</li>)}
             {answeredHere.map(answer => (
               <li key={answer.key} className={styles.feature}>
                 <strong>{answer.label}</strong>

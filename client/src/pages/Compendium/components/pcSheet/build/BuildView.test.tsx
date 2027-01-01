@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcFeatureId, PcInventoryRow, PcSheet, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcFeatureId, PcInventoryRow, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
@@ -104,7 +104,8 @@ describe("the Level stop takes a level as the dialog did", () => {
     const plan = within(summary.closest("details")!);
     expect(plan.getByText("Runic Surge")).toBeVisible();
     expect(plan.queryByRole("checkbox")).not.toBeInTheDocument();
-    for (const held of [/Rune Ward/, /Rune Charges/, /Hit Die d12/, /Already has/, /earlier level/]) {
+    expect(plan.getByText("Rune Charges 6 → 8")).toBeVisible();
+    for (const held of [/Rune Ward/, /^Rune Charges$/, /Hit Die d12/, /Already has/, /earlier level/]) {
       expect(plan.queryByText(held)).not.toBeInTheDocument();
     }
     await focusOn(user, stop, "Hit points");
@@ -144,7 +145,9 @@ describe("the Level stop takes a level as the dialog did", () => {
 
   test("a level that adds nothing has no summary and no row for it", async () => {
     const user = userEvent.setup();
-    renderBuild({}, [{ ...runeguard, references: runeguard.references.filter(entry => entry.level !== 4) }, runeSight, runeWard, runicSurge]);
+    const sheet = ready();
+    renderBuild({ sheet: reprojectSheet(sheet, { build: { ...sheet.build, pools: sheet.build.pools.map(pool => ({ ...pool, scaling: undefined })) } }) },
+      [{ ...runeguard, references: runeguard.references.filter(entry => entry.level !== 4) }, runeSight, runeWard, runicSurge]);
     const stop = await openStop(user);
     await waitFor(() => expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled());
     expect(stop.queryByText(/^What this level adds/)).not.toBeInTheDocument();
@@ -892,6 +895,45 @@ describe("Build is a mode of the sheet", () => {
     expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled();
     expect(recorder.saves).toHaveLength(0);
   });
+});
+
+test.each(["spells", "feat", "hidden"])("replacing an invocation previews its %s before saving", async kind => {
+  const user = userEvent.setup();
+  const base = own(runeguardTamsin);
+  const entry = base.build.classes[0];
+  const choice = { kind: "optionalFeature" as const, key: "invocations", label: "Invocation", level: 2, count: 1, filter: { families: ["EI"] } };
+  const [old, next] = [kind === "feat" ? "Lessons of the First Ones" : "Pact of the Tome", "Armor of Shadows"].map((name, index) =>
+    catalogOption({ id: 801 + index, name, kind: "optionalFeature", source: "IRONVALE", origin: "homebrew", families: ["EI"] }));
+  const skilled = catalogOption({ id: 803, name: "Skilled", kind: "feat", source: "IRONVALE", origin: "homebrew" });
+  const link = kind === "hidden" ? {} : { catalogId: old.id };
+  const held: PcFeature = { id: "invocation" as PcFeatureId, name: old.name, category: "class", paragraphs: [old.name], choices: [],
+    source: { name: old.name, ...link }, from: { ref: `class:${entry.id}`, choice: choice.key } };
+  const feat: PcFeature = { id: "skilled" as PcFeatureId, name: skilled.name, category: "feat", paragraphs: [], choices: [],
+    source: { name: skilled.name, catalogId: skilled.id, applied: ["claim.skill:arcana", "claim.skill:history"] },
+    from: { ref: `feature:${held.id}`, choice: "feat" } };
+  const spells = ["Acid Splash", "Blade Ward", "Chill Touch", "Alarm", "Comprehend Languages"];
+  const sheet = reprojectSheet(base, { build: {
+    ...base.build, classes: [{ ...entry, origin: { ...entry.origin, choices: [{ key: choice.key, selections: [{ key: "pick-1", label: old.name, ...link }] }] } }],
+    features: [...base.build.features, held, ...kind === "feat" ? [feat] : []],
+    skills: { arcana: { rank: "proficient" }, history: { rank: "proficient" } },
+    spellSources: kind === "feat" ? [] : [{ id: "book" as PcSpellSourceId, featureId: held.id, origin: held.source,
+      spells: spells.map((name, i) => ({ id: `spell-${i}` as PcSpellId, name, level: i < 3 ? 0 : 1, availability: "learned" })) }],
+  } });
+  if (kind === "hidden") sheet.catalogStates = { [`feature:${held.id}`]: "current" as const };
+  renderBuild({ sheet }, [{ ...runeguard, choices: [choice] }, runeSight, runeWard, runicSurge, skilled, next, ...kind === "hidden" ? [] : [old]]);
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  await user.click(await screen.findByRole("button", { name: "Level 2" }));
+  const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+  await user.click(await stop.findByRole("button", { name: "Invocation" }));
+  await user.click(await stop.findByRole("checkbox", { name: next.name }));
+  if (kind === "hidden") {
+    expect(await stop.findByText("Checked on save: Pact of the Tome.")).toBeVisible();
+    expect(stop.queryByText(/Saving removes/)).toBeNull();
+  } else {
+    const note = await stop.findByText(/Saving removes/);
+    for (const name of [old.name, ...kind === "feat" ? ["Skilled", "Arcana proficiency", "History proficiency"] : spells]) expect(note).toHaveTextContent(name);
+  }
+  expect(stop.getByRole("button", { name: "Save answers" })).toBeEnabled();
 });
 
 test.each([

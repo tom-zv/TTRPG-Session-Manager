@@ -1,3 +1,4 @@
+import { levelSummaryGains } from "../build/levelGains.js";
 import { useUnreadLoss } from "../build/useConstitutionVitals.js";
 import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
 import { pcConstitutionGain, pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -969,6 +970,12 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     { group: "Spells", lines: [...classSpellSelections(spellsTaken).map(pick => pick.label), ...packageSpellsTaken(preview)] },
     ...(exchanges?.labels.length ? [{ group: "Mystic Arts", lines: exchanges.labels }] : []),
   ];
+  if (ready && !preview.loading && nextEntry?.origin.catalogId !== undefined) {
+    const added = summaryGroups(preview, summaryExtra).flatMap(group => group.lines);
+    const gains = levelSummaryGains({ ...sheet, build: preview.build, entity: { ...sheet.entity, ...preview.entity } },
+      nextEntry.id, nextEntry.level, newLevel, added);
+    if (gains.length) summaryExtra.push({ group: "Automatic", lines: gains });
+  }
   // Closed, the summary still says what the level gives, in words (owner's eye).
   const summaryCount = summaryGroups(preview, summaryExtra);
   const gist = summaryGist(summaryCount, spellsTaken.cantrips.length);
