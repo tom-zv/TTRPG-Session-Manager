@@ -41,7 +41,7 @@ import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import { mysticExchanges, type MysticDraft } from "../monk/MysticExchanges.js";
 import {
-  ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellAdditions, classSpellSelections, classSpellsAnswer, NO_CLASS_SPELLS, spellsToPrepare,
+  ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, useOfficialGrants, classSpellAdditions, classSpellSelections, classSpellsAnswer, NO_CLASS_SPELLS, spellsToPrepare,
   useClassSpellData, useSchoolMark, useSpellChanges, withClassSpells, type ClassSpellPicks,
 } from "../build/classSpells.js";
 import {
@@ -292,8 +292,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const pickOwners = new Map(preview.nodes.map(node => [node.option.id, node.option]));
   const heldOwners = (catalog?.useDetails ?? noDetails)(spellEntry && classCasting(spellEntry).book ? pcSpellPickOwnerIds(previous) : []).options;
   const fromBook = new Set([preview.build, previous].flatMap(build => [...pcBookPickRows(build, id => pickOwners.get(id) ?? heldOwners.get(id))]));
+  const officialGrants = useOfficialGrants(preview.build, previous);
   const spellAsk = catalog && spellEntry
-    ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds, spellClass, fromBook, sheet) : undefined;
+    ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds, spellClass, fromBook, sheet, officialGrants) : undefined;
   const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
   const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;

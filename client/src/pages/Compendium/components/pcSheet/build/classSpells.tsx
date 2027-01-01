@@ -107,6 +107,19 @@ export function useSpellChanges(entry: PcClass | undefined): string | undefined 
 }
 
 /**
+ * The compendium ids of the official spells among the linked copies this stop grants. A copy gets its facts (`magic`)
+ * at the save, so the draft asks the Compendium's list, and only when the stop grants one.
+ */
+export function useOfficialGrants(preview: PcBuild, before: PcBuild): ReadonlySet<number> {
+  const catalog = usePcCatalogAdapter();
+  const held = new Set(before.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
+  const granted = new Set(preview.spellSources.flatMap(source => source.spells.flatMap(spell =>
+    !held.has(spell.id) && spell.spellId !== undefined && !spell.magic && pcPreparationGrant(spell) ? [spell.spellId] : [])));
+  const index = catalog?.useSpellSearch({ q: "", limit: ALL_SPELLS }, { enabled: granted.size > 0 });
+  return new Set(index?.data?.flatMap(spell => granted.has(spell.id) && spell.origin === "imported" ? [spell.id] : []));
+}
+
+/**
  * The owning class after levelling, against its source and preparations before this stop. What the stop already
  * grants (`preview`) takes no ordinary pick, and `option`'s open awards keep their places. `fromBook`: the rows that picks
  * from the spellbook added (`pcBookPickRows`), which leave their spell open to be written in the book.
@@ -114,6 +127,7 @@ export function useSpellChanges(entry: PcClass | undefined): string | undefined 
 export function classSpellAsk(
   entry: PcClass, preview: PcBuild, before: PcBuild, modifiers: Record<PcAbility, number>, prepared: readonly PcSpellId[],
   option?: { choices: PcCatalogChoice[] }, fromBook: ReadonlySet<PcSpellId> = new Set(), sheet?: PcSheet,
+  official: ReadonlySet<number> = new Set(),
 ): ClassSpellAsk | undefined {
   const list = classSpellList(preview, entry);
   if (!list) return undefined;
@@ -128,7 +142,7 @@ export function classSpellAsk(
   // when it is a grant for a spell already on the player's ordinary list.
   const wizard = isWizard(entry);
   const pages = wizard && sheet ? classSpellSource(wizardVolumeBuild(preview, sheet.inventory.items), entry)?.spells ?? granted : granted;
-  const extra = pcCoveredPreparations(pages, true);
+  const extra = pcCoveredPreparations(pages, true, official);
   const state = wizard && sheet?.play.wizards?.find(row => row.classId === entry.id);
   const preparable = (wizard ? pages : held).filter(spell =>
     spell.availability === "preparable" && spell.level <= casting.maxSpellLevel && !extra.has(spell.id)
@@ -163,7 +177,7 @@ export function classSpellAsk(
     held: wizard ? ids([...held, ...granted]) : [before, preview].flatMap(build => build.spellSources.flatMap(source => ids(source.spells))),
     classHeld: ids([...held, ...granted]),
     always: new Set(names([...gained, ...preparer
-      ? granted.filter(spell => pcPreparationGrant(spell) && (spell.magic || spell.spellId === undefined)) : []])),
+      ? granted.filter(spell => pcPreparationGrant(spell) && (spell.magic || spell.spellId === undefined || official.has(spell.spellId))) : []])),
     ...(preparer && {
       reusable: new Set(ids(granted.filter(spell => spell.level > 0 && spell.level <= casting.maxSpellLevel
         && spell.availability === "preparable" && !spell.binding && !extra.has(spell.id) && !prepared.includes(spell.id)))),

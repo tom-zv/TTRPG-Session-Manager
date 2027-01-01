@@ -12,11 +12,12 @@ export function pcPreparationGrant(spell: PcSpell): boolean {
 const title = (spell: PcSpell) => spell.name.trim().toLowerCase();
 
 /** Only compare rows on one class source. Pending fixed grants have a name until the save
- * resolves them. Across printings, use the title only for official spells. */
-export function pcCoveredPreparations(rows: readonly PcSpell[], preview = false): Set<PcSpellId> {
+ * resolves them. Across printings, use the title only for official spells. A `preview`'s linked
+ * grant has no facts yet: `official` names the compendium spells that will get them at the save. */
+export function pcCoveredPreparations(rows: readonly PcSpell[], preview = false, official?: ReadonlySet<number>): Set<PcSpellId> {
   const grants = rows.filter(pcPreparationGrant);
   const ids = new Set(grants.flatMap(spell => spell.spellId ?? []));
-  const titles = new Set(grants.filter(spell => spell.magic || (preview && spell.spellId === undefined)).map(title));
+  const titles = new Set(grants.filter(spell => spell.magic || (preview && (spell.spellId === undefined || official?.has(spell.spellId)))).map(title));
   return new Set(rows.filter(spell => spell.level > 0 && !spell.binding && spell.availability === "preparable"
     && ((spell.spellId !== undefined && ids.has(spell.spellId)) || (spell.magic && titles.has(title(spell))))).map(spell => spell.id));
 }

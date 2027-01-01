@@ -98,4 +98,21 @@ describe("a level asks for the class picks the table allows", () => {
     expect(ask?.spells ?? 0).toBe(0);
     expect(ask?.cantrips ?? 0).toBe(0);
   });
+
+  test("a spell granted in another printing frees the place its preparation held", () => {
+    const official = { school: "abjuration" as const, castingUnit: "action" as const, damage: [] };
+    const own = ["Cure Wounds", "Bane", "Sleep", "Bless"].map((name, at): PcSpell =>
+      ({ id: `own-${at}` as PcSpellId, name, spellId: 100 + at, level: 1, availability: "preparable", magic: official }));
+    const granted = ["Cure Wounds", "Bane"].map((name, at): PcSpell =>
+      ({ id: `granted-${at}` as PcSpellId, name, spellId: 200 + at, level: 1, availability: "alwaysPrepared" }));
+    const before = setup(prepared, 3, own);
+    const after = setup(prepared, 3, [...own, ...granted], { subclass: granted });
+    const ask = (officialIds?: ReadonlySet<number>) => classSpellAsk(after.entry, after.build, before.build, modifiers, own.map(row => row.id),
+      undefined, undefined, undefined, officialIds);
+    // The draft's copies carry no facts yet: the Compendium's list says which are official.
+    expect(ask(new Set([200, 201]))?.spells).toBe(4);
+    expect(ask(new Set([200, 201]))?.always).toEqual(new Set(["cure wounds", "bane"]));
+    // A homebrew namesake covers nothing, as at the save.
+    expect(ask()?.spells).toBe(2);
+  });
 });
