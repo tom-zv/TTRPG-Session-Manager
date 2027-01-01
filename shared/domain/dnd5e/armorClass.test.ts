@@ -121,7 +121,7 @@ describe("Stat change rows", () => {
 
   test.each<[string, unknown[]]>([
     ["nothing added", [add(0)]], ["the same row twice", [add(1), add(1)]], ["a need nobody knows", [{ ...add(1), needs: "boots" }]],
-    ["another number of the sheet", [{ ...add(1), to: "speed" }]], ["a limit on no ability", [base(16, [], { dexCap: 2 })]],
+    ["another number of the sheet", [{ ...add(1), to: "weight" }]], ["a limit on no ability", [base(16, [], { dexCap: 2 })]],
     ["a text that would end a stored mark", [add(1, { when: "a|b" })]], ["an unknown field", [{ ...add(1), range: 10 }]],
     ["no reach", [add(1, { reach: 0 })]], ["an invalid sign", [{ ...add(1), amount: { ask: "the d6", subtract: 1 } }]],
   ])("%s is refused", (_, rows) => expect(validStatChanges(rows)).toBe(false));

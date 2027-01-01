@@ -108,7 +108,45 @@ export const spellAttackBonus = (amount: number): HitChange => ({ kind: "add", t
 export const isSpellAttackBonus = ({ to, only }: HitChange): boolean => to === "attack" && only?.with?.length === 1 && only.with[0] === "spell";
 
 /** What something changes about the creature that has it, for as long as it counts there. */
-export type StatChange = DefenseChange | ArmorChange | HitChange | RollChange | HitPointChange;
+export const MOVEMENTS = ["walk", "climb", "swim", "fly", "burrow"] as const;
+export type Movement = typeof MOVEMENTS[number];
+type SpeedScope = { only?: { modes: Movement[] } };
+export type SpeedChange = { to: "speed"; when?: string } & (
+  | { kind: "gives"; mode: Movement; amount: number | "walk" | "walk x2"; hover?: true }
+  | SpeedScope & ({ kind: "add"; amount: number | AskedAmount | GrowingAmount }
+    | { kind: "times"; by: 0.5 | 2; while?: "stunned" }
+    | { kind: "atMost"; amount: number; while?: "charmed" | "stunned" })
+);
+
+export const isSpeedChange = (row: { kind: string; to?: unknown }): row is SpeedChange => row.to === "speed";
+
+export function validSpeedChange(row: unknown): row is SpeedChange {
+  if (!isRow(row) || row.to !== "speed" || row.when !== undefined && !isText(row.when)) return false;
+  const keys = ["kind", "to", "when"];
+  if (row.kind === "gives") return only(row, ...keys, "mode", "amount", "hover") && MOVEMENTS.some(mode => mode === row.mode)
+    && (row.hover === undefined || row.mode === "fly" && row.hover === true)
+    && (whole(row.amount, 0, 1000) || row.amount === "walk" || row.amount === "walk x2");
+  if (row.only !== undefined && !(isRow(row.only) && only(row.only, "modes") && someOf(MOVEMENTS, row.only.modes))) return false;
+  keys.push("only");
+  if (row.kind === "times") return only(row, ...keys, "by", "while") && oneOf(["stunned"], row.while) && (row.by === 2 || row.by === 0.5);
+  if (row.kind === "atMost") return only(row, ...keys, "amount", "while") && whole(row.amount, 0, 1000) && oneOf(["charmed", "stunned"], row.while);
+  const feet = (n: unknown) => whole(n, -1000, 1000) && n !== 0;
+  const a = row.amount;
+  return row.kind === "add" && only(row, ...keys, "amount") && (feet(a) || isRow(a)
+    && ("ask" in a && validAmount(a) || a.by === "slot" && validHitAmount(a, feet)));
+}
+
+export function speedChangeText(row: SpeedChange): string {
+  const label = row.kind === "gives" ? row.mode : row.only?.modes.join("/");
+  const name = label ? capitalize(label) + " speed" : "Speed";
+  const value = row.kind === "times" ? (row.by === 2 ? "doubled" : "halved") + (row.while ? " while Stunned" : "")
+    : row.kind === "gives" ? (typeof row.amount === "number" ? row.amount + " ft" : row.amount === "walk" ? "equal to walking speed" : "twice walking speed") + (row.hover ? " (hover)" : "")
+    : row.kind === "atMost" ? "at most " + row.amount + " ft" + (row.while ? " while " + capitalize(row.while) : "")
+    : hitAmountText(row.amount) + " ft";
+  return [name + " " + value, row.when].filter(Boolean).join(", ");
+}
+
+export type StatChange = SpeedChange | DefenseChange | ArmorChange | HitChange | RollChange | HitPointChange;
 
 export const isDefenseChange = (row: { kind: string }): row is DefenseChange => row.kind === "defense";
 export const isArmorChange = (row: { kind: string; to?: unknown }): row is ArmorChange => row.to === "ac";
@@ -225,7 +263,7 @@ export function validStatChanges(input: unknown): input is StatChange[] {
   if (!Array.isArray(input)) return false;
   const seen = new Set<string>();
   return Array.from(input as unknown[]).every(row => {
-    if (!validDefense(row) && !validArmorChange(row) && !validHitChange(row) && !validRollChange(row) && !validHitPointChange(row)) return false;
+    if (!validSpeedChange(row) && !validDefense(row) && !validArmorChange(row) && !validHitChange(row) && !validRollChange(row) && !validHitPointChange(row)) return false;
     const key = isDefenseChange(row) ? `${row.mode}:${row.value}` : JSON.stringify(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
     return !seen.has(key) && !!seen.add(key);
   });
@@ -322,7 +360,7 @@ export const hitPointChangeText = ({ amount, current }: HitPointChange): string 
 /** One phrase for each kind of change: "AC +2", "Resistance to Cold and Fire damage", "Immunity to Frightened". */
 export function statChangeTexts(changes: readonly StatChange[] = []): string[] {
   const defenses = changes.filter(isDefenseChange);
-  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...changes.filter(isRollChange).map(rollChangeText), ...changes.filter(isHitPointChange).map(hitPointChangeText), ...DEFENSE_MODES.flatMap(mode => {
+  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...changes.filter(isRollChange).map(rollChangeText), ...changes.filter(isHitPointChange).map(hitPointChangeText), ...changes.filter(isSpeedChange).map(speedChangeText), ...DEFENSE_MODES.flatMap(mode => {
     const values = defenses.filter(row => row.mode === mode).map(row => row.value);
     if (!values.length) return [];
     return `${WORDS[mode]} ${mode === "conditionImmune" ? and.format(values.map(capitalize)) : damageText(values)}`;

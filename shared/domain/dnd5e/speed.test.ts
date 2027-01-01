@@ -1,0 +1,35 @@
+import { expect, test } from "vitest";
+import { speed } from "./speed.js";
+import { validStatChanges, type SpeedChange } from "./statChange.js";
+
+const reason = (id: string, ...rows: SpeedChange[]) => ({ id, source: id, rows });
+const add = (amount: number): SpeedChange => ({ to: "speed", kind: "add", amount });
+const slow = reason("Slow", { to: "speed", kind: "times", by: 0.5 });
+const haste = reason("Haste", { to: "speed", kind: "times", by: 2 });
+const fly = reason("Fly", { kind: "gives", to: "speed", mode: "fly", amount: 60, hover: true });
+const walk = { walk: 30 };
+
+test("grants precede additions, factors combine before rounding and a limit stops every mode", () => {
+  const fast = reason("Longstrider", add(10));
+  expect(speed(walk, [fast, fly]).modes).toEqual({ walk: 40, fly: 70 });
+  expect(speed(walk, [slow, reason("Exhaustion", add(-5))]).modes.walk).toBe(12);
+  expect(speed({ walk: 31 }, [slow, haste, haste]).modes.walk).toBe(31);
+  expect(speed(walk, [fast, fly, reason("Grappled", { to: "speed", kind: "atMost", amount: 0 })]).modes).toEqual({ walk: 0, fly: 0 });
+  expect(speed(walk, [reason("Frost", add(-10), add(-5)), reason("Frost", add(-10))]).modes.walk).toBe(15);
+});
+
+test("flight can hover, a walking limit cannot stop it and unknown modes cannot be granted", () => {
+  expect(validStatChanges(fly.rows)).toBe(true);
+  for (const mode of ["swim", "hover"]) expect(validStatChanges([{ ...fly.rows[0], mode }])).toBe(false);
+  expect(speed(walk, [fly, reason("Stop", { to: "speed", kind: "atMost", amount: 0, only: { modes: ["walk"] } })]).modes).toEqual({ walk: 0, fly: 60 });
+});
+
+test("only the fastest flight counts, and a slower grant cannot lend it hover", () => {
+  const wings = reason("Wings", { kind: "gives", to: "speed", mode: "fly", amount: 90 });
+  for (const reasons of [[fly, wings], [wings, fly]]) {
+    const { modes, card } = speed(walk, reasons);
+    expect(modes.fly).toBe(90);
+    expect(card.counts.map(line => line.source)).toEqual(["Wings"]);
+    expect(card.lost.map(line => line.source)).toEqual(["Fly"]);
+  }
+});
