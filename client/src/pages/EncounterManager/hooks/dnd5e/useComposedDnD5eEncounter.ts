@@ -110,7 +110,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     const running = encounterState.phase === "running";
     const ofCharacters = new Map(running && characters ? numbers?.members.map(member => [member.instanceId, member]) : []);
     const members = new Map(encounterState.entityStates.map(member => [member.instanceId, member]));
-    const templateNameOf = (id: number) => entityTemplatesById![members.get(id)?.templateId ?? -1]?.name;
+    const templateNameOf = (id: number) => entityTemplatesById![members.get(id)?.templateId ?? -1]?.name ?? encounterState.formerNames?.[id];
     const combatantOf = (id: number): NamedCombatant | undefined => {
       const member = members.get(id);
       return member && { ...member, name: templateNameOf(id) ?? "", identity: shown?.get(id) };

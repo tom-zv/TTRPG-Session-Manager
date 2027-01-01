@@ -4,7 +4,7 @@ import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ArmorChange } from "shared/domain/dnd5e/statChange.js";
 import encounterService from "src/api/encounters/encounterService.js";
-import { addEntity } from "../../fixtures/encounters.js";
+import { addEntity, removeEntity } from "../../fixtures/encounters.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createPlayer } from "../../support/factories.js";
@@ -110,6 +110,25 @@ test("neither a condition nor a prompt names a hidden or a disguised source, on 
     expect(JSON.stringify([calculated.ac.card, context.authority]).includes("Skulk")).toBe(open);
   }
   expect(await when(gm.token)).toEqual(["plus the Skulk's die, against the Skulk"]);
+});
+
+test("a source that left the board stays unnamed while its effect is kept by hand, for the GM it keeps its name, and Undo brings it back", async () => {
+  const { gm, board, mine, numbers, sheet, give, undo } = await table();
+  await board.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  await give("Gloom", 0, { kind: "add", to: "ac", amount: { ask: "the Skulk's die" }, when: "against the Skulk" }, 2);
+  const [{ id: applicationId, revision }] = board.state.effects!.applications;
+  await board.send({ type: "effect", values: { type: "edit", applicationId, revision, source: "manual" } });
+  await board.send(removeEntity(2));
+  expect(board.state.formerNames).toEqual({ 2: "Skulk" });
+  await vi.waitFor(() => expect(mine.state.formerNames).toEqual({ 2: "Skulk" }));
+  const when = async (token?: string) => (await numbers(token))[0].card?.calls.map(row => row.when);
+  expect(await when()).toEqual(["plus the creature's die, against the creature"]);
+  expect(await when(gm.token)).toEqual(["plus the Skulk's die, against the Skulk"]);
+  const { calculated, context } = await sheet();
+  expect(JSON.stringify([calculated.ac.card, context.authority])).not.toContain("Skulk");
+  await undo();
+  expect(board.state.entityStates.map(row => row.instanceId)).toContain(2);
+  expect(await when()).toEqual(["plus the creature's die, against the creature"]);
 });
 
 test("hiding a source breaks no read, whatever its text becomes: too long for a row, or the same as another's", async () => {

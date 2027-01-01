@@ -65,7 +65,9 @@ export const globalHandler = {
     },
 
     removeEntity(state, event) {
-      replayRosterChange(state, { type: "remove", instanceId: event.values.instanceId });
+      const { instanceId, name } = event.values;
+      replayRosterChange(state, { type: "remove", instanceId });
+      if (name !== undefined) state.formerNames = { ...state.formerNames, [instanceId]: name };
     },
 
     /** Setup to running: round 1 begins with whoever is first in initiative. */

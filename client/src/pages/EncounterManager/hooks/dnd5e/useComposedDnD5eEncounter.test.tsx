@@ -116,18 +116,23 @@ test("effect text on a player's board stops naming a disguised source, and the G
 
 test("the card of a creature that a player runs names no disguised or hidden source, and the GM's does", async () => {
   const wolf: DnD5eEntityDetails = { ...mimic, templateId: 8, name: "Wolf", controllerUserIds: [2] };
-  const card = async (isGm: boolean, source: Parameters<typeof entity>[0]) => {
+  const card = async (isGm: boolean, source: Parameters<typeof entity>[0], left = false) => {
     const entityStates = [entity({ instanceId: 0, templateId: 7, ...source }), entity({ instanceId: 1, templateId: 8 })];
     const board = normalizeDnD5eEncounterState(state(2, { entityStates }));
     const effects = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 1 }], preset: {
       name: "Mimic's gloom", changes: [{ kind: "add", to: "ac", amount: { ask: "the Mimic's die" }, when: "against the Mimic" }] } })!;
-    const { entities } = await compose(isGm, { entityStates, effects, phase: "running" }, mimic, wolf);
-    return entities[1].armorCard!.calls;
+    const [{ id: applicationId, revision }] = effects.applications;
+    const { entities } = await compose(isGm, left ? { entityStates: entityStates.slice(1), phase: "running", formerNames: { 0: "Mimic" },
+      effects: changeEffects(effects, board, { type: "edit", applicationId, revision, source: "manual" })! } : { entityStates, effects, phase: "running" }, mimic, wolf);
+    return entities.at(-1)!.armorCard!.calls;
   };
   for (const source of [{ hidden: true }, { displayName: "Chest", displayNameSource: "explicit" as const }]) {
     expect(await card(false, source)).toEqual([{ source: "Something", when: "plus the creature's die, against the creature" }]);
     expect(await card(true, source)).toEqual([{ source: "Mimic's gloom", when: "plus the Mimic's die, against the Mimic" }]);
   }
+  // Gone from the board, with its effect kept by hand.
+  expect(await card(false, {}, true)).toEqual([{ source: "Something", when: "plus the creature's die, against the creature" }]);
+  expect(await card(true, {}, true)).toEqual([{ source: "Mimic's gloom", when: "plus the Mimic's die, against the Mimic" }]);
 });
 
 test("an effect switched to manual tracking keeps the name and text a player saw, and the GM keeps the full ones", async () => {

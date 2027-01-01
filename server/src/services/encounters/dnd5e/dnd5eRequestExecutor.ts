@@ -58,7 +58,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import { isOrdinaryRosterCommand, validateDnD5eEvent } from "./dnd5eEventValidator.js";
 import { expandComposition, expandPrep, isPrepCommand } from "./prepExpansion.js";
 import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
-import { controlsEntity, hpDisplayFor, isInPlay, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, isInPlay, sourcesOf, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { EntityCombatProfile, getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -971,11 +971,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // A client can only send its review, so the recorded End is resolved here from the locked templates.
         const end = event.type === "endCombat" &&
             { type: event.type, values: { identities: finalIdentities(this.state.entityStates, this.profiles) } };
-        this.applyEvent(event.type === "startCombat" ? { type: "startCombat", values: { ...event.values, blanksLast: true } } : end || event);
+        const removal = event.type === "removeEntity" && this.removalOf(event.values.instanceId);
+        this.applyEvent(event.type === "startCombat" ? { type: "startCombat", values: { ...event.values, blanksLast: true } } : end || removal || event);
         const generated = this.applyAuthorityEvents(event);
         // Starting HP is resolved into the seeds, so the recorded Start stays the plain one.
         const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } }
-            : end || (event.type === "resetEncounter" ? { type: event.type, values: {} } : event);
+            : end || removal || (event.type === "resetEncounter" ? { type: event.type, values: {} } : event);
         const applied = [...lead, recorded, ...generated];
         // Keep the actual save in replay for statistics, then clear the counters in a separate step.
         if (event.type === "setDeathSaves" && event.values.successes === 3 && event.values.failures < 3) {
@@ -1134,6 +1135,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             ? removeStagedRecipient(effects, event.values.instanceId)
             : placementEffects(marked ?? effects, before, board, event.type === "startCombat" ? "start" : "roster");
         this.applyEffects(effectReplay(effects, this.followedUp(effects, next)), applied);
+    }
+
+    /** The recorded removal keeps the real name while an effect that came from this one stays. */
+    private removalOf(instanceId: number): DnD5eEncounterEvent {
+        const { applications = [], followUps = [] } = this.state.effects ?? {};
+        const member = this.state.entityStates.find(row => row.instanceId === instanceId);
+        const name = [...applications, ...followUps].some(row => sourcesOf(row).includes(instanceId)) && member && this.profiles.get(member.templateId)?.name;
+        return { type: "removeEntity", values: { instanceId, ...(name && { name }) } };
     }
 
     private checkConcentration(id: number, damage: number, down: boolean, applied: DnD5eEncounterEvent[], marked?: EffectsState) {

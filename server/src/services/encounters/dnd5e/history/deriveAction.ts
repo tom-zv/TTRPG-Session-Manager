@@ -62,7 +62,8 @@ const spendDelta = ({ spends: old = {} }: DnD5eEncounterState, { spends: now = {
 function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange[] {
   const changes: ActionChange[] = [];
   const effects = previous.effects && next.effects && effectDelta(previous.effects, next.effects);
-  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects", "schedule", "spends"]);
+  // A name that was kept stays kept, so a correction neither needs nor restores it.
+  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects", "schedule", "spends", "formerNames"]);
   if (board) changes.push({ scope: "board", ...board });
   const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
   for (const [index, before] of previous.entityStates.entries()) {

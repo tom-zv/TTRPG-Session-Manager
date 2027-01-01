@@ -114,7 +114,9 @@ export type DnD5eEncounterEvent =
       hpTypedOver?: DnD5eEntityState["hpTypedOver"];
     }>
   | TargetedEventBase<'setHidden', { hidden: boolean }>
-  | GlobalEventBase<'removeEntity', { instanceId: number }>
+  | GlobalEventBase<'removeEntity', { instanceId: number;
+    /** Set by the server on the recorded removal, when an effect of this one stays. */
+    name?: string }>
   | GlobalEventBase<'startCombat', { openingHp?: OpeningHp;
     /** Set by the server on the recorded Start. Older records sort a blank like a zero. */
     blanksLast?: true }>

@@ -177,7 +177,7 @@ export const cleric: ClassUses = {
   "subclassFeature:improved warding flare|cleric|xphb|light|xphb|6|xphb": [{
     key: "flare-improved", name: "Warding Flare", ...own("warding-flare", "reaction"), replaces: "flare",
     note: `${FLARE} Whoever it attacked gets the Temporary Hit Points.`,
-    steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
+    steps: [gives(one, { kind: "tempHp", if: "you grant it", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
   }],
   "subclassFeature:corona of light|cleric|xphb|light|xphb|17|xphb": [onSelf("corona", "Corona of Light", own("corona-of-light", "action"), minutes(1),
     "Bright Light for 60 feet. Enemies in it have Disadvantage on saves against Radiance of the Dawn and spells that deal Fire or Radiant damage. Ends when dismissed.")],

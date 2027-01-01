@@ -136,27 +136,37 @@ async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, vi
 /** Whom a request names. */
 const namedTargets = ({ rows, added }: UseIntent) => [...new Set([...rows, ...added].map(row => row.target.instanceId))];
 
+const differs = (before?: number | "full", after?: number | "full") => before !== undefined && after !== undefined && before !== after;
+
+type Typed = { damageType?: string | null; amount: number | "full" };
+
+/** Whether one of these was changed. They have no place of their own, so one that stayed as it was is set aside first: leaving out another is no change to it. */
+function typedOver(sent: readonly Typed[], applied: readonly Typed[]) {
+  const now = [...applied];
+  const gone = sent.filter(row => {
+    const index = now.findIndex(other => other.damageType === row.damageType && other.amount === row.amount);
+    if (index >= 0) now.splice(index, 1);
+    return index < 0;
+  });
+  return gone.some(row => now.some(other => differs(row.amount, other.amount)));
+}
+
 /**
  * Whether the GM changed an amount that the player supplied. One that is no longer asked for, after a save, a miss or another
  * target, is not a change: to say so would tell the player how everybody fared.
  */
 export function amountsChanged(sent: UseIntent, applied: UseIntent) {
-  const differs = (before?: number | "full", after?: number | "full") => before !== undefined && after !== undefined && before !== after;
   if (sent.totals.some(total => differs(total.amount, applied.totals.find(t => t.step === total.step && t.result === total.result)?.amount))) return true;
+  if (Object.entries(sent.typed ?? {}).some(([ask, amount]) => differs(amount, applied.typed?.[ask]))) return true;
   const rows = [...applied.rows];
   for (const row of sent.rows) {
     const index = rows.findIndex(r => r.step === row.step && r.target.instanceId === row.target.instanceId);
     const next = index < 0 ? undefined : rows.splice(index, 1)[0];
-    if (row.results?.some(r => differs(r.amount, next?.results?.find(n => n.result === r.result)?.amount))
-      || row.extra?.some((extra, i) => differs(extra.amount, next?.extra?.[i]?.amount))) return true;
+    if (row.results?.some(r => differs(r.amount, next?.results?.find(n => n.result === r.result)?.amount)) || typedOver(row.extra ?? [], next?.extra ?? [])) return true;
   }
-  const added = [...applied.added];
-  return sent.added.some(row => {
-    if (!("amount" in row)) return false;
-    const index = added.findIndex(r => r.kind === row.kind && r.target.instanceId === row.target.instanceId);
-    const next = index < 0 ? undefined : added.splice(index, 1)[0];
-    return !!next && "amount" in next && differs(row.amount, next.amount);
-  });
+  const addedLike = ({ added }: UseIntent, { kind, target }: UseIntent["added"][number]) =>
+    added.filter(row => "amount" in row).filter(row => row.kind === kind && row.target.instanceId === target.instanceId);
+  return sent.added.some(row => typedOver(addedLike(sent, row), addedLike(applied, row)));
 }
 
 function labelOf({ name, owner, rules, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {

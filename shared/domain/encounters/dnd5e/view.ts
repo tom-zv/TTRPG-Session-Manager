@@ -107,7 +107,7 @@ function leftName({ preset, snapshot: { name, variant } }: LeftName, neutral: (t
 }
 
 /** Every combatant this effect came from. Tracking it by hand does not change whose effect it is. */
-const sourcesOf = ({ source, formerSources = [] }: Sourced) => [...(typeof source === "number" ? [source] : []), ...formerSources];
+export const sourcesOf = ({ source, formerSources = [] }: Sourced) => [...(typeof source === "number" ? [source] : []), ...formerSources];
 
 const namesOf = (row: Sourced, templateNameOf: (instanceId: number) => string | undefined) =>
   sourcesOf(row).map(templateNameOf).filter(name => name !== undefined);
