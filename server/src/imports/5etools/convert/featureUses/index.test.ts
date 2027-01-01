@@ -176,3 +176,25 @@ test("those frightened by Necrotic Shroud deal none of its extra damage", () => 
   });
   expect(added).toEqual([1, 0]);
 });
+
+test.each(["phb", "xphb"])("Avenging Angel leaves the frightened enemy on the ground (%s)", book => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants(`subclassFeature:avenging angel|paladin|${book}|vengeance|${book}|20|${book}`, metadata);
+  const [use] = metadata.uses!;
+  expect(use.effect?.changes).toContainEqual(expect.objectContaining({ mode: "fly", amount: 60 }));
+  const enemy = resolveEffectSnapshot(leftPreset({ name: use.name, category: "Feature", concentration: false }, use.effect, "frightened"));
+  if (!enemy.ok) throw new Error(JSON.stringify(enemy));
+  expect(enemy.value.conditions).toMatchObject([{ name: "frightened" }]);
+  expect(enemy.value.changes ?? []).toEqual([]);
+});
+
+test.each([["xphb", "xphb", 3], ["phb", "tce", 2]])("starting as Dragon grants flight at high level (%s)", (book, source, level) => {
+  const dragon = (name: string, at: number) => {
+    const metadata: PcCatalogMetadata = {};
+    featureUseGrants(`subclassFeature:${name}|druid|${book}|stars|${source}|${at}|${source}`, metadata);
+    return metadata.uses!.find(use => use.key.startsWith("star-dragon"))!.effect!.changes;
+  };
+  const flight = { kind: "gives", to: "speed", mode: "fly", amount: 20, hover: true };
+  expect(dragon("dragon", level)).toEqual([{ ...flight, when: "Druid level 10+" }]);
+  expect(dragon("full of stars", 14)).toContainEqual(flight);
+});

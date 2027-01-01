@@ -574,3 +574,11 @@ describe("item spells cost and roll what the book prints", () => {
     expect(find(plan, "named:the infernal machine of lum the mad|imr").details.spells).toMatchObject([{ name: "wish" }, { name: "conjure animals" }]);
   });
 });
+
+test("a Loadstone in the pack asks about its curse without automatically slowing its carrier", () => {
+  const stone = find(buildItemImportPlan(itemSources({ items: [{ name: "Loadstone", source: "TftYP", rarity: "rare" }] })), "named:loadstone|tftyp");
+  const { modifiers } = projectItemEffects([{ rowId: "stone", name: stone.name, quantity: 1, equipped: false, rules: { effects: stone.details.effects } }]);
+  const { modes, card } = speed({ walk: 30 }, itemSpeedReasons(modifiers, false));
+  expect(modes.walk).toBe(30);
+  expect(card.calls).toEqual([{ source: "Loadstone", text: "Speed −5 ft, cursed" }]);
+});

@@ -26,7 +26,7 @@ const SIGNS: Record<Sign, { name: string; text: string; step?: (first: boolean) 
       results: [{ on: "landed", kind: "damage", damageTypes: ["radiant"], amount: { printed: true } }] }) },
   chalice: { name: "Chalice", text: `${LIGHT} Whenever your spell cast with a slot restores Hit Points, you or another creature within 30 feet can regain more.`,
     step: () => ({ when: ["trigger"], targets: one, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }) },
-  dragon: { name: "Dragon", text: `${LIGHT} Intelligence and Wisdom checks and Constitution saves for Concentration: a 9 or lower on the d20 counts as a 10. From Druid level 10 also a Fly Speed of 20 feet, hovering.` },
+  dragon: { name: "Dragon", text: `${LIGHT} Intelligence and Wisdom checks and Constitution saves for Concentration: a 9 or lower on the d20 counts as a 10.` },
 };
 /** The three forms and the change between them, before Full of Stars or with it. Only the older form names death as its end. */
 const endOfStars = (older: boolean): Pick<DruidEffect, "endsWhen"> => ({ endsWhen: older ? ["sourceIncapacitated", "sourceDead"] : ["sourceIncapacitated"] });
@@ -36,7 +36,9 @@ const starForms = (older: boolean, full: boolean): FeatureUse[] => (Object.keys(
     key: `star-${sign}${full ? "-14" : ""}`, name: `Starry Form: ${name}`, timing: "bonus action", ...wildShape(1), ...(full && { replaces: `star-${sign}` }),
     note: sign === "archer" ? "The first arrow flies at once, at one creature within 60 feet. End an earlier form." : "End an earlier form.",
     steps: [onSelf, ...step ? [step(true)] : []],
-    effect: { duration: minutes(10), ...(full && defend({ resist: WEAPON_DAMAGE })), ...endOfStars(older), ...remind(text) },
+    effect: { duration: minutes(10), ...endOfStars(older), ...remind(text),
+      ...(sign === "dragon" ? defend(full ? { resist: WEAPON_DAMAGE } : {}, { ...grantSpeed("fly", 20, true), ...(!full && { when: "Druid level 10+" }) })
+        : full && defend({ resist: WEAPON_DAMAGE })) },
   };
 });
 const twinkling = (older: boolean, full: boolean): FeatureUse => ({

@@ -6,7 +6,7 @@ const swim = grantSpeed("swim", "walk");
 const burrow = grantSpeed("burrow", "walk");
 
 /** Standing grants beyond the fixed distances of wornSpeeds. Activated movement stays on the use. */
-export const itemSpeeds: ReadonlyMap<string, SpeedChange[]> = new Map<string, SpeedChange[]>([
+export const itemSpeeds: ReadonlyMap<string, (SpeedChange & { requires?: "carried" })[]> = new Map<string, (SpeedChange & { requires?: "carried" })[]>([
   ["named:wayfarer's boots|bgg", [pace(10, "walk")]],
   ["named:pennant of the vind rune|skt", [pace(5)]],
   ["named:bracers of celerity|pabtso", [pace(10)]],
@@ -30,5 +30,5 @@ export const itemSpeeds: ReadonlyMap<string, SpeedChange[]> = new Map<string, Sp
   ["named:calimemnon crystal|fraif", [grantSpeed("fly", 30, true)]],
   ["named:horseshoes of speed|xdmg", [{ ...pace(30), when: "the horse wearing all four" }]],
   ["named:shield of the tortoise|bmt", [scaleSpeed(0.5)]],
-  ["named:loadstone|tftyp", [pace(-5)]],
+  ["named:loadstone|tftyp", [{ ...pace(-5), requires: "carried", when: "cursed" }]],
 ]);

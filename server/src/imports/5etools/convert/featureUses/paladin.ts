@@ -45,7 +45,7 @@ const olderForm = transform("action");
 /** An enemy that starts its turn near the angel. The 2014 one counts coming in, too. */
 const angel = (when: NonNullable<UseStep["when"]>): Pick<FeatureUse, "steps"> & { effect: Pick<Effect, "variants"> } => ({
   steps: [{ ...save(area, "wis", { on: "landed", kind: "effect", variant: "frightened" }), when }],
-  effect: { variants: [{ key: "frightened", name: "Frightened", rules: { duration: minutes(1), ...impose("frightened"),
+  effect: { variants: [{ key: "frightened", name: "Frightened", rules: { duration: minutes(1), ...impose("frightened"), ...change(),
     reminders: [{ context: "active", text: "Attack rolls against it have Advantage." }, DAMAGE_ENDS] } }] },
 });
 
