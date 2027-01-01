@@ -794,6 +794,48 @@ describe("an effect whose temporary HP go with it", () => {
   });
 });
 
+describe("the later step that the parts of one use share", () => {
+  const step = (part?: string) => ({ when: ["targetTurnStart" as const], targets: { who: "affected" as const }, test: null, results: [], ...(part && { part }) });
+  /** Uses it twice. The first part keeps the step of all, and each of the others has one of its own. */
+  const uses = (...parts: string[]) => {
+    const game = effectTable(), { context, change, apply } = game;
+    const both = [0, 1].map(() => {
+      const useId = context.state.effects!.nextId;
+      return parts.map((key, index) => change({ ...apply, useId, part: { key, name: key }, active: kept({ steps: index ? [step(key)] : [step()] }) }));
+    });
+    expect(both.flat()).toHaveLength(context.state.effects!.applications.length);
+    const ids = context.state.effects!.applications.map(({ id }) => id);
+    const end = (index: number) => {
+      const { id: applicationId, revision } = context.state.effects!.applications.find(({ id }) => id === ids[index])!;
+      return change({ type: "remove", applicationId, revision });
+    };
+    const shared = () => context.state.effects!.applications.filter(({ active }) => active?.rules.steps.some(({ part }) => !part)).map(({ id }) => ids.indexOf(id));
+    return { ...game, end, shared };
+  };
+
+  test("went with the last of them, so the end of an earlier one waits for that, and the same action used again for neither", () => {
+    const game = uses("charm", "stiff"), { end, commit, preview, shared } = game;
+    const other = end(3), stiff = end(1), charm = end(0);
+    expect(shared()).toEqual([2]);
+    commit(preview("undo", other));
+    commit(preview("redo", other));
+    expectOrderedCorrection(game, stiff, charm);
+    commit(preview("undo", charm));
+    commit(preview("undo", stiff));
+    end(0);
+    expect(shared()).toEqual([1, 2]);
+  });
+
+  test("is still with another part, so the end of an earlier one comes back alone", () => {
+    const { end, commit, preview, shared } = uses("charm", "stiff", "stone");
+    const stiff = end(1);
+    end(0);
+    expect(shared()).toEqual([2, 3]);
+    commit(preview("undo", stiff));
+    expect(shared()).toEqual([2, 3]);
+  });
+});
+
 test.each(["burial", "lethal hit", "parking"])("an empty %s still spends the successor's start", path => {
   const game = effectTable();
   const { change, apply, record } = game;

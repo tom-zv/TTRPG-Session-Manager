@@ -1,6 +1,6 @@
 import type { DnD5eEntityState } from "../entity.js";
 import type { UseRules } from "../../../dnd5e/useRules.js";
-import { useOf, type ActiveUse, type EffectsState, type FollowUp } from "./effectsState.js";
+import { useOf, type ActiveUse, type EffectApplication, type EffectsState, type FollowUp } from "./effectsState.js";
 
 /** Whether the table has something to do once this effect has ended on a creature. */
 const follows = ({ steps, effect }: UseRules, tempHp: number) => !!effect?.afterwards || (!!effect?.losesTempHp && tempHp > 0) ||
@@ -20,6 +20,13 @@ export const endsWithMore = ({ effect }: UseRules) => !!(effect?.afterwards || e
 export const keptGoing = ({ rules }: ActiveUse) => rules.steps.some(({ targets, results }) => targets.who === "self" && results.some(({ kind }) => kind === "effect"));
 /** Whether an effect keeps the later steps of its whole use, which one of them does. */
 const keepsCommon = ({ rules }: ActiveUse) => rules.steps.some(({ when, part }) => part === undefined && when?.some(moment => moment !== "cast"));
+
+/** What one part of a use shares with the others of it, and with no other use. Nothing for an effect that is no part. */
+export const partOf = ({ id, useId, source, snapshot }: EffectApplication) => snapshot.variant && `${source}:${useOf({ id, useId })}`;
+
+/** The parts that kept the later steps of their whole use and are gone with them, as no part was left to take them over. */
+export const lastKeepers = (before: EffectsState, after: EffectsState) => before.applications.filter(app => app.active && partOf(app) && keepsCommon(app.active) &&
+  !keptGoing(app.active) && !after.applications.some(other => other.id === app.id || partOf(other) === partOf(app)));
 
 /** The later steps of a whole use go on with another part of it once the part that kept them is gone. */
 export function withCommonSteps(before: EffectsState, after: EffectsState): EffectsState {

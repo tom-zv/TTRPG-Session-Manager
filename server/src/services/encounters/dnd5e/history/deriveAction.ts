@@ -4,7 +4,7 @@ import type { EffectApplication, EffectsState } from "shared/domain/encounters/d
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { defenseText } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
-import { asksOfTempHp } from "shared/domain/encounters/dnd5e/combat/followUps.js";
+import { asksOfTempHp, lastKeepers, partOf } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { hitPointCandidates, hitPointsNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -308,6 +308,18 @@ function observeMaximums(members: readonly DnD5eEntityState[], before: EffectsSt
     if (was.card.total === is.card.total && was.current === is.current) continue;
     read.add(`vitals:${id}`);
     write.add(`vitals:${id}`);
+  }
+}
+
+/** Which parts of a use are there, and whether its later steps went with the last one that could keep them. */
+function observeParts(before: EffectsState | undefined, after: EffectsState | undefined, read: Set<string>, write: Set<string>) {
+  const key = (part: string) => `linkEdit:parts:${part}`;
+  if (before && after) for (const app of lastKeepers(before, after)) read.add(key(partOf(app)!));
+  const partsOf = (effects: EffectsState | undefined) => new Map(effects?.applications.map(app => [app.id, partOf(app)]));
+  const old = partsOf(before), now = partsOf(after);
+  for (const id of new Set([...old.keys(), ...now.keys()])) {
+    const was = old.get(id), is = now.get(id);
+    if (was !== is) for (const part of [was, is]) if (part) write.add(key(part));
   }
 }
 
@@ -747,7 +759,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // Replay edits members in place, while effects are replaced.
     const before = { ...board, entityStates: board.entityStates.map(row => ({ ...row })) };
     DnD5eEventProcessor.applyEvent(state, event);
-    if (before.effects !== state.effects) observeMaximums(state.entityStates, before.effects, state.effects, read, write);
+    if (before.effects !== state.effects) {
+      observeMaximums(state.entityStates, before.effects, state.effects, read, write);
+      observeParts(before.effects, state.effects, read, write);
+    }
     const opens = opensTurn(event, before, rosterState(state));
     if (opens) read.add("settings:automation");
     const placement = opens || (isPlacement(event) && event.type !== "startCombat") ? before : undefined;
