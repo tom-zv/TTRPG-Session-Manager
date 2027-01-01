@@ -100,7 +100,8 @@ export const ranger: ClassUses = {
 
   // Horizon Walker
   "subclassFeature:spectral defense|ranger|phb|horizon walker|xge|15|xge": [
-    braced("spectral-defense", "Spectral Defense", "As an attack damages you.", { ...defend({ resist: allBut() }), ...remind("Only against that attack's damage. Ends with this turn.") })],
+    braced("spectral-defense", "Spectral Defense", "Resist only the triggering attack on this turn. End the effect after applying its damage.",
+      { ...defend({ resist: allBut() }), ...remind("End immediately after the triggering attack's damage.") })],
 
   // Hunter
   "subclassFeature:multiattack defense|ranger|phb|hunter|phb|7|phb": [{

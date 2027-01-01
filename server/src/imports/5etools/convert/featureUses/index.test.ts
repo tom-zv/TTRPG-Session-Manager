@@ -61,6 +61,12 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
     expect(card.metadata.uses).toBeUndefined();
   });
 
+  test("Ethereal Step is over at the end of the current turn", () => {
+    const card = byKey.get("subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge")!.content;
+    expect(card.sections[0].text).toMatch(/Bonus Action.*end of (this|the current) turn.*manually/i);
+    expect(card.metadata.uses).toBeUndefined();
+  });
+
   test("each is on a real record, valid, paid by a counter of the feature or its class, and rests on numbers its card shows", () => {
     const using = rows.filter(row => row.content.metadata.uses).map(row => row.key);
     const speciesOf = (key: string) => `species:${key.split("|").slice(1, 3).join("|")}`;
@@ -147,6 +153,12 @@ test("Aura of Pain uses the same marked hit as Chaos Strike", () => {
   const metadata: PcCatalogMetadata = {};
   featureUseGrants("subclassFeature:torment|demon hunter|wow|demon hunter|wow|7|wow", metadata);
   expect(metadata.uses![0]).toMatchObject({ limit: "turn", note: expect.stringMatching(/weapon.*Ranger spell attack.*Hunter.s Mark.*Chaos Strike/i) });
+});
+
+test("Spectral Defense ends as soon as the triggering attack is resolved", () => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("subclassFeature:spectral defense|ranger|phb|horizon walker|xge|15|xge", metadata);
+  expect(metadata.uses![0].note).toMatch(/only.*attack.*end.*damage/i);
 });
 
 test("Soul Cleave withholds the heal until a failed save is confirmed and accepts the total for several failures", () => {

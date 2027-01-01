@@ -2706,6 +2706,8 @@ const pairLookup = (index: ReadonlyMap<string, InputRow>, kept?: ReadonlyMap<str
 
 /** Table instructions for payments and timing that the sheet leaves to the player. */
 const TABLE_NOTES: Readonly<Record<string, { title: string; text: string }>> = {
+  "subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge": { title: "Ethereal Step at the table",
+    text: "As a Bonus Action, spend one use for Etherealness until the end of this turn. Track the return manually." },
   "subclassFeature:double jump|demon hunter|wow|demon hunter|wow|3|wow": { title: "Double Jump at the table",
     text: "Spend one Soul Fragment manually. Cast Jump as a Bonus Action or Feather Fall as a Reaction to a fall. These casts use no spell slot." },
   "subclassFeature:warglaive mastery|demon hunter|wow|demon hunter|wow|11|wow": { title: "Warglaive Mastery at the table",
