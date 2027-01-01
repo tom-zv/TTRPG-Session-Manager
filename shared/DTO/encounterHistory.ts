@@ -43,6 +43,8 @@ export type HistoryRefusal = {
 export type OutcomeKind =
   /** Numbers. */
   | "hp" | "maxHp" | "tempHp" | "exhaustion" | "initiative"
+  /** For the GM. The one typed for this fight, null while it is worked out. */
+  | "armorClass"
   /** `up`, `down`, `stable`, `dead` or `grave`. */
   | "life"
   /** `<successes>/<failures>`. */

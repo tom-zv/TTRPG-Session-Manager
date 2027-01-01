@@ -244,7 +244,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
               gear: <GearTab layout="compact" />,
             } : undefined}
             turnMarks={turnMarks}
-            quickVitals={boardQuickVitals(entity, binding.adapter.sheet, encounterId)}
+            quickVitals={boardQuickVitals(entity)}
             identitySwitch={!isGm && openable.length > 1 ? identity => (
               <SheetSwitcher openable={openable} open={entity} activeIds={activeIds} disabled={!admitted} onSwitch={onSwitch}
                 tabOf={id => id === entity.instanceId ? tab : navigation?.get(id)?.tab}>{identity}</SheetSwitcher>

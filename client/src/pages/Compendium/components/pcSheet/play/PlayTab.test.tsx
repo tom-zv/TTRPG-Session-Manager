@@ -209,15 +209,14 @@ describe("Play on a wide sheet", () => {
       .toEqual(["Strength skills", "Dexterity skills", "Wisdom skills", "Intelligence skills", "Charisma skills"]);
   });
 
-  test("the AC crest previews every armor option and marks the one in use", async () => {
+  test("the AC crest previews where the number comes from", async () => {
     const user = userEvent.setup();
     renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet: nerisVoss });
     const { ac } = nerisVoss.calculated;
     await user.click(within(region("Combat vitals")).getByRole("button", { name: new RegExp(`Armor Class ${ac.total}\\b`) }));
     const preview = screen.getByRole("dialog", { name: new RegExp(`^Armor Class ${ac.total}\\b`) });
-    for (const option of ac.options) expect(preview).toHaveTextContent(option.label);
     // Neris wears Mage Armor (fixtures).
-    expect(within(preview).getByText(/\(in use\)/).closest("li")).toHaveTextContent("Mage Armor");
+    expect(within(preview).getByRole("list", { name: "Counts" })).toHaveTextContent("Mage Armor");
   });
 
   test("filters skills with the All / Proficient toggle and opens skill derivation preview", async () => {
@@ -262,7 +261,7 @@ describe("Play on a wide sheet", () => {
     expect(screen.getByText("fly 50 ft")).toBeInTheDocument();
   });
 
-  test("the AC crest names the worn armor that makes the total, and Unarmored only without one", () => {
+  test("the AC crest names the worn armor that makes the total, and No armor only without one", () => {
     const build = { ...nerisVoss.build, armor: { options: [], manual: null } };
     const mail = {
       rowId: "r-mail", name: "Chain Mail", quantity: 1, equipped: true,
@@ -276,10 +275,28 @@ describe("Play on a wide sheet", () => {
     const { unmount } = renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [mail, shield] }) });
     expect(vitals().getByRole("button", { name: "Armor Class 18" })).toBeVisible();
     expect(vitals().getByText("Chain Mail")).toBeVisible();
-    expect(vitals().queryByText("Unarmored")).toBeNull();
+    expect(vitals().queryByText("No armor")).toBeNull();
     unmount();
     renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [{ ...mail, equipped: false }, shield] }) });
-    expect(vitals().getByText("Unarmored")).toBeVisible();
+    expect(vitals().getByText("No armor")).toBeVisible();
+  });
+
+  test.each([
+    ["puts away", true, 18, "16 without", 16], ["takes up", false, 16, "18 with shield", 18],
+  ])("the AC card %s the shield on a tap", async (_, equipped, before, press, after) => {
+    const user = userEvent.setup();
+    const build = { ...nerisVoss.build, armor: { options: [], manual: null } };
+    const inventory = [
+      { rowId: "r-mail", name: "Chain Mail", quantity: 1, equipped: true,
+        rules: { category: "heavy armor", effects: [{ kind: "base" as const, to: "ac" as const, base: 16, abilities: [] }] } },
+      { rowId: "r-shield", name: "Shield", quantity: 1, equipped,
+        rules: { category: "shield", effects: [{ kind: "add" as const, to: "ac" as const, amount: 2 }] } },
+    ];
+    renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory }), editsInventory: true });
+    const vitals = within(region("Combat vitals"));
+    await user.click(vitals.getByRole("button", { name: `Armor Class ${before}` }));
+    await user.click(screen.getByRole("button", { name: press }));
+    expect(await vitals.findByRole("button", { name: `Armor Class ${after}` })).toBeVisible();
   });
 
   test("the AC crest names a robe that beats the chosen formula, and says which item does not count beside armor", async () => {
@@ -301,9 +318,9 @@ describe("Play on a wide sheet", () => {
     expect(vitals().getByText("Robe of the Archmagi")).toBeVisible();
     unmount();
     renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [robe, mail] }) });
-    expect(vitals().getByText("Fallback")).toBeVisible();
+    expect(vitals().getByText("Chain Mail")).toBeVisible();
     await user.click(vitals().getByRole("button", { name: /^Armor Class 16/ }));
-    expect(screen.getByRole("list", { name: "From items" })).toHaveTextContent("Armor Class 15 + Dex without armor (not counted)");
+    expect(screen.getByRole("list", { name: "Does not count" })).toHaveTextContent("Robe of the Archmagi");
   });
 
   test("lists the defenses of worn items with the typed ones, each once, and drops them with the item", () => {
@@ -346,7 +363,7 @@ describe("Play on a wide sheet", () => {
     expect(ac.total).toBe(nerisVoss.calculated.ac.total + 1);
     await user.click(within(region("Combat vitals")).getByRole("button", { name: new RegExp(`Armor Class ${ac.total}\\b`) }));
     const armor = screen.getByRole("dialog", { name: new RegExp(`^Armor Class ${ac.total}\\b`) });
-    expect(within(armor).getByRole("list", { name: "From items" })).toHaveTextContent("Cloak of Protection+1 to Armor Class");
+    expect(within(armor).getByRole("list", { name: "Counts" })).toHaveTextContent("Cloak of Protection+1");
     await user.keyboard("{Escape}");
 
     await user.click(within(region("Skills")).getByRole("button", { name: /arcana/i }));

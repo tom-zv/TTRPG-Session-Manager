@@ -4,7 +4,7 @@ import encounterEngineManager from "src/services/encounters/encounterEngineManag
 import { getSocketIO } from "src/socket/index.js";
 import { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
-import type { PcSheetBinding } from "src/api/pcSheets/pcSheetModel.js";
+import { isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import { CampaignSocketEvents, CurrentEncounterChanged } from "shared/sockets/campaigns/types.js";
 import type { Namespace, Socket } from "socket.io";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -65,11 +65,16 @@ const viewerOf = (socket: Socket) => socket.data.user as UserDB | undefined;
 /** The board this socket has joined, or null. */
 const joinedBoard = (socket: Socket) => encounterConnectionManager.getEncounterIdBySocketId(socket.id);
 
-export function emitArmorChanged(namespace: Namespace, { encounterId, instanceId }: PcSheetBinding) {
-  const member = encounterEngineManager.getEngine(encounterId)?.snapshot().entityStates.find(row => row.instanceId === instanceId);
+/** A sheet changed: everybody on a board that shows the character reads the numbers again. A copy out of sight is the GM's alone. */
+export function emitNumbersChanged(namespace: Namespace, entityId: number) {
+  const copiesOn = new Map<number, { hidden: boolean; inReserve?: boolean }[]>();
   for (const socket of namespace.sockets.values()) {
-    if (joinedBoard(socket) !== encounterId) continue;
-    if (viewerOf(socket)?.is_gm || member && !member.hidden && !member.inReserve) socket.emit(EncounterSocketEvents.ARMOR_CHANGED);
+    const encounterId = joinedBoard(socket), user = viewerOf(socket);
+    if (encounterId === null || !user) continue;
+    if (!copiesOn.has(encounterId)) {
+      copiesOn.set(encounterId, encounterEngineManager.getEngine(encounterId)?.snapshot().entityStates.filter(row => row.templateId === entityId) ?? []);
+    }
+    if (copiesOn.get(encounterId)!.some(row => isVisibleTo({ isGm: !!user.is_gm, userId: user.id }, row))) socket.emit(EncounterSocketEvents.NUMBERS_CHANGED);
   }
 }
 

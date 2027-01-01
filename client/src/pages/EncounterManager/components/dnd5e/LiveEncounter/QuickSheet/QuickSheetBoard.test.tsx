@@ -647,16 +647,16 @@ describe("encounter quick sheet", () => {
     let ac: number | undefined;
     server.use(
       http.post("/api/dnd5e/entities/batch", () => json({ entities: [character, ...TEMPLATES.slice(1)] })),
-      http.get("/api/dnd5e/encounters/:id/roster-armor", () => json({ version: 4, armor: ac ? [{ instanceId: 0, ac }] : [] })),
+      http.get("/api/dnd5e/encounters/:id/numbers", () => json({ members: ac ? [{ instanceId: 0, ac }] : [] })),
     );
     await openPlayerBoard();
     const shown = (value: number) => waitFor(() => expect(within(row("Neris Voss")).getByText(String(value))).toBeInTheDocument());
     await shown(17);
     ac = 18;
-    act(() => socket().serverEmit("encounter:armorChanged"));
+    act(() => socket().serverEmit("encounter:numbersChanged"));
     await shown(18);
     ac = undefined;
-    act(() => socket().serverEmit("encounter:armorChanged"));
+    act(() => socket().serverEmit("encounter:numbersChanged"));
     await shown(17);
     act(() => socket().serverDisconnect());
     ac = 18;
@@ -692,11 +692,14 @@ describe("encounter quick sheet", () => {
     const play = { ...base.play, druid: { ...base.play.druid!, shape: { form: 0, hours: 1, worn: [] } } };
     served = reprojectSheet(base, { entity: character, play, context: liveContext() });
     expect(served.calculated.ac.total).toBe(18);
-    server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [character, ...TEMPLATES.slice(1)] })));
+    server.use(
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [character, ...TEMPLATES.slice(1)] })),
+      http.get("/api/dnd5e/encounters/:id/numbers", () => json({ members: [{ instanceId: 0, ac: 18, card: served.calculated.ac.card }] })),
+    );
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     const hp = await screen.findByText("33 / 40", { selector: "header strong" });
-    expect(hp.parentElement).toHaveTextContent("AC 18");
+    expect(within(hp.parentElement!).getByRole("button", { name: "Armor Class 18" })).toBeVisible();
   });
 
   test("a Guardian reacts only after the live turn and conditions allow a pull", async () => {

@@ -1,8 +1,7 @@
 import { isStable } from "shared/domain/encounters/dnd5e/entity.js";
 import { useId, useRef, useState } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { isArmorChange } from "shared/domain/dnd5e/statChange.js";
-import { isArmorBase } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { TYPED_ON_SHEET } from "shared/domain/dnd5e/armorClass.js";
 import { Button } from "src/components/Button/Button.js";
 import { pendingBenefits } from "../build/VitalsPreview.js";
 import { useBuildSave } from "../features/buildChanges.js";
@@ -12,8 +11,9 @@ import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import type { PcQuickVitals } from "../PcSheetFrame.js";
 import { useCommand } from "../useCommand.js";
-import { describeEffect } from "../../items/itemFormat.js";
+import { ArmorCard } from "../../ArmorCard/ArmorCard.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
+import { ShieldPick } from "./ShieldPick.js";
 import { SheetPreview } from "./SheetPreview.js";
 import { HpAdjust, HpFields, VitalsPopover } from "./VitalsForm.js";
 import { conditionLabel } from "shared/domain/dnd5e/effects/conditionRules.js";
@@ -22,15 +22,10 @@ import styles from "./VitalsStrip.module.css";
 const hpLabel = (current: number, max: number, temp: number) =>
   `${current} / ${max}${temp > 0 ? ` +${temp} temp` : ""}`;
 
-/** What the total comes from: the manual value, the chosen formula, the worn armor or the armor option. */
-function acLabel(sheet: PcSheet): string {
-  const { ac, itemModifiers } = sheet.calculated;
-  if (ac.manual !== undefined) return "Manual";
-  const selected = ac.formulas.find(entry => entry.id === ac.selectedId);
-  if (selected && !selected.eligible) return "Fallback";
-  // With an eligible formula, only a better base that is no armor (a robe) counts.
-  const worn = itemModifiers.find(({ effect, overruled }) => isArmorBase(effect) && !overruled);
-  return worn?.item ?? selected?.label ?? ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";
+/** Where the number comes from, in the words of its card. */
+function acLabel({ calculated: { ac: { card } } }: PcSheet): string {
+  if (card.typed !== undefined) return "This fight";
+  return card.base.source === TYPED_ON_SHEET ? "Typed" : card.base.source;
 }
 
 /** Health band for the HP bar: above half, half to a quarter, a quarter or less. */
@@ -135,20 +130,14 @@ export function InspirationToggle({ short = false }: { short?: boolean }) {
   );
 }
 
-/** Every armor calculation the sheet knows, with the one in use marked. */
-function ArmorClassBreakdown() {
+/** The card, with the calculations that the character can choose from. */
+function ArmorClassPreview() {
   const { sheet } = usePcSheetAdapter();
   const { ac } = sheet.calculated;
   const save = useBuildSave();
-  const manual = ac.manual !== undefined;
-  const itemArmor = sheet.calculated.itemModifiers.filter(modifier => isArmorChange(modifier.effect));
   return (
-    <article className={styles.acPreview}>
-      <header>
-        <strong>Armor Class {ac.total}</strong>
-        <span className={styles.muted}>{manual ? "Set manually" : acLabel(sheet)}</span>
-      </header>
-      {ac.formulas.length > 0 ? (
+    <ArmorCard card={ac.card} shield={ac.card.shield && <ShieldPick shield={ac.card.shield} />}>
+      {ac.formulas.length > 0 && (
         <>
           <ArmorFormulas ac={ac} disabled={save.command.locked || !sheet.context.capabilities.editBuild}
             select={selectedId => void save.save(build => ({ ...build, armor: { ...build.armor, selectedId, manual: null } }),
@@ -156,50 +145,19 @@ function ArmorClassBreakdown() {
           {save.localIssues.map(issue => <p key={issue.path} role="alert">{issue.message}</p>)}
           <CommandNote command={save.command} />
         </>
-      ) : ac.options.length > 0 ? (
-        <ul className={styles.acOptions}>
-          {ac.options.map(option => {
-            const active = !manual && option.id === ac.selectedId;
-            return (
-              <li key={option.id} className={styles.acOption} data-active={active || undefined}>
-                <span className={styles.acOptionName}>
-                  {option.label}
-                  {active && <span className="visually-hidden"> (in use)</span>}
-                  {option.condition && <span className={styles.muted}>{option.condition}</span>}
-                </span>
-                <span className={styles.acOptionTotal}>{option.total}</span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className={styles.muted}>Unarmored: {ac.unarmored}</p>
       )}
-      {itemArmor.length > 0 && (
-        <ul className={styles.acOptions} aria-label="From items">
-          {itemArmor.map((modifier, index) => (
-            <li key={`${modifier.rowId}-${index}`} className={styles.acOption}>
-              <span className={styles.acOptionName}>
-                {modifier.item}
-                <span className={styles.muted}>{describeEffect(modifier.effect)}{modifier.overruled ? " (not counted)" : ""}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {manual && <p className={styles.muted}>A manual Armor Class of {ac.manual} replaces these.</p>}
-    </article>
+    </ArmorCard>
   );
 }
 
-/** The AC shield: total in a crest, its source beneath, and a preview of every armor option. */
+/** The AC shield: total in a crest, its source beneath, and why on a tap. */
 function ArmorClassShield() {
   const { sheet } = usePcSheetAdapter();
   const { ac } = sheet.calculated;
   const source = acLabel(sheet);
   return (
     <div className={styles.acShield}>
-      <SheetPreview label={`Armor Class ${ac.total}, ${source}`} closeLabel="Close Armor Class" preview={<ArmorClassBreakdown />}>
+      <SheetPreview label={`Armor Class ${ac.total}, ${source}`} closeLabel="Close Armor Class" preview={<ArmorClassPreview />}>
         <svg className={styles.acCrest} viewBox="0 0 64 72" aria-hidden="true">
           <path d="M32 2 L60 12 V34 C60 52 47 64 32 70 C17 64 4 52 4 34 V12 Z" />
         </svg>

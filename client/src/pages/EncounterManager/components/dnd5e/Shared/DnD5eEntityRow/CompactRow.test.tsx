@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { creatureArmor } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
 import { entity as entityState } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
@@ -79,5 +80,18 @@ test("a dying NPC's pip changes saves without selecting the row", async () => {
   });
   await user.click(screen.getByRole("button", { name: /set successes to 1/i }));
   expect(transmit).toHaveBeenCalledWith(expect.objectContaining({ type: "setDeathSaves" }));
+  expect(select).not.toHaveBeenCalled();
+});
+
+test("the GM types an Armor Class for this fight in its card, and goes back to the calculated one", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const card = creatureArmor(bram, [], 19);
+  const { user, transmit, select } = mountRow({ ...bram, ac: card.total, typedAc: 19, armorCard: card });
+  await user.click(screen.getByRole("button", { name: "Armor Class 19" }));
+  expect(screen.getByText(/calculated 16/)).toBeVisible();
+  await user.type(screen.getByRole("textbox", { name: "Armor Class for this fight" }), "21{Enter}");
+  expect(transmit).toHaveBeenLastCalledWith({ type: "setArmorClass", values: { targetId: bram.instanceId, ac: 21 } });
+  await user.click(screen.getByRole("button", { name: "Use calculated" }));
+  expect(transmit).toHaveBeenLastCalledWith({ type: "setArmorClass", values: { targetId: bram.instanceId, ac: null } });
   expect(select).not.toHaveBeenCalled();
 });

@@ -1,6 +1,5 @@
 import { readDruidBeasts, readDruidCalls } from "./pcDruidModel.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
-import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { resolveStartingGear } from "./startingGearService.js";
@@ -893,7 +892,7 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
       const { build, play } = await paladinChoiceOnLockedSheet(connection, viewer, locked, command.action, command.expected);
       return storeBuild(connection, entityId, viewer, locked, build, {}, { effect: { play } });
     }
-    const { locked, input, entity, row, currentHp, inventory, changed } = await commandOnLockedSheet(connection, viewer, entityId, command);
+    const { locked, entity, row, currentHp, inventory, changed } = await commandOnLockedSheet(connection, viewer, entityId, command);
     const land = landAtRest(command);
     if (land && row.build) {
       const next = await acquireDruidLand(new BuildResolver(connection, viewer), row.build, acquireEntity(dnd5eEntityDbToDomain(entity)), land);
@@ -906,12 +905,9 @@ async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: 
     }
     const shown = inventory ?? await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
     const sheet = await project(connection, viewer, entity, row, currentHp, shown, locked.context);
-    const { authority } = sheet.context;
-    const armor = authority.kind === "live" && pcBoardArmor(input) !== pcBoardArmor(sheet)
-      ? { encounterId: authority.encounterId, instanceId: authority.instanceId } : undefined;
-    return { sheet, changed, armor };
+    return { sheet, changed };
   }, "READ COMMITTED");
-  if (result.changed) notifyPcSheetChanged(entityId, "armor" in result ? result.armor : undefined);
+  if (result.changed) notifyPcSheetChanged(entityId);
   return result.sheet;
 }
 

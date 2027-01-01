@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { PcDruidAction } from 'shared/DTO/pcSheets/druid.js';
 import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { EncounterNumbers } from 'shared/DTO/encounterNumbers.js';
 import type { EncounterHistory } from 'shared/DTO/encounterHistory.js';
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -58,21 +59,21 @@ async function importedDruid() {
 }
 
 describe.skipIf(!existsSync(pinnedData))('Druid acquired from the pinned class file', () => {
-  test.each(['hidden', 'reserve'])('only the GM receives an armor change for a bound %s copy', async placement => {
+  test.each(['hidden', 'reserve'])('only the GM receives a change of numbers for a %s character', async placement => {
     const app = await importedDruid();
     await app.level(2);
-    const { board, owner, encounterId } = await startFormCombat(app);
-    await board.send(addEntity(app.id));
+    const { board, owner } = await startFormCombat(app);
+    await board.send(addEntity(app.wolf));
     if (placement === 'hidden') await board.send({ type: 'setHidden', values: { targetId: 0, hidden: true } });
     else await asOlderServer(() => board.send({ type: 'roster', values: { expectedVersion: board.state.version,
       command: { type: 'park', memberIds: [0] } } }));
     await owner.waitForVersion(board.state.version);
     const signals: unknown[][] = [];
-    owner.socket.on('encounter:armorChanged', (...args: unknown[]) => signals.push(args));
-    const gm = waitForEvent(board.socket, 'encounter:armorChanged');
-    notifyPcSheetChanged(app.id, { encounterId, instanceId: 0 });
+    owner.socket.on('encounter:numbersChanged', (...args: unknown[]) => signals.push(args));
+    const gm = waitForEvent(board.socket, 'encounter:numbersChanged');
+    notifyPcSheetChanged(app.id);
     expect(await gm).toEqual([]);
-    // The visible second copy's next operation is an ordering barrier on the player's own socket.
+    // The visible wolf's next operation is an ordering barrier on the player's own socket.
     await board.send(damage(1, 1));
     await owner.waitForVersion(board.state.version);
     expect(signals).toEqual([]);
@@ -90,37 +91,39 @@ describe.skipIf(!existsSync(pinnedData))('Druid acquired from the pinned class f
     await app.use(saved, { kind: 'learn', beastId: results[0].entityId! });
     const { board, owner, encounterId, correct, version } = await startFormCombat(app);
     await board.send(addEntity(app.id));
-    const url = `/api/dnd5e/encounters/${encounterId}/roster-armor`;
-    const read = async (token = app.owner.token) => (await asToken(app.http.get(url), token).query({ campaignId: app.campaign.id }).expect(200)).body;
+    const url = `/api/dnd5e/encounters/${encounterId}/numbers`;
+    const read = async (token = app.owner.token) => ((await asToken(app.http.get(url), token).query({ campaignId: app.campaign.id }).expect(200))
+      .body as EncounterNumbers).members.map(row => [row.instanceId, row.ac]);
     const shape = async () => board.send({ type: 'useDruid', values: { targetId: 0, command: {
       kind: 'druid', action: { kind: 'shape', form: 0 }, expected: (await app.read()).revisions,
     } } });
     const signals: unknown[][] = [];
-    owner.socket.on('encounter:armorChanged', (...args: unknown[]) => signals.push(args));
+    owner.socket.on('encounter:numbersChanged', (...args: unknown[]) => signals.push(args));
     await shape();
     const bear = await app.read();
     expect(bear.calculated.druidForm?.name).toBe('Brown Bear');
     expect(bear.calculated.ac.total).toBe(18);
     expect(bear.entity.ac).toBe(17);
-    const armor = [{ instanceId: 0, ac: 18 }];
-    expect(await read()).toEqual({ version: await version(), armor });
+    const asBear = [[0, 18], [1, 17]], asSelf = [[0, 17], [1, 17]];
+    expect(await read()).toEqual(asBear);
     await expect.poll(() => signals).toEqual([[]]);
     await asToken(app.http.get(url), app.owner.token).query({ campaignId: app.elsewhere.id }).expect(404);
     await board.send({ type: 'setHidden', values: { targetId: 0, hidden: true } });
-    expect(await read()).toEqual({ version: await version(), armor: [] });
-    expect(await read(app.gm.token)).toEqual({ version: await version(), armor });
+    expect(await read()).toEqual([[1, 17]]);
+    expect(await read(app.gm.token)).toEqual(asBear);
     await board.send({ type: 'setHidden', values: { targetId: 0, hidden: false } });
     await board.send({ type: 'setConditions', values: { targetId: 0, exhaustion: 0,
       conditions: [{ name: 'Stunned', duration: 1, startedOnRound: null }] } });
-    expect(await read()).toEqual({ version: await version(), armor: [] });
+    expect(await read()).toEqual(asSelf);
     await correct(true);
-    expect(await read()).toEqual({ version: await version(), armor });
+    expect(await read()).toEqual(asBear);
     const prior = await version();
     await expect.poll(() => signals.length).toBeGreaterThanOrEqual(3);
     const count = signals.length;
     await app.use(await app.read(), { kind: 'leave' });
     await expect.poll(() => signals.length).toBe(count + 1);
-    expect(await read()).toEqual({ version: prior, armor: [] });
+    expect(await version()).toBe(prior);
+    expect(await read()).toEqual(asSelf);
   });
 
   test('a stowed Star Map suppresses just its spell copies and preserves the expended free cast until rest', async () => {

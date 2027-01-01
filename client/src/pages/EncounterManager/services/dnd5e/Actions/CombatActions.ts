@@ -21,6 +21,10 @@ export class DnD5eCombatActions {
   useAction = (values: UseActionRequest, version: number): Promise<void> =>
     this.sendFrom({ type: "useAction", values }, version);
 
+  /** For this fight. Null goes back to what is worked out. */
+  setArmorClass = (targetId: number, ac: number | null): Promise<boolean> =>
+    this.sendEvent({ type: "setArmorClass", values: { targetId, ac } });
+
   /** Resolves whether the server accepted the mark. It sets a named state, so a repeat never flips it back. */
   setSpend = (values: SpendMark): Promise<boolean> =>
     this.sendEvent({ type: "setSpend", values });

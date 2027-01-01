@@ -315,6 +315,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           canMutate={canMutate}
           onOpenTemp={openTemp}
           onOpenHp={openHp}
+          onSetArmor={gmView && isLive && !readOnly && canMutate ? ac => actions.combat.setArmorClass(entity.instanceId, ac) : undefined}
           inline={gmView ? { vital: vitalStatus ? VITAL_STATUS_LABEL[vitalStatus] : null } : undefined}
           hpDisplay={hpDisplay}
           onMaxHpChange={handleMaxHpChange}

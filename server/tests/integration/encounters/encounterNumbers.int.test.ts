@@ -1,0 +1,125 @@
+import { expect, test, vi } from "vitest";
+import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { ArmorChange } from "shared/domain/dnd5e/statChange.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import { addEntity } from "../../fixtures/encounters.js";
+import { reviewed } from "../../fixtures/lifecycle.js";
+import { createCompendium } from "../../support/compendium.js";
+import { createPlayer } from "../../support/factories.js";
+import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { startSocketServer, waitForEvent } from "../../support/socket.js";
+
+/** Lin (0) of the player, Orin (1) of nobody at the table, and a Skulk (2), in a running fight. */
+async function table() {
+  const { gm, player, campaign, send, createEntity, createItem, joinParty } = await createCompendium();
+  const scope = `?campaignId=${campaign.id}`;
+  const stranger = await createPlayer();
+  const member = async (name: string) => {
+    const id = (await createEntity(name, { role: "pc" })).templateId;
+    await joinParty(id);
+    return id;
+  };
+  const lin = await member("Lin"), orin = await member("Orin");
+  await send("put", `/entities/${lin}/controllers`, { userIds: [player.user.id] }).expect(200);
+  const skulk = (await createEntity("Skulk")).templateId;
+  const id = await encounterService.insertEncounter("dnd5e", {
+    system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Ford", gm_notes: [],
+  }, gm.user);
+  const server = await startSocketServer();
+  const board = await scriptedEncounterClient(await server.connect("/encounter", gm.token), id, "GM");
+  await board.send([addEntity(lin), addEntity(orin), addEntity(skulk), { type: "startCombat", values: {} }]);
+  const mine = await scriptedEncounterClient(await server.connect("/encounter", player.token), id, "player");
+  const numbers = async (token = player.token) =>
+    ((await send("get", `/encounters/${id}/numbers${scope}`, undefined, token).expect(200)).body as EncounterNumbers).members;
+  const totals = async (token?: string) => (await numbers(token)).map(row => [row.instanceId, row.ac]);
+  const sheet = async () => (await send("get", `/entities/${lin}/pc-sheet${scope}`, undefined, player.token).expect(200)).body as PcSheet;
+  const give = (name: string, target: number, change: ArmorChange, source?: number) => board.send({ type: "effect", values: {
+    type: "apply", source: source ?? "manual", targets: [{ instanceId: target }], preset: { name, changes: [change] },
+  } });
+  const undo = async () => {
+    const { entries } = (await send("get", `/encounters/${id}/history`).expect(200)).body as EncounterHistory;
+    const correction = entries.find(row => row.version === board.state.version)?.correction;
+    if (!correction?.ok) throw new Error(JSON.stringify(correction));
+    await board.send({ type: "history", values: correction.preview });
+  };
+  return { gm, stranger, send, id, scope, lin, createItem, board, mine, numbers, totals, sheet, give, undo };
+}
+
+test("a player reads every character's total, but what it is made of for their own alone", async () => {
+  const { gm, stranger, send, id, scope, numbers } = await table();
+  expect((await numbers()).map(row => [row.instanceId, row.ac, row.card?.total])).toEqual([[0, 12, 12], [1, 12, undefined]]);
+  expect((await numbers(gm.token)).map(row => [row.instanceId, row.card?.total])).toEqual([[0, 12], [1, 12]]);
+  await send("get", `/encounters/${id}/numbers${scope}`, undefined, stranger.token).expect(({ status }) => expect(status).toBeGreaterThanOrEqual(400));
+});
+
+test("an effect on the board counts on the board and on the sheet alike", async () => {
+  const { mine, totals, sheet, give, undo } = await table();
+  const changed = waitForEvent(mine.socket, "encounter:numbersChanged");
+  await give("Shield of Faith", 0, { kind: "add", to: "ac", amount: 2 });
+  await changed;
+  expect(await totals()).toEqual([[0, 14], [1, 12]]);
+  const { ac } = (await sheet()).calculated;
+  expect(ac.total).toBe(14);
+  expect(ac.card.counts.map(row => row.source)).toEqual(["Shield of Faith"]);
+  await undo();
+  expect(await totals()).toEqual([[0, 12], [1, 12]]);
+  expect((await sheet()).calculated.ac.total).toBe(12);
+});
+
+test("armor put on in the sheet tells the whole table, and its number follows", async () => {
+  const { gm, board, send, scope, lin, sheet, totals, createItem } = await table();
+  const { build, revisions } = await sheet();
+  await send("put", `/entities/${lin}/pc-sheet/build${scope}`, { expectedRevision: revisions.build, build: { ...build, armor: { ...build.armor, manual: null } } }).expect(200);
+  const before = (await totals())[0][1];
+  const changed = waitForEvent(board.socket, "encounter:numbersChanged");
+  const shield = await createItem("Oak Shield", { category: "shield", details: { effects: [{ kind: "add", to: "ac", amount: 2 }] } });
+  await send("put", `/entities/${lin}/inventory${scope}`, { items: [{ name: "Shield", quantity: 1, equipped: true, itemId: shield.id }] }).expect(200);
+  await changed;
+  expect((await totals(gm.token))[0][1]).toBe(before + 2);
+});
+
+test("a hidden creature's name stays out of the reason that a player reads", async () => {
+  const { gm, board, numbers, give } = await table();
+  await board.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  await give("Skulk's gloom", 0, { kind: "add", to: "ac", amount: -2 }, 2);
+  const reasons = async (token?: string) => (await numbers(token))[0].card?.counts.map(row => row.source);
+  expect(JSON.stringify(await numbers())).not.toContain("Skulk");
+  expect(await reasons()).toHaveLength(1);
+  expect(await reasons(gm.token)).toEqual(["Skulk's gloom"]);
+});
+
+test("an Armor Class typed for this fight stays under every effect, is undone alone, and is over with the fight", async () => {
+  const { gm, id, board, mine, numbers, totals, sheet, give, undo } = await table();
+  await board.send({ type: "setArmorClass", values: { targetId: 0, ac: 19 } });
+  await give("Shield", 0, { kind: "add", to: "ac", amount: 5 });
+  expect((await numbers())[0]).toMatchObject({ ac: 19, card: { total: 19, typed: 19, calculated: 17 } });
+  expect((await sheet()).calculated.ac.total).toBe(19);
+  await undo();
+  expect((await numbers())[0]).toMatchObject({ ac: 19, card: { calculated: 12 } });
+
+  await board.send({ type: "setArmorClass", values: { targetId: 0, ac: null } });
+  expect(await totals()).toEqual([[0, 12], [1, 12]]);
+  await undo();
+  expect((await totals(gm.token))[0]).toEqual([0, 19]);
+  await board.send(await reviewed(id, "endCombat"));
+  expect((await sheet()).calculated.ac.total).toBe(12);
+
+  // A player reads no creature's Armor Class, typed or not.
+  expect(mine.state.version).toBe(board.state.version);
+  expect(JSON.stringify(mine.state)).not.toContain("typedAc");
+});
+
+test("what the GM types on a creature never reaches a player, not by its Undo either", async () => {
+  const { board, mine, undo } = await table();
+  const sent: unknown[] = [];
+  mine.socket.onAny((...message) => sent.push(message));
+  await board.send({ type: "setArmorClass", values: { targetId: 2, ac: 77 } });
+  expect(board.state.entityStates[2].typedAc).toBe(77);
+  await undo();
+  expect(board.state.entityStates[2].typedAc).toBeUndefined();
+  await vi.waitFor(() => expect(mine.state.version).toBe(board.state.version));
+  expect(sent.length).toBeGreaterThan(0);
+  expect(JSON.stringify(sent)).not.toMatch(/typedAc|setArmorClass/);
+});

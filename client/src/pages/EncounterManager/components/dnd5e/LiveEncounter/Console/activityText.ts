@@ -151,6 +151,7 @@ export function outcomeLine({ kind, name, subject, source, turn, effect, save, b
     case "maxHp": return { label: `${name} · Maximum HP`, value: plain("—") };
     case "tempHp": return { label: `${name} · Temporary HP`, value: plain("0") };
     case "exhaustion": return { label: `${name} · Exhaustion`, value: plain("0") };
+    case "armorClass": return { label: `${name} · Armor Class`, value: plain("Worked out") };
     case "initiative": return { label: `${name} · Initiative`, value: plain("Not entered") };
     case "life": return { label: name, value: words(LIFE) };
     case "deathSaves": return { label: `${name} · Death saves`, value: change(saves(before), saves(after)) };

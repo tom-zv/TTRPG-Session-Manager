@@ -139,6 +139,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setTempHp', { source?: CombatEventSource; tempHp: number;
     /** The GM puts a mistaken balance right. It is no grant, so no combat event is recorded. Absent on every grant. */
     correction?: true }>
+  /** For this fight. Null goes back to what is worked out. */
+  | TargetedEventBase<'setArmorClass', { ac: number | null }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' | 'useWizard' | 'useCast' | 'moveMark' | 'useDruid' | 'useArtificer' }>;

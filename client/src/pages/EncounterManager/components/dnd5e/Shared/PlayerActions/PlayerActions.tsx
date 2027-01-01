@@ -1,3 +1,4 @@
+import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { flipSpend, isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { UseActionEditor } from "../UseAction/UseActionEditor.js";
 import { InDrawer } from "../UseAction/Panel.js";
@@ -516,7 +517,7 @@ export function PublicSummary({ controller, member, phone }: Required<Pick<Props
     </div>
     {display === "exact" && <div className={styles.vitals}>
       <div>{!phone && <span>Hit points</span>}<strong>{member.currentHp} / {member.maxHp}{member.tempHp > 0 && ` (+${member.tempHp} temp)`}</strong></div>
-      <div><span>{phone ? "AC " : "Armor class"}</span><strong>{member.ac}</strong></div>
+      <div><span>{phone ? "AC " : "Armor class"}</span><strong><ArmorValue ac={member.ac} card={member.armorCard} /></strong></div>
     </div>}
     {display === "status" && <strong>{HP_STATUS_LABEL[getHpStatus(member)]}</strong>}
   </div>;

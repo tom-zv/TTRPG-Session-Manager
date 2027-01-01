@@ -3,8 +3,10 @@ import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { getHpStatus, HP_STATUS_LABEL, type HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { FiShield } from "react-icons/fi";
 import { EditableField } from "src/components/FormControls/index.js";
+import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
+import { TypedArmor } from "./TypedArmor.js";
 import amountStyles from "./LiveHpActionControl.module.css";
 import styles from "./DnD5eEntityRow.module.css";
 import { useBoardHeld } from "../BoardHold.js";
@@ -24,6 +26,8 @@ type EntityHpStatsProps = {
   onOpenHp?: () => void;
   /** Preparing: the GM sets an NPC's opening temporary HP. Setup records nothing for it. */
   onPrepTempHpChange?: (value: number) => void;
+  /** The GM types an Armor Class for this fight. */
+  onSetArmor?: (ac: number | null) => Promise<boolean>;
   /** The GM roster: the temporary HP sits beside the HP numbers, and a 0 HP state reads as a word after them. */
   inline?: { vital?: string | null };
 };
@@ -38,6 +42,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   onOpenTemp,
   onOpenHp,
   onPrepTempHpChange,
+  onSetArmor,
   inline,
 }) => {
   const held = useBoardHeld();
@@ -141,7 +146,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
 
       <div className={`${styles.statItem} ${styles.statItemAc}`}>
         <span className={styles.statLabel}>AC</span>
-        <span className={styles.statValue}>{entity.ac}</span>
+        <span className={styles.statValue}><ArmorValue ac={entity.ac} card={entity.armorCard}>{onSetArmor && <TypedArmor typed={entity.typedAc} onSet={onSetArmor} />}</ArmorValue></span>
       </div>
     </div>
   );

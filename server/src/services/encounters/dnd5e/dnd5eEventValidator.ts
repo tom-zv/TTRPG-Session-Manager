@@ -1,6 +1,7 @@
 import type { EffectRules } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { STAT_CHANGE_LIMITS } from "shared/domain/dnd5e/statChange.js";
 import { isEffectRef, validCastLevel } from "shared/domain/dnd5e/effects/effectRef.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/board.js";
@@ -404,6 +405,8 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "setCurrentHp": return id(values.targetId) && hpAmount(values.hp) && values.correction === undefined && values.source === undefined;
     case "setTempHp": return id(values.targetId) && validSource(values) && hpAmount(values.tempHp) &&
       (values.correction === undefined || values.correction === true);
+    case "setArmorClass": return Object.keys(values).length === 2 && id(values.targetId) &&
+      (values.ac === null || id(values.ac) && values.ac <= STAT_CHANGE_LIMITS.base);
     case "setInitiative": return id(values.targetId) && finite(values.initiative);
     default: return false;
   }

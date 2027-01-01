@@ -11,7 +11,7 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 import { getSocket } from "src/services/SocketService/socket.js";
 import { EncounterApiError, encounterError } from "../../../encounterApi.js";
 import { ENCOUNTER_KEYS } from "./keys.js";
-import { refreshRosterArmor } from "./useRosterArmor.js";
+import { refreshEncounterNumbers } from "./useEncounterNumbers.js";
 
 export type ReactionBoard = { campaignId: number; encounterId: number };
 
@@ -105,7 +105,7 @@ export function ReactionUpdates() {
   }, [client, currentUser]);
   useEffect(() => {
     const socket = getSocket("/encounter");
-    const armor = () => void refreshRosterArmor(client);
+    const numbers = () => void refreshEncounterNumbers(client);
     const queryKey = ENCOUNTER_KEYS.reactions();
     const refresh = () => {
       void client.invalidateQueries({ queryKey });
@@ -118,11 +118,11 @@ export function ReactionUpdates() {
       void client.invalidateQueries({ queryKey, refetchType: "none" });
     };
     socket.on(EncounterSocketEvents.REACTIONS_CHANGED, changed);
-    socket.on(EncounterSocketEvents.ARMOR_CHANGED, armor);
+    socket.on(EncounterSocketEvents.NUMBERS_CHANGED, numbers);
     socket.on("disconnect", lost);
     return () => {
       socket.off(EncounterSocketEvents.REACTIONS_CHANGED, changed);
-      socket.off(EncounterSocketEvents.ARMOR_CHANGED, armor);
+      socket.off(EncounterSocketEvents.NUMBERS_CHANGED, numbers);
       socket.off("disconnect", lost);
     };
   }, [client, playerSignal]);

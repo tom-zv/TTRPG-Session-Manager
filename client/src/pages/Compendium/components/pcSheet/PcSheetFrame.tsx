@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { GiCampfire } from "react-icons/gi";
 import { LuCoffee } from "react-icons/lu";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import type { StatCard } from "shared/domain/dnd5e/armorClass.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -15,6 +16,8 @@ import { canRun, isBound, PC_SHEET_TABS, usePcSheetAdapter, type PcSheetTab, typ
 import { CommandNote } from "./CommandNote.js";
 import { PlayTab, type PlayDisclosures } from "./play/PlayTab.js";
 import { healthBand, InspirationToggle, StatusChips } from "./play/VitalsStrip.js";
+import { ArmorValue } from "../ArmorCard/ArmorCard.js";
+import { ShieldPick } from "./play/ShieldPick.js";
 import { RestDialog } from "./rest/RestDialog.js";
 import { StoryTab } from "./story/StoryTab.js";
 import { PcCommandScope, PcSheetStatusContext, useCommand, usePcCommandGate, type PcSheetStatus } from "./useCommand.js";
@@ -28,6 +31,8 @@ export type PcQuickVitals = {
   maxHp: number;
   tempHp: number;
   ac: number;
+  /** What it is made of. */
+  armorCard?: StatCard;
   conditions: string[];
   exhaustion: number;
   concentrating: boolean;
@@ -282,13 +287,18 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
   );
 }
 
+/** The board's number with its reasons. A shield can go on and off here, since these sheets show no vitals of their own. */
+function QuickArmor({ vitals: { ac, armorCard } }: { vitals: PcQuickVitals }) {
+  return <ArmorValue ac={ac} card={armorCard} shield={armorCard?.shield && <ShieldPick shield={armorCard.shield} />} />;
+}
+
 function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: { quickVitals?: PcQuickVitals; turnMarks?: ReactNode; headerAction?: ReactNode; identitySwitch?: (identity: ReactNode) => ReactNode }) {
   const { sheet } = usePcSheetAdapter();
   const gm = useContext(GmReaderContext);
   const authority = sheet.context.authority;
   const combat = authority.kind === "live" ? authority.combat : undefined;
   const vitals: PcQuickVitals = quickVitals ?? {
-    currentHp: sheet.vitals.currentHp, maxHp: sheet.vitals.maxHp, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total,
+    currentHp: sheet.vitals.currentHp, maxHp: sheet.vitals.maxHp, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,
@@ -305,7 +315,7 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
           {headerAction}
         </div>
         <p className={styles.gmLine} data-health={healthBand(vitals.currentHp, vitals.maxHp)}>
-          <span>AC <b>{vitals.ac}</b></span>
+          <span>AC <b><QuickArmor vitals={vitals} /></b></span>
           <span>HP <b>{vitals.currentHp} / {vitals.maxHp}</b>{vitals.tempHp > 0 && <em> +{vitals.tempHp} temp</em>}</span>
           <span>Speed <b>{sheet.calculated.speeds.walk ?? 0} ft.</b></span>
         </p>
@@ -322,7 +332,7 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
     <header className={styles.playerHeader}>
       {(identitySwitch ?? ((identity: ReactNode) => <div>{identity}</div>))(<>
         <h2 tabIndex={-1}>{vitals.displayName ?? sheet.entity.name}{vitals.inGrave && " · Grave"}</h2>
-        <span>HP <strong>{vitals.currentHp} / {vitals.maxHp}</strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC {vitals.ac}</span>
+        <span>HP <strong>{vitals.currentHp} / {vitals.maxHp}</strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC <QuickArmor vitals={vitals} /></span>
       </>)}
       <span className={styles.boardHint}>Change HP on the board.</span>
       {headerAction}
@@ -336,7 +346,7 @@ function PlayerStatus({ quickVitals, turnMarks }: { quickVitals?: PcQuickVitals;
   const { sheet } = usePcSheetAdapter();
   const combat = sheet.context.authority.kind === "live" ? sheet.context.authority.combat : undefined;
   const vitals = quickVitals ?? {
-    currentHp: sheet.vitals.currentHp, maxHp: sheet.vitals.maxHp, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total,
+    currentHp: sheet.vitals.currentHp, maxHp: sheet.vitals.maxHp, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,

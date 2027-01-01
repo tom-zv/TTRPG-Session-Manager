@@ -119,6 +119,13 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["what it was spent on, which only the server says", event("setSpend", { targetId: 1, kind: "bonus", used: true, seen: { start: 3, count: 0 }, on: "Shove" })],
   ] },
   { type: "setHidden", valid: event("setHidden", { targetId: 1, hidden: true }), invalid: [["a non-boolean flag", event("setHidden", { targetId: 1, hidden: "yes" })]] },
+  { type: "setArmorClass", valid: event("setArmorClass", { targetId: 1, ac: 19 }), invalid: [
+    ["a fraction", event("setArmorClass", { targetId: 1, ac: 19.5 })],
+    ["a negative number", event("setArmorClass", { targetId: 1, ac: -1 })],
+    ["three digits", event("setArmorClass", { targetId: 1, ac: 100 })],
+    ["no number and no null", event("setArmorClass", { targetId: 1 })],
+  ] },
+  { type: "setArmorClass", valid: event("setArmorClass", { targetId: 1, ac: null }), invalid: [["a field of its own", event("setArmorClass", { targetId: 1, ac: null, hidden: true })]] },
   { type: "setConditions", valid: event("setConditions", { targetId: 1, conditions: [condition], exhaustion: 2 }), invalid: [
     ["a blank condition name", event("setConditions", { targetId: 1, conditions: [{ ...condition, name: "  " }] })],
     ["a zero duration", event("setConditions", { targetId: 1, conditions: [{ ...condition, duration: 0 }] })],

@@ -247,6 +247,11 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
         break;
       case "moveToGrave": labels.add("Moved to grave"); break;
       case "restoreFromGrave": labels.add("Restored from grave"); break;
+      case "setArmorClass":
+        // Players read the number of a character where it stands. A creature's is the GM's.
+        if (!gm) return null;
+        labels.add(event.values.ac === null ? "Armor Class worked out again" : `Armor Class ${event.values.ac} for this fight`);
+        break;
       case "setInitiative": labels.add("Initiative updated"); break;
       case "addEntity": labels.add("Combatant added"); break;
       case "removeEntity": labels.add("Combatant removed"); break;

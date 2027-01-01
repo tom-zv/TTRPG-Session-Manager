@@ -170,6 +170,7 @@ export function compareReversal({ before, after, targets, history, viewer, profi
         case "tempHp": number("tempHp", was.tempHp, is.tempHp); break;
         case "isConcentrating": add("concentration", id, was.isConcentrating, is.isConcentrating); break;
         case "exhaustion": add("exhaustion", id, was.exhaustion ?? 0, is.exhaustion ?? 0); break;
+        case "typedAc": if (viewer.isGm) add("armorClass", id, was.typedAc ?? null, is.typedAc ?? null); break;
         case "initiative": case "initiativeEntered":
           if (key === "initiative" || !changed.has("initiative")) {
             add("initiative", id, was.initiativeEntered === false ? null : was.initiative, is.initiativeEntered === false ? null : is.initiative);

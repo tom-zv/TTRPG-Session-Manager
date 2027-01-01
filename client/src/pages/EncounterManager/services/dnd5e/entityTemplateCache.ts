@@ -11,7 +11,7 @@ import { PREP_KEYS } from "../../api/dnd5e/encounters/prepApi.js";
 import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
-import { refreshRosterArmor } from "../../api/dnd5e/encounters/query/useRosterArmor.js";
+import { refreshEncounterNumbers } from "../../api/dnd5e/encounters/query/useEncounterNumbers.js";
 import { loadEntityTemplates } from "./entityTemplateLoader.js";
 
 type TemplateMap = Record<number, DnD5eEntityDetails>;
@@ -248,7 +248,7 @@ export function refreshDnD5eEncounterTemplates(
 ): Promise<void> {
   // A join, a reread of the board or a new controller can each change which sheets this viewer reads.
   void queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.reactions() });
-  void refreshRosterArmor(queryClient);
+  void refreshEncounterNumbers(queryClient);
   // The same signals follow a level or an item that moved a sheet's HP.
   void queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.openingHp() });
   return queueRefresh(queryClient, () => refreshTemplateIds(queryClient, templateId !== undefined ? [templateId]

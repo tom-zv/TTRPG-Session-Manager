@@ -6,6 +6,7 @@ import type { ActionUse } from "../../dnd5e/actionUse.js";
 import { CoreEntity } from "../coreEntity.js";
 import type { EntitySettings } from "./settings.js";
 import type { PublicIdentity } from "./publicIdentity.js";
+import type { StatCard } from "shared/domain/dnd5e/armorClass.js";
 import type { PrintedDetails } from "./printedDetails.js";
 
 export interface DamageModifier {
@@ -242,6 +243,8 @@ export interface DnD5eEntityState {
    * stays for as long as Start would still use this. */
   hpTypedOver?: Pick<DnD5eEntityState, "currentHp" | "maxHp" | "tempHp">;
   exhaustion?: number;
+  /** An Armor Class that the GM typed for this fight. It stands in place of what is worked out, which stays visible. */
+  typedAc?: number;
   inGrave: boolean;
   /** Only while in the grave. Missing on a member buried before the server recorded it. */
   burial?: BurialFacts;
@@ -284,6 +287,8 @@ export interface BurialFacts {
 export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
   /** Set on a player's board only. While it is disguised the details above hold no trace of the creature. */
   identity?: PublicIdentity;
+  /** What `ac` is made of, where this viewer may know it. Only in a running fight. */
+  armorCard?: StatCard;
 }
 
 /** Damage consumes temporary HP before it reduces current HP. */

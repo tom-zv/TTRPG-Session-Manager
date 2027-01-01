@@ -21,6 +21,8 @@ export interface ActionProposal {
   /** What the GM wrote to the player when returning it. */
   note?: string;
   review?: UseAnswers;
+  /** For the GM. The Armor Class of whoever an attack was aimed at, when it was sent. */
+  seenAc?: Record<number, number>;
 }
 
 export type ProposalCommand = { useId: string; revision: number } & (

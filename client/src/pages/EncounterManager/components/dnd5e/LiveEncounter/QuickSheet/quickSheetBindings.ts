@@ -1,3 +1,4 @@
+import { useSaveInventory } from "src/pages/Compendium/api/query/useInventoryQueries.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { calculatePcSheetPreview, previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
@@ -14,7 +15,6 @@ import type { PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.j
 import { castTiming, endsConcentration } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { artificerReactionName } from "shared/domain/encounters/dnd5e/artificer/board.js";
 import { planDruid } from "shared/domain/encounters/dnd5e/pcDruid/commands.js";
-import { pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
 import { liveDruid } from "./druidSheet.js";
 import { BEAST_ELSEWHERE } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { shapechangerNeedsBoard } from "shared/domain/encounters/dnd5e/pcDruid/shapechanger.js";
@@ -52,16 +52,13 @@ const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["paladin", "primalBeast", 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 
 /** The quick header's vitals, always from the board's encounter snapshot (design §5.4). */
-export function boardQuickVitals(entity: DnD5eEntity, sheet: PcSheet, encounterId: number): PcQuickVitals {
-  const { authority } = sheet.context;
-  const bound = authority.kind === "live" && authority.encounterId === encounterId
-    && authority.instanceId === entity.instanceId && sheet.entity.templateId === entity.templateId;
-  const armor = bound ? pcBoardArmor(liveDruid(sheet, encounterId, entity)) : undefined;
+export function boardQuickVitals(entity: DnD5eEntity): PcQuickVitals {
   return {
     currentHp: entity.currentHp,
     maxHp: entity.maxHp,
     tempHp: entity.tempHp,
-    ac: armor ?? entity.ac,
+    ac: entity.ac,
+    armorCard: entity.armorCard,
     conditions: (entity.conditions ?? []).map(condition => condition.carry ? condition.name + " · lasting" : condition.name),
     exhaustion: entity.exhaustion ?? 0,
     concentrating: entity.isConcentrating,
@@ -290,6 +287,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
     enabled: !!data && !!reaction && (data.calculated.spells.some(row => !row.details?.castingTime) || data.calculated.itemSpells.length > 0),
   });
   const { run: runSheet, refresh, latest } = sheet;
+  const saveInventory = useSaveInventory(templateId);
 
   /**
    * Whether this request may leave now, read from the caches (not render state) so a burial or a revoked
@@ -435,6 +433,16 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         // Read again after the sheet's own refreshes, right before the request leaves.
         return runSheet(command, () => refuse(instanceId, command.kind, pressedOn, stale));
       },
+      inventoryEdit: current.ready && admitted && !paused ? {
+        viewer,
+        save: async replacement => {
+          const refusal = await held("attune");
+          if (refusal) throw new Error(refusal.kind === "failed" ? refusal.message : DROPPED);
+          const saved = await saveInventory.mutateAsync({ replacement, scope: { viewer, isCurrent: () => live.current } });
+          await refresh().catch(() => undefined);
+          return saved;
+        },
+      } : undefined,
       saveBuild: async () => ({ kind: "failed", message: "Edit the character in the full sheet.", retryable: false }),
       latest,
       refresh,

@@ -13,7 +13,6 @@ import { pcUpdatedWeaponCopy } from "shared/domain/encounters/dnd5e/pcItemEffect
 import { canConsume } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
 import { CauldronButton } from "../spells/BubblingCauldron.js";
 import { ArtificerButton } from "../artificer/Workshop.js";
-import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { canReadItems } from "../../../api/query/itemKeys.js";
 import { currentTerms } from "../../../api/query/libraryVocabulary.js";
 import { useVocabulary } from "../../../api/query/useLibrary.js";
@@ -61,7 +60,7 @@ import { RowItemSpells } from "./ItemSpells.js";
 import { StartingGear } from "./StartingGear.js";
 import { Purse } from "./Purse.js";
 import { outdatedWeaponCopy } from "./weaponCopy.js";
-import { useInventoryWriter, type GearInventoryEdit, type InventoryWriter } from "./useInventoryWriter.js";
+import { inventoryErrorMessage, useInventoryWriter, type GearInventoryEdit, type InventoryWriter } from "./useInventoryWriter.js";
 import { ArmorTrainingNotice } from "../ArmorTraining.js";
 import styles from "./GearTab.module.css";
 
@@ -79,13 +78,6 @@ const rowState = (sheet: PcSheet, rowId: string) => sheet.inventory.items.find(i
 
 function selectedIcon(selected: boolean) {
   return selected ? <FiCheck aria-hidden="true" /> : <span />;
-}
-
-function inventoryErrorMessage(error: unknown): string {
-  if (error instanceof InventoryConflictError) {
-    return "Inventory changed elsewhere. Review the updated list and try again.";
-  }
-  return error instanceof Error ? error.message : "Could not save inventory.";
 }
 
 /** A linked row's name as the catalog `ItemLink` (with its preview) when the viewer can see the item. */

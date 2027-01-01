@@ -210,6 +210,7 @@ const DND5E_EVENT_AUTH_RULES = {
   restoreFromGrave: gmOnly,
   setHp: gmOnly,
   setHidden: gmOnly,
+  setArmorClass: context => context.isGm && context.state.phase === "running",
   setConditions: gmOnly,
   seedPcVitals: () => false,
   stabilize: () => false,

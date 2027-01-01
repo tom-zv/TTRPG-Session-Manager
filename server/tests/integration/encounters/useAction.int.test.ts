@@ -236,6 +236,16 @@ test("attacks land one after another, and a second step finds the board the firs
   expect([await t.member(CAPTAIN), await t.member(ORIN)]).toMatchObject([{ currentHp: 19, inGrave: false }, { currentHp: 20 }]);
 });
 
+test("the GM reads the Armor Class that an attack was sent against, and the player who sent it does not", async () => {
+  const t = await useTable();
+  const { useId, controllerRevision, intent } = t.cast("rays", { rows: [t.row(CAPTAIN), t.row(CAPTAIN), t.row(ORIN)] });
+  await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
+  const [waiting] = await t.pending(t.gm), [own] = await t.pending();
+  expect(Object.keys(waiting.seenAc!).map(Number)).toEqual([CAPTAIN, ORIN].sort((a, b) => a - b));
+  expect(Object.values(waiting.seenAc!).every(ac => ac > 0)).toBe(true);
+  expect(own).not.toHaveProperty("seenAc");
+});
+
 test("death follows the table: a Death Ward has to be ended first, and healing does not raise the dead", async () => {
   const t = await useTable();
   await t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: ORIN }], preset: { name: "Death Ward" } } });

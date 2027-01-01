@@ -279,3 +279,12 @@ test("A mark needs control of that member in play, not exact HP, and never follo
   expect(allowed(ended, mark(0))).toBe(false);
   expect(allowed(context({ isGm: true, controls: () => true }), mark(1))).toBe(true);
 });
+
+test("Only the GM types an Armor Class, and only while the fight runs", () => {
+  const typed: DnD5eEncounterEvent = { type: "setArmorClass", values: { targetId: 0, ac: 19 } };
+  expect(allowed(context(), typed)).toBe(false);
+  expect(allowed(context({ isGm: true }), typed)).toBe(true);
+  const ended = context({ isGm: true });
+  ended.state.phase = "ended";
+  expect(allowed(ended, typed)).toBe(false);
+});

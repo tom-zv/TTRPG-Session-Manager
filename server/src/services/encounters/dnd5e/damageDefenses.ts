@@ -1,8 +1,9 @@
+import type { PoolConnection } from "mysql2/promise";
 import type { SqlExecutor } from "src/db.js";
 import { getDamageRules } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { readRowsWithRulesByEntity } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
-import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
+import { canRead, type PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { hasSheetScope, readPcCombatSheets } from "src/api/pcSheets/pcSheetModel.js";
 import { defensesNow, ownDefenses, resolvedDamageDefenses, type RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -10,11 +11,12 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { itemDefenses } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import type { EncounterArmor } from "shared/DTO/encounterArmor.js";
+import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
 import { projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { hasWizardArmor, pcBoardArmor } from "shared/domain/encounters/dnd5e/pcBoardArmor.js";
+import { armorChangesNow, creatureArmor, type BoardArmorChange } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
 import { druidUnableToAct } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { isInPlay, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
+import { readBoardArmor } from "./boardArmor.js";
 import { livePcAuthority, readLivePc, type PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 type CombatSheets = Awaited<ReturnType<typeof readPcCombatSheets>>;
@@ -36,11 +38,11 @@ async function activeCopies(db: SqlExecutor, board: DnD5eEncounterState, sheets:
 }
 
 function combatSheet(
-  campaignId: number, board: DnD5eEncounterState, member: Member, input: Omit<PcSheetInput, "context">,
+  campaignId: number, board: DnD5eEncounterState, member: Member, input: Omit<PcSheetInput, "context">, armor: BoardArmorChange[] = [],
 ) {
   return projectPcSheet({
     ...input, context: {
-      campaignId, authority: livePcAuthority(board, member, input.play ?? null),
+      campaignId, authority: livePcAuthority(board, member, input.play ?? null, armor),
       capabilities: { editBuild: false, liveActions: false, commands: [] },
     },
   });
@@ -68,36 +70,39 @@ export async function readConditionImmunities(
   }));
 }
 
-/** PCs have exact HP and AC on the public board. Don't return their builds, defenses, equipment or form names. */
-export async function readRosterArmor(db: SqlExecutor, board: DnD5eEncounterState, viewer: PcSheetViewer): Promise<EncounterArmor> {
-  const result: EncounterArmor = { version: board.version, armor: [] };
-  if (board.phase !== "running") return result;
+/**
+ * The numbers of each visible character of a running fight, on its own sheet and with what the board adds. Everybody reads the
+ * totals. The card names equipment and features, so it goes to the GM and to who may read the sheet.
+ */
+export async function readRosterNumbers(db: PoolConnection, board: DnD5eEncounterState, viewer: PcSheetViewer): Promise<EncounterNumbers> {
+  if (board.phase !== "running") return { members: [] };
   const visible = board.entityStates.filter(row => isVisibleTo(viewer, row));
-  const sheets = await readPcCombatSheets(db, [...new Set(visible.map(row => row.templateId))]);
-  const concentrating = new Set(visible.filter(row => row.isConcentrating).map(row => row.templateId));
-  for (const [id, row] of sheets) {
-    const state = row.play?.druid;
-    if (!state?.shape && !state?.dropped?.length
-      && !hasWizardArmor(row.build, row.play, concentrating.has(id))) sheets.delete(id);
-  }
-  if (!sheets.size) return result;
+  const rules = await getDamageRules([...new Set(visible.map(row => row.templateId))], db);
+  const ids = [...rules].flatMap(([id, { role }]) => role === "pc" ? [id] : []);
+  const sheets = await readPcCombatSheets(db, ids);
   const active = await activeCopies(db, board, sheets);
-  const members = visible.filter(row => active.get(row.templateId) === row.instanceId);
-  if (!members.length) return result;
-  const ids = members.map(row => row.templateId);
-  const rules = await getDamageRules(ids, db);
   const gear = await readRowsWithRulesByEntity(db, ids, { isGm: true, campaignId: viewer.campaignId });
-  for (const member of members) {
-    const { templateId, instanceId } = member;
-    const entity = rules.get(templateId);
-    if (entity?.role !== "pc") continue;
-    const { build, play } = sheets.get(templateId)!;
-    const ac = pcBoardArmor(combatSheet(viewer.campaignId, board, member, {
-      entity: dnd5eEntityDbToDomain(entity), inventory: gear.get(templateId) ?? [], build, play,
-    }));
-    if (ac !== undefined) result.armor.push({ instanceId, ac });
-  }
-  return result;
+  const armorOf = await readBoardArmor(db, board, viewer);
+  const readable = new Set<number>();
+  for (const id of ids) if (viewer.isGm || await canRead(db, id, viewer)) readable.add(id);
+  return { members: visible.filter(row => ids.includes(row.templateId)).map(member => {
+    const { templateId, instanceId } = member, row = sheets.get(templateId);
+    const { ac: { card } } = combatSheet(viewer.campaignId, board, member, {
+      entity: dnd5eEntityDbToDomain(rules.get(templateId)!), inventory: gear.get(templateId) ?? [], build: row?.build,
+      play: active.get(templateId) === instanceId ? row?.play : null,
+    }, armorOf(instanceId)).calculated;
+    return { instanceId, ac: card.total, ...(readable.has(templateId) && { card }) };
+  }) };
+}
+
+/** The Armor Class of these combatants, as the GM's board shows it. */
+export async function readArmorClasses(db: PoolConnection, board: DnD5eEncounterState, campaignId: number, instanceIds: readonly number[]): Promise<Record<number, number>> {
+  const { members } = await readRosterNumbers(db, board, { isGm: true, userId: 0, campaignId });
+  const known = new Map(members.map(({ instanceId, ac }) => [instanceId, ac]));
+  const asked = board.entityStates.filter(row => instanceIds.includes(row.instanceId));
+  const rules = await getDamageRules([...new Set(asked.filter(row => !known.has(row.instanceId)).map(row => row.templateId))], db);
+  return Object.fromEntries(asked.map(({ instanceId, templateId, typedAc }) => [instanceId, known.get(instanceId)
+    ?? creatureArmor(dnd5eEntityDbToDomain(rules.get(templateId)!), armorChangesNow(board.effects, instanceId), typedAc).total]));
 }
 
 /**

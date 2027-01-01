@@ -10,8 +10,8 @@ export enum EncounterSocketEvents {
     TEMPLATE_UPDATED = 'encounter:templateUpdated',
     /** A character's reactions may have changed; receivers read them again. It carries nothing. */
     REACTIONS_CHANGED = 'encounter:reactionsChanged',
-    /** Reread visible armor on the joined board. No sheet or instance identifiers. */
-    ARMOR_CHANGED = 'encounter:armorChanged',
+    /** A visible character's sheet changed; receivers read the numbers of their board again. It carries nothing. */
+    NUMBERS_CHANGED = 'encounter:numbersChanged',
     PROPOSALS_CHANGED = "encounter:proposalsChanged",
 }
 

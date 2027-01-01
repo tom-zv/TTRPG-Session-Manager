@@ -44,7 +44,7 @@ export const handlers = [
     HttpResponse.json({ vaultId: "fixture-vault", mover: "obsidian", setupProblems: [], trashProblems: [], operation: null } satisfies NoteOperationsDTO)),
   http.get("/api/dnd5e/encounters/:id/reactions", () => HttpResponse.json({ characters: [] })),
   http.get("/api/dnd5e/encounters/:id/history/:runId/proposals", () => HttpResponse.json({ proposals: [] })),
-  http.get("/api/dnd5e/encounters/:id/roster-armor", () => HttpResponse.json({ version: 0, armor: [] })),
+  http.get("/api/dnd5e/encounters/:id/numbers", () => HttpResponse.json({ members: [] })),
   http.get("/api/dnd5e/encounters/:id/opening-hp", () =>
     HttpResponse.json({ version: 0, party: [], others: [], unavailable: [] } satisfies OpeningHpReview)),
 ];

@@ -9,6 +9,14 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 const withoutCounters = <T extends object>(spends: T): T =>
   Object.fromEntries(Object.entries(spends).filter(([key]) => !isCounter(spendParts(key).kind))) as T;
 
+/** What the GM typed over an Armor Class. A player reads a character's number from the server and no creature's. */
+const withoutTypedAc = <T extends { typedAc?: number } | null>(row: T): T => {
+  if (row?.typedAc === undefined) return row;
+  const seen = { ...row };
+  delete seen.typedAc;
+  return seen;
+};
+
 /** A board has no empty list of notices, as in `replaceEffects`. */
 function boardEffects(effects: EffectsState): EffectsState {
   const { followUps, ...rest } = withoutCreatureUses(effects);
@@ -16,14 +24,14 @@ function boardEffects(effects: EffectsState): EffectsState {
 }
 
 /** The board without that, and without what a creature's use could still do to whoever is under its effect. */
-export const playerState = ({ spends, effects, ...state }: DnD5eEncounterState): DnD5eEncounterState =>
-  ({ ...state, ...(spends && { spends: withoutCounters(spends) }), ...(effects && { effects: boardEffects(effects) }) });
+export const playerState = ({ spends, effects, entityStates, ...state }: DnD5eEncounterState): DnD5eEncounterState =>
+  ({ ...state, entityStates: entityStates.map(withoutTypedAc), ...(spends && { spends: withoutCounters(spends) }), ...(effects && { effects: boardEffects(effects) }) });
 
 /** The same operation when it holds nothing of that, so that everybody gets one message. */
 export function playerOperation(operation: EncounterOperation): EncounterOperation {
   let changed = false;
   const appliedEvents = (operation.appliedEvents as DnD5eEncounterEvent[]).flatMap((event): DnD5eEncounterEvent[] => {
-    if (event.type === "setSpend" && isCounter(event.values.kind)) {
+    if (event.type === "setArmorClass" || event.type === "setSpend" && isCounter(event.values.kind)) {
       changed = true;
       return [];
     }
@@ -40,6 +48,10 @@ export function playerOperation(operation: EncounterOperation): EncounterOperati
         if (before === change.before && after === change.after) return change;
         changed = true;
         return { ...change, before, after };
+      }
+      if (change.scope === "entity" && (change.before?.typedAc ?? change.after?.typedAc) !== undefined) {
+        changed = true;
+        return { ...change, before: withoutTypedAc(change.before), after: withoutTypedAc(change.after) } as typeof change;
       }
       if (change.scope !== "spends" || !Object.keys({ ...change.before, ...change.after }).some(key => isCounter(spendParts(key).kind))) return change;
       changed = true;

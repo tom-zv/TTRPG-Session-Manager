@@ -241,9 +241,9 @@ function boardRequest(req: Request) {
   };
 }
 
-async function getRosterArmor(req: Request, res: Response, next: NextFunction) {
+async function getNumbers(req: Request, res: Response, next: NextFunction) {
   try {
-    res.status(200).json(await boardSheetsService.readArmor(boardRequest(req)));
+    res.status(200).json(await boardSheetsService.readNumbers(boardRequest(req)));
   } catch (error) {
     next(error);
   }
@@ -354,7 +354,7 @@ export default {
   duplicateEncounter,
   getDamagePreview,
   getReactions,
-  getRosterArmor,
+  getNumbers,
   getAllEncounterSummaries,
   updateEncounter,
   deleteEncounter,

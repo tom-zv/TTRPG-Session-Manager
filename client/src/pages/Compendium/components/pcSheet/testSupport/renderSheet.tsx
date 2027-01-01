@@ -47,6 +47,8 @@ export type RenderSheetOptions = {
   /** Answers a re-read; a returned sheet replaces the displayed one, as a host's read would. */
   refresh?: (current: PcSheet) => Promise<PcSheet | void> | PcSheet | void;
   rollDie?: (sides: number) => number;
+  /** Whether the host lets the reader change what is worn. */
+  editsInventory?: boolean;
   /** App providers, e.g. a signed-in `user` and `campaigns` for catalog lookups. */
   providers?: ProviderOptions;
 };
@@ -81,6 +83,17 @@ export function renderSheet(ui: ReactNode | ((adapter: PcSheetAdapter) => ReactN
         sheet,
         context: sheet.context,
         role: options.role ?? "owner",
+        inventoryEdit: options.editsInventory ? {
+          viewer: { userId: 1, isGm: false, campaignId: 1 },
+          save: async ({ items, expectedRevision }) => {
+            const revision = (expectedRevision ?? 0) + 1;
+            // The server reads the rules of each row anew. No save carries them.
+            const rulesOf = (rowId?: string) => latest.current.inventory.items.find(row => row.rowId === rowId)?.rules;
+            const next = reprojectSheet(latest.current, { inventory: items.map((item, index) => ({ ...item, rowId: item.rowId ?? `new-${index}`, rules: rulesOf(item.rowId) })), revisions: { ...latest.current.revisions, inventory: revision } });
+            settle({ kind: "ok", sheet: next });
+            return next.inventory;
+          },
+        } : undefined,
         run: async command => {
           recorder.runs.push(command);
           return settle(await (options.run ? options.run(command, latest.current) : applyLocally(latest.current, command)));

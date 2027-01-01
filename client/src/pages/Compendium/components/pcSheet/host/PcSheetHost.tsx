@@ -1,4 +1,5 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import type { DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { SheetActionContext } from "src/app/contexts/SheetActionContext.js";
 import type { UsePick } from "src/pages/EncounterManager/components/dnd5e/Shared/UseAction/useDraft.js";
@@ -128,8 +129,17 @@ export function PcSheetHost(props: PcSheetHostProps) {
       if (props.mayLeave) props.mayLeave(open);
       else open();
     } : undefined;
+  const inventoryEdit = canWrite ? {
+    viewer: scope.viewer,
+    save: async (replacement: DnD5eInventoryReplacement) => {
+      const saved = await saveInventory.mutateAsync({ replacement, scope });
+      // The save is stored by now; a failed reread shows as the sheet's own error.
+      await query.refresh().catch(() => undefined);
+      return saved;
+    },
+  } : undefined;
   const adapter: PcSheetAdapter | undefined = sheet && context ? {
-    sheet, context, role: viewerRole, useInEncounter: launch, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
+    sheet, context, role: viewerRole, useInEncounter: launch, inventoryEdit, run: query.run, saveBuild: query.saveBuild, latest: query.latest, refresh: query.refresh,
   } : undefined;
 
   // A Retry that goes away while it has focus hands it on: to a Retry still offered, or to what the read brought.
@@ -218,15 +228,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
                             onFocusChange={focus => onTabChange("features", focus)}
                           />
                         ),
-                        gear: <GearTab layout={layout} inventoryEdit={canWrite ? {
-                          viewer: scope.viewer,
-                          save: async replacement => {
-                            const saved = await saveInventory.mutateAsync({ replacement, scope });
-                            // The save is stored by now; a failed reread shows as the sheet's own error.
-                            await query.refresh().catch(() => undefined);
-                            return saved;
-                          },
-                        } : undefined} />,
+                        gear: <GearTab layout={layout} inventoryEdit={inventoryEdit} />,
                       }}
                     />
                   </CatalogSpellPreviews>

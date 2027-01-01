@@ -324,7 +324,7 @@ function CombatSheet({ controller, onUse, viewer, place, wasOpen, onEndSlot, onA
                   tab={tab}
                   onTabChange={(next, target) => setNav({ id: entity.instanceId, tab: next, focus: target })}
                   turnMarks={<TurnMarks controller={controller} member={entity} />}
-                  quickVitals={boardQuickVitals(entity, binding.adapter.sheet, encounterId)}
+                  quickVitals={boardQuickVitals(entity)}
                   identitySwitch={openable.length > 1 ? identity => (
                     <SheetSwitcher openable={openable} open={entity} activeIds={controller.activeIds} disabled={!controller.sheetAdmitted} phone
                       onSwitch={sheetRoute.switchTo} tabOf={id => id === entity.instanceId ? tab : place.current.get(id)?.tab}>{identity}</SheetSwitcher>

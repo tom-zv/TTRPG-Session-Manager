@@ -14,6 +14,13 @@ export type GearInventoryEdit = {
   save: (replacement: DnD5eInventoryReplacement) => Promise<DnD5eInventory>;
 };
 
+export function inventoryErrorMessage(error: unknown): string {
+  if (error instanceof InventoryConflictError) {
+    return "Inventory changed elsewhere. Review the updated list and try again.";
+  }
+  return error instanceof Error ? error.message : "Could not save inventory.";
+}
+
 type ListChange = (items: DnD5eInventory["items"]) => DnD5eInventoryItem[];
 
 export type InventoryWriter = {

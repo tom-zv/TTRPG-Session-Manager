@@ -79,7 +79,7 @@ const CASTS: Record<string, { level: number; concentration?: true; castingTime?:
   ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: {} }] } } },
 };
 const NAMES = Object.keys(CASTS);
-const idOf = (name: string) => NAMES.indexOf(name) + 1;
+export const idOf = (name: string) => NAMES.indexOf(name) + 1;
 const spellOf = (name: string): Spell => {
   const { level, concentration = false, castingTime = "1 action", cast = { steps: [] } } = CASTS[name];
   return { id: idOf(name), name, source: "TEST", level, school: "evocation", ritual: false, concentration, castingTime, castingUnit: castingTime.slice(2) as Spell["castingUnit"],
@@ -257,10 +257,10 @@ export async function choose(user: User, form: Region, ...names: string[]) {
   const done = form.queryByRole("button", { name: "Done" });
   if (done) await user.click(done);
 }
-export async function review(user: User) {
+export async function review(user: User, name = "Fireball") {
   await user.click(await screen.findByRole("button", { name: /pending/i }));
-  await user.click(await screen.findByRole("button", { name: /Review · .*Fireball/ }));
-  return formOf("Fireball");
+  await user.click(await screen.findByRole("button", { name: new RegExp(`Review · .*${name}`) }));
+  return formOf(name);
 }
 export const mark = (form: Region, target: string, label: string) => within(form.getByRole("group", { name: `Result for ${target}` })).getByRole("button", { name: label });
 export const buttons = (form: Region) => form.getAllByRole("button").map((button: HTMLElement) => button.getAttribute("aria-label") ?? button.textContent);

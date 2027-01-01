@@ -726,6 +726,11 @@
   min-height: var(--control-h-lg);
 }
 
+/* The Armor Class opens from inside a line of text. */
+.playerHeader h2 + span button {
+  min-height: 0;
+}
+
 /* Conditions and Inspiration as one quiet line that wraps, ahead of the reading page. */
 .playerStatus {
   display: flex;

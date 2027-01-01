@@ -6,6 +6,7 @@ import { creatureRules, TRAIT_SECTION } from "shared/domain/encounters/dnd5e/use
 import { listedSpell, listedSpells, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import type { UsePick } from "../../Shared/UseAction/useDraft.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
+import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
@@ -55,7 +56,7 @@ export function CreatureReader({ entity, turnMarks, onOpenDamage, onUse }: {
         </div>
       </header>
       <div className={styles.vitals}>
-        <span>AC <b>{formatAc(entity)}</b></span>
+        <span>AC <b>{entity.armorCard ? <ArmorValue ac={entity.ac} card={entity.armorCard} /> : formatAc(entity)}</b></span>
         <span>HP <b>{entity.currentHp} / {entity.maxHp}</b>{entity.tempHp > 0 && <em> +{entity.tempHp} temp</em>}</span>
         {!pc && <span>Speed <b>{formatSpeedLine(entity)}</b></span>}
         {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}

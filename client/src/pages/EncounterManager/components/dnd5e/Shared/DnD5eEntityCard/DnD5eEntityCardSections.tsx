@@ -1,3 +1,4 @@
+import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import React, { createContext, useContext, useMemo } from "react";
 import type {
@@ -68,11 +69,11 @@ export const EntityHeader = ({ entity }: { entity: DnD5eEntityDetails | DnD5eEnt
 );
 
 /** A PC's speed is calculated on its sheet, which this block does not have; the stored one leaves out features and gear. */
-export const StatSummary: React.FC<EntitySectionProps> = ({ entity }) => {
+export const StatSummary: React.FC<{ entity: DnD5eEntityDetails | DnD5eEntity }> = ({ entity }) => {
   return (
     <div className={styles.statline}>
       <div className={styles.statlineRow}>
-        <StatItem label="AC" value={formatAc(entity)} />
+        <StatItem label="AC" value={"armorCard" in entity && entity.armorCard ? <ArmorValue ac={entity.ac} card={entity.armorCard} /> : formatAc(entity)} />
         <StatItem label="HP" value={formatHp(entity)} />
       </div>
       <div className={styles.statlineRow}>
@@ -189,7 +190,7 @@ const sectionTexts = (entity: DnD5eEntityDetails, sections: EntityCardSection[])
 
 type StatItemProps = {
   label: string;
-  value: string;
+  value: React.ReactNode;
 };
 
 const StatItem: React.FC<StatItemProps> = ({ label, value }) => (

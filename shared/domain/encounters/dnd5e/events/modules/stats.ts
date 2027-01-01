@@ -53,6 +53,10 @@ export const statHandlers = {
       projectBoard(state, seeded);
     }
   },
+  setArmorClass(_state, entity, event): void {
+    if (event.values.ac === null) delete entity.typedAc;
+    else entity.typedAc = event.values.ac;
+  },
   setHidden(state, entity, event): void {
     replayRosterChange(state, { type: "edit", instanceId: entity.instanceId, hidden: event.values.hidden });
   },

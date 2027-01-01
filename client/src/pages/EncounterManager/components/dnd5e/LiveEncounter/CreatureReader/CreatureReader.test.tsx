@@ -227,11 +227,12 @@ test("tactical reasoning is available only from the GM reader and stays off init
 });
 
 test("the reader shows the printed AC, speed and initiative, and keeps the running HP", async () => {
-  board(true, "creature", {
+  const user = board(true, "creature", {
     printedDetails: { ac: "15 (17 with shield)", hp: "40", speed: "30 ft., fly 60 ft. (moth form only)", initiative: "+9", gear: "Longbow", cr: "10 (XP 2,950)" },
   });
   const host = await screen.findByRole("region", { name: "Combatant reader" });
-  await within(host).findByText("15 (17 with shield)");
+  await user.click(await within(host).findByRole("button", { name: /^Armor Class \d+$/ }));
+  expect(screen.getByText("Printed: 15 (17 with shield)")).toBeVisible();
   expect(host).toHaveTextContent("Speed 30 ft., fly 60 ft. (moth form only)");
   expect(host).toHaveTextContent("Initiative +9");
   expect(host).toHaveTextContent(/HP 6 \/ \d+/);

@@ -4,6 +4,7 @@ import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCom
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { UsePick } from "src/pages/EncounterManager/components/dnd5e/Shared/UseAction/useDraft.js";
+import type { GearInventoryEdit } from "./gear/useInventoryWriter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
 /** The build/Story save input: step 01's revisioned build save. */
@@ -91,6 +92,8 @@ export type PcSheetAdapter = {
   retired?: (note: string) => void;
   /** One sheet command (resource spend/restore, HP outside binding, inspiration, rest, preparation, attunement, coins, consume). */
   run(command: PcSheetCommand): Promise<PcCommandOutcome>;
+  /** The whole list of Gear, for the shield that Armor Class takes up or puts away. Absent while nothing may be saved. */
+  inventoryEdit?: GearInventoryEdit;
   /** Build/Story edit with the expected build revision. */
   saveBuild(change: PcBuildChange): Promise<PcCommandOutcome>;
   /** The newest canonical sheet, which can be ahead of the rendered `sheet` right after a write. */

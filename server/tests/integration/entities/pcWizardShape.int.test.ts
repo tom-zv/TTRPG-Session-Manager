@@ -1,3 +1,4 @@
+import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
 import { describe, expect, test } from "vitest";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
 import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
@@ -151,17 +152,21 @@ describe.skipIf(!hasWizard)("Shape-Shifter on the player's bound combatant", () 
   test("public armor follows the chosen copy alone across a hit, expiry, player Undo and a new read", async () => {
     const app = await setup();
     const { apply, correct, board, encounterId } = await wizardEncounter(app, true);
-    const armor = async () => (await asToken(app.http.get("/api/dnd5e/encounters/" + encounterId + "/roster-armor"),
-      app.owner.token).query({ campaignId: app.campaign.id }).expect(200)).body.armor;
-    expect(await armor()).toEqual([]);
+    const armor = async () => ((await asToken(app.http.get("/api/dnd5e/encounters/" + encounterId + "/numbers"),
+      app.owner.token).query({ campaignId: app.campaign.id }).expect(200)).body as EncounterNumbers).members.map(row => [row.instanceId, row.ac, row.card?.base.source]);
+    const made = async () => { const { total, base } = (await app.read()).calculated.ac.card; return [total, base.source]; };
+    const own = await made();
+    const unchanged = [[0, ...own], [1, ...own]];
+    expect(await armor()).toEqual(unchanged);
     expect(await apply(change(await app.read(), app.beasts.Wolf))).toEqual({ success: true });
-    const current = await app.read();
-    const shown = [{ instanceId: 0, ac: current.calculated.ac.total }];
+    const wolf = await made();
+    expect(wolf).not.toEqual(own);
+    const shown = [[0, ...wolf], [1, ...own]];
     expect(await armor()).toEqual(shown);
     await board.send(damage(0, 2));
     expect(await armor()).toEqual(shown);
     expect(await apply(release(await app.read()))).toEqual({ success: true });
-    expect(await armor()).toEqual([]);
+    expect(await armor()).toEqual(unchanged);
     await correct();
     expect(await armor()).toEqual(shown);
     expect((await app.read()).vitals.tempHp).toBe(9);

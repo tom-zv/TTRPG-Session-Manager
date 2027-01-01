@@ -1,6 +1,6 @@
 import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
-import type { EncounterArmor } from "shared/DTO/encounterArmor.js";
-import { readRosterArmor } from "src/services/encounters/dnd5e/damageDefenses.js";
+import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
+import { readRosterNumbers } from "src/services/encounters/dnd5e/damageDefenses.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 import { canRead, type PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readNamedReactions } from "src/api/pcSheets/pcSheetService.js";
@@ -46,14 +46,14 @@ async function readReactions(request: BoardRequest): Promise<EncounterReactions>
   });
 }
 
-async function readArmor(request: BoardRequest): Promise<EncounterArmor> {
+async function readNumbers(request: BoardRequest): Promise<EncounterNumbers> {
   const { user, campaignId, encounterId } = request;
   return withReadSnapshot(dnd5ePool, async db => {
     await assertBoardAccess(db, request);
     const board = await getSnapshot(encounterId, db);
     if (!board) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
-    return readRosterArmor(db, board, { isGm: Boolean(user.is_gm), userId: user.id, campaignId });
+    return readRosterNumbers(db, board, { isGm: Boolean(user.is_gm), userId: user.id, campaignId });
   });
 }
 
-export default { readReactions, readArmor };
+export default { readReactions, readNumbers };

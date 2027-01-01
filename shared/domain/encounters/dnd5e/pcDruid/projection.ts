@@ -15,13 +15,6 @@ import { druidSpellEffects, druidSpellOwners } from "./spells.js";
 
 type Calculate = typeof import("../pcSheet.js").calculatePcSheet;
 
-/** A different body or gear left on the ground can change the
- * bound combatant's AC while the original template and other copies stay put. */
-export function druidArmor(sheet: PcSheet) {
-  const state = sheet.play.druid;
-  return sheet.calculated.druidForm || state?.dropped?.length ? sheet.calculated.ac.total : undefined;
-}
-
 export function druidForm(state: PcDruidPlay) {
   const form = state.shape?.form;
   if (form === "fluid") return fluidSnapshot(state);

@@ -6,6 +6,7 @@ import { conditionText } from "shared/domain/dnd5e/useRulesText.js";
 import { dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
@@ -67,12 +68,14 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const notes = first ? form.notes.filter(note => note.step === row.step && note.instanceId === row.target) : [];
   const refused = first && form.refusedAt === row.target ? form.stored.refused : undefined;
   const member = form.memberOf(row.target);
+  const sentAc = form.proposal?.seenAc?.[row.target];
   const held = member && form.board.hpDisplay(member) === "exact" ? member.tempHp : 0;
   const replaceable = resolved?.tempHp, ruling = form.rulingOf(row);
 
   return <div className={s.recipient} role="group" aria-label={name}>
     <div className={s.targetLine}>
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
+        {attack && isGm && member && <span>AC <ArmorValue ac={member.ac} card={member.armorCard} />{sentAc !== undefined && sentAc !== member.ac && ` now, ${sentAc} when sent`}</span>}
         {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}
         {save && test?.kind === "save" && test.ability === "dex" && results.some(result => result.kind === "damage" && result.half) && member && <Evasion viewer={form.board.viewer} member={member} />}</div>
       {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>

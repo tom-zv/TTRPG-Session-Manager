@@ -12,6 +12,8 @@ import {
   lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
+import { armorChangesNow, type BoardArmorChange } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
+import { readBoardArmor } from "./boardArmor.js";
 import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { restoreCompanions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
@@ -30,7 +32,7 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { isSpent } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { druidChange, restoreDruidState, type DruidChange } from "./history/druidHistory.js";
 import { afterDruidVitals, afterLiveVitals, borrowsBody } from "shared/domain/encounters/dnd5e/pcDruid/recovery.js";
-import { activeWizardForm, afterWizardVitals } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
+import { afterWizardVitals } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 
 interface LivePc {
   campaignId: number;
@@ -76,16 +78,9 @@ function combatProjection(snapshot: Pick<DnD5eEncounterState, "spends">, instanc
   return { conditions, deathSaveSuccesses, deathSaveFailures, ...(isStable(instance) && { stable: true as const }), reactionSpent: isSpent(snapshot, instance, "reaction"), isConcentrating };
 }
 
-/** Only the body and equipment in use can change the visible armor of a copy already on the board. */
-function boardArmor(row: PcSheetRow) {
-  const { shape, dropped } = row.play?.druid ?? {};
-  const form = row.build && row.play && activeWizardForm(row.build, row.play);
-  return [(shape || dropped?.length) && [row.binding, shape, dropped], form?.at];
-}
-
-/** Read the actual recipient's board HP and conditions, even when the same template has several copies. */
+/** Read the actual recipient's board HP and conditions, even when the same template has several copies. `armor`: named for whoever reads it. */
 export function livePcAuthority(
-  snapshot: Pick<DnD5eEncounterState, "id" | "version" | "spends">, instance: DnD5eEntityState, play: PcPlayState | null,
+  snapshot: Pick<DnD5eEncounterState, "id" | "version" | "spends">, instance: DnD5eEntityState, play: PcPlayState | null, armor: BoardArmorChange[],
 ): Extract<PcSheetAuthority, { kind: "live" }> {
   return {
     kind: "live", encounterId: snapshot.id, instanceId: instance.instanceId, operationVersion: snapshot.version,
@@ -96,6 +91,7 @@ export function livePcAuthority(
     combat: {
       ...combatProjection(snapshot, instance),
       conditions: instance.conditions?.filter(condition => condition.carry === undefined) ?? null,
+      armor, ...(instance.typedAc !== undefined && { typedAc: instance.typedAc }),
     },
   };
 }
@@ -103,7 +99,7 @@ export function livePcAuthority(
 export async function projectPcAuthority({ connection, entityId, viewer, row }: {
   connection: SqlExecutor;
   entityId: number;
-  viewer: { campaignId: number; isGm: boolean };
+  viewer: { campaignId: number; isGm: boolean; userId?: number };
   row: PcSheetRow;
 }): Promise<{ authority: PcSheetAuthority; liveActions: boolean }> {
   const live = await readLivePc(connection, entityId, row);
@@ -112,7 +108,8 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
   if (live.campaignId !== viewer.campaignId || ((instance.hidden || instance.inReserve) && !viewer.isGm)) {
     return { authority: { kind: "other-scope" }, liveActions: false };
   }
-  const authority = livePcAuthority(snapshot, instance, row.play);
+  const armor = await readBoardArmor(connection, snapshot, viewer);
+  const authority = livePcAuthority(snapshot, instance, row.play, armor(instance.instanceId));
   return {
     authority: {
       ...authority,
@@ -731,8 +728,7 @@ export class PcEncounterAuthority {
         await storePcBinding(db, entityId, row.binding, row.playRevision, { initialized: true });
       }
       if (row.playRevision !== original.playRevision || this.written.has(entityId)) {
-        const armor = !sameJson(boardArmor(original), boardArmor(row)) && (row.binding ?? original.binding);
-        sheetChanges.push({ entityId, reason: "sheet", ...(armor && { armor }) });
+        sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }
       if (next && row.binding?.encounterId === this.boardId && this.selection === this.boardId && pc.live) {
@@ -740,7 +736,8 @@ export class PcEncounterAuthority {
         const previous = pc.live.instance;
         if (!instance) continue;
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
-          instance.inReserve !== previous.inReserve ? "sheet" :
+          instance.inReserve !== previous.inReserve || instance.typedAc !== previous.typedAc ||
+          !sameJson(armorChangesNow(next.effects, instance.instanceId), armorChangesNow(pc.live.snapshot.effects, instance.instanceId)) ? "sheet" :
           sameJson(combatProjection(next, instance), combatProjection(pc.live.snapshot, previous)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";

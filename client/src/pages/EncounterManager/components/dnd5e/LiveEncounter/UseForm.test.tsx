@@ -9,7 +9,7 @@ import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js
 import { reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { RUN, PC, pc, GOBLIN, ORC, blocks, board, buttons, choose, copy, fireball, formOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
+import { RUN, PC, pc, GOBLIN, ORC, blocks, board, buttons, choose, copy, fireball, formOf, idOf, mark, open, requests, review, sheet, socket, spending, table, trained, type, used, useSpell } from "./useFormHarness.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -113,6 +113,24 @@ test("the GM adds a target, marks all at once, corrects one and reads 29, 14 and
   expect(Object.fromEntries(used()[0].intent.rows.map(row => [row.target.instanceId, row.outcome]))).toEqual({ [GOBLIN]: "landed", [ORC]: "resisted", [PC]: "resisted" });
   expect(used()[0].defenses!.map(({ facts }) => facts.targetId).toSorted()).toEqual([PC, GOBLIN, ORC]);
   expect(table.commands).toEqual([]);
+});
+
+test("beside an attack the GM reads each target's Armor Class and the one it was sent against, and a player neither", async () => {
+  const player = open("phone");
+  const own = await useSpell(player.user, "Scorching Ray");
+  await choose(player.user, own, "Goblin");
+  expect(own.queryByText(/^AC/)).toBeNull();
+  player.view.unmount();
+
+  const ray = { step: 0, target: copy(GOBLIN) }, other = { step: 0, target: copy(ORC) };
+  const source = { kind: "spell", sourceId: "book" as never, entryId: "Scorching Ray" as never, spell: { id: idOf("Scorching Ray"), revision: 1 } } as const;
+  table.proposals = [fireball({ name: "Scorching Ray", dc: undefined, castLevel: 2, seenAc: { [GOBLIN]: pc.ac, [ORC]: pc.ac + 5 } }, { source, rows: [ray, other], totals: [],
+    payment: { kind: "cast", casting: { kind: "slot", poolId: "slot:2" as never } } })];
+  const gm = open("gm");
+  const form = await review(gm.user, "Scorching Ray");
+  expect(form.getByRole("group", { name: /^Goblin/ })).toHaveTextContent(`AC Armor Class ${pc.ac}`);
+  expect(form.getByRole("group", { name: /^Goblin/ })).not.toHaveTextContent("when sent");
+  expect(form.getByRole("group", { name: /^Orc/ })).toHaveTextContent(`${pc.ac} now, ${pc.ac + 5} when sent`);
 });
 
 test("the GM returns a request with a note, and the marks stay in the private review", async () => {

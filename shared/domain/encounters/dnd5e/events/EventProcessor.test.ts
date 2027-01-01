@@ -372,6 +372,7 @@ test("An event targeting a missing entity throws before changing the encounter."
     setConditions: { type: 'setConditions', values: { targetId: 99, conditions: [] } },
     seedPcVitals: { type: 'seedPcVitals', values: { targetId: 99, carryRevision: 0 } },
     setHidden: { type: 'setHidden', values: { targetId: 99, hidden: true } },
+    setArmorClass: { type: 'setArmorClass', values: { targetId: 99, ac: 19 } },
     stabilize: { type: 'stabilize', values: { targetId: 99 } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
     setSpend: { type: 'setSpend', values: { targetId: 99, kind: 'action', used: true } },

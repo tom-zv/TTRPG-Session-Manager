@@ -136,6 +136,7 @@ export const globalHandler = {
         delete reset.pcCarryRevision;
         delete reset.hpTypedOver;
         delete reset.exhaustion;
+        delete reset.typedAc;
         return reset;
       });
       Object.assign(state, normalizeTurns({

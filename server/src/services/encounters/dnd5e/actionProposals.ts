@@ -17,6 +17,7 @@ import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readScopedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { SqlExecutor } from "src/db.js";
 import type { ActionRun } from "./history/actionRecord.js";
+import { readArmorClasses } from "./damageDefenses.js";
 import { activeEffect, readUseRecords } from "./prepareActionUse.js";
 
 const changed = () => new HttpError(409, "This request changed. Check Pending.");
@@ -24,8 +25,8 @@ const unavailable = () => new HttpError(409, "Review the character and its curre
 
 export async function listProposals(db: SqlExecutor, run: ActionRun, viewer: PcSheetViewer): Promise<ProposalList> {
   const rows = await proposals.open(db, run, viewer.isGm ? undefined : viewer.userId);
-  return { proposals: rows.flatMap(({ requesterId: _requester, review, status, ...row }) => status === "pending" || status === "returned"
-    ? [{ ...row, status, ...(viewer.isGm && review && { review }) }] : []) };
+  return { proposals: rows.flatMap(({ requesterId: _requester, review, seenAc, status, ...row }) => status === "pending" || status === "returned"
+    ? [{ ...row, status, ...(viewer.isGm && { ...(review && { review }), ...(seenAc && { seenAc }) }) }] : []) };
 }
 
 /** Only the revision of the spell or option may have advanced since, as a use on an older one could never be applied, and the extras of a feature. */
@@ -75,9 +76,11 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   // Another level, DC or revision makes the GM's answers about another cast.
   const review = previous?.review && sameJson(previous.intent.source, intent.source) && previous.castLevel === castLevel && previous.dc === dc
     ? carryReview(previous.intent, previous.review, intent) : undefined;
+  const aimed = intent.rows.filter(row => rules.steps[row.step].test?.kind === "attack").map(row => row.target.instanceId);
+  const seenAc = aimed.length ? await readArmorClasses(db, state, viewer.campaignId, aimed) : undefined;
   return { useId, controllerRevision, intent, name, castLevel, requesterId: viewer.userId, revision: revision + 1, status: "pending",
     ...(turn && { turn: { ...turn, memberIds: state.entityStates.filter(row => row.lastStart === turn.id).map(row => row.instanceId) } }),
-    ...(dc !== undefined && { dc }), ...(review && { review }) };
+    ...(dc !== undefined && { dc }), ...(review && { review }), ...(seenAc && { seenAc }) };
 }
 
 /** The board queue and campaign lock cover these transitions and the GM's combat request alike. */

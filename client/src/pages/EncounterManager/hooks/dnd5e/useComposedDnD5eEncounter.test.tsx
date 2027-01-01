@@ -83,12 +83,12 @@ test("a player adjudicates a disguised creature's save without a made-up modifie
   expect(await modifiers(true)).toEqual(["+3"]);
 });
 
-test("roster armor follows the bound instance through refresh without writing to either template cache", async () => {
+test("the numbers of a character follow the bound instance through refresh without writing to either template cache", async () => {
   const pc = { ...mimic, role: "pc" as const, ac: 17 };
   let active = true;
   server.use(
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc] })),
-    http.get("/api/dnd5e/encounters/12/roster-armor", () => json({ version: 4, armor: active ? [{ instanceId: 0, ac: 18 }] : [] })),
+    http.get("/api/dnd5e/encounters/12/numbers", () => json({ members: [{ instanceId: 0, ac: active ? 18 : 17 }] })),
   );
   const { result, queryClient } = renderHookWithProviders(
     () => useComposedDnD5eEncounter(12, 1, false, details as Parameters<typeof useComposedDnD5eEncounter>[3]),
@@ -101,7 +101,7 @@ test("roster armor follows the bound instance through refresh without writing to
   await waitFor(() => expect(ac()).toEqual([18, 17]));
   expect(queryClient.getQueryData(ENTITY_KEYS.template(7))).toMatchObject({ ac: 17 });
   active = false;
-  await act(() => queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.rosterArmor() }));
+  await act(() => queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.numbers() }));
   await waitFor(() => expect(ac()).toEqual([17, 17]));
 });
 

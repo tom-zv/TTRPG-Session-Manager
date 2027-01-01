@@ -327,6 +327,9 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       case "setHidden":
         write.add(`hidden:${id}`);
         break;
+      case "setArmorClass":
+        write.add(`armor:${id}`);
+        break;
       case "moveToGrave": case "restoreFromGrave":
         // Placement checks even an empty graph for links to end or activate.
         read.add(event.type === "moveToGrave" ? `concentration:${id}` : `dormant:${id}`);
