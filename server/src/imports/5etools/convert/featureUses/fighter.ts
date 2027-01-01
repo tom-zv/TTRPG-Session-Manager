@@ -129,7 +129,7 @@ export const fighter: ClassUses = {
     spend("know-your-enemy", "Know Your Enemy", "know-your-enemy", "bonus action", "Learn the Immunities, Resistances and Vulnerabilities of a creature you see within 30 feet."),
   ],
   "subclassFeature:psi-powered leap|fighter|phb|psi warrior|tce|7|tce": [
-    spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your walking speed this turn. A Psionic Energy die can restore the use."),
+    spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your walking speed this turn. With no use left, a Psionic Energy die pays for the leap: spend it on the sheet and mark the Bonus Action by hand."),
   ],
   "subclassFeature:psi-powered leap|fighter|xphb|psi warrior|xphb|7|xphb": [
     spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your Speed this turn. A Psionic Energy die can restore the use."),

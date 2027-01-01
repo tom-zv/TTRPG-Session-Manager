@@ -55,6 +55,10 @@ const JOLT: FeatureUse = {
 };
 
 export const artificer: ClassUses = {
+  // The EFA printing pays through the Artificer's own panel.
+  "classFeature:flash of genius|artificer|tce|7|tce": [
+    spend("flash-of-genius", "Flash of Genius", "flash-of-genius", "reaction", "You or a creature you see within 30 feet makes an ability check or a save. Add your Intelligence modifier to the roll."),
+  ],
   "subclassFeature:guardian|artificer|tce|armorer|tce|15|tce": [
     spend("guardian", "Guardian", "guardian", "reaction", "At the end of a visible creature’s turn within 30 feet, Huge or smaller. Pull it on a failed Strength save and attack if close enough."),
   ],

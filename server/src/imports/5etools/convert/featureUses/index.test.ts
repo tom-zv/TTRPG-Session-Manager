@@ -79,20 +79,22 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
       "Deflect Attacks", // The sheet marks the reaction. Only a later redirect costs Focus.
       "Perfected Bond", // Requires a present drake.
       "One with the Word", // The Wizard panel sets spells aside as part of the payment.
-      "Flash of Genius", // Artificer reaction on EFA. The older TCE card is outside the model.
+      "classFeature:flash of genius|artificer|efa|7|efa", // The older TCE printing has no panel and pays as a use.
       // The counter pays for activation or a different benefit. The later reaction is free.
       "Storm Rune", "Spirit Totem", "Living Legend", "Noble Scion", "Mobile Flourish", "Spirits from Beyond",
+      "Shared Resilience", // Indomitable is another feature's counter, and only shared dice link across features. Paid on the sheet.
       // Alternative spell payments are recorded manually.
-      "Double Jump", "Disrupt", "Death's Master",
+      "Double Jump", "Disrupt",
+      "Death's Master", // Its targets lose their reactions. It takes none.
     ]);
     const missing = rows.filter(({ kind, key, name, content: { metadata, sections } }) =>
       (kind === "classFeature" || kind === "subclassFeature" || kind === "optionalFeature") && !key.includes("|uathemysticclass|")
       && (metadata.resources?.length || metadata.consumes?.length || metadata.uses?.some(use => use.cost)
-        || sections.some(({ text }) => /expend (?:one|a) use of (?:your )?Bardic Inspiration/i.test(text)))
+        || sections.some(({ text }) => /expend (?:one|a) use of (?:your )?(?:Bardic Inspiration|Indomitable)/i.test(text)))
       && sections.some(({ text }) => /\b(?:take a|use your|as a|using your) reaction\b/i.test(text))
       // The revised Spell Thief pays only on a successful theft, after its free reaction.
       && !metadata.uses?.some(use => use.timing === "reaction" && (use.cost || key === "subclassFeature:spell thief|rogue|xphb|arcane trickster|xphb|17|xphb"))
-      && !exceptions.has(name));
+      && !exceptions.has(name) && !exceptions.has(key));
     expect(missing.map(row => row.key)).toEqual([]);
   });
 
@@ -314,6 +316,15 @@ test.each([["PHB", 10], ["XPHB", 60]] as const)("older Valor keeps the %s Bard's
     payment: { kind: "pool", poolId: build.pools[0].id } }, { options: [{ ...option, uses: metadata.uses }] });
   if (!bound.ok) throw new Error(bound.message);
   expect(bound).toMatchObject({ ok: true, use: { rules: { effect: { duration: { kind: "minutes", count } } } } });
+});
+
+test("both ways to start Innate Sorcery share one name, which the board counts once", () => {
+  const names = ["classFeature:innate sorcery|sorcerer|xphb|1|xphb", "classFeature:sorcery incarnate|sorcerer|xphb|7|xphb"].map(key => {
+    const metadata: PcCatalogMetadata = {};
+    featureUseGrants(key, metadata);
+    return metadata.uses![0].name;
+  });
+  expect(new Set(names).size).toBe(1);
 });
 
 test("a Sorcerer spell binds at DC 14 during Innate Sorcery and 13 once it ends", () => {

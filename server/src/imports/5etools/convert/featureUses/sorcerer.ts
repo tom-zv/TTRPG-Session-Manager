@@ -5,6 +5,7 @@ import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { bond, one, spend, type ClassUses } from "./shared.js";
 
+/** Both ways to start it share one name: the board counts effects of one name once, so the DC never rises twice. */
 const innate = (key: string, name: string, cost: FeatureUse["cost"], text: string, note?: string): FeatureUse => ({
   key, name, timing: "bonus action", cost, ...(note && { note }), steps: [gives(self, effect)],
   effect: { duration: minutes(1), ...change(rollBonus("dc", 1, { only: { purpose: "spell" } })), ...remind(`Sorcerer spell attacks have Advantage.${text}`) },
@@ -153,7 +154,7 @@ export const sorcerer: ClassUses = {
   "subclassFeature:telepathic speech|sorcerer|xphb|aberrant|xphb|3|xphb": telepathy(),
   "subclassFeature:telepathic speech|sorcerer|phb|aberrant mind|tce|1|tce": telepathy({ endsWhen: ["sourceIncapacitated", "sourceDead"] }),
   "classFeature:innate sorcery|sorcerer|xphb|1|xphb": [innate("innate", "Innate Sorcery", { pool: "innate-sorcery", amount: 1 }, "")],
-  "classFeature:sorcery incarnate|sorcerer|xphb|7|xphb": [innate("innate-points", "Innate Sorcery for Sorcery Points", { pool: "sorcery-points", amount: 2 },
+  "classFeature:sorcery incarnate|sorcerer|xphb|7|xphb": [innate("innate-points", "Innate Sorcery", { pool: "sorcery-points", amount: 2 },
     " Up to two Metamagic options on each spell.", "Only with no use of Innate Sorcery left.")],
   "subclassFeature:revelation in flesh|sorcerer|xphb|aberrant|xphb|14|xphb": REVELATION,
   "subclassFeature:revelation in flesh|sorcerer|phb|aberrant mind|tce|14|tce": REVELATION,
