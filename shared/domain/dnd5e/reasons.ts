@@ -9,16 +9,21 @@ export function settledAmount<Of extends string>(amount: PlainAmount<Of>, number
   return Math.max(amount.atLeast ?? -Infinity, Math.floor(number(amount.of) * (amount.times ?? 1)));
 }
 
-/** The same thing counts once, the stronger. Different things all count. `same`: what makes two of them the same. */
-export function once<Part>(parts: readonly Part[], same: (part: Part) => unknown, amount: (part: Part) => number, lose: (part: Part, why: string) => void): Part[] {
+/**
+ * The same thing counts once, the stronger. Different things all count. `same`: what makes two of them the same. `dated`: those that
+ * stand in the order in which they began, so that of two equal ones the later counts.
+ */
+export function once<Part>(parts: readonly Part[], same: (part: Part) => unknown, amount: (part: Part) => number, lose: (part: Part, why: string) => void,
+  dated: (part: Part) => boolean): Part[] {
   const best = new Map<unknown, Part>();
   for (const part of parts) {
     const key = same(part), had = best.get(key);
     if (had === undefined) best.set(key, part);
-    else if (Math.abs(amount(part)) > Math.abs(amount(had))) {
-      lose(had, "a stronger one counts");
-      best.set(key, part);
-    } else lose(part, amount(had) === amount(part) ? "counts once" : "a stronger one counts");
+    else {
+      const more = Math.abs(amount(part)) - Math.abs(amount(had)), wins = more > 0 || more === 0 && dated(part);
+      lose(wins ? had : part, amount(had) === amount(part) ? "counts once" : more ? "a stronger one counts" : "a later one counts");
+      if (wins) best.set(key, part);
+    }
   }
   return [...best.values()];
 }

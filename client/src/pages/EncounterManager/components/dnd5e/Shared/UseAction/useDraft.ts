@@ -43,6 +43,7 @@ export interface RowDraft {
   ticked?: string[];
   /** The attack of the target that an effect on a weapon means. */
   attack?: string;
+  item?: number;
   ruling?: Ruling;
   /** What the board answered by itself when this was filled in, from its HP or as nobody rolls. */
   known?: UseOutcome;
@@ -337,7 +338,7 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
       if (value && part.types && !part.damageType) problem ??= `Choose the damage type of ${part.source}.`;
       return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value, ...(part.key !== undefined && { from: part.key }), ...(part.result !== undefined && { result: part.result }) }];
     }) : undefined;
-    return { step: row.step, target: memberOf(row.target)!, ...(outcome && { outcome }), ...(row.attack && asksWeapon(row) && { attack: row.attack }), ...(results.length && { results }), ...(extra?.length && { extra }) };
+    return { step: row.step, target: memberOf(row.target)!, ...(outcome && { outcome }), ...(row.attack && asksWeapon(row) && { attack: row.attack, ...(row.item !== undefined && { item: row.item }) }), ...(results.length && { results }), ...(extra?.length && { extra }) };
   });
   const addedFrom: Answers["addedFrom"] = [];
   const added = use.added.flatMap((group, index): AddedResult[] => {
@@ -421,7 +422,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),
-    rows: rows.map(({ step, target, outcome, attack, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome, ...(attack && { attack }),
+    rows: rows.map(({ step, target, outcome, attack, item, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome, ...(attack && { attack }), ...(item !== undefined && { item }),
       ...(results && { results: Object.fromEntries(results.map(({ result, amount, damageType, applies, replace, ends }) => [result, { ...typed(amount), damageType, applies, replace, ends }])) }),
       ...extrasOf(extra),
       ...(finalDamage !== undefined && { ruling: { text: String(finalDamage) } }) })),

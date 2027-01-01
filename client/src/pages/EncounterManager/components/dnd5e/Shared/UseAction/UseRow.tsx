@@ -32,10 +32,11 @@ function Evasion({ viewer, member }: { viewer: Board["viewer"]; member: DnD5eEnt
 }
 
 /** Which weapon of a character the effect is on. Somebody who may not read that sheet leaves it open, and it is then a line on each of them. */
-function WeaponPick({ viewer, member, name, value, change }: { viewer: Board["viewer"]; member?: DnD5eEntity; name: string; value?: string; change: (attack?: string) => void }) {
+function WeaponPick({ viewer, member, name, value, change }: { viewer: Board["viewer"]; member?: DnD5eEntity; name: string; value?: string; change: (attack?: string, item?: number) => void }) {
   const { data } = usePcSheet(viewer, member?.templateId ?? null, { enabled: member?.role === "pc" });
   const weapons = data?.calculated.attacks.filter(({ id, roll }) => roll.kind === "attack" && !isPcUnarmedStrike(id)) ?? [];
-  return weapons.length === 0 ? null : <label className={s.choices}>Weapon <select aria-label={`Weapon of ${name}`} value={value ?? ""} onChange={event => change(event.target.value || undefined)}>
+  return weapons.length === 0 ? null : <label className={s.choices}>Weapon <select aria-label={`Weapon of ${name}`} value={value ?? ""} onChange={({ target: { value } }) =>
+    change(value || undefined, data?.inventory.items.find(({ rowId }) => value === `item:${rowId}`)?.itemId)}>
     <option value="">Not said</option>
     {weapons.map(({ id, name: weapon }) => <option key={id} value={id}>{weapon}</option>)}
   </select></label>;
@@ -180,7 +181,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       {part.types && <TypeSelect name={`${part.source} type for ${name}`} types={part.types} value={part.damageType} change={damageType => changeReady(part.key, { damageType })} />}
     </AmountLine>)}
     {lowered.map(count => <p key={count.key} className={s.hint}>{count.source}: take {hitAmountText(count.amount)} off the damage.</p>)}
-    {asksWeapon && <WeaponPick viewer={form.board.viewer} member={member} name={name} value={row.attack} change={attack => change({ attack })} />}
+    {asksWeapon && <WeaponPick viewer={form.board.viewer} member={member} name={name} value={row.attack} change={(attack, item) => change({ attack, item })} />}
     {form.answerMoved(row) && <p className={s.warn} role="alert">{test?.kind === "hp" ? "Its Hit Points" : "Its conditions"} changed since this was filled in. Mark it again.</p>}
     {(attack || first) && (told?.ruling || ruling || adjusting && isGm && !!resolved?.damage.length) && <AmountLine label="Final damage" name={`Final damage for ${name}`} note="after your ruling"
       value={ruling} change={text => form.edit({ rows: use.rows.map(entry => ruled.includes(entry) ? { ...entry, ruling: text ? { text } : undefined } : entry) })} />}

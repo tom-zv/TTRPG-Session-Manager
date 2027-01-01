@@ -125,7 +125,7 @@ export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQues
   for (const part of parts) if (!gives(part)) lose(part.reason, "gives nothing");
   // One of a group, one shield, and each thing once.
   const added = once(parts.filter(part => part.reason.worn !== "armor" && gives(part)),
-    ({ reason, rows }) => rows[0].group ?? reason.worn ?? (reason.id === undefined ? rows : `id:${reason.id}`), ({ amount }) => amount, ({ reason }, why) => lose(reason, why));
+    ({ reason, rows }) => rows[0].group ?? reason.worn ?? (reason.id === undefined ? rows : `id:${reason.id}`), ({ amount }) => amount, ({ reason }, why) => lose(reason, why), ({ reason }) => !!reason.running);
 
   // A typed total holds what the sheet adds already, so only whole totals can be compared.
   const onSheet = sum(added.filter(({ reason }) => !reason.running).map(({ amount }) => amount));

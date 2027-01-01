@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { ArmorChange } from "shared/domain/dnd5e/statChange.js";
+import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
 import { state } from "../testSupport.js";
 import { changeEffects } from "./applications.js";
 import { armorChangesNow, creatureArmor } from "./armorNow.js";
@@ -24,6 +25,14 @@ test("an effect raises the creatures it is on and nobody else", () => {
 test("the same thing from two creatures counts once", () => {
   const effects = give(give(none, 0, "Priest — Shield of Faith", add(2)), 2, "Acolyte — Shield of Faith", add(2));
   expect(creatureArmor(ogre(11, ""), armorChangesNow(effects, 1)).total).toBe(13);
+});
+
+test("two parts of one spell count once, and two spells both", () => {
+  const guise = (effects: typeof none, source: number, key: string) => changeEffects(effects, start, { type: "apply", source, part: { key, name: key }, targets: [{ instanceId: 1 }], preset: leftPreset({ name: "Guise", category: "Spell", concentration: true },
+    { duration: { kind: "manual" }, variants: ["Lower", "Upper"].map(name => ({ key: name, name, rules: { changes: [add(2)] } })) }, key)! })!;
+  const total = (effects: typeof none) => creatureArmor(ogre(11, ""), armorChangesNow(effects, 1)).total;
+  const both = guise(guise(none, 0, "Lower"), 2, "Upper");
+  expect([total(both), total(give(both, 3, "Haste", add(2)))]).toEqual([13, 15]);
 });
 
 test("a creature's printed line says whether it wears armor or a shield", () => {

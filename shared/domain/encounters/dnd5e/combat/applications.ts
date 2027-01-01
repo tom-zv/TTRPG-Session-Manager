@@ -37,7 +37,7 @@ export type EffectChange =
       /** The part of a spell that `preset` is. Its name already says so. */
       part?: EffectSnapshot["variant"]; variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
       replaces?: HeldConcentration; endsWith?: number; useId?: number;
-      targets: { instanceId: number; overrides?: EffectOverrides; attack?: string }[] }
+      targets: { instanceId: number; overrides?: EffectOverrides; attack?: string; item?: number }[] }
   | (ApplicationEdit & { type: "edit"; source?: ApplicationSource; overrides?: EffectOverrides;
       concentration?: ConcentrationChoice; replaces?: HeldConcentration; refresh?: boolean })
   | (ApplicationEdit & { type: "recipient"; recipientId: number; overrides: EffectOverrides; refresh?: boolean })
@@ -476,7 +476,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }), ...(active && { active }), ...(endsWith !== undefined && { endsWith }), ...(useId !== undefined && { useId }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
-      recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId, ...(target.attack !== undefined && { attack: target.attack }),
+      recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId, ...(target.attack !== undefined && { attack: target.attack }), ...(target.item !== undefined && { item: target.item }),
         overrides: structuredClone(definedOverrides(target.overrides ?? {})) })),
     };
     dropSourceTiming(app, overrides);

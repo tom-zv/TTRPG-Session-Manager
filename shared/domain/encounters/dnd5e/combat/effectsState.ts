@@ -48,6 +48,8 @@ export interface EffectRecipient {
   overrides: EffectOverrides;
   /** Which of its attacks an effect on a weapon means, by its ID on the sheet. */
   attack?: string;
+  /** The item that this weapon was then. */
+  item?: number;
   /** Absent inherits the shared clock. Null explicitly selects manual duration. */
   clock?: EffectClock | null;
 }

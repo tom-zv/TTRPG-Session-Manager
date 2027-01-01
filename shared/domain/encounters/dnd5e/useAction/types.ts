@@ -97,6 +97,8 @@ export interface UseRow {
   outcome?: UseOutcome;
   /** Which attack of the target an effect on a weapon means, by its ID on the sheet. Absent: nobody said. */
   attack?: string;
+  /** The item behind that attack, as the sheet has it linked. */
+  item?: number;
   /** What this row has of its own, by index in the step's results. */
   results?: UseRowResult[];
   /** Damage from something else that comes with it, such as a class feature. */

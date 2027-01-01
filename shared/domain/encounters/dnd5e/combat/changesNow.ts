@@ -4,7 +4,7 @@ import { recipientEffect } from "./applications.js";
 import type { EffectApplication, EffectsState } from "./effectsState.js";
 
 /** What an effect on the board changes about a creature's numbers. `id`: the same effect twice counts once. */
-export interface BoardChange<Row extends StatChange = StatChange> extends Pick<HitReason, "source" | "attack" | "on"> {
+export interface BoardChange<Row extends StatChange = StatChange> extends Pick<HitReason, "source" | "attack" | "item" | "on"> {
   id: string;
   rows: Row[];
 }
@@ -22,8 +22,11 @@ const shown = (row: StatChange, text: (stored: string) => string): StatChange =>
   ...row, ...(row.when && { when: text(row.when) }), ...(typeof row.amount === "object" && "ask" in row.amount && { amount: { ask: text(row.amount.ask) } }),
 };
 
-/** Two creatures can give the same thing. Its name follows theirs. */
-const sameAs = ({ snapshot: { name } }: EffectApplication) => `effect:${name.split(" — ").at(-1)!.trim().toLowerCase()}`;
+/** Two creatures can give the same thing, and two printings or another part of it are still the same. The name follows that of its giver, and the part follows the name. */
+function sameAs({ snapshot: { name, variant } }: EffectApplication) {
+  const part = variant && `: ${variant.name}`, whole = part && name.endsWith(part) ? name.slice(0, -part.length) : name;
+  return `effect:${whole.split(" — ").at(-1)!.trim().toLowerCase()}`;
+}
 
 const isForCaster = (row: StatChange) => isHitChange(row) && row.of === "caster";
 const countsInNumber = (row: StatChange) => isArmorChange(row) || isHitChange(row);
@@ -42,7 +45,7 @@ export function changesNow(
     const { name, text } = readerOf(app);
     const change = (all: StatChange[]) => ({ source: name, id: sameAs(app), rows: all.map(row => shown(row, text)) });
     return [
-      ...(own.length ? [{ ...change(own), ...(recipient.attack !== undefined && { attack: recipient.attack }) }] : []),
+      ...(own.length ? [{ ...change(own), ...(recipient.attack !== undefined && { attack: recipient.attack }), ...(recipient.item !== undefined && { item: recipient.item }) }] : []),
       ...(on === undefined ? [] : [{ ...change(given), on: { id: recipient.instanceId, name: on } }]),
     ];
   }));

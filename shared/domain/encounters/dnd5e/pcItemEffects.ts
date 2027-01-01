@@ -221,7 +221,7 @@ export function suggestedAttacks(
     const damage = dice || fixed
       ? { ...(dice ? { dice: { count: Number(dice[1] || 1), sides: Number(dice[2]) } } : {}), ...(fixed ? { flat: fixed } : {}), ability } as const
       : { expression: `${weapon.damage.dice}${signed(abilities[ability])}` };
-    return [{ with: weaponKinds(row), reasons: use.styles, attack: {
+    return [{ with: weaponKinds(row), row, reasons: use.styles, attack: {
       id: `item:${row.rowId}` as PcAttackId, name: row.name, timing: "action",
       roll: { kind: "attack", ability, proficient: dedicated.has(row.rowId) || isTrained(build.training.weapons, row) },
       damage: [{ type: weapon.damage.type ?? "", ...damage }],
@@ -433,13 +433,13 @@ function weaponsInHand(
     const row = source?.rules?.weapon && source;
     const kinds = pcAttackKinds(saved, row);
     // Its item is gone, or its row is linked to another: nothing of the row is this attack's.
-    if (saved.followsItem !== undefined && !source) return { attack: saved, with: kinds, items: pcItemHits(modifiers, rows).filter(({ attack }) => attack !== saved.id) };
+    if (saved.followsItem !== undefined && !source) return { attack: saved, with: kinds, row: null, items: pcItemHits(modifiers, rows).filter(({ attack }) => attack !== saved.id) };
     const useBy = (held: ReadonlySet<PcWeaponRule>) => row && pcWeaponUse(row, rows, held, unarmored, martialArtsDie, dedicated);
     const use = useBy(rules);
     const follows = saved.followsItem !== undefined;
     const attack = follows && use && saved.roll.kind === "attack" ? { ...saved, notes: withStyleNotes(saved.notes, useBy(plain)!.notes, use.notes) } : saved;
     const plainly = (own: PcAttack, pactBonus = false): PcPlainAttack => ({
-      attack: own, with: kinds, reasons: [...use?.styles ?? [], ...pactBonus ? [pcPactWeaponHit(saved.id)] : []], ...(!follows && { complete: true as const }),
+      attack: own, with: kinds, ...(saved.id.startsWith("item:") && { row: source ?? null }), reasons: [...use?.styles ?? [], ...pactBonus ? [pcPactWeaponHit(saved.id)] : []], ...(!follows && { complete: true as const }),
     });
     const magicIntelligence = infusedIntelligence(picks, attack.id, rules);
     const markable = canBePactWeapon(attack) && isPcAttackAtHand(attack, rows);

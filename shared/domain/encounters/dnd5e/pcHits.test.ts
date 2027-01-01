@@ -2,6 +2,12 @@ import { describe, expect, test } from "vitest";
 import type { PcAttack, PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import { weaponBonus, type HitChange } from "shared/domain/dnd5e/statChange.js";
+import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
+import { changeEffects } from "./combat/applications.js";
+import { changesNow } from "./combat/changesNow.js";
+import { normalizeEffects } from "./combat/legacyConditions.js";
+import { normalizeRoster } from "./combat/roster.js";
+import { state } from "./testSupport.js";
 import { pcChangeMark } from "./pcVitals.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "./pcSheet.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -80,5 +86,32 @@ describe("the card of an attack", () => {
     const [bow] = calculate([bracers], { attacks: [typed] }).attacks;
     expect(bow.damageValues[0].expression).toBe("1d8+2");
     expect(bow.damageCard?.calls).toMatchObject([{ source: "Bracers", amount: 2, when: "with a ranged weapon" }]);
+  });
+});
+
+describe("an effect on one weapon", () => {
+  const start = normalizeRoster(state(4)), blade = { id: 5, name: "Elemental Weapon", concentration: true };
+  const enchant = (type: string) => ({ name: type, key: type, rules: { changes: [...weaponBonus(1, 0), damage({ count: 1, sides: 4 }, { ...mine, type })] } });
+  const put = (effects: ReturnType<typeof normalizeEffects>, source: number, type: string, row: PcInventoryRow) => changeEffects(effects, start, { type: "apply", source, part: { key: type, name: type },
+    preset: leftPreset({ ...blade, category: "Spell" }, { duration: { kind: "manual" }, variants: ["fire", "cold"].map(enchant) }, type)!, targets: [{ instanceId: 1, attack: `item:${row.rowId}`, item: row.itemId }] })!;
+  const sheetOf = (effects: ReturnType<typeof normalizeEffects>, items: PcInventoryRow[], attacks: PcAttack[] = []) =>
+    calculatePcSheet(entity, { ...initialPcBuild(entity), attacks }, initialPcPlayState(), items, { board: { changes: changesNow(effects, 1) } });
+
+  test("of two casts of one spell the later counts, whatever part of it each one is", () => {
+    const longsword = gear("Longsword"), once = put(normalizeEffects(start), 0, "fire", longsword);
+    const [attack] = sheetOf(put(once, 2, "cold", longsword), [longsword]).suggestedAttacks;
+    expect(attack).toMatchObject({ rollValue: 6, damageValues: [{ expression: "1d8+3", type: "slashing" }, { expression: "1d4", type: "cold" }],
+      attackCard: { lost: [{ source: "Elemental Weapon: fire", why: "counts once" }] } });
+    const [other, twice] = sheetOf(put(once, 2, "cold", dagger), [longsword, dagger]).suggestedAttacks;
+    expect([other, twice].map(({ rollValue, damageValues }) => [rollValue, damageValues[1].type])).toEqual([[6, "fire"], [6, "cold"]]);
+  });
+
+  test("does not follow its Gear row to another item, and a reader who may not know the item still has it", () => {
+    const longsword = gear("Blade"), on = put(normalizeEffects(start), 0, "fire", longsword), [{ stored }] = calculate([longsword]).suggestedAttacks;
+    const bonus = (items: PcInventoryRow[]) => sheetOf(on, items, [stored]).attacks[0].rollValue;
+    const updated = (row: PcInventoryRow) => sheetOf(on, [row], [{ ...stored, followsItem: row.itemId }]).attacks[0].rollValue;
+    const relinked = { ...longsword, itemId: dagger.itemId };
+    expect([bonus([longsword]), updated(relinked), bonus([relinked]), bonus([])]).toEqual([6, 5, 5, 5]);
+    expect(sheetOf(on, [{ ...longsword, itemId: undefined }]).suggestedAttacks[0].rollValue).toBe(6);
   });
 });

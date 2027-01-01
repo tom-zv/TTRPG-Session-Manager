@@ -19,6 +19,8 @@ export interface PcPlainAttack {
   /** What the items do, where that is not what they do for the other attacks. */
   items?: readonly HitReason[];
   with: readonly AttackKind[];
+  /** Its Gear row, or null where that is gone. Absent: it is no attack of an item. */
+  row?: PcInventoryRow | null;
   /** Its numbers were written when the sheet knew its item and the held style, so they hold both. */
   complete?: true;
 }
@@ -103,10 +105,10 @@ export interface PcSharedHits { items: readonly HitReason[]; others: readonly Hi
 export const saidCard = <Card extends Pick<AttackCard, "counts" | "calls" | "lost">>(card: Card | undefined) => card && (card.counts.length || card.calls.length || card.lost.length) ? card : undefined;
 
 /** The numbers of one attack, with why where anything changes them. A spell's attack roll is the spell's own. */
-export function pcAttackNumbers({ attack, reasons = [], items, with: kinds, complete }: PcPlainAttack, shared: PcSharedHits, context: PcHitContext, cantripMultiplier = 1) {
+export function pcAttackNumbers({ attack, reasons = [], items, with: kinds, row, complete }: PcPlainAttack, shared: PcSharedHits, context: PcHitContext, cantripMultiplier = 1) {
   const { roll } = attack;
   const question = (typed: HitQuestion["attack"]["typed"]): HitQuestion => ({
-    attack: { id: roll.kind === "spell" ? spellAttackId(roll.sourceId, roll.spellId) : attack.id, with: kinds, abilities: roll.kind === "attack" ? [roll.ability] : [], typed },
+    attack: { id: roll.kind === "spell" ? spellAttackId(roll.sourceId, roll.spellId) : attack.id, with: kinds, ...(row !== undefined && { item: row && row.itemId }), abilities: roll.kind === "attack" ? [roll.ability] : [], typed },
     reasons: [...reasons, ...items ?? shared.items, ...shared.others], number: numberOf(context),
   });
   const typed = complete && "numbers";

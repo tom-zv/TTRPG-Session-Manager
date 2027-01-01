@@ -24,6 +24,8 @@ export interface HitReason extends HitHolder {
   rows: readonly StatChange[];
   /** The attack that "this weapon" means. Absent: nobody has picked one. */
   attack?: string;
+  /** The item that this weapon was then. With another in its place the attack is another weapon. */
+  item?: number;
   /** No stored attack ever held any of it, but a typed total stands for it. */
   later?: true;
   /** The board adds it. A number typed on the attack does not stand for it. */
@@ -35,6 +37,8 @@ export interface HitReason extends HitHolder {
 export interface HitQuestion {
   attack: {
     id: string;
+    /** The item it is made with, or null where that is gone. Absent: its reader may not know. */
+    item?: number | null;
     /** What it is made with. Several: one of them, and nobody knows which. */
     with: readonly AttackKind[];
     /** The same for the ability that it uses. */
@@ -78,13 +82,13 @@ function among<T>(may: readonly T[], fits: (value: T) => boolean): Answer {
 }
 
 /** Does the row speak about this attack? */
-function reaches({ with: kinds, abilities, types }: HitLimits, reason: HitReason, { id, ...attack }: HitQuestion["attack"], deals: readonly (string | undefined)[]): Answer {
+function reaches({ with: kinds, abilities, types }: HitLimits, reason: HitReason, { id, item, ...attack }: HitQuestion["attack"], deals: readonly (string | undefined)[]): Answer {
   const answers: Answer[] = [];
   // A spell without an attack roll is no attack, so only what names spells reaches it.
   if (!kinds && attack.with.every(kind => kind === "spell")) return "no";
   if (kinds) {
     const listed = among(attack.with, kind => kinds.includes(kind) || kinds.includes("spell") && isSpell(kind));
-    const own = !kinds.includes("this") ? "no" : reason.attack !== undefined ? reason.attack === id ? "yes" : "no" : attack.with.some(isWeapon) ? "unknown" : "no";
+    const own = !kinds.includes("this") ? "no" : reason.attack !== undefined ? reason.attack === id && (reason.item === undefined || item === undefined || item === reason.item) ? "yes" : "no" : attack.with.some(isWeapon) ? "unknown" : "no";
     answers.push(listed === "yes" || own === "yes" ? "yes" : listed === "no" && own === "no" ? "no" : "unknown");
   }
   if (abilities) answers.push(among(attack.abilities, ability => abilities.includes(ability)));
@@ -131,7 +135,7 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
     if (counted.length) parts.push({ reason, rows: counted });
   }
   const counts = once(parts, ({ reason, rows }) => reason.id ?? rows, ({ rows }) => sum(rows.map(({ amount }) => weight(amount))),
-    ({ reason: { source } }, why) => lost.push({ source, why }));
+    ({ reason: { source } }, why) => lost.push({ source, why }), ({ reason }) => !!reason.running);
   return { calls, lost, rows: counts.flatMap(({ rows }) => rows),
     counts: counts.flatMap(({ reason: { source }, rows }) => rows.map(({ key, row, amount }): HitCount => ({ key, source, amount, ...typesOf(row) }))) };
 }

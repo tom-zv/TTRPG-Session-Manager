@@ -40,6 +40,7 @@ export interface ResolvedRow {
   target: UseMember;
   outcome?: UseOutcome;
   attack?: string;
+  item?: number;
   damage: TypedAmount[];
   finalDamage?: number;
   heal?: number | "full";
@@ -179,8 +180,8 @@ const leftEffect = (effect: UseEffect, part?: string): LeftEffect => {
 const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effects: [], ends: [] });
 
 function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: UseRow, index: number, open: OpenAnswer[]): ResolvedRow {
-  const { outcome, attack, extra = [], finalDamage } = row;
-  const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), ...(attack !== undefined && { attack }), damage: extra.flatMap(({ damageType, amount, result }) => result === undefined ? [{ damageType, amount }] : []),
+  const { outcome, attack, item, extra = [], finalDamage } = row;
+  const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), ...(attack !== undefined && { attack }), ...(item !== undefined && { item }), damage: extra.flatMap(({ damageType, amount, result }) => result === undefined ? [{ damageType, amount }] : []),
     ...(finalDamage !== undefined && { finalDamage }) };
   if (step.test && !outcome) open.push({ kind: "outcome", step: row.step, row: index });
   for (const [result, entry] of step.results.entries()) {

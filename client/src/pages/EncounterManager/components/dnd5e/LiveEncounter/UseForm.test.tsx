@@ -951,3 +951,18 @@ test("a later attack counts what changes attacks now, whatever its caster had at
   await second.user.click(bare.getByRole("button", { name: "Hit" }));
   expect(bare.queryByRole("textbox", { name: "Wand for Orc" })).toBeNull();
 });
+
+test("an effect on a weapon is sent with the attack and the item that it is now", async () => {
+  const sworn = trained([{ key: "edge", name: "Keen Edge", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, changes: [{ kind: "add", to: "damage", amount: 2, only: { with: ["this"] } }] } }]);
+  table.sheet = { ...reprojectSheet(sworn, {
+    inventory: [{ rowId: "blade", name: "Longsword", quantity: 1, equipped: true, itemId: 77, rules: { category: "melee weapon", weapon: { name: "Longsword", damage: { dice: "1d8", type: "slashing" } } } }],
+    build: { ...sworn.build, attacks: [{ id: "item:blade" as never, name: "Longsword", timing: "action", roll: { kind: "attack", ability: "str", proficient: true }, damage: [{ type: "slashing", dice: { count: 1, sides: 8 }, ability: "str" }], followsItem: 77 }] },
+  }), featureCatalog: sworn.featureCatalog };
+  const { user } = open("phone");
+  const form = await useSpell(user, "Keen Edge");
+  await user.selectOptions(await form.findByRole("combobox", { name: "Weapon of Neris Voss" }), "Longsword");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.rows).toMatchObject([{ target: copy(PC), attack: "item:blade", item: 77 }]);
+});
