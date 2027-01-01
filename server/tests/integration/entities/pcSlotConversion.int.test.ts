@@ -12,7 +12,8 @@ import { pcMonk } from 'shared/domain/encounters/dnd5e/pcMonk/grants.js';
 import { namedReactions } from 'shared/domain/encounters/dnd5e/pcPlayEntries.js';
 import { previewPcSheetCommand } from 'shared/domain/encounters/dnd5e/pcResources.js';
 import { pcSlotConversion } from 'shared/domain/encounters/dnd5e/pcSlotConversion.js';
-import { dnd5ePool } from 'src/db.js';
+import { storePcBuild } from 'src/api/pcSheets/pcSheetModel.js';
+import { dnd5ePool, withTransaction } from 'src/db.js';
 import { createPlayer } from '../../support/factories.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedWorld } from '../../support/pinnedPcCatalog.js';
@@ -301,8 +302,17 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
     [SORCERER, 'classFeature:font of magic|sorcerer|xphb|2|xphb', false], [SORCERER_2014, 'classFeature:flexible casting|sorcerer|phb|2|phb', false],
     [SORCERER, 'classFeature:font of magic|sorcerer|xphb|2|xphb', true],
   ])('%s: Update links %s added by hand to the one class that holds it (two hold it: %s)', async (key, feature, second) => {
-    const { levels, sorcerer, records, load, catalog, read, save, command, run, refused, toSlot, count } = await world(['sorcerer'], [], { [feature]: { metadata: {} } }, key === SORCERER_2014);
-    const five = await levels(sorcerer(5, key), ...(second ? [{ ...sorcerer(5, key), id: 'second' as PcClassId }] : []));
+    const { id: entityId, levels, sorcerer, records, load, catalog, read, save, command, run, refused, toSlot, count } = await world(['sorcerer'], [], { [feature]: { metadata: {} } }, key === SORCERER_2014);
+    let five = await levels(sorcerer(5, key));
+    if (second) {
+      // Only a character saved before duplicate classes were refused can have two potential owners.
+      const twin = { ...five.build.classes[0], id: 'second' as PcClassId };
+      const history = five.build.levels!;
+      const pair = { ...five.build, classes: [...five.build.classes, twin],
+        levels: [...history, ...history.map(row => ({ ...row, level: row.level + history.length, classId: twin.id }))] };
+      await withTransaction(dnd5ePool, db => storePcBuild(db, entityId, pair, five.revisions.build + 1));
+      five = await read();
+    }
     const option = (await catalog()).byKey.get(feature)!;
     const { revisions } = (await save({ expectedRevision: five.revisions.build, build: { ...five.build, features: five.build.features.filter(entry => entry.source.catalogId !== option.id) } }).expect(200)).body as PcSheet;
     const plain = await read();

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
+import type { PcEligibilityPage } from 'shared/DTO/pcCatalog/eligibility.js';
 import type { PcCatalogOptionDetail, PcCatalogPage } from 'shared/DTO/pcCatalog/types.js';
 import type { PcBuild, PcClassId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
@@ -348,7 +349,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
     expect((await made.unchanged()).after.build.classes[0].subclass?.catalogId).toBe(evoker.id);
   });
 
-  test('prerequisites read the borrowed subclass, and the Death Knight is not a Paladin for them', async () => {
+  test('a Death Knight meets revised Paladin and borrowed oath prerequisites at level 3', async () => {
     const made = await world(OATHS());
     const [knight, paladin] = [await made.classOption('Death Knight', 'WoW'), await made.classOption('Paladin', 'XPHB')];
     const vengeance = await made.subclassOf('Oath of Vengeance', paladin);
@@ -359,14 +360,17 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
         [JSON.stringify([{ requires: [], clauses: [{ kind: 'level', minimum: 3, ...required }] }]), feat.id]);
       return feat;
     };
-    const oath = await gated('Needs the oath', { subclass: { name: 'Vengeance', source: 'XPHB' } });
-    const asPaladin = await gated('Needs a Paladin', { class: { name: 'Paladin', source: 'XPHB' } });
+    const needsPaladin = { class: { name: 'Paladin', source: 'XPHB' } };
+    const oath = await gated('Needs the oath', { ...needsPaladin, subclass: { name: 'Vengeance', source: 'XPHB' } });
+    const other = await gated('Needs another oath', { ...needsPaladin, subclass: { name: 'Devotion', source: 'XPHB' } });
+    const asPaladin = await gated('Needs a Paladin', needsPaladin);
     const response = await asToken(createHttpAgent().post(`/api/dnd5e/pc-options/eligible?campaignId=${made.campaign.id}`), made.owner.token).send({
       kind: 'feat', includeUnmet: true,
       classes: [{ id: ID, level: 3, catalogId: knight.id, subclassId: vengeance.id }],
     });
     expect(response.status).toBe(200);
-    expect((response.body as { unmetIds: number[] }).unmetIds).not.toContain(oath.id);
-    expect((response.body as { unmetIds: number[] }).unmetIds).toContain(asPaladin.id);
+    const page = response.body as PcEligibilityPage;
+    expect(page.rows.map(row => row.id)).toEqual(expect.arrayContaining([oath.id, asPaladin.id]));
+    expect(page.unmetIds).toEqual([other.id]);
   });
 });
