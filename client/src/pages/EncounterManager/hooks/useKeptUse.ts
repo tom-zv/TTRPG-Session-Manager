@@ -23,8 +23,8 @@ function read(key: string): KeptUse[] {
 }
 
 /** What was not sent, by whether it comes back: a use does, any other action does not. */
-export function sortUnsent({ draft, held }: Drafts) {
-  const unsent = [draft, held].filter(value => value && !value.pending && !value.unconfirmed);
+export function sortUnsent({ draft, held }: Drafts, connectionLost: boolean) {
+  const unsent = [connectionLost && draft?.unsent ? undefined : draft, held].filter(value => value && !value.pending && !value.unconfirmed);
   return { returns: unsent.some(value => value?.use?.pick), drops: unsent.some(value => !value?.use?.pick) };
 }
 

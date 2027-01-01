@@ -254,9 +254,11 @@ export const withoutSuggestion = (editor: Editor): Editor => editor.pick?.sugges
  * What the player entered stays, so that a second request says what the first one did. A choice that cannot stay is
  * remembered in `again`, and nothing is sent before it was made once more.
  */
-export function retireDraft(draft: Draft | undefined): Draft | undefined {
+export function retireDraft(draft: Draft | undefined, connectionLost = false): Draft | undefined {
   if (!draft || draft.pending) return draft;
-  if (!draft.unconfirmed) return undefined;
+  // Apply found a dead connection before the disconnect arrived. Keep the promised inputs,
+  // stripping private details as for an unanswered hit. Losing control still cancels it.
+  if (!draft.unconfirmed && !(connectionLost && draft.unsent)) return undefined;
   const { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened } = draft;
   // Clearing temporary HP is a choice about the balance too.
   const lost = ids.filter(id => draft.choices?.[id]?.use || action === "setTempHp" && parseAmount(input, true) === 0
@@ -266,7 +268,7 @@ export function retireDraft(draft: Draft | undefined): Draft | undefined {
   // Enough to check the reply, without the sheet or anything private.
   const use = draft.use?.submitted && (draft.use.pick ? { ...newDraft(), useId: draft.use.useId, submitted: draft.use.submitted } : draft.use);
   const kept: Draft = { action, use, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened,
-    dirty: true, failed: true, unconfirmed: true, again, damage: entered(draft.damage), choices: skips(draft.choices),
+    dirty: true, failed: true, unconfirmed: draft.unconfirmed, unsent: draft.unsent, again, damage: entered(draft.damage), choices: skips(draft.choices),
     before: before && draft.before && (Object.keys(before) as (keyof Before)[]).every(key => before[key] === draft.before![key]) ? draft.before : before,
     effect: draft.effect && withoutSuggestion(draft.effect) };
   const same = (Object.keys(draft) as (keyof Draft)[]).every(key => draft[key] === undefined || draft[key] === kept[key] || key === "origin");

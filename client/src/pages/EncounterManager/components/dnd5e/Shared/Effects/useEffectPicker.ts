@@ -135,7 +135,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
   const userId = currentUser?.id ?? 0;
   const player = isPlayerBoard && !controller.checkingRun && !isHistory && !hideHpActions && !isBootstrapping;
   const playerTargets = useCombatTargets({
-    player: { turnName: controller.activeEntityName },
+    player: { turnName: controller.activeEntityName, connectionLost },
     scope: controller.boardScope, active: controller.sheetRoute.boardActive && !covered,
     turn: encounter && !isBootstrapping && !controller.checkingRun ? controller.board?.turnGeneration : undefined,
     members: player ? orderedEntities.filter(canAdjustHpOf) : undefined,
@@ -153,10 +153,11 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
   // A player who loses control of the combatant they acted as keeps no draft that could come back. Without a board
   // nothing is known about it. A dropped connection retires what was not sent too, and what was set aside. A use of
   // those is put back once the board was read again, on the way a reload of the page takes. Nothing is sent by itself.
-  // A send without an answer stays: it may have applied, and its draft still has to be checked.
+  // Apply on an expired connection keeps the open draft. A send without an answer stays: it may have applied, and its draft still has to be checked.
   const controlLost = isPlayerBoard && !!encounter && !isHistory && !isBootstrapping && !controller.checkingRun && hideHpActions;
   const retiring = !gone && playerTargets.retirable && (isPlayerBoard && !isHistory && connectionLost ? "connection" : controlLost ? "control" : undefined);
-  const { unsent } = playerTargets, sorted = sortUnsent(playerTargets), returns = retiring === "connection" && sorted.returns, drops = returns && sorted.drops;
+  const sorted = sortUnsent(playerTargets, connectionLost);
+  const unsent = sorted.returns || sorted.drops, returns = retiring === "connection" && sorted.returns, drops = returns && sorted.drops;
   /** With `drops`, something else was canceled then. */
   const [away, setAway] = useState<{ drops: boolean }>();
   const noteRetired = controller.noteRetired;

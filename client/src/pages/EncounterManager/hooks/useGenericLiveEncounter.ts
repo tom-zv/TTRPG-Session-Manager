@@ -264,10 +264,12 @@ export function useGenericLiveEncounter<
       ownOperations.current.delete(requestId);
 
       if (!ack.success) {
+        unsentRef.current = "unsent" in ack && !!ack.unsent;
         unconfirmedRef.current = "unconfirmed" in ack;
         ledger?.refused(requestId, unconfirmedRef.current);
         const error = unconfirmedRef.current ? UNCONFIRMED_ACTION : ack.error;
-        setCommandError(error);
+        if (unsentRef.current) setLifecycleError(error);
+        else setCommandError(error);
         throw new Error(error);
       }
 

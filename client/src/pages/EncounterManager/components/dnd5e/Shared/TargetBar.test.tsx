@@ -731,6 +731,20 @@ test.each(["direct", "rejoin"])("a %s reset retires staged copies even without o
   expect(requests()).toHaveLength(0);
 });
 
+test("the first Apply after a sleeping phone missed its ping keeps the hit without sending it", async () => {
+  const user = await board();
+  button("Seren").focus();
+  await user.keyboard(" ");
+  await user.click(button("Damage"));
+  await user.keyboard("5");
+  await ready();
+  Object.assign(socket().io, { engine: { _hasPingExpired: () => true } });
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(0);
+  expect(screen.getByText("Not sent. The connection was down. Your draft is kept.")).toBeVisible();
+  expect(amount()).toHaveValue("5");
+});
+
 test.each(["timeout", "disconnect", "refusal"])("a hit that ends in a %s keeps its draft for review and says what is known", async kind => {
   const user = await board();
   button("Seren").focus();

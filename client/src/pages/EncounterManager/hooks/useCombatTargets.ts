@@ -53,7 +53,7 @@ type Options = {
     advancing: boolean;
   };
   /** What a player may read about the turn. A player's board is one without `gm`. */
-  player?: { turnName: string };
+  player?: { turnName: string; connectionLost?: boolean };
   scope: string;
   turn?: number;
   active?: boolean;
@@ -629,14 +629,12 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
      * That one stays, because it may have applied and still has to be checked.
      */
     retire: () => {
-      setDraft(retireDraft);
+      setDraft(value => retireDraft(value, player?.connectionLost));
       setHeld(retireDraft);
       setBoard(empty);
     },
     /** Something would go with `retire`. */
-    retirable: retireDraft(draft) !== draft || retireDraft(held) !== held || board.ids.length > 0,
-    /** Something the player worked on and never sent would go. */
-    unsent: [draft, held].some(value => value && !value.pending && !value.unconfirmed),
+    retirable: retireDraft(draft, player?.connectionLost) !== draft || retireDraft(held) !== held || board.ids.length > 0,
     revoke: () => {
       setDraft(undefined);
       setHeld(undefined);

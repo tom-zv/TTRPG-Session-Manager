@@ -66,6 +66,8 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
       this.callbacks.onError?.(error);
     };
     this.handleDisconnect = () => {
+      // A transport that opened but closed before namespace sign-in emits disconnect, not reconnect_error.
+      if (this.sawDisconnect) this.handleReconnectError();
       this.sawDisconnect = true;
       this.callbacks.onDisconnect?.();
     };
@@ -143,9 +145,13 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
   async sendMessage<TAck extends { success: boolean } = SocketAck>(
     messageType: EncounterSocketEvents,
     request?: EncounterSocketRequest<TEvent>
-  ): Promise<TAck | Unconfirmed | { success: false; error: string }> {
+  ): Promise<TAck | Unconfirmed | { success: false; error: string; unsent?: true }> {
     if (this.disposed) {
       return { success: false, error: "Encounter socket service is disposed" };
+    }
+    // After sleep Socket.IO would buffer the request and flush it before the next join.
+    if (messageType === EncounterSocketEvents.REQUEST && (!this.socket.connected || this.socket.io.engine?._hasPingExpired())) {
+      return { success: false, error: "Not sent. The connection was down.", unsent: true };
     }
 
     return new Promise((resolve) => {

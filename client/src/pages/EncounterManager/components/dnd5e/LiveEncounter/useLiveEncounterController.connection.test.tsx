@@ -121,6 +121,21 @@ test("after five failed tries the board offers a Reconnect that stays until the 
   expect(result.current.reconnect).toBeUndefined();
 });
 
+test("losing the transport mid-handshake counts toward the same five tries as ordinary failures", async () => {
+  const { result } = renderController();
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  act(() => {
+    socket().serverDisconnect();
+    // A failed transport open reports both errors. It is still only one try.
+    socket().serverEmit("connect_error", new Error("transport error"));
+    socket().serverEmitManager("reconnect_error");
+    for (let i = 0; i < 3; i++) socket().serverDisconnect();
+  });
+  expect(result.current.reconnect).toBeUndefined();
+  act(() => socket().serverDisconnect());
+  expect(result.current.reconnect).toBeTypeOf("function");
+});
+
 test("a board whose handshake keeps being refused offers Reconnect after five", async () => {
   const { result } = renderController();
   await waitFor(() => expect(result.current.isWritable).toBe(true));

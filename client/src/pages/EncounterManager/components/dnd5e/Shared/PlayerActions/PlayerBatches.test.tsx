@@ -411,6 +411,21 @@ test.each([["Damage", true], ["Heal", false]] as const)(
     expect(sent()).toHaveLength(1);
   });
 
+test("a phone keeps the hit that Apply could not send when the missed ping leads to a reconnect", async () => {
+  const user = await board(true);
+  await open(user, "Damage", FIRST);
+  await user.keyboard("5");
+  let expired = true;
+  Object.assign(socket().io, { engine: { _hasPingExpired: () => expired } });
+  await apply(user);
+  act(() => socket().serverDisconnect("ping timeout"));
+  expired = false;
+  act(() => socket().serverConnect());
+  expect(await screen.findByText("Not sent. The connection was down. Your draft is kept.")).toBeVisible();
+  expect(amount()).toHaveValue("5");
+  expect(sent()).toHaveLength(0);
+});
+
 test.each(phones)("a dropped connection ends the waiting action too, and the reconnect brings back neither (phone %s)", async phone => {
   const user = await board(phone);
   await open(user, "Damage", ORIN, FIRST);
