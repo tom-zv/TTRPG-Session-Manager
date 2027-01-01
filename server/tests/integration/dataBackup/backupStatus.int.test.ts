@@ -49,6 +49,11 @@ test('only a GM sees the complete set age and the latest failed attempt, cleared
     const fresh = await status();
     expect(fresh.completeAgeMs).toBeLessThan(60_000);
     expect(fresh.lastFailure).toBeNull();
+    expect(fresh.sizeWarning).toBeNull();
+
+    const small = backupSetPaths(directory, new Date(Date.now() + 1000)).complete;
+    await fs.writeFile(small, 'schema only\n-- Dump completed\n');
+    expect((await status()).sizeWarning).toMatch(/under half.*Older sets are kept/);
   } finally {
     serverConfig.automaticBackupDir = original;
     await fs.rm(tmp, { recursive: true, force: true });

@@ -103,6 +103,15 @@ describe("Home backup warning", () => {
     expect(await screen.findByText(/No complete database backup was found.*Disk full/)).toBeVisible();
   });
 
+  test("a sharp size drop warns even with a fresh complete backup", async () => {
+    server.use(http.get("/api/backups/status", () => json({
+      completeAgeMs: 0, lastFailure: null, sizeWarning: "The newest backup is under half the size of the one before.",
+    })));
+    renderHome();
+    expect(await screen.findByText(/under half/)).toBeVisible();
+    expect(screen.queryByText(/No complete database backup/)).toBeNull();
+  });
+
   test("a player never requests the GM's backup status", async () => {
     const read = vi.fn(() => json({ completeAgeMs: 3 * day, lastFailure: failure }));
     server.use(http.get("/api/backups/status", read));

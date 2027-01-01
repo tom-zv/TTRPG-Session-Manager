@@ -105,14 +105,20 @@ function BackupWarning({ userId }: { userId: number }) {
   });
   if (query.isError) return <div role="status" className={styles.backupWarning}>Could not check database backups.</div>;
   if (!query.data || !isFreshRead(query)) return null;
-  const { completeAgeMs, lastFailure } = query.data;
-  if (completeAgeMs === null ? !lastFailure : completeAgeMs <= 2 * DAY_MS) return null;
+  const { completeAgeMs, lastFailure, sizeWarning } = query.data;
+  const overdue = completeAgeMs === null ? !!lastFailure : completeAgeMs > 2 * DAY_MS;
+  if (!overdue && !sizeWarning) return null;
   return (
     <div role="status" className={styles.backupWarning}>
-      {completeAgeMs === null
-        ? "No complete database backup was found."
-        : `No complete database backup for ${Math.floor(completeAgeMs / DAY_MS)} days.`}
-      {lastFailure && ` Last attempt failed: ${lastFailure.message}`}
+      {sizeWarning && <div>{sizeWarning}</div>}
+      {overdue && (
+        <div>
+          {completeAgeMs === null
+            ? "No complete database backup was found."
+            : `No complete database backup for ${Math.floor(completeAgeMs / DAY_MS)} days.`}
+          {lastFailure && ` Last attempt failed: ${lastFailure.message}`}
+        </div>
+      )}
     </div>
   );
 }

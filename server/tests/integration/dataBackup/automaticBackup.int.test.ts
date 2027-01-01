@@ -23,11 +23,14 @@ beforeEach(async () => {
   vi.stubEnv('TTRPG_GALLERY_DIR', path.join(directory, 'media'));
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
-afterEach(() => fs.rm(directory, { recursive: true, force: true }));
+afterEach(async () => {
+  vi.useRealTimers();
+  await fs.rm(directory, { recursive: true, force: true });
+});
 
 async function existingSet(ageHours: number): Promise<string> {
   const { complete } = backupSetPaths(directory, new Date(Date.now() - ageHours * HOUR));
-  await fs.writeFile(complete, 'an earlier set');
+  await fs.writeFile(complete, 'an earlier set\n-- Dump completed\n');
   return complete;
 }
 
@@ -129,8 +132,9 @@ describe('when a backup is due', () => {
   });
 
   test('an empty newer file neither postpones the backup nor costs a retained set', async () => {
-    const start = Math.floor(Date.now() / 1000) * 1000;
-    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    // Keep the oldest two sets within the same month so neither is a monthly checkpoint.
+    const start = Date.parse('2026-12-20T00:00:00Z');
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
     const retained = [];
     for (let days = 1; days <= 13; days++) retained.push(await existingSet(days * 24));
     const oldest = await existingSet(14 * 24);
@@ -138,13 +142,41 @@ describe('when a backup is due', () => {
     await fs.truncate(empty);
 
     expect(await backUpIfDue(directory)).toBeUndefined(); // Exactly 24 hours is still fresh.
-    now.mockReturnValue(start + 1);
+    vi.setSystemTime(start + 1);
     const saved = await backUpIfDue(directory);
 
     expect(saved).toBeDefined();
     expect(await setFiles()).toEqual([saved, ...retained]);
     expect((await fs.stat(empty)).size).toBe(0);
     await expect(fs.stat(oldest)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test.each([
+    { kind: 'complete', expected: expect.stringMatching(/auto-backup-.*\.sql$/) },
+    { kind: 'sql-only', expected: expect.objectContaining({ message: expect.stringMatching(/Gallery backup incomplete/) }) },
+  ])('a run of small $kind dumps cannot prune the pre-reset database', async ({ kind, expected }) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-20T00:00:00Z') });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const target = kind === 'complete' ? directory : path.join(directory, 'sql-only');
+    if (kind === 'sql-only') {
+      await fs.mkdir(target);
+      await fs.mkdir(path.join(directory, 'media', `cover-${'a'.repeat(64)}`), { recursive: true });
+    }
+    const good = backupSetPaths(target, new Date('2026-12-05T00:00:00Z')).complete;
+    const contents = 'campaign data'.repeat(100) + '\n-- Dump completed\n';
+    await fs.writeFile(good, contents);
+    for (let days = 2; days <= 14; days++) {
+      const file = backupSetPaths(target, new Date(Date.now() - days * 24 * HOUR)).complete;
+      await fs.writeFile(file, 'small\n-- Dump completed\n');
+    }
+    await fs.writeFile(path.join(directory, 'mysqldump'), '#!/bin/sh\necho small\necho "-- Dump completed"\n', { mode: 0o755 });
+    vi.stubEnv('PATH', directory);
+    const result = await backUpIfDue(directory).catch((error: unknown) => error);
+    expect(result).toEqual(expected);
+
+    expect(await fs.readFile(good, 'utf8')).toBe(contents);
+    expect(await listBackupSets(target)).toHaveLength(15);
+    expect(await backupStatus(directory)).toContain('under half');
   });
 
   test('two servers starting together save one set', async () => {
@@ -172,8 +204,19 @@ describe('a dump that does not finish', () => {
     const good = await existingSet(30);
     await fs.writeFile(path.join(directory, 'mysqldump'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     vi.stubEnv('PATH', directory);
-    await expect(backUpIfDue(directory)).rejects.toThrow(/nonempty file/);
+    await expect(backUpIfDue(directory)).rejects.toThrow(/empty file/);
     expect((await fs.readdir(directory)).sort()).toEqual([path.basename(good), 'mysqldump']);
+  });
+
+  test.each([false, true])('a successful exit without a closing line publishes nothing (missing picture: %s)', async missing => {
+    const good = await existingSet(30);
+    if (missing) await fs.mkdir(path.join(directory, 'media', `cover-${'a'.repeat(64)}`), { recursive: true });
+    await fs.writeFile(path.join(directory, 'mysqldump'), '#!/bin/sh\necho "CREATE TABLE half"\n', { mode: 0o755 });
+    vi.stubEnv('PATH', directory);
+    await expect(backUpIfDue(directory)).rejects.toThrow(/Dump completed/);
+    expect(await setFiles()).toEqual([good]);
+    const entries = await fs.readdir(directory, { recursive: true });
+    expect(entries.filter(file => file.endsWith('.sql') || file.endsWith('.partial'))).toEqual([path.basename(good)]);
   });
 
   test('for lack of a mysqldump program is reported, and the next attempt can still run', async () => {

@@ -8,6 +8,7 @@ import path from 'node:path';
 export interface BackupSet {
   file: string;
   takenAt: Date;
+  size: number;
 }
 
 const SET_NAME = /^auto-backup-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})\.sql$/;
@@ -28,7 +29,35 @@ async function fileNames(directory: string): Promise<string[]> {
   }
 }
 
-/** Checks names and file metadata only. The SQL inside a dump may still be unusable. */
+/** Inspect only the tail, even for a very large dump. A footer does not guarantee restorable SQL. */
+async function inspectDump(file: string): Promise<{ size: number } | { problem: string }> {
+  const stats = await fs.lstat(file);
+  if (!stats.isFile()) return { problem: 'not a regular file' };
+  if (!stats.size) return { problem: 'empty file' };
+  const handle = await fs.open(file, 'r');
+  try {
+    const tail = Buffer.alloc(Math.min(stats.size, 256));
+    const start = stats.size - tail.length;
+    const { bytesRead } = await handle.read(tail, 0, tail.length, start);
+    if (bytesRead !== tail.length) throw new Error(`Could not read the end of ${file}`);
+    const text = tail.toString('utf8').replace(/\r?\n$/, '');
+    const line = text.lastIndexOf('\n') + 1;
+    if ((line === 0 && start > 0) || !text.startsWith('-- Dump completed', line)) {
+      return { problem: 'missing final -- Dump completed line' };
+    }
+    return { size: stats.size };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Like manual dumps, never overwrite an existing name. The caller removes the partial in finally. */
+export async function publishBackupSet(partial: string, destination: string): Promise<void> {
+  const dump = await inspectDump(partial);
+  if ('problem' in dump) throw new Error(`Invalid mysqldump output: ${dump.problem}.`);
+  await fs.link(partial, destination);
+}
+
 export async function listBackupSets(directory: string, report?: (warning: string) => void): Promise<BackupSet[]> {
   const sets: BackupSet[] = [];
   for (const name of await fileNames(directory)) {
@@ -42,26 +71,53 @@ export async function listBackupSets(directory: string, report?: (warning: strin
       report?.(`Automatic backup: ignoring ${name} (invalid timestamp).`);
       continue;
     }
-    let stats;
     try {
-      stats = await fs.lstat(file);
+      const dump = await inspectDump(file);
+      if ('problem' in dump) {
+        report?.(`Automatic backup: ignoring ${name} (${dump.problem}).`);
+        continue;
+      }
+      sets.push({ file, takenAt, size: dump.size });
     } catch (error) {
-      // A concurrent prune can remove a set between readdir and lstat.
+      // A concurrent prune can remove a set during inspection.
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw error;
     }
-    if (!stats.isFile() || stats.size === 0) {
-      report?.(`Automatic backup: ignoring ${name} (${stats.isFile() ? 'empty file' : 'not a regular file'}).`);
-      continue;
-    }
-    sets.push({ file, takenAt });
   }
   return sets.sort((a, b) => b.takenAt.getTime() - a.takenAt.getTime());
 }
 
-/** Deletes complete sets past the newest `keep`. Returns the deleted files. */
+/** Replay oldest first so restarts and further small dumps cannot erase the pre-drop baseline. */
+function sizeWarning(sets: BackupSet[]): string | null {
+  let baseline = sets.at(-1);
+  if (!baseline) return null;
+  for (let i = sets.length - 2; i >= 0; i--) {
+    if (sets[i].size * 2 >= baseline.size) baseline = sets[i];
+  }
+  if (baseline === sets[0]) return null;
+  return baseline === sets[1]
+    ? 'The newest backup is under half the size of the one before. Older sets are kept. Check the database.'
+    : 'Backups are still under half their earlier size. Older sets are kept. Check the database.';
+}
+
+function monthOf(set: BackupSet): number {
+  return set.takenAt.getUTCFullYear() * 12 + set.takenAt.getUTCMonth();
+}
+
+/** Both directories keep daily history plus the last set in each of the six preceding UTC months. */
 export async function pruneBackupSets(directory: string, keep: number): Promise<string[]> {
-  const old = (await listBackupSets(directory)).slice(keep).map(set => set.file);
+  const sets = await listBackupSets(directory);
+  const warning = sizeWarning(sets);
+  if (warning) {
+    console.warn(`Automatic backup: ${warning}`);
+    return [];
+  }
+  const old: string[] = [];
+  for (let i = Math.max(1, keep); i < sets.length; i++) {
+    const month = monthOf(sets[i]);
+    if (monthOf(sets[0]) - month <= 6 && month !== monthOf(sets[i - 1])) continue;
+    old.push(sets[i].file);
+  }
   for (const file of old) await rm(file);
   return old;
 }
@@ -82,15 +138,23 @@ export function formatAge(takenAt: Date, now = new Date()): string {
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
+export async function backupHistory(directory: string, report?: (warning: string) => void) {
+  const complete = await listBackupSets(directory, report);
+  const fallback = await listBackupSets(path.join(directory, 'sql-only'), report);
+  const newest = complete[0];
+  const sqlOnly = fallback[0] && (!newest || fallback[0].takenAt > newest.takenAt) ? fallback[0] : undefined;
+  return { newest, sqlOnly, warning: sizeWarning(complete) ?? (sqlOnly ? sizeWarning(fallback) : null) };
+}
+
 export async function backupStatus(directory: string, now = new Date()): Promise<string> {
   const warnings: string[] = [];
-  const [newest] = await listBackupSets(directory, warning => warnings.push(warning));
-  const [sqlOnly] = await listBackupSets(path.join(directory, 'sql-only'));
-  if (sqlOnly && (!newest || sqlOnly.takenAt > newest.takenAt)) {
+  const { newest, sqlOnly, warning } = await backupHistory(directory, message => warnings.push(message));
+  if (warning) warnings.push(warning);
+  if (sqlOnly) {
     warnings.push(`Gallery backup incomplete. The latest database-only dump is ${sqlOnly.file}.`);
   }
   const summary = newest
-    ? `Automatic backup: newest nonempty set is ${formatAge(newest.takenAt, now)} old (${newest.file}). SQL contents unchecked.`
-    : 'Automatic backup: no nonempty set found. The server takes one when it starts.';
+    ? `Automatic backup: newest complete set is ${formatAge(newest.takenAt, now)} old (${newest.file}). SQL contents unchecked.`
+    : 'Automatic backup: no complete set found. The server takes one when it starts.';
   return [...warnings, summary].join('\n');
 }

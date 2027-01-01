@@ -1,5 +1,5 @@
 import type { BackupStatusDTO } from 'shared/DTO/dataBackup/types.js';
-import { lstat, mkdir, rename, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { backUpOriginals } from '../../api/gallery/galleryFiles.js';
 import { assets } from '../../api/gallery/galleryModel.js';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import { dbConfig, serverConfig } from '../../config/server-config.js';
 import { corePool } from '../../db.js';
 import { SCHEMAS } from '../../scripts/db/createScripts.js';
 import { acquireBackupLock, isTestDatabase, releaseBackupLock } from './backupModel.js';
-import { backupSetPaths, listBackupSets, pruneBackupSets, removePartialSets } from './backupSets.js';
+import { backupSetPaths, listBackupSets, pruneBackupSets, publishBackupSet, removePartialSets } from './backupSets.js';
 import { dumpSchemas } from './mysqldump.js';
 
 let lastFailure: BackupStatusDTO['lastFailure'] = null;
@@ -132,8 +132,6 @@ async function takeBackup(directory: string, signal: AbortSignal): Promise<strin
   console.log(`Automatic backup: saving ${SCHEMAS.join(', ')}`);
   try {
     await dumpSchemas(dbConfig, SCHEMAS, partial, signal);
-    const dump = await lstat(partial);
-    if (!dump.isFile() || dump.size === 0) throw new Error('mysqldump did not produce a nonempty file.');
     // New immutable files are published before their database rows. Reading after the dump
     // covers every original referenced by it, including during concurrent imports.
     try {
@@ -144,11 +142,11 @@ async function takeBackup(directory: string, signal: AbortSignal): Promise<strin
       const fallback = path.join(directory, 'sql-only');
       const file = path.join(fallback, path.basename(complete));
       await mkdir(fallback, { recursive: true });
-      await rename(partial, file);
+      await publishBackupSet(partial, file);
       await pruneBackupSets(fallback, SETS_KEPT);
       throw new Error(`Gallery backup incomplete. ${failureMessage(cause)}. Saved the database alone at ${file}`, { cause });
     }
-    await rename(partial, complete);
+    await publishBackupSet(partial, complete);
   } finally {
     await rm(partial, { force: true });
   }
