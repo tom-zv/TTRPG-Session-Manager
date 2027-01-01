@@ -257,3 +257,11 @@ test("the reader shows the printed AC, speed and initiative, and keeps the runni
   expect(host).toHaveTextContent("Gear: Longbow");
   expect(host).toHaveTextContent("CR 10 (XP 2,950)");
 });
+
+test("a creature without a stored passive Perception shows none when something changes its checks", () => {
+  // The server sends the empty column as null.
+  const block = { ...scout, passivePerception: null as unknown as undefined };
+  readBlock({ ...entity(), ...block, rolls: creatureRolls(block, [], 2) });
+  expect(screen.getAllByText(/Exhaustion/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/passive Perception/i)).not.toBeInTheDocument();
+});

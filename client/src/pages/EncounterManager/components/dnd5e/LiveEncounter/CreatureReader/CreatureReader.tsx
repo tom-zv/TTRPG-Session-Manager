@@ -137,7 +137,7 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
     const card = rollNumber(own, { to: "check", skill, ability }, reasons);
     if (card.counts.length || card.calls.length) skills[key] = [rollText(card), rollNotes(card)].filter(Boolean).join(" · ");
   }
-  const passivePerception = entity.passivePerception === undefined ? undefined : rollNumber(entity.passivePerception,
+  const passivePerception = entity.passivePerception == null ? undefined : rollNumber(entity.passivePerception,
     { to: "check", ability: "wis", skill: "perception", purpose: "passive" }, reasons).total;
   const lines = buildEntityInfoLines({ ...entity, skills, passivePerception });
   const info = (lower: boolean) => lines.filter(line => details.has(line.label) === lower)
