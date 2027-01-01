@@ -4,7 +4,7 @@ import { artificerPrinting, holdsArtificer } from "./artificer/rules.js";
 import { PC_DRUID_MARK } from "./pcDruid/rules.js";
 import { holdsMonk, monkPrinting } from "./pcMonk/grants.js";
 import { PALADIN_MARK } from "./pcPaladin/traits.js";
-import { demonHunterOption } from "./pcSubclasses.js";
+import { demonHunterOption, demonHunterSubclass } from "./pcSubclasses.js";
 import { isWizard } from "./pcWizard/features.js";
 
 interface ClassPrinting {
@@ -63,8 +63,9 @@ const rangerPrinting = (row: PcCatalogOptionIdentity) => demonHunterPrinting(row
     && (row.name === "Ranger" && row.source === "XPHB" || row.name === "Hunter" && row.source === "WoW");
 
 export const RANGER_MARK = PC_EFFECT_MARK + "ranger=";
+const DEMON_HUNTER_SUBCLASS = RANGER_MARK + "Demon Hunter subclass";
 export const rangerMarks = (option: PcCatalogOptionDetail): string[] =>
-  rangerPrinting(option) ? [RANGER_MARK + (demonHunterPrinting(option) ? "Demon Hunter" : option.name)] : [];
+  demonHunterSubclass(option) ? [DEMON_HUNTER_SUBCLASS] : rangerPrinting(option) ? [RANGER_MARK + (demonHunterPrinting(option) ? "Demon Hunter" : option.name)] : [];
 
 export const holdsDemonHunter = (entry: PcClass, linked?: PcCatalogOptionIdentity | null) =>
   entry.origin.applied?.includes(RANGER_MARK + "Demon Hunter")
@@ -74,7 +75,8 @@ export const holdsDemonHunter = (entry: PcClass, linked?: PcCatalogOptionIdentit
 // Earlier saves can still have a Ranger subclass from another book. A new fixed
 // link can carry just its ID until the server resolves its printing.
 export const earnsSoulFragments = (entry: PcClass, level = entry.level) =>
-  level >= 3 && (entry.subclass?.book === "WoW" || (entry.subclass?.book === undefined && entry.subclass?.catalogId !== undefined));
+  level >= 3 && (entry.subclass?.applied?.includes(DEMON_HUNTER_SUBCLASS) || entry.subclass?.book === "WoW"
+    || (entry.subclass?.book === undefined && entry.subclass?.catalogId !== undefined));
 
 /** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
 export const classPrintings: readonly ClassPrinting[] = [

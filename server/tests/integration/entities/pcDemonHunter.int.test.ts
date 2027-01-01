@@ -219,12 +219,14 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     await app.command({ kind: "spendPool", poolId: id, amount: 1, expected: third.revisions }).expect(200);
     if (edit) {
       await app.editDescription(edit);
+      if (edit === "subclass") await app.edit(app.direct.id, { source: "House" });
       for (const row of await app.previewOptions()) options.set(row.id, row);
     }
     await app.command({ kind: "refreshOrigin", originRef: `${edit ?? "subclass"}:${ID}`, expected: { build: third.revisions.build } }).expect(200);
     const updated = (await app.unchanged()).after;
     expect(updated.build.classes[0].origin.applied).toContain("effect.ranger=Demon Hunter");
     expect(fragments(updated)).toMatchObject([{ id, current: capacity - 1 }]);
+    if (edit === "subclass") await app.command({ kind: "spendPool", poolId: id, amount: 1, expected: updated.revisions }).expect(200);
     expect(spells(updated)).toEqual(spells(third));
     expect(updated.build.classes[0].subclass?.choices).toEqual(third.build.classes[0].subclass?.choices);
     if (start === "grant") await app.hide(app.direct.id);
