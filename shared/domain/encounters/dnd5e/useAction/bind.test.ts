@@ -29,6 +29,15 @@ function emptied(sheet: PcSheet): PcSheet {
   return { ...next, calculated: calculatePcSheetPreview(next) };
 }
 
+test("official marks need the quarry dialog even when marked paid, while another copy still binds", () => {
+  const sheet = pcCastingFixture("fates"), [spell] = sheet.calculated.spells;
+  const casting = paymentOptions(sheet, spell)[0].casting;
+  const mark = { sourceId: spell.sourceId, spellId: spell.id, printing: "revised" as const };
+  const use = intent(sheet, { kind: "cast", casting, marked: true });
+  expect(bindUse({ ...sheet, huntersMarks: [mark] }, use, {})).toMatchObject({ ok: false, message: expect.stringMatching(/quarry/i) });
+  expect(bindUse({ ...sheet, huntersMarks: [{ ...mark, spellId: "other" as typeof spell.id }] }, use, {}).ok).toBe(true);
+});
+
 describe("a cast that was marked before", () => {
   // Three points at once, and a slot together with the grant's own use.
   test.each([["shadow", "resource"], ["fates", "slot"]] as const)("is rehearsed with its whole cost when nothing is left: %s", (key, kind) => {

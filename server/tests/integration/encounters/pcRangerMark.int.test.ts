@@ -12,6 +12,7 @@ import { reviewed } from "../../fixtures/lifecycle.js";
 import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
 import { applied, holdSpells, hunt, mark, pool, rebuild, slot, spent, type Cast, seenSpend } from "../../support/markedHunt.js";
+import { castOf, useEvent } from "../../support/useIntent.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { ID } from "../../support/pcAcquireSetup.js";
@@ -19,6 +20,18 @@ import { sourceId, wizardBeasts, wizardWorld } from "../../support/wizard.js";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
 
 describe.skipIf(!existsSync(pinnedData))("Hunter's Mark from the bound sheet", () => {
+  test("a generic Use marked as already paid cannot bypass the quarry choice", async () => {
+    const app = await hunt();
+    const t = await app.table();
+    const { spellId, payment } = await t.free();
+    const { source } = await castOf(await app.read(), spellId);
+    const event = await useEvent(t.encounterId, { instanceId: 0, templateId: app.id }, {
+      source, payment: { kind: "cast", casting: payment, marked: true }, effect: { kind: "own" },
+      rows: [{ step: 0, target: { instanceId: t.goblin, templateId: (await t.stored()).entityStates.find(row => row.instanceId === t.goblin)!.templateId } }],
+    });
+    await t.refused(() => t.send([event], undefined, true), /quarry/);
+  });
+
   test("the free use and slots of rank 1, 3 and 5 mark the quarry for 1, 8 and 24 hours, each with one payment", async () => {
     const app = await hunt();
     const t = await app.table();

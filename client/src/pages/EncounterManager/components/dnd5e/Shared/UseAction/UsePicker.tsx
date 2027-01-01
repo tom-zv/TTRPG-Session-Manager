@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { EffectSuggestion } from "shared/DTO/effects/library.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { offeredUses, payerOf, usableRows, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { spendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -13,7 +14,7 @@ import { titleCase } from "../Effects/effectText.js";
 import type { UsePick } from "./useDraft.js";
 import s from "./UseAction.module.css";
 
-interface Entry { pick: UsePick | EffectSuggestion; name: string; detail: string }
+interface Entry { pick: UsePick | EffectSuggestion; name: string; detail: string; viaCast?: boolean }
 
 /** What a use without a time of its own takes: "1 Superiority Die". Nothing where it is free or no counter pays. */
 function costOf(sheet: PcSheet, held: HeldUse): string | undefined {
@@ -40,7 +41,7 @@ export function entriesOf(actor: DnD5eEntity, board: Board, sheet?: PcSheet): En
     ...offeredUses(sheet).map(held => { const { feature, use: { key, name, timing } } = held; return { pick: { kind: "feature", featureId: feature.id, use: key } as const, name,
       detail: [timing ? titleCase(timing) : costOf(sheet, held), feature.name !== name && feature.name].filter(Boolean).join(" · ") }; }),
     ...sheet.calculated.spells.filter(castable).toSorted((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map(({ sourceId, id, name, level }) => ({
-      pick: { kind: "spell", sourceId, entryId: id } as const, name: titleCase(name), detail: [level ? `Level ${level}` : "Cantrip", origin(sourceId)].filter(Boolean).join(" · ") })),
+      pick: { kind: "spell", sourceId, entryId: id } as const, viaCast: !!markCopy(sheet.huntersMarks, { sourceId, spellId: id }), name: titleCase(name), detail: [level ? `Level ${level}` : "Cantrip", origin(sourceId)].filter(Boolean).join(" · ") })),
     ...carriedUses(sheet).map(({ row, title, use }) => ({ pick: { kind: "item", rowId: row.rowId, use: use.key } as const, name: title,
       detail: [use.timing ? titleCase(use.timing) : "Item", title === row.name ? use.name : title === use.name && row.name, ...termsOfItemUse(use)].filter(Boolean).join(" · ") })),
     ...sheet.calculated.itemSpells.flatMap(source => source.spells.flatMap(spell => {
@@ -56,7 +57,9 @@ export function UsePicker({ entries, choose }: { entries: Entry[]; choose: (pick
   const found = entries.filter(({ name }) => name.toLowerCase().includes(query));
   return <>
     {entries.length > 6 && <div className={s.line}><input type="search" aria-label="Search actions" placeholder="Search" value={search} onChange={event => setSearch(event.target.value)} /></div>}
-    {found.map(({ pick, name, detail }) => <button key={"effect" in pick ? `effect-${pick.effect.id}` : JSON.stringify(pick)} type="button" className={s.choice} onClick={() => choose(pick)}>
+    {found.map(({ pick, name, detail, viaCast }) => viaCast
+      ? <p className={s.line} key={JSON.stringify(pick)}><strong>{name} · {detail}</strong> Open the encounter sheet → Play → Cast. Choose a quarry or “Not on the board”.</p>
+      : <button key={"effect" in pick ? `effect-${pick.effect.id}` : JSON.stringify(pick)} type="button" className={s.choice} onClick={() => choose(pick)}>
       <span className={s.identity}><strong>{name}</strong>{detail && <span>{detail}</span>}</span></button>)}
     {!found.length && <p className={s.line}>{entries.length ? "No match." : "Nothing here can be used. Record it with Damage, Heal or Effect."}</p>}
   </>;

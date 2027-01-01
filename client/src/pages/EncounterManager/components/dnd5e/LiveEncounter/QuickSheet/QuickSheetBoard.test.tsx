@@ -230,6 +230,9 @@ describe("Hunter's Mark on the board", () => {
     socket().autoAck("encounter:request", () => ({ success: true }));
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await screen.findByRole("button", { name: "Cast Hunter's Mark" });
+    expect(screen.queryByRole("button", { name: "Use in encounter: Hunter's Mark" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Use in encounter: Bless" })).toBeVisible();
     let dialog = await castDialog(user, "Hunter's Mark");
     const quarry = dialog.getByRole("combobox", { name: /Quarry/ });
     expect(quarry).toHaveFocus();

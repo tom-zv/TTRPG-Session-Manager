@@ -12,6 +12,7 @@ import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsSt
 import { endsWithMore } from "../combat/followUps.js";
 import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
 import type { DnD5eEntityDetails } from "../entity.js";
+import { markCopy } from "../pcRangerMark.js";
 import { pcBranchSelected } from "../pcBranchMarks.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { castTiming } from "../pcConcentration.js";
@@ -151,6 +152,7 @@ export const attackAddsOf = ({ attackCard }: Pick<PcSpellView, "attackCard">) =>
 function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseIntent, spell: Spell | null): Binding {
   const [copy, other] = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.entryId);
   if (!copy || other) return refuse("This spell is no longer on the sheet.");
+  if (markCopy(sheet.huntersMarks, { sourceId: copy.sourceId, spellId: copy.id })) return refuse("Use Cast on the encounter sheet to choose a quarry or say it is off the board.");
   if (source.spell && (copy.spellId !== source.spell.id || spell?.id !== source.spell.id || spell.revision !== source.spell.revision)) {
     return refuse("This spell changed in the Compendium. Open it again.");
   }

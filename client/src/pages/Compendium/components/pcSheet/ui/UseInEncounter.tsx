@@ -1,4 +1,5 @@
 import type { PcFeature, PcInventoryRow, PcInventoryRowId } from "shared/DTO/pcSheets/types.js";
+import { markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { carriedUses, type ItemCast } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
@@ -23,6 +24,8 @@ function Use({ name, pick, children }: { name: string; pick: UsePick; children: 
 export function UseInEncounter({ pick }: { pick: Extract<UsePick, { kind: "spell" }> }) {
   const { sheet, inGrave, useInEncounter } = usePcSheetAdapter();
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === pick.sourceId && entry.id === pick.entryId && castable(entry));
+  // The adjacent Cast button opens the quarry choice and owns the whole payment.
+  if (markCopy(sheet.huntersMarks, { sourceId: pick.sourceId, spellId: pick.entryId })) return null;
   return spell && useInEncounter && !inGrave ? <Use name={spell.name} pick={pick}>Use in encounter</Use> : null;
 }
 

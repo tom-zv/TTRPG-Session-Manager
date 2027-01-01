@@ -22,6 +22,7 @@ import { readEntity, type EntityCombatProfile } from "src/api/compendium/entitie
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
 import { itemPayment } from "src/api/pcSheets/itemPayments.js";
+import { huntersMarks } from "src/api/pcSheets/pcRangerMarkModel.js";
 import { publicRecall, reactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { reactionPayment } from "src/api/pcSheets/pcReactionUse.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
@@ -230,6 +231,8 @@ export async function prepareActionUse(
   const before = authority.commandRow(member);
   let resolved: ReturnType<typeof resolve> | undefined;
   const result = await commandOnLockedSheet(db, owner, member.templateId, async (sheet: PcSheet) => {
+    // Already-paid casts skip the sheet command and its quarry guard. Check their locked copy here.
+    if (intent.source.kind === "spell" && intent.payment.kind === "cast" && intent.payment.marked) sheet.huntersMarks = await huntersMarks(db, sheet.build);
     resolved = check(bindUse(sheet, intent, await readUseRecords(db, owner, intent)));
     return resolved.use.command;
   }, { row: before });
