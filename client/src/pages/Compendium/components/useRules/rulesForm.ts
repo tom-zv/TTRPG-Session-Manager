@@ -91,9 +91,17 @@ function readAdded(term: string): AddedNumber | undefined {
 
 /** "2d8 + 3 + modifier", "1d8 or 1d12" or "Wisdom modifier (at least 1)", in its parts, each at most once. Undefined when it says anything else. */
 function readRoll(text: string): Roll | undefined {
-  const lower = text.toLowerCase(), total = lower.replace(/\s*\(minimum total 1\)\s*$/, "");
-  const sum = total.replace(/,?\s*(?:\(at least 1\)|\bat least 1)\s*$/, "");
-  const roll: Roll = total !== lower ? { minimumTotal: 1 } : sum === lower ? {} : { atLeast: 1 };
+  const roll: Roll = {};
+  let sum = text.toLowerCase().trim();
+  // Keep both minimums for validation, whichever was entered last.
+  for (;;) {
+    const suffix = /,?\s*(\(minimum total 1\)|\(at least 1\)|\bat least 1)$/.exec(sum);
+    if (!suffix) break;
+    const field = suffix[1] === "(minimum total 1)" ? "minimumTotal" : "atLeast";
+    if (roll[field]) return undefined;
+    roll[field] = 1;
+    sum = sum.slice(0, suffix.index).trimEnd();
+  }
   for (const part of sum.split("+")) {
     const term = part.trim();
     const [, count, sides, or, orSides] = /^(\d*)d(\d+)(?: or (\d*)d(\d+))?$/.exec(term) ?? [];

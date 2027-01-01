@@ -99,6 +99,17 @@ test("only what a number of its holder is added to has a minimum, which is 1 and
   expect(spell.ok ? [] : spell.issues.map(issue => issue.path)).toEqual(["steps.0.results.0.amount.atLeast"]);
 });
 
+test("a minimum total of one can floor printed or explicit dice, without a second minimum", () => {
+  const path = "uses.0.steps.0.results.0.amount.minimumTotal";
+  for (const roll of [{ printed: true }, { dice: { base: 1, sides: 8 } }]) {
+    const value = { ...roll, plus: [{ of: "wis" }], minimumTotal: 1 };
+    expect(paths(amount(value))).toEqual([]);
+    expect(paths(amount({ ...value, atLeast: 1 }))).toEqual([path]);
+  }
+  expect(paths(amount({ flat: { base: 3 }, minimumTotal: 1 }))).toEqual([path]);
+  expect(paths(amount({ printed: true, minimumTotal: 2 }))).toEqual([path]);
+});
+
 test("its effect can be held by concentration, which an extra leaves to the use it goes with", () => {
   const held = { key: "veil", name: "Veil", steps: leaves.steps, effect: { duration: { kind: "manual" } }, concentration: true } satisfies FeatureUse;
   expect([paths(held), termsOfUse(held)]).toEqual([[], ["Concentration"]]);

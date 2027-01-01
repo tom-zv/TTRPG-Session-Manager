@@ -62,7 +62,7 @@ const amountsFit: Check = (value, path) => (value as unknown as FeatureUse).step
   if (!("amount" in result) || typeof result.amount !== "object") return [];
   const { printed, dice, flat, plus: added, atLeast, minimumTotal } = result.amount, here = at(at(at(at(at(path, "steps"), step), "results"), place), "amount");
   return [...when(!printed || dice === undefined && flat === undefined, here, "The printed amount takes the place of others."),
-    ...when(minimumTotal === undefined || dice !== undefined && atLeast === undefined, at(here, "minimumTotal"), "A rolled total can have one minimum."),
+    ...when(minimumTotal === undefined || (dice !== undefined || printed === true) && atLeast === undefined, at(here, "minimumTotal"), "A rolled total can have one minimum."),
     ...when(atLeast === undefined || added !== undefined, at(here, "atLeast"), "Only what a number of its holder is added to has a minimum.")];
 }));
 

@@ -92,6 +92,12 @@ test("the printed number of a feature is a word in its form, and only a feature 
 
 const healing = (text: string) => formToStep({ ...STEP_SHAPES.healing, results: [{ ...STEP_SHAPES.healing.results[0], amount: text }] });
 
+test.each(["(at least 1) (minimum total 1)", "(minimum total 1) (at least 1)"])("two minimums reach feature validation in either order: %s", suffix => {
+  const step = healing(`1d8 + Wisdom ${suffix}`);
+  const checked = validateFeatureUses([{ key: "mend", name: "Mend", steps: [step] }]);
+  expect(checked).toMatchObject({ ok: false, issues: [{ message: "A rolled total can have one minimum." }] });
+});
+
 test.each<[string, Amount, string]>([
   ["Level", { plus: [{ of: "classLevel" }] }, "class level"],
   ["1d8 + half level", { dice: { base: 1, sides: 8 }, plus: [{ of: "classLevel", times: 0.5 }] }, "1d8 + half class level"],
