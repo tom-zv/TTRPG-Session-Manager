@@ -1,3 +1,4 @@
+import { SpeedValue } from "src/pages/Compendium/components/ArmorCard/SpeedValue.js";
 import { GmReaderContext, PlayerReaderContext } from "./ui/gmReader.js";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { GiCampfire } from "react-icons/gi";
@@ -36,6 +37,8 @@ export type PcQuickVitals = {
   ac: number;
   /** What it is made of. */
   armorCard?: StatCard;
+  speeds?: PcSheet["calculated"]["speeds"];
+  speedCard?: PcSheet["calculated"]["speedCard"];
   conditions: string[];
   exhaustion: number;
   concentrating: boolean;
@@ -302,6 +305,7 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
   const combat = authority.kind === "live" ? authority.combat : undefined;
   const vitals: PcQuickVitals = quickVitals ?? {
     currentHp: sheet.vitals.currentHp, fullHp: sheet.vitals.fullHp, hpCard: sheet.vitals.hpCard, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
+    speeds: sheet.calculated.speeds, speedCard: sheet.calculated.speedCard,
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,
@@ -320,7 +324,7 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
         <p className={styles.gmLine} data-health={healthBand(vitals.currentHp, vitals.fullHp)}>
           <span>AC <b><QuickArmor vitals={vitals} /></b></span>
           <span>HP <b>{vitals.currentHp} / <FullHp fullHp={vitals.fullHp} card={vitals.hpCard} /></b>{vitals.tempHp > 0 && <em> +{vitals.tempHp} temp</em>}</span>
-          <span>Speed <b>{sheet.calculated.speeds.walk ?? 0} ft.</b></span>
+          <span>Speed <b><SpeedValue compact speeds={vitals.speeds ?? sheet.calculated.speeds} card={vitals.speedCard ?? sheet.calculated.speedCard} /></b></span>
         </p>
         {turnMarks}
         <div className={styles.statusRow}>
@@ -335,7 +339,7 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
     <header className={styles.playerHeader}>
       {(identitySwitch ?? ((identity: ReactNode) => <div>{identity}</div>))(<>
         <h2 tabIndex={-1}>{vitals.displayName ?? sheet.entity.name}{vitals.inGrave && " · Grave"}</h2>
-        <span>HP <strong>{vitals.currentHp} / <FullHp fullHp={vitals.fullHp} card={vitals.hpCard} /></strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC <QuickArmor vitals={vitals} /></span>
+        <span>HP <strong>{vitals.currentHp} / <FullHp fullHp={vitals.fullHp} card={vitals.hpCard} /></strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC <QuickArmor vitals={vitals} /> · Speed <SpeedValue compact speeds={vitals.speeds ?? sheet.calculated.speeds} card={vitals.speedCard ?? sheet.calculated.speedCard} /></span>
       </>)}
       <span className={styles.boardHint}>Change HP on the board.</span>
       {headerAction}
@@ -350,6 +354,7 @@ function PlayerStatus({ quickVitals, turnMarks }: { quickVitals?: PcQuickVitals;
   const combat = sheet.context.authority.kind === "live" ? sheet.context.authority.combat : undefined;
   const vitals = quickVitals ?? {
     currentHp: sheet.vitals.currentHp, fullHp: sheet.vitals.fullHp, hpCard: sheet.vitals.hpCard, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
+    speeds: sheet.calculated.speeds, speedCard: sheet.calculated.speedCard,
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,

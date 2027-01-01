@@ -1,3 +1,4 @@
+import { SpeedValue } from "src/pages/Compendium/components/ArmorCard/SpeedValue.js";
 import { fullHpOf } from "shared/domain/encounters/dnd5e/entity.js";
 import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalog.js";
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
@@ -67,7 +68,8 @@ export function CreatureReader({ entity, choosingUse, turnMarks, onOpenDamage, o
       <div className={styles.vitals}>
         <span>AC <b>{entity.armorCard ? <ArmorValue ac={entity.ac} card={entity.armorCard} /> : formatAc(entity)}</b></span>
         <span>HP <b>{entity.currentHp} / <FullHp fullHp={fullHpOf(entity)} card={entity.hpCard} /></b>{entity.tempHp > 0 && <em> +{entity.tempHp} temp</em>}</span>
-        {!pc && <span>Speed <b>{formatSpeedLine(entity)}</b></span>}
+        {entity.liveSpeeds ? <span>Speed <SpeedValue speeds={entity.liveSpeeds} card={entity.speedCard} printed={!pc ? formatSpeedLine(entity) : undefined} /></span>
+          : !pc && <span>Speed <b>{formatSpeedLine(entity)}</b></span>}
         {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}
       </div>
       {turnMarks && <div className={styles.turn}>{turnMarks}</div>}

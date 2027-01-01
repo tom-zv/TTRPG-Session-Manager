@@ -249,7 +249,8 @@ test("the reader shows the printed AC, speed and initiative, and keeps the runni
   const host = await screen.findByRole("region", { name: "Combatant reader" });
   await user.click(await within(host).findByRole("button", { name: /^Armor Class \d+$/ }));
   expect(screen.getByText("Printed: 15 (17 with shield)")).toBeVisible();
-  expect(host).toHaveTextContent("Speed 30 ft., fly 60 ft. (moth form only)");
+  await user.click(within(host).getByRole("button", { name: "30 ft" }));
+  expect(await screen.findByText("Printed · 30 ft., fly 60 ft. (moth form only)")).toBeVisible();
   expect(host).toHaveTextContent("Initiative +9");
   expect(host).toHaveTextContent(/HP 6 \/ \d+/);
   expect(host).toHaveTextContent("Hit Points: 40");

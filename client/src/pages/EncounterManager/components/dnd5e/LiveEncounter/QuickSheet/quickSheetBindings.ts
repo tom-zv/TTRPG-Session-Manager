@@ -60,6 +60,7 @@ export function boardQuickVitals(entity: DnD5eEntity): PcQuickVitals {
     tempHp: entity.tempHp,
     ac: entity.ac,
     armorCard: entity.armorCard,
+    speeds: entity.liveSpeeds, speedCard: entity.speedCard,
     conditions: (entity.conditions ?? []).map(condition => condition.carry ? condition.name + " · lasting" : condition.name),
     exhaustion: entity.exhaustion ?? 0,
     concentrating: entity.isConcentrating,

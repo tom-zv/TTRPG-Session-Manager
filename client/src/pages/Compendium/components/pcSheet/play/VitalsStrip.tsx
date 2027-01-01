@@ -1,3 +1,4 @@
+import { SpeedValue } from "src/pages/Compendium/components/ArmorCard/SpeedValue.js";
 import { isStable } from "shared/domain/encounters/dnd5e/entity.js";
 import { useId, useRef, useState } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
@@ -259,7 +260,7 @@ export function PlayVitals() {
           </div>
           <div className={styles.statCell}>
             <dt>Speed</dt>
-            <dd className={styles.statValue}>{calculated.speeds.walk ?? 0} ft</dd>
+            <dd className={styles.statValue}><SpeedValue compact speeds={calculated.speeds} card={calculated.speedCard} /></dd>
           </div>
         </dl>
         <InspirationToggle short />

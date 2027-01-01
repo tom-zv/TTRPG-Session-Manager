@@ -1,3 +1,4 @@
+import { SpeedValue } from "src/pages/Compendium/components/ArmorCard/SpeedValue.js";
 import { fullHpOf } from "shared/domain/encounters/dnd5e/entity.js";
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { capitalize } from "src/utils/text.js";
@@ -79,7 +80,9 @@ export const StatSummary: React.FC<{ entity: DnD5eEntityDetails | DnD5eEntity }>
         <StatItem label="HP" value={formatHp(entity)} />
       </div>
       <div className={styles.statlineRow}>
-        {entity.role !== "pc" && <StatItem label="Speed" value={formatSpeedLine(entity)} />}
+        {"liveSpeeds" in entity && entity.liveSpeeds
+          ? <StatItem label="Speed" value={<SpeedValue speeds={entity.liveSpeeds} card={entity.speedCard} printed={entity.role !== "pc" ? formatSpeedLine(entity) : undefined} />} />
+          : entity.role !== "pc" && <StatItem label="Speed" value={formatSpeedLine(entity)} />}
         <StatItem label="Initiative" value={formatInitiative(entity)} />
       </div>
       <div className={styles.statlineRow}>

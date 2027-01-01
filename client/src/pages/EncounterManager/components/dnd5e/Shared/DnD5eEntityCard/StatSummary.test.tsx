@@ -12,3 +12,10 @@ test("a player character's stat block leaves the stored speed out, since only it
   expect(render(<StatSummary entity={entity("pc")} />).container.textContent).not.toContain("Speed");
   expect(render(<StatSummary entity={entity("creature")} />).container.textContent).toContain("30 ft.");
 });
+
+test("the running character shows the server total instead of the stat block's walk", () => {
+  const running = { ...entity("pc"), liveSpeeds: { walk: 20, fly: 50 } };
+  const { container } = render(<StatSummary entity={running} />);
+  expect(container.textContent).toContain("20 ft, fly 50 ft");
+  expect(container.textContent).not.toContain("30 ft");
+});
