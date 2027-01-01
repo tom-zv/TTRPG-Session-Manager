@@ -62,6 +62,11 @@ const DICE_TABLES: Readonly<Record<string, PcCatalogDice[]>> = {
   "classFeature:primal strike|druid|xphb|7|xphb": table([7, 1, 8], [15, 2, 8]),
   // XPHB p. 158 (Foe Slayer): the Hunter's Mark die, which a WoW Demon Hunter takes too.
   "classFeature:foe slayer|ranger|xphb|20|xphb": table([20, 1, 10]),
+  "classFeature:favored foe|ranger|phb|1|tce": table([1, 1, 4], [6, 1, 6], [14, 1, 8]),
+  // Stalker's Flurry (11) raises Dreadful Strike, and Foe Slayer (20) the Hunter's Mark die that Superior Hunter's Prey deals.
+  "subclassFeature:dread ambusher|ranger|xphb|gloom stalker|xphb|3|xphb": table([3, 2, 6], [11, 2, 8]),
+  "subclassFeature:superior hunter's prey|ranger|xphb|hunter|xphb|11|xphb": table([11, 1, 6], [20, 1, 10]),
+  "subclassFeature:drake's breath|ranger|phb|drakewarden|ftd|11|ftd": table([11, 8, 6], [15, 10, 6]),
   "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": table([3, 2, 6], [10, 3, 6], [14, 4, 6]),
   "subclassFeature:halo of spores|druid|phb|spores|tce|2|tce": table([2, 1, 4], [6, 1, 6], [10, 1, 8], [14, 1, 10]),
   // The cube deals the damage of Halo of Spores, always with the second die of Symbiotic Entity, which it needs.
@@ -148,7 +153,15 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "classFeature:divine spark|cleric|xphb|2|xphb": [byClass(8, [[2, 1], [7, 2], [13, 3], [18, 4]], { plus: "wis" }), spellDc("wis")],
   "classFeature:turn undead|cleric|xphb|2|xphb": [spellDc("wis")],
   "subclassFeature:beguiling magic|bard|xphb|glamour|xphb|3|xphb": [spellDc("cha")],
+  "subclassFeature:beguiling twist|ranger|phb|fey wanderer|tce|7|tce": [spellDc("wis")],
   "subclassFeature:beguiling twist|ranger|xphb|fey wanderer|xphb|7|xphb": [spellDc("wis")],
+  "subclassFeature:drake's breath|ranger|phb|drakewarden|ftd|11|ftd": [spellDc("wis")],
+  "subclassFeature:magic-user's nemesis|ranger|phb|monster slayer|xge|11|xge": [spellDc("wis")],
+  "subclassFeature:gathered swarm|ranger|phb|swarmkeeper|tce|3|tce": [spellDc("wis")],
+  "subclassFeature:mighty swarm|ranger|phb|swarmkeeper|tce|11|tce": [spellDc("wis")],
+  "subclassFeature:chilling retribution|ranger|xphb|winter walker|frhof|11|frhof": [spellDc("wis")],
+  "subclassFeature:wrath of the wild|ranger|xphb|hollow warden|rhw|3|rhw": [spellDc("wis")],
+  "subclassFeature:rot and violence|ranger|xphb|hollow warden|rhw|11|rhw": [spellDc("wis")],
   "subclassFeature:stalker's flurry|ranger|xphb|gloom stalker|xphb|11|xphb": [spellDc("wis")],
   "subclassFeature:steps of the fey|warlock|xphb|archfey|xphb|3|xphb": [spellDc("cha")],
   "subclassFeature:misty escape|warlock|xphb|archfey|xphb|6|xphb": [spellDc("cha")],

@@ -163,7 +163,9 @@ function characters(all: Chosen): Chosen[] {
   const made: Chosen[] = [[]];
   for (const one of all) {
     // Who took another package cannot answer the later question about it with this one.
-    const against = (taken: Chosen) => taken.some(({ choice }) => choice.branch?.groupId === one.choice.key && choice.label !== one.target.name);
+    const against = (taken: Chosen) => taken.some(({ choice }) => choice.branch?.groupId === one.choice.key && choice.label !== one.target.name
+      // Nor can one hold both sides of a replacement, such as an older companion and the one that replaces it.
+      || !!one.choice.branch && choice.branch?.groupId === one.choice.branch.groupId && choice.branch.alternativeId !== one.choice.branch.alternativeId);
     const open = made.filter(taken => !against(taken) && taken.filter(({ owner, choice }) => owner.id === one.owner.id && choice.key === one.choice.key).length < one.choice.count);
     const room = open.find(taken => taken.some(({ target }) => target.name === one.target.name)) ?? open.at(0);
     if (room) room.push(one);

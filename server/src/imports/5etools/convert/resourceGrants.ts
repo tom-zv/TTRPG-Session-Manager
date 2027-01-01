@@ -165,6 +165,7 @@ export function withPrintedClassPool(
 // Printed text that spends a use although the record has no `consumes` field (PHB p. 66, and PHB options of PSA pp. 24, 26 and DMG p. 97).
 const UNMARKED_COSTS: Readonly<Record<string, string>> = {
   "classFeature:wild shape|druid|phb|2|phb": "Wild Shape",
+  "subclassFeature:wrath of the wild|ranger|xphb|hollow warden|rhw|3|rhw": "Favored Enemy",
   "subclassFeature:runic power|death knight|wow|ebon blade|wow|3|wow": "Channel Divinity",
   "subclassFeature:oketra's blessing|cleric|phb|solidarity (psa)|psa|6|psa": "Channel Divinity",
   "subclassFeature:rhonas's blessing|cleric|phb|strength (psa)|psa|6|psa": "Channel Divinity",
