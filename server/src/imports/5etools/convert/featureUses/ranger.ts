@@ -177,9 +177,4 @@ export const ranger: ClassUses = {
   "subclassFeature:rot and violence|ranger|xphb|hollow warden|rhw|11|rhw": [
     wrath("wrath-rot", 2, { ...UNNERVED, reminders: [{ context: "active", text: "Can't regain HP or take Reactions." }] }, { replaces: "wrath" },
       ["Strangling Roots: a weapon hit can also use Sap or Slow, beside another mastery property."])],
-  "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw": [{
-    key: "persistent-wrath", name: "Persistent Wrath", cost: { pool: "persistent-wrath", amount: 1 },
-    note: "Transformed, at 0 HP and not killed. If dropping ended the form, take that back. A level 4+ slot buys another use: mark it paid.",
-    steps: [gives(self, { kind: "heal", amount: { plus: [{ of: "classLevel", times: 2 }] } })],
-  }],
 };

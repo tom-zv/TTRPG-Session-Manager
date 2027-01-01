@@ -2889,6 +2889,11 @@ function normalizeRow(
       : []),
   ];
   row.content.sections = normalizeSections(entries, context);
+  // A heal after zero would already have ended the transformation.
+  if (row.key === "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw") {
+    row.content.sections.unshift({ title: "Persistent Wrath at the table",
+      text: "While transformed, settle the hit before applying zero HP. If the hit would drop you to zero without killing you, you can set your Hit Points to twice your class level and spend one use. Keep your form and concentration." });
+  }
   creatureTypeSection(raw, context);
   // The books print those feats under the text that says "the option below", so each gets a linked line there.
   // It is guarded by the feat, so a hidden or left out one is not named.

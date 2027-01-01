@@ -117,6 +117,19 @@ async function world(owner: string, book = "TCE", defaultSources = false) {
   return { ...app, printing, hideSpell, editSpell, options, klass, subclass, feature, draft, advance, refuse, run, reject };
 }
 
+test.skipIf(!existsSync(pinnedData))("Persistent Wrath keeps its prevention counter on Ancient Might without a healing action", async () => {
+  const app = await classWorld(() => pinnedClasses(["ranger", "XPHB", "Hollow Warden|RHW"]));
+  const sheet = await app.level(await app.named("class", "Ranger", "XPHB"), 15, await app.named("subclass", "Hollow Warden", "RHW"));
+  const card = app.featureOf(sheet, "Ancient Might");
+  const uses = offeredUses(sheet).map(({ use }) => use.key);
+  expect(uses).toContain("wrath-rot");
+  expect(uses).not.toContain("persistent-wrath");
+  expect(card.paragraphs[0]).toMatch(/before.*zero.*twice.*spend.*concentration/i);
+  expect(card.poolIds).toEqual([pool(sheet, "Persistent Wrath")!.id]);
+  await app.spend(sheet, "Persistent Wrath");
+  expect(pool(await app.read(), "Persistent Wrath")).toMatchObject({ current: 0, capacity: 1, recovery: [{ on: "long", kind: "all" }] });
+});
+
 describe.skipIf(!existsSync(pinnedData))("revised Hunter choices", () => {
   test.each([["Ranger", "XPHB", "XPHB"], ["Hunter", "WoW", "WoW"], ["Hunter", "WoW", "XPHB"]])(
     "%s (%s) with Hunter (%s) keeps only the chosen die and defense when either answer changes", async (name, book, printing) => {
