@@ -25,9 +25,11 @@ function fight(currentHp: number, maxHp = 75, more: Parameters<typeof entity>[0]
     return board.effects!.applications.at(-1)!.id;
   };
   const end = (applicationId: number) => change({ type: "remove", applicationId, revision: board.effects!.applications.find(({ id }) => id === applicationId)!.revision });
+  const edit = (applicationId: number, amount: number) => change({ type: "edit", applicationId, revision: board.effects!.applications.find(({ id }) => id === applicationId)!.revision,
+    overrides: { changes: [{ kind: "add", to: "hpMax", amount, current: true }] } });
   const target = () => board.entityStates[0];
   const hp = () => `${target().currentHp}/${fullHpNow(target(), board.effects)}`;
-  return { board, act, give, end, target, hp };
+  return { board, act, give, edit, end, target, hp };
 }
 const hit = (amount: number): DnD5eEncounterEvent => ({ type: "damage", values: { targetId: 0, amount } });
 const heal = (amount: number): DnD5eEncounterEvent => ({ type: "heal", values: { targetId: 0, amount } });
@@ -60,6 +62,15 @@ test("a second Aid counts as the higher of the two and raises current Hit Points
   expect(game.hp()).toBe("22/85");
   game.end(second);
   expect(game.hp()).toBe("22/75");
+});
+
+test("an amount corrected on a running effect moves both numbers by the difference, and down only the maximum", () => {
+  const game = fight(12);
+  const aid = game.give(1, "Aid", 5);
+  game.edit(aid, 10);
+  expect(game.hp()).toBe("22/85");
+  game.edit(aid, 5);
+  expect(game.hp()).toBe("22/80");
 });
 
 test("someone at 0 Hit Points is up again with what Aid gives, and their death saves are over", () => {

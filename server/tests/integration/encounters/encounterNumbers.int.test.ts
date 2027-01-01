@@ -342,3 +342,18 @@ test("a hidden penalty, Exhaustion and a grapple agree between the board and the
   await undo();
   await check(12);
 });
+
+test("a number the GM types into an effect is on the board and the sheet, follows an edit, and is undone", async () => {
+  const { board, totals, sheet, give, undo } = await table();
+  const ac = async () => [(await totals())[0][1], (await sheet()).calculated.ac.total];
+  const [own] = await ac();
+  await give("Tree in between", 0, { kind: "add", to: "ac", amount: 2 });
+  expect(await ac()).toEqual([own + 2, own + 2]);
+  const { id, revision } = board.state.effects!.applications.at(-1)!;
+  await board.send({ type: "effect", values: { type: "edit", applicationId: id, revision, overrides: { changes: [{ kind: "add", to: "ac", amount: 5 }] } } });
+  expect(await ac()).toEqual([own + 5, own + 5]);
+  await undo();
+  expect(await ac()).toEqual([own + 2, own + 2]);
+  await board.send({ type: "effect", values: { type: "remove", applicationId: id, revision: board.state.effects!.applications.at(-1)!.revision } });
+  expect(await ac()).toEqual([own, own]);
+});

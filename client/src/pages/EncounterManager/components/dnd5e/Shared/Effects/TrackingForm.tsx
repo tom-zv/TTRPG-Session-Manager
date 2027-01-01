@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DamageTiming, EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
+import { CHANGE_HOSTS } from "shared/domain/dnd5e/changeForm.js";
+import { validStatChanges } from "shared/domain/dnd5e/statChange.js";
 import { resolveEffectSnapshot, rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
@@ -7,6 +9,7 @@ import {
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { Button } from "src/components/Button/Button.js";
+import { ChangesField, UNFINISHED_CHANGE } from "src/pages/Compendium/components/changes/ChangesField.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import { isPlainCondition } from "./causes.js";
 import { damageTimingText } from "./effectText.js";
@@ -96,7 +99,9 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     && effective.some((rule, index) => rule?.concentration && !recipientEffect(app, affected[index]).concentration);
   const invalidDC = patch.saves?.some(s => s.dc.kind !== "fixed" && (typeof source === "number" || s.dc.kind !== "manual"));
   const conditions = patch.conditions ?? current.conditions;
-  const error = conditions.some(c => c.name === "exhaustion") ? "Use the Exhaustion control separately."
+  const changes = patch.changes ?? current.changes ?? [];
+  const error = !validStatChanges(changes) ? UNFINISHED_CHANGE
+    : conditions.some(c => c.name === "exhaustion") ? "Use the Exhaustion control separately."
     : invalidDC ? "Enter a fixed DC for the edited save."
     : invalidAnchor ? "Choose an available combatant for each turn."
     : effective.some(r => !r) ? "Check tracking fields, dependencies and suppressed conditions on each target."
@@ -156,6 +161,11 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
       <p>Remind the GM when a hit is due. The GM enters the damage.</p>
       <p>Changes start at the next matching turn. Existing hits keep their timing.</p>
     </div>}
+    {board.viewer.isGm && !isPlainCondition(app) && <fieldset>
+      <legend>Changes to numbers</legend>
+      <ChangesField rows={changes} host={CHANGE_HOSTS.board}
+        change={rows => change({ changes: JSON.stringify(rows) === JSON.stringify(current.changes ?? []) ? undefined : rows })} />
+    </fieldset>}
     <TrackingFields base={base} combatants={members.map(m => ({ id: m.instanceId, name: memberLabel(m, board.viewer.isGm) }))} rules={{ ...patch, reference: patch.reference ?? undefined }} change={change} />
     {base.reference && <label><input type="checkbox" checked={patch.reference === null}
       onChange={e => change({ reference: e.target.checked ? null : undefined })} /> Clear reference</label>}

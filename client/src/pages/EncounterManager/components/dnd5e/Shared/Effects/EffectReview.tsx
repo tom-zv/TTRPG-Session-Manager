@@ -6,6 +6,8 @@ import { sameConcentration } from "shared/domain/encounters/dnd5e/combat/applica
 import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { STANDARD_CONDITIONS, isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { CHANGE_HOSTS } from "shared/domain/dnd5e/changeForm.js";
+import { validStatChanges } from "shared/domain/dnd5e/statChange.js";
 import { grantTexts, resolveEffectSnapshot, rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { answeredEffect, askedNumbers } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -15,6 +17,7 @@ import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import type { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.js";
+import { ChangesField, UNFINISHED_CHANGE } from "src/pages/Compendium/components/changes/ChangesField.js";
 import { EffectEmblem } from "src/pages/Compendium/components/effects/EffectIcon.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import { changeDuration, NEW_SAVE } from "src/pages/Compendium/components/effects/trackingRules.js";
@@ -144,6 +147,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
     : "count" in duration && !duration.count ? "Enter a round count."
     : lostAnchor ? "Choose an available combatant for each turn."
     : manualDC ? "Use a fixed DC for a one-off."
+    : custom?.changes && !validStatChanges(custom.changes) ? UNFINISHED_CHANGE
     : !snapshot ? "Review the tracking fields."
     : missingDC ? "Enter a save DC."
     : snapshot.conditions.some(c => c.name === "exhaustion") ? "Use the Exhaustion control separately."
@@ -206,6 +210,12 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
         <input inputMode="numeric" data-enter placeholder="Optional" value={pick.typed?.[ask] ?? ""}
           onChange={event => choose({ ...pick, typed: { ...pick.typed, [ask]: event.target.value } })} /></label>)}
     </div>}
+    {/* Only the GM makes a number up. The server refuses it from anybody else. */}
+    {custom && !pick.condition && viewer.isGm && <section aria-label="Changes to numbers">
+      <h4>Changes to numbers</h4>
+      <ChangesField rows={custom.changes ?? []} host={CHANGE_HOSTS.board}
+        change={rows => choose({ ...pick, custom: { ...custom, changes: rows.length ? rows : undefined } })} />
+    </section>}
     <Timing duration={duration} owners={owners} several={recipients.length > 1} sourced={!!actor}
       change={next => change({ duration: next })} />
     <div className={styles.controls}>
@@ -236,7 +246,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       </div>;
     })}
     {imposed.map(code => <p key={code} className={styles.muted}>{titleCase(code)} · {CONDITION_REMINDERS[code]}</p>)}
-    {grantTexts(snapshot).map(text => <p key={text} className={styles.muted}>{text}</p>)}
+    {grantTexts(custom && viewer.isGm ? { extraAction: snapshot?.extraAction } : snapshot).map(text => <p key={text} className={styles.muted}>{text}</p>)}
     {snapshot?.reminders?.map((r, i) => <p key={i} className={styles.muted}>{r.context} · {r.text}</p>)}
     {looks.length > 0 && <div role="alert" className={styles.warning}>
       <strong>Check targets</strong>

@@ -175,6 +175,23 @@ test("a timing is set, kept by another edit, and switched off", async () => {
   expect(changeEffects(kept, roster, send.mock.lastCall![0])!.applications[0].snapshot.damageTiming).toBeUndefined();
 });
 
+test("the GM gives a running effect a change to a number, another edit sends none, and taking it back leaves nothing", async () => {
+  const { roster, breath, send, show, user } = edited();
+  render(show(breath));
+  await user.click(screen.getByRole("button", { name: "Add a change" }));
+  await user.clear(screen.getByLabelText("Number"));
+  expect(saveButton()).toBeDisabled();
+  await user.type(screen.getByLabelText("Number"), "-2");
+  await user.click(saveButton());
+  const command = send.mock.lastCall![0];
+  expect(command).toMatchObject({ type: "edit", overrides: { changes: [{ kind: "add", to: "ac", amount: -2 }] } });
+  expect(changeEffects(breath, roster, command)!.applications[0].snapshot.changes).toEqual([{ kind: "add", to: "ac", amount: -2 }]);
+  await user.click(screen.getByRole("button", { name: "Remove AC −2" }));
+  await user.type(screen.getByLabelText("Reference"), "page 9");
+  await user.click(saveButton());
+  expect(send.mock.lastCall![0].overrides.changes).toBeUndefined();
+});
+
 test("without a creature as source only the targets' own turns can be chosen, and a player is offered nothing", async () => {
   const { breath, show, user } = edited();
   const view = render(show(breath));

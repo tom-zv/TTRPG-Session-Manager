@@ -341,6 +341,37 @@ test("a vanished target stays in review until explicitly removed without resetti
   } }] });
 });
 
+test("a GM types a change into a one-off and it goes with the effect, while an unfinished one stays", async () => {
+  const { user } = await board();
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Conditions & effects"));
+  await user.click(button("One-off"));
+  screen.getByLabelText("Effect name").focus();
+  await user.keyboard("Tree in between");
+  await user.click(button("Add a change"));
+  const number = screen.getByLabelText<HTMLInputElement>("Number");
+  number.focus();
+  number.select();
+  await user.keyboard("{Backspace}");
+  expect(applyButton()).toBeDisabled();
+  expect(screen.getByText("Finish each change to a number, or remove it.")).toBeVisible();
+  await user.keyboard("2");
+  expect(button("Edit AC +2")).toBeVisible();
+  await user.click(applyButton());
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    type: "apply", preset: { name: "Tree in between", changes: [{ kind: "add", to: "ac", amount: 2 }] },
+  } }] });
+});
+
+test("a player's one-off offers no change to a number", async () => {
+  const { user } = await board(false);
+  await user.click(screen.getByLabelText("Select Scout 1"));
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Effect" }));
+  await user.click(button("One-off"));
+  expect(screen.getByLabelText("Effect name")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add a change" })).toBeNull();
+});
+
 const repeat = { ability: "wis", boundary: "end", anchor: "target", onSuccess: "endRecipient", onFailure: "continue" } as const;
 
 test.each([true, false])("pending save inspection follows current control (GM %s)", async gm => {
