@@ -76,11 +76,20 @@ export async function login(username: string, password: string, address?: string
   }
 }
 
+let nobodysHash: string | undefined;
+
+/** Takes as long as checking a real account's password, so the time of a refusal does not tell that the name is unknown. */
+async function verifyNobody(password: string): Promise<void> {
+  nobodysHash ??= await argon2.hash(crypto.randomBytes(32));
+  await argon2.verify(nobodysHash, password);
+}
+
 /** `admit` may refuse the account before the slow password check. */
 async function openSession(username: string, password: string, admit?: (userId: number) => void): Promise<UserSessionDB> {
   const userDb = await userModel.getUserByUsername(username);
   
   if (!userDb) {
+    await verifyNobody(password);
     throw new UnauthorizedError("Incorrect username or password");
   }
 
