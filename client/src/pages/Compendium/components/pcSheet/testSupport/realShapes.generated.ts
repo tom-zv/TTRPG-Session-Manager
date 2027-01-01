@@ -2795,6 +2795,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -2806,7 +2814,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -2939,6 +2947,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -2950,7 +2966,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -3083,6 +3099,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -3094,7 +3118,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -3227,6 +3251,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -3238,7 +3270,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -3371,6 +3403,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -3382,7 +3422,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -3515,6 +3555,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -3526,7 +3574,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -3659,6 +3707,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -3670,7 +3726,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -3803,6 +3859,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -3814,7 +3878,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -3947,6 +4011,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -3958,7 +4030,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -4091,6 +4163,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -4102,7 +4182,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -4655,6 +4735,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ],
      "effect": {
+      "changes": [
+       {
+        "to": "speed",
+        "kind": "gives",
+        "mode": "fly",
+        "amount": "walk"
+       }
+      ],
       "duration": {
        "kind": "minutes",
        "count": 10,
@@ -4666,7 +4754,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       ],
       "reminders": [
        {
-        "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+        "text": "Ends when dismissed.",
         "context": "active"
        }
       ]
@@ -7414,6 +7502,14 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
        }
       ],
       "effect": {
+       "changes": [
+        {
+         "to": "speed",
+         "kind": "gives",
+         "mode": "fly",
+         "amount": "walk"
+        }
+       ],
        "duration": {
         "kind": "minutes",
         "count": 10,
@@ -7425,7 +7521,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
        ],
        "reminders": [
         {
-         "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+         "text": "Ends when dismissed.",
          "context": "active"
         }
        ]
@@ -7462,6 +7558,14 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
        }
       ],
       "effect": {
+       "changes": [
+        {
+         "to": "speed",
+         "kind": "gives",
+         "mode": "fly",
+         "amount": "walk"
+        }
+       ],
        "duration": {
         "kind": "minutes",
         "count": 10,
@@ -7473,7 +7577,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
        ],
        "reminders": [
         {
-         "text": "Fly Speed equal to the Speed. Ends when dismissed.",
+         "text": "Ends when dismissed.",
          "context": "active"
         }
        ]
