@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { PcFeature } from "shared/DTO/pcSheets/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { ARTIFICER_MARK } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import * as recall from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
@@ -34,6 +35,24 @@ test("a slot that Spell Recall gives back still paid for the cast", async () => 
   expect(await t.undo(operation)).toBe(true);
   expect(await stand()).toEqual([14, 4, true]);
   expect(roll).toHaveBeenCalledTimes(1);
+});
+
+test("an Artificer casts from the use form with the focus it names, and one the sheet refuses takes nothing", async () => {
+  const t = await useTable();
+  await rebuild(t.lin, build => { build.classes[0].origin = { name: "Artificer", book: "EFA", applied: [ARTIFICER_MARK + "printed"] }; });
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 5 } });
+  const mend = (focus: string) => t.cast("mend", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 9 }],
+    payment: { kind: "cast", casting: { kind: "slot", poolId: "slot:1" as never }, artificer: { focus } } });
+  const stand = async () => [(await t.member(ORIN)).currentHp, await t.left("slot:1")];
+
+  expect(await t.apply(mend("no-longer-in-gear"))).toMatchObject({ success: false, error: expect.stringContaining("Check the focus for this spell.") as string });
+  expect(await stand()).toEqual([5, 4]);
+  const operation = await t.accept(mend("held:tinker's tools"));
+  expect(await stand()).toEqual([14, 3]);
+  // The focus is the caster's own matter.
+  expect(await t.historyText(t.sam)).not.toMatch(/held:|artificer/);
+  expect(await t.undo(operation)).toBe(true);
+  expect(await stand()).toEqual([5, 4]);
 });
 
 const book = join(pinnedData, "spells/spells-xphb.json");

@@ -44,6 +44,10 @@
 /* What the entered content costs, on a line of its own. */
 .price { flex-basis: 100%; color: var(--pewter-text); }
 
+/* The Artificer's focus and what is said of it, each on a line of its own, also on a phone. */
+.focus { flex-basis: 100%; }
+.focus select { flex: 1; }
+
 /* In a drawer or side pane, let a swipe reach the container that scrolls the whole form. */
 .editor .scroll { overscroll-behavior: auto; }
 

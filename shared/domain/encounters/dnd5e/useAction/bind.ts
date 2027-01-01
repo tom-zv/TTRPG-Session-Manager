@@ -8,7 +8,6 @@ import { canonicalJson, sameJson } from "../../../sameJson.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
 import type { UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
 import { readActionChecks, readActionFacts, type ActionDamagePart } from "../actionFacts.js";
-import { castingTools } from "../artificer/casting.js";
 import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsState.js";
 import { endsWithMore } from "../combat/followUps.js";
 import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
@@ -118,7 +117,7 @@ export function paymentOptions(sheet: PcSheet, spell: PcSpellView): PaymentOptio
     const now = askSheet(sheet, castCommand(sheet, spell, casting));
     const result = now.ok ? now : askSheet(sheet, castCommand(sheet, spell, casting), true);
     if (!result.ok || !result.cast) return [];
-    return [{ casting, label, castLevel: result.cast.castLevel, available: now.ok && !castingTools(sheet, spell)?.artificer,
+    return [{ casting, label, castLevel: result.cast.castLevel, available: now.ok,
       ...(pool && { current: pool.current, capacity: pool.capacity }) }];
   });
 }
@@ -126,11 +125,9 @@ export function paymentOptions(sheet: PcSheet, spell: PcSpellView): PaymentOptio
 /** What the payment takes from the sheet and the level it casts at. The sheet's own command decides both. */
 function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
   if (payment.kind !== "cast") return refuse("Choose what pays for this spell.");
-  const { casting, hitDice, marked } = payment;
-  if (!marked && castingTools(sheet, spell)?.artificer) {
-    return refuse("Cast on the sheet with your Artificer focus first. Then choose that it is already marked.");
-  }
-  const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }) };
+  const { casting, hitDice, artificer, marked } = payment;
+  // One marked before needs no focus in hand now.
+  const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }), ...(artificer && !marked && { artificer }) };
   const result = askSheet(sheet, command, marked);
   if (result.ok && result.cast) return { ok: true, casting, turnSlot: result.turnSlot, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
   const pool = poolOf(sheet, casting);

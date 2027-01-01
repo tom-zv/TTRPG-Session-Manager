@@ -39,6 +39,27 @@ export function castingTools(sheet: PcSheet, spell: PcSpellView) {
   return { owner, focuses, noMaterial, artificer, atlas, alchemy };
 }
 
+/** What a cast asks an Artificer for, on the sheet and in the use form: the focus in hand, the selected one or else the preferred, and what to say about it. */
+export function castingFocus(sheet: PcSheet, spell: PcSpellView, selected?: string) {
+  const allowed = castingTools(sheet, spell);
+  if (!allowed) return;
+  const { owner, focuses, atlas, noMaterial, artificer } = allowed;
+  const state = sheet.play.artificer;
+  const preferred = focuses.find(row => row.key === state?.firearm || row.key === state?.armor ||
+    (owner.has("Alchemical Savant") && planName(row.label).startsWith("alchemist's supplies")));
+  const chosen = focuses.find(row => row.key === selected) ?? preferred ?? focuses[0];
+  return {
+    focus: chosen.key, noMaterial,
+    /** Absent where there is nothing to choose. */
+    choices: (artificer || focuses.length > 1) && !atlas ? focuses : undefined,
+    hints: [
+      atlas && chosen.label,
+      noMaterial && !atlas && "Free cast · Use this focus instead of the spell’s Material components.",
+      owner.has("Guided Precision") && planName(spell.name) === "faerie fire" && "Guided Precision · Damage can’t break Concentration on Faerie Fire.",
+    ].filter(hint => typeof hint === "string"),
+  };
+}
+
 export function withCastingTools(sheet: PcSheet, input: ArtificerCast | undefined, plan: ActionPlan, preview: boolean): ActionPlan {
   if ("ok" in plan || !plan.cast || (!input && preview)) return plan;
   const { sourceId, spellId } = plan.cast;

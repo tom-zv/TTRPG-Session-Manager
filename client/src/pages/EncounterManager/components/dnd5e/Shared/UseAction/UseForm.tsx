@@ -36,13 +36,18 @@ function Payment({ form }: { form: Form }) {
   const choosing = !reviewing && options.length > 1;
   return <>
     {choosing ? <label>Pay with
-      <select aria-label="Pay with" value={String(index)} onChange={event => pay({ kind: "cast", casting: options[Number(event.target.value)].casting })}>
+      <select aria-label="Pay with" value={String(index)} onChange={event => pay({ kind: "cast", casting: options[Number(event.target.value)].casting, ...payment.kind === "cast" && { artificer: payment.artificer } })}>
         {index < 0 && <option value="-1" disabled>Choose…</option>}
         {options.map((row, at) => <option key={at} value={at}>{label(row)}</option>)}
       </select></label> : <strong>{told}</strong>}
     {(spent || marked) && (reviewing ? marked && <span>Already marked{sheet && " on the sheet"}</span> : <label className={s.tick}>
       <input type="checkbox" checked={marked} onChange={event =>
         form.edit({ payment: { ...payment as Extract<UsePayment, { kind: "cast" }>, marked: event.target.checked || undefined } })} />Already marked</label>)}
+    {form.focus?.choices && !reviewing && <label className={s.focus}>Spellcasting focus in hand
+      <select value={form.focus.focus} onChange={event => form.edit({ payment: { ...payment as Extract<UsePayment, { kind: "cast" }>, artificer: { focus: event.target.value } } })}>
+        {form.focus.choices.map(row => <option key={row.key} value={row.key}>{row.label}</option>)}
+      </select></label>}
+    {form.focus?.hints.map(hint => <span key={hint} className={`${s.hint} ${s.focus}`}>{hint}</span>)}
     {use.proposal && !reviewing && marked && <span className={s.hint}>Nothing more is spent.</span>}
     {paymentIssue && <p className={s.warn} role="alert">{paymentIssue} {!form.refusal && <Button size="sm" variant="ghost" onClick={() => pay(payment)}>Go on with this</Button>}</p>}
   </>;

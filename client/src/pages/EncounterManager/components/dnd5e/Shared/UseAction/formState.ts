@@ -12,6 +12,7 @@ import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { castingFocus } from "shared/domain/encounters/dnd5e/artificer/casting.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
@@ -61,7 +62,7 @@ function firstOf(options: readonly PaymentOption[]): UsePayment {
   return first ? { kind: "cast", casting: first.casting } : { kind: "none" };
 }
 
-function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: HeldUse | undefined): { options: PaymentOption[]; first: UsePayment } {
+function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: HeldUse | undefined): { options: PaymentOption[]; first: UsePayment; spell?: PcSheet["calculated"]["spells"][number] } {
   if (pick.kind === "creatureSpell") {
     const options = paymentsFor(actor, pick, records.spell).map(({ casting, label, castLevel, counter }): PaymentOption => {
       if (!counter) return { casting, label, castLevel, available: true };
@@ -73,7 +74,7 @@ function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: Hel
   const entry = pick.kind === "spell" ? sheet?.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId) : undefined;
   if (sheet && entry) {
     const options = paymentOptions(sheet, entry);
-    return { options, first: firstOf(options) };
+    return { options, first: firstOf(options), spell: entry };
   }
   // An item's spell is always paid with the item, also when the item asks nothing for it.
   if (sheet && (pick.kind === "itemSpell" || pick.kind === "item" && itemPrice(sheet, pick))) return { options: [], first: { kind: "item" } as const };
@@ -133,10 +134,13 @@ export function useForm(props: FormProps) {
     const id = { featureId: held.feature.id, use: held.use.key, option: held.option };
     return { ...id, held, chosen: stored.with?.find(row => sameExtra(row, id)) };
   });
-  const { options, first } = paymentsOf(props, main);
+  const { options, first, spell } = paymentsOf(props, main);
   const later = pick.kind === "laterStep";
   const app = later ? ownerBehind(board.effects, pick) : undefined;
-  const payment: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
+  const picked: UsePayment = reviewing ? proposal.intent.payment : stored.payment ?? first;
+  /** The focus that an Artificer's cast is made with: prefilled as on the sheet, and sent with the payment. */
+  const focus = sheet && spell && picked.kind === "cast" && !picked.marked ? castingFocus(sheet, spell, picked.artificer?.focus) : undefined;
+  const payment: UsePayment = focus && !reviewing ? { ...picked as Extract<UsePayment, { kind: "cast" }>, artificer: { focus: focus.focus } } : picked;
   const read = sourceOf(pick, props.records, payment.kind === "cast" ? options.find(row => sameJson(row.casting, payment.casting))?.castLevel : undefined, actor);
   const source: UseSource = reviewing ? proposal.intent.source : read.kind === "feature" && stored.with?.length ? { ...read, with: stored.with } : read;
   const { given, unread } = givenOf(stored.given), typed = typedOf(stored.typed);
@@ -363,7 +367,7 @@ export function useForm(props: FormProps) {
     void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
   };
   return {
-    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !further ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
+    ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, focus, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !further ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
     extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
     /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
     chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {

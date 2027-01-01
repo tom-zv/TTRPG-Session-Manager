@@ -42,7 +42,7 @@ const casting = variants("kind", {
   slot: pooled("slot"), freeUse: pooled("freeUse"), resource: pooled("resource"), atWill: free("atWill"), ritual: free("ritual"),
 });
 const payment = variants("kind", {
-  cast: object({ kind: oneOf("cast"), casting, hitDice: optional(list(object({ poolId: text(200), count: whole(1, 20) }), 1)), marked: flag }),
+  cast: object({ kind: oneOf("cast"), casting, hitDice: optional(list(object({ poolId: text(200), count: whole(1, 20) }), 1)), artificer: optional(object({ focus: text(300) })), marked: flag }),
   pool: object({ kind: oneOf("pool"), poolId: text(200), marked: flag }),
   item: object({ kind: oneOf("item"), marked: flag }),
   none: free("none"),

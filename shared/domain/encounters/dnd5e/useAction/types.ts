@@ -1,5 +1,6 @@
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
 import type { LaterMoment } from "../../../dnd5e/useRules.js";
+import type { ArtificerCast } from "../../../../DTO/pcSheets/artificer.js";
 import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcInventoryRowId, PcItemCastPayment, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { ItemRecord } from "../inventory.js";
 import type { HeldConcentration } from "../combat/applications.js";
@@ -77,7 +78,8 @@ export interface UseExtra {
 
 /** `marked`: the sheet already shows it as spent. Nothing is taken, and an Undo gives nothing back. */
 export type UsePayment =
-  | { kind: "cast"; casting: PcCastingPayment; hitDice?: PcHitDiceSpend[]; marked?: true }
+  /** `artificer`: the focus in hand, where the sheet's own cast asks for one. */
+  | { kind: "cast"; casting: PcCastingPayment; hitDice?: PcHitDiceSpend[]; artificer?: ArtificerCast; marked?: true }
   | { kind: "pool"; poolId: PcPoolId; marked?: true }
   /** What the item asks: its own charges, one of it, or its counter. The use or the spell says which. */
   | { kind: "item"; marked?: true }

@@ -6,6 +6,8 @@ import type { FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { ChangeAmount, StatChange } from "../../../dnd5e/statChange.js";
 import type { Amount } from "../../../dnd5e/useRules.js";
+import { castingFocus } from "../artificer/casting.js";
+import { ARTIFICER_MARK } from "../artificer/rules.js";
 import { calculatePcSheetPreview } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
@@ -47,6 +49,25 @@ describe("a cast that was marked before", () => {
     const sheet = pcCastingFixture("shadow");
     expect(bindUse(sheet, intent(sheet, { kind: "cast", casting: { kind: "atWill" }, marked: true }), {}).ok).toBe(false);
   });
+});
+
+test("an Artificer casts with the preferred focus or another in hand, the sheet judges it, and one marked before needs none", () => {
+  const sheet = pcCastingFixture("rote"), { build } = sheet, [klass] = build.classes, [row] = sheet.calculated.spells;
+  const printed = { book: "EFA", applied: [ARTIFICER_MARK + "printed"] };
+  klass.origin = { name: "Artificer", ...printed };
+  build.spellSources.find(source => source.id === row.sourceId)!.classId = klass.id;
+  build.training.tools = ["Alchemist's Supplies"];
+  build.features.push({ id: "savant" as PcFeatureId, name: "Alchemical Savant", category: "subclass", classId: klass.id, choices: [], paragraphs: [], source: { name: "Alchemical Savant", ...printed } });
+  expect(castingFocus(sheet, row)?.focus).toBe("held:alchemist's supplies");
+  expect(castingFocus(sheet, row, "held:tinker's tools")?.focus).toBe("held:tinker's tools");
+
+  const option = paymentOptions(sheet, row).find(({ casting }) => casting.kind === "slot")!;
+  expect(option.available).toBe(true);
+  const payment = { kind: "cast", casting: option.casting } as const;
+  const artificer = { focus: "held:tinker's tools" };
+  expect(bindUse(sheet, intent(sheet, { ...payment, artificer }), {})).toMatchObject({ ok: true, use: { command: { kind: "cast", artificer } } });
+  expect(bindUse(sheet, intent(sheet, { ...payment, artificer: { focus: "no-longer-in-gear" } }), {})).toEqual({ ok: false, message: "Check the focus for this spell." });
+  expect(bindUse(sheet, intent(sheet, { ...payment, marked: true }), {})).toMatchObject({ ok: true, use: { command: null } });
 });
 
 test("the spell and its slot say whether it takes concentration, not the part a target gets", () => {
