@@ -70,7 +70,7 @@ export const origins: ClassUses = {
     { ...radiance, steps: [...radiance.steps, { when: ["casterTurnEnd"], targets: some, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: PROFICIENCY }] }],
       note: `${radiance.note} At the end of your turns it burns every creature within 10 feet of you.` },
     { ...shroud, steps: [gives(self, effect), saves("cha", some, { ...effect, variant: "fear" })], note: `${shroud.note} The save is for creatures within 10 feet that are no allies.`,
-      effect: { ...shroud.effect!, variants: [{ key: "fear", name: "Fear", rules: { duration: next("source", "end"), ...impose("frightened"), reminders: [] } }] } },
+      effect: { ...shroud.effect!, variants: [{ key: "fear", name: "Fear", rules: { duration: next("source", "end"), ...impose("frightened"), reminders: [], changes: [] } }] } },
   ],
   "species:dragonborn|xphb": [{
     key: "flight", name: "Draconic Flight", timing: "bonus action", cost: { pool: "draconic-flight", amount: 1 }, note: "From character level 5.",

@@ -68,14 +68,14 @@ const rodsAndWands: ItemUses = {
   "named:wand of paralysis|xdmg": [use("Paralyze", { ...action, ...charges(1), dc: 15, note: "One creature you see within 60 feet.", ...forced(target, "con", { duration: minutes(1), conditions: [{ name: "paralyzed" }], ...repeat("con") }) })],
   "named:wand of wonder|xdmg": [
     use("On you", { ...action, ...charges(1), note: "By the table. On 31-35 you take 1d6 Psychic damage and nothing more.", steps: [held], effect: { ...asSpell("Enlarge/Reduce", {}, "reduce"),
-      variants: [part("Stunned", { ...lasts(next("source", "start"), "21-25."), conditions: [{ name: "stunned" }] })] } }),
+      variants: [part("Stunned", { ...lasts(next("source", "start"), "21-25."), conditions: [{ name: "stunned" }], changes: [] })] } }),
     use("At the point", { ...action, ...charges(1), note: "By the table.", steps: [held], effect: { ...lasts(minutes(1), "36-40: rain, Lightly Obscured."), variants: [
       part("Butterflies", lasts(minutes(10), "41-45: Heavily Obscured.")),
       part("Creature", lasts(hour, "Not under your control. d4: 1 Rhinoceros, 2 Elephant, 3-4 Rat. Remove at 0 Hit Points.")),
       part("Grass", lasts(minutes(1), "61-64: the grass is overgrown.")),
     ] } }),
     use("On the nearest creature", { ...action, ...charges(1), note: "By the table. Whoever is nearest to the point.", steps: [always(target, effect("always"))], effect: {
-      ...asSpell("Enlarge/Reduce", {}, "enlarge"), variants: [part("Leaves", lasts(day, "Leaves grow from it. End if picked."))] } }),
+      ...asSpell("Enlarge/Reduce", {}, "enlarge"), variants: [part("Leaves", { ...lasts(day, "Leaves grow from it. End if picked."), changes: [] })] } }),
     use("Blinding flash", { ...action, ...charges(1), dc: 15, note: "78-82: each creature within 30 feet of you.", ...forced(area, "con", blinded) }),
     use("Turn to stone", { ...action, ...charges(1), dc: 15, note: "98-00: the creature nearest to the point.", steps: [save(target, "con", effect("landed")),
       on(["targetTurnEnd"], save(affected, "con", { on: "landed", kind: "end" }, effect("landed", "petrified"), { on: "resisted", kind: "end" }))], effect: {

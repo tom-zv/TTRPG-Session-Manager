@@ -164,3 +164,15 @@ test("Wrath of the Wild gives its Armor Class to the Ranger, more from the later
   });
   expect(armor).toEqual([[[{ kind: "add", to: "ac", amount: 1 }], []], [[{ kind: "add", to: "ac", amount: 2 }], []]]);
 });
+
+test("those frightened by Necrotic Shroud deal none of its extra damage", () => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("species:aasimar|xphb", metadata);
+  const shroud = metadata.uses!.find(use => use.key === "shroud")!;
+  const added = [undefined, "fear"].map(variant => {
+    const snapshot = resolveEffectSnapshot(leftPreset({ name: shroud.name, category: "Species", concentration: false }, shroud.effect, variant));
+    if (!snapshot.ok) throw new Error(JSON.stringify(snapshot));
+    return snapshot.value.changes?.length ?? 0;
+  });
+  expect(added).toEqual([1, 0]);
+});

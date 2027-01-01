@@ -31,6 +31,11 @@ test("what it leaves until somebody ends it says how that happens", () => {
 // Things that are no creature hold on until the target gets free, whoever used them.
 const HELD_BY_A_THING = ["named:apparatus of kwalish|xdmg"];
 
+test("an effect of the Wand of Wonder beside Enlarge or Reduce changes no damage", () => {
+  const wand = left.filter(({ id }) => /^named:wand of wonder\|xdmg .*\/ (stunned|leaves)$/.test(id));
+  expect(wand.map(({ id, rules }) => [id.split(" / ").at(-1), rules.changes])).toEqual([["stunned", []], ["leaves", []]]);
+});
+
 test("a grapple ends with whoever holds it, and a state held by concentration with that", () => {
   const grapples = left.filter(({ rules }) => rules.conditions?.some(({ name }) => name === "grappled"));
   expect(grapples.length).toBeGreaterThan(0);
