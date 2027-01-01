@@ -206,7 +206,11 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "damage":
         if (!outcomes && !paired) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
         break;
-      case "heal": labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
+      case "heal": {
+        const healing = exact ? `Healing ${event.values.amount}` : "Healing";
+        labels.add(paired ? `${nameOf(event.values.targetId)}: ${healing}` : healing);
+        break;
+      }
       case "setTempHp":
         // Only the GM's row says it was a correction. A player reads that HP changed, also with exact HP.
         if (event.values.correction) {
