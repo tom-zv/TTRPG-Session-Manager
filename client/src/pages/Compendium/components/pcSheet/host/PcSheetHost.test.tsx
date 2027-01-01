@@ -121,3 +121,22 @@ test("the change signal for a viewer's own command, arriving before its answer, 
   await waitFor(() => expect(screen.getByRole("button", { name: /^Restore one Magical Cunning use/ })).toBeEnabled());
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+test("a lost connection is named beside the paused sheet until it is back", async () => {
+  server.use(
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get(`/api/dnd5e/entities/${id}/pc-sheet`, () => json(nerisVoss)),
+  );
+  renderWithProviders(<PcSheetHost scope={scope} entityId={id} viewerRole="gm" tab="play" onTabChange={() => {}} />, {
+    user: gm, campaigns: [campaign],
+  });
+  await screen.findByRole("region", { name: "Actions" });
+  const line = "Reconnecting… Changes paused.";
+  expect(screen.queryByText(line)).toBeNull();
+
+  act(() => fakeSocket("/encounter").serverDisconnect());
+  expect(await screen.findByText(line, {}, { timeout: 2000 })).toBeVisible();
+
+  act(() => fakeSocket("/encounter").serverConnect());
+  expect(screen.queryByText(line)).toBeNull();
+});

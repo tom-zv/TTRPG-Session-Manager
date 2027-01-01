@@ -254,6 +254,21 @@ describe("player board", () => {
     expect(await encounterPage().findByText("Waiting for the GM to start an encounter.")).toBeInTheDocument();
   });
 
+  test("the waiting page names a lost connection and follows a start made meanwhile", async () => {
+    renderShell(`/encounter-manager/${ashes.id}`);
+    await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+    await encounterPage().findByText("Waiting for the GM to start an encounter.");
+    const line = "Reconnecting… A new encounter will appear when the connection is back.";
+
+    act(() => fakeSocket("/encounter").serverDisconnect());
+    expect(await encounterPage().findByText(line, {}, { timeout: 2000 })).toBeInTheDocument();
+
+    current[ashes.id] = ambush;
+    act(() => fakeSocket("/encounter").serverConnect());
+    expect(encounterPage().queryByText(line)).toBeNull();
+    expect(await encounterPage().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
+  });
+
   test("a start while browsing Compendium offers Open encounter and leaves the browsing state as it was", async () => {
     const user = userEvent.setup();
     current[ashes.id] = ambush;

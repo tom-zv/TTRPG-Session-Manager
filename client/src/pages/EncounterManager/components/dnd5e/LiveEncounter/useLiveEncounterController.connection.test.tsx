@@ -67,6 +67,10 @@ beforeEach(() => {
 });
 afterEach(() => resetFakeSockets());
 
+const failTries = (tries: number) => act(() => {
+  for (let i = 0; i < tries; i += 1) socket().serverEmitManager("reconnect_error");
+});
+
 const renderController = () => renderHookWithProviders(() => useLiveEncounterController({
   system: "dnd5e", campaignId: campaign.id, encounterId: encounter.id, isGm: true,
 }), { user: gm, campaigns: [campaign], route: "/encounter-manager/1/7" });
@@ -92,13 +96,21 @@ test("a dropped connection keeps the loaded board, read-only, and a send then do
   expect(socket().emitsOf("encounter:request")).toHaveLength(0);
 });
 
-test("after reconnection gave up the board offers a Reconnect that opens the socket and joins again", async () => {
+test("after five failed tries the board offers a Reconnect that stays until the connection is back", async () => {
   const { result } = renderController();
   await waitFor(() => expect(result.current.encounter).not.toBeNull());
   await waitFor(() => expect(result.current.isWritable).toBe(true));
   const joins = socket().emitsOf("encounter:join").length;
   act(() => socket().serverDisconnect());
-  act(() => socket().serverEmitManager("reconnect_failed"));
+  failTries(4);
+  expect(result.current.reconnect).toBeUndefined();
+  failTries(1);
+  expect(result.current.reconnect).toBeTypeOf("function");
+
+  // A press while the next try is still to come changes nothing, and the button stays.
+  const connect = vi.spyOn(socket(), "connect").mockReturnValueOnce(socket());
+  act(() => result.current.reconnect!());
+  expect(connect).toHaveBeenCalledOnce();
   expect(result.current.reconnect).toBeTypeOf("function");
 
   act(() => result.current.reconnect!());
@@ -122,6 +134,17 @@ test("a failed join after reconnect offers Reconnect over a live socket, which j
   expect(result.current.lifecycleError).toBeNull();
 });
 
+test("a board opened without a connection joins when the connection comes", async () => {
+  socket().connected = false;
+  socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter socket acknowledgement timed out" }));
+  const { result } = renderController();
+  await waitFor(() => expect(result.current.hasDataError).toBe(true));
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
+  act(() => socket().serverConnect());
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  expect(result.current.hasDataError).toBe(false);
+});
+
 test("an encounter that never loaded still gets the failure screen", async () => {
   socket().autoAck("encounter:join", () => ({ success: false, error: "Join failed" }));
   const { result } = renderController();
@@ -142,7 +165,7 @@ test("a player's phone keeps the board and shows one line with Reconnect", async
   expect(screen.queryByText("Failed to load encounter data.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
 
-  act(() => socket().serverEmitManager("reconnect_failed"));
+  failTries(5);
   await user.click(await screen.findByRole("button", { name: "Reconnect" }));
   await waitFor(() => expect(screen.queryByText(/Reconnecting/)).toBeNull());
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);

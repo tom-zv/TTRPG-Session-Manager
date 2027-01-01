@@ -4,6 +4,7 @@ import { FiX } from "react-icons/fi";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { CampaignDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { SheetActionContext } from "src/app/contexts/SheetActionContext.js";
+import { useSocketLost } from "src/hooks/useSocketLost.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
@@ -74,6 +75,8 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const waitingHeadingRef = useRef<HTMLHeadingElement>(null);
+  // The board says this of itself. The waiting page has no other way to show that a Start would be missed.
+  const offline = useSocketLost("/encounter", current.data === null);
 
   // Drop any leftover `?sheet` param (e.g. after a GM reset unmounts the board) so it does not
   // reopen the panel at the next Start, and rescue focus onto the waiting heading.
@@ -118,6 +121,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
       <section className="page-container" aria-labelledby="player-encounter-heading">
         <h2 id="player-encounter-heading" ref={waitingHeadingRef} tabIndex={-1}>{campaign.name}</h2>
         <p role="status">Waiting for the GM to start an encounter.</p>
+        {offline && <p role="status">Reconnecting… A new encounter will appear when the connection is back.</p>}
         {stale}
       </section>
     );

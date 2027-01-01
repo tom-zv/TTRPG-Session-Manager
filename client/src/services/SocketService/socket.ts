@@ -8,9 +8,24 @@ const socketTokens: Record<string, string | null> = {};
 /**
  * The AI's namespace. The server looks at the cookies of its handshake, so it gets a connection of its own
  * that can be made anew after an unlock. It is also closed when AI is switched off or locked out, not only
- * when the session has ended, so whoever uses it finds out why and connects again. It never gives up.
+ * when the session has ended, so whoever uses it finds out why and connects again.
  */
 const AI_NAMESPACE = '/ai';
+
+/** Socket.IO does not try again after the server refused a handshake. */
+const REFUSED_AGAIN_MS = 3000;
+
+/** A phone that comes back does not wait for the next try of a socket nobody is retrying. */
+const reopenClosed = () => {
+  for (const [namespace, socket] of Object.entries(socketInstances)) {
+    // The AI's sockets are retried by whoever uses them.
+    if (namespace !== AI_NAMESPACE && !socket.connected && !socket.active) socket.connect();
+  }
+};
+window.addEventListener('online', reopenClosed);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') reopenClosed();
+});
 
 /**
  * Get or create a socket instance for a specific namespace. A socket is bound to the account it
@@ -36,7 +51,9 @@ export const getSocket = (namespace: string = '/'): Socket => {
   const isAi = namespace === AI_NAMESPACE;
   // Create new socket instance
   const socket = io(`${baseUrl}${namespace}`, {
-    reconnectionAttempts: isAi ? Infinity : 5,
+    reconnectionAttempts: Infinity,
+    // With jitter, Socket.IO's backoff overflows after about a thousand tries and half the waits become 0.
+    randomizationFactor: 0,
     forceNew: isAi,
     reconnectionDelay: 1000,
     autoConnect: true,
@@ -58,6 +75,12 @@ export const getSocket = (namespace: string = '/'): Socket => {
   socket.on('connect_error', (error) => {
     console.error(`Socket connection error for namespace ${namespace}:`, error);
     if (error.message === 'Auth error: invalid token') reportSessionRefused();
+    // A refusal for any other reason can pass, for example while the database is still starting.
+    else if (!isAi && !socket.active) {
+      setTimeout(() => {
+        if (socketInstances[namespace] === socket && !socket.connected && !socket.active) socket.connect();
+      }, REFUSED_AGAIN_MS);
+    }
   });
 
   // Store instance in cache

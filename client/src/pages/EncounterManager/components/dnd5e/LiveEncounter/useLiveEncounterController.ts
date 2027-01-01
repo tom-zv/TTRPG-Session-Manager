@@ -176,7 +176,7 @@ export function useLiveEncounterController({
     lastOperation,
     rejoin,
     reconnect,
-    reconnectGaveUp,
+    reconnectOverdue,
     lastSendUnconfirmed,
     lastSendUnsent,
     lastSendOperation,
@@ -1054,8 +1054,8 @@ export function useLiveEncounterController({
     retryDetails,
     // Details that could not be read are no connection problem.
     isBootstrapping, hasDataError, lifecycleError: hold ? null : lifecycleError, connectionLost,
-    // Automatic attempts ended, or the join after the last reconnect failed.
-    reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
+    // Reconnecting is taking long, or the join after the last reconnect failed.
+    reconnect: connectionFailed || unavailable || (connectionLost && (reconnectOverdue || lifecycleError !== null)) ? reconnect : undefined,
     // A use without an answer has its own words, which stay until they are read.
     privateNotes, dismissNotes,
     commandError: uses.lost && commandError === UNCONFIRMED_ACTION ? null : commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,

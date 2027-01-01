@@ -28,28 +28,32 @@ export interface EncounterDataCallbacks<TEvent = EncounterEvent> {
   onEncounterEnd?: (payload: EncounterRoomRequest) => void;
   onDisconnect?: () => void;
   onReconnect?: () => void;
-  /** Automatic reconnection used up its attempts. */
-  onReconnectFailed?: () => void;
+  /** Several reconnection tries in a row failed. Tries go on. */
+  onReconnectOverdue?: () => void;
 }
 
 export class EncounterSocketService<TEvent = EncounterEvent> {
   private socket: Socket;
   private callbacks: EncounterDataCallbacks<TEvent>;
   private disposed = false;
-  private sawDisconnect = false;
+  private sawDisconnect: boolean;
+  private failedTries = 0;
   private readonly handleOperation: (operation: EncounterOperation<TEvent>) => void;
   private readonly handleEncounterEnd: (payload: EncounterRoomRequest) => void;
   private readonly handleError: (error: EncounterError) => void;
   private readonly handleDisconnect: () => void;
   private readonly handleConnect: () => void;
-  private readonly handleReconnectFailed: () => void;
+  private readonly handleReconnectError: () => void;
   private readonly handleTemplateUpdated: (payload: { templateId: number }) => void;
   private readonly ACK_TIMEOUT_MS = 10_000;
+  private readonly OVERDUE_AFTER_TRIES = 5;
 
   constructor(callbacks: EncounterDataCallbacks<TEvent>) {
     this.callbacks = callbacks;
     this.handleTemplateUpdated = (payload) => this.callbacks.onTemplateUpdated?.(payload);
     this.socket = getSocket("/encounter");
+    // A board opened without a connection joins when it comes: its first join may have timed out by then.
+    this.sawDisconnect = !this.socket.connected;
 
     this.handleOperation = (operation: EncounterOperation<TEvent>) => {
       this.callbacks.applyOperation(operation);
@@ -65,6 +69,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
       this.callbacks.onDisconnect?.();
     };
     this.handleConnect = () => {
+      this.failedTries = 0;
       if (!this.sawDisconnect) {
         return;
       }
@@ -73,14 +78,18 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
       this.callbacks.onReconnect?.();
     };
 
-    this.handleReconnectFailed = () => this.callbacks.onReconnectFailed?.();
+    this.handleReconnectError = () => {
+      this.failedTries += 1;
+      if (this.failedTries === this.OVERDUE_AFTER_TRIES) this.callbacks.onReconnectOverdue?.();
+    };
 
     this.setupListeners();
   }
 
   /**
-   * Opens the connection again after automatic attempts ended. Its `connect` event then runs the
-   * reconnect callback. Returns false when the socket is already open, so the caller joins again.
+   * Opens a connection that nothing is retrying. While tries go on, the next one comes within seconds.
+   * Its `connect` event then runs the reconnect callback. Returns false when the socket is already open,
+   * so the caller joins again.
    */
   reconnect(): boolean {
     if (this.disposed || this.socket.connected) return false;
@@ -97,7 +106,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
     this.socket.on("error", this.handleError);
     this.socket.on("disconnect", this.handleDisconnect);
     this.socket.on("connect", this.handleConnect);
-    this.socket.io.on("reconnect_failed", this.handleReconnectFailed);
+    this.socket.io.on("reconnect_error", this.handleReconnectError);
   }
 
   dispose(): void {
@@ -112,7 +121,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
     this.socket.off("error", this.handleError);
     this.socket.off("disconnect", this.handleDisconnect);
     this.socket.off("connect", this.handleConnect);
-    this.socket.io.off("reconnect_failed", this.handleReconnectFailed);
+    this.socket.io.off("reconnect_error", this.handleReconnectError);
   }
 
   /**

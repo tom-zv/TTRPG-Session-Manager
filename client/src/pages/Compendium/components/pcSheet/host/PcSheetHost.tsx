@@ -6,6 +6,7 @@ import type { UsePick } from "src/pages/EncounterManager/components/dnd5e/Shared
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import { useSocketLost } from "src/hooks/useSocketLost.js";
 import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import type { ItemMutationScope } from "../../../api/query/itemCache.js";
 import { useSaveInventory } from "../../../api/query/useInventoryQueries.js";
@@ -85,6 +86,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
   const saveInventory = useSaveInventory(entityId);
   const watch = useSheetWatch(scope.viewer, entityId, props.viewerRole, eligible);
   const catalog = useCompendiumPcCatalog(scope);
+  const offline = useSocketLost("/encounter", eligible && scope.viewer.campaignId !== null);
   const outer = useRef<HTMLDivElement>(null);
   const layout = usePcSheetLayout(outer);
   const readRetry = useRef<HTMLButtonElement>(null);
@@ -157,8 +159,10 @@ export function PcSheetHost(props: PcSheetHostProps) {
   };
   const keepFocus = (event: SyntheticEvent<HTMLButtonElement>) => handOnFocus(event.currentTarget, afterRetry);
 
+  const offlineNotice = offline && <p role="status">Reconnecting… Changes paused.</p>;
   // A failed read also stops the watch. Its Retry restarts both, so the watch has none of its own meanwhile.
-  const watchNotice = watch.error && !query.isError && (
+  // A lost connection watches again by itself, so its line stands in for the watch's error.
+  const watchNotice = offlineNotice || watch.error && !query.isError && (
     <div role="alert">
       <p>{watch.error}</p>
       <Button size="sm" onFocus={keepFocus} onClick={event => { keepFocus(event); watch.retry(); }}>Retry</Button>
@@ -176,6 +180,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
           {!detailsRetry && <Button ref={readRetry} onFocus={keepFocus} onClick={event => { keepFocus(event); void query.refetch(); watch.restart(); }}>Retry</Button>}
         </div>
       ) : !visible ? <p className={browserStyles.status}>Loading character sheet…</p> : null}
+      {!visible && offlineNotice}
       {adapter && (
         <div hidden={!visible} data-sheet-body="" className={fills ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>

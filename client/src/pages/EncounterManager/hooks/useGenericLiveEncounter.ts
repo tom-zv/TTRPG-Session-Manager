@@ -200,8 +200,8 @@ export function useGenericLiveEncounter<
   // The last read of the board after a failed send did not finish, so no state came back from it.
   const [readFailed, setReadFailed] = useState(false);
   const [isLifecycleReady, setIsLifecycleReady] = useState(false);
-  // Automatic reconnection gave up; only the Reconnect button gets the session back.
-  const [reconnectGaveUp, setReconnectGaveUp] = useState(false);
+  // Reconnection is taking long: offer the Reconnect button while tries go on.
+  const [reconnectOverdue, setReconnectOverdue] = useState(false);
   // The encounter was deleted while this session was open.
   const [encounterEnded, setEncounterEnded] = useState(false);
   const [lastOperation, setLastOperation] = useState<EncounterOperation<TEvent> | null>(null);
@@ -653,22 +653,23 @@ export function useGenericLiveEncounter<
       onDisconnect: markDisconnected,
       onReconnect: () => {
         if (isCurrentSession()) {
-          setReconnectGaveUp(false);
+          setReconnectOverdue(false);
           void connectToEncounter();
         }
       },
-      onReconnectFailed: () => {
-        if (isCurrentSession()) setReconnectGaveUp(true);
+      onReconnectOverdue: () => {
+        if (isCurrentSession()) setReconnectOverdue(true);
       },
     };
     const socketService = new EncounterSocketService<TEvent>(dataCallbacks);
     socketServiceRef.current = socketService;
 
-    // Opens the connection again when it was given up, or joins again over a live one.
+    // Opens a closed connection, or joins again over a live one. A closed one keeps the button until it connects.
     reconnectRef.current = () => {
       if (!isCurrentSession()) return;
-      setReconnectGaveUp(false);
-      if (!socketService.reconnect()) void connectToEncounter();
+      if (socketService.reconnect()) return;
+      setReconnectOverdue(false);
+      void connectToEncounter();
     };
 
     void connectToEncounter();
@@ -720,6 +721,6 @@ export function useGenericLiveEncounter<
     actions: currentActions,
     rejoin,
     reconnect,
-    reconnectGaveUp,
+    reconnectOverdue,
   };
 }

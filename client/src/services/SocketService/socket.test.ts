@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 
 type Listener = (value: unknown) => void;
-type FakeIo = { auth: unknown; options: object; disconnected: boolean; disconnect: () => void; listeners: Map<string, Listener>; on: (event: string, listener: Listener) => void };
+type FakeIo = { auth: unknown; options: object; disconnected: boolean; connected: boolean; active: boolean; connect: () => void; disconnect: () => void; listeners: Map<string, Listener>; on: (event: string, listener: Listener) => void };
 const created: FakeIo[] = [];
 const refused = vi.hoisted(() => vi.fn());
 vi.mock("src/api/sessionRefused.js", () => ({ reportSessionRefused: refused }));
@@ -9,6 +9,7 @@ vi.mock("socket.io-client", () => ({
   io: (_url: string, options: { auth: unknown }) => {
     const socket: FakeIo = {
       auth: options.auth, options, disconnected: false, disconnect: () => { socket.disconnected = true; },
+      connected: false, active: true, connect: vi.fn(() => { socket.active = true; }),
       listeners: new Map(), on: (event, listener) => { socket.listeners.set(event, listener); },
     };
     created.push(socket);
@@ -21,6 +22,8 @@ const { disconnectSocket, getSocket } = await import("./socket.js");
 afterEach(() => {
   disconnectSocket();
   created.length = 0;
+  vi.useRealTimers();
+  refused.mockClear();
 });
 
 test("a cached socket is reused for its own session and replaced, disconnected, when another account signs in", () => {
@@ -38,7 +41,7 @@ test("a cached socket is reused for its own session and replaced, disconnected, 
   expect(created[1].disconnected).toBe(false);
 });
 
-test("a socket the server closed has its session checked again, but not the AI's, which is closed for other reasons too and never gives up", () => {
+test("a socket the server closed has its session checked again, but not the AI's, which is closed for other reasons too", () => {
   getSocket("/encounter");
   getSocket("/ai");
   const [encounter, ai] = created;
@@ -46,6 +49,36 @@ test("a socket the server closed has its session checked again, but not the AI's
   expect(refused).not.toHaveBeenCalled();
   encounter!.listeners.get("disconnect")!("io server disconnect");
   expect(refused).toHaveBeenCalledOnce();
-  expect(ai!.options).toMatchObject({ forceNew: true, reconnectionAttempts: Infinity });
-  expect(encounter!.options).toMatchObject({ forceNew: false, reconnectionAttempts: 5 });
+  expect(ai!.options).toMatchObject({ forceNew: true, reconnectionAttempts: Infinity, randomizationFactor: 0 });
+  expect(encounter!.options).toMatchObject({ forceNew: false, reconnectionAttempts: Infinity, randomizationFactor: 0 });
+});
+
+test("a refused connection is tried again, but not one whose session has ended", () => {
+  vi.useFakeTimers();
+  getSocket("/encounter");
+  getSocket("/download");
+  const [passing, ended] = created;
+  for (const socket of created) socket.active = false;
+  passing!.listeners.get("connect_error")!(new Error("Auth error"));
+  ended!.listeners.get("connect_error")!(new Error("Auth error: invalid token"));
+  vi.advanceTimersByTime(3000);
+  expect(passing!.connect).toHaveBeenCalledOnce();
+  expect(ended!.connect).not.toHaveBeenCalled();
+  expect(refused).toHaveBeenCalledOnce();
+});
+
+test("a phone that comes back online or into view opens the sockets nothing is retrying", () => {
+  getSocket("/encounter");
+  getSocket("/download");
+  getSocket("/ai");
+  const [closed, retrying, ai] = created;
+  closed!.active = false;
+  ai!.active = false;
+  window.dispatchEvent(new Event("online"));
+  expect(closed!.connect).toHaveBeenCalledOnce();
+  closed!.active = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(closed!.connect).toHaveBeenCalledTimes(2);
+  expect(retrying!.connect).not.toHaveBeenCalled();
+  expect(ai!.connect).not.toHaveBeenCalled();
 });
