@@ -14,5 +14,5 @@ export function addMonkGearContribution(row: PcInventoryRow, sheet: PcSheet, out
     return;
   }
   const overruled = gear.kind === "belt" && gear.bonus < monkEquipment(sheet.inventory.items).dc;
-  out.active.push({ text, ...(overruled && { overruled }) });
+  out.active.push({ needs: "attuned", text, ...(overruled && { overruled }) });
 }

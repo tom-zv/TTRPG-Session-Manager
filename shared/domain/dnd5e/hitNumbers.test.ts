@@ -131,7 +131,7 @@ describe("rows", () => {
     ["Damage +1d6 Necrotic for the caster", [damage(d(1, 6), { type: "necrotic", of: "caster" })]],
     ["Damage +5d4 Acid or Cold", [damage(d(5, 4), { types: ["acid", "cold"] })]],
     ["Damage +1 with a spell that deals Fire", [damage(1, { only: { with: ["spell"], types: ["fire"] } })]],
-    ["Damage +1d4 (+1d6 from level 11) Cold", [damage({ by: "classLevel", steps: [[3, d(1, 4)], [11, d(1, 6)]] }, { type: "cold" })]],
+    ["Damage +1d4 from level 3 (+1d6 from level 11) Cold", [damage({ by: "classLevel", steps: [[3, d(1, 4)], [11, d(1, 6)]] }, { type: "cold" })]],
     ["Damage + half class level", [damage({ of: "classLevel", times: 0.5 })]],
     ["Attack + Charisma modifier (at least 1)", [attack({ of: "cha", atLeast: 1 })]],
   ])("%s", (text, rows) => {

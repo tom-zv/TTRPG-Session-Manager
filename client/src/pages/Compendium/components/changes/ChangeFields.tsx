@@ -152,9 +152,10 @@ export function ChangeFields({ row, host, issues, defenses, damageToo, change }:
       {target === "check" && only.picked === undefined && <Picks label="Only for the skill" prompt="any skill" values={only.skills ?? []} options={SKILLS} issue={issue("only.skills")} onChange={values => limit("skills", values)} />}
       {target === "speed" && row.kind !== "gives" && <Picks label="Only for" prompt="every movement" values={only.modes ?? []} options={MODES} issue={issue("only.modes")} onChange={values => limit("modes", values)} />}
       {target === "ac" && row.kind !== "atLeast" && <Choice label="Only" prompt="whatever is worn" value={String(row.needs ?? "")} options={WORN} issue={issue("needs")} onChange={needs => set({ needs: needs || undefined })} />}
-      {(host.reach || row.reach !== undefined) && adds && ["ac", "save", "check", "initiative", "dc"].includes(target) && <Field label="Also for others within (feet)" issue={issue("reach")}>{props =>
+      {/* Training counts always and for its bearer alone. */}
+      {!row.rank && (host.reach || row.reach !== undefined) && adds && ["ac", "save", "check", "initiative", "dc"].includes(target) && <Field label="Also for others within (feet)" issue={issue("reach")}>{props =>
         <WholeNumber {...props} placeholder="only its bearer" value={row.reach} onChange={reach => set({ reach })} />}</Field>}
-      {target !== "defense" && target !== "hpMax" && !(target === "ac" && !adds) && <Field label="Only when, in your own words" wide issue={issue("when")}>{props =>
+      {!row.rank && target !== "defense" && target !== "hpMax" && !(target === "ac" && !adds) && <Field label="Only when, in your own words" wide issue={issue("when")}>{props =>
         <input {...props} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text} value={String(row.when ?? "")} onChange={event => set({ when: event.target.value || undefined })}
           onBlur={event => set({ when: event.target.value.trim() || undefined })} />}</Field>}
     </div>

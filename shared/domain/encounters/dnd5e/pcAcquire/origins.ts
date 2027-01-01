@@ -6,6 +6,7 @@ import { PC_CAPPED_MARK } from "./marks.js";
 import { pcUnarmedDieFollowsClass } from "../pcUnarmedRules.js";
 import { pcValueFollowsClass } from "../pcFeatureValueMarks.js";
 import { isOptionalMonkRule, pcMonk } from "../pcMonk/grants.js";
+import { byClassLevel } from "shared/domain/dnd5e/statChange.js";
 
 // ─── Origins ──────────────────────────────────────────────────────────────────
 
@@ -331,13 +332,14 @@ export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
 
 /**
  * Uses, which name each other within one class, costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04, and an unarmed strike's) and attacks
- * per action by class level, and an infusion's bonus that rises with one, count only toward one class, so they need an unambiguous owner.
+ * per action by class level, a change to a number that goes by one, and an infusion's bonus that rises with one, count only toward one class, so they need an unambiguous owner.
  */
 export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   isOptionalMonkRule(metadata.monkRule)
   || metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
   || !!metadata.consumes?.length || !!metadata.uses?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
+  || metadata.changes?.some(({ row }) => "amount" in row && byClassLevel(row.amount))
   || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false) || !!metadata.itemPick?.bonus?.raised;
 
 /** A class option that grants or asks for spells: what it grants waits on the level of the class that owns it. */

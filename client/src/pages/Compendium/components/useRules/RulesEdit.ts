@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { ChangeHost } from "shared/domain/dnd5e/changeForm.js";
 import type { FeatureEffect } from "shared/domain/dnd5e/featureUse.js";
 import type { SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseRules } from "shared/domain/dnd5e/useRules.js";
@@ -15,6 +16,8 @@ export interface EditedRules extends UseRules {
 /** What the rule editors change: the cast of a spell, one use of a feature or an item, or what an action leaves. The sheet that holds it provides this. */
 export interface RulesEdit {
   owner: RulesOwner;
+  /** Where the changes to a number are written, if the owner alone does not say. */
+  changes?: ChangeHost;
   /** Where the rules are in the draft: "cast". Their lines have ids below it. */
   id: string;
   /** Tells the editors of several uses apart: "Second Wind". */

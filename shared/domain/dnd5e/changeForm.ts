@@ -72,37 +72,65 @@ export function startChange(target: ChangeTarget, host: ChangeHost, how = Object
   }
 }
 
-const CARRIED = ["amount", "type", "types", "needs", "when", "reach", "group", "of"];
-const fits = (row: ChangeDraft) => statChangeIssues(row).length === 0;
+const limitsOf = ({ only }: ChangeDraft) => (only ?? {}) as Record<string, unknown>;
+const wrongs = (row: ChangeDraft) => statChangeIssues(row).map(({ path, message }) => `${path}|${message}`);
+
+/**
+ * `next` with everything that `row` has besides and that still fits. A limit goes only where the check refuses the new row
+ * with it. What was wrong before may stay wrong, so nothing half typed is lost. `settled`: what `next` decides by being without it.
+ */
+function keeping(next: ChangeDraft, row: ChangeDraft, settled: readonly string[] = []): ChangeDraft {
+  const before = wrongs(row);
+  const held = [
+    ...Object.entries(row).filter(([key, value]) => key !== "only" && value !== undefined && !(key in next) && !settled.includes(key))
+      .map(([key, value]) => (draft: ChangeDraft): ChangeDraft => ({ ...draft, [key]: value })),
+    ...Object.entries(limitsOf(row)).filter(([key]) => !(key in limitsOf(next)) && !settled.includes(`only.${key}`))
+      .map(([key, value]) => (draft: ChangeDraft): ChangeDraft => ({ ...draft, only: { ...draft.only as object, [key]: value } })),
+  ];
+  // One can rest on another, so those refused are asked again once there is more.
+  for (let left = held, found = true; found;) {
+    found = false;
+    left = left.filter(add => {
+      const candidate = add(next), known = [...before, ...wrongs(next)];
+      if (!wrongs(candidate).every(wrong => known.includes(wrong))) return true;
+      next = candidate;
+      found = true;
+      return false;
+    });
+  }
+  return next;
+}
 
 /** The row about something else. What it says and still makes sense there is kept. */
 export function withTarget(row: ChangeDraft, target: ChangeTarget, host: ChangeHost, how?: string): ChangeDraft {
   const was = targetOf(row), hits = (name: ChangeTarget) => name === "attack" || name === "damage";
   if (was === target && how === howOf(row)) return row;
   const started = startChange(target, host, how);
-  let next: ChangeDraft = was === target ? { ...started } : hits(was) && hits(target) ? { kind: "add", to: target, amount: 1 } : started;
+  const next: ChangeDraft = hits(was) && hits(target) ? { kind: "add", to: target, amount: 1 } : started;
   // Feet are no bonus to a roll, and a total is no bonus either.
   const sameScale = (was === "speed") === (target === "speed") && row.kind === "add" && next.kind === "add" && (was === "hpMax") === (target === "hpMax");
-  for (const key of CARRIED) {
-    if (row[key] === undefined || key === "amount" && !sameScale) continue;
-    const candidate = { ...next, [key]: row[key] };
-    if (fits(candidate)) next = candidate;
-  }
-  for (const [key, value] of Object.entries((row.only ?? {}) as Record<string, unknown>)) {
-    const candidate = { ...next, only: { ...next.only as object, [key]: value } };
-    if (fits(candidate)) next = candidate;
-  }
-  return next;
+  const same = { ...next, amount: row.amount };
+  return keeping(sameScale && !statChangeIssues(same).length ? same : next, row);
 }
 
 /** Without the keys that hold nothing, and without an `only` that says nothing. */
-export function edited(row: ChangeDraft, patch: Record<string, unknown>): ChangeDraft {
-  const full = Object.fromEntries(Object.entries({ ...row, ...patch }).filter(([, value]) => value !== undefined)) as ChangeDraft;
+function filled(row: ChangeDraft): ChangeDraft {
+  const full = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined)) as ChangeDraft;
   if (typeof full.only !== "object" || full.only === null) return full;
   const only = Object.entries(full.only).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length));
   if (only.length) return { ...full, only: Object.fromEntries(only) };
   delete full.only;
   return full;
+}
+
+/** With one field changed. A limit that rests on what was there goes along with it: no field of this form could put it right. */
+export function edited(row: ChangeDraft, { only, ...patch }: Record<string, unknown>): ChangeDraft {
+  const full = filled({ ...row, ...patch, ...(only !== undefined && { only }) }), known = wrongs(row);
+  if (wrongs(full).every(wrong => known.includes(wrong))) return full;
+  const was = limitsOf(row), now = only === undefined ? was : only as Record<string, unknown>;
+  const limits = Object.keys({ ...was, ...now }).filter(key => now[key] !== was[key]).map(key => [key, now[key]] as const);
+  const changed = filled({ kind: row.kind, to: row.to, ...patch, only: Object.fromEntries(limits) });
+  return keeping(changed, row, [...Object.keys(patch), ...limits.map(([key]) => `only.${key}`)]);
 }
 
 // ---- Amounts ----
@@ -119,6 +147,8 @@ export const isPlainAmount = (amount: unknown): amount is number | ChangeDice | 
 export const writeAmount = (amount: unknown): string => typeof amount === "number" ? String(amount)
   : typeof amount === "object" && amount && "count" in amount ? `${amount.count}d${(amount as ChangeDice).sides}` : "";
 
+const isHolder = (amount: unknown): amount is object => typeof amount === "object" && amount !== null && "of" in amount;
+
 export type AmountKind = "plain" | "ask" | "grows" | "level" | "printed" | "walk" | "walk x2" | "classLevel" | HolderAmount["of"];
 export const amountKind = (amount: unknown): AmountKind => typeof amount === "string" ? amount as AmountKind : isPlainAmount(amount) ? "plain"
   : "ask" in (amount as object) ? "ask" : "by" in (amount as object) ? "grows" : "printed" in (amount as object) ? "printed" : (amount as HolderAmount).of;
@@ -128,14 +158,14 @@ export const takesDice = (target: ChangeTarget) => ["attack", "damage", "save", 
 
 /** What the amount can be here. The kind that the row has is always among them. */
 export function amountOptions(row: ChangeDraft, host: ChangeHost): Partial<Record<AmountKind, string>> {
-  const target = targetOf(row), dice = takesDice(target), now = amountKind(row.amount);
+  const target = targetOf(row), dice = takesDice(target), now = amountKind(row.amount), by = now === "grows" ? (row.amount as GrowingAmount).by : host.grows;
   const offers: [AmountKind, string, boolean][] = [
     ["plain", dice ? "a number or dice" : "a number", true],
     ["walk", "the walking speed", row.kind === "gives"], ["walk x2", "twice the walking speed", row.kind === "gives"],
     ...Object.entries(NUMBER_NAMES).map(([key, name]) => [key as AmountKind, `the ${name}`, row.kind === "add" && (dice || target === "ac" || target === "dc")] as [AmountKind, string, boolean]),
     ["classLevel", "the class level", dice && host.grows === "classLevel"],
     ["level", "the character’s level", target === "hpMax" && !!host.characterLevel],
-    ["grows", host.grows === "classLevel" ? "grows with the class level" : "grows with the slot", !!host.grows && row.kind === "add" && (dice || target === "hpMax" || target === "speed" && host.grows === "slot")],
+    ["grows", by === "classLevel" ? "grows with the class level" : "grows with the slot", !!host.grows && row.kind === "add" && (dice || target === "hpMax" || target === "speed" && host.grows === "slot")],
     ["ask", "typed when it is used", row.kind === "add" && !!host.asks?.includes(target)],
     ["printed", "the number of its feature", false],
   ];
@@ -148,8 +178,9 @@ export function withAmountKind(row: ChangeDraft, kind: AmountKind, host: ChangeH
   const by = host.grows ?? "slot";
   const amount = kind === "plain" ? plain : kind === "walk" || kind === "walk x2" ? kind : kind === "ask" ? { ask: "" } : kind === "printed" ? { printed: true }
     : kind === "grows" ? { by, steps: [[1, plain]] } : { of: kind };
-  // A minimum and a count for each attuned item belong to the amount that was there.
-  return edited(row, { amount, positive: undefined, perAttuned: undefined, rank: undefined });
+  // A share of one number of the character and its minimum are that of the next one too.
+  const shared = typeof amount === "object" && "of" in amount && isHolder(row.amount) ? edited(row, { amount: { ...row.amount, ...amount } }) : undefined;
+  return shared && !statChangeIssues(shared).some(({ path }) => path === "amount") ? shared : edited(row, { amount });
 }
 
 /** The limits that this form has no field for. They stand in the finished line, and the person is told that they stay. */

@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
 import { toEffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
+import type { StatChange } from "shared/domain/dnd5e/statChange.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -125,6 +126,32 @@ test("editing linked defaults preserves distinct sources and explicit empty and 
     sources: [...current.preset.sources!, { candidateId: "local:spell:11", reference: "Ward (Book)" }],
     variants: [{ key: "stable", name: "Brief", rules: { conditions: [], concentration: false } }],
   } });
+});
+
+test.each([
+  ["an emptied number", { kind: "add", to: "ac", amount: 2 }, "Number"],
+  ["an emptied level", { kind: "add", to: "damage", amount: { by: "classLevel", steps: [[1, 2]] } }, "Amount from class level 1"],
+] as const)("a variant added beside %s says that the base is unfinished, and the change is still there", async (_, row, label) => {
+  const current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [row as StatChange] } };
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  await user.click(screen.getByRole("button", { name: /^Edit (AC|Damage) \+2$/ }));
+  await user.clear(screen.getByRole("textbox", { name: label }));
+  await user.click(screen.getByRole("button", { name: "Add variant" }));
+  expect(screen.getByText("As in the base rules: Unfinished change")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Base" }));
+  expect(screen.getByRole("button", { name: "Edit Unfinished change" })).toBeVisible();
+});
+
+test("a grant of training has no field for a condition or a distance, which would take it away", async () => {
+  const current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [{ kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" }] } };
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  await user.click(screen.getByRole("button", { name: /^Edit Initiative/ }));
+  expect(screen.queryByRole("textbox", { name: /Only when/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("spinbutton", { name: /Also for others/ })).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "How much" }), "the Charisma modifier");
+  expect(screen.getByRole("textbox", { name: /Only when/ })).toBeVisible();
 });
 
 test("a player can only copy what another made", async () => {

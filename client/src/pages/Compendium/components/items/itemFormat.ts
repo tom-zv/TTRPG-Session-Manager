@@ -151,7 +151,8 @@ export const describeEffectWithRequirement = (effect: ItemEffect, requiresAttune
 
 /** What an item's effects do, a line each, and when each counts. The same bonus to attack and damage is one line. */
 export const effectLines = (effects: readonly ItemEffect[], requiresAttunement: boolean | undefined) =>
-  joinHitTexts(effects.map(effect => ({ text: describeEffect(effect), when: EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, requiresAttunement)] })));
+  joinHitTexts(effects.map(({ requires, ...row }) => ({ row, text: describeEffect(row), when: EFFECT_REQUIREMENT_TEXT[effectRequirement({ ...row, requires }, requiresAttunement)] })))
+    .map(({ text, when }) => ({ text, when }));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 

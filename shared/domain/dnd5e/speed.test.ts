@@ -66,5 +66,5 @@ test("the fastest way to move is chosen with what only the walk gets", () => {
 
 test("a changing distance has a unit on every amount", () => {
   expect(speedChangeText({ kind: "add", to: "speed", amount: { by: "slot", steps: [[3, 20], [4, 25]] } }))
-    .toBe("Speed +20 ft (+25 ft from a slot of level 4)");
+    .toBe("Speed +20 ft from a slot of level 3 (+25 ft from a slot of level 4)");
 });

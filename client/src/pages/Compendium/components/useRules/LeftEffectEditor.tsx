@@ -90,7 +90,7 @@ const EndFields: React.FC<{ effect: EditedEffect; error?: string; change: (patch
  * says. Nothing reaches the draft until the shared validator passes it.
  */
 export const LeftEffectEditor: React.FC = () => {
-  const { owner, rules: edited, level, duration, validate, commit } = useRulesEdit();
+  const { owner, changes, rules: edited, level, duration, validate, commit } = useRulesEdit();
   const [effect, setEffect] = useEditorState<EditedEffect>("rules.effect", () => edited.effect ?? { duration: effectDuration(duration) });
   const [shownKey, setShownKey] = useEditorState("rules.effect.variant", "");
   const [issue, setIssue] = useEditorState<RuleIssue | null>("rules.effect.issue", null);
@@ -119,7 +119,7 @@ export const LeftEffectEditor: React.FC = () => {
     <PopoverForm onApply={apply} error={issue?.message}>
       <div className={effectStyles.editor}>
         <section className={effectStyles.card}>
-          <VariantRules owner={owner} rules={effect} change={patch => change(patch as Partial<EditedEffect>)} shownKey={shownKey} show={setShownKey} issue={issue ?? undefined} />
+          <VariantRules owner={owner} host={changes} rules={effect} change={patch => change(patch as Partial<EditedEffect>)} shownKey={shownKey} show={setShownKey} issue={issue ?? undefined} />
           {shownKey === "" && owner === "spell" && (level > 0 || effect.bySlot) && (
             <SlotBands effect={effect} level={level} error={issue?.field === "bySlot" ? issue.message : undefined}
               change={bySlot => change({ bySlot })} />

@@ -50,6 +50,8 @@ export type HitAmount = number | AskedAmount | AddedNumber & { atLeast?: 1 } | C
   /** What the card of its feature shows. */
   | { printed: true };
 
+export const byClassLevel = (amount: HitAmount): boolean => typeof amount === "object" && ("of" in amount && amount.of === "classLevel" || "by" in amount && amount.by === "classLevel");
+
 /** Any one of each list is enough. `this`: the weapon it belongs to, or the one that was picked for it. */
 export interface HitLimits {
   with?: (AttackKind | "this")[];
@@ -256,7 +258,7 @@ function rollIssues(row: Row): ChangeIssue[] {
       && when === undefined && reach === undefined, "rank", "A training grant is the Proficiency Bonus, without a condition or a distance."],
     [group === undefined || to === "save" && group === "cover", "group", "Only saves have cover."],
     [rule === undefined || isText(rule), "rule", "Name the rule that it shares."],
-    [row.perAttuned === undefined || row.perAttuned === true && typeof amount === "number", "perAttuned", "Only a plain number counts for each attuned item."],
+    [row.perAttuned === undefined || row.perAttuned === true && (amount === undefined || typeof amount === "number"), "perAttuned", "Only a plain number counts for each attuned item."],
     [row.positive === undefined || row.positive === true && "of" in number, "positive", "Only a number of the character can be kept above 0."],
     [limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "abilities", "skills", "picked", "purpose", "proficient"), "only", "This limit does not fit here."],
     [abilities === undefined || someOf(ABILITIES, abilities), "only.abilities", ONLY],
@@ -342,7 +344,7 @@ export function amountText(amount: ChangeAmount): string {
 const holderText = ({ times = 1, atLeast }: Omit<HolderAmount, "of">, name: string) =>
   `+ ${times === 0.5 ? "half " : times > 1 ? `${times} × ` : ""}${name}${atLeast ? ` (at least ${atLeast})` : ""}`;
 
-/** "+1d6", "−1d4", "+1d4 (+1d6 from level 11)". */
+/** "+1d6", "−1d4", "+1d4 (+1d6 from level 11)", "+1 from level 5". */
 export const hitAmountText = (amount: HitAmount): string => amountWithUnit(amount, "");
 
 function amountWithUnit(amount: HitAmount, unit: string): string {
@@ -350,9 +352,9 @@ function amountWithUnit(amount: HitAmount, unit: string): string {
   if ("count" in amount) return `${amount.count < 0 ? "−" : "+"}${Math.abs(amount.count)}d${amount.sides}`;
   if ("printed" in amount) return "+ the number of its feature";
   if ("of" in amount) return amount.of === "classLevel" ? holderText(amount, "class level") : amountText({ ...amount, of: amount.of });
-  const [[, first], ...later] = amount.steps;
+  const [[start, first], ...later] = amount.steps;
   const from = amount.by === "slot" ? "from a slot of level" : "from level";
-  return `${amountWithUnit(first, unit)}${later.length ? ` (${later.map(([level, more]) => `${amountWithUnit(more, unit)} ${from} ${level}`).join(", ")})` : ""}`;
+  return `${amountWithUnit(first, unit)}${start > 1 ? ` ${from} ${start}` : ""}${later.length ? ` (${later.map(([level, more]) => `${amountWithUnit(more, unit)} ${from} ${level}`).join(", ")})` : ""}`;
 }
 
 const or = new Intl.ListFormat("en", { type: "disjunction" });
@@ -385,31 +387,51 @@ export function armorChangeText(row: ArmorChange, name = "AC"): string {
   return `${name} ${amountText(row.amount)}${needs}${row.reach ? ` within ${row.reach} ft` : ""}${row.group ? " from cover" : ""}${row.when ? `, ${row.when}` : ""}`;
 }
 
-export function rollChangeText({ to, amount, only: limits, when, reach, rank, perAttuned }: RollChange): string {
-  if (!limits && !when && !rank && !reach && !perAttuned && (to === "save" || to === "check"))
+export function rollChangeText({ to, amount, only: limits, when, reach, rank, perAttuned, positive, group }: RollChange): string {
+  if (!limits && !when && !rank && !reach && !perAttuned && !positive && !group && (to === "save" || to === "check"))
     return `${hitAmountText(amount)} to ${to === "save" ? "saving throws" : "ability checks"}`;
   const stat = { save: "Saves", check: "Checks", initiative: "Initiative", dc: "DC" }[to];
   const scope = limits?.purpose && { death: "Death", concentration: "Concentration", passive: "Passive", spell: "Spell", monk: "Monk", druid: "Druid spell" }[limits.purpose];
   const what = [scope, limits?.abilities && or.format(limits.abilities.map(key => ABILITY_SHORT[key])), limits?.skills && or.format(limits.skills.map(capitalize)), limits?.picked && "Chosen skill", stat].filter(Boolean).join(" ");
   const value = rank ? { full: "+ Proficiency Bonus", halfUp: "+ half Proficiency Bonus (round up)", halfDown: "+ half Proficiency Bonus" }[rank] : hitAmountText(amount);
-  return [what, value, perAttuned && "per attuned item", reach && `within ${reach} ft`, limits?.proficient && "if proficient without expertise"].filter(Boolean).join(" ") + (when ? `, ${when}` : "");
+  return [what, value, positive && "(at least 0)", perAttuned && "per attuned item", reach && `within ${reach} ft`, group && "from cover", limits?.proficient && "if proficient without expertise"].filter(Boolean).join(" ") + (when ? `, ${when}` : "");
 }
 
 /** "Hit Point maximum +5", "Hit Point maximum and current Hit Points + the 2d10". */
 export const hitPointChangeText = ({ amount, current }: HitPointChange): string =>
   `Hit Point maximum${current ? " and current Hit Points" : ""} ${typeof amount === "object" && "of" in amount ? "+ character level" : hitAmountText(amount)}`;
 
-/** The same bonus to attack and damage rolls is one line to read, though each roll has a row of its own. Lines that differ in anything else, such as when they count, stay apart. */
-export function joinHitTexts<Line extends { text: string }>(lines: readonly Line[]): Line[] {
-  const pair = (line?: Line, next?: Line) => !!line?.text.startsWith("Attack ") && next?.text === line.text.replace("Attack", "Damage")
-    && (Object.keys({ ...line, ...next }) as (keyof Line)[]).every(key => key === "text" || line[key] === next[key]);
+/**
+ * The same bonus to attack and damage rolls is one line to read, though each roll has a row of its own. The rows themselves are
+ * compared, since a text may leave something out. Lines that differ in anything else, such as when they count, stay apart.
+ */
+export function joinHitTexts<Line extends { text: string; row: { kind: string } }>(lines: readonly Line[]): Line[] {
+  const bonus = ({ row }: Line) => JSON.stringify(Object.entries(row).filter(([key]) => key !== "to").sort(([a], [b]) => a < b ? -1 : 1));
+  const pair = (line?: Line, next?: Line) => !!line && !!next && "to" in line.row && line.row.to === "attack" && "to" in next.row && next.row.to === "damage"
+    && next.text === line.text.replace("Attack", "Damage") && bonus(line) === bonus(next)
+    && (Object.keys({ ...line, ...next }) as (keyof Line)[]).every(key => key === "text" || key === "row" || line[key] === next[key]);
   return lines.flatMap((line, at) => pair(lines[at - 1], line) ? [] : pair(line, lines[at + 1]) ? [{ ...line, text: line.text.replace("Attack", "Attack and damage") }] : [line]);
 }
 
-/** One phrase for each kind of change: "AC +2", "Resistance to Cold and Fire damage", "Immunity to Frightened". */
-export function statChangeTexts(changes: readonly StatChange[] = []): string[] {
+/**
+ * Whether its text can be written. What only a list of a GM or a field of an item knows is no fault here, and neither is a text
+ * that grew when a hidden name in it was replaced.
+ */
+function isReadable(row: StatChange): boolean {
+  const amount = (row as Row).amount, asks = isRow(amount) && typeof amount.ask === "string" && amount.ask.trim() !== "";
+  return statChangeIssues(asks ? { ...row, amount: { ...amount, ask: "x" } } : row).every(({ path }) => path === "" || path === "value" || path === "when");
+}
+const UNFINISHED = "Unfinished change";
+
+/** One phrase for each kind of change: "AC +2", "Resistance to Cold and Fire damage", "Immunity to Frightened". A row that is still being typed says so. */
+export function statChangeTexts(rows: readonly StatChange[] = []): string[] {
+  const changes = rows.filter(isReadable);
+  return changes.length === rows.length ? finishedTexts(changes) : [...finishedTexts(changes), UNFINISHED];
+}
+
+function finishedTexts(changes: readonly StatChange[]): string[] {
   const defenses = changes.filter(isDefenseChange);
-  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...joinHitTexts(changes.filter(isHitChange).map(row => ({ text: hitChangeText(row) }))).map(({ text }) => text), ...changes.filter(isRollChange).map(rollChangeText), ...changes.filter(isHitPointChange).map(hitPointChangeText), ...changes.filter(isSpeedChange).map(speedChangeText), ...DEFENSE_MODES.flatMap(mode => {
+  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...joinHitTexts(changes.filter(isHitChange).map(row => ({ row, text: hitChangeText(row) }))).map(({ text }) => text), ...changes.filter(isRollChange).map(rollChangeText), ...changes.filter(isHitPointChange).map(hitPointChangeText), ...changes.filter(isSpeedChange).map(speedChangeText), ...DEFENSE_MODES.flatMap(mode => {
     const values = defenses.filter(row => row.mode === mode).map(row => row.value);
     if (!values.length) return [];
     return `${WORDS[mode]} ${mode === "conditionImmune" ? and.format(values.map(capitalize)) : damageText(values)}`;

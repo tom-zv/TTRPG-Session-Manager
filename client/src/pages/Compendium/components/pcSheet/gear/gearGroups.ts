@@ -61,9 +61,9 @@ const WORN_CATEGORY = /^(?:shield|(?:light|medium|heavy) armor)$/;
 export const isEquippable = (row: PcInventoryRow): boolean =>
   Boolean(row.equipped || row.rules?.wizardBook || row.rules?.weapon || row.rules?.monkGear || row.rules?.effects?.some(({ requires }) => requires !== "carried") || wearablePower(row) || WORN_CATEGORY.test(row.rules?.category ?? ""));
 
-type GearContribution = { text: string; overruled?: true };
+type GearContribution = { text: string; needs: ItemEffectRequirement; overruled?: true };
 export type GearContributions = {
-  /** Effects counted on the sheet now; an overruled one adds nothing (a better armor, a manual AC). */
+  /** Effects counted on the sheet now, by what ends them; an overruled one adds nothing (a better armor, a manual AC). */
   active: GearContribution[];
   /** Effects (spells aside) that wait for the row to be equipped or attuned, by what they need. */
   waiting: { needs: Exclude<ItemEffectRequirement, "carried">; text: string }[];
@@ -80,31 +80,37 @@ export function gearContributions(row: PcInventoryRow, { build, calculated }: Pi
   };
   const active = calculated.itemModifiers
     .filter(modifier => modifier.rowId === row.rowId)
-    .map((modifier): GearContribution => ({ text: modifier.featureId ? describeEffect(modifier.effect) : describe(modifier.effect),
+    .map((modifier): GearLine<GearContribution> => ({ row: ruleOf(modifier.effect), needs: effectRequirement(modifier.effect, row.rules?.requiresAttunement), text: modifier.featureId ? describeEffect(modifier.effect) : describe(modifier.effect),
       ...(modifier.overruled ? { overruled: true as const } : {}) }));
   const worn = Boolean(row.rules?.effects?.some(isArmorBase))
     || WORN_CATEGORY.test(row.rules?.category ?? "");
   const shieldBlocked = !row.equipped && row.rules?.category === "shield" && pcArmorWearer(build, [row]).untrainedShields?.has(row.rowId);
-  const waiting = (row.rules?.effects ?? []).flatMap((effect): GearContributions["waiting"] => {
+  const waiting = (row.rules?.effects ?? []).flatMap((effect): GearLine<GearContributions["waiting"][number]>[] => {
     if (effect.kind === "spell") return [];
-    const needs = effectRequirement(effect, row.rules?.requiresAttunement);
+    const line = { row: ruleOf(effect) }, needs = effectRequirement(effect, row.rules?.requiresAttunement);
     if (row.rules?.castingItem && !row.equipped && (isHitChange(effect) || effect.kind === "add" && effect.to === "dc")) {
-      return [{ needs: "equipped", text: describe(effect) }];
+      return [{ ...line, needs: "equipped", text: describe(effect) }];
     }
     // Attunement alone does not put armor on.
     if (isArmorChange(effect) && worn && !row.equipped) {
-      return shieldBlocked ? [] : [{ needs: "equipped", text: describeEffect(effect) }];
+      return shieldBlocked ? [] : [{ ...line, needs: "equipped", text: describeEffect(effect) }];
     }
-    if (needs === "equipped" && !row.equipped) return [{ needs, text: describeEffect(effect) }];
-    if (needs === "attuned" && !row.copy?.attuned) return [{ needs, text: describe(effect) }];
+    if (needs === "equipped" && !row.equipped) return [{ ...line, needs, text: describeEffect(effect) }];
+    if (needs === "attuned" && !row.copy?.attuned) return [{ ...line, needs, text: describe(effect) }];
     return [];
   });
-  if (shieldBlocked) waiting.push({ needs: "equipped", text: "No AC bonus without Shield training" });
+  const waits = joined(waiting);
+  if (shieldBlocked) waits.push({ needs: "equipped", text: "No AC bonus without Shield training" });
   if (!row.equipped && worn && pcUntrainedArmor(build, [{ ...row, equipped: true }])) {
-    waiting.push({ needs: "equipped", text: "No spellcasting, Disadvantage on Strength and Dexterity D20 Tests" });
+    waits.push({ needs: "equipped", text: "No spellcasting, Disadvantage on Strength and Dexterity D20 Tests" });
   }
-  return { active: joinHitTexts(active), waiting: joinHitTexts(waiting) };
+  return { active: joined(active), waiting: waits };
 }
+
+type GearLine<Line> = Line & { row: Omit<ItemEffect, "requires"> };
+/** What needs it is a part of its own, since an item can have a default. */
+const ruleOf = ({ requires: _requires, ...rule }: ItemEffect): Omit<ItemEffect, "requires"> => rule;
+const joined = <Line extends { text: string }>(lines: readonly GearLine<Line>[]) => joinHitTexts(lines).map(({ row: _row, ...line }) => line);
 
 const STACKABLE_CATEGORIES = new Set(["potion", "scroll", "ammunition"]);
 

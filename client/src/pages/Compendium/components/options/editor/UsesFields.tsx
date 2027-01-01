@@ -5,6 +5,7 @@ import { LiveInput, LiveSelect, LiveSpecField, LiveToggle, RemoveLiveEntry } fro
 import { RulesEditContext, type RulesEdit } from "../../useRules/RulesEdit.js";
 import { UseRulesFields } from "../../useRules/UseRulesFields.js";
 import { AbilityToggles, Group, Line } from "./EditorParts.js";
+import { optionHost } from "./model/changeHosts.js";
 import { entryLens, lensField, newEntryKey, parseWhole, ruleFields, textField, withField } from "./model/optionFields.js";
 import { isFilledValue, type OptionDraft, type OptionModes } from "./model/optionDraft.js";
 import { useOptionEdit } from "./OptionEditContext.js";
@@ -98,7 +99,7 @@ function UseFields({ use }: { use: FeatureUse }) {
     const place = ({ effect: _effect, note: _note, ...rest }: FeatureUse, { steps, effect: left, note: said }: RulesEdit["rules"]): FeatureUse =>
       ({ ...rest, steps, ...(left && { effect: left }), ...(said !== undefined && { note: said }) });
     return {
-      owner: "feature", id, name, extra: use.with !== undefined, before: `${id}.name`, level: 0, duration: "",
+      owner: "feature", changes: optionHost("feature", draft.kind), id, name, extra: use.with !== undefined, before: `${id}.name`, level: 0, duration: "",
       rules: { steps: use.steps, ...(effect && { effect }), ...(note !== undefined && { note }) },
       validate: next => {
         const checked = validateFeatureUses([place(use, next)]);
@@ -106,7 +107,7 @@ function UseFields({ use }: { use: FeatureUse }) {
       },
       commit: change => commit(latest => ({ uses: latest.uses?.map(entry => entry.key === key ? place(entry, change(entry)) : entry) })),
     };
-  }, [use, id, key, name, commit]);
+  }, [use, id, key, name, draft.kind, commit]);
   const missing = missingNumbers(draft, use);
   const pools = draft.resources?.map(resource => ({ value: resource.key, label: resource.label }));
   const others = draft.uses?.filter(entry => entry.key !== key).map(entry => ({ value: entry.key, label: entry.name }));

@@ -818,3 +818,12 @@ test("a feature's own changes are read, edited with the answer they belong to, a
     { row: { kind: "add", to: "attack", amount: 1, only: { with: ["unarmed"] } } }, { row: { kind: "add", to: "damage", amount: 1, only: { with: ["unarmed"] } } },
   ]);
 });
+
+test.each([["classFeature", true], ["optionalFeature", true], ["feat", false], ["species", false]] as const)("the class level is offered to what a class can own: %s", async (kind, offered) => {
+  const { user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...runeWarden(), kind });
+  await user.click(group("Changes to its owner's numbers").getByRole("button", { name: "+ change" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "What changes" }), "Saving throws");
+  const kinds = within(screen.getByRole("combobox", { name: "How much" })).getAllByRole("option").map(option => option.textContent);
+  expect(kinds.filter(text => text!.includes("class level"))).toEqual(offered ? ["the class level", "grows with the class level"] : []);
+  expect(kinds).not.toContain("grows with the slot");
+});

@@ -1,4 +1,4 @@
-import { asDraft, CHANGE_HOSTS, startChange, type ChangeDraft } from "shared/domain/dnd5e/changeForm.js";
+import { asDraft, startChange, type ChangeDraft } from "shared/domain/dnd5e/changeForm.js";
 import { statChangeIssues, statChangeTexts, validOwnChange, type OwnChange } from "shared/domain/dnd5e/statChange.js";
 import { ChangeFields } from "../../changes/ChangeFields.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
@@ -6,11 +6,11 @@ import { PopoverForm } from "../../sheetEditor/PopoverForm.js";
 import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
 import { RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { Group } from "./EditorParts.js";
+import { optionHost } from "./model/changeHosts.js";
 import type { OptionDraft } from "./model/optionDraft.js";
 import { useOptionEdit } from "./OptionEditContext.js";
 import styles from "./OptionEditor.module.css";
 
-const host = CHANGE_HOSTS.ownFeature;
 type Entry = NonNullable<OptionDraft["changes"]>[number];
 
 /** The answer that a change belongs to, by its names. */
@@ -21,7 +21,7 @@ function answerText({ branch }: Entry, { groups = [] }: OptionDraft): string | u
 
 /** One row, checked when it is done. The answer that it belongs to stays with it. */
 function ChangeEditor({ index }: { index?: number }) {
-  const edit = useOptionEdit();
+  const edit = useOptionEdit(), host = optionHost("ownFeature", edit.draft.kind);
   const existing = index === undefined ? undefined : edit.draft.changes?.[index];
   const [row, setRow] = useEditorState<ChangeDraft>("change.row", () => existing ? asDraft(existing.row) : startChange(host.targets[0], host));
   const [damageToo, setDamageToo] = useEditorState("change.damageToo", false);

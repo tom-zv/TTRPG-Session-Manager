@@ -2,7 +2,7 @@ import { FiTrash2 } from "react-icons/fi";
 import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { CHANGE_HOSTS } from "shared/domain/dnd5e/changeForm.js";
+import { CHANGE_HOSTS, type ChangeHost } from "shared/domain/dnd5e/changeForm.js";
 import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { Button } from "src/components/Button/Button.js";
@@ -139,8 +139,8 @@ function RuleGroup({ title, hint, field, rules, base, issue, change, children }:
 }
 
 /** `owner`: what a use leaves. It needs no reference, and a feature’s takes no concentration, which a variant of any other can switch off. */
-export function RuleFields({ rules, change, base, owner, issue }: {
-  rules: EffectRules; change: Change; base?: EffectRules; owner?: RulesOwner; issue?: RuleIssue;
+export function RuleFields({ rules, change, base, owner, host = CHANGE_HOSTS[owner ?? "effect"], issue }: {
+  rules: EffectRules; change: Change; base?: EffectRules; owner?: RulesOwner; host?: ChangeHost; issue?: RuleIssue;
 }) {
   const { conditions = [], changes = [], saves = [], reminders = [], endsWhen = [] } = rules;
   const group = { rules, base, issue, change };
@@ -209,7 +209,7 @@ export function RuleFields({ rules, change, base, owner, issue }: {
     </RuleGroup>
 
     <RuleGroup {...group} title="Changes" field="changes" hint="Numbers and defenses, counted for each target while the effect lasts">
-      <ChangesField rows={changes} host={CHANGE_HOSTS[owner ?? "effect"]} change={next => change({ changes: list(next) })} />
+      <ChangesField rows={changes} host={host} change={next => change({ changes: list(next) })} />
     </RuleGroup>
 
     <section className={styles.rule}>

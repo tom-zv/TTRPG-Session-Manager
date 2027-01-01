@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogMetadata, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcOriginRef, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { type PcAcquireContext, pcCatalogOrigin, pcOwningClassId } from "./origins.js";
+import type { HitAmount } from "shared/domain/dnd5e/statChange.js";
 import { pcWithOptionMarks } from "./marks.js";
 import { linkCosts, pcCostPools, pcWithFeatureMarks } from "./pools.js";
 import { resolveAcquirePlan } from "./plan.js";
@@ -74,6 +75,8 @@ describe("counters on the feature's own class", () => {
     expect(ambiguous?.poolIds ?? []).toEqual([]);
     // Nothing to link: a feature without costs or counters is not given a class.
     expect(pcOwningClassId({ ...burst, metadata: {} }, sole)).toBeUndefined();
+    const changes = (amount: HitAmount) => pcOwningClassId({ ...burst, metadata: { changes: [{ row: { kind: "add", to: "save", amount } }] } }, sole);
+    expect([changes({ of: "classLevel" }), changes({ by: "classLevel", steps: [[1, 1]] }), changes({ of: "cha" })]).toEqual([ID, ID, undefined]);
   });
 
   test("13-F001: an explicit unlink of a feature added with its own class survives level-up, a refresh and a later acquisition", () => {

@@ -1,5 +1,5 @@
 import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { StrictMode, useEffect, useState } from "react";
 import { userEvent } from "@testing-library/user-event";
@@ -1196,6 +1196,14 @@ describe("Item effects on gear rows", () => {
     expect(row("Rune Blade")).toHaveTextContent("When equipped: Attack and damage +1 with this weapon");
     expect(within(row("Rune Blade")).queryByText(/^Gives/)).not.toBeInTheDocument();
     expect(row("Odd ring")).not.toHaveTextContent(/Gives|When equipped|When attuned/);
+    // One of them ends with the grip and the other with the item, so they are two.
+    cleanup();
+    const [attack, damage] = weaponBonus(1);
+    const blade = runeBlade({ equipped: true });
+    renderGear(effectsSheet([{ ...blade, rules: { ...blade.rules, effects: [{ ...attack, requires: "carried" }, damage] } }]));
+    expect(row("Rune Blade")).toHaveTextContent("Gives Attack +1 with this weapon · Damage +1 with this weapon");
+    cleanup();
+    renderGear(effectsSheet([runeBlade()]));
     // Read-only viewers see the effects too, without the equip control.
     expect(within(row("Rune Blade")).queryByRole("button", { name: "Equip Rune Blade" })).not.toBeInTheDocument();
   });

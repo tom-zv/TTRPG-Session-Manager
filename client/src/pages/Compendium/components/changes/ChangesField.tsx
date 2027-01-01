@@ -18,7 +18,7 @@ export function ChangesField({ rows, host, change }: { rows: readonly StatChange
     {rows.length > 0 && <ul className={styles.list}>
       {rows.map((row, at) => {
         const issues = at === repeated ? [{ path: "", message: "This change is already in the list." }] : statChangeIssues(row);
-        const text = statChangeIssues(row).length ? "Unfinished change" : statChangeTexts([row])[0];
+        const [text] = statChangeTexts([row]);
         return <li key={at} className={styles.entry}>
           <div className={styles.head}>
             <button type="button" className={styles.toggle} aria-expanded={open === at} aria-label={`Edit ${text}`} onClick={() => setOpen(open === at ? undefined : at)}>{text}</button>
