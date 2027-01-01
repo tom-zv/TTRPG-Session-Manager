@@ -41,6 +41,7 @@ function capacityAt(capacity: Capacity, level: number): number {
 
 /** What a sheet shows at this level: a number, or that the uses have no limit. */
 function usesAt(capacity: Capacity, level: number): number | string {
+  if (level < (capacity.fromClassLevel ?? 1)) return "—";
   const { pool, context } = previewAt(capacity, level);
   return poolUnlimited(pool, context) ? UNLIMITED_USES : poolCapacity(pool, context);
 }
@@ -48,10 +49,11 @@ function usesAt(capacity: Capacity, level: number): number | string {
 /** Another kind of capacity, starting near what the resource had. */
 function switchCapacity(capacity: Capacity, kind: Capacity["kind"]): Capacity {
   if (kind === capacity.kind) return capacity;
-  if (kind === "fixed") return { kind, amount: capacityAt(capacity, 1) };
+  const start = capacity.fromClassLevel ? { fromClassLevel: capacity.fromClassLevel } : {};
+  if (kind === "fixed") return { ...start, kind, amount: capacityAt(capacity, 1) };
   const by = capacity.kind === "table" || (capacity.kind === "formula" && capacity.by !== "proficiency") ? capacity.by : "classLevel";
-  return kind === "formula" ? { kind, by, factor: 1 }
-    : { kind, by: by as "classLevel" | "characterLevel", table: Array.from({ length: TABLE_LEVELS }, (_, index) => capacityAt(capacity, index + 1)) };
+  return kind === "formula" ? { ...start, kind, by, factor: 1 }
+    : { ...start, kind, by: by as "classLevel" | "characterLevel", table: Array.from({ length: TABLE_LEVELS }, (_, index) => capacityAt(capacity, index + 1)) };
 }
 
 const capacityLens = <K extends Capacity["kind"]>(key: string, kind: K): Lens<Extract<Capacity, { kind: K }>> => {
@@ -81,6 +83,7 @@ function CapacityFields({ resource }: { resource: PcCatalogResource }) {
   return (
     <>
       <Line label="Uses">
+        {capacity.fromClassLevel && <span className={styles.hint}>From class level {capacity.fromClassLevel}</span>}
         <LiveSelect id={`${id}.kind`} alsoTargets={[id]} label={`${label} uses from`} value={capacity.kind} options={CAPACITY_KINDS} onChange={kind => change(switchCapacity(capacity, kind as Capacity["kind"]))} />
         {capacity.kind === "fixed" && (
           <span className={styles.pair}>: <LiveSpecField spec={numberField(capacityLens(key, "fixed"), "amount", { id: `${id}.amount`, label: `${label} uses` }, { min: 0, max: PC_LIMITS.amount, required: true })} /></span>

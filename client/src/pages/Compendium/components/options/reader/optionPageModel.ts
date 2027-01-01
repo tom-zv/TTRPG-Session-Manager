@@ -168,7 +168,8 @@ const ORDINALS = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th"]
 const countCell = (count: number | undefined) => count ? String(count) : EMPTY;
 
 /** A resource's maximum at a level. One that adds an ability modifier says so: the page knows no character. */
-function resourceCell({ capacity }: PcCatalogResource, computed: number, level: number, proficiency: number): string {
+function resourceCell({ capacity }: PcCatalogResource, computed: number | undefined, level: number, proficiency: number): string {
+  if (computed === undefined) return EMPTY;
   if (capacity.kind === "table" && capacity.unlimitedFrom !== undefined && level >= capacity.unlimitedFrom) return "Unlimited";
   if (capacity.kind !== "formula" || !capacity.ability) return countCell(computed);
   const base = Math.floor((capacity.by === "proficiency" ? proficiency : level) * capacity.factor) + (capacity.plus ?? 0);
@@ -190,7 +191,7 @@ function levelTable(detail: PcCatalogOptionDetail): LevelTableModel | undefined 
   const spells = casting?.countByLevel ? table.columns.spells : undefined;
   const slots = Array.from({ length: table.columns.slotLevels }, (_, index) => index);
   // A resource the rules hold under the same name is the one that follows an edit.
-  const stored = (metadata.tableColumns ?? []).filter(({ label }) => !table.columns.resources.some(resource => sameText(resource.label, label)));
+  const stored = (metadata.tableColumns ?? []).filter(({ label }) => !metadata.resources?.some(resource => sameText(resource.label, label)));
   const movement = metadata.unarmoredMovementByLevel;
   const columns: LevelTableModel["columns"] = [
     ...table.columns.resources.map(({ key, label }) => ({ key: `resource-${key}`, label })),

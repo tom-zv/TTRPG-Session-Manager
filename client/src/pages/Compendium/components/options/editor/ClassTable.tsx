@@ -121,7 +121,7 @@ function ValueCells({ row, columns }: { row: ClassTableRow; columns: ClassTableC
       {columns.spells && <td className={styles.value}>{row.spells ?? "–"}</td>}
       {Array.from({ length: columns.slotLevels }, (_, index) => <td key={index} className={styles.value}>{slotText(row, index + 1)}</td>)}
       {columns.pact && <td className={styles.value}>{row.pact && row.pact.slots > 0 ? `${row.pact.slots} × ${ORDINALS[row.pact.slotLevel - 1]}` : "–"}</td>}
-      {row.resources.map((value, index) => <td key={columns.resources[index].key} className={styles.value}>{value}</td>)}
+      {row.resources.map((value, index) => <td key={columns.resources[index].key} className={styles.value}>{value ?? "–"}</td>)}
     </>
   );
 }

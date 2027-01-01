@@ -367,6 +367,29 @@ describe("Option editor", () => {
     expect(catalog.calls.updates[0]?.input.metadata?.resources?.[0].capacity).toStrictEqual({ kind: "formula", by: "classLevel", factor: 0, minimum: 2 });
   });
 
+  test("changing the kind of uses preserves the starting class level", async () => {
+    const resource: PcCatalogResource = { key: "fragments", label: "Fragments",
+      capacity: { kind: "formula", by: "proficiency", factor: 1, fromClassLevel: 3 }, recovery: [{ on: "long", kind: "all" }] };
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...runeWarden(), metadata: { resources: [resource] } });
+    await user.selectOptions(pick("Fragments uses from"), "a fixed number");
+    await save(user);
+    expect(catalog.calls.updates[0].input.metadata?.resources?.[0].capacity).toEqual({ kind: "fixed", amount: 2, fromClassLevel: 3 });
+  });
+
+  test("the counter preview waits for the starting class level", async () => {
+    const resource: PcCatalogResource = { key: "fragments", label: "Fragments",
+      capacity: { kind: "formula", by: "proficiency", factor: 1, fromClassLevel: 3 }, recovery: [] };
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...runeWarden(), metadata: { resources: [resource] } });
+    const counter = group("Fragments");
+    const level = pick("Fragments preview level");
+    await user.selectOptions(level, "2");
+    expect(counter.getByRole("status")).toHaveTextContent("—");
+    await user.selectOptions(level, "3");
+    expect(counter.getByRole("status")).toHaveTextContent("2");
+    await user.selectOptions(pick("Fragments uses from"), "a fixed number");
+    expect(counter.getByText(/from class level 3/i)).toBeVisible();
+  });
+
   test("a table of uses says Unlimited from the level that has no limit", async () => {
     const authoring: PcCatalogOptionAuthoring = {
       ...runeWarden(), metadata: { resources: [{

@@ -124,6 +124,17 @@ describe("A class", () => {
     expect(tableRow(2)[2]).toBe("Action Surge");
   });
 
+  test("the reader shows the starting class level and hides the formula below it", async () => {
+    renderPage([option(1, "class", "Warden", { metadata: {
+      resources: [{ key: "fragments", label: "Fragments", capacity: { kind: "formula", by: "proficiency", factor: 0, ability: "wis", fromClassLevel: 3 }, recovery: [] }],
+      tableColumns: [column("Fragments", () => "1")],
+    } })]);
+    await screen.findByRole("table", { name: /by level$/ });
+    expect(tableRow(2).slice(3)).toEqual(["—"]);
+    expect(tableRow(3).slice(3)).toEqual(["WIS"]);
+    expect(screen.getByRole("columnheader", { name: /Fragments.*from level 3/i })).toBeVisible();
+  });
+
   test("a caster's table ends with cantrips, prepared spells and slots, and an ability formula stays a formula", async () => {
     renderPage([option(1, "class", "Bard", { metadata: {
       spellcasting: { ability: "cha", progression: "full", preparation: "prepared", cantripsByLevel: [2, 2, 2, 3], countByLevel: [4, 5, 6, 7] },

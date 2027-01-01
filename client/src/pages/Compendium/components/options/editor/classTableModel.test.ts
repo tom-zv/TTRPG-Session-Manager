@@ -34,6 +34,13 @@ describe("Class table", () => {
     expect([row(1).resources, row(6).resources]).toEqual([[4, 1, 3], [6, 2, 3]]);
   });
 
+  test("the editor table leaves the counter empty before its starting class level", () => {
+    const table = classTable({ ...warden(), resources: [{
+      key: "fragments", label: "Fragments", capacity: { kind: "fixed", amount: 2, fromClassLevel: 3 }, recovery: [],
+    }] });
+    expect(table.rows.slice(0, 3).map(row => row.resources[0])).toEqual([undefined, undefined, 2]);
+  });
+
   test("the values follow a changed rules block: a half caster without round-up gets slots from level 2", () => {
     const table = classTable({
       ...warden(),

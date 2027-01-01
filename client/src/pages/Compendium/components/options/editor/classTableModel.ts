@@ -36,7 +36,7 @@ export type ClassTableRow = {
   slots: readonly number[];
   pact?: PcPactSlots;
   /** One value per resource column. */
-  resources: number[];
+  resources: Array<number | undefined>;
 };
 
 export type ClassTableColumns = {
@@ -102,7 +102,8 @@ export function classTable(source: ClassTableSource, entryLevel?: number): Class
       spells: rules && rules.preparation !== "none" ? casting?.preparedLimit(MODIFIERS) : undefined,
       slots: casting && !casting.pact ? casting.ownSlots : [],
       pact: casting?.pact,
-      resources: resources.map(resource => poolCapacity({ capacity: 0, scaling: { ...resource.capacity, classId: PREVIEW_CLASS } }, context)),
+      resources: resources.map(({ capacity }) => level < (capacity.fromClassLevel ?? 1) ? undefined
+        : poolCapacity({ capacity: 0, scaling: { ...capacity, classId: PREVIEW_CLASS } }, context)),
     };
   });
   const slotLevels = Math.max(0, ...rows.map(row => row.slots.reduce((highest, count, at) => count > 0 ? at + 1 : highest, 0)));
@@ -112,7 +113,8 @@ export function classTable(source: ClassTableSource, entryLevel?: number): Class
       spells: rows.some(row => row.spells !== undefined) ? (rules?.preparation === "known" ? "Known" : "Prepared") : undefined,
       slotLevels,
       pact: rows.some(row => row.pact !== undefined),
-      resources: resources.map(({ key, label }) => ({ key, label })),
+      resources: resources.map(({ key, label, capacity }) => ({ key,
+        label: capacity.fromClassLevel ? `${label} (from level ${capacity.fromClassLevel})` : label })),
     },
     rows,
     unleveled: features.filter(feature => feature.level === undefined).map(({ feature }) => feature),
