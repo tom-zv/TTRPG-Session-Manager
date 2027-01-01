@@ -30,6 +30,8 @@ type EncounterSystem = {
   listSummaries(campaignId: number, db: SqlExecutor): Promise<EncounterSummaryDB[]>;
   /** A campaign's encounters of this system whose combat has ended, in any order. */
   listEndedEncounters(campaignId: number, db: SqlExecutor): Promise<EndedEncounter[]>;
+  /** Which of these entities stand on a board of this system that the player may join. */
+  listJoinableTemplateIds(userId: number, entityIds: readonly number[]): Promise<number[]>;
   /** Finalize system state in the transaction and optionally return work to run after commit. */
   releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<(() => void) | undefined>;
 };
@@ -43,6 +45,7 @@ const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
     releaseCurrentEncounter: (db, encounterId) => DnD5eEncounterEngine.releaseCurrentEncounter(db, encounterId),
     readPhase: (encounterId) => dnd5eEncounterSnapshotsModel.getPhase(encounterId),
     listSummaries: (campaignId, db) => dnd5eEncounterSnapshotsModel.getCampaignSummaries(campaignId, db),
+    listJoinableTemplateIds: (userId, entityIds) => dnd5eEncounterSnapshotsModel.listJoinableTemplateIds(userId, entityIds),
     async listEndedEncounters(campaignId, db) {
       const ids = await dnd5eEncounterSnapshotsModel.getEndedEncounterIds(campaignId, db);
       const completions = new Map((await actionModel.listCompletions(ids, db)).map((run) => [run.encounterId, run]));
@@ -61,6 +64,10 @@ export async function loadEncounterEngine(encounterId: number): Promise<IEncount
 
 export function listEncounterSummaries(system: SystemType, campaignId: number, db: SqlExecutor): Promise<EncounterSummaryDB[]> {
   return ENCOUNTER_SYSTEMS[system].listSummaries(campaignId, db);
+}
+
+export function listJoinableTemplateIds(system: SystemType, userId: number, entityIds: readonly number[]): Promise<number[]> {
+  return ENCOUNTER_SYSTEMS[system].listJoinableTemplateIds(userId, entityIds);
 }
 
 /** The stored combat phase of an encounter of any system, or null when it has none. */

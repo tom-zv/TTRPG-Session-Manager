@@ -14,8 +14,9 @@ const router = express.Router({ mergeParams: true });
 // their inventories).
 router.use(userAuth());
 
-// POST /entities/batch - Batch fetch entity templates by IDs: the encounter template path. Encounters
-//   send their whole state to everyone at the table, so this ignores Compendium visibility.
+// POST /entities/batch - Batch fetch entity templates by IDs: the encounter template path. GMs read any.
+//   Players read those on a board they may join (see assertMayJoin), hidden in the Compendium or not, since
+//   everyone at the table gets its whole state, and those they run. Any other ID is left out of the answer.
 router.post("/batch", entityController.getEntitiesByIds);
 
 // GET /entities/summary?campaignId= - The Compendium list in that campaign (see

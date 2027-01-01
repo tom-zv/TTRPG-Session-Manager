@@ -27,6 +27,7 @@ import campaignService from "src/api/campaigns/campaignService.js";
 import { lockCampaign, lockCampaignsInIdOrder } from "src/api/campaigns/campaignModel.js";
 import type { PoolConnection } from "mysql2/promise";
 import { corePool, withTransaction } from "src/db.js";
+import { listJoinableTemplateIds } from "src/services/encounters/encounterSystems.js";
 import { lockTemplateAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { EntityVocabulary, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
@@ -69,6 +70,20 @@ async function getEntitiesByIds<T extends SystemType>(
   }
   
   return entities;
+}
+
+/**
+ * The templates a live or past board is composed from. A GM gets each one. A player gets those on a board they may
+ * join, hidden or not, since everyone at the table receives its whole state, and those they run. Others are left out.
+ */
+async function getBoardTemplates<T extends SystemType>(
+  system: T, user: Pick<UserDB, "id" | "is_gm">, ids: number[],
+): Promise<EntityDB<T>[]> {
+  if (user.is_gm) return getEntitiesByIds(system, ids);
+  const readable = new Set((await Promise.all([
+    listJoinableTemplateIds(system, user.id, ids), entityModel.listControlledIds(user.id, ids),
+  ])).flat());
+  return getEntitiesByIds(system, ids.filter(id => readable.has(id)));
 }
 
 // The same answer for a hidden entity (to a player), one not in the read's campaign and one that
@@ -473,6 +488,7 @@ export default {
   setEntityCampaigns,
   getEntityById,
   getEntitiesByIds,
+  getBoardTemplates,
   getEntitySummaries,
   resolveEntities,
   getPartyCharacterSummaries,

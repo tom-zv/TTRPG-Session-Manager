@@ -90,13 +90,14 @@ async function getEntitiesByIds(
       throw new ValidationError("Unsupported system.");
     }
     
-    const entities = await entityService.getEntitiesByIds(system, [...new Set<number>(entityIds)]);
+    const { userDb } = (req as AuthRequest).userSession!;
+    const entities = await entityService.getBoardTemplates(system, userDb, [...new Set<number>(entityIds)]);
     
     // Transform DB format to domain format
     let transformedEntities;
     switch (system) {
       case 'dnd5e':
-        transformedEntities = (req as AuthRequest).userSession!.userDb.is_gm
+        transformedEntities = userDb.is_gm
           ? await withPassivePerceptionState(entities.map(gmEntity), null) : entities.map(playerTemplate);
         break;
       default:

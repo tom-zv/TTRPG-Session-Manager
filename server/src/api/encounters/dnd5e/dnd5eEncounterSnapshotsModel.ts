@@ -107,6 +107,36 @@ async function getEndedEncounterIds(campaignId: number, db: SqlExecutor): Promis
   return rows.map((row) => row.encounter_id as number);
 }
 
+/** The boards a player may join, by the rule of assertMayJoin. The WHERE part binds the player. */
+const JOINABLE_BOARDS = `FROM core.campaign_members m
+  JOIN core.campaigns c ON c.id = m.campaign_id AND c.archived_at IS NULL
+  JOIN core.encounters e ON e.campaign_id = c.id
+  JOIN dnd5e.encounter_snapshots s ON s.encounter_id = e.id
+  LEFT JOIN core.campaign_current_encounters cur ON cur.campaign_id = c.id AND cur.encounter_id = e.id`;
+const JOINABLE_WHERE = `m.user_id = ?
+  AND (cur.encounter_id IS NOT NULL OR JSON_UNQUOTE(JSON_EXTRACT(s.snapshot, '$.phase')) = 'ended')`;
+
+/**
+ * Which of these templates stand on a board the player may join, the Grave and the reserve included. One left out
+ * that the board names would keep the whole board from opening. A fight ended before core.encounter_entities
+ * existed has no rows there until it is next loaded, so its state is read instead.
+ */
+async function listJoinableTemplateIds(userId: number, templateIds: readonly number[]): Promise<number[]> {
+  if (!templateIds.length) return [];
+  const [rows] = await dnd5ePool.query<RowDataPacket[]>(
+    `SELECT ee.entity_id AS id ${JOINABLE_BOARDS}
+       JOIN core.encounter_entities ee ON ee.encounter_id = e.id
+     WHERE ee.entity_id IN (?) AND ${JOINABLE_WHERE}
+     UNION
+     SELECT member.template_id AS id ${JOINABLE_BOARDS}
+       JOIN JSON_TABLE(s.snapshot, '$.entityStates[*]' COLUMNS (template_id INT PATH '$.templateId')) member
+     WHERE member.template_id IN (?) AND ${JOINABLE_WHERE}
+       AND NOT EXISTS (SELECT 1 FROM core.encounter_entities ee WHERE ee.encounter_id = e.id)`,
+    [templateIds, userId, templateIds, userId]
+  );
+  return rows.map((row) => row.id as number);
+}
+
 /** Who stood where when each of these fights ended. Leaves out one still open, or ended before End kept identities. */
 async function listFinalBoards(encounterIds: readonly number[], db: SqlExecutor): Promise<FinalBoard[]> {
   if (!encounterIds.length) return [];
@@ -133,4 +163,5 @@ export default {
   getPhase,
   getCampaignSummaries,
   getEndedEncounterIds,
+  listJoinableTemplateIds,
 };

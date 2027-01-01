@@ -276,6 +276,14 @@ export async function addEntityController(connection: PoolConnection, userId: nu
   await connection.execute("INSERT INTO core.user_entities (user_id, entity_id) VALUES (?, ?)", [userId, entityId]);
 }
 
+/** Which of these entities the user runs. */
+async function listControlledIds(userId: number, entityIds: readonly number[]): Promise<number[]> {
+  if (!entityIds.length) return [];
+  const [rows] = await corePool.query<RowDataPacket[]>(
+    "SELECT entity_id FROM core.user_entities WHERE user_id = ? AND entity_id IN (?)", [userId, entityIds]);
+  return rows.map(row => row.entity_id as number);
+}
+
 export async function addPartyMember(connection: PoolConnection, campaignId: number, entityId: number): Promise<void> {
   await connection.execute("INSERT INTO core.campaign_party (campaign_id, entity_id) VALUES (?, ?)", [campaignId, entityId]);
 }
@@ -321,6 +329,7 @@ async function deleteEntity(id: number, connection: PoolConnection): Promise<boo
 export default {
   getEntityById,
   getEntitiesByIds,
+  listControlledIds,
   getEntitySummaries,
   getAvailableEntitiesByName,
   getBrowsableEntityById,

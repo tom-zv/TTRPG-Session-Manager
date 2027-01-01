@@ -10,6 +10,12 @@ type PendingTemplate = {
   reject: (error: unknown) => void;
 };
 
+/** The server left a template out: it is gone, or for a player it is on no board they may open. */
+export class TemplateLeftOutError extends Error {
+  // Shown on a player's board too, where the missing one can be hidden: it names nobody.
+  constructor() { super("Some details were not found."); }
+}
+
 // Query owns each detail entry; requests started together share the HTTP batch.
 const queues = new WeakMap<QueryClient, PendingTemplate[]>();
 
@@ -32,8 +38,7 @@ async function flush(entries: PendingTemplate[]): Promise<void> {
         }
         const entity = byId.get(entry.id);
         if (entity) entry.resolve(entity);
-        // Shown on a player's board too, where the missing one can be hidden: it names nobody.
-        else entry.reject(new Error("Some details were not found."));
+        else entry.reject(new TemplateLeftOutError());
       }
     } catch (error) {
       chunk.forEach(entry => entry.reject(error));

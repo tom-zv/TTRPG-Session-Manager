@@ -306,6 +306,51 @@ describe("released PCs read their carried HP again", () => {
     expect(result.current.live.encounter?.entities.map(item => item.templateId)).toEqual([GOBLIN]);
   });
 
+  test("a player whose board loses Bram sees no failure, though Bram may not be read once he is off it", async () => {
+    const onBoard = () => version === 3;
+    const asked: number[][] = [];
+    server.use(http.post("/api/dnd5e/entities/batch", async ({ request }) => {
+      const { entityIds } = await request.json() as { entityIds: number[] };
+      asked.push(entityIds);
+      return json({ entities: entityIds.filter(id => id !== BRAM || onBoard()).map(id => stored[id]) });
+    }));
+    const { result, queryClient } = renderHookWithProviders(() => useLiveEncounter("dnd5e", CAMPAIGN_ID, board.id, board),
+      { user: testUser({ id: 2, isGm: false }), sessionToken: "player-token" });
+    await waitFor(() => expect(result.current.encounter?.entities).toHaveLength(2));
+
+    await operate({ type: "removeEntity", values: { instanceId: 0 } });
+    await waitFor(() => expect(asked.at(-1)).toEqual([BRAM]));
+    await waitFor(() => expect(result.current.encounter?.entities.map(item => item.templateId)).toEqual([GOBLIN]));
+    // Give a failed read time to be reported.
+    await waitFor(() => expect(queryClient.getQueryState(ENTITY_KEYS.template(BRAM))?.status).toBe("error"));
+    expect(result.current.lifecycleError).toBeNull();
+  });
+
+  test("a copy that leaves while a player's rejoin reads the board does not keep the board shut", async () => {
+    const { result } = renderHookWithProviders(() => useLiveEncounter("dnd5e", CAMPAIGN_ID, board.id, board),
+      { user: testUser({ id: 2, isGm: false }), sessionToken: "player-token" });
+    await waitFor(() => expect(result.current.encounter?.entities).toHaveLength(2));
+    const socket = fakeSocket("/encounter");
+    act(() => socket.serverDisconnect());
+
+    const asked = Promise.withResolvers<void>(), removed = Promise.withResolvers<void>();
+    server.use(http.post("/api/dnd5e/entities/batch", async ({ request }) => {
+      const { entityIds } = await request.json() as { entityIds: number[] };
+      asked.resolve();
+      await removed.promise;
+      return json({ entities: entityIds.filter(id => id !== BRAM).map(id => stored[id]) });
+    }));
+    act(() => socket.serverConnect());
+    await asked.promise;
+    // The removal commits after the join answered and before its read does.
+    await operate({ type: "removeEntity", values: { instanceId: 0 } });
+    removed.resolve();
+
+    await waitFor(() => expect(result.current.isLifecycleReady).toBe(true));
+    await waitFor(() => expect(result.current.encounter?.entities.map(item => item.templateId)).toEqual([GOBLIN]));
+    expect(result.current.lifecycleError).toBeNull();
+  });
+
   test("a Start, which replaces the campaign's selected board, reads every cached PC again, also one from that other board", async () => {
     joined = state(1, {
       id: board.id, version: 3, phase: "setup",

@@ -12,7 +12,7 @@ import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { refreshEncounterNumbers } from "../../api/dnd5e/encounters/query/useEncounterNumbers.js";
-import { loadEntityTemplates } from "./entityTemplateLoader.js";
+import { loadEntityTemplates, TemplateLeftOutError } from "./entityTemplateLoader.js";
 
 type TemplateMap = Record<number, DnD5eEntityDetails>;
 const templateQueries = [...ENCOUNTER_KEYS.all, "entityTemplates"];
@@ -209,6 +209,9 @@ async function refreshTemplateIds(queryClient: QueryClient, ids: number[]): Prom
     templates = await loadEntityTemplates(queryClient, ids);
   } catch (error) {
     markForRecovery(queryClient, ids);
+    // A player may not read a PC that has just left the board, and a copy can leave while a join reads it. A board
+    // that still shows the template reads it itself, and says so when it cannot.
+    if (error instanceof TemplateLeftOutError) return;
     throw error;
   }
   updateSummaries(queryClient, Object.values(templates));
