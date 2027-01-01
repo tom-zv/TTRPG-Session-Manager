@@ -7,7 +7,7 @@ import type {
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { pcItemPicks } from "./pcItemPicks.js";
 import { itemAbilityScore, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
-import { validArmorChange, type ArmorChange } from "shared/domain/dnd5e/statChange.js";
+import { validArmorChange, validHitChange, type ArmorChange, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { PC_XP_THRESHOLDS, pcOwesRoll, pcTotalLevel } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
@@ -48,6 +48,9 @@ type HitPointBonus = NonNullable<PcCatalogMetadata["hitPointBonus"]>;
 type SizeByLevel = NonNullable<PcCatalogMetadata["sizeByLevel"]>;
 export const PC_VITAL_BONUS_MAX = 100;
 
+/** What an option can change about whoever holds it. */
+export type PcOwnChange = ArmorChange | HitChange;
+
 interface EffectOwner {
   origin: PcOrigin;
   classId?: PcClassId;
@@ -77,7 +80,7 @@ export interface PcVitalEffects {
   hp?: (HitPointBonus & { classId?: PcClassId })[];
   armor?: (PcArmorFormula & { classGranted: boolean })[];
   /** What an owner's option changes about the character, once however many owners hold that option. */
-  changes?: { source: string; rows: ArmorChange[] }[];
+  changes?: { source: string; id: string; rows: PcOwnChange[] }[];
   mediumArmorDexterity?: number;
   size?: SizeByLevel;
 }
@@ -92,12 +95,12 @@ function hitPointBonus(value: string): HitPointBonus | undefined {
 export const PC_CHANGE_MARK = `${PC_EFFECT_MARK}change=`;
 const inOrder = (row: object) => Object.fromEntries(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
 /** The same text for the same row, whatever order its keys come in: the database has its own. */
-export const pcChangeMark = ({ kind, to, ...rest }: ArmorChange): string => PC_CHANGE_MARK + JSON.stringify({ kind, to, ...inOrder(rest) },
+export const pcChangeMark = ({ kind, to, ...rest }: PcOwnChange): string => PC_CHANGE_MARK + JSON.stringify({ kind, to, ...inOrder(rest) },
   (key, value: unknown) => key && typeof value === "object" && value && !Array.isArray(value) ? inOrder(value) : value);
-export function pcMarkedChange(mark: string): ArmorChange | undefined {
+export function pcMarkedChange(mark: string): PcOwnChange | undefined {
   try {
     const row: unknown = JSON.parse(mark.slice(PC_CHANGE_MARK.length));
-    return validArmorChange(row) ? row : undefined;
+    return validArmorChange(row) || validHitChange(row) ? row : undefined;
   } catch {
     return undefined;
   }
@@ -159,7 +162,7 @@ export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): 
         const row = pcMarkedChange(mark);
         if (!row || (changed.get(identity) ?? owner) !== owner) continue;
         if (changed.has(identity)) effects.changes!.at(-1)!.rows.push(row);
-        else (effects.changes ??= []).push({ source: origin.name, rows: [row] });
+        else (effects.changes ??= []).push({ source: origin.name, id: `option:${typeof identity === "object" ? identity.name.trim().toLowerCase() : identity}`, rows: [row] });
         changed.set(identity, owner);
       } else if (mark.startsWith("effect.armor=")) {
         const entry = pcArmorFormula(mark.slice("effect.armor=".length));

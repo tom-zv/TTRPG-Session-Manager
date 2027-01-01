@@ -1,3 +1,4 @@
+import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { StrictMode, useEffect, useState } from "react";
@@ -1099,7 +1100,7 @@ describe("Item effects on gear rows", () => {
     rules: {
       category: "melee weapon",
       weapon: { damage: { dice: "1d8", type: "slashing" }, weaponCategory: "martial" },
-      effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 }],
+      effects: [...weaponBonus(1)],
     },
     ...patch,
   });
@@ -1232,7 +1233,7 @@ describe("Item effects on gear rows", () => {
       };
       return reprojectSheet(sheet, { build: { ...sheet.build, attacks: [copy, ...sheet.build.attacks] } });
     };
-    const plus = (amount: number) => runeBlade({ equipped: true, rules: { ...runeBlade().rules, effects: [{ kind: "attack", attackBonus: amount, damageBonus: amount }] } });
+    const plus = (amount: number) => runeBlade({ equipped: true, rules: { ...runeBlade().rules, effects: [...weaponBonus(amount)] } });
     const shown = (sheet: PcSheet) => {
       const attack = sheet.calculated.attacks.find(entry => entry.id === "item:r-blade")!;
       return `${Number(attack.rollValue) < 0 ? "" : "+"}${attack.rollValue} to hit, ${attack.damageValues[0].expression}`;

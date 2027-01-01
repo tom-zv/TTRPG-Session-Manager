@@ -24,6 +24,8 @@ export interface HitReason extends HitHolder {
   rows: readonly StatChange[];
   /** The attack that "this weapon" means. Absent: nobody has picked one. */
   attack?: string;
+  /** No stored attack ever held it, but a typed total stands for it. */
+  later?: true;
   /** The board adds it. A number typed on the attack does not stand for it. */
   running?: true;
   /** An effect that the attacker put on somebody else. Only its rows for the caster count. Without a name the reader may not know of it. */
@@ -37,8 +39,8 @@ export interface HitQuestion {
     with: readonly AttackKind[];
     /** The same for the ability that it uses. */
     abilities: readonly NonNullable<HitLimits["abilities"]>[number][];
-    /** Typed by somebody, so it holds what the sheet knows. */
-    typed?: true;
+    /** `numbers`: they hold the weapon's own bonus and its style. `total`: everything that the sheet knows. */
+    typed?: "numbers" | "total";
   };
   reasons: readonly HitReason[];
   number: (of: AddedNumber["of"]) => number;
@@ -104,9 +106,11 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
       if (!isHitChange(row) || row.to !== to || (row.of === "caster") !== (reason.on !== undefined)) continue;
       // Somebody who may not know of the target gets no line about it, and a line about one target is none about another.
       if (reason.on && reason.on.id !== target && (target !== undefined || reason.on.name === undefined)) continue;
+      // More of what it deals, where it deals nothing.
+      if (to === "damage" && !deals.length && !row.type && !row.types) continue;
       const reach = reaches(row.only ?? {}, reason, attack, deals);
       if (reach === "no") continue;
-      if (attack.typed && !reason.running) {
+      if (attack.typed && !reason.running && !(reason.later && attack.typed === "numbers")) {
         if (!lost.some(({ source }) => source === reason.source)) lost.push({ source: reason.source, why: "the typed number stands for it" });
         continue;
       }

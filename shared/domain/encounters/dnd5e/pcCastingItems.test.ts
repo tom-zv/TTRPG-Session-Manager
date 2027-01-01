@@ -1,3 +1,4 @@
+import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { expect, test } from "vitest";
 import type { PcBuild, PcClass, PcClassId, PcInventoryRow, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcEffectSources } from "../../dnd5e/effects/suggestions.js";
@@ -12,9 +13,9 @@ const pc: DnD5eEntityDetails = {
 };
 
 function focus(castingItem: PcCastingItem, bonus = 2): PcInventoryRow {
-  return { name: "A gift", rowId: castingItem, itemId: 78, item: { name: "A gift", source: "TCE" }, copy: { attuned: true }, equipped: true, quantity: 1,
+  return { name: "A gift", rowId: castingItem, itemId: 78 + castingItem.length * 100 + castingItem.charCodeAt(0), item: { name: "A gift", source: "TCE" }, copy: { attuned: true }, equipped: true, quantity: 1,
     rules: { castingItem, requiresAttunement: true, effects: castingItem === "concertina" ? [{ kind: "spellDc", bonus }]
-      : [{ kind: "spellAttack", bonus }, { kind: "spellDc", bonus }] } };
+      : [spellAttackBonus(bonus), { kind: "spellDc", bonus }] } };
 }
 
 const caster = (name: string, catalogId: number): PcClass => ({
@@ -141,7 +142,7 @@ test("a class-only bonus cannot change a wand DC or replace the item's own fixed
     rules: { effects: [
       { kind: "spell", name: "Cloud", spellId: 21, cost: { kind: "atWill" } },
       { kind: "spell", name: "Gust", spellId: 22, cost: { kind: "atWill" }, saveDc: 17, attackBonus: 9 },
-      { kind: "spellAttack", bonus: 1 }, { kind: "spellDc", bonus: 1 },
+      spellAttackBonus(1), { kind: "spellDc", bonus: 1 },
     ] } };
   const { spells, castings, itemSpells } = result([caster("Wizard", 33)], [focus("grimoire"), wand]);
   expect(spells[0]).toMatchObject({ attack: 8, dc: 16 });
@@ -149,4 +150,13 @@ test("a class-only bonus cannot change a wand DC or replace the item's own fixed
   expect(itemSpells[0].spells[1]).toMatchObject({ saveDc: 17, attackBonus: 9 });
   expect(castings.get(21)?.dc).toBe(14);
   expect(castings.get(22)?.dc).toBe(17);
+});
+
+test("a Moon Sickle adds to its own attack for its wielder, and to none of their other weapons", () => {
+  const weapon = { name: "Sickle", damage: { dice: "1d4", type: "slashing" }, weaponCategory: "simple" };
+  const sickle = focus("sickle", 3), plain: PcInventoryRow = { name: "Sickle", rowId: "plain", itemId: 5, equipped: true, quantity: 1, rules: { weapon } };
+  const held: PcInventoryRow = { ...sickle, rules: { ...sickle.rules!, weapon, effects: [...sickle.rules!.effects!, ...weaponBonus(3)] } };
+  const { suggestedAttacks } = result([caster("Druid", 33)], [held, plain]);
+  expect(suggestedAttacks.map(({ damageValues }) => damageValues[0].expression)).toEqual(["1d4+3", "1d4"]);
+  expect(suggestedAttacks[0].attackCard?.counts).toEqual([expect.objectContaining({ source: "A gift", amount: 3 })]);
 });

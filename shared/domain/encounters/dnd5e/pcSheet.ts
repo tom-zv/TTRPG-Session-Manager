@@ -8,7 +8,7 @@ import { pcHeldFeatSpellSlot, pcHeldSpellUse, pcSpellUsePayments, pcWithFeatSpel
 import { pcHeldPoolRule, pcRuledPools, type PcHeldPoolRule } from "./pcPoolRules.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import type {
-  PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
+  PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcItemModifier, PcModifierInput, PcPlayState,
   PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpell, PcSpellSource, PcSpellView,
   PcSpeedBonus, PcWalkingSpeed,
@@ -26,7 +26,11 @@ import {
   pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
 } from "./pcItemEffects.js";
 import { pcItemPickAttacks, pcItemPicks } from "./pcItemPicks.js";
-import { pcSpellItemBonuses } from "./pcCastingItems.js";
+import { pcSpellItemDc } from "./pcCastingItems.js";
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
+import {
+  pcAttackKinds, pcAttackNumbers, pcCompleteAttack, pcFeatureHits, pcItemHits, pcSpellAttack, saidCard, type PcHitContext, type PcPlainAttack, type PcSharedHits,
+} from "./pcHits.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
 import { withToolCantrips } from "./artificer/tools.js";
@@ -55,12 +59,12 @@ import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { reconcileMonk } from "./pcMonk/state.js";
 import { availableBrewPools } from "./pcMonk/brewing.js";
 import { monkAttacks, monkSpellDcs } from "./pcMonk/projection.js";
-import { monkEquipment, monkGearPools } from "./pcMonk/gear.js";
+import { monkEquipment, monkGearHits, monkGearPools } from "./pcMonk/gear.js";
 import { pcMonk } from "./pcMonk/grants.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { withOneBeastSpell } from "./pcBeastSpell.js";
-import { isPcUnarmedRule, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
-import { hasPcPactRule, isPcWeaponRule, type PcWeaponRule } from "./pcWeaponRules.js";
+import { isPcUnarmedRule, pcBuiltInHits, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
+import { hasPcPactRule, isPcWeaponRule, pcStyleHits, type PcWeaponRule } from "./pcWeaponRules.js";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 import { calculateDruidSheet } from "./pcDruid/projection.js";
 import { druidSlots, reconcileDruidPlay } from "./pcDruid/rules.js";
@@ -305,7 +309,7 @@ function featureAbility(build: PcBuild, { classId, featureId }: PcSpellSource): 
 }
 
 function spellViews(
-  build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: PcItemModifier[], attackBonus: number,
+  build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: PcItemModifier[], hitsFor: (caster?: PcClass) => HitReason[],
   paid: ReturnType<typeof pcSpellUsePayments>,
 ): PcSpellView[] {
   let grantRights: ReturnType<typeof pcSpellRights> | undefined;
@@ -313,7 +317,7 @@ function spellViews(
   const ebon = ebonSpellFilter(build, play);
   return pcFollowPreparation(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
-    const bonus = pcSpellItemBonuses(items, entry);
+    const itemDc = pcSpellItemDc(items, entry), hits = hitsFor(entry);
     const maxLevel = sourceSpellLevel(entry);
     const casting = entry && classCasting(entry);
     // The build keeps earlier Mystic Arts picks for level Undo. They are no
@@ -325,6 +329,8 @@ function spellViews(
       const ability = spell.ability ?? source.ability ?? casting?.ability ?? featureAbility(build, source);
       const abilityModifier = ability === undefined ? undefined : modifiers[ability];
       const base = abilityModifier === undefined ? undefined : abilityModifier + proficiency;
+      const attack = pcSpellAttack(base, { override: spell.attackOverride ?? source.attackOverride, ability }, hits, { abilities: modifiers, proficiency });
+      const attackCard = saidCard(attack);
       // Class preparation caps do not limit separate feature/item access like Mystic Arcanum.
       const rights = spell.binding && (grantRights ??= pcSpellRights(build))(source, spell, spell.binding);
       const owned = mystic?.source.id === source.id && mystic.ids.has(spell.id);
@@ -337,8 +343,8 @@ function spellViews(
         prepared: eligible && (owned || spell.level === 0 || spell.availability === "alwaysPrepared" || known === true
           || (spell.availability === "preparable" && play.preparedSpellIds.includes(spell.id))),
         canPrepare: !owned && !spell.binding && eligible && spell.level > 0 && spell.availability === "preparable",
-        attack: spell.attackOverride ?? source.attackOverride ?? (base === undefined ? undefined : base + bonus.attack + attackBonus),
-        dc: spell.dcOverride ?? source.dcOverride ?? (base === undefined ? undefined : 8 + base + bonus.dc),
+        attack: attack?.total, ...(attackCard && { attackCard }),
+        dc: spell.dcOverride ?? source.dcOverride ?? (base === undefined ? undefined : 8 + base + itemDc),
       };
     });
   }), build);
@@ -357,41 +363,20 @@ function weaponMarkViews(
 }
 
 function deriveAttacks(
-  attacks: PcAttack[], modifiers: Record<PcAbility, number>, proficiency: number, spells: PcSpellView[], cantripMultiplier: number,
-  attackBonus = 0,
+  attacks: PcPlainAttack[], hits: PcSharedHits, context: PcHitContext, spells: PcSpellView[], cantripMultiplier: number,
 ): PcCalculatedSheet["attacks"] {
-  return attacks.map(attack => {
-    const roll = attack.roll;
-    let rollValue: number | string | undefined;
-    switch (roll.kind) {
-      case "manual":
-        rollValue = roll.text;
-        break;
-      case "spell": {
-        const spell = spells.find(entry => entry.sourceId === roll.sourceId && entry.id === roll.spellId);
-        rollValue = roll.roll === "attack" ? spell?.attack : spell?.dc;
-        break;
-      }
-      case "attack":
-        rollValue = roll.override ?? (modifiers[roll.ability] + (roll.proficient ? proficiency : 0) + (roll.adjustment ?? 0) + attackBonus);
-        break;
-      case "save":
-        rollValue = roll.override ?? (8 + modifiers[roll.ability] + proficiency + (roll.adjustment ?? 0));
-        break;
+  return attacks.map(plain => {
+    const { attack } = plain, { roll } = attack;
+    const { hit, damageValues, cards } = pcAttackNumbers(plain, hits, context, cantripMultiplier);
+    let rollValue: number | string | undefined = hit?.total;
+    if (roll.kind === "manual") rollValue = roll.text;
+    else if (roll.kind === "save") rollValue = roll.override ?? 8 + context.abilities[roll.ability] + context.proficiency + (roll.adjustment ?? 0);
+    else if (roll.kind === "spell") {
+      const spell = spells.find(entry => entry.sourceId === roll.sourceId && entry.id === roll.spellId);
+      rollValue = roll.roll === "attack" ? spell?.attack : spell?.dc;
+      if (roll.roll === "attack" && spell?.attackCard) cards.attackCard = spell.attackCard;
     }
-    const damageValues = attack.damage.map(damage => {
-      const dice = damage.dice;
-      const flat = (damage.flat ?? 0) + (damage.ability ? modifiers[damage.ability] : 0);
-      const count = (dice?.count ?? 0) * (dice?.cantripScaling === "dice" ? cantripMultiplier : 1);
-      const formula = dice
-        ? `${count}d${dice.sides}${flat === 0 ? "" : flat > 0 ? `+${flat}` : flat}`
-        : String(Math.max(0, flat));
-      return {
-        expression: damage.expression ?? formula, type: damage.type,
-        beams: dice?.cantripScaling === "beams" ? cantripMultiplier : undefined,
-      };
-    });
-    return { ...attack, rollValue, damageValues };
+    return { ...attack, rollValue, damageValues, ...cards };
   });
 }
 
@@ -480,14 +465,18 @@ export function calculatePcSheet(
     simpleWeapons: build.training.weapons.length === 0 || build.training.weapons.some(entry => /\bsimple\b/i.test(entry)),
     dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
   }) : [];
-  const suggested = suggestedAttacks(wornRows, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
-  const added = addedWeaponAttacks(wornRows, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0);
+  const hitContext: PcHitContext = { abilities: modifiers, proficiency };
+  const featureHits = pcFeatureHits(effects);
+  const hits: PcSharedHits = {
+    items: pcItemHits(itemModifiers, wornRows),
+    others: [...pcStyleHits(effects.weaponRules), ...pcBuiltInHits(effects.unarmedRules), ...monkGearHits(build, items), ...featureHits],
+  };
+  const suggested = suggestedAttacks(wornRows, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
+  const added = addedWeaponAttacks(wornRows, modifiers, build, attack => pcCompleteAttack(attack, hits, hitContext), effects.weaponRules, ownShield > 0);
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
-  const itemCasting = pcSpellItemBonuses(itemModifiers);
-  const attackBonus = effects.attackBonus ?? 0;
   const spellBuild = wizardVolumeBuild(withToolCantrips(build, play, items), items);
   const spellPlay = wizardVolumePlay(spellBuild, play, items);
-  const views = spellViews(spellBuild, spellPlay, modifiers, proficiency, itemModifiers, attackBonus,
+  const views = spellViews(spellBuild, spellPlay, modifiers, proficiency, itemModifiers, caster => [...pcItemHits(itemModifiers, items, caster), ...featureHits],
     pcSpellUsePayments(build, effects.spellUses ?? [], level));
   const prepared = volumePreparations(build, spellPlay, pcPreparationViews(spellBuild, views), items);
   const spells = monkSpellDcs(build, items, wizardSpellViews(build, spellPlay, prepared));
@@ -533,17 +522,20 @@ export function calculatePcSheet(
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac,
-    attacks: deriveAttacks(monkAttacks(build, items, [
+    attacks: deriveAttacks([
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks, wielder),
-      ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
-    ]), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
-    suggestedAttacks: deriveAttacks(suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
+      ...monkAttacks(build, [...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false)])
+        .map(attack => ({ attack, with: pcAttackKinds(attack) })),
+    ], hits, hitContext, spells, cantripMultiplier),
+    suggestedAttacks: deriveAttacks(suggested.map(plain => ({ ...plain, attack: withInfusedWeapon(plain.attack, picks, modifiers, effects.weaponRules) })), hits, hitContext, spells, cantripMultiplier)
       .map((attack, index) => ({
         ...attack, rowId: attack.id.slice("item:".length), stored: added[index],
       })),
     ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
-    itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack + attackBonus, dc: 8 + itemCast + itemCasting.dc, modifier: itemCast - proficiency }),
+    itemSpells: itemSpellSources(itemSpells, {
+      attack: pcSpellAttack(itemCast, {}, [...pcItemHits(itemModifiers, items), ...featureHits], hitContext)!.total, dc: 8 + itemCast + pcSpellItemDc(itemModifiers), modifier: itemCast - proficiency,
+    }),
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit),
     defenses: paladinDefenses(itemDefenses(itemModifiers, entity), build, play, conditions),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
@@ -567,14 +559,13 @@ export function calculatePcSheet(
  * `effect.speedBonus=10:walk+climb+swim`;
  * `effect.shieldTraining=none` on a class whose record gives no shield, so a character known to lack the training gets
  * no Armor Class from a 2024 shield (`pcArmorWearer`);
- * A bonus to every attack roll is `effect.attackBonus=2`; the highest counts.
  * a rule for the attacks of equipped weapons is `effect.weapon=<id>` (`PC_WEAPON_RULES`), once however many owners hold it;
  * an unarmed strike or natural attack is `effect.unarmed=<id>` (`PC_UNARMED_RULES`), whose die can follow the owner's class level. A speed of
  * a fixed distance is on the stat block, and `effect.fixedSpeed=fly:50/noMediumOrHeavyArmor` says which armor bars it. HP and speed bonuses stack across distinct catalog identities.
  * An effect one alternative of a group gives names it at the end (`pcBranchMarks.ts`).
  */
 export { PC_EFFECT_MARK };
-export const pcEffectMark = (effect: "initiative" | "jack" | "toolExpertise" | "bonus" | "walking" | "hp" | "armor" | "change" | "attackBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule" | "shieldTraining" | "featSpellSlot", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
+export const pcEffectMark = (effect: "initiative" | "jack" | "toolExpertise" | "bonus" | "walking" | "hp" | "armor" | "change" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule" | "shieldTraining" | "featSpellSlot", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
 export const pcWalkingMark = ({ mode, restriction, branch }: PcWalkingSpeed): string =>
   pcBranchedMark(pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode), branch);
 export const pcSpeedBonusMark = ({ amount, modes, when }: PcSpeedBonus): string =>
@@ -598,7 +589,6 @@ export interface PcGrantedEffects extends PcVitalEffects {
   jack: Set<"skills" | "skillsAndInitiative">;
   walking: PcWalkingSpeed[];
   speedBonus?: PcSpeedBonus[];
-  attackBonus?: number;
   saveSwaps?: { from: PcAbility; to: PcAbility }[];
   fixedSpeeds?: PcFixedSpeed[];
   weaponRules?: Set<PcWeaponRule>;
@@ -656,9 +646,6 @@ export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
     else if (effect === "spellUse" || effect === "usePool") {
       const use = pcHeldSpellUse(mark, origin);
       if (use) (effects.spellUses ??= []).push(use);
-    }
-    else if (effect === "attackBonus") {
-      if (/^[1-9]\d?$/.test(value)) effects.attackBonus = Math.max(effects.attackBonus ?? 0, Number(value));
     }
     else if (effect === "speedBonus") {
       const bonus = speedBonus(value);

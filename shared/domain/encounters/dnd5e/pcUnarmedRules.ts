@@ -1,5 +1,6 @@
 import type { PcAbility, PcAttack, PcAttackId, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
-import { isPcModelWeapon, PC_MODEL_WEAPONS, pcModelWeaponAttack, pcModelWeaponFollowsClass, type PcModelWeapon } from "./pcModelWeapons.js";
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
+import { isPcModelWeapon, PC_MODEL_WEAPONS, pcModelWeaponAttack, pcModelWeaponFollowsClass, pcModelWeaponHits, type PcModelWeapon } from "./pcModelWeapons.js";
 import { fightsAsMonk, heldWeapons, type ExtraMonkWeapons, type PcWeaponRule } from "./pcWeaponRules.js";
 
 // The unarmed strikes and natural attacks held features give. An option names its rule by ID, a mark holds only that ID, and
@@ -112,6 +113,10 @@ export function pcMartialArtsDie(
   return dice.length ? Math.max(...dice) : undefined;
 }
 
+/** What worn armor adds to the weapons built into it. */
+export const pcBuiltInHits = (rules: PcUnarmedRules = new Map()): HitReason[] =>
+  [...rules].flatMap(([rule, level]) => isPcModelWeapon(rule) ? pcModelWeaponHits(rule, level) : []);
+
 export interface PcUnarmedHolder {
   rows: readonly PcInventoryRow[];
   weaponRules: ReadonlySet<PcWeaponRule>;
@@ -174,7 +179,7 @@ export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abi
       { ...(natural.properties ? { properties: [...natural.properties] } : {}), ...(natural.notes ? { notes: natural.notes } : {}) }));
   }
   for (const [rule, level] of armor ? rules : []) {
-    if (isPcModelWeapon(rule)) attacks.push(pcModelWeaponAttack(rule, level, abilities, simpleWeapons, weaponRules.has("archery")));
+    if (isPcModelWeapon(rule)) attacks.push(pcModelWeaponAttack(rule, level, abilities, simpleWeapons));
   }
   if (rules.has("acidSpit")) attacks.push({ id: "unarmed:acidSpit" as PcAttackId, ...ACID_SPIT });
   return attacks;

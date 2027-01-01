@@ -6,7 +6,7 @@ import {
   type ItemSpellTiming,
   type ItemEffectRequirement,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES, isArmorChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
+import { DEFENSE_MODES, isArmorChange, isHitChange, isSpellAttackBonus, spellAttackBonus, type HitChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { itemVocabulary } from "../../../../api/query/libraryVocabulary.js";
 import { EFFECT_REQUIREMENT_TEXT } from "../../itemFormat.js";
@@ -16,7 +16,7 @@ import { draftToInput, type ItemDraft } from "./itemDraft.js";
 // kind keeps what was typed. `formToEffect` builds the effect the shared validator checks.
 
 /** The form asks for the stat first, then for what happens to it. */
-export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass";
+export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass" | "attack" | "spellAttack";
 
 export type EffectForm = {
   kind: EffectFormKind;
@@ -26,15 +26,20 @@ export type EffectForm = {
   dexCap: string;
   /** Armor Class: the number of its bearer that a bonus is, blank for the typed one. */
   of: HolderAmount["of"] | "";
-  /** Armor Class: what must be worn, and what only the table can judge. */
+  /** Armor Class: what must be worn. */
   needs: NonNullable<ArmorAdd["needs"]> | "";
+  /** Armor Class, attack and damage: what only the table can judge. */
   when: string;
   /** Armor Class: the rest of the row. Not edited here, only kept; the effect's words show it. */
   kept?: { amount?: ArmorAdd["amount"]; abilities?: ArmorBase["abilities"]; group?: ArmorAdd["group"] };
   /** Who it works for. Not edited here, only kept; the effect's words show it. */
   wielder?: ItemEffect["wielder"];
+  /** A number or dice, each a row of its own. */
   attackBonus: string;
   damageBonus: string;
+  damageType: string;
+  /** An attack or damage row as it was. What the form does not show is kept from it. */
+  keptHit?: HitChange;
   bonus: string;
   ability: string;
   max: string;
@@ -99,6 +104,7 @@ export const blankEffectForm = (kind: EffectFormKind = "armorClass"): EffectForm
   when: "",
   attackBonus: "",
   damageBonus: "",
+  damageType: "",
   bonus: "",
   ability: "str",
   max: "",
@@ -128,10 +134,25 @@ export const withKind = (form: EffectForm, kind: EffectFormKind): EffectForm => 
 
 const text = (value: number | undefined) => (value === undefined ? "" : String(value));
 
+const SIGNED_DICE = /^([+-]?)(\d{1,2})d(\d{1,2})$/i;
+/** "2", "2d6", "-1d4". An amount that the form cannot hold is left blank and kept. */
+const hitText = (amount: HitChange["amount"]) => typeof amount === "number" ? String(amount) : "count" in amount ? `${amount.count}d${amount.sides}` : "";
+const hitAmount = (value: string): unknown => {
+  const dice = SIGNED_DICE.exec(value.trim());
+  return dice ? { count: Number(`${dice[1]}${dice[2]}`), sides: Number(dice[3]) } : number(value);
+};
+
 export function effectToForm(effect: ItemEffect): EffectForm {
-  const form: EffectForm = {
-    ...blankEffectForm(isArmorChange(effect) ? "armorClass" : effect.kind), requires: effect.requires ?? "", wielder: effect.wielder,
-  };
+  const limits = { requires: effect.requires ?? "", wielder: effect.wielder } as const;
+  if (isHitChange(effect)) {
+    const { requires: _, wielder: __, ...keptHit } = effect;
+    if (isSpellAttackBonus(effect) && typeof effect.amount === "number" && !effect.when) return { ...blankEffectForm("spellAttack"), ...limits, bonus: text(effect.amount) };
+    return {
+      ...blankEffectForm("attack"), ...limits, keptHit, when: effect.when ?? "", damageType: effect.type ?? "",
+      [effect.to === "attack" ? "attackBonus" : "damageBonus"]: hitText(effect.amount),
+    };
+  }
+  const form: EffectForm = { ...blankEffectForm(isArmorChange(effect) ? "armorClass" : effect.kind), ...limits };
   switch (effect.kind) {
     case "add": {
       const { amount, needs = "", when = "", group } = effect;
@@ -144,11 +165,8 @@ export function effectToForm(effect: ItemEffect): EffectForm {
     }
     case "atLeast":
       return { ...form, mode: effect.kind, value: text(effect.amount) };
-    case "attack":
-      return { ...form, attackBonus: text(effect.attackBonus), damageBonus: text(effect.damageBonus) };
     case "saves":
     case "abilityChecks":
-    case "spellAttack":
     case "spellDc":
       return { ...form, bonus: text(effect.bonus) };
     case "abilityScore":
@@ -194,21 +212,36 @@ function armorFields({ mode, value, dexCap, of, needs, when, kept = {} }: Effect
   return { amount, needs: needs || undefined, when: when.trim() || undefined, group: kept.group };
 }
 
+/** A row for each of the two rolls that has a value, or the attack's without one for the validator to name. */
+function hitRows({ attackBonus, damageBonus, damageType, when, keptHit }: EffectForm): Record<string, unknown>[] {
+  const row = (to: HitChange["to"], value: string) => {
+    const kept: Partial<HitChange> = keptHit?.to === to ? keptHit : {};
+    const amount = value.trim() === "" && typeof kept.amount === "object" && !hitText(kept.amount) ? kept.amount : hitAmount(value);
+    if (amount === undefined) return [];
+    return [compact({
+      kind: "add", to, amount, ...(to === "damage" && (damageType ? { type: damageType } : { types: kept.types })),
+      only: keptHit ? keptHit.only : { with: ["this"] }, when: when.trim() || undefined,
+    })];
+  };
+  const rows = [...row("attack", attackBonus), ...row("damage", damageBonus)];
+  return rows.length ? rows : [{ kind: "add", to: "attack" }];
+}
+
 /**
- * The effect as the form describes it, unchecked: a value left blank is left out, so the shared
+ * The effects as the form describes them, unchecked: a value left blank is left out, so the shared
  * validator reports it as required.
  */
-export function formToEffect(form: EffectForm): ItemEffect {
+export function formToEffects(form: EffectForm): ItemEffect[] {
   const requires = form.requires || undefined;
+  if (form.kind === "attack") return hitRows(form).map(row => compact({ ...row, requires, wielder: form.wielder }) as unknown as ItemEffect);
   const effect = ((): Record<string, unknown> => {
     switch (form.kind) {
       case "armorClass":
         return { kind: form.mode, to: "ac", ...armorFields(form) };
-      case "attack":
-        return { kind: form.kind, attackBonus: number(form.attackBonus), damageBonus: number(form.damageBonus) };
+      case "spellAttack":
+        return { ...spellAttackBonus(0), amount: number(form.bonus) };
       case "saves":
       case "abilityChecks":
-      case "spellAttack":
       case "spellDc":
         return { kind: form.kind, bonus: number(form.bonus) };
       case "abilityScore":
@@ -230,22 +263,21 @@ export function formToEffect(form: EffectForm): ItemEffect {
       }
     }
   })();
-  return compact({ ...effect, requires, wielder: form.wielder }) as unknown as ItemEffect;
+  return [compact({ ...effect, requires, wielder: form.wielder }) as unknown as ItemEffect];
 }
 
 /**
- * The draft's effects with `effect` at `index` (appended when `index` is the list's length), as the
- * shared validator stores them, or its issues for that effect (paths under `details.effects.N`).
+ * The draft's effects with `placed` at `index` (appended when `index` is the list's length), as the
+ * shared validator stores them, or its issues for those effects (paths under `details.effects.N`).
  */
 export function placeEffect(
-  draft: ItemDraft, effect: ItemEffect, index: number,
+  draft: ItemDraft, placed: readonly ItemEffect[], index: number,
 ): { ok: true; effects: ItemEffect[] } | { ok: false; issues: WriteIssue[] } {
   const effects = [...(draft.effects ?? [])];
-  effects.splice(index, index < effects.length ? 1 : 0, effect);
+  effects.splice(index, index < effects.length ? 1 : 0, ...placed);
   const result = validateItemInput(draftToInput({ ...draft, effects }), itemVocabulary());
-  const at = `details.effects.${index}`;
-  const issues = result.ok ? [] : result.issues.filter(issue =>
-    issue.path === "details.effects" || issue.path === at || issue.path.startsWith(`${at}.`));
+  const issues = result.ok ? [] : result.issues.filter(issue => issue.path === "details.effects"
+    || placed.some((_, at) => issue.path === `details.effects.${index + at}` || issue.path.startsWith(`details.effects.${index + at}.`)));
   if (issues.length > 0) return { ok: false, issues };
   // Another field's issue does not block the effect; the stored shape (codes, lower-case movement) does apply.
   return { ok: true, effects: result.ok ? result.value.details.effects ?? effects : effects };

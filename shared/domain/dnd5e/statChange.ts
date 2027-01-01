@@ -66,6 +66,12 @@ export type HitChange = {
   of?: "caster";
 };
 
+/** What a magic weapon adds to the attacks made with it. */
+export const weaponBonus = (attack: number, damage = attack): HitChange[] => ([["attack", attack], ["damage", damage]] as const).flatMap(([to, amount]) =>
+  amount ? [{ kind: "add" as const, to, amount, only: { with: ["this" as const] } }] : []);
+export const spellAttackBonus = (amount: number): HitChange => ({ kind: "add", to: "attack", amount, only: { with: ["spell"] } });
+export const isSpellAttackBonus = ({ to, only }: HitChange): boolean => to === "attack" && only?.with?.length === 1 && only.with[0] === "spell";
+
 /** What something changes about the creature that has it, for as long as it counts there. */
 export type StatChange = DefenseChange | ArmorChange | HitChange;
 

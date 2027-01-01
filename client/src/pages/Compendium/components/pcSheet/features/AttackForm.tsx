@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { PcAbility, PcAttack, PcAttackId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcAttackId, PcCalculatedAttack, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -31,11 +31,11 @@ function parseDamage(text: string): Pick<Damage, "dice" | "flat" | "expression">
 }
 
 /** What the sheet adds to the numbers of an attack that follows its item, which the form does not hold. */
-function sheetBonus(attack: PcAttack | undefined, shown: PcAttack | undefined): string | undefined {
-  if (attack?.followsItem === undefined || attack.roll.kind !== "attack" || shown?.roll.kind !== "attack") return undefined;
-  const [own, read] = [attack.damage[0], shown.damage[0]];
-  const hit = attack.roll.override === undefined ? (shown.roll.adjustment ?? 0) - (attack.roll.adjustment ?? 0) : 0;
-  const damage = own && read && own.expression === undefined && !own.dice === !read.dice ? (read.flat ?? 0) - (own.flat ?? 0) : 0;
+function sheetBonus(shown: PcCalculatedAttack | undefined): string | undefined {
+  if (shown?.followsItem === undefined) return undefined;
+  const sum = (card: Pick<NonNullable<PcCalculatedAttack["attackCard"]>, "counts"> | undefined) =>
+    (card?.counts ?? []).reduce((total, { amount }) => typeof amount === "number" ? total + amount : total, 0);
+  const hit = sum(shown.attackCard), damage = sum(shown.damageCard);
   const parts = [hit && `${signed(hit)} to hit`, damage && `${signed(damage)} damage`].filter(Boolean);
   return parts.length ? parts.join(" and ") : undefined;
 }
@@ -69,7 +69,7 @@ export function AttackForm({ attack, onDone }: { attack?: PcAttack; onDone: () =
   const partOf = pickedFeature
     ?? features.find(feature => feature.name.trim().toLowerCase() === name.trim().toLowerCase())?.id ?? "";
   const [error, setError] = useState<string>();
-  const added = sheetBonus(attack, attack && sheet.calculated.attacks.find(entry => entry.id === attack.id));
+  const added = sheetBonus(attack && sheet.calculated.attacks.find(entry => entry.id === attack.id));
 
   const nextRoll = (): PcAttack["roll"] => {
     if (kind === "manual") return { kind, text: text.trim() };

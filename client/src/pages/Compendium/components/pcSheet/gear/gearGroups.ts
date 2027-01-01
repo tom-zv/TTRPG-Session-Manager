@@ -1,5 +1,5 @@
 import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffect, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
-import { isArmorChange } from "shared/domain/dnd5e/statChange.js";
+import { isArmorChange, isHitChange } from "shared/domain/dnd5e/statChange.js";
 import { castingItemScope } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
@@ -8,7 +8,7 @@ import { pcUntrainedArmor } from "shared/domain/encounters/dnd5e/pcArmorTraining
 import { pcArmorWearer } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import type { PcSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
-import { describeEffect, effectRequirement } from "../../items/itemFormat.js";
+import { describeEffect, effectRequirement, joinRolls } from "../../items/itemFormat.js";
 
 export type GearGroupBy = "carried" | "type" | "rarity" | "flat";
 export type GearSortBy = "name" | "order";
@@ -75,7 +75,7 @@ export type GearContributions = {
  */
 export function gearContributions(row: PcInventoryRow, { build, calculated }: Pick<PcSheet, "build" | "calculated">): GearContributions {
   const describe = (effect: ItemEffect) => {
-    const scope = (effect.kind === "spellAttack" || effect.kind === "spellDc") && castingItemScope(row.rules?.castingItem);
+    const scope = (isHitChange(effect) || effect.kind === "spellDc") && castingItemScope(row.rules?.castingItem);
     return scope ? `${describeEffect(effect)} · ${scope} spells` : describeEffect(effect);
   };
   const active = calculated.itemModifiers
@@ -88,7 +88,7 @@ export function gearContributions(row: PcInventoryRow, { build, calculated }: Pi
   const waiting = (row.rules?.effects ?? []).flatMap((effect): GearContributions["waiting"] => {
     if (effect.kind === "spell") return [];
     const needs = effectRequirement(effect, row.rules?.requiresAttunement);
-    if (row.rules?.castingItem && !row.equipped && (effect.kind === "spellAttack" || effect.kind === "spellDc")) {
+    if (row.rules?.castingItem && !row.equipped && (isHitChange(effect) || effect.kind === "spellDc")) {
       return [{ needs: "equipped", text: describe(effect) }];
     }
     // Attunement alone does not put armor on.
@@ -103,7 +103,7 @@ export function gearContributions(row: PcInventoryRow, { build, calculated }: Pi
   if (!row.equipped && worn && pcUntrainedArmor(build, [{ ...row, equipped: true }])) {
     waiting.push({ needs: "equipped", text: "No spellcasting, Disadvantage on Strength and Dexterity D20 Tests" });
   }
-  return { active, waiting };
+  return { active: joinRolls(active), waiting: joinRolls(waiting) };
 }
 
 const STACKABLE_CATEGORIES = new Set(["potion", "scroll", "ammunition"]);

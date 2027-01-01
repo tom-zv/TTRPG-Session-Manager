@@ -81,7 +81,7 @@ function itemReasons({ rows, shell }: Base, { items, itemModifiers, build, effec
 function featureReasons(effects: PcVitalEffects, rows: readonly PcInventoryRow[], shell?: true): ArmorReason[] {
   const { armor, shield } = pcWornArmor(rows);
   const worn = { armor: new Set<string>(shell ? [] : armor), shield };
-  return (effects.changes ?? []).flatMap(({ source, rows }) => rows.map((row): ArmorReason => {
+  return (effects.changes ?? []).flatMap(({ source, rows }) => rows.filter(isArmorChange).map((row): ArmorReason => {
     if (row.kind === "atLeast" || row.needs === undefined) return { source, rows: [row] };
     const { needs, ...change } = row;
     return { source, rows: [change], ...(!wornMeets(needs, worn) && { barred: `counts ${WORN_TEXT[needs]}` }) };

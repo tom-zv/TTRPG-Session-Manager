@@ -1,3 +1,5 @@
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
+import { isHitChange, weaponBonus, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import type { PcAbility, PcAttack, PcInventoryRow, PcInventoryRowId } from "shared/DTO/pcSheets/types.js";
 
 // What held features change about the attack of an equipped weapon. An option names its rule by ID and the rule lives here,
@@ -33,7 +35,7 @@ export const PC_WEAPON_RULES = [
   "dedicatedWeapon",
 ] as const;
 export type PcWeaponRule = typeof PC_WEAPON_RULES[number];
-/** The rules that add a number to a weapon's own attack. An attack added from Gear stores none of them. */
+/** The rules that add a number to an attack, each a reason of its own. An attack added from Gear stores none of them. */
 export const PC_WEAPON_BONUS_RULES: ReadonlySet<PcWeaponRule> = new Set(["archery", "dueling", "thrownWeapon", "auraOfHate"]);
 export const isPcWeaponRule = (id: string): id is PcWeaponRule => PC_WEAPON_RULES.some(rule => rule === id);
 
@@ -50,10 +52,14 @@ const itemName = (row: PcInventoryRow): string => row.rules?.weapon?.name ?? row
 export const isFirearm = (row: PcInventoryRow): boolean =>
   row.rules?.weapon?.properties?.some(property => /^ammunition \((?!sling\b).*\b(?:bullet|energy cell)s?\)/i.test(property)) ?? false;
 
-const isRanged = (row: PcInventoryRow): boolean => row.rules?.category === "ranged weapon";
+export const isRangedWeapon = (row: PcInventoryRow): boolean => row.rules?.category === "ranged weapon";
 /** A magic staff is a simple melee weapon with its own category. */
-const isMelee = (row: PcInventoryRow): boolean =>
-  row.rules?.category === "melee weapon" || (!isRanged(row) && row.rules?.weapon?.weaponCategory !== undefined);
+export const isMeleeWeapon = (row: PcInventoryRow): boolean =>
+  row.rules?.category === "melee weapon" || (!isRangedWeapon(row) && row.rules?.weapon?.weaponCategory !== undefined);
+
+/** A number that an item always adds to attack or damage rolls with itself. */
+export const isOwnBonus = (effect: { kind: string; to?: unknown }): boolean =>
+  isHitChange(effect) && typeof effect.amount === "number" && effect.when === undefined && (effect.only?.with?.includes("this") ?? false);
 
 /**
  * Whether an item record says its weapon is magic: any rarity but `none` and `unknown` (upstream has `unknown (magic)` for a
@@ -61,12 +67,12 @@ const isMelee = (row: PcInventoryRow): boolean =>
  */
 const isMagic = (row: PcInventoryRow): boolean => !["none", "unknown"].includes(row.rules?.weapon?.rarity ?? "none")
   || row.rules?.requiresAttunement === true
-  || (row.rules?.effects?.some(effect => effect.kind === "attack") ?? false);
+  || (row.rules?.effects?.some(isOwnBonus) ?? false);
 
 const MONK_WEAPONS = {
-  monk2024: row => isMelee(row) && (row.rules?.weapon?.weaponCategory === "simple"
+  monk2024: row => isMeleeWeapon(row) && (row.rules?.weapon?.weaponCategory === "simple"
     || (row.rules?.weapon?.weaponCategory === "martial" && pcWeaponHas(row, "light"))),
-  monk2014: row => isMelee(row) && (/\bshortsword\b/i.test(itemName(row))
+  monk2014: row => isMeleeWeapon(row) && (/\bshortsword\b/i.test(itemName(row))
     || (row.rules?.weapon?.weaponCategory === "simple" && !pcWeaponHas(row, "heavy") && !pcWeaponHas(row, "two-handed"))),
 } satisfies Partial<Record<PcWeaponRule, (row: PcInventoryRow) => boolean>>;
 
@@ -99,7 +105,7 @@ const isLance = (row: PcInventoryRow): boolean => /\blance\b/i.test(itemName(row
  * two-weapon fighting. A Lance does not count: the sheet does not know who is mounted, so it only gets a note.
  */
 const isDueling = (row: PcInventoryRow, rows: readonly PcInventoryRow[]): boolean =>
-  isMelee(row) && !pcWeaponHas(row, "two-handed") && !isLance(row)
+  isMeleeWeapon(row) && !pcWeaponHas(row, "two-handed") && !isLance(row)
   && rows.filter(isInHand).length === 1 && (row.quantity === 1 || (pcWeaponHas(row, "thrown") && !pcWeaponHas(row, "light")));
 
 /** The average of "2d6". Damage in other words counts as more than any die, so nothing replaces it. */
@@ -118,8 +124,6 @@ export interface PcWeaponMarkEffect {
   proficient?: boolean;
   /** An infusion makes the weapon magic for a holder who may use Intelligence with one: it competes with the ability used. */
   magicIntelligence?: boolean;
-  /** Added to the attack roll and to the damage. */
-  extra?: number;
   /** The weapon counts as a Monk weapon now: its usual abilities compete, and `die` replaces the weapon's own dice (`own`). */
   monk?: { die?: number; own: string };
 }
@@ -131,7 +135,7 @@ export interface PcWeaponMarkEffect {
  * stores itself and which may not be usual just now (a Monk in armor). Other stored dice than the weapon's own stay too.
  */
 export function pcMarkedWeaponAttack(
-  attack: PcAttack, { charisma, proficient, magicIntelligence, extra, monk }: PcWeaponMarkEffect, usual: readonly PcAbility[], abilities: Record<PcAbility, number>,
+  attack: PcAttack, { charisma, proficient, magicIntelligence, monk }: PcWeaponMarkEffect, usual: readonly PcAbility[], abilities: Record<PcAbility, number>,
 ): PcAttack {
   const { roll } = attack;
   if (roll.kind !== "attack") return attack;
@@ -141,20 +145,16 @@ export function pcMarkedWeaponAttack(
     ? offered.reduce((best, candidate) => abilities[candidate] > abilities[best] ? candidate : best, stored) : stored;
   return {
     ...attack,
-    roll: {
-      ...roll, ability, proficient: roll.proficient || !!proficient,
-      ...(extra ? { adjustment: (roll.adjustment ?? 0) + extra } : {}),
-    },
-    // The weapon's own damage comes first: another part of the attack keeps its bonus.
+    roll: { ...roll, ability, proficient: roll.proficient || !!proficient },
+    // The weapon's own damage comes first.
     damage: attack.damage.map((part, index) => {
-      let own = part.ability === stored ? { ...part, ability } : part;
-      if (index > 0 || own.expression !== undefined) return own;
-      if (monk?.die && own.dice && `${own.dice.count}d${own.dice.sides}` === monk.own.replaceAll(" ", "")) {
-        own = { ...own, dice: { count: 1, sides: monk.die } };
-      } else if (monk?.die && !own.dice && own.flat !== undefined && /^\d+$/.test(monk.own)) {
-        own = { ...own, dice: { count: 1, sides: monk.die }, flat: own.flat - Number(monk.own) };
+      const own = part.ability === stored ? { ...part, ability } : part;
+      if (index > 0 || own.expression !== undefined || !monk?.die) return own;
+      if (own.dice && `${own.dice.count}d${own.dice.sides}` === monk.own.replaceAll(" ", "")) return { ...own, dice: { count: 1, sides: monk.die } };
+      if (!own.dice && own.flat !== undefined && /^\d+$/.test(monk.own)) {
+        return { ...own, dice: { count: 1, sides: monk.die }, flat: own.flat - Number(monk.own) };
       }
-      return extra ? { ...own, flat: (own.flat ?? 0) + extra } : own;
+      return own;
     }),
   };
 }
@@ -164,14 +164,25 @@ export interface PcWeaponUse {
   abilities: PcAbility[];
   /** Properties a rule gives this weapon for its holder. */
   properties: string[];
-  /** Added to the attack roll and to the damage. */
-  attack: number;
-  damage: number;
+  /** The styles that add to this weapon as it is held now. */
+  styles: HitReason[];
   /** The sides of one die the holder may roll instead of the weapon's own damage dice. */
   die?: number;
   /** How another use of the weapon differs, for the attack's notes. */
   notes: string[];
 }
+
+const addRow = (to: HitChange["to"], amount: HitChange["amount"], kind: NonNullable<NonNullable<HitChange["only"]>["with"]>[number]): HitChange =>
+  ({ kind: "add", to, amount, only: { with: [kind] } });
+const own = (rule: PcWeaponRule, source: string, ...rows: HitChange[]): HitReason => ({ source, id: `weapon:${rule}`, rows });
+const IMPROVED_PACT_WEAPON = own("improvedPactWeapon", "Improved Pact Weapon", ...weaponBonus(1));
+export const pcPactWeaponHit = (attack: string): HitReason => ({ ...IMPROVED_PACT_WEAPON, attack, later: true });
+
+/** The rules that hold for every attack of a kind, whichever weapon it is. */
+export const pcStyleHits = (rules: ReadonlySet<PcWeaponRule> = new Set()): HitReason[] => [
+  ...rules.has("archery") ? [own("archery", "Archery", addRow("attack", 2, "rangedWeapon"))] : [],
+  ...rules.has("auraOfHate") ? [own("auraOfHate", "Aura of Hate", addRow("damage", { of: "cha", atLeast: 1 }, "meleeWeapon"))] : [],
+];
 
 /**
  * How the holder uses one equipped weapon. `unarmored`: no armor worn and no shield held. A Monk's benefits need that and
@@ -180,11 +191,11 @@ export interface PcWeaponUse {
  * A note names what changes, not the feature, which can be hidden from the player.
  */
 export function pcWeaponUse(
-  row: PcInventoryRow, rows: readonly PcInventoryRow[], rules: ReadonlySet<PcWeaponRule>, unarmored: boolean, charisma: number, martialArtsDie?: number,
+  row: PcInventoryRow, rows: readonly PcInventoryRow[], rules: ReadonlySet<PcWeaponRule>, unarmored: boolean, martialArtsDie?: number,
   dedicated?: ExtraMonkWeapons,
 ): PcWeaponUse {
   const properties = rules.has("revenantBlade") && /\bdouble-bladed scimitar\b/i.test(itemName(row)) && !pcWeaponHas(row, "finesse") ? ["Finesse"] : [];
-  const abilities: PcAbility[] = isRanged(row) ? ["dex"] : ["str"];
+  const abilities: PcAbility[] = isRangedWeapon(row) ? ["dex"] : ["str"];
   if (pcWeaponHas(row, "finesse") || properties.length > 0) abilities.push("dex");
   for (const rule of ["monk2024", "monk2014"] as const) {
     if (rules.has(rule) && fightsAsMonk(rule, rows, unarmored, dedicated)) abilities.push("dex");
@@ -200,12 +211,14 @@ export function pcWeaponUse(
   const twoHanded = die && (die + 1) / 2 >= averageRoll(damageDice?.versatileDice) ? undefined : damageDice?.versatileDice;
   return {
     abilities, properties, ...(die ? { die } : {}),
-    attack: rules.has("archery") && isRanged(row) ? 2 : 0,
-    // A ranged weapon with Thrown, such as a dart, makes no other attack.
-    damage: (dueling ? 2 : 0) + (thrown && isRanged(row) ? 2 : 0) + (rules.has("auraOfHate") && isMelee(row) ? Math.max(1, charisma) : 0),
+    styles: [
+      ...dueling ? [own("dueling", "Dueling", addRow("damage", 2, "this"))] : [],
+      // A ranged weapon with Thrown, such as a dart, makes no other attack.
+      ...thrown && isRangedWeapon(row) ? [own("thrownWeapon", "Thrown Weapon Fighting", addRow("damage", 2, "this"))] : [],
+    ].map(style => ({ ...style, attack: `item:${row.rowId}` })),
     notes: [
       ...(twoHanded ? [`Two-handed: ${twoHanded}${dueling ? ", without the +2 for one hand" : ""}`] : []),
-      ...(thrown && !isRanged(row) ? ["Thrown: +2 damage"] : []),
+      ...(thrown && !isRangedWeapon(row) ? ["Thrown: +2 damage"] : []),
       ...(mounted ? ["Mounted: +2 damage"] : []),
     ],
   };

@@ -61,7 +61,7 @@ export interface SavedAlternative {
   level?: number;
   /** Picks asked with this answer alone. */
   picks?: readonly FeaturePick[];
-  /** The benefit gives this answer something the record holds beside its questions (`changes`, `attackBonus`, `uses`, `unarmedBranches`). */
+  /** The benefit gives this answer something the record holds beside its questions (`changes`, `uses`, `unarmedBranches`). */
   effect?: true;
 }
 
@@ -115,7 +115,6 @@ export interface FeatureBenefit {
   /** The ability the player sets for the save DC of a trait that casts nothing. The sheet shows the DC with the record's own spells. */
   saveAbility?: { label: string; from: readonly PcAbility[] };
   changes?: NonNullable<PcCatalogMetadata["changes"]>;
-  attackBonus?: NonNullable<PcCatalogMetadata["attackBonus"]>;
   /** Limited uses the text gives with one answer. */
   uses?: ReadonlyArray<NonNullable<PcCatalogMetadata["resources"]>[number]>;
   /** Attacks per Attack action from each of these class levels on, a total and never an addition. */
@@ -510,7 +509,7 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "classFeature:empowered spells|spellcaster sidekick|tce|14|tce": ask("empowered-school", "Choose one school of magic", SCHOOLS),
   "classFeature:martial role|warrior sidekick|tce|1|tce": {
     ...ask("martial-role", "Choose the warrior's martial role", [{ label: "Attacker", effect: true }, "Defender"]),
-    attackBonus: { amount: 2, branch: { groupId: "martial-role", alternativeId: "attacker" } },
+    changes: [{ row: { kind: "add", to: "attack", amount: 2 }, branch: { groupId: "martial-role", alternativeId: "attacker" } }],
   },
   "classFeature:sharp mind|expert sidekick|tce|18|tce": { picks: [savePick(["int", "wis", "cha"], true)] },
 

@@ -1,7 +1,7 @@
 import type { SpellRef } from "./spell.js";
 import { validateItemUses, type ItemUse } from "./itemUse.js";
 import {
-  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange,
+  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, validHitChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
 } from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
@@ -110,9 +110,9 @@ export type ItemSpellTiming = typeof ITEM_SPELL_TIMINGS[number];
 type ItemEffectRule =
   /** A base without `needs` is armor itself. One with it is not (Robe of the Archmagi). */
   | ArmorChange
-  /** Attacks made with this item. */
-  | { kind: "attack"; attackBonus?: number; damageBonus?: number }
-  | { kind: "saves" | "abilityChecks" | "spellAttack" | "spellDc"; bonus: number }
+  | HitChange
+  | { kind: "saves" | "abilityChecks"; bonus: number }
+  | { kind: "spellDc"; bonus: number }
   /** `max`: a bonus raises the score no higher than this. */
   | { kind: "abilityScore"; ability: PcAbility; mode: "set" | "bonus"; value: number; max?: number }
   | DefenseChange
@@ -138,7 +138,7 @@ export interface ItemWielder { classes: string[]; alignment: ItemWielderAlignmen
 export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder };
 export type ItemEffectKind = ItemEffect["kind"];
 export const ITEM_EFFECT_KINDS = [
-  "add", "base", "atLeast", "attack", "saves", "abilityChecks", "spellAttack", "spellDc", "abilityScore", "defense", "speed", "spell",
+  "add", "base", "atLeast", "saves", "abilityChecks", "spellDc", "abilityScore", "defense", "speed", "spell",
 ] as const satisfies readonly ItemEffectKind[];
 
 /** When an item's charges come back, and how many. Without `amount` all of them do. */
@@ -656,7 +656,14 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
       case undefined:
         return undefined;
       case "add": {
-        choice(entry, "to", "What it changes", ["ac"], prefix);
+        const to = choice(entry, "to", "What it changes", ["ac", "attack", "damage"], prefix);
+        if (to === "attack" || to === "damage") {
+          const { type, types, only, of } = entry;
+          const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Bonus", -bonusLimit, bonusLimit, prefix);
+          const change = dropUndefined({ kind, to, amount, type, types, only, when: text(entry, "when", "Condition", STAT_CHANGE_LIMITS.text, false, prefix), of });
+          if (amount !== undefined && !validHitChange(change)) issue(`${prefix}amount`, "This is no change of an attack or its damage.");
+          return validHitChange(change) ? change : undefined;
+        }
         const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount as ChangeAmount
           : required(entry, "amount", "Armor Class bonus", -bonusLimit, bonusLimit, prefix);
         const when = text(entry, "when", "Condition", STAT_CHANGE_LIMITS.text, false, prefix);
@@ -673,15 +680,8 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
         const amount = required(entry, "amount", "Armor Class", 1, ITEM_LIMITS.armorClass, prefix);
         return amount === undefined ? undefined : { kind, to: "ac", amount };
       }
-      case "attack": {
-        const attackBonus = whole(entry, "attackBonus", "Attack bonus", -bonusLimit, bonusLimit, prefix);
-        const damageBonus = whole(entry, "damageBonus", "Damage bonus", -bonusLimit, bonusLimit, prefix);
-        if (isAbsent(entry.attackBonus) && isAbsent(entry.damageBonus)) issue(`${prefix}attackBonus`, "An attack effect needs an attack or damage bonus.");
-        return dropUndefined({ kind, attackBonus, damageBonus });
-      }
       case "saves":
       case "abilityChecks":
-      case "spellAttack":
       case "spellDc": {
         const bonus = required(entry, "bonus", "Bonus", -bonusLimit, bonusLimit, prefix);
         return bonus === undefined ? undefined : { kind, bonus };

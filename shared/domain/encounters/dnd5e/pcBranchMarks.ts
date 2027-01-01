@@ -7,7 +7,7 @@ import type { PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 
 const BRANCH_END = "|";
 /** The effects an alternative can give. No other mark is read for an ending. */
-const BRANCHED = /^effect\.(?:walking|change|attackBonus|unarmed|speedBonus|saveSwap)=/;
+const BRANCHED = /^effect\.(?:walking|change|unarmed|speedBonus|saveSwap)=/;
 
 /** `mark`, an `effect.` mark, given by one alternative. Without a branch it is the option's own. */
 export const pcBranchedMark = (mark: string, branch: PcCatalogBranch | undefined): string =>

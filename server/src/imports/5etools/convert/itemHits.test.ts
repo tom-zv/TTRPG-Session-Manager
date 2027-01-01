@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { validStatChanges, type HitAmount } from "shared/domain/dnd5e/statChange.js";
+import { isHitChange, isSpellAttackBonus, validStatChanges, type HitAmount } from "shared/domain/dnd5e/statChange.js";
 import { buildItemImportPlan, type ItemImportRecord } from "./item-converter.js";
 import { itemHits, itemHitTexts } from "./itemHits.js";
 import { createSourceFilter } from "./source-filter.js";
@@ -36,10 +36,10 @@ describe.skipIf(!existsSync(join(data, "items.json")))("against the text of the 
   test("each sentence about more damage or a bonus to these rolls has its answer", () => {
     const answered = new Set([...itemHits.keys(), ...texts]);
     expect(records().filter(record => {
-      const kinds = new Set((record.details.effects ?? []).map(({ kind }) => kind));
+      const hits = (record.details.effects ?? []).filter(isHitChange);
       return !answered.has(record.importKey) && textOf(record).split(/(?<=[.!?])\s+|\n+/).some(sentence => /\b(extra|additional)\b[^.\n]*\bdamage\b/i.test(sentence)
         || /\bbonus (to|on) [^.\n]*\b((attack|damage) rolls?|spell attack)\b/i.test(sentence) && !/ranged attack rolls? (?:against|while)/i.test(sentence)
-          && !kinds.has(/\bspell attack/i.test(sentence) ? "spellAttack" : "attack"));
+          && !hits.some(row => isSpellAttackBonus(row) === /\bspell attack/i.test(sentence)));
     }).map(({ importKey }) => importKey)).toEqual([]);
   });
 
@@ -68,8 +68,8 @@ describe.skipIf(!existsSync(join(data, "items.json")))("against the text of the 
 
   test("no bonus that the import reads from its field is here again", () => {
     const known = byKey();
-    expect(plain.filter(({ key, rows }) => known.get(key)!.details.effects?.some(({ kind }) => kind === "attack")
+    expect(plain.filter(({ key, rows }) => known.get(key)!.details.effects?.some(row => isHitChange(row) && !isSpellAttackBonus(row))
       && rows.some(({ amount, only, when }) => typeof amount === "number" && only?.with?.includes("this") && !when)).map(({ key }) => key)).toEqual([]);
-    expect(plain.filter(({ key, rows }) => known.get(key)!.details.effects?.some(({ kind }) => kind === "spellAttack") && rows.some(({ to }) => to === "attack")).map(({ key }) => key)).toEqual([]);
+    expect(plain.filter(({ key, rows }) => known.get(key)!.details.effects?.some(row => isHitChange(row) && isSpellAttackBonus(row)) && rows.some(({ to }) => to === "attack")).map(({ key }) => key)).toEqual([]);
   });
 });

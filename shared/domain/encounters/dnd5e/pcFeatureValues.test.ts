@@ -1,3 +1,4 @@
+import { spellAttackBonus } from "shared/domain/dnd5e/statChange.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcCalculatedSheet, PcClassId, PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
@@ -46,7 +47,7 @@ describe("feature values", () => {
     const entry = feature([{ kind: "dc", spell: true, abilities: ["wis"] }]);
     const cards = (list: object, itemModifiers: object[] = []) => pcFeatureNumbers(entry, build([entry], 5, { spellSources: [{ id: "list", classId: fighter, spells: [], ...list }] } as never), { ...numbers(5, { wis: 16, cha: 20 }), itemModifiers } as never);
     expect(cards({})).toEqual(["DC 14"]);
-    expect(cards({}, [{ effect: { kind: "spellDc", bonus: 1 } }, { effect: { kind: "spellAttack", bonus: 2 } }])).toEqual(["DC 15"]);
+    expect(cards({}, [{ effect: { kind: "spellDc", bonus: 1 } }, { effect: spellAttackBonus(2) }])).toEqual(["DC 15"]);
     expect(cards({ ability: "cha" })).toEqual(["DC 16"]);
     expect(cards({ dcOverride: 19 })).toEqual(["DC 19"]);
   });

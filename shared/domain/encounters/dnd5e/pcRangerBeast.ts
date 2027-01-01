@@ -1,6 +1,6 @@
 import type { DnD5eEntityState } from "./entity.js";
 import type { BeastDamage, BeastFamilyChoice, BeastForm, BondedBeast, PrimalBeast, PrimalBeastAction, PrimalBeastGrant } from "shared/DTO/pcSheets/ranger.js";
-import type { PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcPlayState, PcPoolId, PcPoolView, PcRest, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { beastBranch, beastFeature, olderCompanion, type BeastPrintings } from "./pcBeastAwards.js";
 import {
   BEAST_GONE, changeBeastHp, rangerUnable, refuseBeast, restBeastFully, spendBeastDice, type BeastFailure, type BeastPlan,
@@ -8,10 +8,12 @@ import {
 import { answerMastery, followBeastMastery, masteryState, needsMasteryAnswer, settleBeastMastery, spentMastery } from "./pcBeastMastery.js";
 import { linkedBeastPools, withOneBeastSpell } from "./pcBeastSpell.js";
 import { bondedMax, planBondedBeast, restBondedBeast, type BondOptions } from "./pcBondedBeast.js";
-import { pcSpellItemBonuses } from "./pcCastingItems.js";
+import { pcSpellItemDc } from "./pcCastingItems.js";
+import { pcFeatureHits, pcItemHits, pcSpellAttack } from "./pcHits.js";
 import { drakeCompanion, planDrake, restDrake, settleDrake } from "./pcDrakewarden.js";
 import { pcHeldMasteries } from "./pcMastery.js";
 import { PET_FAMILIES, sameFamily, SPECIALIZATIONS, type BeastSpecialization } from "./pcPetFamilies.js";
+import { ABILITY_KEYS } from "./playerCharacter.js";
 import { hasPcConditionExpired, pcGrantedEffects } from "./pcSheet.js";
 
 type Completed = Extract<PcRest, { completed: true }>;
@@ -198,14 +200,16 @@ const modifier = (score: number) => Math.floor((score - 10) / 2);
 
 export function primalBeastCasting(sheet: PcSheet, { classId }: PrimalBeastGrant) {
   const wis = sheet.calculated.abilities.wis.modifier;
-  const { proficiency } = sheet.calculated;
-  const items = pcSpellItemBonuses(sheet.calculated.itemModifiers, sheet.build.classes.find(entry => entry.id === classId));
+  const { proficiency, itemModifiers, abilities } = sheet.calculated;
+  const caster = sheet.build.classes.find(entry => entry.id === classId);
   // The class's own typed numbers count. Those of a single spell do not.
   const own = sheet.build.spellSources.find(source => source.classId === classId && !source.featureId);
   return {
     wis, proficiency,
-    attack: own?.attackOverride ?? proficiency + wis + items.attack + (pcGrantedEffects(sheet.build).attackBonus ?? 0),
-    dc: own?.dcOverride ?? 8 + proficiency + wis + items.dc,
+    attack: pcSpellAttack(proficiency + wis, { override: own?.attackOverride, ability: "wis" },
+      [...pcItemHits(itemModifiers, sheet.inventory.items, caster), ...pcFeatureHits(pcGrantedEffects(sheet.build))],
+      { abilities: Object.fromEntries(ABILITY_KEYS.map(key => [key, abilities[key].modifier])) as Record<PcAbility, number>, proficiency })!.total,
+    dc: own?.dcOverride ?? 8 + proficiency + wis + pcSpellItemDc(itemModifiers, caster),
   };
 }
 

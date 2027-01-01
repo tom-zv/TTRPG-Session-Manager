@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import type { PcClassId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { ItemListResult } from 'shared/domain/dnd5e/item.js';
+import { isHitChange } from 'shared/domain/dnd5e/statChange.js';
 import { pcEffectSources } from 'shared/domain/dnd5e/effects/suggestions.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { import5eToolsItems } from 'src/imports/5etools/5eToolsItemImportService.js';
@@ -68,7 +69,7 @@ describe.skipIf(!existsSync(pinnedData))('spellcasting items from the pinned inv
   test('each canonical item keeps its own printed amounts and class scope', async () => {
     const { linked } = await world();
     const rules = linked.inventory.items.map(row => [
-      row.name, row.rules?.castingItem, row.rules?.effects?.flatMap(effect => effect.kind === 'spellAttack' || effect.kind === 'spellDc' ? [effect.bonus] : []),
+      row.name, row.rules?.castingItem, row.rules?.effects?.flatMap(effect => isHitChange(effect) && effect.only?.with?.includes('spell') ? [effect.amount] : effect.kind === 'spellDc' ? [effect.bonus] : []),
     ]);
     expect(rules).toEqual(expect.arrayContaining([
       ['+1 Moon Sickle', 'sickle', [1, 1]], ['+2 Moon Sickle', 'sickle', [2, 2]], ['+3 Moon Sickle', 'sickle', [3, 3]],
@@ -97,7 +98,7 @@ describe.skipIf(!existsSync(pinnedData))('spellcasting items from the pinned inv
     const held = await app.read();
     expect(casting(held)).toEqual([[8, 16, 16]]);
     expect(held.calculated.suggestedAttacks).toMatchObject([
-      { rowId, roll: { adjustment: 3 }, damage: [{ flat: 3, dice: { count: 1, sides: 4 } }] },
+      { rowId, rollValue: 4, damageValues: [{ expression: '1d4+2' }] },
     ]);
 
     await app.replaceInventory([{ ...sickle, equipped: false }]);

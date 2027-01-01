@@ -1,3 +1,4 @@
+import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { describe, expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { PcArmorId, PcBuild, PcFeatureId, PcSpellSourceId, PcClass, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
@@ -243,8 +244,8 @@ test("item speeds replace only lower ones, and item defenses are listed with the
 });
 
 describe("weapons", () => {
-  const plusOne: ItemEffect = { kind: "attack", attackBonus: 1, damageBonus: 1 };
-  const sword = (more: Partial<PcInventoryRow> = {}) => worn("+1 Rapier", [plusOne], {
+  const plusOne: ItemEffect[] = weaponBonus(1);
+  const sword = (more: Partial<PcInventoryRow> = {}) => worn("+1 Rapier", plusOne, {
     ...more, rules: { category: "melee weapon", weapon: { damage: { dice: "1d8", type: "piercing" }, weaponCategory: "martial", properties: ["Finesse"] } },
   });
 
@@ -273,7 +274,7 @@ describe("spells", () => {
   test("a wand casts its spell for charges, with the character's DC and item bonuses", () => {
     const { itemSpells, pools } = calculate([
       worn("Wand", [fireball({ kind: "charges", amount: 3 })]),
-      worn("Rod", [{ kind: "spellAttack", bonus: 1 }, { kind: "spellDc", bonus: 2 }]),
+      worn("Rod", [spellAttackBonus(1), { kind: "spellDc", bonus: 2 }]),
     ]);
     expect(itemSpells).toEqual([{
       rowId: "Wand", item: "Wand", attack: 3 + 3 + 1, dc: 8 + 3 + 3 + 2, modifier: 3,
@@ -284,7 +285,7 @@ describe("spells", () => {
 
   test("a talisman's bonus counts only for a cleric or paladin of its alignment, and follows both", () => {
     // DMG p207: "If you are a good cleric or paladin ... a +2 bonus to spell attack rolls".
-    const talisman = worn("Talisman", [{ kind: "spellAttack", bonus: 2, wielder: { classes: ["Cleric", "Paladin"], alignment: "good" } }]);
+    const talisman = worn("Talisman", [{ ...spellAttackBonus(2), wielder: { classes: ["Cleric", "Paladin"], alignment: "good" } }]);
     const wand = worn("Wand", [fireball({ kind: "charges", amount: 3 })]);
     const cleric: PcClass = { id: "c" as PcClass["id"], origin: { name: "Cleric" }, level: 1, hitDie: 8 };
     const bonus = (alignment: string | undefined, classes = [wizard, cleric]) => {

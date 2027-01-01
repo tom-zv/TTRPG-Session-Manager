@@ -1,3 +1,4 @@
+import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { describe, expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { PcAbility, PcAttack, PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
@@ -80,7 +81,7 @@ describe("Intelligence with a magic weapon", () => {
   const magic = (rarity: string, effects?: ItemEffect[]) => weapon("Longsword", "martial", ["Versatile"], { dice: "1d8", rarity, effects });
 
   test("a +1 Longsword uses Intelligence with its own bonus once, a plain one Strength", () => {
-    const plusOne = magic("uncommon", [{ kind: "attack", attackBonus: 1, damageBonus: 1 }]);
+    const plusOne = magic("uncommon", [...weaponBonus(1)]);
     expect(attacks(anvil, ["magicIntelligence"], [plusOne])).toEqual(["Longsword +6 1d8+4"]);
     expect(attacks(anvil, ["magicIntelligence"], [longsword])).toEqual(["Longsword +4 1d8+2"]);
     expect(attacks({ ...anvil, str: 18 }, ["magicIntelligence"], [plusOne])).toEqual(["Longsword +7 1d8+5"]);
@@ -90,7 +91,7 @@ describe("Intelligence with a magic weapon", () => {
     const usesInt = (row: PcInventoryRow) => attacks(anvil, ["magicIntelligence"], [row])[0].startsWith("Longsword +5");
     expect(["none", "unknown", "common", "unknown (magic)", "artifact"].map(rarity => usesInt(magic(rarity)))).toEqual([false, false, true, true, true]);
     expect(usesInt({ ...magic("none"), rules: { ...magic("none").rules, requiresAttunement: true } })).toBe(true);
-    expect(attacks(anvil, ["magicIntelligence"], [magic("none", [{ kind: "attack", attackBonus: 1 }])])).toEqual(["Longsword +6 1d8+3"]);
+    expect(attacks(anvil, ["magicIntelligence"], [magic("none", [...weaponBonus(1, 0)])])).toEqual(["Longsword +6 1d8+3"]);
   });
 });
 
@@ -113,7 +114,7 @@ describe("fighting styles", () => {
     expect(attacks(bryn, ["archery"], [longbow, longsword, javelins])).toEqual(["Longbow +6 1d8+2", "Longsword +4 1d8+2", "Javelin +4 1d6+2"]);
     expect(attacks({ dex: 17 }, ["archery"], [longbow, shortsword])).toEqual(["Longbow +7 1d8+3", "Shortsword +5 1d6+3"]);
     expect(attacks(bryn, [feature(["archery"], "PHB"), feature(["archery"], "XPHB")], [longbow])).toEqual(["Longbow +6 1d8+2"]);
-    expect(attacks(bryn, ["archery"], [weapon("+1 Longbow", "martial", ["Two-Handed"], { category: "ranged weapon", dice: "1d8", effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] })]))
+    expect(attacks(bryn, ["archery"], [weapon("+1 Longbow", "martial", ["Two-Handed"], { category: "ranged weapon", dice: "1d8", effects: [...weaponBonus(1)] })]))
       .toEqual(["+1 Longbow +7 1d8+3"]);
   });
 
@@ -205,7 +206,7 @@ describe("the marked pact weapon", () => {
       attacks: calculated.attacks.map(({ rollValue, damageValues }) => `${Number(rollValue) < 0 ? "" : "+"}${rollValue} ${damageValues[0].expression}`),
     };
   };
-  const plusOne = weapon("Longsword", "martial", ["Versatile"], { effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] });
+  const plusOne = weapon("Longsword", "martial", ["Versatile"], { effects: [...weaponBonus(1)] });
 
   test("2024: proficient, and Charisma where it is higher than the weapon's own ability", () => {
     expect(sheetOf(["pactBlade"], [longsword], marked(longsword))).toEqual({ offered: true, attacks: ["+6 1d8+4"] });

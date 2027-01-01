@@ -18,7 +18,7 @@ import {
   blankEffectForm,
   effectIssueField,
   effectToForm,
-  formToEffect,
+  formToEffects,
   placeEffect,
   withKind,
   type EffectForm,
@@ -117,7 +117,19 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
         </>
       );
     case "attack":
-      return <>{number("attackBonus", "Attack bonus")}{number("damageBonus", "Damage bonus")}</>;
+      return (
+        <>
+          {number("attackBonus", "Attack bonus", "none")}
+          {number("damageBonus", "Damage bonus", "none, a number or 2d6")}
+          <Field label="Damage type">
+            {id => <Select id={id} value={form.damageType} prompt="as the attack" options={termOptions("damageType")} onChange={value => set({ damageType: value })} />}
+          </Field>
+          <Field label="Only when">
+            {id => <input id={id} value={form.when} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text} aria-invalid={"when" in errors || undefined}
+              onChange={event => set({ when: event.target.value })} />}
+          </Field>
+        </>
+      );
     case "saves":
     case "abilityChecks":
     case "spellAttack":
@@ -251,11 +263,14 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
       setErrors({ "": `An item can have at most ${ITEM_LIMITS.effects} effects.` });
       return false;
     }
-    const placed = placeEffect(edit.draft, formToEffect(form), index ?? effects.length);
+    const rows = formToEffects(form);
+    const placed = placeEffect(edit.draft, rows, index ?? effects.length);
     if (!placed.ok) {
       setErrors(Object.fromEntries(placed.issues.map(issue => {
         const field = effectIssueField(issue.path);
-        return [form.kind === "spell" && field === "attackBonus" ? "spellAttack" : ERROR_KEYS[field] ?? field, issue.message];
+        const row = rows[Number(issue.path.split(".")[2]) - (index ?? effects.length)];
+        const own = form.kind === "attack" ? row && "to" in row && row.to === "damage" ? "damageBonus" : "attackBonus" : form.kind === "spellAttack" ? "bonus" : undefined;
+        return [field === "amount" && own || (form.kind === "spell" && field === "attackBonus" ? "spellAttack" : ERROR_KEYS[field] ?? field), issue.message];
       })));
       return false;
     }

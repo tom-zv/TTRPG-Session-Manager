@@ -31,7 +31,7 @@ describe("PC catalog class rules", () => {
     const body = (alternativeId: string) => {
       const branch = { groupId: "role", alternativeId };
       return [option({ groups, spellcasting: { progression: "half", preparation: "known", abilityBranches: [{ ability: "int", branch }] } }),
-        option({ groups, attackBonus: { amount: 2, branch } })];
+        option({ groups, changes: [{ row: { kind: "add", to: "attack", amount: 2 }, branch }] })];
     };
     for (const declared of body("mage")) expect(validatePcCatalogOption(declared)).toEqual({ ok: true, value: declared });
     for (const unknown of body("bard")) expect(validatePcCatalogOption(unknown)).toMatchObject({ ok: false });

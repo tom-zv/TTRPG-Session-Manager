@@ -2,6 +2,7 @@ import type { PcCatalogItemPick } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcFeature, PcFeatureId, PcInventoryRow, PcInventoryRowId, PcItemModifier, PcOrigin,
 } from "shared/DTO/pcSheets/types.js";
+import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import { pcAttackRow } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
@@ -140,8 +141,8 @@ export function pcItemPicks(build: Pick<PcBuild, "classes" | "features">, rows: 
 export const pcItemPickModifiers = (picks: readonly PcActiveItemPick[]): PcItemModifier[] => picks.flatMap(({ featureId, row, pick, amount }) => {
   const effects: PcItemModifier["effect"][] = [
     ...pick.bonus?.to === "armorClass" ? [{ kind: "add", to: "ac", amount } as const] : [],
-    ...pick.bonus?.to === "weapon" ? [{ kind: "attack", attackBonus: amount, damageBonus: amount } as const] : [],
-    ...pick.bonus?.to === "spellAttack" ? [{ kind: "spellAttack", bonus: amount } as const] : [],
+    ...pick.bonus?.to === "weapon" ? weaponBonus(amount) : [],
+    ...pick.bonus?.to === "spellAttack" ? [spellAttackBonus(amount)] : [],
     ...(pick.resistances ?? []).map(value => ({ kind: "defense", mode: "resist", value }) as const),
   ];
   return effects.map(effect => ({ rowId: row.rowId, item: row.name, featureId, effect }));

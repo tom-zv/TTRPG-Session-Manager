@@ -44,14 +44,10 @@ export function castingItemActive(row: PcInventoryRow, classes: readonly PcClass
 export const castingItemScope = (item?: PcCastingItem) =>
   item && item !== "devout" ? wielders[item].join(" and ") : undefined;
 
-/** One calculation for the character and for encounter suggestions. A spell from an item has no owning class. */
-export function pcSpellItemBonuses(modifiers: readonly PcItemModifier[], caster?: PcClass) {
-  let attack = 0;
-  let dc = 0;
-  for (const { effect, castingItem } of modifiers) {
-    if (castingItem && castingItem !== "devout" && (!caster || !qualifies(caster, castingItem))) continue;
-    if (effect.kind === "spellAttack") attack += effect.bonus;
-    if (effect.kind === "spellDc") dc += effect.bonus;
-  }
-  return { attack, dc };
-}
+/** Whether the bonus of an item counts for the spells of this class. A spell from an item has no owning class. */
+export const castingItemReaches = (item: PcCastingItem | undefined, caster?: PcClass): boolean =>
+  !item || item === "devout" || !!caster && qualifies(caster, item);
+
+/** One calculation for the character and for encounter suggestions. */
+export const pcSpellItemDc = (modifiers: readonly PcItemModifier[], caster?: PcClass): number =>
+  modifiers.reduce((dc, { effect, castingItem }) => effect.kind === "spellDc" && castingItemReaches(castingItem, caster) ? dc + effect.bonus : dc, 0);

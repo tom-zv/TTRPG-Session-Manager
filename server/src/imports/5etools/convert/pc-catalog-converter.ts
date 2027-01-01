@@ -1280,7 +1280,6 @@ function featureBenefits(context: NormalizeContext): void {
   }
   if (benefit.uses) (metadata.resources ??= []).push(...benefit.uses.map(entry => ({ ...entry })));
   if (benefit.changes) metadata.changes = benefit.changes.map(entry => ({ ...entry }));
-  if (benefit.attackBonus) metadata.attackBonus = { ...benefit.attackBonus };
   if (benefit.unarmedBranches) metadata.unarmedBranches = { ...benefit.unarmedBranches };
   for (const key of benefit.expertisePicks ?? []) {
     const choice = choices.find(entry => entry.key === key);

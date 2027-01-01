@@ -1,3 +1,4 @@
+import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { describe, expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { PcAbility, PcAttack, PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
@@ -21,7 +22,7 @@ const weapon = (name: string, properties: string[], { category = "melee weapon",
 });
 const away = (row: PcInventoryRow): PcInventoryRow => ({ ...row, equipped: false });
 const attuned = (row: PcInventoryRow): PcInventoryRow => ({ ...row, copy: { attuned: true } });
-const bonus = (amount: number): ItemEffect[] => [{ kind: "attack", attackBonus: amount, damageBonus: amount }];
+const bonus = (amount: number): ItemEffect[] => [...weaponBonus(amount)];
 
 const longbow = weapon("Longbow", ["Ammunition (arrow)", "Heavy", "Two-Handed"], { category: "ranged weapon" });
 const longsword = weapon("Longsword", ["Versatile"], { versatile: "1d10" });

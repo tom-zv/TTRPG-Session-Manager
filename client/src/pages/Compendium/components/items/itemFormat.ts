@@ -12,7 +12,7 @@ import {
   type ItemVisibility,
 } from "shared/domain/dnd5e/item.js";
 
-import { amountText, armorChangeText, WORN_TEXT } from "shared/domain/dnd5e/statChange.js";
+import { amountText, armorChangeText, hitAmountText, hitLimitText, isHitChange, isSpellAttackBonus, WORN_TEXT, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { currentTerms } from "../../api/query/libraryVocabulary.js";
 import { capitalize } from "src/utils/text.js";
 
@@ -126,22 +126,30 @@ export function describeEffect(effect: ItemEffect): string {
 const describeWielder = (wielder: ItemEffect["wielder"]): string => wielder
   ? ` for ${wielder.alignment === "evil" ? "an" : "a"} ${wielder.alignment} ${wielder.classes.join(" or ")}` : "";
 
+/** "+1 to attack rolls", "+2d6 Fire damage, while ablaze". Only what is not about the item's own attacks says what it is about. */
+function describeHit(row: HitChange): string {
+  const { to, amount, type, types, only: { with: kinds, ...limits } = {}, when } = row;
+  const spells = isSpellAttackBonus(row), own = kinds?.length === 1 && kinds[0] === "this";
+  const about = spells ? "" : hitLimitText({ ...(kinds && !own && { with: kinds }), ...limits });
+  const named = type ? [type] : types ?? [];
+  const what = to === "attack" ? `to ${spells ? "spell " : ""}attack rolls` : named.length || typeof amount !== "number" ? `${[...named.map(capitalize)].join(" or ")} damage`.trim() : "to damage rolls";
+  return [hitAmountText(amount), what, about].filter(Boolean).join(" ") + (when ? `, ${when}` : "");
+}
+
+/** The same bonus to both rolls of a weapon is one line, though each roll has a row of its own. */
+export function joinRolls<Line extends { text: string }>(lines: readonly Line[]): Line[] {
+  const both = (line?: Line, next?: Line) => !!line && !!next && line.text.includes(" to attack rolls") && !line.text.includes("spell")
+    && next.text === line.text.replace(" to attack rolls", " to damage rolls");
+  return lines.flatMap((line, index) => both(lines[index - 1], line) ? [] : both(line, lines[index + 1]) ? [{ ...line, text: line.text.replace(" to attack rolls", " to attack and damage rolls") }] : [line]);
+}
+
 function describeRule(effect: ItemEffect): string {
   switch (effect.kind) {
-    case "add": return `${amountText(effect.amount)} to Armor Class${effect.needs ? ` ${WORN_TEXT[effect.needs]}` : ""}${effect.when ? `, ${effect.when}` : ""}`;
+    case "add": return isHitChange(effect) ? describeHit(effect) : `${amountText(effect.amount)} to Armor Class${effect.needs ? ` ${WORN_TEXT[effect.needs]}` : ""}${effect.when ? `, ${effect.when}` : ""}`;
     case "base":
     case "atLeast": return armorChangeText(effect, "Armor Class");
-    case "attack": {
-      const { attackBonus: attack, damageBonus: damage } = effect;
-      if (attack !== undefined && attack === damage) return `${signed(attack)} to attack and damage rolls`;
-      return [
-        attack !== undefined && `${signed(attack)} to attack rolls`,
-        damage !== undefined && `${signed(damage)} to damage rolls`,
-      ].filter(Boolean).join(", ");
-    }
     case "saves": return `${signed(effect.bonus)} to saving throws`;
     case "abilityChecks": return `${signed(effect.bonus)} to ability checks`;
-    case "spellAttack": return `${signed(effect.bonus)} to spell attack rolls`;
     case "spellDc": return `${signed(effect.bonus)} to spell save DC`;
     case "abilityScore": {
       const name = ABILITY_NAMES[effect.ability] ?? effect.ability;

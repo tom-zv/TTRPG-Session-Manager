@@ -16,6 +16,7 @@ import type { PcCastingItem } from "../../domain/encounters/dnd5e/pcCastingItems
 import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
 import type { StatCard } from "../../domain/dnd5e/armorClass.js";
 import type { BoardArmorChange } from "../../domain/encounters/dnd5e/combat/armorNow.js";
+import type { AttackCard, DamageCard } from "../../domain/dnd5e/hitNumbers.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost, ItemSpellTiming } from "../../domain/dnd5e/item.js";
 import type {
   PcCatalogBranch, PcCatalogDefense, PcCatalogDice, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
@@ -709,12 +710,20 @@ export interface PcSpellView extends PcSpell {
   prepared: boolean;
   canPrepare: boolean;
   attack?: number;
+  attackCard?: AttackCard;
   dc?: number;
   abilityModifier?: number;
   proficiency: number;
 }
 
-export type PcCalculatedAttack = PcAttack & { rollValue: number | string | undefined; damageValues: { expression: string; type: string; beams?: number }[] };
+export interface PcDamageValue { expression: string; type: string; beams?: number }
+export type PcCalculatedAttack = PcAttack & {
+  rollValue: number | string | undefined;
+  damageValues: PcDamageValue[];
+  /** Why the numbers are what they are, where anything changes them. */
+  attackCard?: AttackCard;
+  damageCard?: Omit<DamageCard, "parts">;
+};
 
 export interface PcCalculatedSheet {
   /** A class can override the species type without changing the original entity. */

@@ -1,7 +1,7 @@
 import type { PcCatalogFeatureValue, PcCatalogValueTerm } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcCalculatedSheet, PcClass, PcFeature } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginText, pcLinksOwnOrigin } from "./pcAcquire/origins.js";
-import { pcSpellItemBonuses } from "./pcCastingItems.js";
+import { pcSpellItemDc } from "./pcCastingItems.js";
 import { pcDiceLabel, pcFeatureDice } from "./pcFeatureDice.js";
 import { pcMarkedValues } from "./pcFeatureValueMarks.js";
 import { pcEffectMark } from "./pcSheet.js";
@@ -61,7 +61,7 @@ function heldValues(feature: PcFeature, build: PcBuild): PcCatalogFeatureValue[]
 /** The spell save DC of a class, as its own list of spells has it. `abilities` where that names none. */
 function classSpellDc(caster: PcClass, build: PcBuild, { proficiency, abilities, itemModifiers }: Numbers, [named]: readonly PcAbility[]): number {
   const own = build.spellSources.find(source => source.classId === caster.id && source.featureId === undefined);
-  return own?.dcOverride ?? 8 + proficiency + abilities[own?.ability ?? named].modifier + pcSpellItemBonuses(itemModifiers, caster).dc;
+  return own?.dcOverride ?? 8 + proficiency + abilities[own?.ability ?? named].modifier + pcSpellItemDc(itemModifiers, caster);
 }
 
 /** Each line the card of a held feature shows beside its die. */

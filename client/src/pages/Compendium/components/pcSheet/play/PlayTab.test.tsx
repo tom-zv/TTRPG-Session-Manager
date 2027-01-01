@@ -1,3 +1,4 @@
+import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -788,7 +789,7 @@ describe("Choosing what Actions and Limited uses show", () => {
 
   describe("an added weapon whose bonuses the sheet adds", () => {
     const blade = { rowId: "r-blade", name: "Rune Blade", quantity: 1, equipped: true, itemId: 40, rules: { category: "melee weapon",
-      weapon: { damage: { dice: "1d8", type: "slashing" }, weaponCategory: "martial" }, effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 } as const] } };
+      weapon: { damage: { dice: "1d8", type: "slashing" }, weaponCategory: "martial" }, effects: weaponBonus(1) } };
     const armed = () => {
       const sheet = reprojectSheet(nerisVoss, { inventory: [blade] });
       return reprojectSheet(sheet, { build: { ...sheet.build, attacks: [sheet.calculated.suggestedAttacks[0].stored] } });

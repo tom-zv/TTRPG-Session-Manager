@@ -1,3 +1,4 @@
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import type { PcMonkGear } from "shared/DTO/pcSheets/monk.js";
 import type { PcBuild, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { wornItemUse } from "../pcWornItemUses.js";
@@ -22,9 +23,16 @@ export function monkEquipment(rows: readonly PcInventoryRow[]) {
     return [{ row, gear }];
   });
   const bonus = (kind: PcMonkGear["kind"]) => Math.max(0, ...active.flatMap(entry => entry.gear.kind === kind ? [entry.gear.bonus] : []));
-  const wraps = bonus("wraps");
-  const insignia = bonus("insignia");
-  return { active, wraps, insignia, dc: bonus("belt"), strike: wraps + insignia + bonus("tattoo") };
+  return { active, dc: bonus("belt") };
+}
+
+/** What worn gear adds to the unarmed strikes of a Monk, and the Insignia also to a bite that is a natural weapon. */
+export function monkGearHits(build: PcBuild, items: readonly PcInventoryRow[]): HitReason[] {
+  if (!pcMonk(build)) return [];
+  return monkEquipment(items).active.flatMap(({ row, gear: { kind, bonus } }) => kind === "belt" ? [] : [{
+    source: row.name, id: `monkGear:${kind}`, ...(kind === "insignia" && { attack: "unarmed:vampiricBite" }),
+    rows: (["attack", "damage"] as const).map(to => ({ kind: "add" as const, to, amount: bonus, only: { with: kind === "insignia" ? ["unarmed", "this"] : ["unarmed"] } })),
+  } satisfies HitReason]);
 }
 
 /** The belt's Focus recovery and the tattoo's Eldritch Maul, once each per dawn. */

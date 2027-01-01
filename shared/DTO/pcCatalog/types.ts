@@ -1,6 +1,6 @@
 import type { FighterUse } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
-import type { ArmorChange } from "shared/domain/dnd5e/statChange.js";
+import type { ArmorChange, HitChange } from "shared/domain/dnd5e/statChange.js";
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
@@ -475,8 +475,6 @@ export interface PcCatalogMetadata {
   uses?: FeatureUse[];
   /** Attacks per Attack action at each class level, starting with level one. The highest of a character's features counts. */
   attacksByLevel?: number[];
-  /** Added to every attack roll the sheet calculates, spell attacks included. */
-  attackBonus?: { amount: number; branch?: PcCatalogBranch };
   /**
    * The counter of `resourceKey` is a spell slot of half the character level, rounded up, at most 5, for the spells this
    * option and the held feats of `family` granted. Those feats' list additions are also prepared by a character with
@@ -519,7 +517,7 @@ export interface PcCatalogMetadata {
   hitPointBonus?: { by: "level" | "class" | "flat"; amount: number };
   armorFormulas?: PcArmorFormula[];
   /** What it changes about whoever has it, always or with one answer. */
-  changes?: { row: ArmorChange; branch?: PcCatalogBranch }[];
+  changes?: { row: ArmorChange | HitChange; branch?: PcCatalogBranch }[];
   /** The most Dexterity medium armor adds. */
   mediumArmorDexterity?: number;
   speeds?: Record<string, number>;

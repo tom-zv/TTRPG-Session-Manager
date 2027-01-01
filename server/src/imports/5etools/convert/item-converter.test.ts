@@ -1,3 +1,4 @@
+import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { readFileSync } from "node:fs";
 import { itemSpellSources, itemSpeeds, projectItemEffects } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { reviewedPassives, reviewedSpells, wornSpeeds } from "./item-effect-exceptions.js";
@@ -325,8 +326,8 @@ describe("imported item effects", () => {
       bonusAbilityCheck: "+1", bonusSpellAttack: "+2", bonusSpellSaveDc: "+3", resist: ["fire", { resist: ["cold"], note: "at night" }],
       conditionImmune: ["charmed"], ability: { static: { str: 21 }, con: 2 }, entries: ["Your Constitution increases by 2, to a maximum of 20."],
     })).toEqual([
-      { kind: "attack", attackBonus: 1, damageBonus: 3 },
-      { kind: "saves", bonus: -2 }, { kind: "abilityChecks", bonus: 1 }, { kind: "spellAttack", bonus: 2 }, { kind: "spellDc", bonus: 3 },
+      ...weaponBonus(1, 3),
+      { kind: "saves", bonus: -2 }, { kind: "abilityChecks", bonus: 1 }, spellAttackBonus(2), { kind: "spellDc", bonus: 3 },
       { kind: "abilityScore", ability: "str", mode: "set", value: 21 },
       { kind: "abilityScore", ability: "con", mode: "bonus", value: 2, max: 20 },
       { kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "charmed" },
@@ -357,10 +358,10 @@ describe("imported item effects", () => {
 
   test.each([
     ["XDMG", "You gain a +2 bonus to spell attack rolls while you wear or hold it.",
-      [[{ kind: "spellAttack", bonus: 2 }], [{ kind: "spellAttack", bonus: 2 }]]],
+      [[spellAttackBonus(2)], [spellAttackBonus(2)]]],
     // DMG p207: only a good (evil) cleric or paladin gets it.
     ["DMG", "If you are a good cleric or paladin, you gain a +2 bonus to spell attack rolls while you wear or hold it.",
-      ["good", "evil"].map(alignment => [{ kind: "spellAttack", bonus: 2, wielder: { classes: ["Cleric", "Paladin"], alignment } }])],
+      ["good", "evil"].map(alignment => [{ ...spellAttackBonus(2), wielder: { classes: ["Cleric", "Paladin"], alignment } }])],
   ])("the talismans of the %s break with their last charge: until then their bonus counts, on their printed terms", (source, entry, effects) => {
     const names = ["Talisman of Pure Good", "Talisman of Ultimate Evil"];
     const plan = buildItemImportPlan(itemSources({ items: names.map(name =>
@@ -416,15 +417,15 @@ describe("printed limits on standing item effects", () => {
       const effects = (key: string) => project(key).modifiers.map(modifier => modifier.effect);
       expect(effects("named:ioun stone of vitality|imr")).toEqual([]);
       expect(effects("named:ashen band of might|icc")).toEqual([]);
-      expect(effects("named:rod|hb")).toEqual(attuned ? [{ kind: "spellAttack", bonus: 2 }, { kind: "spellDc", bonus: 2 }] : []);
+      expect(effects("named:rod|hb")).toEqual(attuned ? [spellAttackBonus(2), { kind: "spellDc", bonus: 2 }] : []);
       expect(effects("named:hazirawn|hotdq")).toEqual([
-        ...(equipped ? [{ kind: "attack", attackBonus: 1, damageBonus: 1, requires: "equipped" }] : []),
-        ...(attuned ? [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] : []),
+        ...(equipped ? [...weaponBonus(1).map(row => ({ ...row, requires: "equipped" }))] : []),
+        ...(attuned ? [...weaponBonus(1)] : []),
       ]);
       expect(project("named:rod|hb").spells).toHaveLength(attuned ? 1 : 0);
       expect(effects("named:shield of the uven rune|wdmm")).toEqual(equipped
         ? [{ kind: "add", to: "ac", amount: 2, requires: "equipped" }] : []);
-      expect(effects("named:nightbringer|mcv2dc")).toEqual(attuned ? [{ kind: "attack", attackBonus: 3, damageBonus: 3 }] : []);
+      expect(effects("named:nightbringer|mcv2dc")).toEqual(attuned ? [...weaponBonus(3)] : []);
       expect(effects("named:stormgirdle (exalted)|egw")).toEqual(attuned ? [
         { kind: "abilityScore", ability: "str", mode: "set", value: 25 },
         { kind: "defense", mode: "resist", value: "lightning" },
@@ -433,7 +434,7 @@ describe("printed limits on standing item effects", () => {
       expect(effects("named:staff of the spirit aegis|aitud")).toHaveLength(attuned ? 2 : 0);
       expect(effects("named:black dragon mask|hotdq")).toEqual(attuned ? [{ kind: "add", to: "ac", amount: { of: "cha" }, needs: "noArmor" }, { kind: "defense", mode: "resist", value: "acid" }] : []);
       expect(effects("named:netherese ring of protection|pabtso")).toEqual(attuned ? [{ kind: "saves", bonus: 1 }] : []);
-      expect(effects("specific:hammer of thunderbolts|xdmg>longsword|xphb")).toEqual(attuned ? [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] : []);
+      expect(effects("specific:hammer of thunderbolts|xdmg>longsword|xphb")).toEqual(attuned ? [...weaponBonus(1)] : []);
       expect(effects("family:armor of vulnerability (bludgeoning)|xdmg")).toEqual(attuned ? [
         { kind: "defense", mode: "resist", value: "bludgeoning" },
         { kind: "defense", mode: "vulnerable", value: "piercing" },

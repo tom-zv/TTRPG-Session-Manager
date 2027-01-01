@@ -1,3 +1,4 @@
+import { weaponBonus } from 'shared/domain/dnd5e/statChange.js';
 import { describe, expect, test } from 'vitest';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
@@ -1378,7 +1379,7 @@ describe('speed and Armor Class follow held features and worn gear through the i
   const WEAPONS = {
     spear: weapon('Spear', 'simple', ['Thrown', 'Versatile'], { dice: '1d6', versatileDice: '1d8' }, { range: '20/60' }),
     longsword: weapon('Longsword', 'martial', ['Versatile'], { dice: '1d8', versatileDice: '1d10' }),
-    plusOne: { ...weapon('+1 Longsword', 'martial', ['Versatile'], { dice: '1d8', versatileDice: '1d10' }, { effects: [{ kind: 'attack', attackBonus: 1, damageBonus: 1 }] }), rarity: 'uncommon' },
+    plusOne: { ...weapon('+1 Longsword', 'martial', ['Versatile'], { dice: '1d8', versatileDice: '1d10' }, { effects: [...weaponBonus(1)] }), rarity: 'uncommon' },
     // Rare with no attunement and no bonus of its own, and a shortsword its owner renamed.
     flameTongue: { ...weapon('Flame Tongue Longsword', 'martial', ['Versatile'], { dice: '1d8', versatileDice: '1d10' }), rarity: 'rare' },
     fang: weapon('Shortsword', 'martial', ['Finesse', 'Light'], { dice: '1d6' }),

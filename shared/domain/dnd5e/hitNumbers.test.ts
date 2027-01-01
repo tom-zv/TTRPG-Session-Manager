@@ -39,7 +39,7 @@ describe("attack", () => {
     expect(hits([magic(1), magic(2)])).toMatchObject({ total: 8, lost: [{ source: "Magic Weapon", why: "a stronger one counts" }] });
   });
   test("a typed number stands for what the sheet knows, and the board adds to it", () => {
-    expect(hits([sword, bless], { attack: { ...longsword, typed: true } })).toMatchObject({ total: 6, dice: [d(1, 4)], lost: [{ source: "Longsword +1", why: "the typed number stands for it" }] });
+    expect(hits([sword, bless], { attack: { ...longsword, typed: "total" } })).toMatchObject({ total: 6, dice: [d(1, 4)], lost: [{ source: "Longsword +1", why: "the typed number stands for it" }] });
   });
 });
 

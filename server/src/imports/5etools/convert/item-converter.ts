@@ -15,7 +15,7 @@ import {
   type ItemSpellCost,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES, type ArmorBase } from "shared/domain/dnd5e/statChange.js";
+import { DEFENSE_MODES, spellAttackBonus, weaponBonus, type ArmorBase } from "shared/domain/dnd5e/statChange.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
@@ -864,17 +864,20 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
   const otherAttacks = !record.dmg1 && /bonus to [^.\n]*\b(?:unarmed strikes?|melee weapon attacks|ranged weapons|such weapons)\b/i.test(description);
   if ((attackBonus || damageBonus) && !otherAttacks) {
     // Hazirawn grants +1 even before attunement. Its normal attuned bonus adds a second +1.
-    if (key === "named:hazirawn|hotdq") effects.push({ kind: "attack", attackBonus: 1, damageBonus: 1, requires: "equipped" });
-    effects.push({ kind: "attack", ...(attackBonus ? { attackBonus } : {}), ...(damageBonus ? { damageBonus } : {}) });
+    if (key === "named:hazirawn|hotdq") effects.push(...weaponBonus(1).map(effect => ({ ...effect, requires: "equipped" as const })));
+    effects.push(...weaponBonus(attackBonus, damageBonus));
   }
   for (const [kind, value] of [
     ["saves", record.bonusSavingThrow], ["abilityChecks", record.bonusAbilityCheck],
-    ["spellAttack", record.bonusSpellAttack], ["spellDc", record.bonusSpellSaveDc],
+    ["spellDc", record.bonusSpellSaveDc],
   ] as const) {
     if (kind === "saves" && /bonus to (?:death|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throws/i.test(description)) continue;
     const bonus = signed(value);
     if (bonus !== undefined) effects.push({ kind, bonus });
   }
+
+  const spellAttack = signed(record.bonusSpellAttack);
+  if (spellAttack) effects.push(spellAttackBonus(spellAttack));
 
   if (isRecord(record.ability)) {
     const fixed = isRecord(record.ability.static) ? record.ability.static : {};

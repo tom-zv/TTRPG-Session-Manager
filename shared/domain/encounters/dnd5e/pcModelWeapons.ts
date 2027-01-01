@@ -1,3 +1,5 @@
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
+import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import type { PcAbility, PcAttack, PcAttackId } from "shared/DTO/pcSheets/types.js";
 
 // Weapons built into worn armor, given like a natural attack: a mark holds only the rule's ID (`PC_UNARMED_RULES`) and the
@@ -41,23 +43,29 @@ export const pcModelWeaponFollowsClass = (id: PcModelWeapon): boolean => {
   return weapon.plusOneFrom !== undefined || weapon.dice.length > 1;
 };
 
+/** Its +1 from a later level. */
+export function pcModelWeaponHits(id: PcModelWeapon, level: number): HitReason[] {
+  const { name, plusOneFrom = Infinity }: ModelWeapon = MODEL_WEAPONS[id];
+  return level < plusOneFrom ? [] : [{
+    source: `${name}, level ${plusOneFrom}`, id: `model:${id}`, attack: `unarmed:${id}`,
+    rows: weaponBonus(1),
+  }];
+}
+
 /**
- * The attack line, at `level` of the class that gives the weapon. `proficient`: whether simple weapons are trained. `archery`:
- * whether a ranged weapon's attack rolls have Archery's +2.
+ * The attack line, at `level` of the class that gives the weapon. `proficient`: whether simple weapons are trained.
  */
 export function pcModelWeaponAttack(
-  id: PcModelWeapon, level: number, abilities: Record<PcAbility, number>, proficient: boolean, archery: boolean,
+  id: PcModelWeapon, level: number, abilities: Record<PcAbility, number>, proficient: boolean,
 ): PcAttack {
   const weapon: ModelWeapon = MODEL_WEAPONS[id];
   const usual = weapon.ranged ? "dex" : "str";
   const ability: PcAbility = abilities.int > abilities[usual] ? "int" : usual;
   const [, count, sides] = weapon.dice.find(([from]) => level >= from)!;
-  const plusOne = weapon.plusOneFrom !== undefined && level >= weapon.plusOneFrom;
-  const toHit = (plusOne ? 1 : 0) + (weapon.ranged && archery ? 2 : 0);
   return {
     id: `unarmed:${id}` as PcAttackId, name: weapon.name, timing: "action",
-    roll: { kind: "attack", ability, proficient, ...(toHit ? { adjustment: toHit } : {}) },
-    damage: [{ type: weapon.type, dice: { count, sides }, ...(plusOne ? { flat: 1 } : {}), ability }],
+    roll: { kind: "attack", ability, proficient },
+    damage: [{ type: weapon.type, dice: { count, sides }, ability }],
     ...(weapon.range ? { range: weapon.range } : {}),
     ...(weapon.properties ? { properties: [...weapon.properties] } : {}),
     ...(weapon.notes ? { notes: weapon.notes } : {}),

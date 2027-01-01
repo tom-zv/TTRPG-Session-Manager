@@ -13,6 +13,7 @@ import { CompendiumLink } from "../RichText/CompendiumLink.js";
 import { capitalize } from "src/utils/text.js";
 import {
   describeEffect,
+  joinRolls,
   EFFECT_REQUIREMENT_TEXT,
   effectRequirement,
   formatAttunement,
@@ -237,10 +238,10 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
         <section className={styles.section} aria-label="Effects">
           <h3>Effects</h3>
           <ul className={effectStyles.list}>
-            {details.effects.map((effect, index) => (
-              <li key={`${index}-${effect.kind}`}>
-                {describeEffect(effect)}{" "}
-                <span className={effectStyles.when}>{EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, item.requiresAttunement)]}</span>
+            {joinRolls(details.effects.map(effect => ({ text: describeEffect(effect), when: EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, item.requiresAttunement)] }))).map(({ text, when }, index) => (
+              <li key={index}>
+                {text}{" "}
+                <span className={effectStyles.when}>{when}</span>
               </li>
             ))}
           </ul>

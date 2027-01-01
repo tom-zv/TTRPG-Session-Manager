@@ -1,3 +1,4 @@
+import { spellAttackBonus, weaponBonus } from 'shared/domain/dnd5e/statChange.js';
 import { describe, expect, test } from 'vitest';
 import {
   BUILT_IN_ITEM_VOCABULARY,
@@ -145,7 +146,7 @@ describe('GM item input', () => {
 });
 
 describe('an effect limited to a wielder', () => {
-  const effect = { kind: 'spellAttack', bonus: 2 };
+  const effect = spellAttackBonus(2);
   const withWielder = (wielder: unknown) => ({ ...valid(), details: { effects: [{ ...effect, wielder }] } });
 
   test('is stored with the effect', () => {
@@ -221,7 +222,7 @@ describe('item effects', () => {
     const effects = [
       { kind: 'base', to: 'ac', base: 14, abilities: ['dex'], dexCap: 2, requires: 'equipped' },
       { kind: 'add', to: 'ac', amount: 2, needs: 'noArmorOrShield' },
-      { kind: 'attack', attackBonus: 1, damageBonus: 2 },
+      ...weaponBonus(1, 2),
       { kind: 'saves', bonus: -2 },
       { kind: 'abilityScore', ability: 'str', mode: 'bonus', value: 2, max: 20, requires: 'carried' },
       { kind: 'defense', mode: 'resist', value: 'fire' },
@@ -237,13 +238,13 @@ describe('item effects', () => {
 
   test('a problem names the field of the effect it is in', () => {
     const result = withEffects([
-      { kind: 'curse' }, { kind: 'add', to: 'ac' }, { kind: 'attack' }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },
+      { kind: 'curse' }, { kind: 'add', to: 'ac' }, { kind: 'add', to: 'attack', only: { with: ['this'] } }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },
       { kind: 'spell', name: 'Light', cost: { kind: 'charges', amount: 0 } }, { kind: 'saves', bonus: 1, requires: 'worn' },
       { kind: 'spell', name: 'Light', saveDc: 14.5, attackBonus: 99, cost: { kind: 'atWill' } }, { kind: 'spell', name: 'Light', saveDc: 0, cost: { kind: 'atWill' } },
       { kind: 'add', to: 'ac', amount: 2, needs: 'raining' },
     ]);
     expect(result.ok ? [] : result.issues.map(issue => issue.path)).toEqual([
-      'details.effects.0.kind', 'details.effects.1.amount', 'details.effects.2.attackBonus', 'details.effects.3.value',
+      'details.effects.0.kind', 'details.effects.1.amount', 'details.effects.2.amount', 'details.effects.3.value',
       'details.effects.4.cost.amount', 'details.effects.5.requires',
       'details.effects.6.saveDc', 'details.effects.6.attackBonus', 'details.effects.7.saveDc', 'details.effects.8.needs',
     ]);

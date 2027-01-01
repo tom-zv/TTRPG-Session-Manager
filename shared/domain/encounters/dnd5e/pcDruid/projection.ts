@@ -200,7 +200,10 @@ export function calculateDruidSheet(
     const bonus = spell?.potentSpellcasting;
     if (bonus === undefined) continue;
     if (druid.level >= 15 && spell?.details?.range) attack.range = spell.details.range;
-    if (bonus && attack.damageValues[0]) attack.damageValues[0].expression += bonus > 0 ? `+${bonus}` : String(bonus);
+    if (!bonus || !attack.damageValues[0]) continue;
+    attack.damageValues[0].expression += bonus > 0 ? `+${bonus}` : String(bonus);
+    const { counts = [], calls = [], lost = [] } = attack.damageCard ?? {};
+    attack.damageCard = { counts: [...counts, { source: "Potent Spellcasting", amount: bonus }], calls, lost };
   }
   return { calculated: withInnervate(sheet, play), worn };
 }

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { armorChangeText } from "shared/domain/dnd5e/statChange.js";
+import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -236,11 +236,10 @@ function answerGives({ content: { metadata, choices } }: PcCatalogImportRow, gro
     ...(metadata.proficiencies ?? []).filter(of).map(entry => `${entry.kind}:${entry.value}`),
     ...(metadata.saveSwaps ?? []).filter(of).map(({ from, to }) => `save ${to} instead of ${from}`),
     ...(metadata.speedBonus?.branches ?? []).filter(branch => of({ branch })).map(() => `+${metadata.speedBonus!.amount} ft. ${metadata.speedBonus!.modes.join()}`),
-    ...(metadata.changes ?? []).filter(of).map(({ row }) => armorChangeText(row)),
+    ...(metadata.changes ?? []).filter(of).flatMap(({ row }) => statChangeTexts([row])),
     ...Object.entries(metadata.unarmedBranches ?? {}).flatMap(([rule, branch]) => of({ branch }) ? [`attack ${rule}`] : []),
     ...(metadata.resources ?? []).filter(of).map(({ key, capacity, recovery }) =>
       `uses of ${key}: ${capacity.kind === "formula" ? `${capacity.ability} modifier, at least ${capacity.minimum}` : capacity.kind}, ${recovery.map(({ on, kind }) => `${kind} on ${on}`).join()}`),
-    ...(metadata.attackBonus && of(metadata.attackBonus) ? [`+${metadata.attackBonus.amount} to attack rolls`] : []),
     ...(metadata.spellcasting?.abilityBranches ?? []).filter(of).map(({ ability }) => `casts with ${ability}`),
     ...(metadata.spellLists ?? []).filter(list => metadata.spellGroups?.some(group => group.id === list.groupId && of(group)))
       .map(list => `picks from ${list.classes?.join(" and ")}`),
@@ -312,7 +311,7 @@ const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> 
   "classFeature:empowered spells|spellcaster sidekick|tce|14|tce": { "Choose one school of magic":
     nothing("Abjuration", "Conjuration", "Divination", "Enchantment", "Evocation", "Illusion", "Necromancy", "Transmutation") },
   "classFeature:martial role|warrior sidekick|tce|1|tce": { "Choose the warrior's martial role": {
-    Attacker: ["+2 to attack rolls"], Defender: [],
+    Attacker: ["Attack +2"], Defender: [],
   } },
   "subclassFeature:aspect of the wilds|barbarian|xphb|wild heart|xphb|6|xphb": { [`Choose an aspect ${LONG_REST}`]: {
     Owl: ["darkvision +60"], Panther: ["climb as walking"], Salmon: ["swim as walking"],
