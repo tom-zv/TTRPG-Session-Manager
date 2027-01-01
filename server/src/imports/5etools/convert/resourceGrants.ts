@@ -132,9 +132,10 @@ const channelDivinity = (...from: Array<[level: number, value: number]>): PcCata
 // the class's, as the circles of other books pay with it.
 const PRINTED_CLASS_POOLS: Readonly<Record<string, PrintedClassPool>> = {
   // WoW: the Soul Fragments of the only Demon Hunter subclass, printed on the class so that the features beside them find the counter.
-  // The Wisdom modifier. The fragment more at levels 13 and 17 is added by hand.
   "class:demon hunter|wow": {
-    resource: { ...counter("soul-fragments", "Soul Fragments", { kind: "formula", fromClassLevel: 3, by: "proficiency", factor: 0, ability: "wis", minimum: 1 }),
+    resource: { ...counter("soul-fragments", "Soul Fragments", {
+      kind: "formula", fromClassLevel: 3, by: "proficiency", factor: 0, ability: "wis", minimum: 1, bonusByClassLevel: steps([13, 1], [17, 2]),
+    }),
       // Soul Shatter.
       recovery: [{ on: "long", kind: "all" }, { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 15 }] },
     progression: ["classFeature:demon hunter subclass|demon hunter|wow|3|wow"], nested: [],

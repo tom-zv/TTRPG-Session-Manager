@@ -1,3 +1,4 @@
+import { poolLevelBonus, poolNeedsClass } from "../pcClassRules.js";
 import { pcClassPoolReady } from "../pcClassPrintings.js";
 import { runeOf } from "../pcPaladin/runes.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogSuggestion, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
@@ -648,15 +649,15 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     if (replaced.has(pcResourceGrant(resource.key)) || !inSelected(selected)(resource) || heldByOwner(resource.key)) continue;
     if (!pcClassPoolReady(entry, resource.key, resource.capacity.fromClassLevel, classLevel, option)) continue;
     const { capacity } = resource;
-    const byClass = "by" in capacity && capacity.by === "classLevel";
     // A table resource that starts at a later level joins the plan then.
     if (capacity.kind === "table") {
-      const level = byClass ? classLevel : context.characterLevel;
-      if (level !== undefined && capacity.table[Math.min(Math.max(level, 1), capacity.table.length) - 1] === 0) continue;
+      const level = capacity.by === "classLevel" ? classLevel : context.characterLevel;
+      if (level !== undefined && capacity.table[Math.min(Math.max(level, 1), capacity.table.length) - 1] === 0
+        && !poolLevelBonus(capacity, classLevel ?? 0)) continue;
     }
     const manual = pcManualClassPool(build, option, resource);
     const present = build.pools.some(pool => pool !== manual && isPoolOf(pool, option, resource, entry?.id) && !detachedElsewhere(build, pool, entry?.id));
-    if (byClass && !entry) add("pool", resource.key, resource.label, { present, unticked: "class" });
+    if (poolNeedsClass(capacity) && !entry) add("pool", resource.key, resource.label, { present, unticked: "class" });
     // Restoring scaling is an explicit choice. A later level must not restore it by default.
     else add("pool", resource.key, resource.label, { present, apply: { kind: "pool", resource }, unticked: manual ? "choice" : undefined });
   }

@@ -367,13 +367,20 @@ describe("Option editor", () => {
     expect(catalog.calls.updates[0]?.input.metadata?.resources?.[0].capacity).toStrictEqual({ kind: "formula", by: "classLevel", factor: 0, minimum: 2 });
   });
 
-  test("changing the kind of uses preserves the starting class level", async () => {
+  test("changing the kind of uses keeps class level bonuses separate from base uses", async () => {
     const resource: PcCatalogResource = { key: "fragments", label: "Fragments",
-      capacity: { kind: "formula", by: "proficiency", factor: 1, fromClassLevel: 3 }, recovery: [{ on: "long", kind: "all" }] };
+      capacity: { kind: "formula", by: "proficiency", factor: 1, fromClassLevel: 3, bonusByClassLevel: [0, 0, 1] }, recovery: [{ on: "long", kind: "all" }] };
     const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...runeWarden(), metadata: { resources: [resource] } });
-    await user.selectOptions(pick("Fragments uses from"), "a fixed number");
+    const kind = pick("Fragments uses from");
+    expect(group("Fragments").getByText(/plus 1 at class level 3\+/i)).toBeVisible();
+    await user.selectOptions(kind, "a table by level");
+    expect(group("Fragments").getByRole("status")).toHaveTextContent("4");
+    await user.selectOptions(kind, "a formula");
+    await user.selectOptions(kind, "a fixed number");
+    await retype(user, field("Fragments uses"), "2");
+    expect(group("Fragments").getByRole("status")).toHaveTextContent("3");
     await save(user);
-    expect(catalog.calls.updates[0].input.metadata?.resources?.[0].capacity).toEqual({ kind: "fixed", amount: 2, fromClassLevel: 3 });
+    expect(catalog.calls.updates[0].input.metadata?.resources?.[0].capacity).toEqual({ kind: "fixed", amount: 2, fromClassLevel: 3, bonusByClassLevel: [0, 0, 1] });
   });
 
   test("the counter preview waits for the starting class level", async () => {

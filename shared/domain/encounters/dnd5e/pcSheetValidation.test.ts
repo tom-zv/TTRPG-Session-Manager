@@ -205,9 +205,11 @@ describe("PC sheet write decoding", () => {
     const classes = [{ ...wizard, hitDie: 20, origin: { ...wizard.origin, catalogRevision: 3 }, rules: { spellcasting } }];
     const pools = [{
       id: "runes", label: "Rune Charges", capacity: 0, source: { name: "Runeguard" }, recovery: [],
-      scaling: { kind: "formula", by: "classLevel", factor: 2, classId: "wizard" },
+      scaling: { kind: "formula", by: "classLevel", factor: 2, classId: "wizard", bonusByClassLevel: [0, 1] },
     }];
     const body = { ...save, build: { ...build, classes, pools } };
+    expect(validatePcBuildSave({ ...body, build: { ...body.build, pools: [{ ...pools[0],
+      scaling: { ...pools[0].scaling, bonusByClassLevel: [-1] } }] } }).ok).toBe(false);
     expect(validatePcBuildSave(body)).toEqual({ ok: true, value: body });
   });
 

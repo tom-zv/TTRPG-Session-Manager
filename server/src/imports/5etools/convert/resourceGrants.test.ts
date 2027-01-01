@@ -13,7 +13,8 @@ import { pcFighterExchange, pcRelentless } from "shared/domain/encounters/dnd5e/
 import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
-import { initialPcBuild, initialPcPlayState, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { withPrintedClassPool } from "./resourceGrants.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
 
@@ -25,6 +26,25 @@ const entity = {
   abilityScores: scores, speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
 } as const;
 const classId = "fighter" as PcClassId;
+
+test.each([
+  [16, [undefined, 3, 3, 4, 4, 5, 5]],
+  [8, [undefined, 1, 1, 2, 2, 3, 3]],
+] as const)("Soul Fragments at Wisdom %i add class bonuses after the minimum", (wis, expected) => {
+  const [grant] = withPrintedClassPool("class:demon hunter|wow", undefined,
+    new Set(["classFeature:demon hunter subclass|demon hunter|wow|3|wow"]), () => true, message => { throw new Error(message); })!;
+  const source = { name: "Hero", catalogId: 1, choices: [], applied: ["effect.ranger=Demon Hunter"] };
+  const id = "fragments" as PcManualPoolId;
+  const maximum = (level: number) => {
+    const build: PcBuild = { ...initialPcBuild(entity), classes: [
+      { id: classId, origin: source, hitDie: 10, level, subclass: { name: "Renamed", catalogId: 2, book: "WoW", choices: [] } },
+    ], pools: [{ id, resourceKey: grant.key, source, label: grant.label, capacity: 0, recovery: grant.recovery,
+      scaling: { ...grant.capacity, classId } }] };
+    if (level < 20) build.classes.push({ id: "other" as PcClassId, origin: { name: "Other" }, level: 1, hitDie: 8 });
+    return calculatePcSheet({ ...entity, abilityScores: { ...scores, wis } }, build, initialPcPlayState()).pools.find(row => row.id === id)?.capacity;
+  };
+  expect([2, 3, 12, 13, 16, 17, 20].map(maximum)).toEqual(expected);
+});
 
 describe.skipIf(!existsSync(data))("resources and payments from the pinned class files", () => {
   let rows: PcCatalogImportRow[];

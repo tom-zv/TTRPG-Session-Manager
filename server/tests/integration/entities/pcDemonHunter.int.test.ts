@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import type { PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuildOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuildOrigin, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import type { Preview } from "../../support/pcClassPreview.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -20,8 +20,8 @@ const branch = "branch.spell-package";
 const fragments = (sheet: PcSheet) => sheet.calculated.pools.filter(pool => pool.label === "Soul Fragments");
 const approved = { earlyDemonHunter: true };
 
-async function world() {
-  const app = await pinnedWorld({ throughLevel: 3,
+async function world(throughLevel = 3) {
+  const app = await pinnedWorld({ throughLevel,
     classFile: pinnedClasses(["demonhunter", "WoW", "Demon Hunter|WoW"], ["ranger", "XPHB", "Hunter|XPHB"]) });
   const hero = await app.option("class", "Demon Hunter");
   const direct = await app.option("subclass", "Demon Hunter");
@@ -247,6 +247,31 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
       expect(sheet.play.startingGear).toEqual({ firstClass: "gold" });
       expect(sheet.play.coins.gp).toBe(150);
       expect(sheet.play.spent[poolId]).toBe(1);
+    }
+  });
+
+  test("Update of a held fragment counter and undoing and retaking levels preserve spending", async () => {
+    const app = await world(17);
+    const sheet = await app.grant(17);
+    const { build } = app.level(sheet, 17, pcBuildOrigin(app.direct));
+    const id = "held-fragments" as PcManualPoolId;
+    build.pools.push({ id, resourceKey: "soul-fragments", label: "Soul Fragments", source: pcBuildOrigin(app.hero),
+      capacity: 0, recovery: [{ on: "long", kind: "all" }],
+      scaling: { kind: "formula", fromClassLevel: 3, by: "proficiency", factor: 0, ability: "wis", minimum: 1, classId: ID } });
+    await withTransaction(dnd5ePool, db => storePcBuild(db, app.id, build, sheet.revisions.build + 1));
+    const old = await app.read();
+    const [{ capacity }] = fragments(old);
+    await app.command({ kind: "spendPool", poolId: id, amount: 1, expected: old.revisions }).expect(200);
+    await app.command({ kind: "refreshOrigin", originRef: `class:${ID}`, expected: { build: old.revisions.build } }).expect(200);
+    const updated = (await app.unchanged()).after;
+    expect(fragments(updated)).toMatchObject([{ id, capacity: capacity + 2, current: capacity + 1 }]);
+    let current = await app.undoLevel(13);
+    expect(fragments(current)).toMatchObject([{ id, capacity, current: capacity - 1 }]);
+    for (let level = 13; level <= 17; level++) {
+      await app.save(app.level(current, level), app.owner.token).expect(200);
+      current = await app.read();
+      expect(current.play.spent[id]).toBe(1);
+      expect(fragments(current)).toMatchObject([{ id, capacity: capacity + (level < 17 ? 1 : 2) }]);
     }
   });
 

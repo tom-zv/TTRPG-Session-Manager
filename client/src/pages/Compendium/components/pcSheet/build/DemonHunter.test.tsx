@@ -63,7 +63,8 @@ test.each([2, 3])("with %i levels available Build confirms only the fixed subcla
   const { user, recorder } = await start(available);
   const confirm = await button("Confirm Level 1");
   expect(screen.getByText("Demon Hunter · fixed")).toBeVisible();
-  expect(screen.getByText(/Soul Fragments/)).toHaveTextContent(/counter.*13.*17.*death/i);
+  expect(screen.getByText(/Soul Fragments/)).toHaveTextContent(/counter.*restore.*death/i);
+  expect(screen.getByText(/Soul Fragments/)).not.toHaveTextContent(/raise.*maximum/i);
   expect(screen.queryByRole("button", { name: "Spell package" })).toBeNull();
   const approve = screen.queryByRole("checkbox", { name: /My DM approved/ });
   if (available < 3) {

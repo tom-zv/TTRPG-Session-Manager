@@ -2,7 +2,7 @@ import type { PcCalculatedSheet, PcClassId, PcPoolView, PcSheet } from "shared/D
 import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { poolClasses } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { poolClasses, poolNeedsClass } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 
 /**
  * What a class level raised that the sheet applies by itself: a counter, a die, a number. A level that gives nothing else
@@ -12,7 +12,7 @@ import { poolClasses } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 /** A counter this class's level sizes: its own uses, its Pact Magic and the spell slots. */
 const sizedBy = (pool: PcPoolView, classId: PcClassId) => pool.kind === "slot" || pool.kind === "pact" && pool.classId === classId
   || pool.kind === "manual" && (poolClasses(pool.scaling).some(sharer => sharer.classId === classId)
-    || pool.scaling?.kind === "formula" && pool.scaling.by === "classLevel" && pool.scaling.classId === classId);
+    || pool.scaling?.classId === classId && poolNeedsClass(pool.scaling));
 
 const uses = (pool: PcPoolView | undefined) => pool === undefined ? "0" : pool.unlimited ? "unlimited" : String(pool.capacity);
 

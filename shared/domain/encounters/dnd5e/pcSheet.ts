@@ -21,7 +21,7 @@ import { pcRangerPayments } from "./pcRanger.js";
 import { pcUntrainedArmor } from "./pcArmorTraining.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
-import { classCasting, hasArcaneRecovery, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
+import { classCasting, hasArcaneRecovery, PC_HIT_DICE, poolCapacity, poolClasses, poolNeedsClass, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemDefenses, itemSpeedReasons, itemSpellPools, itemSpellSources,
   pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
@@ -953,7 +953,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   for (const pool of build.pools) {
     if (!isPcInteger(pool.capacity) || !isPcManualPoolId(pool.id)) issue("pools", "Invalid manual pool ID or capacity.");
     const { scaling } = pool;
-    if (scaling && (scaling.classId === undefined ? "by" in scaling && scaling.by === "classLevel" : !classes.has(scaling.classId))) {
+    if (scaling && (scaling.classId === undefined ? poolNeedsClass(scaling) : !classes.has(scaling.classId))) {
       issue("pools.scaling.classId", "Uses that scale with a class level need one of the character's classes.");
     }
     // Only a pool shared across classes is handed over when one of them goes.

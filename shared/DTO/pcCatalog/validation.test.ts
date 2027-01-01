@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import { validatePcCatalogOption } from "./validation.js";
 
 const resource = {
-  key: "runes", label: "Rune Charges", capacity: { kind: "formula", by: "classLevel", factor: 2 }, recovery: [{ on: "long", kind: "all" }],
+  key: "runes", label: "Rune Charges", capacity: { kind: "formula", by: "classLevel", factor: 2, bonusByClassLevel: [0, 1] }, recovery: [{ on: "long", kind: "all" }],
 };
 const spellcasting = { ability: "wis", progression: "half", preparation: "prepared", countByLevel: [2, 3, 4] };
 const option = (metadata: object) => ({ kind: "class", name: "Runeguard", description: "A rune-marked warrior.", metadata });
@@ -64,6 +64,7 @@ describe("PC catalog class rules", () => {
     ["metadata.spellcasting.slotsByLevel", { spellcasting: { ...spellcasting, progression: "custom" } }],
     ["metadata.spellcasting.slotsByLevel.0", { spellcasting: { ...spellcasting, slotsByLevel: [Array<number>(10).fill(1)] } }],
     ["metadata.spellcasting.multiclassWeight", { spellcasting: { ...spellcasting, progression: "custom", slotsByLevel: [[1]], multiclassWeight: 1.5 } }],
+    ["metadata.resources.0.capacity.bonusByClassLevel.0", { resources: [{ ...resource, capacity: { ...resource.capacity, bonusByClassLevel: [1.5] } }] }],
     ["metadata.resources.0.capacity.table.0", { resources: [{ ...resource, capacity: { kind: "table", by: "classLevel", table: [1.5] } }] }],
     ["metadata.resources.0.recovery.0.kind", { resources: [{ ...resource, recovery: [{ on: "long", kind: "some" }] }] }],
     ["metadata.resources.1.key", { resources: [resource, { ...resource, label: "Other" }] }],

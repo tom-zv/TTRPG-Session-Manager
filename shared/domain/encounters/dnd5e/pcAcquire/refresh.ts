@@ -1,3 +1,4 @@
+import { poolNeedsClass } from "../pcClassRules.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSheet, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../entity.js";
@@ -236,7 +237,7 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
     if (!resource && pool.scaling && pool.resourceKey !== undefined) obsolete.add(pool.id);
     if (!resource || !pool.scaling) return { ...pool, source };
     const owner = pool.scaling.classId ?? classId as PcClassId | undefined ?? owningClass(option, { build })?.id;
-    if ("by" in resource.capacity && resource.capacity.by === "classLevel" && !owner) return { ...pool, source };
+    if (poolNeedsClass(resource.capacity) && !owner) return { ...pool, source };
     return { ...pool, source, scaling: {
       ...resource.capacity, ...(owner ? { classId: owner } : {}),
       ...(pool.scaling.sharers && "acrossClasses" in resource.capacity ? { sharers: pool.scaling.sharers } : {}),

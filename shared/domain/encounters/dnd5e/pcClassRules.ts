@@ -1,4 +1,4 @@
-import type { PcCatalogSpellcasting, PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogResource, PcCatalogSpellcasting, PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcClass, PcPoolDefinition, PcPoolSharer, PcRulesClass } from "shared/DTO/pcSheets/types.js";
 
 export const PC_HIT_DICE: readonly PcClass["hitDie"][] = [4, 6, 8, 10, 12, 20];
@@ -226,17 +226,25 @@ export function poolUnlimited({ scaling }: Pick<PcPoolDefinition, "scaling">, co
   return level >= scaling.unlimitedFrom;
 }
 
+export const poolNeedsClass = (capacity: PcCatalogResource["capacity"]) =>
+  capacity.bonusByClassLevel !== undefined || "by" in capacity && capacity.by === "classLevel";
+
+export const poolLevelBonus = (capacity: PcCatalogResource["capacity"], classLevel: number) =>
+  atLevel(capacity.bonusByClassLevel, classLevel) ?? 0;
+
 /** A pool's maximum uses: its scaling rule when it has one, otherwise the stored number. */
 export function poolCapacity({ capacity, scaling }: Pick<PcPoolDefinition, "capacity" | "scaling">, context: PcCapacityContext): number {
   if (!scaling) return capacity;
-  if (scaling.kind === "fixed") return scaling.amount;
-  if (scaling.kind === "table" && scaling.by === "classLevel") return poolClassUses(poolClasses(scaling), context.classes);
+  const classLevel = context.classes.find(entry => entry.id === scaling.classId)?.level ?? 0;
+  const bonus = poolLevelBonus(scaling, classLevel);
+  if (scaling.kind === "fixed") return scaling.amount + bonus;
+  if (scaling.kind === "table" && scaling.by === "classLevel") return poolClassUses(poolClasses(scaling), context.classes) + bonus;
   const amount = {
-    classLevel: context.classes.find(entry => entry.id === scaling.classId)?.level ?? 0,
+    classLevel,
     characterLevel: context.characterLevel,
     proficiency: context.proficiency,
   }[scaling.by];
-  if (scaling.kind === "table") return atLevel(scaling.table, amount) ?? 0;
+  if (scaling.kind === "table") return (atLevel(scaling.table, amount) ?? 0) + bonus;
   const total = roundDown(amount * scaling.factor) + (scaling.plus ?? 0) + (scaling.ability ? context.modifiers[scaling.ability] * (scaling.abilityTimes ?? 1) : 0);
-  return Math.max(scaling.minimum ?? 0, total, 0);
+  return Math.max(scaling.minimum ?? 0, total, 0) + bonus;
 }

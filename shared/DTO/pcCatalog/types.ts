@@ -324,8 +324,12 @@ export interface PcCatalogResource {
   label: string;
   /** Only this alternative of a group gives it. */
   branch?: PcCatalogBranch;
-  /** The owning class must reach this level before the counter can be taken, spent or recovered. */
-  capacity: { fromClassLevel?: number } & (
+  capacity: {
+    /** The owning class must reach this level before the counter can be taken, spent or recovered. */
+    fromClassLevel?: number;
+    /** The total bonus at each level of the owning class, added after the minimum. */
+    bonusByClassLevel?: PcProgressionTable;
+  } & (
     | { kind: "fixed"; amount: number }
     | {
         kind: "table";

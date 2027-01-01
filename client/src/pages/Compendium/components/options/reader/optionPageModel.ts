@@ -4,6 +4,7 @@ import {
 } from "shared/DTO/pcCatalog/types.js";
 import { fitsReferenceTag, parseInlineTags, parseRichTextBlocks, stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { pcBranchChoices, pcUnavailableFeat } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { poolLevelBonus } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { classTable } from "../editor/classTableModel.js";
 import { ABILITY_WORDS, choiceLabel, choiceSummary } from "./optionFacts.js";
 import { printedQuestions, textLists } from "./printedChoices.js";
@@ -173,9 +174,10 @@ function resourceCell({ capacity }: PcCatalogResource, computed: number | undefi
   if (capacity.kind === "table" && capacity.unlimitedFrom !== undefined && level >= capacity.unlimitedFrom) return "Unlimited";
   if (capacity.kind !== "formula" || !capacity.ability) return countCell(computed);
   const base = Math.floor((capacity.by === "proficiency" ? proficiency : level) * capacity.factor) + (capacity.plus ?? 0);
+  const bonus = poolLevelBonus(capacity, level);
   const times = capacity.abilityTimes ?? 1;
   const modifier = `${times === 1 ? "" : `${times} × `}${capacity.ability.toUpperCase()}`;
-  return `${base ? `${base} + ` : ""}${modifier}${capacity.minimum ? ` (minimum ${capacity.minimum})` : ""}`;
+  return `${base ? `${base} + ` : ""}${modifier}${capacity.minimum ? ` (minimum ${capacity.minimum})` : ""}${bonus ? ` + ${bonus}` : ""}`;
 }
 
 /** The table of a class (levels 1 to 20) or a subclass (from its first level), or none when it would print nothing. */

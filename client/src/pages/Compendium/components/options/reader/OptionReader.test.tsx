@@ -126,12 +126,14 @@ describe("A class", () => {
 
   test("the reader shows the starting class level and hides the formula below it", async () => {
     renderPage([option(1, "class", "Warden", { metadata: {
-      resources: [{ key: "fragments", label: "Fragments", capacity: { kind: "formula", by: "proficiency", factor: 0, ability: "wis", fromClassLevel: 3 }, recovery: [] }],
+      resources: [{ key: "fragments", label: "Fragments", capacity: { kind: "formula", by: "proficiency", factor: 0, ability: "wis", minimum: 1, fromClassLevel: 3, bonusByClassLevel: [0, 0, 0, 1, 2] }, recovery: [] }],
       tableColumns: [column("Fragments", () => "1")],
     } })]);
     await screen.findByRole("table", { name: /by level$/ });
     expect(tableRow(2).slice(3)).toEqual(["—"]);
-    expect(tableRow(3).slice(3)).toEqual(["WIS"]);
+    expect(tableRow(3).slice(3)).toEqual(["WIS (minimum 1)"]);
+    expect(tableRow(4).slice(3)).toEqual(["WIS (minimum 1) + 1"]);
+    expect(tableRow(20).slice(3)).toEqual(["WIS (minimum 1) + 2"]);
     expect(screen.getByRole("columnheader", { name: /Fragments.*from level 3/i })).toBeVisible();
   });
 

@@ -10,6 +10,7 @@ import { ABILITY_OPTIONS, SUPERIORITY_DICE, entryLens, lensField, newEntryKey, n
 import { NUMBER_CELL, TABLE_LEVELS } from "./model/progressionTable.js";
 import { Group, Line } from "./EditorParts.js";
 import { useOptionEdit } from "./OptionEditContext.js";
+import { classBonusText } from "../../pcSheet/features/rulesText.js";
 import { UNLIMITED_USES } from "../../pcSheet/play/counterText.js";
 import { FormulaFill, ProgressionTableInput } from "./ProgressionTableInput.js";
 import styles from "./OptionEditor.module.css";
@@ -28,14 +29,14 @@ const PREVIEW_MODIFIERS: Record<PcAbility, number> = {
 function previewAt(capacity: Capacity, level: number) {
   const id = "preview" as PcClass["id"];
   return {
-    pool: { capacity: 0, scaling: capacity.kind === "fixed" ? capacity : { ...capacity, classId: id } },
+    pool: { capacity: 0, scaling: { ...capacity, classId: id } },
     context: { classes: [{ id, level } as PcClass], characterLevel: level, proficiency: 2 + Math.floor((level - 1) / 4), modifiers: PREVIEW_MODIFIERS },
   };
 }
 
-/** The maximum a sheet would count at this level. */
-function capacityAt(capacity: Capacity, level: number): number {
-  const { pool, context } = previewAt(capacity, level);
+/** A switch keeps the bonus table separately, so only convert the base uses. */
+function baseAt(capacity: Capacity, level: number): number {
+  const { pool, context } = previewAt({ ...capacity, bonusByClassLevel: undefined }, level);
   return poolCapacity(pool, context);
 }
 
@@ -49,11 +50,14 @@ function usesAt(capacity: Capacity, level: number): number | string {
 /** Another kind of capacity, starting near what the resource had. */
 function switchCapacity(capacity: Capacity, kind: Capacity["kind"]): Capacity {
   if (kind === capacity.kind) return capacity;
-  const start = capacity.fromClassLevel ? { fromClassLevel: capacity.fromClassLevel } : {};
-  if (kind === "fixed") return { ...start, kind, amount: capacityAt(capacity, 1) };
+  const start = {
+    ...(capacity.fromClassLevel ? { fromClassLevel: capacity.fromClassLevel } : {}),
+    ...(capacity.bonusByClassLevel ? { bonusByClassLevel: capacity.bonusByClassLevel } : {}),
+  };
+  if (kind === "fixed") return { ...start, kind, amount: baseAt(capacity, 1) };
   const by = capacity.kind === "table" || (capacity.kind === "formula" && capacity.by !== "proficiency") ? capacity.by : "classLevel";
   return kind === "formula" ? { ...start, kind, by, factor: 1 }
-    : { ...start, kind, by: by as "classLevel" | "characterLevel", table: Array.from({ length: TABLE_LEVELS }, (_, index) => capacityAt(capacity, index + 1)) };
+    : { ...start, kind, by: by as "classLevel" | "characterLevel", table: Array.from({ length: TABLE_LEVELS }, (_, index) => baseAt(capacity, index + 1)) };
 }
 
 const capacityLens = <K extends Capacity["kind"]>(key: string, kind: K): Lens<Extract<Capacity, { kind: K }>> => {
@@ -84,6 +88,7 @@ function CapacityFields({ resource }: { resource: PcCatalogResource }) {
     <>
       <Line label="Uses">
         {capacity.fromClassLevel && <span className={styles.hint}>From class level {capacity.fromClassLevel}</span>}
+        {capacity.bonusByClassLevel && <span className={styles.hint}>{classBonusText(capacity.bonusByClassLevel)}</span>}
         <LiveSelect id={`${id}.kind`} alsoTargets={[id]} label={`${label} uses from`} value={capacity.kind} options={CAPACITY_KINDS} onChange={kind => change(switchCapacity(capacity, kind as Capacity["kind"]))} />
         {capacity.kind === "fixed" && (
           <span className={styles.pair}>: <LiveSpecField spec={numberField(capacityLens(key, "fixed"), "amount", { id: `${id}.amount`, label: `${label} uses` }, { min: 0, max: PC_LIMITS.amount, required: true })} /></span>
@@ -131,7 +136,7 @@ function CapacityFields({ resource }: { resource: PcCatalogResource }) {
           fill={apply => <FormulaFill label={`${label} uses`} onFill={apply} />}
         />
       )}
-      {capacity.kind !== "fixed" && (
+      {(capacity.kind !== "fixed" || capacity.bonusByClassLevel) && (
         <p className={styles.hint}>
           <label htmlFor={previewId}>At level</label>{" "}
           <select id={previewId} aria-label={`${label} preview level`} value={level} onChange={event => setLevel(Number(event.target.value))}>

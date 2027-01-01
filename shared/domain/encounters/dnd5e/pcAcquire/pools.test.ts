@@ -25,6 +25,8 @@ describe("counters on the feature's own class", () => {
     const taken = acquire(grant, withClass(classOf({ level: 4 })), { classId: ID }).build;
     expect(taken.pools).toHaveLength(1);
     expect(validatePcBuild(taken)).toEqual([]);
+    expect(taken.pools[0].scaling).toStrictEqual({ ...resource.capacity, classId: ID });
+    expect(calculatePcSheet(entity, taken, initialPcPlayState()).pools.find(row => row.id === taken.pools[0].id)?.capacity).toBe(2);
     const lowered = { ...low, pools: taken.pools };
     expect(calculatePcSheet(entity, lowered, initialPcPlayState()).pools.some(row => row.id === taken.pools[0].id)).toBe(false);
   });
