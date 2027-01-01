@@ -183,6 +183,7 @@ export function useGenericLiveEncounter<
   // Connection problems (join failed, sync failed) stay until the session recovers.
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
   // A rejected action says nothing about the connection, so it is reported separately and fades.
+  const [privateNotes, setPrivateNotes] = useState<string[]>();
   const [commandError, setCommandError] = useState<string | null>(null);
   // Whether the request that failed last got no answer, for a control that words its own failure.
   const unconfirmedRef = useRef(false);
@@ -270,6 +271,7 @@ export function useGenericLiveEncounter<
         throw new Error(error);
       }
 
+      if ("privateNotes" in ack && socketServiceRef.current === socketService) setPrivateNotes(ack.privateNotes);
       if ("recovered" in ack && ack.recovered) {
         // A retry matched an earlier commitment. No operation is coming for this transport ID.
         ledger?.refused(requestId, false);
@@ -705,7 +707,7 @@ export function useGenericLiveEncounter<
     isLoading,
     isLifecycleReady,
     lifecycleError,
-    commandError,
+    commandError, privateNotes, dismissNotes: () => setPrivateNotes(undefined),
     lastSendUnconfirmed,
     lastSendUnsent,
     lastSendOperation,

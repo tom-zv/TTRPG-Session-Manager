@@ -530,6 +530,11 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
           </p>
         )}
         {!prepShown && partyNotices}
+        {gmBoard && controller.privateNotes && <div className={styles.liveMessageStatus} role="status">
+          <details open={controller.privateNotes.length < 4}><summary>Initiative rolls ({controller.privateNotes.length})</summary>
+            {controller.privateNotes.map((text, index) => <div key={index}>{text}</div>)}</details>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={controller.dismissNotes}>Dismiss</button>
+        </div>}
         {/* A turn review that is sending, or was refused, says so itself. */}
         {commandError && !saidInPlace && (
           <p role="alert" className={styles.liveMessageError}>

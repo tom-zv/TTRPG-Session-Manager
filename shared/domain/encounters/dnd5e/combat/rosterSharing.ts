@@ -1,5 +1,5 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
-import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
+import { printedBonus } from "./rollsNow.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { applyRosterChange } from "./roster.js";
 import type { ResolvedRosterChange, RosterRequest } from "./rosterRequest.js";
@@ -9,8 +9,8 @@ import { regroupedPlace, turnSlots, turnStatus } from "./turnSlots.js";
 /** Who is a player character. That decides whose score counts and who may roll. */
 export type Roles = ReadonlyMap<number, Pick<EncounterPrepTemplate, "role">>;
 /** Roles, and who could roll. An absent Dexterity is an unknown one. */
-export type RollFacts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "role"> & Partial<Pick<EncounterPrepTemplate, "dexterity">>>;
-export type SharingFacts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "role" | "name" | "source" | "dexterity">>;
+export type RollFacts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "role"> & Partial<Pick<EncounterPrepTemplate, "name" | "dexterity" | "printedInitiative">>>;
+export type SharingFacts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "role" | "name" | "source" | "dexterity" | "printedInitiative">>;
 export type MembershipRequest = Extract<RosterRequest, { type: "group" | "join" | "split" }>;
 
 /** The total a shared turn opens with. `choices` lists entered totals that disagree: the GM then picks
@@ -31,7 +31,7 @@ const entered = ({ initiativeEntered, initiative }: Pick<RosterMember, "initiati
   initiativeEntered ? initiative : null;
 const canRoll = (facts: RollFacts, { templateId }: { templateId: number }) => {
   const fact = facts.get(templateId);
-  return !!fact && fact.role !== "pc" && typeof fact.dexterity === "number";
+  return !!fact && fact.role !== "pc" && printedBonus(fact.printedInitiative, fact.dexterity, true) !== undefined;
 };
 const isPc = (roles: Roles, member: { templateId: number }) => roles.get(member.templateId)?.role === "pc";
 const distinct = (values: readonly (number | null | undefined)[]) =>
@@ -233,8 +233,9 @@ export function modifierOptions(state: Members<{ instanceId: number; templateId:
   const options = new Map<number, ModifierOption & { from: string }>();
   for (const { templateId, instanceId } of members) {
     const fact = facts.get(templateId);
-    if (!fact || fact.dexterity === null || options.has(templateId)) continue;
-    options.set(templateId, { templateId, name: fact.name, from: fact.source, modifier: scoreModifier(fact.dexterity), rollerId: instanceId });
+    const modifier = printedBonus(fact?.printedInitiative, fact?.dexterity, true);
+    if (!fact || modifier === undefined || options.has(templateId)) continue;
+    options.set(templateId, { templateId, name: fact.name, from: fact.source, modifier, rollerId: instanceId });
   }
   const all = [...options.values()];
   return all.map(({ from, ...option }) =>

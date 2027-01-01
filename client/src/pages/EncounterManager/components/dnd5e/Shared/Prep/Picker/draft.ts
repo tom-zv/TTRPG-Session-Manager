@@ -1,7 +1,7 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import type { PrepPick } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { Affiliation, SlotId, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
+import { rollNpcInitiative, rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { defaultGroupName } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { parseScore } from "../../parseScore.js";
 
@@ -47,7 +47,7 @@ export const turnsIn = (entry: Entry) => entry.join !== undefined ? 0 : sharesTu
 export const total = ({ entries }: Draft) => entries.reduce((sum, entry) => sum + entry.count, 0);
 export const entriesOf = ({ entries }: Draft, templateId: number) => entries.filter(entry => entry.template.templateId === templateId);
 export const canRollHp = ({ template }: Pick<Entry, "template">) => rollPrepHp(template, () => 1) !== null;
-export const canRollScore = ({ template }: Pick<Entry, "template">) => template.role !== "pc" && template.dexterity !== null;
+export const canRollScore = ({ template }: Pick<Entry, "template">) => rollNpcInitiative(template, () => 1) !== null;
 
 /** In a running fight a creature that arrives rolls when it is added. Preparation, a reserve and a player start blank. */
 export function methodOf(entry: Entry, live: boolean): Method {

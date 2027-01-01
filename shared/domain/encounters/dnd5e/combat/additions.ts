@@ -9,7 +9,7 @@ import { additionChanges, type RollFacts } from "./rosterSharing.js";
 import type { RosterState } from "./rosterTypes.js";
 import { currentSlot } from "./turnSlots.js";
 
-export type AdditionTemplate = Pick<EncounterPrepTemplate, "role" | "name" | "hp" | "hpFormula" | "dexterity" | "partyMember">;
+export type AdditionTemplate = Pick<EncounterPrepTemplate, "role" | "name" | "hp" | "hpFormula" | "dexterity" | "printedInitiative" | "partyMember">;
 export type AdditionTemplates = ReadonlyMap<number, AdditionTemplate>;
 
 /** The dice of one addition, by the instance ID a copy will get. Null is a roll that cannot be made. An
@@ -22,9 +22,9 @@ export interface AdditionRolls {
 /** Why an addition cannot be made on this board. */
 export class AdditionRefused extends Error {}
 
-export const diceRolls = (rollDie: (sides: number) => number): AdditionRolls => ({
+export const diceRolls = (rollDie: (sides: number) => number, notes?: string[]): AdditionRolls => ({
   hp: template => rollPrepHp(template, rollDie),
-  initiative: template => rollNpcInitiative(template, rollDie),
+  initiative: template => rollNpcInitiative(template, rollDie, notes),
 });
 
 /** A player character is on a board once: in play, hidden, in reserve or in the grave. The first one among

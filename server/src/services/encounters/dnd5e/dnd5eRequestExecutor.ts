@@ -242,6 +242,7 @@ type UseReaction = Extract<DnD5eEncounterEvent, { type: "useReaction" }>;
 export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterState> {
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
+    readonly privateNotes: string[] = [];
     private prep?: DnD5eEncounterEvent[];
     private isGm = false;
     private effect?: ApplicationReplay;
@@ -565,7 +566,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (composition) {
             if (!this.transaction || !this.pcAuthority) throw new Error("Missing composition authority");
             const data = await composition.resolve();
-            const { events, effects } = await expandComposition(this.transaction, this.state, user, data, this.pcAuthority);
+            const { events, effects } = await expandComposition(this.transaction, this.state, user, data, this.pcAuthority, this.privateNotes);
             if (effects) {
                 const values = effectReplay(effects.before, effects.after);
                 if (!values) throw new Error("Missing starting effects");
@@ -576,7 +577,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (!this.transaction || !this.pcAuthority || !commands.every(isPrepCommand)) {
                 throw new Error("Prepare copies or roll initiative in a separate request");
             }
-            this.prep = await expandPrep(this.transaction, this.state, commands, this.pcAuthority);
+            this.prep = await expandPrep(this.transaction, this.state, commands, this.pcAuthority, undefined, this.privateNotes);
         }
         if (effect) {
             const command = effect.values;
@@ -1195,7 +1196,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (command.type !== "deploy" && command.type !== "park") return [];
         const board = rosterState(this.state);
         const resolved = resolvePlacement(board, command, this.profiles,
-            sides => randomInt(1, sides + 1));
+            sides => randomInt(1, sides + 1), this.privateNotes);
         if ("refusal" in resolved) {
             throw new Error(placementRefusalText(resolved.refusal, this.names(board.entityStates.filter(member => command.memberIds.includes(member.instanceId)))));
         }

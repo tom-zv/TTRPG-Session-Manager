@@ -1,3 +1,4 @@
+import { printedBonus } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import { groupAt } from "shared/domain/encounters/dnd5e/combat/credit.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -16,7 +17,7 @@ export type SharedTurnRequest =
   /** Move some members of one shared turn elsewhere. */
   | { kind: "move"; groupId: number; memberIds: number[] };
 
-export type PrepFacts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "dexterity">>;
+export type PrepFacts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "dexterity" | "printedInitiative">>;
 
 /** One turn of the board: a shared one or a combatant on its own. */
 export interface PrepTurn { key: string; group?: TurnGroup; members: DnD5eEntity[]; score: number | null }
@@ -25,9 +26,12 @@ export interface PrepTurn { key: string; group?: TurnGroup; members: DnD5eEntity
 export const dexterityOf = (member: DnD5eEntity, prep: PrepFacts | undefined): number | null =>
   (prep?.has(member.templateId) ? prep.get(member.templateId)?.dexterity : member.abilityScores?.dex) ?? null;
 
+export const initiativeOf = (member: DnD5eEntity, prep: PrepFacts | undefined) =>
+  printedBonus(prep?.get(member.templateId)?.printedInitiative ?? member.printedDetails?.initiative, dexterityOf(member, prep), true);
+
 /** What the board itself knows of each creature, as the server places a tie and picks a representative by. */
 export const boardFacts = (entities: readonly DnD5eEntity[]) =>
-  new Map(entities.map(member => [member.templateId, { role: member.role, dexterity: dexterityOf(member, undefined) }]));
+  new Map(entities.map(member => [member.templateId, { role: member.role, printedInitiative: member.printedDetails?.initiative, dexterity: dexterityOf(member, undefined) }]));
 
 /** Adds a second turn. The last member of a turn that was shared leaves it in the same request, with its
  * score and place. Null while anyone else is in it, the dead included. */
@@ -72,7 +76,7 @@ export function selectedNames(ids: readonly number[], entities: readonly DnD5eEn
 export function readBoard(encounter: DnD5eEncounter, prep: PrepFacts | undefined, gone: ReadonlySet<number> = new Set()) {
   const state = rosterState({ ...encounter, entityStates: encounter.entities });
   const facts: SharingFacts = new Map(encounter.entities.map(member =>
-    [member.templateId, { role: member.role, name: member.name, source: member.source, dexterity: dexterityOf(member, prep) }]));
+    [member.templateId, { role: member.role, name: member.name, source: member.source, printedInitiative: prep?.get(member.templateId)?.printedInitiative ?? member.printedDetails?.initiative, dexterity: dexterityOf(member, prep) }]));
   return { encounter, version: encounter.version, state, facts, ...copyNames(encounter.entities),
     members: new Map(encounter.entities.filter(member => !gone.has(member.instanceId)).map(member => [member.instanceId, member])) };
 }

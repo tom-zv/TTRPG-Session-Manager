@@ -10,6 +10,7 @@ export interface EncounterPrepTemplate extends Pick<DnD5eEntityDetails, "templat
   cr: string | null;
   hpFormula: string | null;
   dexterity: number | null;
+  printedInitiative?: string;
   /** Current total class level, unknown for an unavailable or unbuilt sheet. */
   pcLevel: number | null;
 }

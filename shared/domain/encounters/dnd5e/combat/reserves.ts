@@ -82,7 +82,7 @@ export function placementRefusalText(refusal: PlacementRefusal, names: string): 
  * runs it on the locked board and the preview on the board shown. Without a die a turn to be rolled stays
  * blank, as before the dice.
  */
-export function resolvePlacement(state: RosterState, request: PlacementRequest, facts: RollFacts, rollDie?: (sides: number) => number):
+export function resolvePlacement(state: RosterState, request: PlacementRequest, facts: RollFacts, rollDie?: (sides: number) => number, notes?: string[]):
   { changes: ResolvedRosterChange[]; board: RosterState } | { refusal: PlacementRefusal } {
   const { memberIds } = request;
   const deploy = request.type === "deploy";
@@ -104,7 +104,7 @@ export function resolvePlacement(state: RosterState, request: PlacementRequest, 
   if (origin && members.length < origin.memberIds.length) {
     const roller = members.find(member => member.instanceId === origin.rollerId) ??
       members.find(member => member.templateId === state.entityStates.find(row => row.instanceId === origin.rollerId)?.templateId) ??
-      members.find(member => (facts.get(member.templateId)?.dexterity ?? null) !== null) ?? members[0];
+      members.find(member => rollNpcInitiative(facts.get(member.templateId), () => 1) !== null) ?? members[0];
     const moving = origin.memberIds.filter(id => memberIds.includes(id));
     const groupId = state.roster.nextGroupId;
     if (!add(moving.length === 1 ? { type: "split", memberIds: moving }
@@ -120,14 +120,14 @@ export function resolvePlacement(state: RosterState, request: PlacementRequest, 
   if (deploy && request.initiative === "roll") {
     if (hasPlayer(state, memberIds, facts)) return { refusal: "playerRoll" };
     const group = board.roster.groups.find(entry => entry.memberIds.includes(first));
-    const { templateId } = board.entityStates.find(member => member.instanceId === (group?.rollerId ?? first))!;
+    const roller = board.entityStates.find(member => member.instanceId === (group?.rollerId ?? first))!;
     for (const [turn, extra] of [[own(), false], [second(), true]] as const) {
       // One of two turns that has its score keeps it. A roll asked for a single turn replaces the old one.
       if (!turn || turn.initiativeEntered && second()) continue;
-      const { role, dexterity = null } = facts.get(templateId) ?? {};
-      if (!role || dexterity === null) return { refusal: "unknownRoll" };
+      const total = rollNpcInitiative(facts.get(roller.templateId), rollDie ?? (() => 1), notes, { state: board, roller, extra });
+      if (total === null) return { refusal: "unknownRoll" };
       rolling = true;
-      if (rollDie) add({ type: "initiative", instanceId: first, initiative: rollNpcInitiative({ role, dexterity }, rollDie), ...(extra && { extra: true }) });
+      if (rollDie) add({ type: "initiative", instanceId: first, initiative: total, ...(extra && { extra: true }) });
     }
   } else if (deploy && request.initiative !== undefined && request.initiative !== "roll") {
     if (second()) return { refusal: "twoScores" };

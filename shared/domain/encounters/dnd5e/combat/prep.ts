@@ -1,7 +1,11 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
-import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
+import { exhaustionRolls, rollExtra, rollNotes, rollReasons } from "shared/domain/dnd5e/rollNumbers.js";
+import { hitAmountText } from "shared/domain/dnd5e/statChange.js";
+import { changesNow } from "./changesNow.js";
+import { initiativeCard } from "./rollsNow.js";
 import type { RosterState } from "./rosterTypes.js";
 
+type Roller = Pick<EncounterPrepTemplate, "role"> & Partial<Pick<EncounterPrepTemplate, "dexterity" | "printedInitiative" | "name">>;
 type RollDie = (sides: number) => number;
 
 function die(sides: number, rollDie: RollDie): number {
@@ -30,10 +34,10 @@ export function rollPrepHp(
 export function rollPrepInitiative(
   state: RosterState,
   instanceId: number,
-  templates: ReadonlyMap<number, Pick<EncounterPrepTemplate, "role" | "dexterity">>,
+  templates: ReadonlyMap<number, Roller>,
   mode: "missing" | "reroll",
   rollDie: RollDie,
-  extra?: boolean,
+  extra?: boolean, notes?: string[],
 ): number | null {
   const group = state.roster.groups.find(entry => entry.memberIds.includes(instanceId));
   const roller = state.entityStates.find(member => member.instanceId === (group?.rollerId ?? instanceId));
@@ -50,13 +54,21 @@ export function rollPrepInitiative(
       if (!role || role === "pc") return null;
     }
   }
-  return rollNpcInitiative(templates.get(roller.templateId), rollDie);
+  return rollNpcInitiative(templates.get(roller.templateId), rollDie, notes, { state, roller, extra });
 }
 
 export function rollNpcInitiative(
-  template: Pick<EncounterPrepTemplate, "role" | "dexterity"> | undefined,
-  rollDie: RollDie,
+  template: Roller | undefined, rollDie: RollDie, notes?: string[],
+  turn?: { state: RosterState; roller: RosterState["entityStates"][number]; extra?: boolean },
 ): number | null {
-  if (!template || template.role === "pc" || template.dexterity === null) return null;
-  return die(20, rollDie) + scoreModifier(template.dexterity);
+  if (!template || template.role === "pc") return null;
+  const reasons = turn ? [...rollReasons(changesNow(turn.state.effects, turn.roller.instanceId)), ...exhaustionRolls(turn.roller.exhaustion)] : [];
+  const card = initiativeCard(template.dexterity, template.printedInitiative, reasons);
+  if (!card) return null;
+  const natural = die(20, rollDie), more = rollExtra(card.dice, sides => die(sides, rollDie));
+  const total = natural + card.total + more.total;
+  const name = turn?.roller.privateLabel || turn?.roller.displayName || template.name || "Creature";
+  notes?.push([`${name}${turn?.extra ? " (extra)" : ""} · ${natural} ${hitAmountText(card.total)}${more.text} = ${total}`,
+    rollNotes(card), template.printedInitiative?.includes("advantage") && "Advantage printed · check at the table"].filter(Boolean).join(" · "));
+  return total;
 }

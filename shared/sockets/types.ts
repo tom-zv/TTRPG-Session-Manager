@@ -4,5 +4,5 @@ export interface SocketEvent<T extends string, P> {
 }
 
 export type SocketAck =
-| { success: true; recovered?: true }
+| { success: true; recovered?: true; privateNotes?: string[] }
 | { success: false; error: string;};

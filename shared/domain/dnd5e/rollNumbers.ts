@@ -1,6 +1,6 @@
 import { settledHit, type AttackCard, type HitCall, type HitCount, type HitQuestion, type HitReason } from "./hitNumbers.js";
 import { once } from "./reasons.js";
-import { hitAmountText, isRollChange, type RollChange } from "./statChange.js";
+import { hitAmountText, isRollChange, type RollChange, type ChangeDice } from "./statChange.js";
 
 type Limits = NonNullable<RollChange["only"]>;
 export interface RollQuestion {
@@ -94,3 +94,9 @@ export function rollNotes(card: RollCard, calls = true) {
 }
 
 export const rollText = ({ total, dice }: AttackCard) => [total < 0 ? `−${-total}` : `+${total}`, ...dice.map(hitAmountText)].join(" ");
+
+/** Dice that count with another roll, or against it. */
+export function rollExtra(dice: readonly ChangeDice[], die: (sides: number) => number): { total: number; text: string } {
+  const rolls = dice.map(({ count, sides }) => Math.sign(count) * Array.from({ length: Math.abs(count) }, () => die(sides)).reduce((sum, roll) => sum + roll, 0));
+  return { total: rolls.reduce((sum, roll) => sum + roll, 0), text: rolls.map(roll => ` ${roll < 0 ? "−" : "+"} ${Math.abs(roll)}`).join("") };
+}

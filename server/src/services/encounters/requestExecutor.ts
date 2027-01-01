@@ -3,6 +3,7 @@ import { EncounterRequest } from "shared/sockets/encounters/types.js";
 import { UserDB } from "src/api/users/types.js";
 
 export interface IRequestExecutor {
+  readonly privateNotes?: string[];
   applyRequest(request: EncounterRequest, user: UserDB): Promise<encounterEvent[]>;
 }
 

@@ -61,7 +61,7 @@ export const GroupMenu: React.FC<GroupMenuProps> = ({ id, group, members, roster
   // In preparation the GM picks whose bonus rolls, and only where the bonuses differ. A copy stands in for its creature.
   const { prep } = roster;
   const options = React.useMemo(() => prep ? modifierOptions({ entityStates: members }, group.memberIds,
-    new Map(members.map(member => [member.templateId, { role: member.role, name: member.name, source: member.source, dexterity: dexterityOf(member, prep.facts) }]))) : [],
+    new Map(members.map(member => [member.templateId, { role: member.role, name: member.name, source: member.source, printedInitiative: prep.facts?.get(member.templateId)?.printedInitiative ?? member.printedDetails?.initiative, dexterity: dexterityOf(member, prep.facts) }]))) : [],
   [prep, members, group.memberIds]);
   const rollerTemplate = members.find(member => member.instanceId === roller)?.templateId;
   // Also asked while the turn stands on a creature that cannot roll, so one that can may take over.

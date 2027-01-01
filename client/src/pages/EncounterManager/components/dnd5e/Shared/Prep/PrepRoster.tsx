@@ -14,7 +14,7 @@ import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import groupStyles from "../GroupRow.module.css";
 import { GroupSettingsButton } from "../Menus/MenuButtons.js";
 import { useTurnReview } from "../Menus/useTurnReview.js";
-import { alike, dexterityOf, selectedNames } from "../Menus/sharedTurns.js";
+import { alike, initiativeOf, selectedNames } from "../Menus/sharedTurns.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { extraSlotId } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { copyTag } from "../turnText.js";
@@ -232,7 +232,7 @@ function rollerOf(encounter: DnD5eEncounter, facts: Facts | undefined, memberIds
   if (members.some(member => !member || member.role === "pc")) return undefined;
   const rollerId = group?.rollerId ?? memberIds[0];
   const source = encounter.entities.find(member => member.instanceId === rollerId);
-  return source && dexterityOf(source, facts) !== null ? rollerId : undefined;
+  return source && initiativeOf(source, facts) !== undefined ? rollerId : undefined;
 }
 
 /** The second turn of this combatant, if it has one. */
@@ -255,7 +255,7 @@ function Score({ label, value, instanceId, fieldId, entry, disabled, next, roll,
     <ScoreInput label={label} extra={extra} fieldId={fieldId ?? `member:${instanceId}`} value={value} disabled={disabled} next={next}
       save={score => entry.save(instanceId, score, extra)} report={entry.report} />
     {roll !== undefined && <button type="button" className={styles.reroll} disabled={disabled || held || entry.busy}
-      aria-label={`${entered ? "Reroll" : "Roll"} initiative for ${name}`} title={`${entered ? "Reroll" : "Roll"} ${name} with its Dexterity`}
+      aria-label={`${entered ? "Reroll" : "Roll"} initiative for ${name}`} title={`${entered ? "Reroll" : "Roll"} ${name} with its initiative bonus`}
       onClick={() => void entry.reroll(roll, extra)}><GiDiceTwentyFacesTwenty aria-hidden="true" /></button>}
   </>;
 }

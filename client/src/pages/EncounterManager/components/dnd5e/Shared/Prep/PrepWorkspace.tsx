@@ -2,7 +2,7 @@ import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { rosterSlots } from "../GroupRow.js";
-import { dexterityOf, isShared } from "../Menus/sharedTurns.js";
+import { initiativeOf, isShared } from "../Menus/sharedTurns.js";
 import { reserveNames, shownScore, turnLabel } from "../turnText.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { openingTurns } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
@@ -185,7 +185,7 @@ export function PrepWorkspace(props: Props) {
     const scores = turns.filter(turn => turn.initiativeEntered !== false).map(turn => shownScore(turn.initiative));
     // Roll missing skips a turn a PC shares, and needs the Dexterity of whoever rolls.
     const roller = encounter.entities.find(member => member.instanceId === (group?.rollerId ?? first.instanceId));
-    const rolls = !!prep.facts && !!roller && dexterityOf(roller, prep.facts) !== null &&
+    const rolls = !!prep.facts && !!roller && initiativeOf(roller, prep.facts) !== undefined &&
       !encounter.entities.some(member => member.role === "pc" && (group?.memberIds ?? [first.instanceId]).includes(member.instanceId));
     const text = [
       scores.length > 0 && `${shared ? "Shared turn" : scores.length > 1 ? "Turns" : "Turn"} at ${scores.join(" and ")}`,

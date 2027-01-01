@@ -48,7 +48,7 @@ export interface Consequence {
   /** The count the round has reached, above which a roll waits. */
   reached?: number;
   refused?: string;
-  entries: { id: number; problem?: string; facts: Pick<EncounterPrepTemplate, "role"> & Partial<Pick<EncounterPrepTemplate, "hp" | "hpFormula" | "dexterity">>; turns: ArrivingTurn[] }[];
+  entries: { id: number; problem?: string; facts: Pick<EncounterPrepTemplate, "role"> & Partial<Pick<EncounterPrepTemplate, "hp" | "hpFormula" | "dexterity" | "printedInitiative">>; turns: ArrivingTurn[] }[];
   /** The shared turns on the board that it changes. */
   joined: { id: number; before: SharedTurn; after: SharedTurn }[];
 }
@@ -83,7 +83,7 @@ export function mayActNext(board: SharingBoard, { entries }: Draft, entry: Entry
 }
 
 // Nothing is rolled before the GM adds: hit points stay average and a rolled turn blank.
-const unrolled: AdditionRolls = { hp: template => rollPrepHp(template, () => 1) && template.hp, initiative: template => template.dexterity === null ? null : undefined };
+const unrolled: AdditionRolls = { hp: template => rollPrepHp(template, () => 1) && template.hp, initiative: template => rollNpcInitiative(template, () => 1) === null ? null : undefined };
 
 /** What this draft does on a board, by the change the server would record there. */
 export function readDraft(board: PickerBoard, draft: Draft): Reading {
@@ -179,9 +179,9 @@ function consequenceOf(board: PickerBoard, draft: Draft, settled: readonly Entry
       rolls, pooled };
   }
 
-  const entries = draft.entries.map(({ id, template: { role, hp, hpFormula, dexterity } }) => {
+  const entries = draft.entries.map(({ id, template: { role, hp, hpFormula, dexterity, printedInitiative } }) => {
     const entry = settled.find(item => item.id === id);
-    return { id, problem: problems.get(id), facts: role === "pc" ? { role } : { role, hp, hpFormula, dexterity }, turns: entry && made ? turnsOf(entry, made.board) : [] };
+    return { id, problem: problems.get(id), facts: role === "pc" ? { role } : { role, hp, hpFormula, dexterity, printedInitiative }, turns: entry && made ? turnsOf(entry, made.board) : [] };
   });
   return {
     live, entries,
@@ -249,6 +249,7 @@ export function differences(seen: Read, { board, consequence, arrivals, notices,
     const parts = [
       facts.role !== "pc" && facts.hp !== old.facts.hp && `${facts.hp} HP`,
       facts.role !== "pc" && facts.hpFormula !== old.facts.hpFormula && (facts.hpFormula ? `Hit dice ${facts.hpFormula}` : "No hit dice"),
+      facts.role !== "pc" && facts.printedInitiative !== old.facts.printedInitiative && `Initiative ${facts.printedInitiative ?? "by Dexterity"}`,
       facts.role !== "pc" && facts.dexterity !== old.facts.dexterity && `Dexterity ${facts.dexterity ?? "unknown"}`,
       facts.role !== old.facts.role && (facts.role === "pc" ? "Now a player character" : "No longer the same kind of combatant"),
       old.problem && !problem && "Can be added again",

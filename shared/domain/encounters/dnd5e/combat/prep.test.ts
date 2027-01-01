@@ -79,3 +79,15 @@ test("A PC sharing an NPC's turn keeps the group out of missing rolls and delibe
   expect(rollPrepInitiative(board, 0, templates, "missing", noRoll)).toBeNull();
   expect(rollPrepInitiative(board, 1, templates, "reroll", noRoll)).toBeNull();
 });
+
+test("the printed bonus replaces Dexterity and the nominated member's current penalties still count", () => {
+  const board = normalizeRoster(state(1));
+  board.entityStates[0].exhaustion = 2;
+  const notes: string[] = [];
+  const roll = (printedInitiative: string) => rollPrepInitiative(board, 0,
+    new Map([[100, { role: "creature", dexterity: 12, printedInitiative }]]), "reroll", () => 8, false, notes);
+  expect(roll("+9 (19)")).toBe(13);
+  expect(notes[0]).toContain("8 +5 = 13");
+  expect(roll("+9 with advantage")).toBe(13);
+  expect(roll("Only at night")).toBeNull();
+});

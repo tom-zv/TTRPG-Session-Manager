@@ -21,6 +21,8 @@ export type EncounterCommit = {
     operation: EncounterOperation;
     /** An earlier commit was found in history. Acknowledge privately without broadcasting it again. */
     recovered?: boolean;
+    /** GM acknowledgement only, never a part of the broadcast or the saved operation. */
+    privateNotes?: string[];
     currentEncounterChangedIn: number | null;
     /** Called after the committed operation is broadcast. Empty on deduplicated requests. */
     publishChanges?: () => void;
@@ -105,7 +107,8 @@ export abstract class BaseEncounterEngine<
             await this.prepareLinkedWrites(previous, operation, user, requestExecutor)?.(transaction);
             const publishChanges = await this.afterRequest(transaction, draft, requestExecutor);
             const currentEncounterChangedIn = await this.persistCurrentEncounterChange(transaction, previous, draft, requestExecutor);
-            return { operation, currentEncounterChangedIn, publishChanges };
+            const privateNotes = user.is_gm && requestExecutor.privateNotes;
+            return { operation, currentEncounterChangedIn, publishChanges, ...(privateNotes && privateNotes.length && { privateNotes }) };
         });
         if (result.recovered) return result;
         this.state = draft;

@@ -73,8 +73,8 @@ async function loadTemplates(db: SqlExecutor, encounterId: number, ids: Set<numb
   if (encounter?.system !== "dnd5e") throw new Error("Unavailable encounter");
   const rows = await readPrepTemplates(db, encounter.campaign_id);
   return new Map(rows.filter(row => ids.has(row.templateId)).map(row => {
-    const { templateId, role, hp, hpFormula, name, dexterity, partyMember } = row;
-    return [templateId, { role, hp, hpFormula, name, partyMember, dexterity: knownScore(dexterity) }];
+    const { templateId, role, hp, hpFormula, name, dexterity, printedInitiative, partyMember } = row;
+    return [templateId, { role, hp, hpFormula, name, partyMember, printedInitiative, dexterity: knownScore(dexterity) }];
   }));
 }
 
@@ -83,14 +83,14 @@ async function loadTemplates(db: SqlExecutor, encounterId: number, ids: Set<numb
  * returned events as-is, including seeds, without invoking authority a second time. */
 export async function expandPrep(
   db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
-  rollDie?: (sides: number) => number,
+  rollDie?: (sides: number) => number, notes?: string[],
 ): Promise<DnD5eEncounterEvent[]> {
-  return (await planPrep(db, state, commands, authority, rollDie, true)).events;
+  return (await planPrep(db, state, commands, authority, rollDie, true, notes)).events;
 }
 
 async function planPrep(
   db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
-  rollDie: (sides: number) => number = sides => randomInt(1, sides + 1), onePerPlayer = false,
+  rollDie: (sides: number) => number = sides => randomInt(1, sides + 1), onePerPlayer = false, notes?: string[],
 ) {
   if (!commands.length || commands.length > 100 || !commands.every(isPrepCommand)) throw new Error("Invalid prep batch");
   const additions = commands.filter(command => command.type === "add");
@@ -106,7 +106,7 @@ async function planPrep(
   // Dexterity after they leave the party list or the catalog.
   const templates = await loadTemplates(db, state.id, new Set(additions.map(pick => pick.templateId)));
   const present = await getCombatProfiles([...new Set(draft.entityStates.map(member => member.templateId))], db);
-  const facts = new Map([...templates, ...present.map(({ id, role, dexterity }) => [id, { role, dexterity: dexterity ?? null }] as const)]);
+  const facts = new Map([...templates, ...present.map(({ id, role, name, printedInitiative, dexterity }) => [id, { role, name, printedInitiative, dexterity: dexterity ?? null }] as const)]);
   const events: DnD5eEncounterEvent[] = [];
   function apply(values: ResolvedRosterChange) {
     const event = { type: "rosterChange", values } as const;
@@ -135,7 +135,7 @@ async function planPrep(
     const hasPc = draft.entityStates.some(member => members.includes(member.instanceId) && isPc(member.templateId));
     if (hasPc && roll === "reroll") throw new Error("A turn with a player character is never rolled. Enter its initiative");
     if (roll === "missing" && (hasPc || target.initiativeEntered)) continue;
-    const total = rollPrepInitiative(draft, instanceId, facts, roll, rollDie, extra);
+    const total = rollPrepInitiative(draft, instanceId, facts, roll, rollDie, extra, notes);
     if (total === null) throw new Error("Enter initiative manually or choose an available NPC roller");
     apply(placeScore(draft, { type: "initiative", instanceId, initiative: total, ...(extra && { extra }) }, facts));
   }
@@ -143,7 +143,7 @@ async function planPrep(
   if (onePerPlayer && repeatedPlayer(draft, additions, templates) !== undefined) {
     throw new Error("A player character is already in this encounter. Find them on the roster or in Reserves.");
   }
-  resolveAdditions({ draft, opening, picks: additions, templates, facts, rolls: diceRolls(rollDie), apply });
+  resolveAdditions({ draft, opening, picks: additions, templates, facts, rolls: diceRolls(rollDie, notes), apply });
   if (!events.length) throw new Error("No missing NPC initiative");
   return { events, draft };
 }
@@ -208,12 +208,12 @@ function reserveLink({ entityStates, roster }: RosterState, memberIds: number[],
 }
 
 export async function expandComposition(db: SqlExecutor, state: DnD5eEncounterState, user: UserDB,
-  data: CompositionDefinition, authority: PcEncounterAuthority) {
+  data: CompositionDefinition, authority: PcEncounterAuthority, notes?: string[]) {
   if (state.phase === "ended" || data.members.some(member => member.role === "pc" &&
     state.entityStates.some(existing => existing.templateId === member.templateId))) {
     throw new Error("Review the destination roster");
   }
-  const { events, draft } = await planPrep(db, state, compositionPicks(data), authority);
+  const { events, draft } = await planPrep(db, state, compositionPicks(data), authority, undefined, false, notes);
   // One pick per member, in allocation order. Use actual allocated identities,
   // including gaps retained after a removal or undo.
   const added = draft.entityStates.slice(state.entityStates.length);

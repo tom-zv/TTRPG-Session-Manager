@@ -171,7 +171,7 @@ export function useLiveEncounterController({
     isLoading,
     isLifecycleReady,
     lifecycleError,
-    commandError,
+    commandError, privateNotes, dismissNotes,
     encounterEnded,
     lastOperation,
     rejoin,
@@ -1057,6 +1057,7 @@ export function useLiveEncounterController({
     // Automatic attempts ended, or the join after the last reconnect failed.
     reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     // A use without an answer has its own words, which stay until they are read.
+    privateNotes, dismissNotes,
     commandError: uses.lost && commandError === UNCONFIRMED_ACTION ? null : commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     undoing, undoOf, mayRead, losses, lastSendOperation, lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
     /** What a reconnecting board says of work that was not sent. */
