@@ -1,4 +1,6 @@
 import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -1198,6 +1200,35 @@ describe("Starting HP and Start", () => {
     expect(screen.getByText(/The party changed. Review Set all to full HP again./)).toBeInTheDocument();
     // Bram's choice still holds on his unchanged vitals and is now an individual one.
     expect(screen.getByRole("button", { name: "Undo starting HP for Bram" })).toBeEnabled();
+  });
+
+  test("an effect on the maximum is on the roster at once and read again under an open review, and so is its end", async () => {
+    const user = await open();
+    const bramHp = () => screen.getByRole("button", { name: /^Bram · Edit starting HP/ });
+    await waitFor(() => expect(reads).toBe(1));
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(await screen.findByRole("button", { name: "Set all to full HP" }));
+    let board = normalizeDnD5eEncounterState(scored());
+    const send = async (version: number, command: EffectChange, fullHp: number) => {
+      const next = changeEffects(board.effects!, board, command)!;
+      const { nextId, applications, pending, legacy, manualConcentration, fallenProne } = next;
+      // The server answers on the new board, and the roster may not wait for it.
+      const release = hold(), before = reads;
+      review = { ...review, version, party: [{ instanceId: 0, reviewed: { ...vitals(7, 4), fullHp } }, review.party[1]] };
+      await act(async () => socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: `op-${version}`, version,
+        createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [{ type: "effectChange", values: { kind: "manual", affectedIds: [0], references: [], nextId,
+          resolved: { applications, pending, legacy, manualConcentration, fallenProne },
+          keys: { applications: [(applications[0] ?? board.effects!.applications[0]).id], legacy: [], pending: [], manualConcentration: [], fallenProne: [] } } }] }));
+      board = { ...board, effects: next };
+      expect(bramHp()).toHaveTextContent(new RegExp(`7 / ${fullHp}`));
+      release();
+      await waitFor(() => expect(reads).toBeGreaterThan(before));
+      expect(await screen.findByText(/Bram's sheet or fight changed. Choose again./)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Set all to full HP" }));
+    };
+    await send(4, { type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Aid", changes: [{ kind: "add", to: "hpMax", amount: 5, current: true }] } }, 38);
+    const { id, revision } = board.effects!.applications[0];
+    await send(5, { type: "remove", applicationId: id, revision }, 33);
   });
 
   test("a superseded roster read neither erases a fresh choice nor posts a notice, and Start sends that choice", async () => {

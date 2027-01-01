@@ -1,15 +1,15 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { readOpeningHp } from "src/pages/EncounterManager/api/dnd5e/encounters/startApi.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
 
 const POLL_MS = 10_000;
 
-/** The HP a member has on the board, and what it was taken from or typed over. */
-const boardHp = ({ pcCarryRevision, hpTypedOver: over, currentHp, maxHp, tempHp }: DnD5eEntity) =>
-  [pcCarryRevision, currentHp, maxHp, tempHp, over?.currentHp, over?.maxHp, over?.tempHp].join(",");
+/** The HP a member has on the board, with what an effect adds to the maximum, and what it was taken from or typed over. */
+const boardHp = ({ pcCarryRevision, hpTypedOver: over, currentHp, maxHp, fullHp, tempHp }: DnD5eEntity) =>
+  [pcCarryRevision, currentHp, maxHp, fullHpOf({ maxHp, fullHp }), tempHp, over?.currentHp, over?.maxHp, over?.tempHp].join(",");
 
 /**
  * The board in preparation with the HP each PC would open on now. A sheet that changed after the PC was added wins over

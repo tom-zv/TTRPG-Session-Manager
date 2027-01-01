@@ -1,6 +1,7 @@
 import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
+import { fullHpOf } from "shared/domain/encounters/dnd5e/entity.js";
 import { rosterSlots } from "../GroupRow.js";
 import { initiativeOf, isShared } from "../Menus/sharedTurns.js";
 import { reserveNames, shownScore, turnLabel } from "../turnText.js";
@@ -99,9 +100,9 @@ export function PrepWorkspace(props: Props) {
   const turns = openingTurns(board);
   const blanks = turns.filter(turn => !turn.entered).map(turn => turnLabel(board.roster.groups, encounter.entities, turn.slot.id, turn.slot.memberIds));
   const names = useMemo(() => new Map(encounter.entities.map(member => [member.instanceId, memberLabel(member, true)])), [encounter.entities]);
-  // Who Starting HP covers: a PC arriving, leaving or moving sides or placement changes it.
+  // Who Starting HP covers: a PC arriving, leaving or moving sides or placement changes it, and so does an effect on its maximum.
   const partyKey = encounter.entities.filter(member => member.role === "pc").map(member =>
-    `${member.instanceId}:${member.templateId}:${member.affiliation ?? ""}:${member.inGrave ? "g" : ""}${member.inReserve ? "r" : ""}`).join("|");
+    `${member.instanceId}:${member.templateId}:${member.affiliation ?? ""}:${member.inGrave ? "g" : ""}${member.inReserve ? "r" : ""}:${fullHpOf(member) - member.maxHp}`).join("|");
   const flow = useStartFlow({
     campaignId, encounterId: encounter.id, actions, unanswered, onStart, names, partyKey, hasBlanks: blanks.length > 0,
     scores: turns.map(turn => `${turn.slot.id}:${turn.entered ? turn.slot.initiative : "-"}`).join("|"),
