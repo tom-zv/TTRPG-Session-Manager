@@ -24,8 +24,9 @@ export const ARTIFICER_MARK = "effect.artificer=";
 // XPHB PDF 46, EFA 8, TCE 10 and ERLW 55. Multiclassing requires a different class.
 const classBooks = new Set(["EFA", "TCE", "ERLW"]);
 
-export const artificerPrinting = (option: PcCatalogOptionIdentity) => option.kind === "class" && option.name === "Artificer"
-  && option.origin === "imported" && classBooks.has(option.source);
+export function artificerPrinting(option: PcCatalogOptionIdentity) {
+  return option.kind === "class" && option.name === "Artificer" && option.origin === "imported" && classBooks.has(option.source);
+}
 
 export function holdsArtificer({ origin }: PcClass, linked?: PcCatalogOptionIdentity | null) {
   return !!(origin.name === "Artificer" && classBooks.has(origin.book ?? "") && origin.applied?.includes(ARTIFICER_MARK + "printed"))

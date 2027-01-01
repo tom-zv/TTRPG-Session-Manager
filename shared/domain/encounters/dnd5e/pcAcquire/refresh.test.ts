@@ -149,7 +149,7 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
 
   test("the 2014 Alert keeps its +5 beside the player's own adjustment, and refresh follows the catalog's rule", () => {
     const build = acquire(alert2014, { ...withClass(classOf({ level: 1 })), initiative: { adjustment: 1 } }, { characterLevel: 1 }).build;
-    expect(sheet(build).initiative).toMatchObject({ granted: 5, adjustment: 1, total: 8 });
+    expect(sheet(build).initiative).toMatchObject({ card: { counts: [{ amount: 5 }] }, adjustment: 1, total: 8 });
     const ref = `feature:${featOf(build, alert2014).id}` as const;
     const reprinted = refreshPcOrigin(build, ref, { ...alert2014, revision: 2, metadata: { changes: [{ row: { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" } }] } })!;
     expect(featOf(reprinted, alert2014).source.applied).toEqual(['effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"rank":"full"}']);

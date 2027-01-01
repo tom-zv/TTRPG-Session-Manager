@@ -1,7 +1,7 @@
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
-import { ac, change, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
+import { cover, rollBonus, ac, change, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -213,7 +213,7 @@ export const bard: ClassUses = {
   "subclassFeature:tales from beyond|bard|phb|spirits|vrgr|3|vrgr": TALES,
   "subclassFeature:empowered channeling|bard|xphb|spirits|rhw|6|rhw": [{
     key: "manifestation", name: "Spiritual Manifestation", cost: { pool: "spiritual-manifestation", amount: 1 }, note: "As you cast Spirit Guardians. The spell itself is cast beside this.",
-    steps: [gives(self, effect)], effect: { duration: minutes(10), ...change(ac(2, { group: "cover" })), ...remind("Half Cover: also +2 to Dexterity saves. Allies within the Emanation of Spirit Guardians have both, with +2 to AC. Ends with the spell.") },
+    steps: [gives(self, effect)], effect: { duration: minutes(10), ...change(...cover(2)), ...remind("Allies in Spirit Guardians have Half Cover too. Ends with the spell.") },
   }],
 
   "subclassFeature:combat inspiration|bard|xphb|valor|xphb|3|xphb": [combat(60, INSPIRED, "against one hit, as a Reaction",
@@ -230,7 +230,7 @@ export const bard: ClassUses = {
 
   "subclassFeature:unsettling words|bard|phb|eloquence|tce|3|tce": [{
     key: "unsettle", name: "Unsettling Words", timing: "bonus action", cost: inspired, note: "A creature you see within 60 feet.", steps: [gives(one, effect)],
-    effect: { duration: next("source", "start"), shows: "printed", ...remind("Subtract the die from its next save. End this once it is rolled.") },
+    effect: { duration: next("source", "start"), shows: "printed", ...change(rollBonus("save", { ask: "minus the Bardic Inspiration roll" }, { when: "on the next save" })), ...remind("End after the next save.") },
   }],
   "subclassFeature:universal speech|bard|phb|eloquence|tce|6|tce": [{
     key: "speech", name: "Universal Speech", timing: "action", cost: { pool: "universal-speech", amount: 1 },

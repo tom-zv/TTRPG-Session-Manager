@@ -1,3 +1,5 @@
+import { rollText } from "shared/domain/dnd5e/rollNumbers.js";
+import { proficientCheck } from "shared/domain/encounters/dnd5e/pcRolls.js";
 import { useState } from "react";
 import { Button } from "src/components/Button/Button.js";
 import { divinationSlots } from "shared/domain/encounters/dnd5e/pcWizard/cast.js";
@@ -21,7 +23,7 @@ export function Abjurer({ panel }: { panel: WizardPanel }) {
         action={slot => ({ kind: "fuelWard", slot })} />}
     </Group>}
     {has("spellBreaker") && <Group title="Spell Breaker">
-      <p>Dispel Magic as a Bonus Action · Intelligence check {signed(intelligence + sheet.calculated.proficiency)} with proficiency.</p>
+      <p>Dispel Magic as a Bonus Action · Intelligence check {rollText(proficientCheck(sheet.calculated, "int"))} with proficiency.</p>
       <p>Counterspell or Dispel Magic that fails to stop a spell does not spend its slot. Give the slot back on its counter.</p>
     </Group>}
     {has("spellResistance") && <p>Spell Resistance · Advantage on saves against spells. Halve damage from spells.</p>}

@@ -1,0 +1,55 @@
+import type { RollChange } from "shared/domain/dnd5e/statChange.js";
+import { rollBonus } from "./effectRules.js";
+
+type ItemRoll = RollChange & { requires?: "carried" };
+type Limits = NonNullable<RollChange["only"]>;
+const save = (ability: NonNullable<Limits["abilities"]>[number]) => rollBonus("save", 1, { only: { abilities: [ability] } });
+const skill = (amount: number | string, skills: Limits["skills"], when?: string) =>
+  rollBonus("check", amount, { only: { skills }, ...(when && { when }) });
+const carried = (row: RollChange): ItemRoll => ({ ...row, requires: "carried" });
+const disarm = { when: "against dropping or disarming" };
+
+/** Reviewed bonuses the item fields lack. A paid use stays with the item's action. */
+export const itemRolls: ReadonlyMap<string, ItemRoll[]> = new Map<string, ItemRoll[]>([
+  ["named:chronolometer|ai", [save("int")]],
+  ["named:dimensional loop|ai", [save("str")]],
+  ["named:rotor of return|ai", [save("con")]],
+  ["named:timepiece of travel|ai", [save("dex")]],
+  ["named:wheel of stars|ai", [save("wis")]],
+  ["named:far gear|ai", [save("cha")]],
+  ["named:ioun stone, self-preservation|llk", [save("int")]],
+  ["named:orb of skoraeus|bgg", [rollBonus("save", 2, { only: { purpose: "concentration" } })]],
+  ["named:statuette of saint markovia|cos", [carried(rollBonus("save", 1, { when: "good aligned carrier" }))]],
+  ["named:leather golem armor|llk", [rollBonus("save", 1, { when: "against magic" })]],
+  ["named:netherese ring of protection|pabtso", [rollBonus("save", 4, disarm), rollBonus("check", 4, disarm)]],
+  ["named:ioun stone of vitality|imr", [rollBonus("save", 1, { only: { purpose: "death" } })]],
+  ["named:eyes of deceit|aud", [skill(5, ["deception"])]],
+  ["named:gloves of thievery|dmg", [skill(5, ["sleight of hand"])]],
+  ["named:gloves of thievery|xdmg", [skill(5, ["sleight of hand"])]],
+  ["named:ring of candor|aud", [skill(5, ["insight"])]],
+  ["named:gloves of swimming and climbing|dmg", [skill(5, ["athletics"], "to climb or swim")]],
+  ["named:gloves of swimming and climbing|xdmg", [skill(5, ["athletics"], "to climb or swim")]],
+  ["named:accounting and valuation of all things|coa", [skill(5, ["persuasion"], "to barter")]],
+  ["named:finder's goggles|erlw", [skill("1d4", ["insight"])]],
+  ["named:uncommon glamerweave|erlw", [skill("1d4", ["performance", "persuasion"])]],
+  ["named:thespian's playbill|au", [rollBonus("check", { of: "cha" }, { only: { abilities: ["int"] }, when: "Study action" })]],
+  ["named:ioun stone, supreme intellect|llk", [rollBonus("check", 1, { only: { abilities: ["int"] } })]],
+  ["named:ioun stone, historical knowledge|llk", [skill(1, ["history"], "if already proficient")]],
+  ["named:ioun stone, natural knowledge|llk", [skill(1, ["nature"], "if already proficient")]],
+  ["named:ioun stone, religious knowledge|llk", [skill(1, ["religion"], "if already proficient")]],
+  ["named:map|xphb", [carried(skill(5, ["survival"], "to find your way there"))]],
+  ["named:book|xphb", [carried(skill(5, ["arcana", "history", "nature", "religion"], "about its topic"))]],
+  ["named:portable ram|phb", [carried(rollBonus("check", 4, { only: { abilities: ["str"] }, when: "to break a door" }))]],
+  ["named:portable ram|xphb", [carried(rollBonus("check", 4, { only: { abilities: ["str"] }, when: "to break a door" }))]],
+  ["named:scorpion armor|toa", [rollBonus("initiative", 5)]],
+  ["named:shield of the silver dragon|cos", [rollBonus("initiative", 2)]],
+  ["named:sword of kas|xdmg", [rollBonus("initiative", "1d10")]],
+  ["named:sword of kas|dmg", [rollBonus("initiative", "1d10")]],
+  ["named:scourge of shadow|coa", [rollBonus("initiative", { of: "cha" })]],
+  ["named:spindle of fate|bmt", [rollBonus("initiative", { of: "proficiency" }, { when: "paid with a charge" })]],
+  ["named:amulet of the inferno|coa", [rollBonus("dc", 3, { only: { purpose: "spell" } })]],
+  ["named:infernal amulet|coa", [rollBonus("dc", 2, { only: { purpose: "spell" } })]],
+  ["named:harkon's bite|rhw", [rollBonus("check", 1)]],
+  ["named:harkon's bite|vrgr", [rollBonus("check", 1)]],
+  ["named:icon of ravenloft|cos", [rollBonus("dc", 2, { when: "Turn Undead" })]],
+]);

@@ -92,12 +92,15 @@ test("A retained mixed pick replays its original rolls and one journal entry thr
   await refuse(gm, ...picks, roster({ type: "park", memberIds: [0] }));
   expect(await stored()).toEqual(opening);
   const request = encounterRequest(picks, { encounterId: id, baseVersion: opening.version });
-  async function send() {
+  async function send(first = false) {
     const operation = waitForEvent(gm.socket, "encounter:operation");
-    expect(await emitWithAck(gm.socket, "encounter:request", request)).toEqual({ success: true });
+    const receipt = expect.stringMatching(/ = -?\d+/);
+    expect(await emitWithAck(gm.socket, "encounter:request", request)).toEqual(first
+      ? { success: true, privateNotes: [receipt] } : { success: true });
     return (await operation)[0];
   }
-  const original = await send();
+  const original = await send(true);
+  expect(original).not.toHaveProperty("privateNotes");
   const added = await stored();
   expect(added.roster.groups).toMatchObject([{ name: "Archers", memberIds: [1, 2, 3], rollerId: 3 }]);
   expect(added.entityStates).toHaveLength(5);

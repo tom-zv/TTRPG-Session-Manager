@@ -1714,7 +1714,7 @@ describe('bonuses to saves follow the held feature through acquire, Update, the 
       .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
     await made.save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: paladin.id, classId: ID, classLevel: 6, keys }] }).expect(200);
 
-    const granted = (of: PcSheet) => Object.values(of.calculated.saves).map(save => save.granted ?? 0);
+    const granted = (of: PcSheet) => Object.values(of.calculated.saves).map(save => save.card.total - save.card.own);
     const before = await made.read();
     expect(granted(before)).toEqual([0, 0, 0, 0, 0, 0]);
     await made.load(RECORDS);
@@ -1745,7 +1745,7 @@ describe('bonuses to saves follow the held feature through acquire, Update, the 
       kind: 'feat', name: 'Silver Tongue', description: 'Talk.', choices: [{ kind: 'skill', key: 'skill-1', label: 'Skill', count: 1, values: skills }],
       metadata: { changes: [{ row: { kind: 'add', to: 'check', amount: { of: 'int', atLeast: 1 }, only: { picked: 'skill-1' } } }] },
     });
-    const bonuses = (of: PcSheet) => [of.calculated.skills.deception.granted, of.calculated.skills.persuasion.granted];
+    const bonuses = (of: PcSheet) => [of.calculated.skills.deception, of.calculated.skills.persuasion].map(skill => skill.card.counts[0]?.amount);
     const take = async (value: string) => {
       const sheet = await read();
       const selections = [{ key: 'skill-1', selections: [{ key: value, label: value }] }];

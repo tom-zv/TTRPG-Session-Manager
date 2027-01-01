@@ -19,6 +19,7 @@ import { DEFENSE_MODES, spellAttackBonus, weaponBonus, type ArmorBase } from "sh
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
+import { itemRolls } from "./itemRolls.js";
 import { itemHits } from "./itemHits.js";
 import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, spellTimings, textArmor, wornSpeeds } from "./item-effect-exceptions.js";
 import { itemUsesOf } from "./itemUses/index.js";
@@ -945,7 +946,7 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
       : passiveReview ? passiveReview(effect) : effect);
     return reviewed ? [reviewed] : [];
   });
-  return [...passive, ...itemHits.get(key) ?? []].map(effect => wielder ? { ...effect, wielder } : effect);
+  return [...passive, ...itemHits.get(key) ?? [], ...itemRolls.get(key) ?? []].map(effect => wielder ? { ...effect, wielder } : effect);
 }
 
 // "{#itemEntry Armor of Resistance|DMG}" -> the template's entries, with {{item.resist}} filled from the item.

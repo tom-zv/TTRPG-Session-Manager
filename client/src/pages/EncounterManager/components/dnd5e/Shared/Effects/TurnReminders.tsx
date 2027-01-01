@@ -6,6 +6,7 @@ import { resolveSaves } from "shared/domain/encounters/dnd5e/combat/triggers.js"
 import { turnMoments } from "shared/domain/encounters/dnd5e/useAction/later.js";
 import { conditionCode, CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
+import { rollNotes, rollText } from "shared/domain/dnd5e/rollNumbers.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import styles from "../../LiveEncounter/TurnDock.module.css";
 import { LaterSteps, offeredMoments } from "../UseAction/LaterSteps.js";
@@ -86,7 +87,10 @@ export function TurnReminders({ controller, effectBoard }: { controller: LiveEnc
       entry.names.add(memberLabel(member, isGm));
       hints.set(hint, entry);
     };
-    if (controller.hpDisplayForEntity(member) === "exact" && getVitalStatus(member) === "dying") add("Death save");
+    if (controller.hpDisplayForEntity(member) === "exact" && getVitalStatus(member) === "dying") {
+      const card = member.rolls?.death;
+      add(card && rollNotes(card) ? `Death save ${rollText(card)} · ${rollNotes(card)}` : "Death save");
+    }
     if (member.isConcentrating) add("Concentrating");
     for (const condition of member.conditions ?? []) {
       const code = conditionCode(condition.name);

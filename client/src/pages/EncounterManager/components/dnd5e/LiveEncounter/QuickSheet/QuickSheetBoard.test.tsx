@@ -10,6 +10,7 @@ import type { EffectApplication, EffectsState } from "shared/domain/encounters/d
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { WIZARD_MARK } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
+import { liveDruid } from "./druidSheet.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -781,6 +782,18 @@ describe("encounter quick sheet", () => {
     await act(async () => socket().ack("encounter:request", { success: true }));
     deliver(operation(6, [{ type: "endCombat", values: {} }]));
     await waitFor(() => expect(screen.queryByRole("group", { name: "This turn" })).toBeNull());
+  });
+
+  test("an open quick sheet follows Exhaustion in either direction without a class feature or a new sheet read", () => {
+    const member = { ...neris, ...fight().entityStates[0] };
+    const before = liveNeris.calculated;
+    const tired = liveDruid(liveNeris, AMBUSH, { ...member, exhaustion: 2 });
+    expect(tired.calculated.saves.dex.card.total).toBe(before.saves.dex.card.total - 4);
+    expect(tired.calculated.skills.stealth.card.total).toBe(before.skills.stealth.card.total - 4);
+    expect(tired.calculated.spells.map(row => row.dc)).toEqual(before.spells.map(row => row.dc));
+    const rested = liveDruid(tired, AMBUSH, { ...member, exhaustion: 0 });
+    expect(rested.calculated.saves.dex.card).toEqual(before.saves.dex.card);
+    expect(rested.calculated.passivePerception).toEqual(before.passivePerception);
   });
 
   test("live vitals come from the board stream without rereading the sheet, and the panel offers no HP, death-save or rest controls", async () => {

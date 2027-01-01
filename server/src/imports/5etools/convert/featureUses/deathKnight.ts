@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { minutes, next, remind } from "../effectRules.js";
+import { rollBonus, change, minutes, next, remind } from "../effectRules.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
 const area: UseTargets = { who: "creatures", count: null };
@@ -39,7 +39,7 @@ export const deathKnight: ClassUses = {
       steps: [{ targets: area, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 6 } } }] }] },
     { key: "power-unholy", name: "Runic Power: Unholy", cost, note: `${RUNE} Its target.`,
       steps: [{ targets: one, test: null, results: [{ on: "always", kind: "effect" }] }],
-      effect: { duration: next("source", "end"), ...remind("Its next saving throw takes −1d6. Then this ends.") } },
+      effect: { duration: next("source", "end"), ...change(rollBonus("save", "-1d6", { when: "on the next save" })), ...remind("End after the next save.") } },
   ],
   // The Blood rune's part is a Reaction on the sheet, and the Unholy one changes a spell.
   "subclassFeature:runic mastery|death knight|wow|ebon blade|wow|15|wow": [{ key: "mastery-frost", name: "Runic Mastery: Frost", cost: { pool: "runic-mastery", amount: 1 },

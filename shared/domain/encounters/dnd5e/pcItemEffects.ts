@@ -87,7 +87,8 @@ export function projectItemEffects(
       const castingItem = isHitChange(effect) || effect.kind === "add" && effect.to === "dc" ? row.rules?.castingItem : undefined;
       if (castingItem && !castingItemActive(row, build?.classes ?? [])) continue;
       if (effect.kind === "spell") projection.spells.push({ row, effect });
-      else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect, ...(castingItem && { castingItem }) });
+      else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect,
+        ...(effect.kind === "add" && effect.to === "dc" && row.itemId && { itemId: row.itemId }), ...(castingItem && { castingItem }) });
     }
   }
   projection.modifiers.push(...pcItemPickModifiers(picks));

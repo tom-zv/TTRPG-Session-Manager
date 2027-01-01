@@ -365,6 +365,19 @@ test("nothing is rolled before the save DC is there, and another DC judges the r
   expect(mark(form, "Goblin", "Failed")).toHaveAttribute("aria-pressed", "true");
 });
 
+test.each(["Roll d20 for Orc", /^Roll .* for the rest$/])("the GM rolls signed dice and a chosen line for one save only with %s", async button => {
+  board("Omen", 0, { changes: [
+    { kind: "add", to: "save", amount: { count: 1, sides: 4 } },
+    { kind: "add", to: "save", rule: "omen-next", amount: { count: -1, sides: 6 }, when: "on the next save" },
+  ] });
+  const { user } = open("gm");
+  const form = await useSpell(user, "Fireball", "gm");
+  await choose(user, form, "Orc", "Goblin");
+  await user.click(form.getByRole("checkbox", { name: /on the next save/ }));
+  await user.click(form.getByRole("button", { name: button }));
+  expect(form.getByText(/^\d+ [−+]\d+ \+ [1-4] − [1-6] = /)).toBeVisible();
+});
+
 test("each save is judged by the DC of its own step, rolled alone or with the rest", async () => {
   const save = (ability: string, dc: number) => ({ targets: { who: "creatures", count: null }, test: { kind: "save", ability }, dc, results: [{ on: "landed", kind: "effect" }] });
   const glare = { name: "Fell Glare", description: "Text.", actionType: "action", use: { steps: [save("wis", 1), save("con", 60)], effect: { duration: { kind: "manual" }, conditions: [{ name: "prone" }] } } };

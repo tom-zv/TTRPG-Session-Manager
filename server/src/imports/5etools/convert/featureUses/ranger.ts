@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, extra, impose, manual, minutes, next, remind, repeat, WEAPON, whileConcentrating } from "../effectRules.js";
+import { cover, ac, allBut, change, defend, extra, impose, manual, minutes, next, remind, repeat, WEAPON, whileConcentrating } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -141,7 +141,7 @@ export const ranger: ClassUses = {
   "subclassFeature:mighty swarm|ranger|phb|swarmkeeper|tce|11|tce": [
     { ...swarm, key: "swarm-topple", replaces: "swarm-push", steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") } },
     { key: "swarm-cover", name: "Gathered Swarm: cover", limit: "turn", limitName: "Gathered Swarm", note: "Right after your hit, in place of the other two: the swarm moves you 5 feet horizontally.",
-      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(ac(2, { group: "cover" })), ...remind("Half Cover: also +2 to Dexterity saves.") } }],
+      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(...cover(2)) } }],
   "subclassFeature:swarming dispersal|ranger|phb|swarmkeeper|tce|15|tce": [
     braced("dispersal", "Swarming Dispersal", "As you take damage. You then teleport up to 30 feet.",
       { ...defend({ resist: allBut() }), ...remind("Only against the damage that set this off. End it then.") }, { cost: { pool: "swarming-dispersal", amount: 1 } })],

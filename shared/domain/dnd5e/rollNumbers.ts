@@ -11,24 +11,22 @@ export interface RollQuestion {
   rank?: "none" | "half" | "proficient" | "expertise";
   typed?: boolean;
   monk?: boolean;
-  ignoreCover?: boolean;
 }
 
 export interface RollReason extends HitReason {
   rows: readonly RollChange[];
 }
 
-interface Part { group?: string }
+interface Part { group?: string; cover?: true }
 export interface RollCard extends AttackCard {
   own: number;
   counts: (HitCount & Part)[];
   calls: (HitCall & Part)[];
 }
 
-export function applies(row: RollChange, { to, skill, ability, purpose, monk, ignoreCover }: RollQuestion): boolean {
+export function applies(row: RollChange, { to, skill, ability, purpose, monk }: RollQuestion): boolean {
   const { abilities, skills, purpose: needed } = row.only ?? {};
   return (row.to === to || to === "initiative" && row.to === "check")
-    && !(ignoreCover && row.group === "cover")
     && (!abilities || !!ability && abilities.includes(ability))
     && (!skills || !!skill && skills.includes(skill))
     && (!needed || needed === "monk" && !!monk || purpose === needed || needed === "spell" && purpose === "druid");
@@ -42,6 +40,10 @@ export function withCalls(card: RollCard, ticked: readonly string[]): RollCard {
     typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2, ({ source }, why) => lost.push({ source, why }));
   return { ...card, counts, lost, total: counts.reduce((total, { amount }) => total + (typeof amount === "number" ? amount : 0), card.own),
     dice: counts.flatMap(({ amount }) => typeof amount === "number" ? [] : [amount]) };
+}
+
+export function withoutCover(card: RollCard) {
+  return withCalls({ ...card, counts: card.counts.filter(part => !part.cover), calls: card.calls.filter(part => !part.cover) }, []);
 }
 
 /** Ranks are settled with training before asking for a number. An override includes the permanent terms. */
@@ -66,7 +68,7 @@ export function rollNumber(own: number, question: RollQuestion, reasons: readonl
       const key = `${i}.${j}`, same = row.group ?? row.rule ?? id;
       if (same && !groups.has(same)) groups.set(same, String(groups.size));
       const group = same && groups.get(same);
-      const part = { key, source, ...(group && { group }) };
+      const part = { key, source, ...(group && { group }), ...(row.group === "cover" && { cover: true as const }) };
       if (amount === undefined || row.when) {
         const unknown = amount === undefined && (row.only?.proficient ? "+ proficiency if proficient without expertise" : hitAmountText(row.amount));
         card.calls.push({ ...part, ...(amount !== undefined && { amount }), when: [unknown, row.when].filter(Boolean).join(", ") });

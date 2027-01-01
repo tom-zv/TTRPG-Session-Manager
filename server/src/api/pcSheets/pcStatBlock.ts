@@ -79,7 +79,7 @@ const statText = (modifier: PcCalculatedModifier): string => modifier.overrideTe
 
 // The stat block lists trained (half included), adjusted, overridden, item-improved or granted totals, as hand-written stat blocks do.
 const notable = (modifier: PcCalculatedModifier) => modifier.rank !== "none"
-  || modifier.override !== undefined || modifier.adjustment !== 0 || modifier.grantedBy !== undefined;
+  || modifier.override !== undefined || modifier.adjustment !== 0 || modifier.card.counts.some(part => typeof part.amount === "number");
 
 function statTotals<K extends string>(totals: Record<K, PcCalculatedModifier>, keys: readonly K[], custom: Record<string, string>) {
   return { ...Object.fromEntries(keys.filter(key => notable(totals[key])).map(key => [key, statText(totals[key])])), ...custom };

@@ -148,7 +148,9 @@ export function effectToForm(effect: ItemEffect): EffectForm {
   const limits = { requires: effect.requires ?? "", wielder: effect.wielder } as const;
   if (isRollChange(effect)) {
     const kind = { save: "saves", check: "abilityChecks", initiative: "initiative", dc: "spellDc" } as const;
-    const { requires: _requires, wielder: _wielder, ...keptRoll } = effect;
+    const keptRoll = { ...effect };
+    delete keptRoll.requires;
+    delete keptRoll.wielder;
     return { ...blankEffectForm(kind[effect.to]), ...limits, keptRoll, bonus: hitText(effect.amount) };
   }
   if (isHitChange(effect)) {

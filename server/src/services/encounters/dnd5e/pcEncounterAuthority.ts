@@ -100,10 +100,13 @@ function numbersOnBoard(board: DnD5eEncounterState, entityId: number, namesOf: P
 
 /** A running object or spell can be on a creature without a character sheet. */
 function nearbyEffects(board: DnD5eEncounterState) {
-  return board.entityStates.flatMap(({ instanceId, hidden, inReserve, inGrave, publicIdentity, displayName, privateLabel }) => {
+  const senders = board.entityStates.flatMap(({ instanceId, templateId, inGrave, inReserve, currentHp, conditions }) => {
     const outward = changesNow(board.effects, instanceId).filter(change => change.rows.some(row => "reach" in row));
-    return outward.length ? [{ instanceId, hidden, inReserve, inGrave, publicIdentity, displayName, privateLabel, outward }] : [];
+    return outward.length ? [{ instanceId, templateId, inGrave, inReserve, currentHp, conditions, outward }] : [];
   });
+  // A name in the line may come from the caster, the bearer or an earlier source.
+  return { senders, names: board.entityStates.map(({ instanceId, templateId, hidden, inReserve, inGrave, publicIdentity, displayName, displayNameSource, privateLabel }) =>
+    [instanceId, templateId, hidden, inReserve, inGrave, publicIdentity, displayName, displayNameSource, privateLabel]), formerNames: board.formerNames };
 }
 
 function lastingConditions(instance: DnD5eEntityState, now = Date.now()): PcCondition[] {

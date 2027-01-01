@@ -1,3 +1,5 @@
+import { rollText } from "shared/domain/dnd5e/rollNumbers.js";
+import { proficientCheck } from "shared/domain/encounters/dnd5e/pcRolls.js";
 import { useState } from "react";
 import type { PcClass, PcPoolId, PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
@@ -51,7 +53,7 @@ function SpellNotes({ sheet, entry, spell, choices }: Pick<Props, "sheet" | "spe
     {has("potentCantrip") && !spell.level && damage && <p>Miss or successful save · half damage only</p>}
     {has("sculpt") && magic.school === "evocation" && <p>Sculpt Spells · protect {1 + spell.level} at base level, one more per level above it</p>}
     {has("empoweredEvocation") && magic.school === "evocation" && own && damage && <p>One damage roll can add Intelligence ({modifier >= 0 && "+"}{modifier})</p>}
-    {has("spellBreaker") && /^dispel magic$/i.test(spell.name) && <p>Bonus Action · add proficiency (+{sheet.calculated.proficiency}) to your check</p>}
+    {has("spellBreaker") && /^dispel magic$/i.test(spell.name) && <p>Bonus Action · Intelligence check {rollText(proficientCheck(sheet.calculated, "int"))} with proficiency</p>}
     {has("gravePower") && magic.damage.includes("necrotic") && <p>Ignore resistance to Necrotic damage.</p>}
     {has("focused") && magic.school === "conjuration" && spell.details?.concentration && <p>Damage cannot break this concentration.</p>}
     {has("victory") && magic.castingUnit === "action" && <p>After casting · one Bonus Action weapon attack</p>}

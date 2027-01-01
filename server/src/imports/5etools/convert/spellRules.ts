@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, ANY_DAMAGE, change, defend, enchanted, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, toHit, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { rollBonus, ac, allBut, ANY_DAMAGE, change, defend, enchanted, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, toHit, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
@@ -128,7 +128,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(43200), ...impose("charmed"), ...remind("The charm ends early only if you or your allies damage the target.") },
   },
   "Bane": {
-    effect: { duration: minutes(1), ...change(toHit("-1d4")), ...remind("Subtract 1d4 from saves.") },
+    effect: { duration: minutes(1), ...change(toHit("-1d4"), rollBonus("save", "-1d4")) },
   },
   "Banishing Smite": {
     effect: { duration: minutes(1), ...impose("incapacitated"), ...remind("The save is only for a target left with 50 HP or fewer."), afterwards: RETURNS },
@@ -186,7 +186,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Subtract d4 from incoming attacks.") },
   },
   "Bless": {
-    effect: { duration: minutes(1), ...change(toHit("1d4")), ...remind("Add 1d4 to saves.") },
+    effect: { duration: minutes(1), ...change(toHit("1d4"), rollBonus("save", "1d4")) },
   },
   "Blight": {
     note: "A Plant creature fails at once.",
@@ -612,7 +612,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Enthrall": {
-    effect: { duration: minutes(1), ...remind("-10 to Wisdom (Perception) checks and Passive Perception.") },
+    effect: { duration: minutes(1), ...change(rollBonus("check", -10, { only: { skills: ["perception"] } })) },
   },
   "Etherealness": {
     effect: { duration: minutes(480), afterwards: "The travelers return where they are. In an occupied space, move one to the nearest free space: it takes Force damage equal to twice the feet moved.", ...remind("From slot 8, up to three willing creatures including you per slot level above 7, all within 10 feet.") },
@@ -848,7 +848,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   },
   "Guidance": {
     effect: { duration: minutes(1), ...remind("Add 1d4 to ability checks using the chosen skill.") },
-    variants: SKILLS.map(name => ({ name, rules: remind(`Add 1d4 to ability checks using ${name}.`) })),
+    variants: SKILLS.map(name => ({ name, rules: { ...change(rollBonus("check", "1d4", { only: { skills: [name.toLowerCase() as Lowercase<typeof name>] } })), reminders: [] } })),
   },
   "Guiding Bolt": {
     effect: { duration: next("source", "end"), ...remind("Spend advantage on the next attack against this target.") },
@@ -1126,7 +1126,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1440), ...defend({ immune: ["psychic"], conditionImmune: ["charmed"] }), ...remind("No magic can read, locate, observe or control the target.") },
   },
   "Mind Sliver": {
-    effect: { duration: next("source", "end"), ...remind("Spend the d4 penalty on the next save.") },
+    effect: { duration: next("source", "end"), ...change(rollBonus("save", "-1d4", { when: "on the next save" })), ...remind("End after the next save.") },
   },
   "Mind Spike": {
     effect: { duration: minutes(60), ...remind("The caster knows the target's location on the same plane. It can't hide from the caster and gains nothing from being Invisible against them.") },
@@ -1215,7 +1215,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Pass without Trace": {
-    effect: { duration: minutes(60), ...remind("You and chosen creatures within 30 feet have +10 to Stealth checks and leave no tracks.") },
+    effect: { duration: minutes(60), ...change(rollBonus("check", 10, { only: { skills: ["stealth"] }, reach: 30 })), ...remind("You and chosen creatures within 30 feet leave no tracks.") },
   },
   "Passwall": {
     effect: { duration: minutes(60), ...remind("When the passage closes, creatures and objects inside are ejected safely to the nearest free space.") },
@@ -1400,6 +1400,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...remind("Up to eight Medium or smaller creatures. No attacks or effects cross the portal; occupants see out."), afterwards: "Whoever is inside drops out." },
   },
   "Sacred Flame": {
+    ignoreCover: true,
     note: "Half and Three-Quarters Cover don't help the save.",
   },
   "Sanctuary": {
@@ -1503,7 +1504,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Slow": {
-    effect: { duration: minutes(1), ...repeat("wis"), ...change(ac(-2)), ...remind("Speed halved, -2 on Dexterity saves, no Reactions, an action or a Bonus Action but not both, only one attack when taking the Attack action, 25% chance a Somatic spell fails.") },
+    effect: { duration: minutes(1), ...repeat("wis"), ...change(ac(-2), rollBonus("save", -2, { only: { abilities: ["dex"] } })), ...remind("Speed halved, no Reactions, an action or a Bonus Action but not both, only one attack when taking the Attack action, 25% chance a Somatic spell fails.") },
   },
   "Sorcerous Burst": {
     note: "Each 8 adds another d8, up to your spellcasting modifier in all.",
@@ -1659,7 +1660,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Synaptic Static": {
-    effect: { duration: minutes(1), ...repeat("int"), ...remind("Apply d6 penalty on attacks, ability checks and concentration saves.") },
+    effect: { duration: minutes(1), ...repeat("int"), ...change(toHit("-1d6"), rollBonus("check", "-1d6"), rollBonus("save", "-1d6", { only: { purpose: "concentration" } })) },
   },
   "Tasha's Bubbling Cauldron": {
     effect: { duration: minutes(10), ...remind("Immobile. A Bonus Action by you or an ally withdraws one potion; spellcasting modifier potions (minimum 1), the last ends the spell. Unused potions vanish if recast.") },
@@ -1794,7 +1795,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("Blocks sight; each foot through it costs 4. The later damage is Slashing, at most once per turn.") },
   },
   "Warding Bond": {
-    effect: { duration: minutes(60), ...defend({ resist: allBut() }, ac(1)), ...remind("The target has +1 on saves, and you take the same damage it takes. Ends if you drop to 0 HP, you separate over 60 feet or it is recast on either of you.") },
+    effect: { duration: minutes(60), ...defend({ resist: allBut() }, ac(1), rollBonus("save", 1)), ...remind("You take the same damage it takes. Ends if you drop to 0 HP, you separate over 60 feet or it is recast on either of you.") },
   },
   "Water Breathing": {
     effect: { duration: minutes(1440), ...remind("Breathes underwater and keeps normal breathing.") },
@@ -1915,5 +1916,6 @@ export function spellCastOf(spell: Record<string, unknown>): SpellCast {
   const { steps: correction, note } = rule;
   const steps = correction && spell.page === correction.page && isDeepStrictEqual(derived.steps, correction.from) && printsAdded(correction, spell)
     ? correction.to : derived.steps;
+  if (rule.ignoreCover) for (const step of steps) if (step.test?.kind === "save") step.test.ignoreCover = true;
   return { ...derived, steps, ...(note !== undefined && { note }) };
 }

@@ -1,4 +1,4 @@
-import { ac, allBut, ANY_DAMAGE, change, defend, extra, growing, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { cover, rollBonus, ac, allBut, ANY_DAMAGE, change, defend, extra, growing, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,
@@ -66,8 +66,8 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(1440) },
       variants: [
-        { name: "Coming of Age", rules: { ...remind("Can add 1d4 to ability checks. Works once in a lifetime.") } },
-        { name: "Dedication", rules: { ...remind("Can add 1d4 to saves. Works once in a lifetime.") } },
+        { name: "Coming of Age", rules: { ...change(rollBonus("check", "1d4")), ...remind("Works once in a lifetime.") } },
+        { name: "Dedication", rules: { ...change(rollBonus("save", "1d4")), ...remind("Works once in a lifetime.") } },
         { name: "Funeral Rite", rules: { duration: minutes(10080), ...remind("The corpse can't become Undead except by Wish.") } },
         { name: "Wedding", rules: { duration: minutes(10080), ...change(ac(2, { when: "within 30 feet of the other" })), ...remind("Again only after being widowed.") } },
       ],
@@ -412,7 +412,10 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     },
     "Skill Empowerment": {
       effect: { duration: minutes(60), ...remind("Double the Proficiency Bonus on checks with the chosen skill.") },
-      variants: choices(SKILLS, skill => `Doubles its Proficiency Bonus on checks with ${skill}. Needs proficiency that nothing else doubles.`),
+      variants: SKILLS.map(name => ({ name, rules: {
+        ...change(rollBonus("check", { of: "proficiency" }, { only: { skills: [name.toLowerCase() as Lowercase<typeof name>], proficient: true } })),
+        ...remind("Needs proficiency that nothing else doubles."),
+      } })),
     },
     "Skywrite": {
       effect: { duration: minutes(60), ...remind("Up to ten words in the sky. Strong wind can end it.") },
@@ -675,7 +678,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(60), ...remind("Once, for its own attack roll, check or save, or an attack roll against it: roll another d20 and choose which counts. That ends the spell on it.") },
     },
     "Gift of Alacrity": {
-      effect: { duration: minutes(480), ...remind("Add 1d8 to Initiative rolls.") },
+      effect: { duration: minutes(480), ...change(rollBonus("initiative", "1d8")) },
     },
     // The pull is over at once.
     "Gravity Fissure": {
@@ -805,7 +808,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("Blindsight 30 feet and Fly Speed 60 feet. The 60-foot cone comes at the cast and by a Bonus Action later.") },
     },
     "Fizban's Platinum Shield": {
-      effect: { duration: minutes(1), ...defend({ resist: ["acid", "cold", "fire", "lightning", "poison"] }, ac(2, { group: "cover" })), ...remind("Half Cover; on Dexterity saves for half damage, none on a success and half on a failure. A Bonus Action passes the field to somebody else, at most 60 feet from it.") },
+      effect: { duration: minutes(1), ...defend({ resist: ["acid", "cold", "fire", "lightning", "poison"] }, ...cover(2)), ...remind("Half Cover; on Dexterity saves for half damage, none on a success and half on a failure. A Bonus Action passes the field to somebody else, at most 60 feet from it.") },
     },
     "Nathair's Mischief": {
       // The d4 picks one of the three, or the ground.
@@ -937,7 +940,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["action"], always(creatures(1), heal({ ...dice(4, 10), modifier: true })))],
       },
-      effect: { duration: minutes(1), ...change(ac(2, { group: "cover" })), ...remind("Dim Light within 20 feet; there you and allies have Half Cover and resist Cold, Lightning and Radiant. Either ends the spell: a Reaction to succeed on a failed save against Frightened, Grappled or Restrained, or the healing as a Magic action for one in the area.") },
+      effect: { duration: minutes(1), ...change(...cover(2, 20)), ...remind("Dim Light within 20 feet; there you and allies have Half Cover and resist Cold, Lightning and Radiant. Either ends the spell: a Reaction to succeed on a failed save against Frightened, Grappled or Restrained, or the healing as a Magic action for one in the area.") },
     },
     "Backlash": {
       note: "You take 4d6 + your spellcasting modifier less, plus 1d6 per slot level above 4. The save is only for a creature in range that dealt the damage.",
@@ -1009,7 +1012,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(1), ...remind("20-foot radius of magical Darkness. At your turn start it moves 10 feet away from you. A creature is tested at most once per turn, also when it moves onto them. Strong wind ends it. As a Circle spell it lasts until dispelled, without Concentration.") },
       variants: [
-        { name: "Shaken", rules: { duration: next("target", "end"), ...own, ...remind("Subtract 1d6 from saves.") } },
+        { name: "Shaken", rules: { duration: next("target", "end"), ...own, ...change(rollBonus("save", "-1d6")) } },
       ],
     },
     "Elminster's Effulgent Spheres": {
@@ -1029,7 +1032,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held, on(["bonusAction"], attack("ranged", damage("landed", { ...dice(4, 10), modifier: true }, "force", "radiant")))],
         to: [held, on(["cast", "bonusAction"], attack("ranged", damage("landed", { ...dice(4, 10), modifier: true }, "force", "radiant")))],
       },
-      effect: { duration: minutes(1), ...change(ac(5, { group: "cover" })), ...remind("Three-Quarters Cover, Bright Light 5 feet and Dim 5 more. The bolt reaches 120 feet. If you save against a spell of at most level 7 without an area and aimed at you alone, a Reaction makes its caster save against it, by their own DC.") },
+      effect: { duration: minutes(1), ...change(...cover(5)), ...remind("Three-Quarters Cover, Bright Light 5 feet and Dim 5 more. The bolt reaches 120 feet. If you save against a spell of at most level 7 without an area and aimed at you alone, a Reaction makes its caster save against it, by their own DC.") },
     },
     "Simbul's Synostodweomer": {
       steps: {
@@ -1735,7 +1738,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [always(self, tempHp({ flat: { base: 10 } }), effect("always"))],
       },
-      effect: { duration: minutes(1), ...defend({ conditionImmune: ["paralyzed", "restrained"] }, ac(2)), ...remind("Large, Speed 10 feet that nothing reduces and Difficult Terrain doesn't slow. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spells: save DC +1 and Advantage on attack rolls.") },
+      effect: { duration: minutes(1), ...defend({ conditionImmune: ["paralyzed", "restrained"] }, ac(2), rollBonus("dc", 1, { only: { purpose: "druid" } })), ...remind("Large, Speed 10 feet that nothing reduces and Difficult Terrain doesn't slow. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spell attacks have Advantage.") },
     },
     "Upheaval": {
       // The ground stays difficult.

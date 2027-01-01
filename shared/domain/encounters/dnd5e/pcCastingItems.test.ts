@@ -173,3 +173,10 @@ test("without a sample spell the class DC still includes its focus, its own type
   build.spellSources.push({ id: "list" as PcSpellSourceId, origin: druid.origin, classId: druid.id, spells: [], dcOverride: 18 });
   expect(classDc(build, calculated, druid, "wis")).toBe(19);
 });
+
+test("copies of one linked focus add its DC once even after a rename", () => {
+  const focusOne = focus("grimoire");
+  const { spells } = result([caster("Wizard", 45)], [focusOne, { ...focusOne, rowId: "copy", name: "Second copy" }]);
+  expect(spells[0].dc).toBe(15);
+  expect(spells[0].dcCard?.lost).toMatchObject([{ source: "Second copy" }]);
+});

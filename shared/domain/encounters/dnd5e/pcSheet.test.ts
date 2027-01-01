@@ -564,8 +564,8 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
   test("the 2014 Alert adds +5 once beside the player's adjustment", () => {
     const phb = owner("alert-phb", ['effect.change={"kind":"add","to":"initiative","amount":5,"rule":"alert"}']);
     const initiative = calculate(build([phb, owner("copy", ['effect.change={"kind":"add","to":"initiative","amount":5,"rule":"alert"}'])], { initiative: { adjustment: 1 } })).initiative;
-    expect(initiative).toMatchObject({ rank: "none", granted: 5, adjustment: 1, derived: 8, total: 8 });
-    expect(calculate(build([phb, alert])).initiative).toMatchObject({ rank: "proficient", granted: 5, total: 9 });
+    expect(initiative).toMatchObject({ rank: "none", card: { counts: [{ amount: 5 }] }, adjustment: 1, derived: 8, total: 8 });
+    expect(calculate(build([phb, alert])).initiative).toMatchObject({ rank: "proficient", card: { counts: [{ amount: 5 }] }, total: 9 });
   });
 
   const aura = (id: string, catalogId: number) => owner(id, ['effect.change={"kind":"add","to":"save","amount":{"atLeast":1,"of":"cha"},"rule":"aura"}'], { source: { name: id, catalogId, applied: ['effect.change={"kind":"add","to":"save","amount":{"atLeast":1,"of":"cha"},"rule":"aura"}'] } });
@@ -574,15 +574,15 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
 
   test("one printed bonus counts once across two printings, different ones add up, and the player's own values stay theirs", () => {
     const two = calculate(build([aura("2014", 3), aura("2024", 4)]), [], charming).saves.wis;
-    expect(two).toMatchObject({ granted: 3, grantedBy: [{ source: "2014", amount: 3 }] });
+    expect(two).toMatchObject({ card: { counts: [{ source: "2014", amount: 3 }] } });
     const other = calculate(build([aura("2024", 4), owner("Might", ['effect.change={"kind":"add","to":"save","amount":2,"only":{"abilities":["wis"]},"rule":"might"}'])]), [], charming).saves;
-    expect(other.wis).toMatchObject({ granted: 5 });
-    expect(other.str).toMatchObject({ granted: 3 });
+    expect(other.wis.card.total - other.wis.card.own).toBe(5);
+    expect(other.str.card.total - other.str.card.own).toBe(3);
     const typed = build([aura("2024", 4)], { saves: { wis: { adjustment: 1 }, str: { totalOverride: 9 } } });
     const { saves } = calculate(typed, [], charming);
-    expect(saves.wis).toMatchObject({ adjustment: 1, granted: 3, total: two.derived + 1 });
-    expect(saves.str).toMatchObject({ granted: 3, total: 9 });
-    expect(calculate(build([])).saves.wis.granted).toBeUndefined();
+    expect(saves.wis).toMatchObject({ adjustment: 1, card: { counts: [{ amount: 3 }] }, total: two.derived + 1 });
+    expect(saves.str).toMatchObject({ card: { counts: [] }, total: 9 });
+    expect(calculate(build([])).saves.wis.card.counts).toEqual([]);
   });
 
   test("the larger half counts alongside the Sentinel aura", () => {
@@ -595,7 +595,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     const skilled = calculate(build([athlete], { classes: level(7), skills: { stealth: { rank: "proficient" } } }));
     expect(skilled.skills.stealth).toMatchObject({ rank: "proficient", proficiency: 3 });
     const watched = calculate(build([jack, athlete, owner("sentinel", ['effect.change={"kind":"add","to":"initiative","amount":{"of":"proficiency"},"reach":10,"rule":"aura-of-the-sentinel"}'])], { classes: level(7) }));
-    expect(watched.initiative).toMatchObject({ rank: "half", proficiency: 2, granted: 3 });
+    expect(watched.initiative).toMatchObject({ rank: "half", proficiency: 2, card: { counts: [{ amount: 3 }] } });
   });
 
   test("Sentinel stacks with proficiency while rank grants compete", () => {
@@ -613,7 +613,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     expect(initiative([sentinel, owner("quick", ['effect.change={"kind":"add","to":"initiative","amount":2,"rule":"quick"}'])])).toBe(5);
     const skill = owner("study", ['effect.change={"kind":"add","to":"check","amount":{"of":"proficiency"},"only":{"skills":["stealth"]},"rank":"full","rule":"study"}']);
     const stealth = (rank: "none" | "expertise") => calculate(build([skill], { classes, skills: { stealth: { rank } } })).skills.stealth;
-    expect([stealth("none").proficiency, stealth("expertise").granted, stealth("expertise").proficiency]).toEqual([3, undefined, 6]);
+    expect([stealth("none").proficiency, stealth("expertise").card.counts, stealth("expertise").proficiency]).toEqual([3, [], 6]);
   });
 
   test("Jack of All Trades: XPHB on untrained skills only, 2014 also on initiative, trained skills keep their rank", () => {

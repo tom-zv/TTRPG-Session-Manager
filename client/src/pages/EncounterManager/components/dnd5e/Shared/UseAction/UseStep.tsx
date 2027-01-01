@@ -50,7 +50,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
     if (!member) return [];
-    const save = savingThrow(member, test.ability, spell);
+    const save = savingThrow(member, test.ability, spell, false, test.ignoreCover);
     const key = JSON.stringify([index, row.target, save.card]), ticked = answers[key] ?? [];
     const choose = (keys: string[]) => setAnswers(current => ({ ...current, [key]: keys }));
     return [{ row, ...save, ticked, choose, dice: save.dice && save.card && saveDice(save.card, ticked, save.dice.keep) }];

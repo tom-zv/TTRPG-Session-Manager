@@ -1,7 +1,7 @@
 import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, toHit } from "../effectRules.js";
+import { cover, rollBonus, ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, toHit } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -123,7 +123,10 @@ const bond = (key: string, range: number, more: Pick<FeatureUse, "replaces"> = {
   key, name: "Emboldening Bond", ...own("emboldening-bond", "action"), ...more,
   note: "Willing creatures within 30 feet, you too, as many as your Proficiency Bonus. An earlier bond ends.",
   steps: [gives(some, effect)],
-  effect: { duration: minutes(10), ...change(toHit("1d4", { when: `once a turn, with another of the bond within ${range} feet` })), ...remind(`The 1d4 can go on a check or save instead. One roll a turn, while another of the bond is within ${range} feet.`) },
+  effect: { duration: minutes(10), ...change(
+    toHit("1d4", { when: `once a turn, with another of the bond within ${range} feet` }),
+    rollBonus("check", "1d4", { when: `once a turn, with another of the bond within ${range} feet` }),
+    rollBonus("save", "1d4", { when: `once a turn, with another of the bond within ${range} feet` })) },
 });
 
 const blessing = (note: string, duration: EffectDuration): FeatureUse[] => [{
@@ -282,7 +285,7 @@ export const cleric: ClassUses = {
   "subclassFeature:steps of night|cleric|phb|twilight|tce|6|tce": [onSelf("steps", "Steps of Night", own("steps-of-night", "bonus action"), minutes(1),
     "A Fly Speed equal to your walking Speed.", { note: "In Dim Light or Darkness." })],
   "subclassFeature:twilight shroud|cleric|phb|twilight|tce|17|tce": [
-    sanctuary("sanctuary-17", " Half Cover: also +2 to Dexterity saves. Allies in it have both, with +2 to AC.", { replaces: "sanctuary", ...change(ac(2, { group: "cover" })) })],
+    sanctuary("sanctuary-17", " Allies in the sphere have Half Cover too.", { replaces: "sanctuary", ...change(...cover(2, 30)) })],
 
   // ─── Discipline ───
   "subclassFeature:atonement|cleric|xphb|discipline|wow|3|wow": [{

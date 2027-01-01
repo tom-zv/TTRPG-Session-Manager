@@ -1,6 +1,10 @@
-import type { RollChange } from "shared/domain/dnd5e/statChange.js";
+import type { RollChange, ROLL_SKILLS } from "shared/domain/dnd5e/statChange.js";
 
 const trained: RollChange = { kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" };
+
+const d4 = { count: 1, sides: 4 };
+const skillDie = (rule: string, ...skills: typeof ROLL_SKILLS[number][]): RollChange[] =>
+  [{ kind: "add", to: "check", amount: d4, only: { skills }, rule }];
 
 export const FEATURE_ROLLS: Readonly<Record<string, RollChange[]>> = {
   "feat:alert|xphb": [trained],
@@ -27,4 +31,36 @@ export const FEATURE_ROLLS: Readonly<Record<string, RollChange[]>> = {
   "subclassFeature:remarkable athlete|fighter|phb|champion|phb|7|phb": [{ kind: "add", to: "check", amount: { of: "proficiency" }, rule: "remarkable-athlete", rank: "halfUp", only: { abilities: ["str", "dex", "con"] } }],
   "lineage:ibis-headed|aven|psa|psa": [{ kind: "add", to: "check", amount: { of: "proficiency" }, rule: "kefnets-blessing", rank: "halfDown", only: { abilities: ["int"] } }],
   "feat:observant|phb": [{ kind: "add", to: "check", amount: 5, rule: "observant", only: { purpose: "passive", skills: ["perception"] } }],
+  "feat:mark of detection|efa": skillDie("mark-of-detection", "investigation", "insight"),
+  "feat:mark of finding|efa": skillDie("mark-of-finding", "perception", "survival"),
+  "feat:mark of handling|efa": skillDie("mark-of-handling", "nature", "animal handling"),
+  "feat:mark of healing|efa": skillDie("mark-of-healing", "medicine"),
+  "feat:mark of hospitality|efa": skillDie("mark-of-hospitality", "persuasion"),
+  "feat:mark of making|efa": skillDie("mark-of-making", "arcana"),
+  "feat:mark of passage|efa": skillDie("mark-of-passage", "athletics", "acrobatics"),
+  "feat:mark of scribing|efa": skillDie("mark-of-scribing", "history"),
+  "feat:mark of sentinel|efa": skillDie("mark-of-sentinel", "insight", "perception"),
+  "feat:mark of shadow|efa": skillDie("mark-of-shadow", "stealth", "performance"),
+  "feat:mark of storm|efa": skillDie("mark-of-storm", "acrobatics"),
+  "feat:mark of warding|efa": skillDie("mark-of-warding", "investigation"),
+  "feat:arcane eloquence|au": skillDie("arcane-eloquence", "deception", "intimidation", "persuasion"),
+  "feat:arcane undertaker|au": skillDie("arcane-undertaker", "history", "medicine"),
+  "lineage:mark of warding|dwarf|phb|erlw": skillDie("mark-of-warding", "investigation"),
+  "lineage:mark of shadow|elf|phb|erlw": skillDie("mark-of-shadow", "stealth", "performance"),
+  "lineage:mark of scribing|gnome|phb|erlw": skillDie("mark-of-scribing", "history"),
+  "lineage:variant; mark of detection|half-elf|phb|erlw": skillDie("mark-of-detection", "investigation", "insight"),
+  "lineage:variant; mark of storm|half-elf|phb|erlw": skillDie("mark-of-storm", "acrobatics"),
+  "lineage:variant; mark of finding|half-orc|phb|erlw": skillDie("mark-of-finding", "perception", "survival"),
+  "lineage:mark of healing|halfling|phb|erlw": skillDie("mark-of-healing", "medicine"),
+  "lineage:mark of hospitality|halfling|phb|erlw": skillDie("mark-of-hospitality", "persuasion"),
+  "lineage:mark of handling|human|phb|erlw": skillDie("mark-of-handling", "nature", "animal handling"),
+  "lineage:mark of making|human|phb|erlw": skillDie("mark-of-making", "arcana"),
+  "lineage:mark of passage|human|phb|erlw": skillDie("mark-of-passage", "athletics", "acrobatics"),
+  "lineage:mark of sentinel|human|phb|erlw": skillDie("mark-of-sentinel", "insight", "perception"),
+  "lineage:variant; mark of finding|human|phb|erlw": skillDie("mark-of-finding", "perception", "survival"),
+  "feat:watchers|rhw": [{ kind: "add", to: "check", amount: d4, when: "with the Search action" }],
+  "species:vedalken|ggr": [{ kind: "add", to: "check", amount: d4, only: { picked: "skill-1" } }],
+  "subclassFeature:avatar of battle|mystic|uathemysticclass|avatar|uathemysticclass|3|uathemysticclass": [{ kind: "add", to: "initiative", amount: 2, reach: 30 }],
+  "subclassFeature:tandem footwork|bard|xphb|dance|xphb|6|xphb": [{ kind: "add", to: "initiative", amount: { ask: "the Bardic Inspiration die" }, reach: 30, when: "when a die is spent" }],
+  "subclassFeature:adventurer's atlas|artificer|efa|cartographer|efa|3|efa": [{ kind: "add", to: "initiative", amount: d4, when: "while holding a map" }],
 };

@@ -1,7 +1,7 @@
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { Amount, UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { allBut, change, defend, grappleEndings, impose, manual, minutes, next, remind, repeat, toHit, WEAPON_DAMAGE } from "../effectRules.js";
+import { rollBonus, allBut, change, defend, grappleEndings, impose, manual, minutes, next, remind, repeat, toHit, WEAPON_DAMAGE } from "../effectRules.js";
 import { channel, HALF_LEVEL, one, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
@@ -182,7 +182,7 @@ export const paladin: ClassUses = {
     "One more attack with the Attack action on your turn. Melee weapon attacks are critical on 19 and 20.", { effect: defend({ resist: allBut() }) })],
 
   "subclassFeature:emissary of peace|paladin|phb|redemption|xge|3|xge": [{ key: "peace", name: "Emissary of Peace", ...swiftly, steps: [onSelf],
-    effect: { duration: minutes(10), ...remind("Persuasion checks: +5.") } }],
+    effect: { duration: minutes(10), ...change(rollBonus("check", 5, { only: { skills: ["persuasion"] } })) } }],
 
   "subclassFeature:protective spirit|paladin|phb|redemption|xge|15|xge": [{ key: "spirit", name: "Protective Spirit", limit: "turn",
     note: "At the end of your turn in a fight, with fewer than half your Hit Points. Not while you are Incapacitated.",

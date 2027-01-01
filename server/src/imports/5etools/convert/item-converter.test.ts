@@ -407,7 +407,7 @@ describe("printed limits on standing item effects", () => {
     ],
   }));
 
-  test("limited benefits never become modifiers, even after equipping and attuning", () => {
+  test("limited benefits keep their scope after equipping and attuning", () => {
     expect(plan.failures).toEqual([]);
     for (const equipped of [false, true]) for (const attuned of [false, true]) {
       const project = (key: string) => {
@@ -416,7 +416,7 @@ describe("printed limits on standing item effects", () => {
           rules: { effects: item.details.effects, requiresAttunement: item.requiresAttunement || undefined } }]);
       };
       const effects = (key: string) => project(key).modifiers.map(modifier => modifier.effect);
-      expect(effects("named:ioun stone of vitality|imr")).toEqual([]);
+      expect(effects("named:ioun stone of vitality|imr")).toEqual(attuned ? [{ kind: "add", to: "save", amount: 1, only: { purpose: "death" } }] : []);
       expect(effects("named:ashen band of might|icc")).toEqual(attuned ? itemHits.get("named:ashen band of might|icc") : []);
       expect(effects("named:rod|hb")).toEqual(attuned ? [{ kind: "add", to: "dc", amount: 2, only: { purpose: "spell" } }, spellAttackBonus(2)] : []);
       expect(effects("named:hazirawn|hotdq")).toEqual([
@@ -435,7 +435,11 @@ describe("printed limits on standing item effects", () => {
       expect(effects("named:staff of the spirit aegis|aud").map(e => e.kind === "defense" && e.value)).toEqual(attuned ? ["necrotic"] : []);
       expect(effects("named:staff of the spirit aegis|aitud")).toHaveLength(attuned ? 2 : 0);
       expect(effects("named:black dragon mask|hotdq")).toEqual(attuned ? [{ kind: "add", to: "ac", amount: { of: "cha" }, needs: "noArmor" }, { kind: "defense", mode: "resist", value: "acid" }] : []);
-      expect(effects("named:netherese ring of protection|pabtso")).toEqual(attuned ? [{ kind: "add", to: "save", amount: 1 }] : []);
+      expect(effects("named:netherese ring of protection|pabtso")).toEqual(attuned ? [
+        { kind: "add", to: "save", amount: 1 },
+        { kind: "add", to: "save", amount: 4, when: "against dropping or disarming" },
+        { kind: "add", to: "check", amount: 4, when: "against dropping or disarming" },
+      ] : []);
       expect(effects("specific:hammer of thunderbolts|xdmg>longsword|xphb")).toEqual(attuned ? [...weaponBonus(1)] : []);
       expect(effects("family:armor of vulnerability (bludgeoning)|xdmg")).toEqual(attuned ? [
         { kind: "defense", mode: "resist", value: "bludgeoning" },

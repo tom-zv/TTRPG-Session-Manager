@@ -797,7 +797,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     const made = await world(11);
     const pc = await made.levelTo(11);
     const save = pc.calculated.saves.dex;
-    expect(save.grantedBy).toContainEqual({ source: 'Aura of Protection', amount: 1 });
+    expect(save.card.counts).toContainEqual(expect.objectContaining({ source: 'Aura of Protection', amount: 1 }));
     const poolId = pc.build.pools.find(pool => pool.resourceKey === 'channel-divinity')!.id;
     const used = await made.change(pc, { kind: 'spendPool', poolId, amount: 2 });
     expect(remaining(used, 'channel-divinity')).toBe(1);

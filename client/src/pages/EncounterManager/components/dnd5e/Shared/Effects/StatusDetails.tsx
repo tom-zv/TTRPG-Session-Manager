@@ -24,6 +24,7 @@ import {
 } from "./causes.js";
 import { DueTag, EffectDamage } from "./EffectDamage.js";
 import { spanText, titleCase } from "./effectText.js";
+import { rollText } from "shared/domain/dnd5e/rollNumbers.js";
 import { saveTexts, type SaveText } from "../../LiveEncounter/Console/saveRows.js";
 import { LaterSteps, offeredMoments } from "../UseAction/LaterSteps.js";
 import { TrackingForm } from "./TrackingForm.js";
@@ -423,7 +424,11 @@ export function StatusDetails({ board: current, member, first, app: opened, star
   };
 
   const checks = controlsEntity(viewer, member) ? effects?.pending.filter(p => p.instanceId === instanceId) : [];
-  const checkTexts = effects && checks?.length ? saveTexts(checks, { effects, members, viewer, turnOwner: board.turnOwner }) : undefined;
+  const checkTexts = effects && checks?.length ? saveTexts(checks, { effects, members, viewer, turnOwner: board.turnOwner,
+    modifier: ({ rolls }, prompt) => {
+      const card = prompt.reason === "concentration" ? rolls?.concentration : rolls?.saves[prompt.save.ability];
+      return card && rollText(card);
+    } }) : undefined;
   const onOthers = effects?.applications.filter(app => !app.recipients.some(r => r.instanceId === instanceId) && (
     viewer.isGm ? references(app, instanceId) : app.source === instanceId && shownRecipients(board, app).length > 0)) ?? [];
   const linksHere = viewer.isGm && member.inGrave && effects?.applications.some(app => references(app, instanceId));

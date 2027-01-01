@@ -233,7 +233,7 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   }
   add("Initiative", was.initiative, now.initiative);
   // A save or skill is named when what the owners add to it changes; a training change has its own lines.
-  const owned = ({ granted = 0, rank, proficiency }: PcCalculatedModifier) => `${granted}/${rank === "half" ? proficiency : 0}`;
+  const owned = ({ card, rank, proficiency }: PcCalculatedModifier) => `${card.total - card.own}/${rank === "half" ? proficiency : 0}`;
   for (const [index, [label, modifier]] of now.modifiers.entries()) {
     const held = was.modifiers[index][1];
     if (owned(held) !== owned(modifier)) add(label, formatModifier(held.total), formatModifier(modifier.total));

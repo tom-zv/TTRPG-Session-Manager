@@ -1,3 +1,4 @@
+import type { SocketAck } from "shared/sockets/types.js";
 import type { Socket } from "socket.io-client";
 import { expect, vi } from "vitest";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -77,8 +78,11 @@ export async function scriptedEncounterClient(socket: Socket, encounterId: numbe
       const request = encounterRequest(Array.isArray(events) ? events : [events], {
         encounterId, baseVersion,
       });
-      const ack = await emitWithAck(socket, "encounter:request", request);
-      expect(ack, `${name} sent ${JSON.stringify(request)}`).toEqual({ success: true });
+      const ack = await emitWithAck(socket, "encounter:request", request) as SocketAck;
+      const roster = (Array.isArray(events) ? events : [events]).every(event => event.type === "roster");
+      expect(ack, `${name} sent ${JSON.stringify(request)}`).toEqual({
+        success: true, ...(roster && ack.success && ack.privateNotes && { privateNotes: expect.arrayContaining([expect.any(String)]) }),
+      });
     },
     /**
      * An exact HP belongs to the board it was read on. Refused for exactly that, the client waits for the newer

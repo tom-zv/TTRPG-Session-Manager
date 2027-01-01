@@ -13,6 +13,7 @@ export interface SpellRule {
   variants?: { name: string; rules: NonNullable<SpellEffect["variants"]>[number]["rules"] }[];
   bySlot?: SpellEffect["bySlot"];
   steps?: Correction;
+  ignoreCover?: true;
   /** For whoever fills in the cast: which target, roll or amount, where no step can say it. What matters afterwards is a reminder. */
   note?: string;
 }
@@ -54,4 +55,4 @@ export const SUMMON_GONE = "The summoned creature disappears. Take it off the bo
 export const RETURNS = "It returns to the space it left, or to the nearest free one.";
 
 export const SKILLS = ["Acrobatics", "Animal Handling", "Arcana", "Athletics", "Deception", "History", "Insight", "Intimidation", "Investigation",
-  "Medicine", "Nature", "Perception", "Performance", "Persuasion", "Religion", "Sleight of Hand", "Stealth", "Survival"];
+  "Medicine", "Nature", "Perception", "Performance", "Persuasion", "Religion", "Sleight of Hand", "Stealth", "Survival"] as const;

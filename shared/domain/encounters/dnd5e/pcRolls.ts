@@ -23,10 +23,10 @@ export function heldRolls({ changes = [] }: PcVitalEffects, modifiers: readonly 
     });
     return held.length ? [{ source, id, rows: held }] : [];
   });
-  for (const { effect, item, rowId } of modifiers) {
+  for (const { effect, item, rowId, featureId } of modifiers) {
     if (!isRollChange(effect) || effect.to === "dc") continue;
     const linked = items.find(row => row.rowId === rowId)?.itemId;
-    reasons.push({ source: item, id: linked ? `item:#${linked}` : `item:${item.toLowerCase()}`,
+    reasons.push({ source: item, id: featureId ? `feature:${featureId}` : linked ? `item:#${linked}` : `item:${item.trim().toLowerCase()}`,
       rows: [effect] });
   }
   return reasons.map(reason => ({ ...reason, rows: reason.rows.map(row => {
@@ -44,6 +44,11 @@ function legacyTotal(text: string): number | string {
   return /^[+-]?\d+$/.test(trimmed) && Number.isSafeInteger(number) ? number || 0 : text;
 }
 
+export function proficientCheck(sheet: PcCalculatedSheet, ability: PcAbility) {
+  return rollNumber(sheet.abilities[ability].modifier + sheet.proficiency,
+    { to: "check", ability, rank: "proficient" }, sheet.rolls, () => sheet.proficiency);
+}
+
 const RANKS: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
 
 /** Actual training and rank grants compete. Other reasons, including amounts based on proficiency, stack. */
@@ -57,8 +62,7 @@ export function calculatePcModifier(ability: PcAbility, score: number, bonus: nu
   const derived = rollNumber(own, { ...question, rank }, reasons);
   const override = typeof input.totalOverride === "string" ? legacyTotal(input.totalOverride) : input.totalOverride ?? undefined;
   const card = override === undefined ? derived : rollNumber(typeof override === "number" ? override : 0, { ...question, rank, typed: true }, reasons);
-  const grantedBy = derived.counts.flatMap(({ source, amount }) => typeof amount === "number" ? [{ source, amount }] : []);
-  return { ability, abilityModifier, rank, proficiency, adjustment, ...(grantedBy.length && { granted: derived.total - own, grantedBy }),
+  return { ability, abilityModifier, rank, proficiency, adjustment,
     conditional: input.conditional ?? [], derived: derived.total, total: override ?? derived.total, override, card,
     overrideText: typeof input.totalOverride === "string" ? input.totalOverride : undefined };
 }

@@ -1,6 +1,6 @@
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type AttackKind, type DefenseChange, type GrowingAmount, type HitAmount, type HitChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type AttackKind, type DefenseChange, type GrowingAmount, type HitAmount, type HitChange, type RollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 
 export function minutes(count: number): EffectDuration {
   return { kind: "minutes", count, anchor: "source", boundary: "start" };
@@ -22,7 +22,7 @@ export const WEAPON_DAMAGE = ["bludgeoning", "piercing", "slashing"];
 
 /** What the effect changes in numbers. Without anything, for a part that lies on somebody else. */
 export const change = (...changes: StatChange[]): Pick<EffectRules, "changes"> => ({ changes });
-export const ac = (amount: ArmorAdd["amount"], more: Pick<ArmorAdd, "when" | "group" | "needs"> = {}): ArmorAdd => ({ kind: "add", to: "ac", amount, ...more });
+export const ac = (amount: ArmorAdd["amount"], more: Pick<ArmorAdd, "when" | "group" | "needs" | "reach"> = {}): ArmorAdd => ({ kind: "add", to: "ac", amount, ...more });
 
 type HitLimit = NonNullable<HitChange["only"]>;
 type HitMore = { with?: readonly NonNullable<HitLimit["with"]>[number][]; abilities?: HitLimit["abilities"]; reach?: HitLimit["reach"] } & Pick<HitChange, "when" | "of">;
@@ -38,6 +38,12 @@ const amountOf = (amount: string | number | HitAmount): HitAmount => {
   const [count, sides] = amount.split("d").map(Number);
   return { count, sides };
 };
+export const rollBonus = (to: RollChange["to"], amount: string | HitAmount, more?: Pick<RollChange, "when" | "only" | "group" | "reach">): RollChange =>
+  ({ kind: "add", to, amount: amountOf(amount), ...more });
+export const cover = (amount: 2 | 5, reach?: number) => [
+  ac(amount, { group: "cover", ...(reach && { reach }) }),
+  rollBonus("save", amount, { group: "cover", only: { abilities: ["dex"] }, ...(reach && { reach }) }),
+];
 const changed = (to: HitChange["to"], amount: string | number | HitAmount, type: string | readonly string[] | undefined, { with: kinds, abilities, reach, ...more }: HitMore = {}): HitChange => ({
   kind: "add", to, amount: amountOf(amount), ...(typeof type === "string" ? { type } : type && { types: [...type] }),
   ...((kinds || abilities || reach) && { only: { ...(kinds && { with: [...kinds] }), ...(abilities && { abilities }), ...(reach && { reach }) } }), ...more,

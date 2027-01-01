@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
+import { rollBonus, cover, ac, allBut, change, defend, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -45,7 +45,7 @@ const guardedMind: FeatureUse = {
 const bulwark: FeatureUse = {
   key: "bulwark", name: "Bulwark of Force", timing: "bonus action", cost: { pool: "bulwark-of-force", amount: 1 },
   note: "As many within 30 feet as your Intelligence modifier, at least one. You can be one of them.",
-  steps: [gives(some, effect)], effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind("Half Cover.") },
+  steps: [gives(some, effect)], effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...change(...cover(2)) },
 };
 
 /** A maneuver costs one die. That of a hit goes into the attack's damage. */
@@ -151,7 +151,7 @@ export const fighter: ClassUses = {
     { when: ["targetTurnStart"], ...gives({ who: "affected" }, { kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 2, sides: 6 } } }) },
   ])],
   "optionalFeature:frost rune|tce": [rune("frost-rune", "Frost Rune", { timing: "bonus action",
-    effect: { duration: minutes(10), ...remind("+2 on Strength and Constitution checks and saves.") } })],
+    effect: { duration: minutes(10), ...change(rollBonus("check", 2, { only: { abilities: ["str", "con"] } }), rollBonus("save", 2, { only: { abilities: ["str", "con"] } })) } })],
   "optionalFeature:hill rune|tce": [rune("hill-rune", "Hill Rune", { timing: "bonus action", effect: { duration: minutes(1), ...defend({ resist: WEAPON_DAMAGE }) } })],
   "optionalFeature:stone rune|tce": [rune("stone-rune", "Stone Rune", { timing: "reaction", note: "When a creature you see ends its turn within 30 feet.",
     effect: { duration: minutes(1), conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }], ...repeat("wis"), ...remind("Speed 0 while Charmed.") } }, [saves("wis", one, effect)])],

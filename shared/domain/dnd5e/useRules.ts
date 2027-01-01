@@ -48,7 +48,7 @@ export type UseTargets =
  */
 export type UseTest =
   | { kind: "attack"; reach: "melee" | "ranged" }
-  | { kind: "save"; ability: UseAbility }
+  | { kind: "save"; ability: UseAbility; ignoreCover?: true }
   | { kind: "hp"; atMost: number };
 
 /** `resisted`: a miss, a successful save or more HP than the limit. Without a test everything is `always`. */
@@ -144,7 +144,7 @@ const conditions = list((value, path) => when(isStandardCondition(value), path, 
 
 const test = variants("kind", {
   attack: object({ kind: oneOf("attack"), reach: oneOf("melee", "ranged") }),
-  save: object({ kind: oneOf("save"), ability: oneOf(...USE_ABILITIES) }),
+  save: object({ kind: oneOf("save"), ability: oneOf(...USE_ABILITIES), ignoreCover: flag }),
   hp: object({ kind: oneOf("hp"), atMost: whole(1) }),
 });
 

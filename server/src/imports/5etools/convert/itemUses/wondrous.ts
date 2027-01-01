@@ -1,5 +1,5 @@
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { ac, change, defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../effectRules.js";
+import { rollBonus, ac, change, defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, on, only, save, self } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, plus, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -46,9 +46,8 @@ const guards: ItemUses = {
 };
 
 const rodsAndWands: ItemUses = {
-  "named:rod of alertness|xdmg": [use("Protective Aura", { ...action, note: `You and your allies in its light. ${dawn}`, steps: [always(self, effect("always")), always(area, effect("always", "in-the-light"))],
-    effect: { ...lasts(minutes(10), "In its 60-foot Bright Light, you and allies gain +1 AC and saves and sense Invisible creatures there. Ends if a Magic action pulls the rod out."), ...change(ac(1)),
-      variants: [part("In the light", change(ac(1, { when: "in the rod’s Bright Light" })))] } })],
+  "named:rod of alertness|xdmg": [use("Protective Aura", { ...action, note: `You and your allies in its light. ${dawn}`, steps: [always(self, effect("always"))],
+    effect: { ...lasts(minutes(10), "In its 60-foot Bright Light, you and allies sense Invisible creatures. Ends if a Magic action pulls the rod out."), ...change(ac(1, { reach: 60 }), rollBonus("save", 1, { reach: 60 })) } })],
   "named:rod of lordly might|xdmg": [
     use("Press a button", { ...bonusAction, ...runs(manual, "Record the form until the button or another is pushed. The pole reverts above 4,000 pounds or without solid anchoring.") }),
     use("Drain Life", { dc: 17, note: `After a melee hit with it. On a failed save, choose yourself below to regain half the damage. ${dawn}`, steps: [save(target, "con", damage("landed", dice(4, 6), "necrotic")), always(target, heal("byHand"))] }),

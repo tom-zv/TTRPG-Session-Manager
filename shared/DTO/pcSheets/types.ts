@@ -135,6 +135,8 @@ export interface PcModifierInput {
 
 /** One active effect of a carried item. Unequipping or unattuning the row removes it. */
 export interface PcItemModifier {
+  /** The same linked item on two rows still provides one DC bonus. */
+  itemId?: PcInventoryRow["itemId"];
   /** Restricts an active spell bonus without changing the catalog's generic effect. */
   castingItem?: PcCastingItem;
   rowId: PcInventoryRowId;
@@ -178,11 +180,6 @@ export interface PcItemSpellSource {
   spells: PcItemSpell[];
 }
 
-export interface PcGrantedBonus {
-  source: string;
-  amount: number;
-}
-
 export interface PcCalculatedModifier {
   card: import("shared/domain/dnd5e/rollNumbers.js").RollCard;
   ability: PcAbility;
@@ -190,10 +187,6 @@ export interface PcCalculatedModifier {
   rank: PcRank;
   proficiency: number;
   adjustment: number;
-  /** What accepted owners add, such as the 2014 Alert's +5 to initiative or an aura's bonus. Included in `derived`. */
-  granted?: number;
-  /** The parts of `granted` that name their owner. */
-  grantedBy?: PcGrantedBonus[];
   conditional: PcConditionalBonus[];
   derived: number;
   total: number | string;

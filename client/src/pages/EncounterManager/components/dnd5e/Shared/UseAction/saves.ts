@@ -1,6 +1,6 @@
 import type { UseAbility } from "shared/domain/dnd5e/useRules.js";
 import { creatureRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
-import { rollText, withCalls, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
+import { rollText, withCalls, withoutCover, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import type { UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -17,7 +17,7 @@ export const signed = (value: number) => `${value < 0 ? "−" : "+"}${Math.abs(v
  * when nothing is rolled.
  * Magic Resistance counts by itself against a spell alone: whether anything else is magical is the GM's to say.
  */
-export function savingThrow(member: DnD5eEntity, ability: UseAbility, spell: boolean, concentration = false): {
+export function savingThrow(member: DnD5eEntity, ability: UseAbility, spell: boolean, concentration = false, ignoreCover = false): {
   detail: string; rule?: string; dice?: D20; outcome?: UseOutcome; card?: RollCard;
 } {
   const has = (names: RegExp) => member.conditions?.some(row => names.test(row.name.trim()));
@@ -29,7 +29,8 @@ export function savingThrow(member: DnD5eEntity, ability: UseAbility, spell: boo
   const rule = [known, resists && !spell && "Magic Resistance if this is magical"].filter(Boolean).join(" · ");
   const player = member.role === "pc";
   const rolls = member.rolls ?? (!player ? creatureRolls(member, [], member.exhaustion) : undefined);
-  const card = concentration ? rolls?.concentration : rolls?.saves[ability];
+  const listed = concentration ? rolls?.concentration : rolls?.saves[ability];
+  const card = listed && ignoreCover ? withoutCover(listed) : listed;
   const detail = [player && "Player rolls", card ? `Save ${rollText(card)}` : !player && "Check the save bonus", rule].filter(Boolean).join(" · ");
   return { detail, rule, card, ...(!player && card && { dice: saveDice(card, [], keep) }) };
 }

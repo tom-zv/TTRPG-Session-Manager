@@ -1,3 +1,4 @@
+import { rollNotes } from "shared/domain/dnd5e/rollNumbers.js";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { PcCastingPayment, PcPlantGrowth, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
@@ -278,6 +279,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
           </div>
           <p>{facts}</p>
           <p>{casting}</p>
+          {spell.dcCard && <small>Save DC · {rollNotes(spell.dcCard)}</small>}
           <WizardSpellNotes sheet={sheet} spell={spell} choices={options} />
           {pcSpellRecall(sheet.build) === "active" && options.some(choice =>
             choice.payment.kind === "slot" && (poolOf(choice)?.slotLevel ?? 5) <= 4) &&

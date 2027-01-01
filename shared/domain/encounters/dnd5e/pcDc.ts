@@ -15,9 +15,9 @@ interface DcSource {
 
 /** Which item rows speak to this caster is separate from eligibility to wear the item. */
 export function pcDc({ abilities, proficiency, itemModifiers, rolls = [] }: DcNumbers, { ability, caster, override, adjustment = 0, spell, monk }: DcSource) {
-  const items: RollReason[] = itemModifiers.flatMap(({ effect, castingItem, item, rowId }) =>
+  const items: RollReason[] = itemModifiers.flatMap(({ effect, castingItem, item, itemId, featureId }) =>
     effect.kind === "add" && effect.to === "dc" && castingItemReaches(castingItem, caster)
-      ? [{ source: item, id: `item:${rowId}`, rows: [effect] }] : []);
+      ? [{ source: item, id: featureId ? `feature:${featureId}` : itemId ? `item:#${itemId}` : `item:${item.trim().toLowerCase()}`, rows: [effect] }] : []);
   const purpose = spell ? caster?.origin.name === "Druid" ? "druid" : "spell" : undefined;
   const base = override ?? 8 + proficiency + (ability ? abilities[ability].modifier : 0) + adjustment;
   return rollNumber(base, { to: "dc", ability, purpose, monk, typed: override !== undefined },

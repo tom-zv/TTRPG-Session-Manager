@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import { isHitChange, isSpellAttackBonus, validStatChanges, type HitAmount } from "shared/domain/dnd5e/statChange.js";
 import { buildItemImportPlan, type ItemImportRecord } from "./item-converter.js";
+import { itemRolls } from "./itemRolls.js";
 import { itemHits, itemHitTexts } from "./itemHits.js";
 import { createSourceFilter } from "./source-filter.js";
 
@@ -24,11 +25,28 @@ describe.skipIf(!existsSync(join(data, "items.json")))("against the text of the 
   let plan: ItemImportRecord[] | undefined;
   /** What a family makes has the family's rows, and a group only lists its members. */
   const records = () => all().filter(({ upstreamKind }) => upstreamKind !== "specific" && upstreamKind !== "group");
-  const all = () => plan ??= buildItemImportPlan(
-    { items: read("items.json"), base: read("items-base.json"), variants: read("magicvariants.json") } as Parameters<typeof buildItemImportPlan>[0], { filter: createSourceFilter({}) },
+  const imported = (includeReprinted = false) => buildItemImportPlan(
+    { items: read("items.json"), base: read("items-base.json"), variants: read("magicvariants.json") } as Parameters<typeof buildItemImportPlan>[0],
+    { filter: createSourceFilter(includeReprinted ? { includeReprinted, exclude: [] } : {}) },
   ).records;
+  const all = () => plan ??= imported();
   const textOf = ({ details }: ItemImportRecord) => (details.description ?? "").replace(/\{@\w+ ([^}|]*)[^}]*\}/g, "$1");
   const byKey = () => new Map(records().map(record => [record.importKey, record]));
+
+  test("the reviewed saves, checks, DCs and initiatives survive the import once", () => {
+    const known = new Map(imported(true).map(record => [record.importKey, record]));
+    for (const [key, rows] of itemRolls) {
+      const effects = known.get(key)?.details.effects ?? [];
+      for (const row of rows) {
+        const matches = effects.filter(effect => {
+          const held = { ...effect };
+          delete held.wielder;
+          return isDeepStrictEqual(held, row);
+        });
+        expect([key, matches.length]).toEqual([key, 1]);
+      }
+    }
+  });
 
   test("each key is a real item", () => {
     const known = byKey();

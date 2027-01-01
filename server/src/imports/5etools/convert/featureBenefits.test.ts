@@ -858,9 +858,9 @@ function sheetWith(row: PcCatalogImportRow, level: number, scores: Partial<Recor
 /** Every number the owners add to, by name. */
 function added(sheet: PcCalculatedSheet): Record<string, number> {
   const numbers = [
-    ...Object.entries(sheet.saves).map(([key, value]) => [`${key} save`, value.granted] as const),
-    ...Object.entries(sheet.skills).map(([key, value]) => [key, value.granted] as const),
-    ["initiative", sheet.initiative.granted] as const,
+    ...Object.entries(sheet.saves).map(([key, value]) => [`${key} save`, value.card.total - value.card.own] as const),
+    ...Object.entries(sheet.skills).map(([key, value]) => [key, value.card.total - value.card.own] as const),
+    ["initiative", sheet.initiative.card.total - sheet.initiative.card.own] as const,
     ["passive", sheet.passivePerception.total - 10 - Number(sheet.skills.perception.total)] as const,
   ];
   return Object.fromEntries(numbers.filter((entry): entry is readonly [string, number] => !!entry[1]));

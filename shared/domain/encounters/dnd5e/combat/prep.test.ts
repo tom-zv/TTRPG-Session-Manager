@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import { state, withExtraTurn } from "../testSupport.js";
+import { changeEffects } from "./applications.js";
+import { normalizeEffects } from "./legacyConditions.js";
 import { rollPrepHp, rollPrepInitiative } from "./prep.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
 
@@ -90,4 +92,22 @@ test("the printed bonus replaces Dexterity and the nominated member's current pe
   expect(notes[0]).toContain("8 +5 = 13");
   expect(roll("+9 with advantage")).toBe(13);
   expect(roll("Only at night")).toBeNull();
+});
+
+test("initiative rolls each signed die once and leaves a conditional amount for the GM", () => {
+  const board = normalizeRoster(state(1));
+  board.effects = changeEffects(normalizeEffects(board), board, {
+    type: "apply", source: 0, targets: [{ instanceId: 0 }], preset: { name: "Vigil", changes: [
+      { kind: "add", to: "initiative", rule: "vigil", amount: { count: 1, sides: 8 } },
+      { kind: "add", to: "check", rule: "bane", amount: { count: -1, sides: 4 } },
+      { kind: "add", to: "initiative", amount: 5, when: "in darkness" },
+    ] },
+  })!;
+  const notes: string[] = [], rolls: number[] = [];
+  const result = rollPrepInitiative(board, 0, new Map([[100, { role: "npc", dexterity: 12 }]]), "reroll",
+    sides => { rolls.push(sides); return sides; }, false, notes);
+  expect(rolls).toEqual([20, 8, 4]);
+  expect(result).toBe(25);
+  expect(notes[0]).toContain("20 +1 + 8 − 4 = 25");
+  expect(notes[0]).toContain("in darkness");
 });
