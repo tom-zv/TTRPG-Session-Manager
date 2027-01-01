@@ -13,7 +13,7 @@ import {
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
 import { changesNow, type BoardChange } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
-import { readBoardChanges } from "./boardChanges.js";
+import { grantsNearby, readBoardChanges } from "./boardChanges.js";
 import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { restoreCompanions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
@@ -99,13 +99,16 @@ function numbersOnBoard(board: DnD5eEncounterState, entityId: number, namesOf: P
 }
 
 /** A running object or spell can be on a creature without a character sheet. */
-function nearbyEffects(board: DnD5eEncounterState, namesOf: PublicNames) {
-  const names = namesOf(board);
+function nearbyEffects(board: DnD5eEncounterState, namesOf: PublicNames, pcs: ReadonlyMap<number, LockedPc>) {
   const senders = board.entityStates.flatMap(({ instanceId, templateId, inGrave, inReserve, currentHp, conditions }) => {
     const outward = changesNow(board.effects, instanceId).filter(change => change.rows.some(row => "reach" in row));
-    return outward.length ? [{ instanceId, templateId, inGrave, inReserve, currentHp, conditions, outward }] : [];
+    if (!outward.length && !grantsNearby(pcs.get(templateId)?.row.build)) return [];
+    return [{ instanceId, templateId, inGrave, inReserve, currentHp, conditions, outward }];
   });
+  // No bearer means that adding a copy or renaming a creature cannot change a neighbour's sheet.
+  if (!senders.length) return;
   // A name in the line may come from the caster, the bearer or an earlier source.
+  const names = namesOf(board);
   return { senders, names: board.entityStates.map(({ instanceId, templateId, hidden, inReserve, inGrave, publicIdentity, displayName, displayNameSource, privateLabel }) =>
     [instanceId, templateId, hidden, inReserve, inGrave, publicIdentity, displayName, displayNameSource, privateLabel, names.get(instanceId)?.name]), formerNames: board.formerNames };
 }
@@ -793,7 +796,7 @@ export class PcEncounterAuthority {
         if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden || !!instance.inReserve });
       }
     }
-    if (next && before && names && !sameJson(nearbyEffects(next, names), nearbyEffects(before, names))) {
+    if (next && before && names && !sameJson(nearbyEffects(next, names, this.pcs), nearbyEffects(before, names, this.pcs))) {
       for (const entityId of this.pcs.keys()) {
         if (!sheetChanges.some(change => change.entityId === entityId)) sheetChanges.push({ entityId, reason: "sheet" });
       }

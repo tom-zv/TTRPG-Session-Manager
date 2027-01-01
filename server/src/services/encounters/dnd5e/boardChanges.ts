@@ -10,11 +10,14 @@ import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEn
 import { readPcCombatSheets } from "src/api/pcSheets/pcSheetModel.js";
 import { pcGrantedEffects, projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { livePcAuthority, readLivePc } from "./pcEncounterAuthority.js";
-import type { PcCalculatedSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCalculatedSheet } from "shared/DTO/pcSheets/types.js";
 import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 
 type CombatSheets = Awaited<ReturnType<typeof readPcCombatSheets>>;
 type Member = DnD5eEncounterState["entityStates"][number];
+
+export const grantsNearby = (build: PcBuild | null | undefined) =>
+  !!build && !!pcGrantedEffects(build).changes?.some(reason => reason.rows.some(row => "reach" in row));
 
 /** Temporary effects belong to the bound instance. Only pre-binding characters require legacy board selection. */
 export async function activeCopies(db: SqlExecutor, board: DnD5eEncounterState, sheets: CombatSheets) {
@@ -74,10 +77,7 @@ export async function readBoard(db: SqlExecutor, board: DnD5eEncounterState, vie
   const ids = [...new Set(visible.filter(member => profiles.get(member.templateId)?.role === "pc").map(member => member.templateId))];
   const held = await readPcCombatSheets(db, ids);
   // A private sheet already has its own inputs. Only project other sheets that can send a line.
-  const needed = projectingSheet ? ids.filter(id => {
-    const build = held.get(id)?.build;
-    return build && pcGrantedEffects(build).changes?.some(reason => reason.rows.some(row => "reach" in row));
-  }) : ids;
+  const needed = projectingSheet ? ids.filter(id => grantsNearby(held.get(id)?.build)) : ids;
   const rules = await getDamageRules(needed, db);
   const active = await activeCopies(db, board, held);
   const gear = await readRowsWithRulesByEntity(db, needed, { isGm: true, campaignId: viewer.campaignId });
