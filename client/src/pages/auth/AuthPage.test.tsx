@@ -218,12 +218,12 @@ async function register() {
   await submitRegistration();
 }
 
-async function submitRegistration() {
+async function submitRegistration(password = "secret") {
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Username"), "newbie");
   await user.type(screen.getByLabelText("Email"), "newbie@example.test");
-  await user.type(screen.getByLabelText("Password"), "secret");
-  await user.type(screen.getByLabelText("Confirm Password"), "secret");
+  await user.type(screen.getByLabelText("Password"), password);
+  await user.type(screen.getByLabelText("Confirm Password"), password);
   await user.click(screen.getByRole("button", { name: "Register" }));
 }
 
@@ -283,6 +283,17 @@ test("registering signs the player in and opens Home, with no role choice offere
     { invitation: "the-code", username: "newbie", email: "newbie@example.test", password: "secret" },
     { username: "newbie", password: "secret" },
   ]);
+});
+
+test("a password below 6 characters is refused in the form, which says the minimum and sends nothing", async () => {
+  let sent = 0;
+  server.use(http.post("/api/auth/register", () => { sent += 1; return apiError(403, "Invitation expired"); }));
+  open(LINK);
+  expect(await screen.findByLabelText("Password")).toHaveAccessibleDescription("At least 6 characters.");
+  await submitRegistration("12345");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Password must be at least 6 characters");
+  expect(screen.getByRole("button", { name: "Register" })).toBeEnabled();
+  expect(sent).toBe(0);
 });
 
 test("an account that was made but could not be signed in to says so and asks to log in", async () => {

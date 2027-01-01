@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import authService from "./authService.js";
 import { clearMediaCookies, setMediaCookies } from "./mediaCookies.js";
-import { ACCOUNT_LIMITS } from "shared/DTO/users/types.js";
+import { ACCOUNT_LIMITS, NEW_ACCOUNT_PASSWORD_MIN, PASSWORD_TOO_SHORT } from "shared/DTO/users/types.js";
 import { ValidationError } from "../HttpErrors.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
 import { userSessionToDTO, userToDto } from "src/api/users/userTransformer.js";
@@ -68,6 +68,7 @@ export const registerUser = async (
     }
     if (username.length > ACCOUNT_LIMITS.username) throw new ValidationError(`User name is limited to ${ACCOUNT_LIMITS.username} characters`);
     if (email.length > ACCOUNT_LIMITS.email) throw new ValidationError(`Email is limited to ${ACCOUNT_LIMITS.email} characters`);
+    if (password.length < NEW_ACCOUNT_PASSWORD_MIN) throw new ValidationError(PASSWORD_TOO_SHORT);
 
     const createdUser = await authService.registerInvitedPlayer({ username, password, email }, invitation, req.ip ?? "unknown");
 

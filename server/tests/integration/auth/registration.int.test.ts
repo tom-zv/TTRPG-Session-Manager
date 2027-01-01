@@ -175,6 +175,15 @@ test("only a GM makes, sees and revokes invitations, and only of the campaign th
   await asToken(agent.post(base), gm.token).expect(409);
 });
 
+test("a new account needs 6 characters without the spaces around them, and a refusal leaves the link usable", async () => {
+  const code = await createInvitation(gm.user, campaign.id);
+  for (const password of ["12345", "  12345  "]) {
+    const { body } = await register("short", code, { password }).expect(400);
+    expect(body).toEqual({ message: "Password must be at least 6 characters" });
+  }
+  await register("short", code, { password: "123456" }).expect(201);
+});
+
 test("a script still makes the GM's own account without an invitation", async () => {
   const user = await registerUser({ ...account("script-gm"), isGM: true });
   expect(Boolean(user.is_gm)).toBe(true);

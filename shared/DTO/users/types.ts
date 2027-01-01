@@ -8,6 +8,10 @@ export interface UserPreferencesResponse {
 /** Longer ones do not fit the account's columns. */
 export const ACCOUNT_LIMITS = { username: 32, email: 128 } as const;
 
+/** The shortest password of a new account, without spaces around it. Changing one and signing in do not ask for it. */
+export const NEW_ACCOUNT_PASSWORD_MIN = 6;
+export const PASSWORD_TOO_SHORT = `Password must be at least ${NEW_ACCOUNT_PASSWORD_MIN} characters`;
+
 /** POST /api/auth/register. The account becomes a player of the campaign the invitation is for. */
 export type UserRegistrationDTO = {
     /** The code of the GM's invitation link. */

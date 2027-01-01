@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ACCOUNT_LIMITS } from 'shared/DTO/users/types.js';
+import { ACCOUNT_LIMITS, NEW_ACCOUNT_PASSWORD_MIN, PASSWORD_TOO_SHORT } from 'shared/DTO/users/types.js';
 import { InvitationRefusedError, registerUser } from 'src/api/authApi.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { Button } from 'src/components/Button/Button.js';
@@ -31,6 +31,12 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ invitation, onRefused, onRe
     // Validation
     if (!username || !password || !email) {
       setError('Please fill in all required fields');
+      return;
+    }
+
+    // The server counts it without the spaces around it.
+    if (password.trim().length < NEW_ACCOUNT_PASSWORD_MIN) {
+      setError(PASSWORD_TOO_SHORT);
       return;
     }
 
@@ -98,11 +104,13 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ invitation, onRefused, onRe
             id="password"
             type="password"
             autoComplete="new-password"
+            aria-describedby="passwordHint"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={isLoading}
             required
           />
+          <p id="passwordHint" className={styles.hint}>At least {NEW_ACCOUNT_PASSWORD_MIN} characters.</p>
         </div>
         <div className={styles.field}>
           <label htmlFor="confirmPassword">Confirm Password</label>

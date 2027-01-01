@@ -81,6 +81,12 @@ section > .intro {
   font-weight: var(--fw-medium);
 }
 
+.hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
 .submit {
   width: 100%;
   margin-top: var(--spacing-xs);
