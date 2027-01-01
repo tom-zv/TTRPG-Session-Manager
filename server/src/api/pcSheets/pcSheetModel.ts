@@ -406,3 +406,11 @@ export async function readRangerPrintings(db: SqlExecutor) {
     step: byKey.get(spells.step), olderStep: byKey.get(spells.olderStep),
   };
 }
+
+/** A missing or null build has no classes to compare. */
+export async function storedCharacterIds(db: SqlExecutor): Promise<number[]> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    "SELECT entity_id FROM dnd5e.pc_sheets WHERE build IS NOT NULL ORDER BY entity_id"
+  );
+  return rows.map(row => Number(row.entity_id));
+}
