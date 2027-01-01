@@ -17,11 +17,12 @@ interface FileScanButtonProps {
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-/**
- * "Scan: 3 files added, 1 file moved, 1 file removed." A removal also removes the file from its
- * collections; a moved file stays in them.
- */
-const describeScan = (result: Partial<ScanResult> = {}): string => {
+function preview(lines: string[], total: number): string {
+  const rest = total - lines.length;
+  return lines.join("\n") + (rest > 0 ? ` and ${rest} more` : "");
+}
+
+const describeScan = (result: ScanResult): string => {
   const parts = [
     result.filesAdded ? `${count(result.filesAdded, "file")} added` : "",
     result.filesMoved ? `${count(result.filesMoved, "file")} moved` : "",
@@ -31,11 +32,12 @@ const describeScan = (result: Partial<ScanResult> = {}): string => {
     result.skipped?.length ? `${count(result.skipped.length, "file")} skipped (path too long)` : "",
   ].filter(Boolean);
   const kept = result.missing?.fileIds.length ?? 0;
-  if (kept) {
-    const changes = parts.length ? `${parts.join(", ")}. ` : "";
-    return `Scan: ${changes}${count(kept, "missing file")} ${kept === 1 ? "was" : "were"} kept.`;
-  }
-  return parts.length > 0 ? `Scan: ${parts.join(", ")}.` : "Scan: the library is up to date.";
+  const summary = parts.length ? `${parts.join(", ")}.` : "";
+  const retained = kept ? `${count(kept, "missing file")} ${kept === 1 ? "was" : "were"} kept.` : "";
+  const changes = [summary, retained].filter(Boolean).join(" ");
+  const moved = result.movedExamples?.map(({ name, from, to }) => `“${name}” (${from} → ${to})`);
+  const details = moved?.length ? `\n${preview(moved, result.filesMoved)}` : "";
+  return `Scan: ${changes || "the library is up to date."}${details}`;
 };
 
 const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
@@ -92,6 +94,7 @@ interface MissingFilesDialogProps {
 
 export function MissingFilesDialog({ missing, onClose, remove }: MissingFilesDialogProps) {
   const n = missing.fileIds.length;
+  const files = missing.examples.map(({ name, path }) => `“${name}” (${path})`);
   const uses = [
     missing.collections && count(missing.collections, "collection"),
     missing.macros && count(missing.macros, "macro"),
@@ -103,12 +106,10 @@ export function MissingFilesDialog({ missing, onClose, remove }: MissingFilesDia
       title={`${count(n, "file")} ${n === 1 ? "is" : "are"} missing`}
       message={
         <>
-          {n === 1 ? "It is" : "They are"} used in {uses}.{" "}
-          {n === 1
-            ? "Keep it if it will come back. Its place and volume will stay."
-            : "Keep them if they will come back. Their places and volumes will stay."}
-          <br />
-          Removal is permanent across all playlists, scenes, soundboards and macros.
+          <span className={styles.missingFiles}>{preview(files, n)}</span>
+          {uses && <>Removal affects {uses}. Keeping the files preserves their places and volumes.<br /></>}
+          {n === 1 ? "Keep it if it will come back." : "Keep them if they will come back."}{" "}
+          Removal is permanent and breaks {n === 1 ? "its" : "their"} links in Notes.
         </>
       }
       cancelLabel="Keep"

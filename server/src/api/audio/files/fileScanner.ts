@@ -24,6 +24,8 @@ import { ConflictError } from "src/api/HttpErrors.js";
 import libraryLockModel from "src/api/audio/libraryLockModel.js";
 import { PoolConnection } from "mysql2/promise";
 
+const SCAN_EXAMPLE_LIMIT = 3;
+
 interface ExistingFileInfo extends AudioFileDB {
   found?: boolean;
 }
@@ -120,21 +122,16 @@ async function scanLibrary(removeMissingFileIds?: number[]): Promise<ScanResult>
       await fileModel.moveAudioFile(file.id, target.rel_path!, target.folder_id, connection);
     }
 
-    const unmatched = missingFiles.filter(file => !movedRows.has(file));
-    const confirmed = removeMissingFileIds && new Set(removeMissingFileIds);
-    const { used, collections, macros } = await fileModel.getFileUsage(
-      unmatched.filter(file => !confirmed?.has(file.id)).map(file => file.id), connection,
-    );
+    const confirmed = new Set(removeMissingFileIds);
+    const kept = missingFiles.filter(file => !movedRows.has(file) && !confirmed.has(file.id));
+    const filesToDelete = missingFiles.filter(file => !movedRows.has(file) && confirmed.has(file.id));
+    const fileIds = kept.map(file => file.id);
+    const usage = await fileModel.getFileUsage(fileIds, connection);
 
     // Folder deletion cascades to children. Protect every missing ancestor of a retained row.
     const missingFolders = new Map(Array.from(pathToExistingFolderMap.values())
       .filter(folder => !folder.found).map(folder => [folder.id, folder]));
-    const filesToDelete: number[] = [];
-    for (const file of unmatched) {
-      if (confirmed ? confirmed.has(file.id) : !used.has(file.id)) {
-        filesToDelete.push(file.id);
-        continue;
-      }
+    for (const file of kept) {
       let folder = missingFolders.get(file.folder_id);
       while (folder) {
         missingFolders.delete(folder.id);
@@ -142,12 +139,24 @@ async function scanLibrary(removeMissingFileIds?: number[]): Promise<ScanResult>
       }
     }
 
-    const { deletedCount: filesDeleted, deletedFileIds } = await fileModel.deleteLibraryFiles(filesToDelete, connection);
+    const { deletedCount: filesDeleted, deletedFileIds } = await fileModel.deleteLibraryFiles(
+      filesToDelete.map(file => file.id), connection,
+    );
     const { deletedCount: foldersDeleted } = await folderModel.deleteFolders([...missingFolders.keys()], connection);
 
     return {
       filesAdded, filesDeleted, deletedFileIds, filesMoved: moves.length, foldersAdded, foldersDeleted, skipped,
-      ...(used.size && { missing: { fileIds: [...used], collections, macros } }),
+      ...(moves.length && {
+        movedExamples: moves.slice(0, SCAN_EXAMPLE_LIMIT).map(({ file, target }) => ({
+          name: file.name, from: file.rel_path!, to: target.rel_path!,
+        })),
+      }),
+      ...(kept.length && {
+        missing: {
+          fileIds, ...usage,
+          examples: kept.slice(0, SCAN_EXAMPLE_LIMIT).map(file => ({ name: file.name, path: file.rel_path! })),
+        },
+      }),
     };
   }, "READ COMMITTED");
 }

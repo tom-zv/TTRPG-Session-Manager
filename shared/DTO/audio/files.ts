@@ -73,12 +73,20 @@ export interface ScanRequest {
 export interface ScanResult {
   filesAdded: number;
   filesDeleted: number;
-  /** Missing files kept because they are in use. Counts are distinct, including boards using a macro. */
-  missing?: { fileIds: number[]; collections: number; macros: number };
+  /** All missing files awaiting confirmation. Counts are distinct, including boards using a macro. */
+  missing?: {
+    fileIds: number[];
+    collections: number;
+    macros: number;
+    /** A short preview only. Confirmation still covers every id in fileIds. */
+    examples: { name: string; path: string }[];
+  };
   /** Only file rows removed by this scan, excluding moves. */
   deletedFileIds: number[];
   /** Rows whose file was found at a new path; they keep their id and memberships. */
   filesMoved: number;
+  /** A few matches, with both library paths so identical filenames can be told apart. */
+  movedExamples?: { name: string; from: string; to: string }[];
   foldersAdded: number;
   foldersDeleted: number;
   /** Files left out because their path is too long to store. */

@@ -467,6 +467,67 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
     }
   });
 
+  test("Scan names missing sounds and shows both paths for moves, counting the rest of each list", async () => {
+    const user = userEvent.setup();
+    serveLibrary([]);
+    const examples = ["Rain", "Wind", "Thunder"].map(name => ({ name, path: `audio/ambience/${name}.wav` }));
+    const movedExamples = ["01", "02", "03"].map(name => ({
+      name, from: `audio/music/AlbumA/${name}.wav`, to: `audio/music/AlbumB/${name}.wav`,
+    }));
+    const fileIds = [11, 12, 13, 14, 15];
+    const confirmations: unknown[] = [];
+    server.use(
+      http.post("/api/audio/files/scan", async ({ request }) => {
+        const body = await request.text();
+        if (!body) return json({
+          ...scanResult([], 4), movedExamples, missing: { fileIds, examples, collections: 2, macros: 0 },
+        } satisfies ScanResult);
+        confirmations.push(JSON.parse(body));
+        return json(scanResult(fileIds));
+      }),
+    );
+    renderWithProviders(<FolderTree />);
+    await user.click(await screen.findByRole("button", { name: /Scan library/ }));
+    const dialog = await screen.findByRole("dialog", { name: "5 files are missing" });
+    expect(dialog).toHaveTextContent(/“Rain”.*“Wind”.*“Thunder”.*and 2 more/);
+    expect(dialog).toHaveTextContent("breaks their links in Notes");
+    await user.click(within(dialog).getByRole("button", { name: "Keep" }));
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("4 files moved");
+    expect(notice).toHaveTextContent("“01” (audio/music/AlbumA/01.wav → audio/music/AlbumB/01.wav)");
+    expect(notice).toHaveTextContent(/“02”.*“03”.*and 1 more/);
+    await user.click(screen.getByRole("button", { name: /Scan library/ }));
+    await user.click(await screen.findByRole("button", { name: "Remove 5 files" }));
+    await waitFor(() => expect(confirmations).toEqual([{ removeMissingFileIds: fileIds }]));
+  });
+
+  test("Scan asks about an unused file and warns about Notes without claiming collection use", async () => {
+    const user = userEvent.setup();
+    serveLibrary([initialFileUI]);
+    const scans: unknown[] = [];
+    server.use(http.post("/api/audio/files/scan", async ({ request }) => {
+      const body = await request.text();
+      scans.push(body ? JSON.parse(body) : null);
+      if (body) return json(scanResult([initialFileUI.id]));
+      return json({
+        ...scanResult([]),
+        missing: {
+          fileIds: [initialFileUI.id], collections: 0, macros: 0,
+          examples: [{ name: "Storm", path: "audio/ambience/Storm.mp3" }],
+        },
+      } satisfies ScanResult);
+    }));
+    renderWithProviders(<FolderTree />);
+    await user.click(await screen.findByRole("button", { name: /Scan library/ }));
+    const dialog = await screen.findByRole("dialog", { name: "1 file is missing" });
+    expect(dialog).toHaveTextContent("Storm");
+    expect(dialog).toHaveTextContent("breaks its links in Notes");
+    expect(dialog).not.toHaveTextContent(/collection|macro|volume|used in/i);
+    expect(scans).toEqual([null]);
+    await user.click(within(dialog).getByRole("button", { name: "Remove 1 file" }));
+    await waitFor(() => expect(scans).toEqual([null, { removeMissingFileIds: [initialFileUI.id] }]));
+  });
+
   test("Keep sends nothing and only confirmation removes a missing sound from the tree, playlist and macro", async () => {
     const user = userEvent.setup();
     const scans: unknown[] = [];
@@ -500,7 +561,11 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
         const body = await request.text();
         scans.push(body ? JSON.parse(body) : null);
         if (!body) return json({
-          ...scanResult([]), missing: { fileIds: [initialFileUI.id], collections: 1, macros: 1 },
+          ...scanResult([]),
+          missing: {
+            fileIds: [initialFileUI.id], collections: 1, macros: 1,
+            examples: [{ name: "Storm", path: "audio/ambience/Storm.mp3" }],
+          },
         });
         filePresent = false;
         return json(scanResult([initialFileUI.id]));
@@ -530,7 +595,10 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
 
     const keep = await screen.findByRole("button", { name: "Keep" });
     expect(keep).toHaveFocus();
-    expect(screen.getByRole("dialog", { name: "1 file is missing" })).toHaveTextContent("1 macro");
+    const dialog = screen.getByRole("dialog", { name: "1 file is missing" });
+    expect(dialog).toHaveTextContent("1 macro");
+    expect(dialog).toHaveTextContent("“Storm” (audio/ambience/Storm.mp3)");
+    expect(dialog).toHaveTextContent("breaks its links in Notes");
     await user.click(keep);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("playlist:Storm")).toBeVisible();

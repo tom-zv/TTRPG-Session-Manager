@@ -46,6 +46,7 @@ describe("scanning keeps the identity of moved files", () => {
     await moveAudio("music/Battle/a.wav", "music/Camp/a.wav");
     expect(await scan()).toEqual({
       filesAdded: 0, filesDeleted: 0, deletedFileIds: [], filesMoved: 1, foldersAdded: 1, foldersDeleted: 0, skipped: [],
+      movedExamples: [{ name: "a", from: "audio/music/Battle/a.wav", to: "audio/music/Camp/a.wav" }],
     });
 
     expect(await fileRows()).toEqual([
@@ -215,6 +216,11 @@ describe("a missing file in use", () => {
       missing: { collections: 3, macros: 2 },
     });
     expect(result.missing.fileIds.sort()).toEqual([layer.id, pad.id, scene.id, standalone.id, track.id].sort());
+    expect(result.missing.examples).toHaveLength(3);
+    for (const example of result.missing.examples) {
+      expect(names).toContain(example.name);
+      expect(example.path).toBe(`audio/music/Old/Deep/${example.name}.wav`);
+    }
     expect(await libraryRows()).toEqual(before);
 
     await fs.rename(aside, libraryPath("music/Old"));
@@ -235,13 +241,15 @@ describe("a missing file in use", () => {
     const members = await createPlaylist([a.id, b.id, c.id]);
     for (const file of [a, b, unused]) await fs.rm(libraryPath(`music/${file.name}.wav`));
     const result = await scan();
-    expect(result.deletedFileIds).toEqual([unused.id]);
-    expect(result.missing.fileIds.sort()).toEqual([a.id, b.id].sort());
+    expect(result.deletedFileIds).toEqual([]);
+    expect(result.missing.collections).toBe(1);
+    expect(result.missing.fileIds.sort()).toEqual([a.id, b.id, unused.id].sort());
     await writeAudio("music/b.wav");
     await fs.rm(libraryPath("music/c.wav"));
     await asToken(agent.post("/api/audio/files/scan"), token).send({ removeMissingFileIds: [a.id, "oops"] }).expect(400);
     expect(await scan(result.missing.fileIds)).toMatchObject({
-      deletedFileIds: [a.id], missing: { fileIds: [c.id], collections: 1 },
+      deletedFileIds: [a.id, unused.id].sort((left, right) => left - right),
+      missing: { fileIds: [c.id], collections: 1, examples: [{ name: c.name, path: c.rel_path }] },
     });
     expect(await members()).toEqual([{ id: b.id, position: 0 }, { id: c.id, position: 1 }]);
   });
@@ -302,13 +310,21 @@ describe("a missing built-in folder", () => {
     expect(after.sfx_macro_files).toEqual(before.sfx_macro_files);
   });
 
-  test("a missing folder with only unused files is removed with its contents", async () => {
+  test("Scan keeps an unused missing file and its folders until the GM confirms removal", async () => {
     const { scan } = await session();
     const { folders } = await libraryRows();
     await writeAudio("music/Battle/Boss/a.wav");
     await scan();
+    const before = await libraryRows();
+    const [file] = await fileRows();
     await fs.rm(libraryPath("music/Battle"), { recursive: true });
-    expect(await scan()).toMatchObject({ filesDeleted: 1, foldersAdded: 0 });
+    const result = await scan();
+    expect(result).toMatchObject({
+      filesDeleted: 0, deletedFileIds: [], foldersDeleted: 0,
+      missing: { fileIds: [file.id], collections: 0, macros: 0, examples: [{ name: "a", path: file.rel_path }] },
+    });
+    expect(await libraryRows()).toEqual(before);
+    expect(await scan(result.missing.fileIds)).toMatchObject({ filesDeleted: 1, deletedFileIds: [file.id] });
     expect(await libraryRows()).toMatchObject({ folders, files: [] });
   });
 });
