@@ -14,7 +14,7 @@ import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/o
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcMayChangeHiddenTable, pcSlotOwners, pcSlotTableChange, pcWithSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/slotTables.js";
 import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
-import { PC_INITIATE_ABILITY, pcAbilityFollowers, pcDefaultPackage, pcHeldFeatSources, pcSameListPicks, pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { PC_INITIATE_ABILITY, pcAbilityFollowers, pcDefaultPackage, pcHeldFeatSources, pcSameListPicks, pcFeatureChoiceAnswered, pcHeldPicks, PC_PICKED_CHOICES } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import {
   pcAcquireChoices, pcGrantedPackages, pcInitiateAbilities, pcExpertiseOffers, pcExpertiseSkillOf, pcDoubledSkills, pcExpertiseSkills,
 } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
@@ -725,12 +725,13 @@ function planAcquire(
       drafts: {
         // A half-answered typed training choice starts from the values it still holds, one per line.
         ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, manualKeys.has(key) ? { picks: [], text: picks.map(pick => pick.label).join("\n") } : { picks }])),
-        // A held feature's spell or weapon mastery pick given in part keeps what it holds, so the next pick completes the
-        // answer sent (12-R2, 09-R3).
+        // A held feature's answer given in part, or left short by a lost pick, keeps what it holds, so the next pick
+        // completes the answer sent (12-R2, 09-R3).
         ...Object.fromEntries(reached.flatMap(choice => {
-          const held = !item.answered && feature && (choice.kind === "spell" || isPcMasteryChoice(choice)) && !isAnswered(choice)
-            ? feature.choices.find(entry => entry.key === choice.key)?.selections : undefined;
-          return held?.length ? [[choice.key, { picks: held }]] : [];
+          const held = !item.answered && feature && (PC_PICKED_CHOICES.has(choice.kind) || isPcMasteryChoice(choice)) && !isAnswered(choice)
+            ? feature.choices.find(entry => entry.key === choice.key) : undefined;
+          const picks = held && pcHeldPicks(build, choice, held);
+          return picks?.length ? [[choice.key, { picks }]] : [];
         })),
         ...draftsFromChoices(reached, item.answered ? [] : openAbilities ? stored.filter(answer => answer.key !== PC_INITIATE_ABILITY) : stored), ...typed,
       },

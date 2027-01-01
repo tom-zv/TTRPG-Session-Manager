@@ -5,7 +5,7 @@ import { isPcOriginKind, isPcOriginText, pcAcquireOwner, pcOriginAt, pcPickAnces
 import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { isPcPrintedPairQuestion, PC_BRANCH_CHOICE, pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
-import { pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { PC_PICKED_CHOICES, pcAnswerFills, pcFeatureChoiceAnswered, pcHeldPicks } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { asiFeatId, pcAvailableLevel, pcKeptFirstMaximum, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -220,20 +220,12 @@ function heldOriginOf(build: PcBuild, option: PcCatalogOptionDetail): PcOrigin |
 /** The answers a held class, subclass, species or background stores (10-r7): `[]` until one is answered. */
 const storedAnswersOf = (build: PcBuild, option: PcCatalogOptionDetail): readonly PcFeatureChoice[] => heldOriginOf(build, option)?.choices ?? [];
 
-/** Whether a stored answer fills its choice: every weight placed, the text given, or all its picks made. */
-const fills = (choice: PcCatalogChoice, answer: PcFeatureChoice) => choice.kind === "weightedAbility"
-  ? answer.selections.length > 0 && answer.selections.length === (answer.distribution?.length ?? answer.selections.length)
-  : choice.kind === "manual" ? answer.selections.length > 0 : answer.selections.length >= choice.count;
-
 /** A stored answer as a row reads it: an increase as "DEX +2", anything else by its label. */
 const storedValues = (choice: PcCatalogChoice, answer: PcFeatureChoice) => answer.selections.map(selection => {
   if (choice.kind !== "ability" && choice.kind !== "weightedAbility") return selection.label;
   const amount = selection.weight ?? ("amount" in choice ? choice.amount : undefined);
   return amount !== undefined ? `${selection.key.toUpperCase()} +${amount}` : selection.key.toUpperCase();
 });
-
-/** The kinds a half-answered stored choice reopens with its picks: those drawn as picks in a chooser. */
-const PICKED = new Set<PcCatalogChoice["kind"]>(["skill", "proficiency", "expertise", "feat", "optionalFeature", "spell", "lineage", "variant", "catalog"]);
 
 type TypedChoice = Extract<PcCatalogChoice, { kind: "manual" }> & { training: NonNullable<Extract<PcCatalogChoice, { kind: "manual" }>["training"]> };
 const isTypedTraining = (choice: PcCatalogChoice): choice is TypedChoice => choice.kind === "manual" && choice.training !== undefined;
@@ -300,7 +292,7 @@ function recordOf(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build:
 
 const storedEntry = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCatalogChoice) => {
   const entry = storedAnswersOf(build, option).find(candidate => candidate.key === choice.key);
-  return entry && fills(choice, entry) ? { filled: entry } : { partial: entry };
+  return entry && pcAnswerFills(build, choice, entry) ? { filled: entry } : { partial: entry };
 };
 
 /**
@@ -333,8 +325,9 @@ function originPartials(option: PcCatalogOptionDetail, choices: readonly PcCatal
       const held = typedTrainingValues(option, choice, build);
       return held.length > 0 ? [[choice.key, held.map(value => ({ key: value, label: value }))] as const] : [];
     }
-    if (!PICKED.has(choice.kind) || outsideNoted(build, option, choice) || originChoiceAnswered(option, choice, build)) return [];
-    const picks = storedEntry(build, option, choice).partial?.selections ?? [];
+    if (!PC_PICKED_CHOICES.has(choice.kind) || outsideNoted(build, option, choice) || originChoiceAnswered(option, choice, build)) return [];
+    const { partial } = storedEntry(build, option, choice);
+    const picks = partial ? pcHeldPicks(build, choice, partial) : [];
     return picks.length > 0 ? [[choice.key, picks] as const] : [];
   }));
 }

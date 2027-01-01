@@ -2036,3 +2036,45 @@ describe("a pick the level lets the player replace", () => {
     expect(within(form).queryByRole("region", { name: "Replace one you know" })).toBeNull();
   });
 });
+
+describe("a feature's choice left short by a lost pick", () => {
+  const EXPERTISE: PcCatalogChoice = {
+    kind: "expertise", key: "expertise", label: "Choose Expertise", level: 3, count: 2,
+    values: ["athletics", "insight", "religion"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) })),
+  };
+  const options = () => catalogOptions().map(option => option.id === STONE_SKIN ? { ...stoneSkin, choices: [EXPERTISE] } : option);
+  const held = (picks: string[]) => {
+    const base = tracked();
+    const selections = picks.map(value => ({ key: value, label: value[0].toUpperCase() + value.slice(1) }));
+    return withClassAnswers(reprojectSheet(base, { build: {
+      ...base.build,
+      features: base.build.features.map(feature => feature.source.catalogId !== STONE_SKIN ? feature
+        : { ...feature, choices: [{ key: "expertise", rank: "expertise" as const, selections }] }),
+    } }), [{ key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "insight", label: "Insight" }] }],
+    { athletics: { rank: "expertise" }, insight: { rank: "proficient" } });
+  };
+
+  test.each([
+    ["the lost pick has left the answer", ["athletics"]],
+    ["the answer still lists an Expertise whose proficiency is gone", ["athletics", "religion"]],
+  ])("the finished level offers it again with the pick that stayed, and one more completes it: %s", async (_, picks) => {
+    const user = userEvent.setup();
+    const { recorder, stored } = renderTrack(held(picks), createFakeCatalog({ options: options() }).adapter, options());
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    expect(stop.getByRole("button", { name: "Choose Expertise" })).toHaveAccessibleDescription("To choose Athletics · 1 of 2");
+    await user.click(stop.getByRole("button", { name: "Choose Expertise" }));
+    const panel = within(stop.getByRole("region", { name: "Choose Expertise" }));
+    expect(panel.getByRole("button", { name: /^Athletics/ })).toHaveAttribute("aria-pressed", "true");
+    await user.click(panel.getByRole("button", { name: /^Insight/ }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.[0].selections).toEqual([
+      { key: "expertise", rank: "expertise", selections: [{ key: "athletics", label: "Athletics" }, { key: "insight", label: "Insight" }] },
+    ]);
+    expect(stored.sheet?.build.skills.insight).toEqual({ rank: "expertise" });
+    expect(track().getByRole("button", { name: /^Level 3/ })).not.toHaveAccessibleDescription(/open/);
+  });
+});

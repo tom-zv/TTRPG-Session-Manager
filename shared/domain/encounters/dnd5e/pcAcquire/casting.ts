@@ -1,10 +1,10 @@
-import type { PcCatalogBranch, PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSuggestion, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcOriginRef, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, type PcGrantSpell, pcSlotRank, pcSpellKey, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "../pcClassRules.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
 import { PC_LIMITS } from "../pcSheet.js";
-import { pcTypedAnswer } from "../pcTraining.js";
+import { isPcTrainingCategory, pcHoldsTraining, pcTypedAnswer, pcTypedTraining } from "../pcTraining.js";
 import { inSelected, isCastingAbilityChoice, PC_BRANCH_CHOICE, pcSelectedBranches } from "./branches.js";
 import { abilityOf, CLASS_KINDS, ownerFeature, owningClass, type PcAcquireContext, pcCatalogOrigin, pcOriginAt, pcTrainingOwners, same, selectionsOf, updateOwnerOrigin } from "./origins.js";
 
@@ -94,6 +94,30 @@ export function castingAbility(option: PcCatalogOptionDetail, selections: PcFeat
   return fixed ?? (choice && abilityOf(selectionsOf(choice, selections)[0]?.key));
 }
 
+/** The kinds answered by picks: a stored answer short of them reopens its chooser with the picks it still holds. */
+export const PC_PICKED_CHOICES = new Set<PcCatalogChoice["kind"]>(["skill", "proficiency", "expertise", "feat", "optionalFeature", "spell", "lineage", "variant", "catalog"]);
+
+/**
+ * The picks of a stored answer the character still holds. A lost option leaves the answer itself
+ * (`pcWithoutLostPicks`), but an Expertise pick stays listed after its proficiency goes, with no rank to show for it.
+ */
+export function pcHeldPicks(build: PcBuild, choice: PcCatalogChoice, answer: PcFeatureChoice): PcFeatureChoice["selections"] {
+  if (choice.kind !== "expertise" && answer.rank !== "expertise") return answer.selections;
+  return answer.selections.filter(pick => {
+    // A pick names its destination (`tool:lute`), or is one of the choice's own values, a skill where it says nothing else.
+    const typed = pcTypedTraining({ value: pick.key, category: pick.key.split(":")[0] as PcCatalogValue["category"] });
+    const value = "values" in choice ? choice.values.find(entry => typeof entry !== "number" && typeof entry !== "string" && entry.value === pick.key) : undefined;
+    const named = typeof value === "object" && "category" in value ? value.category : undefined;
+    const category = typed?.category ?? named ?? (choice.kind === "proficiency" ? undefined : "skill");
+    return category === undefined || !isPcTrainingCategory(category) || pcHoldsTraining(build, category, typed?.key ?? pick.key);
+  });
+}
+
+/** Whether a stored answer fills its choice: every weight placed, the text given, or all its picks still held. */
+export const pcAnswerFills = (build: PcBuild, choice: PcCatalogChoice, answer: PcFeatureChoice) => choice.kind === "weightedAbility"
+  ? answer.selections.length > 0 && answer.selections.length === (answer.distribution?.length ?? answer.selections.length)
+  : choice.kind === "manual" ? answer.selections.length > 0 : pcHeldPicks(build, choice, answer).length >= choice.count;
+
 /**
  * Whether a held feature's stored choice is answered. An answer to its spellcasting ability that never reached the
  * feature's own spell source (made before the answer, so without an ability) is not: it is asked again, and the
@@ -107,9 +131,9 @@ export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionD
     const texts = stored.selections.flatMap(pick => (pick.label || pick.key).split(/\r?\n/));
     return pcTypedAnswer(choice.training.kind, texts, choice.training.count).entries.length >= choice.training.count;
   }
-  if (choice.kind === "spell") return stored.selections.length >= choice.count;
   // A weapon mastery award, as its plan judges it: by the distinct offered kinds it holds (09-R3).
   if (isPcMasteryChoice(choice)) return new Set(stored.selections.map(pick => pick.key).filter(key => choice.values.some(value => value.value === key))).size >= choice.count;
+  if (!pcAnswerFills(build, choice, stored)) return false;
   if (!isCastingAbilityChoice(choice)) return true;
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
