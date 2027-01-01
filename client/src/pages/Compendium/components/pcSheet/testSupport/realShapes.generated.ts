@@ -2553,7 +2553,18 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
-   "initiative": "proficiency"
+   "changes": [
+    {
+     "row": {
+      "to": "initiative",
+      "kind": "add",
+      "rank": "full",
+      "amount": {
+       "of": "proficiency"
+      }
+     }
+    }
+   ]
   },
   "choices": [],
   "references": [],

@@ -524,7 +524,7 @@ export interface PcBuild {
    */
   jackOfAllTrades?: boolean;
   proficiencyOverride?: number;
-  /** The player's own values. Accepted owners' `effect.initiative` marks add their rank or bonus beside them (08). */
+  /** The player's own values. Granted changes add their rank or bonus beside them. */
   initiative?: PcModifierInput;
   passivePerceptionOverride?: number | null;
   /**
