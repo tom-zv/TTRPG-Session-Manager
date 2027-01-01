@@ -1,15 +1,15 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { planLevelPreparation } from "shared/domain/encounters/dnd5e/pcLevelPreparation.js";
-import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { applyPcSheetCommand, type PcCommandOptions } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { renderWithProviders, type ProviderOptions } from "src/test/render.js";
 import { PcSheetAdapterContext, type PcBuildChange, type PcCommandOutcome, type PcSheetAdapter } from "../adapter.js";
 import { PcCommandScope } from "../useCommand.js";
 import { reprojectSheet } from "./fixtures.js";
 
 /** Applies a command the way the server would, with step 01's planner, and reprojects the result. */
-export function applyLocally(sheet: PcSheet, command: PcSheetCommand): PcCommandOutcome {
-  const result = applyPcSheetCommand(sheet, command);
+export function applyLocally(sheet: PcSheet, command: PcSheetCommand, options?: PcCommandOptions): PcCommandOutcome {
+  const result = applyPcSheetCommand(sheet, command, options);
   if (!result.ok) {
     return result.issue.kind === "invalid"
       ? { kind: "invalid", issues: result.issue.issues.map(issue => ({ path: issue.field, message: issue.message })) }

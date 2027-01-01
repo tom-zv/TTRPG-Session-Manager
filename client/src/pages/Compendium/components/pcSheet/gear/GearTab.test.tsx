@@ -1532,3 +1532,67 @@ test.each([false, true])("the one damage type of a dragon's weapon is chosen in 
   }
   expect(recorder.runs.map(run => run.kind === "setDamageType" && run.damageType)).toEqual(["fire", "cold", undefined]);
 });
+
+const dragonBow = (types: string[], rest: Partial<PcInventoryRow> = {}): PcInventoryRow => ({
+  rowId: "r-bow", itemId: 12, item: { name: "Dragon Bow", source: "IRONVALE", rarity: "rare" }, name: "Dragon Bow", quantity: 1, attunement: {},
+  rules: { category: "ranged weapon", effects: types.length ? [{ kind: "add", to: "damage", amount: { count: 1, sides: 6 }, types, only: { with: ["this"] }, fixed: true }] : [] }, ...rest });
+const gmUser = { user: { id: 1, username: "gm", isGm: true, createdAt: "", lastLogin: "" } };
+
+test("no damage type is chosen while attuning splits the stack, and then it goes to the copy it was chosen for", async () => {
+  const user = userEvent.setup();
+  const answer = deferred<void>();
+  const { recorder } = renderSheet(<GearTab layout="wide" />, {
+    sheet: reprojectSheet(gearHeavyNeris, { inventory: [dragonBow(["cold", "fire"], { quantity: 2, equipped: true })] }), providers: gmUser,
+    run: async (command, current) => {
+      if (command.kind === "attune") await answer.promise;
+      return applyLocally(current, command, { splitRowId: "r-split", itemRules: new Map(["r-bow", "r-split"].map(id => [id, { attunement: { identity: id } }])) });
+    },
+  });
+  await chooseAction(user, "Dragon Bow", "Attune");
+  await user.click(screen.getByRole("checkbox", { name: /Finished a short rest/ }));
+  await user.click(screen.getByRole("button", { name: "Confirm attunement" }));
+  const choices = () => screen.getAllByRole("combobox", { name: "Damage type of Dragon Bow" });
+  await user.selectOptions(choices()[0], "Fire");
+  expect(choices()[0]).toBeDisabled();
+  await act(async () => answer.resolve());
+  await waitFor(() => expect(choices()).toHaveLength(2));
+  expect(choices().map(choice => (choice as HTMLSelectElement).value)).toEqual(["", ""]);
+
+  const held = screen.getByText("Attuned", { selector: "li li, li *" }).closest("li")!;
+  await user.selectOptions(within(held).getByRole("combobox"), "Fire");
+  expect(await within(held).findByText("Damage +1d6 Fire with this weapon")).toBeVisible();
+  expect(choices().map(choice => [choice.closest("li") === held, (choice as HTMLSelectElement).value])).toEqual([[false, ""], [true, "fire"]]);
+  expect(recorder.runs).toMatchObject([{ kind: "attune" }, { kind: "setDamageType", rowId: "r-split", damageType: "fire" }]);
+});
+
+test.each([["no type", []], ["other types", ["acid", "cold"]]])("a chosen damage type is cleared after the item was edited to have %s, and the copy can be edited again", async (_, types) => {
+  const user = userEvent.setup();
+  const sheet = reprojectSheet(gearHeavyNeris, { inventory: [dragonBow(["cold", "fire"])] });
+  // Gear also reads the sheet again when it opens.
+  let edited = false;
+  const { recorder } = renderSheet(adapter => <>
+    <GearTab layout="wide" inventoryEdit={makeInventoryEdit()} />
+    <button type="button" onClick={() => void adapter.refresh()}>Refresh</button>
+  </>, { sheet, providers: gmUser,
+    refresh: current => !edited ? undefined : reprojectSheet(current, { inventory: current.inventory.items.map(item => ({ ...item, rules: dragonBow(types).rules })) }) });
+  const choice = () => screen.queryByRole("combobox", { name: "Damage type of Dragon Bow" });
+  const clear = () => screen.queryByRole("button", { name: "Clear the damage type of Dragon Bow" });
+  await user.selectOptions(choice()!, "Fire");
+  expect(choice()).toHaveDisplayValue("Fire");
+  expect(clear()).not.toBeInTheDocument();
+
+  edited = true;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText("Fire damage was chosen, but is not offered now.")).toBeVisible();
+  expect(choice() !== null).toBe(types.length > 0);
+  await chooseAction(user, "Dragon Bow", "Edit item");
+  expect(screen.getByTitle("Catalog link and quantity stay fixed while attuned, charged or set to a damage type")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+  await user.click(clear()!);
+  await waitFor(() => expect(clear()).not.toBeInTheDocument());
+  expect(recorder.runs.at(-1)).toEqual({ kind: "setDamageType", rowId: "r-bow", expected: { inventory: expect.any(Number) } });
+  await chooseAction(user, "Dragon Bow", "Edit item");
+  expect(screen.getByRole("spinbutton", { name: "Qty" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Detach catalog link" })).toBeEnabled();
+});

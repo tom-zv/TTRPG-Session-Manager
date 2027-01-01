@@ -220,27 +220,34 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
   );
 }
 
-/** The one damage type of this copy, for an item whose copies each have their own. Nothing chosen: every hit asks for it. */
+/**
+ * The one damage type of this copy, for an item whose copies each have their own. Nothing chosen: every hit asks for it.
+ * A stored type that the item does not offer does nothing but still holds the copy, so it can always be cleared.
+ */
 function CopyDamageType({ row }: { row: PcInventoryRow }) {
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
-  const types = fixedDamageTypes(row), chosen = types.find(type => type === row.copy?.damageType) ?? "";
-  if (!types.length || !canRun(context, "setDamageType")) return null;
-  const choose = (damageType: string) => {
-    const build = (from: PcSheet): PcSheetCommand => ({ kind: "setDamageType", rowId: row.rowId, ...(damageType && { damageType }), expected: { inventory: from.inventory.revision } });
-    void command.submit(build(sheet), {
-      rebuild: build,
-      describe: () => `${row.quantity > 1 ? `One copy of ${row.name}` : row.name}: ${damageType ? `${capitalize(damageType)} damage.` : "its damage type is asked at every hit."}`,
-    });
-  };
+  const types = fixedDamageTypes(row), stored = row.copy?.damageType;
+  const stale = stored !== undefined && !types.includes(stored);
+  if ((!types.length && !stale) || !canRun(context, "setDamageType")) return null;
+  const label = row.quantity > 1 ? `One copy of ${row.name}` : row.name;
+  // Never queued behind another write: attuning or equipping out of a stack can move this choice to the other copy.
+  const choose = (damageType: string) => void command.submit(
+    { kind: "setDamageType", rowId: row.rowId, ...(damageType && { damageType }), expected: { inventory: sheet.inventory.revision } },
+    { describe: () => `${label}: ${damageType ? `${capitalize(damageType)} damage.` : "no damage type chosen."}` },
+  );
   return <div className={styles.copyType}>
-    <label className={styles.chargeField}>
+    {types.length > 0 && <label className={styles.chargeField}>
       {row.quantity > 1 ? "Damage type of one copy" : "Damage type"}
-      <select value={chosen} disabled={command.blocked} aria-label={`Damage type of ${row.name}`} onChange={event => choose(event.target.value)}>
+      <select value={stale ? "" : stored ?? ""} disabled={command.locked} aria-label={`Damage type of ${row.name}`} onChange={event => choose(event.target.value)}>
         <option value="">ask at every hit</option>
         {types.map(type => <option key={type} value={type}>{capitalize(type)}</option>)}
       </select>
-    </label>
+    </label>}
+    {stale && <div className={styles.chargeField}>
+      <span>{capitalize(stored)} damage was chosen, but is not offered now.</span>
+      <Button size="sm" disabled={command.locked} aria-label={`Clear the damage type of ${row.name}`} onClick={() => choose("")}>Clear</Button>
+    </div>}
     <CommandNote command={command} />
   </div>;
 }

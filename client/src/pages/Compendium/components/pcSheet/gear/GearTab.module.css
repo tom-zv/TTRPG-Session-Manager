@@ -1206,6 +1206,7 @@ button.coin:hover {
   .inlineForm input:not([type="checkbox"]),
   .inlineForm select,
   .copyType select,
+  .copyType button,
   .editForm button,
   .editForm input:not([type="checkbox"]),
   .editForm select,

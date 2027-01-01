@@ -352,7 +352,7 @@ export function GearRowEditor({
           (itemId !== null || row.itemId !== undefined) && (
             <span
               className={styles.linkBadgeStatic}
-              title="Catalog link and quantity stay fixed while attuned or charged"
+              title="Catalog link and quantity stay fixed while attuned, charged or set to a damage type"
             >
               <FiLink aria-hidden="true" />
               <span>{itemId === null ? "Unlinked" : linkChipText}</span>

@@ -239,14 +239,16 @@ test("a dragon's weapon keeps the type its player chose, and a change in the fig
   await choose("fire");
   seen.push(await deals());
 
-  // Ten fire damage with it, written down beside a use. Then the type is changed while the fight runs.
+  // Ten damage of the type that the sheet gives for it, written down beside a use. Then the type is changed while the fight runs.
   await t.send({ type: "setCurrentHp", values: { targetId: LIN, hp: 5 } });
-  const hit = t.use("mend", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 1 }], added: [{ kind: "damage", target: t.copy(CAPTAIN), amount: 10, damageType: "fire" }] },
+  const hit = t.use("mend", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 1 }], added: [{ kind: "damage", target: t.copy(CAPTAIN), amount: 10, damageType: await deals() }] },
     { defenses: t.plain([1, CAPTAIN]) });
   const before = (await t.member(CAPTAIN)).currentHp, operation = await t.accept(hit, t.table);
   const recorded = async () => JSON.stringify((await dnd5ePool.query("SELECT * FROM encounter_actions WHERE encounter_id = ?", [t.encounterId]))[0]);
   const record = await recorded();
-  expect([(await t.member(CAPTAIN)).currentHp, record.includes("fire")]).toEqual([before - 10, true]);
+  const portions = (JSON.parse(record) as { payload: { actionUse?: { steps: { damage: { command: { portions: unknown } }[] }[] } } }[])
+    .flatMap(({ payload }) => payload.actionUse?.steps.flatMap(step => step.damage.map(({ command }) => command.portions)) ?? []);
+  expect([(await t.member(CAPTAIN)).currentHp, portions]).toEqual([before - 10, [[{ amount: 10, damageType: "fire" }]]]);
   await choose("cold");
   seen.push(await deals());
   expect([(await t.member(CAPTAIN)).currentHp, await recorded()]).toEqual([before - 10, record]);

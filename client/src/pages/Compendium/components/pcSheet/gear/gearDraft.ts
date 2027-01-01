@@ -89,7 +89,7 @@ export function mergeGear(row: DnD5eInventoryEntry | undefined, draft: GearDraft
   const current = gearFields(row);
   const next = draftFields(draft, current);
   if (row.copy && (draft.started.quantity || next.itemId !== current.itemId || draft.started.itemId)) {
-    throw new Error("Quantity and catalog link are fixed while attuned or charged.");
+    throw new Error("Quantity and catalog link are fixed while attuned, charged or set to a damage type.");
   }
 
   const conflicts = new Set<Field>();
