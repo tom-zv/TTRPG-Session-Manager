@@ -6,7 +6,7 @@ import type { ItemEffect, ItemSpellCost, ItemSpellTiming, ItemWielder } from "sh
 type Passive = Exclude<ItemEffect, { kind: "spell" }>;
 type Review = (effect: Passive) => Passive | undefined;
 /** `weapon`: the bonus of the item's own attacks. `armor`: the bonus to Armor Class. */
-const omit = (...kinds: (Exclude<Passive["kind"], "add"> | "weapon" | "armor" | "save" | "check" | "dc" | "initiative")[]): Review => effect =>
+const omit = (...kinds: (Exclude<Passive["kind"], "add"> | "weapon" | "armor" | "save" | "check" | "dc" | "initiative" | "hpMax")[]): Review => effect =>
   kinds.includes(effect.kind !== "add" ? effect.kind : effect.to === "ac" ? "armor" : effect.to === "attack" || effect.to === "damage" ? "weapon" : effect.to) ? undefined : effect;
 const omitDefense = (mode: Extract<Passive, { kind: "defense" }>["mode"]): Review =>
   effect => effect.kind === "defense" && effect.mode === mode ? undefined : effect;

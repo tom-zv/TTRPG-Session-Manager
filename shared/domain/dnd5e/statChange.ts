@@ -95,6 +95,12 @@ export type RollChange = {
   rule?: string;
 };
 
+export type HitPointAmount = number | { ask: string } | GrowingAmount
+  /** The character's whole level. Only an item has it, and the sheet reads it. */
+  | { of: "level" };
+/** More Hit Points at full. `current`: current Hit Points rise along with it, once. What has ended takes only what is over the maximum. */
+export type HitPointChange = { kind: "add"; to: "hpMax"; amount: HitPointAmount; current?: true };
+
 /** What a magic weapon adds to the attacks made with it. */
 export const weaponBonus = (attack: number, damage = attack): HitChange[] => ([["attack", attack], ["damage", damage]] as const).flatMap(([to, amount]) =>
   amount ? [{ kind: "add" as const, to, amount, only: { with: ["this" as const] } }] : []);
@@ -102,16 +108,18 @@ export const spellAttackBonus = (amount: number): HitChange => ({ kind: "add", t
 export const isSpellAttackBonus = ({ to, only }: HitChange): boolean => to === "attack" && only?.with?.length === 1 && only.with[0] === "spell";
 
 /** What something changes about the creature that has it, for as long as it counts there. */
-export type StatChange = DefenseChange | ArmorChange | HitChange | RollChange;
+export type StatChange = DefenseChange | ArmorChange | HitChange | RollChange | HitPointChange;
 
 export const isDefenseChange = (row: { kind: string }): row is DefenseChange => row.kind === "defense";
 export const isArmorChange = (row: { kind: string; to?: unknown }): row is ArmorChange => row.to === "ac";
 export const isRollChange = (row: { kind: string; to?: unknown }): row is RollChange => ROLL_STATS.some(to => row.to === to);
 export const isHitChange = (row: { kind: string; to?: unknown }): row is HitChange => row.to === "attack" || row.to === "damage";
 
+export const isHitPointChange = (row: { kind: string; to?: unknown }): row is HitPointChange => row.to === "hpMax";
+
 export const DAMAGE_TYPE_NAMES: readonly string[] = BUILT_IN_VOCABULARY.damageType;
 
-export const STAT_CHANGE_LIMITS = { amount: 30, base: 99, text: 100, times: 20, dice: 20 } as const;
+export const STAT_CHANGE_LIMITS = { amount: 30, base: 99, text: 100, times: 20, dice: 20, hitPoints: 99 } as const;
 
 const NUMBERS: readonly unknown[] = ["proficiency", ...ABILITIES];
 type Row = Record<string, unknown>;
@@ -149,7 +157,7 @@ export function validArmorChange(row: unknown): row is ArmorChange {
 const validDice = (value: unknown) => isRow(value) && only(value, "count", "sides") && value.count !== 0
   && whole(value.count, -STAT_CHANGE_LIMITS.dice, STAT_CHANGE_LIMITS.dice) && [4, 6, 8, 10, 12, 20].includes(value.sides as number);
 
-function validHitAmount(value: unknown): boolean {
+function validHitAmount(value: unknown, points?: (value: unknown) => boolean): boolean {
   if (!isRow(value)) return validAmount(value);
   if ("count" in value) return validDice(value);
   if ("printed" in value) return only(value, "printed") && value.printed === true;
@@ -159,7 +167,7 @@ function validHitAmount(value: unknown): boolean {
   return value.steps.every((step: unknown) => {
     if (!Array.isArray(step) || step.length !== 2 || !whole(step[0], before + 1, value.by === "slot" ? 9 : 20)) return false;
     before = step[0] as number;
-    return isRow(step[1]) ? validDice(step[1]) : validAmount(step[1]);
+    return points ? points(step[1]) : isRow(step[1]) ? validDice(step[1]) : validAmount(step[1]);
   });
 }
 
@@ -196,6 +204,15 @@ export function validRollChange(row: unknown): row is RollChange {
     && oneOf(to === "save" ? ["concentration", "death"] : to === "check" ? ["passive"] : to === "dc" ? ["spell", "monk", "druid"] : [], purpose);
 }
 
+export function validHitPointChange(row: unknown): row is HitPointChange {
+  if (!isRow(row) || row.kind !== "add" || row.to !== "hpMax" || !only(row, "kind", "to", "amount", "current") || !oneOf([true], row.current)) return false;
+  const { amount } = row, points = (value: unknown) => whole(value, 1, STAT_CHANGE_LIMITS.hitPoints);
+  if (!isRow(amount)) return points(amount);
+  if ("ask" in amount) return only(amount, "ask") && isText(amount.ask);
+  if ("of" in amount) return only(amount, "of") && amount.of === "level";
+  return "by" in amount && validHitAmount(amount, points);
+}
+
 function validDefense(row: unknown): row is DefenseChange {
   if (!isRow(row) || row.kind !== "defense" || !only(row, "kind", "mode", "value")) return false;
   const { mode, value } = row;
@@ -208,7 +225,7 @@ export function validStatChanges(input: unknown): input is StatChange[] {
   if (!Array.isArray(input)) return false;
   const seen = new Set<string>();
   return Array.from(input as unknown[]).every(row => {
-    if (!validDefense(row) && !validArmorChange(row) && !validHitChange(row) && !validRollChange(row)) return false;
+    if (!validDefense(row) && !validArmorChange(row) && !validHitChange(row) && !validRollChange(row) && !validHitPointChange(row)) return false;
     const key = isDefenseChange(row) ? `${row.mode}:${row.value}` : JSON.stringify(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
     return !seen.has(key) && !!seen.add(key);
   });
@@ -298,10 +315,14 @@ export function rollChangeText({ to, amount, only: limits, when, reach, rank, pe
   return [what, value, perAttuned && "per attuned item", reach && `within ${reach} ft`, limits?.proficient && "if proficient without expertise"].filter(Boolean).join(" ") + (when ? `, ${when}` : "");
 }
 
+/** "Hit Point maximum +5", "Hit Point maximum and current Hit Points + the 2d10". */
+export const hitPointChangeText = ({ amount, current }: HitPointChange): string =>
+  `Hit Point maximum${current ? " and current Hit Points" : ""} ${typeof amount === "object" && "of" in amount ? "+ character level" : hitAmountText(amount)}`;
+
 /** One phrase for each kind of change: "AC +2", "Resistance to Cold and Fire damage", "Immunity to Frightened". */
 export function statChangeTexts(changes: readonly StatChange[] = []): string[] {
   const defenses = changes.filter(isDefenseChange);
-  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...changes.filter(isRollChange).map(rollChangeText), ...DEFENSE_MODES.flatMap(mode => {
+  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...changes.filter(isRollChange).map(rollChangeText), ...changes.filter(isHitPointChange).map(hitPointChangeText), ...DEFENSE_MODES.flatMap(mode => {
     const values = defenses.filter(row => row.mode === mode).map(row => row.value);
     if (!values.length) return [];
     return `${WORDS[mode]} ${mode === "conditionImmune" ? and.format(values.map(capitalize)) : damageText(values)}`;

@@ -40,7 +40,7 @@ import { inactiveArmor } from "./artificer/benefits.js";
 import { artificerRecovery, withDrainedSlot } from "./artificer/resources.js";
 import { pcCreatedSlots, withoutLostCreatedSlots } from "./pcSlotConversion.js";
 import {
-  pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcOwedHitPoints, pcVitalEffects,
+  pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcItemMaximum, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
 } from "./pcVitals.js";
 import { applyLiveRolls, calculatePcModifier, heldRolls } from "./pcRolls.js";
@@ -392,7 +392,8 @@ export function calculatePcSheet(
   if (conditions) applyPaladinAuras(build, conditions, effects);
   const inactiveSuit = inactiveArmor(build, play, items, effects);
   for (const { pick } of picks) if (pick.speed) (effects.speedBonus ??= []).push({ amount: pick.speed, modes: ["walk"] });
-  const bonus = pcHitPointBonus(build, build.classes, effects) + pcItemHitPoints(build, entity.abilityScores.con, scores.con);
+  const bonus = pcHitPointBonus(build, build.classes, effects) + pcItemHitPoints(build, entity.abilityScores.con, scores.con)
+    + pcItemMaximum(build, itemModifiers).reduce((sum, { amount }) => sum + amount, 0);
   const jack = pcJackOfAllTrades(build, effects);
   const attuned = items.filter(item => item.copy?.attuned).length;
   const rolls = heldRolls(effects, itemModifiers, items, { abilities: modifiers, proficiency });

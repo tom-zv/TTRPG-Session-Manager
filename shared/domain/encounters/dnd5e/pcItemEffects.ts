@@ -1,5 +1,5 @@
 import { sameJson } from "shared/domain/sameJson.js";
-import { isArmorChange, isHitChange, isRollChange } from "shared/domain/dnd5e/statChange.js";
+import { isArmorChange, isHitChange, isHitPointChange, isRollChange } from "shared/domain/dnd5e/statChange.js";
 import type { ItemEffect, ItemEffectRequirement, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemModifier, PcItemPoolId, PcItemSpell,
@@ -63,7 +63,7 @@ export function pcItemRequirement(row: PcInventoryRow, effect: ItemEffect): Item
 function applies(row: PcInventoryRow, effect: ItemEffect, build: PcItemWielder | undefined): boolean {
   if (effect.wielder && !isWielder(effect.wielder, build)) return false;
   // Attunement alone does not put armor on.
-  if (isArmorChange(effect) && !row.equipped && isWornForArmorClass(row)) return false;
+  if ((isArmorChange(effect) || isHitPointChange(effect)) && !row.equipped && isWornForArmorClass(row)) return false;
   switch (pcItemRequirement(row, effect)) {
     case "carried": return true;
     case "equipped": return row.equipped === true;

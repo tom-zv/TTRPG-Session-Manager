@@ -266,7 +266,7 @@ export function RuleFields({ rules, change, base, owner, issue }: {
 
     <RuleGroup {...group} title="Armor Class, attacks and defenses" field="changes" hint="Counted for each target while the effect lasts">
       <ArmorFields changes={changes.filter(isArmorChange)} change={next => change({ changes: list([...next, ...changes.filter(row => !isArmorChange(row))]) })} />
-      <HitFields changes={changes.filter(isHitChange)} change={next => change({ changes: list([...changes.filter(isArmorChange), ...next, ...changes.filter(isDefenseChange)]) })} />
+      <HitFields changes={changes.filter(isHitChange)} change={next => change({ changes: list([...changes.filter(isArmorChange), ...next, ...changes.filter(row => !isArmorChange(row) && !isHitChange(row))]) })} />
       <DefenseFields changes={changes.filter(isDefenseChange)} change={next => change({ changes: list([...changes.filter(row => !isDefenseChange(row)), ...next]) })} />
     </RuleGroup>
 

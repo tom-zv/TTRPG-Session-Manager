@@ -1,7 +1,7 @@
 import type { SpellRef } from "./spell.js";
 import { validateItemUses, type ItemUse } from "./itemUse.js";
 import {
-  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, validHitChange, validRollChange, type RollChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
+  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, validHitChange, validHitPointChange, validRollChange, type HitPointChange, type RollChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
 } from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
@@ -112,6 +112,8 @@ type ItemEffectRule =
   | ArmorChange
   | HitChange
   | RollChange
+  /** On whoever wears it. Without `current`: the sheet books it with the other Hit Points that the character owns. */
+  | HitPointChange
   /** `max`: a bonus raises the score no higher than this. */
   | { kind: "abilityScore"; ability: PcAbility; mode: "set" | "bonus"; value: number; max?: number }
   | DefenseChange
@@ -655,7 +657,14 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
       case undefined:
         return undefined;
       case "add": {
-        const to = choice(entry, "to", "What it changes", ["ac", "attack", "damage", "save", "check", "dc", "initiative"], prefix);
+        const to = choice(entry, "to", "What it changes", ["ac", "attack", "damage", "save", "check", "dc", "initiative", "hpMax"], prefix);
+        if (to === "hpMax") {
+          const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Hit Points", 1, STAT_CHANGE_LIMITS.hitPoints, prefix);
+          const change = { kind, to, amount };
+          if (validHitPointChange(change) && !(typeof change.amount === "object" && !("of" in change.amount))) return change;
+          if (amount !== undefined) issue(`${prefix}amount`, "This is no change of the Hit Point maximum.");
+          return undefined;
+        }
         if (to === "save" || to === "check" || to === "dc" || to === "initiative") {
           const { only, group, reach, positive, rule } = entry;
           const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Bonus", -bonusLimit, bonusLimit, prefix);

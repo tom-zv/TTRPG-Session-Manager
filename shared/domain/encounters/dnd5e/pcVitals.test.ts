@@ -66,6 +66,18 @@ describe("Maximum HP from accepted owners", () => {
   });
 });
 
+test("an item adds to maximum HP by level while it counts, and armor only while it is worn", () => {
+  const level = { kind: "add", to: "hpMax", amount: { of: "level" } } as const;
+  const armor = (more: Partial<PcInventoryRow>): PcInventoryRow => ({ rowId: "plate", name: "Plate", quantity: 1, ...more,
+    rules: { category: "heavy armor", requiresAttunement: true, effects: [{ kind: "base", to: "ac", base: 18, abilities: [] }, { kind: "add", to: "hpMax", amount: 10 }, level] } });
+  const axe: PcInventoryRow = { rowId: "axe", name: "Axe", quantity: 1, copy: { attuned: true }, rules: { requiresAttunement: true, effects: [level] } };
+  const fighter: PcBuild = { ...base, classes: [pcClass("Fighter", 5), pcClass("Wizard", 2)] };
+  const bonus = (rows: PcInventoryRow[]) => [pcMaximumBonus(fighter, 14, rows), calculatePcSheet(entity, fighter, initialPcPlayState(), rows).hp.bonus];
+  expect(bonus([armor({ equipped: true, copy: { attuned: true } }), axe])).toEqual([24, 24]);
+  expect(bonus([armor({ equipped: true }), axe])).toEqual([7, 7]);
+  expect(bonus([armor({ copy: { attuned: true } })])).toEqual([0, 0]);
+});
+
 describe("Maximum HP from items that change Constitution", () => {
   const wizard: PcBuild = { ...base, classes: [pcClass("Wizard", 5)] };
   const worn = (mode: "set" | "bonus", value: number, more: Partial<PcInventoryRow> = {}): PcInventoryRow => ({

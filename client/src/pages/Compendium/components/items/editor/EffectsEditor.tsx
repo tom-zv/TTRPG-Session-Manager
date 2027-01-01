@@ -136,6 +136,8 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
     case "spellAttack":
     case "spellDc":
       return number("bonus", "Bonus");
+    case "hitPoints":
+      return number("value", "Hit Points", form.byLevel ? "the character's level" : undefined);
     case "abilityScore":
       return (
         <>

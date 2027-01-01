@@ -11,7 +11,7 @@ import { pcAvailableLevel, pcCoveredLevels, pcOwesRoll, pcTotalLevel, pcWithFirs
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
 import { classPrintings, demonHunterPrinting, holdsDemonHunter } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { directDemonHunter, pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
-import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints, pcItemMaximum } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -315,7 +315,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const typedTotal = !firstLevel && state.hitPoints.method === "total";
   const carried = sheet.inventory.items;
   const withItems = (own: number) => pcConstitutionWithItems(previous, own, carried);
-  const owedHp = typedTotal ? pcHitPointBonus(preview.build) + pcItemHitPoints(previous, heldCon, withItems(heldCon)) - (sheet.build.hpCredit ?? 0) : 0;
+  const owedHp = typedTotal ? pcHitPointBonus(preview.build) + pcItemMaximum(preview.build, sheet.calculated.itemModifiers).reduce((sum, { amount }) => sum + amount, 0)
+    + pcItemHitPoints(previous, heldCon, withItems(heldCon)) - (sheet.build.hpCredit ?? 0) : 0;
   const totalValue = Number(state.hitPoints.value);
   const validTotal = typedTotal && state.hitPoints.value.trim() !== "" && Number.isInteger(totalValue)
     && totalValue >= PLAYER_CHARACTER_LIMITS.hp[0] && totalValue <= PLAYER_CHARACTER_LIMITS.hp[1];

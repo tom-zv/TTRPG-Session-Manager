@@ -5,7 +5,7 @@ import { pcSameOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origi
 import { pcIsChosenTrait } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcChangesOriginPackage } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { itemAbilityScore } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import { pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcItemMaximum, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isBound } from "../adapter.js";
 import type { AcquireAnswers, AcquireLineView, AcquirePreview } from "../features/acquireDraft.js";
 import styles from "./VitalsPreview.module.css";
@@ -13,10 +13,11 @@ import styles from "./VitalsPreview.module.css";
 const signed = (value: number) => value > 0 ? `+${value}` : String(value);
 
 /**
- * The hit points each item that counts adds to `build` through Constitution, over the own score the sheet holds: what a
+ * The hit points each item that counts adds to `build`, outright or through Constitution, over the own score the sheet holds: what a
  * save owes is measured there (`pcSettledMaximum`), so a score it changes is no item's doing.
  */
 function itemContributions(build: PcBuild, sheet: PcSheet, hp: Map<string, number>) {
+  for (const { item, amount } of pcItemMaximum(build, sheet.calculated.itemModifiers)) hp.set(item, (hp.get(item) ?? 0) + amount);
   const { con } = sheet.entity.abilityScores;
   const counting = sheet.calculated.itemModifiers.filter(({ effect, overruled }) => effect.kind === "abilityScore" && effect.ability === "con" && !overruled)
     // A set score comes first, then the bonuses, as they are worked out.

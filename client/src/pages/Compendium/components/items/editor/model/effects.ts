@@ -6,7 +6,7 @@ import {
   type ItemSpellTiming,
   type ItemEffectRequirement,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES, isArmorChange, isRollChange, type RollChange, isHitChange, isSpellAttackBonus, spellAttackBonus, type HitChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
+import { DEFENSE_MODES, isArmorChange, isRollChange, type RollChange, isHitChange, isHitPointChange, isSpellAttackBonus, spellAttackBonus, type HitChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { itemVocabulary } from "../../../../api/query/libraryVocabulary.js";
 import { EFFECT_REQUIREMENT_TEXT } from "../../itemFormat.js";
@@ -16,7 +16,7 @@ import { draftToInput, type ItemDraft } from "./itemDraft.js";
 // kind keeps what was typed. `formToEffect` builds the effect the shared validator checks.
 
 /** The form asks for the stat first, then for what happens to it. */
-export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass" | "attack" | "spellAttack" | "saves" | "abilityChecks" | "initiative" | "spellDc";
+export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass" | "attack" | "spellAttack" | "saves" | "abilityChecks" | "initiative" | "spellDc" | "hitPoints";
 
 export type EffectForm = {
   kind: EffectFormKind;
@@ -42,6 +42,8 @@ export type EffectForm = {
   keptHit?: HitChange;
   keptRoll?: RollChange;
   bonus: string;
+  /** Hit Point maximum: as much as the character's level, until a number is typed. */
+  byLevel?: boolean;
   ability: string;
   max: string;
   spellName: string;
@@ -68,6 +70,7 @@ const EFFECT_KIND_LABELS: Record<EffectFormKind, string> = {
   saves: "Saving throws",
   initiative: "Initiative",
   abilityChecks: "Ability checks",
+  hitPoints: "Hit Point maximum",
   spellAttack: "Spell attack",
   spellDc: "Spell save DC",
   abilityScore: "Ability score",
@@ -163,6 +166,7 @@ export function effectToForm(effect: ItemEffect): EffectForm {
       [effect.to === "attack" ? "attackBonus" : "damageBonus"]: hitText(effect.amount),
     };
   }
+  if (isHitPointChange(effect)) return { ...blankEffectForm("hitPoints"), ...limits, byLevel: typeof effect.amount === "object", value: typeof effect.amount === "number" ? text(effect.amount) : "" };
   const form: EffectForm = { ...blankEffectForm(isArmorChange(effect) ? "armorClass" : effect.kind), ...limits };
   switch (effect.kind) {
     case "add": {
@@ -245,6 +249,8 @@ export function formToEffects(form: EffectForm): ItemEffect[] {
     switch (form.kind) {
       case "armorClass":
         return { kind: form.mode, to: "ac", ...armorFields(form) };
+      case "hitPoints":
+        return { kind: "add", to: "hpMax", amount: form.byLevel && form.value.trim() === "" ? { of: "level" } : number(form.value) };
       case "spellAttack":
         return { ...spellAttackBonus(0), amount: number(form.bonus) };
       case "initiative":
