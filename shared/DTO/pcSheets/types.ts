@@ -15,8 +15,8 @@ import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventor
 import type { PcCastingItem } from "../../domain/encounters/dnd5e/pcCastingItems.js";
 import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
 import type { StatCard } from "../../domain/dnd5e/armorClass.js";
-import type { BoardArmorChange } from "../../domain/encounters/dnd5e/combat/armorNow.js";
-import type { AttackCard, DamageCard } from "../../domain/dnd5e/hitNumbers.js";
+import type { BoardChange } from "../../domain/encounters/dnd5e/combat/changesNow.js";
+import type { AttackCard, DamageCard, HitReason } from "../../domain/dnd5e/hitNumbers.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost, ItemSpellTiming } from "../../domain/dnd5e/item.js";
 import type {
   PcCatalogBranch, PcCatalogDefense, PcCatalogDice, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
@@ -754,6 +754,8 @@ export interface PcCalculatedSheet {
   };
   /** The build's attacks, then the unarmed strikes and natural attacks of held features (`unarmed:<id>`), which are never saved. */
   attacks: PcCalculatedAttack[];
+  /** What changes them, for an attack made away from the sheet. */
+  hits: HitReason[];
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
   suggestedAttacks: (PcCalculatedAttack & {
     rowId: PcInventoryRowId;
@@ -861,7 +863,9 @@ export type PcSheetAuthority =
       currentRound?: number;
       vitals: PcVitals;
       combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "stable" | "isConcentrating">
-        & { reactionSpent: boolean; armor?: BoardArmorChange[];
+        & { reactionSpent: boolean; 
+        /** What its effects change, and those that it put on others for itself. */
+        changes?: BoardChange[];
         /** Typed on the board for this fight. */
         typedAc?: number };
     };

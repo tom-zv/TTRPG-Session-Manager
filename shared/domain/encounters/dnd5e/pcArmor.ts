@@ -2,18 +2,19 @@ import type {
   PcAbility, PcBuild, PcCalculatedArmorFormula, PcCalculatedSheet, PcInventoryRow, PcItemModifier,
 } from "shared/DTO/pcSheets/types.js";
 import { armorClass, UNARMORED, wornMeets, type ArmorAnswer, type ArmorOffer, type ArmorReason, type StatCard } from "shared/domain/dnd5e/armorClass.js";
-import { isArmorChange, WORN_TEXT, type ArmorChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import { isArmorChange, WORN_TEXT, type ArmorChange } from "shared/domain/dnd5e/statChange.js";
 import { isArmorBase, isArmorRow, isShieldRow, pcItemWielder, pcWornArmor, projectItemEffects } from "./pcItemEffects.js";
 import { pcItemPicks } from "./pcItemPicks.js";
 import { pcWornRows } from "./pcTypedArmor.js";
 import { pcArmorWearer, type PcVitalEffects } from "./pcVitals.js";
+import type { BoardChange } from "./combat/changesNow.js";
 
 // What a character's sheet says about Armor Class: the base it uses, and each thing that adds to it as a reason with rows.
 // `armorClass` does the sum. Training, a Tortle's shell and which formula is picked are settled here.
 
 /** What the board knows about the character and the sheet does not. */
-export interface PcBoardArmor {
-  changes: readonly { source: string; id?: string; rows: readonly StatChange[] }[];
+export interface PcBoardChanges {
+  changes: readonly (Pick<BoardChange, "source" | "rows"> & Partial<BoardChange>)[];
   /** Typed for this fight. */
   typed?: number;
 }
@@ -33,7 +34,7 @@ interface ArmorInput {
   abilities: Record<PcAbility, number>;
   proficiency: number;
   effects: PcVitalEffects;
-  board?: PcBoardArmor;
+  board?: PcBoardChanges;
   body?: PcArmorBody;
 }
 
@@ -97,7 +98,7 @@ function solve(base: Base, input: ArmorInput, lasting?: number): ArmorAnswer & {
     own: base.own,
     reasons: [
       ...shield ? [shield] : [], ...items.keys(), ...base.more ?? [], ...featureReasons(effects, rows, shell),
-      ...(board?.changes ?? []).map((change): ArmorReason => ({ ...change, running: true })),
+      ...(board?.changes ?? []).map(({ source, id, rows }): ArmorReason => ({ source, id, rows, running: true })),
     ],
     worn: { armor: equipment.armor, shield: equipment.shield || shield !== undefined },
     number: of => of === "proficiency" ? proficiency : abilities[of],

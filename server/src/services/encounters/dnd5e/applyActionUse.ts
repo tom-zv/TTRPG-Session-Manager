@@ -165,12 +165,12 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     if (!applied) throw new ConflictError("This leaves no such effect.");
     const { preset } = applied;
     const { conditions = [] } = preset;
-    const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, effects }) => {
+    const targets = [...new Map(rows.map(row => [row.target.instanceId, row])).values()].flatMap(({ target: { instanceId }, attack, effects }) => {
       // The table's word goes over an immunity.
       const { suppress, immune } = keptOff(conditions, effects.some(row => row.forced) ? []
         : (plan.immunities.get(instanceId) ?? []).map(({ value: name, note }) => ({ name, note })), preset);
       record.observed.read.push(...restingOn(opening, instanceId, row => row.mode === "conditionImmune" && suppress.some(name => name === row.value)));
-      return immune || died.has(instanceId) || find(instanceId).inGrave ? [] : [{ instanceId, ...(suppress.length && { overrides: { suppress } }) }];
+      return immune || died.has(instanceId) || find(instanceId).inGrave ? [] : [{ instanceId, ...(suppress.length && { overrides: { suppress } }), ...(attack !== undefined && { attack }) }];
     });
     if (!targets.length) return;
     const now = effectsNow();

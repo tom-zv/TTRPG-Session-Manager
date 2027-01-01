@@ -131,7 +131,7 @@ export function pcAttackNumbers({ attack, reasons = [], items, with: kinds, comp
 export function pcCompleteAttack(plain: PcPlainAttack, shared: PcSharedHits, context: PcHitContext): PcAttack {
   const { attack } = plain, { roll } = attack;
   if (roll.kind !== "attack") return attack;
-  const stored = ({ later }: HitReason) => !later;
+  const stored = ({ later, running }: HitReason) => !later && !running;
   const { hit, damage } = pcAttackNumbers(plain, { items: shared.items.filter(stored), others: shared.others.filter(stored) }, context);
   const adjustment = hit!.total - context.abilities[roll.ability] - (roll.proficient ? context.proficiency : 0);
   return {

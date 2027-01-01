@@ -200,6 +200,12 @@
   outline-offset: 1px;
 }
 
+/* What the board adds to a printed number. */
+.now {
+  color: var(--enc-blue);
+  font-style: normal;
+}
+
 /* The last roll, kept at the foot of the reader. */
 .strip {
   position: sticky;

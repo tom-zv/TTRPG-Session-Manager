@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import type { ArmorChange } from "shared/domain/dnd5e/statChange.js";
+import type { StatChange } from "shared/domain/dnd5e/statChange.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import { addEntity, removeEntity } from "../../fixtures/encounters.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
@@ -35,7 +35,7 @@ async function table() {
     ((await send("get", `/encounters/${id}/numbers${scope}`, undefined, token).expect(200)).body as EncounterNumbers).members;
   const totals = async (token?: string) => (await numbers(token)).map(row => [row.instanceId, row.ac]);
   const sheet = async () => (await send("get", `/entities/${lin}/pc-sheet${scope}`, undefined, player.token).expect(200)).body as PcSheet;
-  const give = (name: string, target: number, change: ArmorChange, source?: number) => board.send({ type: "effect", values: {
+  const give = (name: string, target: number, change: StatChange, source?: number) => board.send({ type: "effect", values: {
     type: "apply", source: source ?? "manual", targets: [{ instanceId: target }], preset: { name, changes: [change] },
   } });
   const undo = async (version = board.state.version) => {
@@ -66,6 +66,16 @@ test("an effect on the board counts on the board and on the sheet alike", async 
   await undo();
   expect(await totals()).toEqual([[0, 12], [1, 12]]);
   expect((await sheet()).calculated.ac.total).toBe(12);
+});
+
+test("the sheet knows what is on the character and what it put on others, and loses the latter with a target that is hidden", async () => {
+  const { board, sheet, give } = await table();
+  await give("Bless", 0, { kind: "add", to: "attack", amount: { count: 1, sides: 4 } });
+  await give("Hex", 2, { kind: "add", to: "damage", amount: { count: 1, sides: 6 }, type: "necrotic", of: "caster" }, 0);
+  const hits = async () => (await sheet()).calculated.hits.map(({ source, on }) => [source, on?.name]);
+  expect(await hits()).toEqual([["Bless", undefined], ["Hex", "Skulk"]]);
+  await board.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  expect(await hits()).toEqual([["Bless", undefined]]);
 });
 
 test("armor put on in the sheet tells the whole table, and its number follows", async () => {

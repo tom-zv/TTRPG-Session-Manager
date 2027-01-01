@@ -95,6 +95,8 @@ export interface UseRow {
   target: UseMember;
   /** Absent in a step without a test, and while nobody has answered. */
   outcome?: UseOutcome;
+  /** Which attack of the target an effect on a weapon means, by its ID on the sheet. Absent: nobody said. */
+  attack?: string;
   /** What this row has of its own, by index in the step's results. */
   results?: UseRowResult[];
   /** Damage from something else that comes with it, such as a class feature. */

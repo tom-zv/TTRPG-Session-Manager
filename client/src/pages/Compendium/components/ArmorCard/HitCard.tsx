@@ -34,14 +34,14 @@ export function hitCallLines({ attackCard, damageCard }: Cards): { key: string; 
 }
 
 /** Why an attack rolls what it rolls. */
-export function AttackReasons({ card, children }: { card: AttackCard; children?: ReactNode }) {
+export function AttackReasons({ card, own: source = "The attack itself" }: { card: AttackCard; own?: string }) {
   const own = card.counts.reduce((rest, { amount }) => typeof amount === "number" ? rest - amount : rest, card.total);
-  return <ReasonCard title={`To hit ${attackText(card.total, card)}`} base={[{ source: "The attack itself", value: formatModifier(own) }]} {...card}>{children}</ReasonCard>;
+  return <ReasonCard title={`To hit ${attackText(card.total, card)}`} base={[{ source, value: formatModifier(own) }]} {...card} />;
 }
 
 /** Why an attack deals what it deals. */
-export const DamageReasons = ({ damage, card }: { damage: readonly PcDamageValue[]; card: NonNullable<Cards["damageCard"]> }) =>
-  <ReasonCard title={`Damage ${damageText(damage)}`} base={[]} {...card} />;
+export const DamageReasons = ({ title, card: { counts, calls, lost } }: { title: string; card: NonNullable<Cards["damageCard"]> }) =>
+  <ReasonCard title={title} base={[]} counts={counts} calls={calls} lost={lost} />;
 
 /** A number in a line or a row. A tap opens why, where anything changes it. */
 export function ReasonValue({ name, what, card, children }: { name: string; what: string; card?: ReactNode; children: ReactNode }) {

@@ -1,3 +1,5 @@
+import type { ChangeDice } from "shared/domain/dnd5e/statChange.js";
+
 /** Dice the GM rolls in the browser. Only what Apply sends ever leaves it. */
 
 /** One die of `sides`, from 1 up. */
@@ -30,4 +32,10 @@ export function rollDice(dice: string, critical = false, die: Die = rollDie): Di
   const [, count, sides, modifier = "0"] = /^(\d+)d(\d+)([+-]\d+)?$/.exec(dice)!;
   const rolls = Array.from({ length: Number(count) * (critical ? 2 : 1) }, () => die(Number(sides)));
   return { total: Math.max(0, rolls.reduce((sum, roll) => sum + roll, 0) + Number(modifier)), rolls, modifier: Number(modifier) };
+}
+
+/** Dice that count with another roll, or against it. */
+export function rollExtra(dice: readonly ChangeDice[], die: Die = rollDie): { total: number; text: string } {
+  const rolls = dice.map(({ count, sides }) => Math.sign(count) * Array.from({ length: Math.abs(count) }, () => die(sides)).reduce((sum, roll) => sum + roll, 0));
+  return { total: rolls.reduce((sum, roll) => sum + roll, 0), text: rolls.map(roll => ` ${roll < 0 ? "−" : "+"} ${Math.abs(roll)}`).join("") };
 }

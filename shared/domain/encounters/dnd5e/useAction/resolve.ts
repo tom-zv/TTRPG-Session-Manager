@@ -39,6 +39,7 @@ export type LeftEffect = { kind: "own"; variant?: string; extra?: number } | Exc
 export interface ResolvedRow {
   target: UseMember;
   outcome?: UseOutcome;
+  attack?: string;
   damage: TypedAmount[];
   finalDamage?: number;
   heal?: number | "full";
@@ -177,8 +178,8 @@ const leftEffect = (effect: UseEffect, part?: string): LeftEffect => {
 const blankRow = (target: UseMember): ResolvedRow => ({ target, damage: [], effects: [], ends: [] });
 
 function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: UseRow, index: number, open: OpenAnswer[]): ResolvedRow {
-  const { outcome, extra = [], finalDamage } = row;
-  const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), damage: [...extra],
+  const { outcome, attack, extra = [], finalDamage } = row;
+  const resolved: ResolvedRow = { ...blankRow(row.target), ...(outcome && { outcome }), ...(attack !== undefined && { attack }), damage: [...extra],
     ...(finalDamage !== undefined && { finalDamage }) };
   if (step.test && !outcome) open.push({ kind: "outcome", step: row.step, row: index });
   for (const [result, entry] of step.results.entries()) {

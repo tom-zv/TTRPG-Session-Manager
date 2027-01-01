@@ -12,8 +12,8 @@ import {
   lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
-import { armorChangesNow, type BoardArmorChange } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
-import { readBoardArmor } from "./boardArmor.js";
+import { changesNow, type BoardChange } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
+import { readBoardChanges } from "./boardChanges.js";
 import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { restoreCompanions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
@@ -68,16 +68,17 @@ export async function readLivePc(
   return null;
 }
 
-/** All that the board says of a PC's Armor Class, on any copy: what is typed, what changes it, and who of its sources a player knows. */
-function armorOnBoard(board: DnD5eEncounterState, entityId: number) {
+/** All that the board says of a PC's numbers, on any copy: what is typed, what changes them, and who of those behind it a player knows. */
+function numbersOnBoard(board: DnD5eEncounterState, entityId: number) {
   return board.entityStates.filter(({ templateId }) => templateId === entityId).flatMap(({ instanceId, typedAc }) => {
-    const applications = (board.effects?.applications ?? []).filter(app => armorChangesNow({ applications: [app] }, instanceId).length);
+    const applications = (board.effects?.applications ?? []).filter(app => changesNow({ applications: [app] }, instanceId).length);
     if (typedAc === undefined && !applications.length) return [];
-    const sources = new Set(applications.flatMap(({ source, formerSources = [] }) => [source, ...formerSources]));
+    const changes = changesNow({ applications }, instanceId);
+    const named = new Set([...applications.flatMap(({ source, formerSources = [] }) => [source, ...formerSources]), ...changes.flatMap(({ on }) => on ? [on.id] : [])]);
     return [{
-      instanceId, typedAc, changes: armorChangesNow({ applications }, instanceId),
-      sources: board.entityStates.filter(row => sources.has(row.instanceId)).map(row =>
-        [row.instanceId, row.hidden, !!row.inReserve, row.displayName ?? null, row.displayNameSource ?? null, row.publicIdentity ?? null]),
+      instanceId, typedAc, changes,
+      named: board.entityStates.filter(row => named.has(row.instanceId)).map(row =>
+        [row.instanceId, row.hidden, !!row.inReserve, row.displayName ?? null, row.displayNameSource ?? null, row.publicIdentity ?? null, row.privateLabel ?? null]),
     }];
   });
 }
@@ -92,9 +93,9 @@ function combatProjection(snapshot: Pick<DnD5eEncounterState, "spends">, instanc
   return { conditions, deathSaveSuccesses, deathSaveFailures, ...(isStable(instance) && { stable: true as const }), reactionSpent: isSpent(snapshot, instance, "reaction"), isConcentrating };
 }
 
-/** Read the actual recipient's board HP and conditions, even when the same template has several copies. `armor`: named for whoever reads it. */
+/** Read the actual recipient's board HP and conditions, even when the same template has several copies. `changes`: in the words of whoever reads it. */
 export function livePcAuthority(
-  snapshot: Pick<DnD5eEncounterState, "id" | "version" | "spends">, instance: DnD5eEntityState, play: PcPlayState | null, armor: BoardArmorChange[],
+  snapshot: Pick<DnD5eEncounterState, "id" | "version" | "spends">, instance: DnD5eEntityState, play: PcPlayState | null, changes: BoardChange[],
 ): Extract<PcSheetAuthority, { kind: "live" }> {
   return {
     kind: "live", encounterId: snapshot.id, instanceId: instance.instanceId, operationVersion: snapshot.version,
@@ -105,7 +106,7 @@ export function livePcAuthority(
     combat: {
       ...combatProjection(snapshot, instance),
       conditions: instance.conditions?.filter(condition => condition.carry === undefined) ?? null,
-      armor, ...(instance.typedAc !== undefined && { typedAc: instance.typedAc }),
+      changes, ...(instance.typedAc !== undefined && { typedAc: instance.typedAc }),
     },
   };
 }
@@ -122,8 +123,8 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
   if (live.campaignId !== viewer.campaignId || ((instance.hidden || instance.inReserve) && !viewer.isGm)) {
     return { authority: { kind: "other-scope" }, liveActions: false };
   }
-  const armor = await readBoardArmor(connection, snapshot, viewer);
-  const authority = livePcAuthority(snapshot, instance, row.play, armor(instance.instanceId));
+  const changesOf = await readBoardChanges(connection, snapshot, viewer);
+  const authority = livePcAuthority(snapshot, instance, row.play, changesOf(instance.instanceId));
   return {
     authority: {
       ...authority,
@@ -746,7 +747,7 @@ export class PcEncounterAuthority {
         sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }
-      if (next?.phase === "running" && previous && this.selection === this.boardId && !sameJson(armorOnBoard(next, entityId), armorOnBoard(previous, entityId))) {
+      if (next?.phase === "running" && previous && this.selection === this.boardId && !sameJson(numbersOnBoard(next, entityId), numbersOnBoard(previous, entityId))) {
         sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }

@@ -14,7 +14,9 @@ import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCa
 import { EntrySections, SpellLinks, type EntryAnnotator } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
 import type { PrintedHit } from "../../Shared/printedDamage.js";
 import { actionLabel, numberedAction } from "./actionNumbers.js";
-import { rollDie } from "../../Shared/dice.js";
+import { addedParts, attackNow, damageNow, NumberNow } from "./NumberNow.js";
+import { rollDie, rollExtra } from "../../Shared/dice.js";
+import type { AttackCard, HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import {
   ABILITY_KEYS, ABILITY_LABELS, buildEntityInfoLines, buildEntitySections,
   formatAc, formatCr, formatCreatureSummary, formatHp, formatInitiative, formatSignedNumber, formatSignedValue, formatSpeedLine,
@@ -42,9 +44,9 @@ export function CreatureReader({ entity, choosingUse, turnMarks, onOpenDamage, o
   const roles = chosen(entity.catalog?.roles);
   const revealing = useWantedReactions(entity.instanceId) && !pc;
   const [rolled, setRolled] = useState<AttackRoll>();
-  const roll = (action: string, bonus: number) => setRolled(last => {
-    const die = rollDie(20);
-    return { action, die, bonus, total: die + bonus, ...(last?.action === action && { before: last.total }) };
+  const roll: RollAttack = (action, { total: bonus, dice }) => setRolled(last => {
+    const die = rollDie(20), more = rollExtra(dice);
+    return { action, die, bonus, dice: more.text, total: die + bonus + more.total, ...(last?.action === action && { before: last.total }) };
   });
   return (
     <div className={styles.reference}>
@@ -65,19 +67,21 @@ export function CreatureReader({ entity, choosingUse, turnMarks, onOpenDamage, o
       {turnMarks && <div className={styles.turn}>{turnMarks}</div>}
       <InspectionConditions />
       {!pc && <SpellLinks.Provider value={choosingUse ? undefined : renderSpellLink}>
-        <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} />
+        <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} hits={entity.hits} />
       </SpellLinks.Provider>}
       {!pc && onOpenDamage && <output className={styles.strip}>{rolled && <AttackResult {...rolled} />}</output>}
     </div>
   );
 }
 
-type AttackRoll = { action: string; die: number; bonus: number; total: number; before?: number };
+type AttackRoll = { action: string; die: number; bonus: number; dice: string; total: number; before?: number };
+
+type RollAttack = (action: string, number: Pick<AttackCard, "total" | "dice">) => void;
 
 /** A roll of this reader alone. Nothing sends it. */
-function AttackResult({ action, die, bonus, total, before }: AttackRoll) {
+function AttackResult({ action, die, bonus, dice, total, before }: AttackRoll) {
   return <>
-    {actionLabel(action)} to hit · <b>{total}</b> ({die} {bonus < 0 ? "−" : "+"} {Math.abs(bonus)})
+    {actionLabel(action)} to hit · <b>{total}</b> ({die} {bonus < 0 ? "−" : "+"} {Math.abs(bonus)}{dice})
     {die === 20 && " · natural 20"}{die === 1 && " · natural 1"}
     {before !== undefined && ` · before that ${before}`}
     <div>Against Blade Ward, subtract a fresh 1d4 at the table.</div>
@@ -105,9 +109,9 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
   </div>;
 }
 
-function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUse, onRoll }: {
+function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUse, onRoll, hits = [] }: {
   entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean;
-  onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick?: UsePick) => void; onRoll?: (action: string, bonus: number) => void;
+  onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick?: UsePick) => void; onRoll?: RollAttack; hits?: readonly HitReason[];
 }) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
@@ -124,9 +128,9 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
   const annotate: EntryAnnotator | undefined = onOpenDamage && (({ name, description, source: { list, index } }) => {
     const trait = list === "traits" ? entity.traits?.[index] : undefined;
     const numbered = trait ? null : numberedAction(name, description, emphasize, (number, text) => {
-      if (number.kind === "attack") onRoll?.(name, number.bonus);
-      else onOpenDamage({ name: actionLabel(name), text, ...number.hit });
-    });
+      if (number.kind === "attack") onRoll?.(name, attackNow(entity, hits, number, text));
+      else onOpenDamage({ name: actionLabel(name), text, ...number.hit, parts: [...number.hit.parts, ...addedParts(damageNow(entity, hits, number, text), number.hit.parts)] });
+    }, hits.length ? (number, text) => <NumberNow actor={entity} hits={hits} number={number} text={text} action={actionLabel(name)} /> : undefined);
     const action = entity.actions?.[index];
     const row = trait ? trait.use && { ...trait, section: TRAIT_SECTION } : action && { ...action, section: action.actionType };
     if (!onUse || !row || !creatureRules(row).rules.steps.length) return numbered;

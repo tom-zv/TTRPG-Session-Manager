@@ -7,6 +7,7 @@ import { CoreEntity } from "../coreEntity.js";
 import type { EntitySettings } from "./settings.js";
 import type { PublicIdentity } from "./publicIdentity.js";
 import type { StatCard } from "shared/domain/dnd5e/armorClass.js";
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import type { PrintedDetails } from "./printedDetails.js";
 
 export interface DamageModifier {
@@ -289,6 +290,8 @@ export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
   identity?: PublicIdentity;
   /** What `ac` is made of, where this viewer may know it. Only in a running fight. */
   armorCard?: StatCard;
+  /** What the board adds to a creature's attacks, for whoever runs it. A character's stand on its sheet. */
+  hits?: HitReason[];
 }
 
 /** Damage consumes temporary HP before it reduces current HP. */

@@ -164,7 +164,7 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
         {facts.map(([label, value]) => <div key={label} className={styles.breakdownRow}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
       {attack.attackCard && <AttackReasons card={attack.attackCard} />}
-      {attack.damageCard && <DamageReasons damage={attack.damageValues} card={attack.damageCard} />}
+      {attack.damageCard && <DamageReasons title={`Damage ${damageText(attack.damageValues)}`} card={attack.damageCard} />}
       {attack.notes && <p>{attack.notes}</p>}
       {edit && pactMarkable && <WeaponMarkToggle attack={attack} field="pactWeaponId" label={pactWeaponName(!!pactWeapon.hexOffered)} />}
       {edit && dedicatable && <WeaponMarkToggle attack={attack} field="dedicatedWeaponId" label="Dedicated weapon" />}
@@ -233,7 +233,7 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
               <ReasonValue name={attack.name} what="To hit" card={attack.attackCard && <AttackReasons card={attack.attackCard} />}>{hitOrDc}</ReasonValue>
             </span>}
             {damage && <span className={styles.actionDmgPill}>
-              <ReasonValue name={attack.name} what="Damage" card={attack.damageCard && <DamageReasons damage={attack.damageValues} card={attack.damageCard} />}>{damage}</ReasonValue>
+              <ReasonValue name={attack.name} what="Damage" card={attack.damageCard && <DamageReasons title={`Damage ${damageText(attack.damageValues)}`} card={attack.damageCard} />}>{damage}</ReasonValue>
             </span>}
           </div>
         )}

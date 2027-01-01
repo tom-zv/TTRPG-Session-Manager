@@ -45,6 +45,8 @@ export interface EffectRecipient {
   dormant?: true;
   /** Explicit edits only, with dynamic DCs frozen at the time of the edit. */
   overrides: EffectOverrides;
+  /** Which of its attacks an effect on a weapon means, by its ID on the sheet. */
+  attack?: string;
   /** Absent inherits the shared clock. Null explicitly selects manual duration. */
   clock?: EffectClock | null;
 }

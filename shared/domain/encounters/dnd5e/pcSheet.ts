@@ -31,6 +31,7 @@ import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import {
   pcAttackKinds, pcAttackNumbers, pcCompleteAttack, pcFeatureHits, pcItemHits, pcSpellAttack, saidCard, type PcHitContext, type PcPlainAttack, type PcSharedHits,
 } from "./pcHits.js";
+import { boardHits } from "./combat/changesNow.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
 import { withToolCantrips } from "./artificer/tools.js";
@@ -47,14 +48,14 @@ import {
   type PcHeldBonus, type PcNumberBonus,
 } from "./pcRollBonuses.js";
 import { activeWizardForm, wizardFormSheet } from "./pcWizard/shape.js";
-import { pcBoardArmor, wizardBonuses } from "./pcWizard/bonuses.js";
+import { pcBoardChanges, wizardBonuses } from "./pcWizard/bonuses.js";
 import { withWardPools } from "./pcWizard/pools.js";
 import { pcReconcileRecall } from "./pcSpellRecall.js";
 import { pcClassPreparations, pcPreparationViews } from "./pcClassPreparations.js";
 import { arcaneRecoveryUses, extraPrepared, volumePreparations, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
 import { reconcileWizards, wizardSpellViews } from "./pcWizard/state.js";
 import { pcWornRows } from "./pcTypedArmor.js";
-import { pcArmorClass, type PcArmorBody, type PcBoardArmor } from "./pcArmor.js";
+import { pcArmorClass, type PcArmorBody, type PcBoardChanges } from "./pcArmor.js";
 import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { reconcileMonk } from "./pcMonk/state.js";
 import { availableBrewPools } from "./pcMonk/brewing.js";
@@ -407,7 +408,7 @@ export function pcCapacityContext(build: Pick<PcBuild, "classes" | "proficiencyO
 /** What is true of the character now and in no saved document. Without it the sheet is as at rest. */
 export interface PcSheetSituation {
   conditions?: PaladinConditions;
-  board?: PcBoardArmor;
+  board?: PcBoardChanges;
   body?: PcArmorBody;
 }
 
@@ -466,7 +467,7 @@ export function calculatePcSheet(
     dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
   }) : [];
   const hitContext: PcHitContext = { abilities: modifiers, proficiency };
-  const featureHits = pcFeatureHits(effects);
+  const featureHits = [...pcFeatureHits(effects), ...boardHits(board?.changes ?? [])];
   const hits: PcSharedHits = {
     items: pcItemHits(itemModifiers, wornRows),
     others: [...pcStyleHits(effects.weaponRules), ...pcBuiltInHits(effects.unarmedRules), ...monkGearHits(build, items), ...featureHits],
@@ -527,6 +528,7 @@ export function calculatePcSheet(
       ...monkAttacks(build, [...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false)])
         .map(attack => ({ attack, with: pcAttackKinds(attack) })),
     ], hits, hitContext, spells, cantripMultiplier),
+    hits: [...hits.items, ...hits.others],
     suggestedAttacks: deriveAttacks(suggested.map(plain => ({ ...plain, attack: withInfusedWeapon(plain.attack, picks, modifiers, effects.weaponRules) })), hits, hitContext, spells, cantripMultiplier)
       .map((attack, index) => ({
         ...attack, rowId: attack.id.slice("item:".length), stored: added[index],
@@ -833,7 +835,7 @@ function currentBody(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
 ) {
   const conditions = paladinConditions(shown);
-  const board = pcBoardArmor(build, shown.context.authority);
+  const board = pcBoardChanges(build, shown.context.authority);
   const calculate: typeof calculatePcSheet = (entity, held, state, gear, more) => calculatePcSheet(entity, held, state, gear, { conditions, board, ...more });
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);

@@ -128,9 +128,10 @@ export type PressNumber = (number: ActionNumber, text: string) => void;
 
 /**
  * The marked text of a stored action and how to draw its pieces; `rest` draws what is not a control. Null
- * when there is nothing to mark. A press gets the action as words.
+ * when there is nothing to mark. A press gets the action as words. `beside`: what follows a number.
  */
-export function numberedAction(name: string, stored: string, rest: (text: string) => ReactNode, press: PressNumber) {
+export function numberedAction(name: string, stored: string, rest: (text: string) => ReactNode, press: PressNumber,
+  beside?: (number: ActionNumber, text: string) => ReactNode) {
   if (stored.includes(OPEN) || stored.includes(CLOSE)) return null;
   const { words, mentions } = writtenOut(stored);
   const numbers = actionNumbers(name, words);
@@ -146,9 +147,9 @@ export function numberedAction(name: string, stored: string, rest: (text: string
         const number = numbers[split[index - 1]!.charCodeAt(0) - FIRST]!;
         const title = number.kind === "attack" ? "Roll to hit" : number.hit.save ? "Open Damage and mark who saved" : "Roll and open Damage";
         const condition = number.kind === "damage" && number.hit.condition ? `, ${number.hit.condition}` : "";
-        return <NumberControl key={index} title={title} label={`${title}: ${action}, ${part}${condition}`} onPress={() => press(number, words)}>
+        return <Fragment key={index}><NumberControl title={title} label={`${title}: ${action}, ${part}${condition}`} onPress={() => press(number, words)}>
           {number.kind === "attack" ? <strong className={styles.value}>{part}</strong> : rest(part)}
-        </NumberControl>;
+        </NumberControl>{beside?.(number, words)}</Fragment>;
       });
     },
   };

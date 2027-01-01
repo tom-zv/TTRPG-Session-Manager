@@ -5,6 +5,7 @@ import {
   DnD5eEncounterDetails,
   DnD5eEncounterState,
 } from "shared/domain/encounters/dnd5e/encounter.js";
+import { boardHits, changesNow } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
 import { armorChangesNow, creatureArmor } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
 import { boardDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DnD5eEntity, DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -116,17 +117,22 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       return member && { ...member, name: templateNameOf(id) ?? "", identity: shown?.get(id) };
     };
     const readerOf = reasonReader({ isGm, userId }, combatantOf, templateNameOf);
-    /** A creature has no private sheet: whoever runs it works the number out from the board. */
-    const armorOf = (template: DnD5eEntityDetails, { instanceId, typedAc }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard">> => {
+    const nameOf = (id: number) => {
+      const member = members.get(id);
+      if (!isGm) return member && isVisibleTo({ isGm, userId }, member) ? shown?.get(id)?.name : undefined;
+      return member && (member.privateLabel || member.displayName || templateNameOf(id));
+    };
+    /** A creature has no private sheet: whoever runs it works its numbers out from the board. */
+    const numbersOf = (template: DnD5eEntityDetails, { instanceId, typedAc }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard" | "hits">> => {
       const known = ofCharacters.get(instanceId);
       if (known) return { ac: known.ac, armorCard: known.card };
       if (!running || template.role === "pc" || !controlsEntity({ isGm, userId }, template)) return {};
-      const armorCard = creatureArmor(template, armorChangesNow(encounterState.effects, instanceId, readerOf), typedAc);
-      return { ac: armorCard.total, armorCard };
+      const armorCard = creatureArmor(template, armorChangesNow(encounterState.effects, instanceId, { readerOf }), typedAc);
+      return { ac: armorCard.total, armorCard, hits: boardHits(changesNow(encounterState.effects, instanceId, { readerOf, nameOf })) };
     };
     const entities = encounterState.entityStates.map((entityState): DnD5eEntity => {
       const template = entityTemplatesById![entityState.templateId]!;
-      const entityDetails = { ...template, ...armorOf(template, entityState) };
+      const entityDetails = { ...template, ...numbersOf(template, entityState) };
       if (!shown) return { ...entityDetails, ...boardDefenses(entityDetails, encounterState.effects, entityState.instanceId), ...entityState };
 
       const { privateLabel, ...publicState } = entityState;
