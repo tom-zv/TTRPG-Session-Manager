@@ -77,7 +77,7 @@ test("the level 11 drake can fly unmounted, then vanishes at zero while its Rang
 
 test.each([false, true])("bound Breath opens the awarded cone without a second sheet spend (free used %s)", async spent => {
   const base = drakewarden(11);
-  const sheet = reprojectSheet(base, { context: boundNeris.context, play: { ...base.play, spent: spent ? { "drake-s-breath": 1 } : {} } });
+  const sheet = reprojectSheet(base, { context: boundNeris.context, play: { ...base.play, spent: spent ? { [base.ranger!.drake!.breath!]: 1 } : {} } });
   const user = userEvent.setup(), picks: unknown[] = [];
   const { recorder } = renderSheet(adapter => <PcSheetAdapterContext value={{ ...adapter, useInEncounter: pick => picks.push(pick) }}>
     <PlayTab layout="compact" variant="quick" />
