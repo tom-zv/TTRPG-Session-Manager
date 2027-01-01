@@ -58,8 +58,12 @@ const markSpells = (level: string, ...spells: string[]): SpellPaymentRule => ({
 });
 // XGE p. 9: a bare list with one shared use, as the reprint's `rest` bucket has.
 const consult: SpellPaymentRule = { level: "10", spells: ["augury", "clairvoyance"], terms: guardian.terms, withSlot: false };
-// XGE p. 14 and XPHB p. 65. The slot the 2024 text names restores the use and is not a cast; its prepared Command is a sibling.
-const mantle = (spell: string): SpellPaymentRule => ({ level: "6", spells: [spell], terms: onceLong, withSlot: false });
+// XGE p. 14 and XPHB p. 65. The Long Rest use belongs to the mantle (featureUses/bard.ts), which stands while it is concentrated on.
+// Its casts of Command count nothing. The prepared Command is a sibling.
+const mantle = (spell: string): SpellPaymentRule => ({
+  level: "6", spells: [spell], ...AT_WILL,
+  castTerms: { takes: "bonus action", note: "Only while Mantle of Majesty stands. The Command cast as it starts takes nothing more: choose Nothing for what it takes." },
+});
 const ritual = { bucket: "ritual", terms: { kind: "ritual" }, withSlot: false } as const;
 const SCHOOLS = {
   Abjuration: "A", Conjuration: "C", Divination: "D", Enchantment: "E", Evocation: "V", Illusion: "I", Necromancy: "N", Transmutation: "T",

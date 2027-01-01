@@ -89,4 +89,28 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     await t.turnBack(true);
     expect([await t.marks(), await channel()]).toEqual([["action: Legend Lore"], full - 1]);
   });
+  test("Mantle of Majesty is paid once, and Command then costs a Bonus Action and nothing else", async () => {
+    const app = await castWorld({ file: "bard", subclass: "Glamour|XPHB", spells: ["Command", "Charm Person", "Mirror Image"] });
+    await app.levelUp(6);
+    const left = async () => (await app.read()).calculated.pools.map(({ id, current }) => [id, current]), full = await left();
+    const t = await castFight(app);
+    expect(await t.feature("Mantle of Majesty", { on: [0] })).toEqual(SUCCESS);
+    const paid = await left(), mantle = (await t.held()).applications.map(({ id }) => id);
+    expect(mantle).toHaveLength(1);
+    expect(paid.filter((row, at) => row[1] !== full[at][1])).toHaveLength(1);
+    expect(await t.cast("Command", { on: [1], gm: true, nothing: true })).toEqual(SUCCESS);
+    expect(await t.marks()).toEqual(["bonus: Mantle of Majesty"]);
+    await t.advance();
+    for (let turn = 0; turn < 2; turn++) await t.advance();
+    expect(await t.marks()).toEqual([]);
+    expect(await t.cast("Command", { on: [1], gm: true })).toEqual(SUCCESS);
+    expect([await t.marks(), await left(), (await t.held()).applications.map(({ id }) => id)]).toEqual([["bonus: Command"], paid, mantle]);
+    await t.turnBack();
+    expect(await t.marks()).toEqual([]);
+    expect(await t.sheetCast("Command", "bonus")).toEqual(SUCCESS);
+    expect([await t.marks(), await left()]).toEqual([["bonus: Command"], paid]);
+    // The prepared one is still cast as the spell says.
+    expect(await t.cast("Command", { on: [2], gm: true, free: false })).toEqual(SUCCESS);
+    expect(await t.marks()).toEqual(["action: Command", "bonus: Command", "slot: Command"]);
+  });
 });

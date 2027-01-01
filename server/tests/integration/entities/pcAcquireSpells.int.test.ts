@@ -1078,15 +1078,19 @@ describe('reviewed free casts and the Crown of Spellfire use', () => {
 
   async function catalog() {
     const made = await setup();
-    const load = async (old: boolean) => {
-      const plan = buildPcCatalogImportPlan(inputs(old), createSourceFilter({ exclude: [], includeReprinted: true }));
+    const load = async (old: boolean | 'counted') => {
+      const plan = buildPcCatalogImportPlan(inputs(old === true), createSourceFilter({ exclude: [], includeReprinted: true }));
       expect(plan.invalid).toEqual([]);
       const crown = plan.rows.find(row => row.name === 'Crown of Spellfire')!.content.metadata;
-      if (old) {
+      if (old === 'counted') {
+        const { spellGrant } = plan.rows.find(row => row.name === 'Glamour')!.content.metadata.spellSuggestions!.find(row => row.spellGrant?.castTerms)!;
+        spellGrant!.terms = { kind: 'limited', capacity: { kind: 'fixed', uses: 1 }, recovery: 'long', per: 'spell' };
+        delete spellGrant!.castTerms;
+      } else if (old) {
         delete crown.resources;
         crown.consumes = [{ resourceKey: 'sorcery-points', amount: 7 }];
       }
-      await import5eToolsPcCatalog(plan, { revision: old ? 'old' : 'corrected', mode: 'upsert', continueOnError: false });
+      await import5eToolsPcCatalog(plan, { revision: old ? String(old) : 'corrected', mode: 'upsert', continueOnError: false });
     };
     await load(true);
     const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, name FROM pc_catalog_options');
@@ -1211,27 +1215,37 @@ describe('reviewed free casts and the Crown of Spellfire use', () => {
     expect(sheet.play.spent).toEqual({});
   });
 
-  test('Mantle of Majesty has one Long Rest use while the prepared Command still takes slots', async () => {
+  // XPHB p. 65. An earlier import gave this Command a Long Rest use of its own, beside the one of the mantle.
+  test('Mantle of Majesty casts Command at will, also on a sheet that had spent its own use for it', async () => {
     const made = await catalog();
     const { read, command, load, option, printings, run, spell, castBody, free, rest, refresh, undo, start } = made;
     await printings(['Command', 1, 'XPHB']);
+    await load('counted');
     const [cls, glamour] = [await option('Bard'), await option('Glamour')];
+    const commands = (at: PcSheet) => at.build.spellSources.flatMap(source => source.spells.map(row => ({ ...row, sourceId: source.id }))).filter(row => row.name === 'Command');
     let sheet = await start(cls, 6, glamour);
-    await load(false);
-    sheet = await refresh(await read(), `subclass:${ID}`);
-    const commands = sheet.build.spellSources.flatMap(source => source.spells).filter(row => row.name === 'Command');
-    expect(commands).toHaveLength(2);
-    expect(commands.filter(row => row.freeUsePoolId)).toHaveLength(1);
-    expect(sheet.build.pools.filter(pool => pool.id === spell(sheet, 'Command', 'free').freeUsePoolId)).toHaveLength(1);
-
     sheet = await run(castBody(sheet, 'Command'));
+    const poolId = spell(sheet, 'Command', 'free').freeUsePoolId!;
+    expect([commands(sheet).length, free(sheet, 'Command'), sheet.play.spent]).toEqual([2, 0, { [poolId]: 1 }]);
+
+    await load(false);
+    // Nothing moves by itself. The old use keeps its count until the player takes the update.
+    sheet = await read();
     await command(castBody(sheet, 'Command')).expect(409);
-    const prepared = commands.find(row => !row.freeUsePoolId)!;
-    sheet = await run({ ...castBody(sheet, 'Command', 'slot:3'), spellId: prepared.id });
-    sheet = await rest(sheet, 'short');
-    expect(free(sheet, 'Command')).toBe(0);
+    const prepared = commands(sheet).find(row => !row.freeUsePoolId)!;
+    sheet = await refresh(sheet, `subclass:${ID}`);
+    expect([sheet.build.pools, sheet.play.spent]).toEqual([[], {}]);
+    expect(commands(sheet)).toHaveLength(2);
+    expect(commands(sheet)).toContainEqual(prepared);
+    const mantled = commands(sheet).find(row => row.castTerms)!;
+    expect(mantled).toMatchObject({ binding: { kind: 'atWill' }, castTerms: { takes: 'bonus action' } });
+    for (let turn = 0; turn < 2; turn++) {
+      const before = sheet.play;
+      sheet = await run({ kind: 'cast', spellId: mantled.id, sourceId: mantled.sourceId, expected: expected(sheet), payment: { kind: 'atWill' } });
+      expect(sheet.play.spent).toEqual(before.spent);
+    }
+    sheet = await run({ ...castBody(sheet, 'Command', 'slot:3'), spellId: prepared.id, sourceId: prepared.sourceId });
     sheet = await rest(sheet, 'long');
-    expect(free(await read(), 'Command')).toBe(1);
     sheet = await undo(sheet, 6, cls, glamour);
     expect(sheet.build.spellSources.flatMap(source => source.spells)).toEqual([]);
     expect(sheet.build.pools).toEqual([]);

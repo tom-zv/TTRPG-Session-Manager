@@ -197,6 +197,10 @@ const AT_WILL: Record<string, string> = {
   "species:yuan-ti|mpmm": "animal friendship@1",
   "species:yuan-ti pureblood|vgm": "animal friendship@1",
   "subclassFeature:thousand forms|druid|phb|moon|phb|14|phb": "alter self@14",
+  // While the mantle stands, which is what has the Long Rest use.
+  "subclass:glamour|bard|phb|xge": "command@6",
+  "subclass:glamour|bard|xphb|xge": "command@6",
+  "subclass:glamour|bard|xphb|xphb": "command@6",
 };
 
 /**
@@ -297,7 +301,9 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     }));
     const channel = { kind: "resource", resourceKey: "channel-divinity", amount: 1 };
     const mind = (...spells: string[]) => spells.map(spell => [spell, channel, { takes: "action", noMaterials: true }]);
+    const mantle = [["command@6", { kind: "atWill" }, { takes: "bonus action", note: expect.stringContaining("Mantle of Majesty stands") as string }]];
     expect(found).toEqual({
+      "subclass:glamour|bard|phb|xge": mantle, "subclass:glamour|bard|xphb|xge": mantle, "subclass:glamour|bard|xphb|xphb": mantle,
       "subclassFeature:war god's blessing|cleric|xphb|war|xphb|6|xphb": [["shield of faith@6", channel, { brief: true }], ["spiritual weapon@6", channel, { brief: true }]],
       "subclassFeature:mind magic|cleric|xphb|knowledge|frhof|3|frhof": mind("comprehend languages@3", "detect magic@3", "detect thoughts@3", "identify@3", "mind spike@3",
         "tongues@5", "arcane eye@7", "legend lore@9", "scrying@9"),
