@@ -13,6 +13,8 @@ type More = Omit<Partial<ItemHit>, "kind" | "to" | "amount">;
 
 const MELEE = ["meleeWeapon", "unarmed", "meleeSpell"] as const, WEAPON = ["meleeWeapon", "rangedWeapon"] as const, SPELL_ATTACK = ["meleeSpell", "rangedSpell"] as const;
 const made = (kinds: readonly NonNullable<NonNullable<HitChange["only"]>["with"]>[number][], types?: string[]): More => ({ only: { with: [...kinds], ...(types && { types }) } });
+/** Where the text speaks of melee attacks and not of melee weapons. */
+const reaching = (...kinds: Parameters<typeof made>[0]): More => ({ only: { ...made(kinds).only, reach: "melee" } });
 const THIS = made(["this"]), UNARMED = made(["unarmed"]);
 
 /** "2d6" or a number. */
@@ -197,20 +199,20 @@ const ROWS: Record<string, ItemHit[]> = {
   ...Object.fromEntries([1, 2, 3].map(bonus => [`named:+${bonus} wraps of unarmed power|xdmg`, plus(bonus, UNARMED)])),
   "family:demon armor|xdmg": plus(1, UNARMED),
   "named:insignia of claws|hotdq": [...plus(1, UNARMED), ...plus(1, { ...made(["meleeWeapon"]), when: "with a natural weapon" })],
-  "named:eldritch claw tattoo|tce": [...plus(1, UNARMED), damage("1d6", "force", { ...made(["meleeWeapon", "unarmed"]), when: "during Eldritch Maul" })],
+  "named:eldritch claw tattoo|tce": [...plus(1, UNARMED), damage("1d6", "force", { ...reaching("meleeWeapon", "unarmed"), when: "during Eldritch Maul" })],
   "named:gloves of soul catching|cm": [damage("2d10", "force", UNARMED)],
   "named:wyrmreaver gauntlets|bgg": [damage("1d6", "force", UNARMED)],
   ...Object.fromEntries(["", "unmatched ", "greater ", "endless "].flatMap(rank => [
-    [`named:ashen band of ${rank}might|icc`, [damage(1, undefined, made(["meleeWeapon"]))]],
+    [`named:ashen band of ${rank}might|icc`, [damage(1, undefined, reaching("meleeWeapon"))]],
     [`named:ashen band of ${rank}vengeance|icc`, [damage(2, undefined, made(["rangedWeapon"]))]],
   ])),
   "named:bracers of archery|xdmg": [damage(2, undefined, { ...made(["rangedWeapon"]), when: "with a Longbow or Shortbow" })],
   "named:gauntlets of flaming fury|bgdia": [damage("1d6", "fire", { ...made(["meleeWeapon"]), when: "while the weapon in hand is aflame" })],
   "named:helm of brilliance|xdmg": [damage("1d6", "fire", { ...made(WEAPON), when: "while the weapon blazes" })],
-  "named:hand of vecna|xdmg": [damage("2d8", "cold", { ...made(["meleeWeapon", "meleeSpell"]), when: "with the hand or a weapon it holds" })],
-  "named:white dragon mask|rotos": [damage("1d8", "cold", { ...made(MELEE), when: HALF })],
+  "named:hand of vecna|xdmg": [damage("2d8", "cold", { ...reaching("meleeWeapon", "meleeSpell"), when: "with the hand or a weapon it holds" })],
+  "named:white dragon mask|rotos": [damage("1d8", "cold", { ...reaching(...MELEE), when: HALF })],
   ...Object.fromEntries([["dormant", 1], ["awakened", 2], ["exalted", 3]].map(([state, bonus]) =>
-    [`named:hide of the feral guardian (${state})|egw`, plus(Number(bonus), { ...made(MELEE), when: "in another shape" })])),
+    [`named:hide of the feral guardian (${state})|egw`, plus(Number(bonus), { ...reaching(...MELEE), when: "in another shape" })])),
   "named:cape of enlargement|pabtso": [damage({ of: "proficiency" }, undefined, { ...made([...WEAPON, "unarmed"]), when: "while enlarged" })],
   "named:moon card|bmt": [damage("1d6", "force", { ...made([...WEAPON, "unarmed"]), when: "while transformed" })],
   "named:ring of red fury|crcotn": [damage({ of: "proficiency" }, undefined, { when: "on a hit during Ruidium Rage" })],

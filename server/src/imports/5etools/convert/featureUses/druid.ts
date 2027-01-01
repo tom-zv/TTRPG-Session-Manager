@@ -101,7 +101,7 @@ export const druid: ClassUses = {
   "subclassFeature:symbiotic entity|druid|phb|spores|tce|2|tce": [{
     key: "symbiosis", name: "Symbiotic Entity", timing: "action", ...wildShape(1),
     steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { plus: [{ of: "classLevel", times: 4 }] } }, { on: "always", kind: "effect" }] }],
-    effect: { duration: minutes(10), endsWithoutTempHp: true, ...change(extra("1d6", "necrotic", { with: ["meleeWeapon"] })), ...remind("Halo of Spores rolls its die twice. Ends when you use Wild Shape again.") },
+    effect: { duration: minutes(10), endsWithoutTempHp: true, ...change(extra("1d6", "necrotic", { with: ["meleeWeapon"], reach: "melee" })), ...remind("Halo of Spores rolls its die twice. Ends when you use Wild Shape again.") },
   }],
   "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": [{
     key: "cube", name: "Spreading Spores", timing: "bonus action", note: "Only while Symbiotic Entity is active, whose second die is counted in. A 10-foot cube up to 30 feet away.",

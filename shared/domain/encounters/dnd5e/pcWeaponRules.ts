@@ -40,8 +40,9 @@ export const PC_WEAPON_BONUS_RULES: ReadonlySet<PcWeaponRule> = new Set(["archer
 export const isPcWeaponRule = (id: string): id is PcWeaponRule => PC_WEAPON_RULES.some(rule => rule === id);
 
 /** A property by name, with or without its detail: "Thrown", "Two-Handed (unless mounted)". */
+export const isProperty = (property: string, name: string): boolean => property.toLowerCase().split(" (")[0].trim() === name;
 export const pcWeaponHas = (row: PcInventoryRow, name: string): boolean =>
-  row.rules?.weapon?.properties?.some(property => property.toLowerCase().split(" (")[0].trim() === name) ?? false;
+  row.rules?.weapon?.properties?.some(property => isProperty(property, name)) ?? false;
 /** The catalog's name for the item, which a renamed row keeps. */
 const itemName = (row: PcInventoryRow): string => row.rules?.weapon?.name ?? row.name;
 

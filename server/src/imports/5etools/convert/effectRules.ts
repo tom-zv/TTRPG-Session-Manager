@@ -25,7 +25,7 @@ export const change = (...changes: StatChange[]): Pick<EffectRules, "changes"> =
 export const ac = (amount: ArmorAdd["amount"], more: Pick<ArmorAdd, "when" | "group" | "needs"> = {}): ArmorAdd => ({ kind: "add", to: "ac", amount, ...more });
 
 type HitLimit = NonNullable<HitChange["only"]>;
-type HitMore = { with?: readonly NonNullable<HitLimit["with"]>[number][]; abilities?: HitLimit["abilities"] } & Pick<HitChange, "when" | "of">;
+type HitMore = { with?: readonly NonNullable<HitLimit["with"]>[number][]; abilities?: HitLimit["abilities"]; reach?: HitLimit["reach"] } & Pick<HitChange, "when" | "of">;
 export const WEAPON = ["meleeWeapon", "rangedWeapon"] as const satisfies AttackKind[];
 export const HANDS = [...WEAPON, "unarmed"] as const;
 export const MELEE = ["meleeWeapon", "unarmed", "meleeSpell"] as const satisfies AttackKind[];
@@ -38,9 +38,9 @@ const amountOf = (amount: string | number | HitAmount): HitAmount => {
   const [count, sides] = amount.split("d").map(Number);
   return { count, sides };
 };
-const changed = (to: HitChange["to"], amount: string | number | HitAmount, type: string | readonly string[] | undefined, { with: kinds, abilities, ...more }: HitMore = {}): HitChange => ({
+const changed = (to: HitChange["to"], amount: string | number | HitAmount, type: string | readonly string[] | undefined, { with: kinds, abilities, reach, ...more }: HitMore = {}): HitChange => ({
   kind: "add", to, amount: amountOf(amount), ...(typeof type === "string" ? { type } : type && { types: [...type] }),
-  ...((kinds || abilities) && { only: { ...(kinds && { with: [...kinds] }), ...(abilities && { abilities }) } }), ...more,
+  ...((kinds || abilities || reach) && { only: { ...(kinds && { with: [...kinds] }), ...(abilities && { abilities }), ...(reach && { reach }) } }), ...more,
 });
 /** What the effect adds to attack rolls. */
 export const toHit = (amount: string | number | HitAmount, more?: HitMore) => changed("attack", amount, undefined, more);

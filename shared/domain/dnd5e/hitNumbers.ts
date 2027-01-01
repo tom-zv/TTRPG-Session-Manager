@@ -41,6 +41,8 @@ export interface HitQuestion {
     item?: number | null;
     /** What it is made with. Several: one of them, and nobody knows which. */
     with: readonly AttackKind[];
+    /** A melee weapon that can be thrown, so nobody knows whether this is a melee attack. */
+    thrown?: boolean;
     /** The same for the ability that it uses. */
     abilities: readonly NonNullable<HitLimits["abilities"]>[number][];
     /** `numbers`: they hold the plain bonus of the weapon and its style, and never a die or a condition. `total`: everything that the sheet knows. */
@@ -74,6 +76,7 @@ export function settledHit(amount: HitAmount, number: HitQuestion["number"], { c
 }
 
 const isSpell = (kind: AttackKind) => kind === "spell" || kind === "meleeSpell" || kind === "rangedSpell";
+const isMelee = (kind: AttackKind) => kind === "meleeWeapon" || kind === "unarmed" || kind === "meleeSpell";
 const isWeapon = (kind: AttackKind) => kind === "meleeWeapon" || kind === "rangedWeapon";
 type Answer = "yes" | "no" | "unknown";
 function among<T>(may: readonly T[], fits: (value: T) => boolean): Answer {
@@ -81,19 +84,24 @@ function among<T>(may: readonly T[], fits: (value: T) => boolean): Answer {
   return some && may.every(fits) ? "yes" : some ? "unknown" : "no";
 }
 
-/** Does the row speak about this attack? */
-function reaches({ with: kinds, abilities, types }: HitLimits, reason: HitReason, { id, item, ...attack }: HitQuestion["attack"], deals: readonly (string | undefined)[]): Answer {
-  const answers: Answer[] = [];
+/** Does the row speak about this attack? Where nobody knows, `open` are the limits that somebody has to judge. */
+function reaches({ with: kinds, abilities, reach, types }: HitLimits, reason: HitReason, { id, item, ...attack }: HitQuestion["attack"], deals: readonly (string | undefined)[]): { reach: Answer; open: HitLimits } {
+  const answers: Answer[] = [], open: HitLimits = {};
+  const answer = (limit: HitLimits, given: Answer) => {
+    answers.push(given);
+    if (given === "unknown") Object.assign(open, limit);
+  };
   // A spell without an attack roll is no attack, so only what names spells reaches it.
-  if (!kinds && attack.with.every(kind => kind === "spell")) return "no";
+  if (!kinds && attack.with.every(kind => kind === "spell")) return { reach: "no", open };
   if (kinds) {
     const listed = among(attack.with, kind => kinds.includes(kind) || kinds.includes("spell") && isSpell(kind));
     const own = !kinds.includes("this") ? "no" : reason.attack !== undefined ? reason.attack === id && (reason.item === undefined || item === undefined || item === reason.item) ? "yes" : "no" : attack.with.some(isWeapon) ? "unknown" : "no";
-    answers.push(listed === "yes" || own === "yes" ? "yes" : listed === "no" && own === "no" ? "no" : "unknown");
+    answer({ with: kinds }, listed === "yes" || own === "yes" ? "yes" : listed === "no" && own === "no" ? "no" : "unknown");
   }
-  if (abilities) answers.push(among(attack.abilities, ability => abilities.includes(ability)));
-  if (types) answers.push(deals.some(type => type && types.includes(type)) ? "yes" : deals.every(type => type) ? "no" : "unknown");
-  return answers.includes("no") ? "no" : answers.includes("unknown") ? "unknown" : "yes";
+  if (abilities) answer({ abilities }, among(attack.abilities, ability => abilities.includes(ability)));
+  if (reach) answer({ reach }, attack.thrown && attack.with.some(isMelee) ? "unknown" : among(attack.with, isMelee));
+  if (types) answer({ types }, deals.some(type => type && types.includes(type)) ? "yes" : deals.every(type => type) ? "no" : "unknown");
+  return { reach: answers.includes("no") ? "no" : answers.includes("unknown") ? "unknown" : "yes", open };
 }
 
 /** Dice weigh their average. */
@@ -116,7 +124,7 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
       if (reason.on && reason.on.id !== target && (target !== undefined || reason.on.name === undefined)) continue;
       // More of what it deals, where it deals nothing.
       if (to === "damage" && !deals.length && !row.type && !row.types) continue;
-      const reach = reaches(row.only ?? {}, reason, attack, deals);
+      const { reach, open } = reaches(row.only ?? {}, reason, attack, deals);
       if (reach === "no") continue;
       const amount = settledHit(row.amount, number, reason), stored = !reason.later && typeof amount === "number" && !row.when;
       if (attack.typed && !reason.running && (stored || attack.typed === "total")) {
@@ -126,7 +134,7 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
       const key = `${name}#${copy}.${index}`;
       const when = [
         amount === undefined && typeof row.amount === "object" && "ask" in row.amount && `plus ${row.amount.ask}`,
-        reach === "unknown" && hitLimitText(row.only!), reason.on && target === undefined && `against ${reason.on.name}`, row.when,
+        reach === "unknown" && hitLimitText(open), reason.on && target === undefined && `against ${reason.on.name}`, row.when,
       ].filter(Boolean).join(", ");
       if (amount === 0) continue;
       if (amount !== undefined && (!when || ticked?.has(key))) counted.push({ key, row, amount });

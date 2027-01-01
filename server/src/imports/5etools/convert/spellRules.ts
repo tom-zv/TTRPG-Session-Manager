@@ -737,7 +737,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(480), ...remind("Advantage on D20 Tests, and attack rolls against the target have Disadvantage. Ends if the spell is cast again.") },
   },
   "Fount of Moonlight": {
-    effect: { duration: minutes(10), ...defend({ resist: ["radiant"] }, extra("2d6", "radiant", { with: MELEE })), ...remind("A Reaction after damage from a visible creature within 60 feet can force a save.") },
+    effect: { duration: minutes(10), ...defend({ resist: ["radiant"] }, extra("2d6", "radiant", { with: MELEE, reach: "melee" })), ...remind("A Reaction after damage from a visible creature within 60 feet can force a save.") },
     variants: [
       { name: "Retaliation", rules: { duration: next("source", "end"), concentration: false, ...defend(), ...impose("blinded"), ...remind("Blinded until the end of the caster's next turn.") } },
     ],

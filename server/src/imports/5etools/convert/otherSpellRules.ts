@@ -29,7 +29,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Absorb Elements": {
       effect: { duration: next("source", "end"), ...remind("Resistance to the triggering type until your next turn starts; the first melee hit on that turn adds damage of it.") },
       variants: choices(ELEMENTS, type => `Resistance to ${type} until your next turn starts. The first melee hit on that turn ends the spell.`,
-        type => change(extra(growing("slot", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((slot): [number, string] => [slot, `${slot}d6`])), type, { with: MELEE, when: "on the first melee hit of your next turn" }))),
+        type => change(extra(growing("slot", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((slot): [number, string] => [slot, `${slot}d6`])), type, { with: MELEE, reach: "melee", when: "on the first melee hit of your next turn" }))),
     },
     "Beast Bond": {
       effect: { duration: minutes(10), ...remind("While you see each other: a telepathic link, and Advantage on its attacks against anybody you see within 5 feet of you.") },
@@ -181,7 +181,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Guardian of Nature": {
       effect: { duration: minutes(1) },
       variants: [
-        { name: "Primal Beast", rules: { ...change(extra("1d6", "force", { with: ["meleeWeapon"] })), ...remind("Walking Speed +10 feet, Darkvision 120 feet and Advantage on Strength attack rolls.") } },
+        { name: "Primal Beast", rules: { ...change(extra("1d6", "force", { with: ["meleeWeapon"], reach: "melee" })), ...remind("Walking Speed +10 feet, Darkvision 120 feet and Advantage on Strength attack rolls.") } },
         { name: "Great Tree", rules: { ...remind("Add 10 Temporary HP at the cast. Advantage on Constitution saves and on Dexterity and Wisdom attack rolls. While you stand on the ground, 15 feet around you is Difficult Terrain for enemies.") } },
       ],
     },

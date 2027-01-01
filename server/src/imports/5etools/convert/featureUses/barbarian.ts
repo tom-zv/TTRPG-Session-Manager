@@ -8,7 +8,7 @@ export const RAGE_DAMAGE: [level: number, bonus: number][] = [[1, 2], [9, 3], [1
 
 type RageEffect = NonNullable<FeatureUse["effect"]>;
 /** What the class table gives to attacks with Strength. */
-const rageDamage = (older: boolean) => extra(growing("classLevel", ...RAGE_DAMAGE), undefined, { with: older ? ["meleeWeapon", "unarmed"] : HANDS, abilities: ["str"] });
+const rageDamage = (older: boolean) => extra(growing("classLevel", ...RAGE_DAMAGE), undefined, older ? { reach: "melee", with: ["meleeWeapon", "unarmed"], abilities: ["str"] } : { with: HANDS, abilities: ["str"] });
 /** Whether it goes on at the end of a turn is the table's to say. */
 const rage = (key: string, minutes: number, reminders: RageEffect["reminders"], more: Pick<FeatureUse, "replaces" | "note"> & Pick<RageEffect, "endsWhen"> = {}): FeatureUse => {
   const { replaces, note = "Not in Heavy armor.", ...ends } = more;

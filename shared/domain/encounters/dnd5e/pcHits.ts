@@ -5,7 +5,7 @@ import { castingItemReaches } from "./pcCastingItems.js";
 import { pcFeaturePrint, printedAmount } from "./pcFeatureValues.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { isPcUnarmedStrike } from "./pcUnarmedRules.js";
-import { isMeleeWeapon, isRangedWeapon } from "./pcWeaponRules.js";
+import { isMeleeWeapon, isProperty, isRangedWeapon, pcWeaponHas } from "./pcWeaponRules.js";
 import type { PcVitalEffects } from "./pcVitals.js";
 
 // What a character's sheet says about the attack and damage of its attacks: the attack without any of it, and each thing that
@@ -108,7 +108,8 @@ export const saidCard = <Card extends Pick<AttackCard, "counts" | "calls" | "los
 export function pcAttackNumbers({ attack, reasons = [], items, with: kinds, row, complete }: PcPlainAttack, shared: PcSharedHits, context: PcHitContext, cantripMultiplier = 1) {
   const { roll } = attack;
   const question = (typed: HitQuestion["attack"]["typed"]): HitQuestion => ({
-    attack: { id: roll.kind === "spell" ? spellAttackId(roll.sourceId, roll.spellId) : attack.id, with: kinds, ...(row !== undefined && { item: row && row.itemId }), abilities: roll.kind === "attack" ? [roll.ability] : [], typed },
+    attack: { id: roll.kind === "spell" ? spellAttackId(roll.sourceId, roll.spellId) : attack.id, with: kinds, ...(row !== undefined && { item: row && row.itemId }),
+      ...(kinds.includes("meleeWeapon") && (row ? pcWeaponHas(row, "thrown") : attack.properties?.some(property => isProperty(property, "thrown"))) && { thrown: true }), abilities: roll.kind === "attack" ? [roll.ability] : [], typed },
     reasons: [...reasons, ...items ?? shared.items, ...shared.others], number: numberOf(context),
   });
   const typed = complete && "numbers";

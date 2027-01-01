@@ -52,6 +52,8 @@ export type HitAmount = number | { ask: string } | AddedNumber & { atLeast?: 1 }
 export interface HitLimits {
   with?: (AttackKind | "this")[];
   abilities?: typeof ABILITIES[number][];
+  /** Asked of the attack. A melee weapon that is thrown makes a ranged one, while `with` still finds the weapon. */
+  reach?: "melee";
   /** A damage type that the roll deals anyway. */
   types?: string[];
 }
@@ -140,8 +142,8 @@ export function validHitChange(row: unknown): row is HitChange {
   return validHitAmount(row.amount) && oneOf(DAMAGE_TYPE_NAMES, row.type)
     && (row.types === undefined || row.type === undefined && someOf(DAMAGE_TYPE_NAMES, row.types, 2))
     && (row.when === undefined || isText(row.when)) && oneOf(["caster"], row.of)
-    && (limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "with", "abilities", ...damage ? ["types"] : [])
-      && (!("with" in limits) || someOf(["this", ...ATTACK_KINDS], limits.with)) && (!("abilities" in limits) || someOf(ABILITIES, limits.abilities))
+    && (limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "with", "abilities", "reach", ...damage ? ["types"] : [])
+      && (!("with" in limits) || someOf(["this", ...ATTACK_KINDS], limits.with)) && (!("abilities" in limits) || someOf(ABILITIES, limits.abilities)) && (!("reach" in limits) || limits.reach === "melee")
       && (!("types" in limits) || someOf(DAMAGE_TYPE_NAMES, limits.types)));
 }
 
@@ -213,9 +215,9 @@ const KIND_TEXT: Record<AttackKind | "this", string> = {
 const typeNames = (types: readonly string[]) => or.format(types.map(capitalize));
 
 /** "with this weapon", "with a melee weapon using Strength". */
-export const hitLimitText = ({ with: kinds, abilities, types }: HitLimits): string => [
+export const hitLimitText = ({ with: kinds, abilities, reach, types }: HitLimits): string => [
   kinds && `with ${or.format(kinds.map(kind => KIND_TEXT[kind]))}`, abilities && `using ${or.format(abilities.map(ability => NUMBER_NAMES[ability].split(" ")[0]))}`,
-  types && `that deals ${typeNames(types)}`,
+  reach && "as a melee attack", types && `that deals ${typeNames(types)}`,
 ].filter(Boolean).join(" ");
 
 /** "Attack +1 with this weapon", "Damage +2d6 Fire with this weapon, while ablaze". */

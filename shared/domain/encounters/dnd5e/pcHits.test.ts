@@ -115,3 +115,17 @@ describe("an effect on one weapon", () => {
     expect(sheetOf(on, [{ ...longsword, itemId: undefined }]).suggestedAttacks[0].rollValue).toBe(6);
   });
 });
+
+test("what counts for melee attacks is a line on a weapon that can be thrown, and what counts for melee weapons is not", () => {
+  const knife = { ...dagger, rules: { ...dagger.rules, weapon: { ...dagger.rules!.weapon!, properties: ["Finesse", "Thrown (Range 20/60)"] } } };
+  const rage = (only: HitChange["only"]) => ({ features: holds(pcChangeMark(damage(2, { only }))) });
+  const older = rage({ with: ["meleeWeapon", "unarmed"], abilities: ["str"], reach: "melee" }), newer = rage({ with: ["meleeWeapon", "rangedWeapon", "unarmed"], abilities: ["str"] });
+  const read = (item: PcInventoryRow, build: Partial<PcBuild>) => {
+    const [{ damageValues: [{ expression }], damageCard, stored }] = calculate([item], build).suggestedAttacks;
+    expect(calculate([item], { ...build, attacks: [stored] }).attacks[0].damageValues[0].expression).toBe(expression);
+    return [expression, damageCard?.calls.map(({ amount, when }) => [amount, when])];
+  };
+  expect(read(knife, older)).toEqual(["1d8+3", [[2, "as a melee attack"]]]);
+  expect(read(sword, older)[0]).toBe("1d8+6");
+  expect(read(knife, newer)).toEqual(["1d8+5", []]);
+});

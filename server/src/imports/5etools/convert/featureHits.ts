@@ -87,7 +87,7 @@ export const FEATURE_HITS: Readonly<Record<string, HitChange[]>> = {
   "lineage:protector|aasimar|vgm|vgm": older("radiant"),
   "lineage:scourge|aasimar|vgm|vgm": older("radiant"),
   "feat:great weapon master|xphb": [extra(PROFICIENCY, undefined, { with: WEAPON, when: "with a Heavy weapon, as part of the Attack action on your turn" })],
-  "feat:charger|xphb": [extra("1d8", undefined, { with: MELEE_HIT, when: "once on each of your turns, after 10 feet straight toward it" })],
+  "feat:charger|xphb": [extra("1d8", undefined, { with: MELEE_HIT, reach: "melee", when: "once on each of your turns, after 10 feet straight toward it" })],
   "feat:boon of bloodshed|frhof": [extra(PROFICIENCY, undefined, { when: "once a turn, while Bloodied" })],
   "feat:boon of irresistible offense|xphb": [extra({ ask: "the score that this boon raised" }, undefined, { when: "on a 20" })],
   "feat:fists of fury|wow": [extra({ ask: "1 for each earlier melee hit on it this turn" }, undefined, { with: ["unarmed"] })],
