@@ -299,20 +299,23 @@ test("a nearby Paladin grants a choice, once per bearer, only while able and in 
   expect(await calls()).toEqual([]);
 });
 
-test("Armor Class for those nearby is the number of its bearer, or a question, and once only", async () => {
+test("what runs asks those nearby for the number of its bearer, in the same words on the board and on the sheet", async () => {
   const { gm, numbers, sheet, give, orin } = await table(16);
-  const build = { ...knight().build, armor: { ...knight().build.armor, manual: null } }, row: ArmorAdd = { kind: "add", to: "ac", amount: { of: "cha" }, reach: 10 };
-  build.features.push({ id: "ward" as PcFeature["id"], name: "Warding", category: "feat", choices: [], paragraphs: [], source: { name: "Warding", catalogId: 99, applied: [pcChangeMark(row)] } });
+  const build = { ...knight().build, armor: { ...knight().build.armor, manual: null } }, own: ArmorAdd = { kind: "add", to: "ac", amount: 2, reach: 10 };
+  build.features = [{ id: "ward" as PcFeature["id"], name: "Warding", category: "feat", choices: [], paragraphs: [], source: { name: "Warding", catalogId: 99, applied: [pcChangeMark(own)] } }];
   await withTransaction(dnd5ePool, db => storePcBuild(db, orin, build, 1));
-  const [lin, own] = (await numbers(gm.token)).map(entry => entry.card);
-  expect([own!.counts, own!.calls]).toEqual([[{ source: "Warding", amount: 3 }], []]);
-  expect(lin!.calls).toEqual([{ source: "Warding (Orin)", amount: 3, when: "within 10 ft of Orin" }]);
-  expect((await sheet()).calculated.ac.card.calls).toEqual(lin!.calls);
+  // A lasting one is for its bearer alone.
+  const [lin, bearer] = (await numbers(gm.token)).map(entry => entry.card);
+  expect([lin!.calls, bearer!.counts]).toEqual([[], [{ source: "Warding", amount: 2 }]]);
 
-  // Of a creature whose Proficiency Bonus nobody wrote down the table is asked, and never for the reader's own.
-  await give("Gloom", 2, { ...row, amount: { of: "proficiency" } });
-  const asked = (await numbers())[0].card!.calls.find(part => part.source.startsWith("Gloom"));
-  expect(asked).toEqual({ source: "Gloom (Skulk)", when: "plus Proficiency Bonus of Skulk, within 10 ft of Skulk" });
+  const when = (sign: string, number: string, name: string) => `${sign} ${number} of ${name}, within 10 ft of ${name}`;
+  await give("Gloom", 2, { ...own, amount: { of: "proficiency" } });
+  await give("Glow", 1, { kind: "add", to: "save", amount: { of: "cha" }, reach: 10 });
+  const board = (await numbers(gm.token))[0], { calculated } = await sheet();
+  expect(board.card!.calls).toEqual([{ source: "Gloom (Skulk)", when: when("plus", "Proficiency Bonus", "Skulk") }]);
+  expect(calculated.ac.card.calls).toEqual(board.card!.calls);
+  expect(board.rolls!.saves.wis!.calls).toMatchObject([{ source: "Glow (Orin)", when: when("+", "Charisma modifier", "Orin") }]);
+  expect(calculated.saves.wis.card.calls).toEqual(board.rolls!.saves.wis!.calls);
 });
 
 test("the GM alone reads which copy of a character the sheet belongs to", async () => {

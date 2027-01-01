@@ -79,16 +79,10 @@ export function wornMeets(need: WornNeed | undefined, { armor, shield }: ArmorWo
 
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-/** The row with the number of whoever has it. What nobody knows stays a question. */
-export function heldArmor<Row extends StatChange>(row: Row, number: ArmorQuestion["number"]): Row {
-  const amount = isArmorChange(row) && row.kind === "add" ? settledAmount(row.amount, number) : undefined;
-  return amount === undefined ? row : { ...row, amount };
-}
-
 interface Part { reason: ArmorReason; rows: ArmorAdd[]; amount: number }
 
 export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQuestion): ArmorAnswer {
-  const open: { reason: ArmorReason; amount?: number; when: string }[] = [], lost: StatCard["lost"] = [];
+  const calls: StatCard["calls"] = [], lost: StatCard["lost"] = [];
   const used = new Map<ArmorReason, Set<StatChange>>();
   const use = (reason: ArmorReason, ...rows: StatChange[]) => used.set(reason, new Set([...used.get(reason) ?? [], ...rows]));
   const lose = ({ source }: { source: string }, why: string) => {
@@ -113,13 +107,13 @@ export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQues
         const abilities = row.abilities.map(number);
         if (abilities.every(ability => ability !== undefined)) bases.push({ reason, row, total: row.base + Math.min(sum(abilities), row.dexCap ?? Infinity) });
         else {
-          open.push({ reason, when: armorChangeText(row) });
+          calls.push({ source: reason.source, when: armorChangeText(row) });
           use(reason, row);
         }
       } else if (row.when !== undefined || settledAmount(row.amount, number) === undefined) {
         const amount = settledAmount(row.amount, number);
         const asked = typeof row.amount === "object" && "ask" in row.amount ? askedText(row.amount) : amount === undefined && amountText(row.amount);
-        open.push({ reason, amount, when: [asked, row.when].filter(Boolean).join(", ") });
+        calls.push({ source: reason.source, ...(amount !== undefined && { amount }), when: [asked, row.when].filter(Boolean).join(", ") });
         use(reason, row);
       } else {
         groups.set(row.group, [...groups.get(row.group) ?? [], row]);
@@ -127,16 +121,6 @@ export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQues
     }
     for (const [, added] of groups) parts.push({ reason, rows: added, amount: sum(added.map(amountOf)) });
   }
-
-  // The same thing under the same condition is one line for the table too, the stronger.
-  const asks = new Map<string | object, typeof open>();
-  for (const line of open) {
-    const key = line.amount === undefined ? line : `${reasons.indexOf(line.reason)}|${line.when}`;
-    asks.set(key, [...asks.get(key) ?? [], line]);
-  }
-  const calls = once([...asks.values()], ([{ reason: { id }, amount, when }, ...more]) => id === undefined || amount === undefined ? [more] : `${id}|${when}`,
-    lines => sum(lines.map(({ amount = 0 }) => amount)), ([{ reason }], why) => lose(reason, why), ([{ reason }]) => !!reason.running)
-    .flat().map(({ reason: { source }, amount, when }) => ({ source, ...(amount !== undefined && { amount }), when }));
 
   // What worn armor adds belongs to its own offer. Everything else is added to whichever base is used.
   const ofArmor = parts.filter(({ reason }) => reason.worn === "armor");

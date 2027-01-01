@@ -719,8 +719,6 @@ export interface PcCalculatedSheet {
   derivedProficiency: number;
   abilities: Record<PcAbility, { score: number; modifier: number }>;
   rolls: import("shared/domain/dnd5e/rollNumbers.js").RollReason[];
-  /** What its own features add to the Armor Class of those nearby. */
-  armorAuras?: HitReason[];
   checks: Record<PcAbility, PcCalculatedModifier>;
   concentration: import("shared/domain/dnd5e/rollNumbers.js").RollCard;
   death: import("shared/domain/dnd5e/rollNumbers.js").RollCard;

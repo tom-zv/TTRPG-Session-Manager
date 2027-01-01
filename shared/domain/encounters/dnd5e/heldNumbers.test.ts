@@ -94,22 +94,3 @@ describe("what a class feature changes", () => {
     expect(wis({ of: "classLevel" })).toMatchObject({ total: 0, calls: [{ source: "Warding" }] });
   });
 });
-
-describe("Armor Class that reaches others", () => {
-  const near = ac({ of: "str" }, { reach: 10 });
-
-  test("leaves the sheet as the number of its bearer and counts once on the bearer", () => {
-    const { armorAuras, ac: own } = sheet({ features: [feature([near])] });
-    expect(armorAuras).toMatchObject([{ source: "Warding", id: "effect:warding", rows: [{ amount: 4, reach: 10 }] }]);
-    expect(own.total).toBe(16);
-  });
-
-  test.each([[2, 16], [5, 17]])("competes with the running one of the same name: %s from the board", (amount, total) => {
-    const { ac: { card } } = sheet({ features: [feature([near])] }, running(ac(amount)));
-    expect(card).toMatchObject({ total, lost: [{ source: "Warding" }] });
-  });
-
-  test("is sent by nobody who has none", () => {
-    expect(sheet({ features: [feature([ac(1)])] })).not.toHaveProperty("armorAuras");
-  });
-});

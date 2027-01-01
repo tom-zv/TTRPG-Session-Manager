@@ -12,12 +12,8 @@ import { readRangerPrintings, readPcCombatSheets } from "src/api/pcSheets/pcShee
 import { pcGrantedEffects, projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { livePcAuthority, readLivePc } from "./pcEncounterAuthority.js";
 import type { PcBuild, PcCalculatedSheet } from "shared/DTO/pcSheets/types.js";
-import { heldArmor } from "shared/domain/dnd5e/armorClass.js";
-import type { HitQuestion, HitReason } from "shared/domain/dnd5e/hitNumbers.js";
-import { heldRoll } from "shared/domain/dnd5e/rollNumbers.js";
-import { hitAmountText, isArmorChange, isRollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
-import { creatureNumber } from "shared/domain/encounters/dnd5e/combat/creatureHits.js";
-import { sheetNumber } from "shared/domain/encounters/dnd5e/pcHits.js";
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
+import { hitAmountText, type HitAmount } from "shared/domain/dnd5e/statChange.js";
 
 type CombatSheets = Awaited<ReturnType<typeof readPcCombatSheets>>;
 type Member = DnD5eEncounterState["entityStates"][number];
@@ -52,25 +48,20 @@ export function combatSheet(
 
 type Viewer = { campaignId: number; isGm: boolean; userId?: number };
 
-/** With the number of its bearer. A reader who has the same number of their own must never take it for that, so what nobody knows is asked for. */
-function settled(row: StatChange, reason: HitReason, number: HitQuestion["number"], name: string): StatChange {
-  if (isRollChange(row) && row.only?.proficient) return row;
-  const held = isRollChange(row) ? heldRoll(row, number, reason) : heldArmor(row, number);
-  if (!(isRollChange(held) || isArmorChange(held) && held.kind === "add") || typeof held.amount !== "object" || "ask" in held.amount || "count" in held.amount) return held;
-  return { ...held, amount: { ask: `${hitAmountText(held.amount).replace(/^\+ /, "")} of ${name}` } };
-}
+/** A number of the bearer that is not worked out here is asked for: whoever reads the line would take it for their own. */
+const nearbyAmount = <Amount extends HitAmount>(amount: Amount, name: string) =>
+  typeof amount !== "object" || "ask" in amount || "count" in amount ? amount : { ask: `${hitAmountText(amount).replace(/^\+ /, "")} of ${name}` };
 
 /** Only the table knows who is in range. No private equipment, choices or name of the owner goes with a line. */
-export function outward(reasons: readonly HitReason[], name: string, disguised: boolean, number: HitQuestion["number"]): BoardChange[] {
-  return reasons.flatMap(reason => {
-    const { source, rows, id } = reason;
+export function outward(reasons: readonly HitReason[], name: string, disguised: boolean): BoardChange[] {
+  return reasons.flatMap(({ source, rows, id }) => {
     const lines = new Map<string, BoardChange>();
     for (const row of rows) {
       if (!("reach" in row) || !row.reach || row.kind !== "add") continue;
       const when = [`within ${row.reach} ft of ${name}`, row.when].filter(Boolean).join(", ");
       const key = "rule" in row && row.rule || id || source;
       const line: BoardChange = lines.get(key) ?? { source: disguised ? name : `${source} (${name})`, id: key, rows: [] };
-      line.rows.push({ ...settled(row, reason, number, name), when } as StatChange);
+      line.rows.push({ ...row, amount: nearbyAmount(row.amount, name), when } as typeof row);
       lines.set(key, line);
     }
     return [...lines.values()];
@@ -98,12 +89,11 @@ export async function readBoard(db: SqlExecutor, board: DnD5eEncounterState, vie
   const held = await readPcCombatSheets(db, ids);
   // A private sheet already has its own inputs. Only project other sheets that can send a line.
   const needed = projectingSheet ? ids.filter(id => grantsNearby(held.get(id)?.build)) : ids;
-  const direct = new Map(visible.map(({ instanceId }) => [instanceId, changesNow(board.effects, instanceId, { readerOf, nameOf })]));
   const rules = await getDamageRules(needed, db);
   const active = await activeCopies(db, board, held);
   const gear = await readRowsWithRulesByEntity(db, needed, { isGm: true, campaignId: viewer.campaignId });
   const printed = needed.some(id => held.get(id)?.play?.primalBeast) ? await readRangerPrintings(db) : undefined;
-  const emitted = new Map<number, BoardChange[]>();
+  const direct = new Map<number, BoardChange[]>(), emitted = new Map<number, BoardChange[]>();
   const sheets = new Map<number, PcCalculatedSheet>();
   const calculate = (member: Member, changes: BoardChange[]) => {
     const id = member.templateId, row = held.get(id);
@@ -115,14 +105,14 @@ export async function readBoard(db: SqlExecutor, board: DnD5eEncounterState, vie
   };
   for (const member of visible) {
     const { instanceId, templateId } = member;
-    const changes = direct.get(instanceId)!;
+    const changes = changesNow(board.effects, instanceId, { readerOf, nameOf });
+    direct.set(instanceId, changes);
     const sheet = rules.has(templateId) && calculate(member, changes);
     if (sheet) sheets.set(instanceId, sheet);
     const name = nameOf(instanceId);
     if (!name || member.inGrave || member.inReserve) continue;
-    const own = sheet ? [...sheet.rolls.filter(reason => !reason.running), ...sheet.armorAuras ?? []] : [];
-    const number = sheet ? sheetNumber(sheet) : creatureNumber(profiles.get(templateId)?.numbers ?? {});
-    const lines = outward([...changes, ...own], name, !viewer.isGm && !!seen.get(instanceId)?.disguised, number);
+    const own = sheet ? sheet.rolls.filter(reason => !reason.running) : [];
+    const lines = outward([...changes, ...own], name, !viewer.isGm && !!seen.get(instanceId)?.disguised);
     if (lines.length) emitted.set(instanceId, lines);
   }
   const near = (id: number) => [...emitted].flatMap(([bearer, rows]) => bearer === id ? [] : rows);
