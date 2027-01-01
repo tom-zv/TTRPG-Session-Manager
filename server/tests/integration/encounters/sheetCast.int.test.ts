@@ -31,8 +31,8 @@ async function castTable() {
     return await emitWithAck(client.socket, "encounter:request", encounterRequest([{ type: "useCast", values: { targetId: LIN, command, spends } }],
       { encounterId: t.encounterId, baseVersion })) as { success: boolean; error?: string };
   };
-  const cast = async (command: Cast) => {
-    expect(await send(command)).toEqual({ success: true });
+  const cast = async (command: Cast, seen?: Awaited<ReturnType<typeof look>>) => {
+    expect(await send(command, seen)).toEqual({ success: true });
     return (await t.entries(t.gm))[0].operationId;
   };
   const marks = async () => Object.entries((await t.stored()).spends ?? {}).map(([key, { on }]) => `${key.split(":")[2]}: ${on}`).sort();
@@ -250,8 +250,7 @@ test.each(["form", "sheet"])("one Undo and Redo cover the slot, two cast options
   } else {
     const command = await t.from("mend");
     if (command.kind !== "cast") throw new Error("Missing cast");
-    expect(await t.send({ ...command, options }, { baseVersion: state.version, spends })).toEqual({ success: true });
-    operation = (await t.entries(t.gm))[0].operationId;
+    operation = await t.cast({ ...command, options }, { baseVersion: state.version, spends });
   }
   const stands = async () => [await t.left("slot:1"), await t.left("breath"), await t.marks()];
   const paid = [3, 1, ["Quickened Spell: undefined", "bonus: mend", "slot: mend"]];

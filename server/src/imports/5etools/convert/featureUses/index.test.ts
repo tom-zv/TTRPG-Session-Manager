@@ -360,12 +360,10 @@ test.each(["careful", "distant", "empowered", "extended", "heightened", "quicken
       const [use] = metadata.uses!;
       const amount = name === "heightened" ? book === "xphb" ? 2 : 3 : name === "quickened" || name === "seeking" && book === "tce" ? 2 : 1;
       expect(use.cost).toEqual({ pool: "sorcery-points", ...name === "twinned" && book === "phb" ? { per: { level: 1 } } : { amount } });
-      expect(use.onCast).toMatchObject({ group: "metamagic" });
+      const change = new Map([["transmuted", "transmute"], ["extended", "extend"], ["twinned", "twin"]]).get(name);
+      expect(use.onCast).toEqual({ group: "metamagic", ...((name === "empowered" || name === "seeking") && { beside: true }),
+        ...(book === "xphb" && name === "quickened" && { takes: "bonus action" }), ...(book === "xphb" && change && { change }) });
       expect(use.note).toBeTruthy();
-      if (book !== "xphb") {
-        expect(use.onCast).not.toHaveProperty("takes");
-        expect(use.onCast).not.toHaveProperty("change");
-      }
     }
   });
 
