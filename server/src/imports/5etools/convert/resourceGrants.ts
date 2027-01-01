@@ -311,6 +311,8 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   // PHB: the stolen spell, one theft per Long Rest.
   "subclassFeature:spell thief|rogue|phb|arcane trickster|phb|17|phb": [use("spell-thief", "Spell Thief")],
   // XGE: "can't capture another one" until a Short or Long Rest.
+  // RHW: how often Spirit Guardians can give Half Cover too. Its cast without a slot is a payment of the spell.
+  "subclassFeature:empowered channeling|bard|xphb|spirits|rhw|6|rhw": [use("spiritual-manifestation", "Spiritual Manifestation", once, shortOrLong)],
   "subclassFeature:mantle of whispers|bard|phb|whispers|xge|6|xge": [use("mantle-of-whispers", "Mantle of Whispers", once, shortOrLong)],
   // XPHB: a slot of level 3 or higher also restores it, by hand.
   "subclassFeature:mantle of majesty|bard|xphb|glamour|xphb|6|xphb": [use("mantle-of-majesty", "Mantle of Majesty")],

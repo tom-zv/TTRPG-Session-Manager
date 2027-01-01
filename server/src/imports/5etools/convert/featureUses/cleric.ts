@@ -167,7 +167,7 @@ export const cleric: ClassUses = {
   "subclassFeature:channel divinity: radiance of the dawn|cleric|phb|light|phb|2|phb": radiance(OLD_RADIANCE),
   "subclassFeature:channel divinity: radiance of the dawn|cleric|xphb|light|phb|3|phb": radiance(OLD_RADIANCE),
   "subclassFeature:improved warding flare|cleric|xphb|light|xphb|6|xphb": [{
-    key: "flare", name: "Improved Warding Flare", note: "With Warding Flare. Whoever was attacked.",
+    key: "flare", name: "Improved Warding Flare", note: "After Warding Flare, which pays on the sheet. Whoever was attacked.",
     steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
   }],
   "subclassFeature:corona of light|cleric|xphb|light|xphb|17|xphb": [onSelf("corona", "Corona of Light", own("corona-of-light", "action"), minutes(1),
@@ -228,7 +228,7 @@ export const cleric: ClassUses = {
   "subclassFeature:channel divinity: path to the grave|cleric|xphb|grave|xge|3|xge": oldPathToGrave(),
   "subclassFeature:keeper of souls|cleric|phb|grave|xge|17|xge": [{
     key: "keeper", name: "Keeper of Souls", limit: "turn",
-    note: "When an enemy you see dies within 60 feet: you or somebody within 60 feet, as many Hit Points as its Hit Dice. Not while Incapacitated.",
+    note: "When an enemy you see dies within 60 feet: you or somebody within 60 feet, as many Hit Points as its Hit Dice. Once until the start of your next turn. Not while Incapacitated.",
     steps: [gives(one, { kind: "heal", amount: "byHand" })],
   }],
   "subclassFeature:path to the grave|cleric|xphb|grave|rhw|3|rhw": [{

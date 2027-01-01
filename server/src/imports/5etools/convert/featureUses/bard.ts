@@ -145,6 +145,9 @@ const lunar = (key: string, name: string, more: Pick<FeatureUse, "cost" | "note"
 const flourish = (key: string, name: string, note: string, more: Pick<FeatureUse, "steps"> & { effect?: Effect }): FeatureUse =>
   ({ key, name, cost: inspired, limit: "turn", note, ...more });
 
+/** From level 14 a d6 can take the place of the Bardic die, and costs nothing. */
+const FREE_FLOURISH = "A d6 in place of a Bardic Inspiration die. One flourish per turn either way.";
+
 const bardicReminder = { duration: manual, shows: "printed" } as const;
 
 export const bard: ClassUses = {
@@ -206,6 +209,10 @@ export const bard: ClassUses = {
 
   "subclassFeature:spirits from beyond|bard|xphb|spirits|rhw|3|rhw": SPIRITS,
   "subclassFeature:tales from beyond|bard|phb|spirits|vrgr|3|vrgr": TALES,
+  "subclassFeature:empowered channeling|bard|xphb|spirits|rhw|6|rhw": [{
+    key: "manifestation", name: "Spiritual Manifestation", cost: { pool: "spiritual-manifestation", amount: 1 }, note: "As you cast Spirit Guardians. The spell itself is cast beside this.",
+    steps: [gives(self, effect)], effect: { duration: minutes(10), ...remind("The Bard and allies within the Emanation of Spirit Guardians have Half Cover: +2 to AC and Dexterity saves. Ends with the spell.") },
+  }],
 
   "subclassFeature:combat inspiration|bard|xphb|valor|xphb|3|xphb": [combat(60, INSPIRED,
     "Roll the die after a failed D20 Test, as a Reaction to add it to AC against a hit, or after its own hit to add it to the damage. End this once it is rolled.")],
@@ -242,6 +249,12 @@ export const bard: ClassUses = {
     "As a weapon of your Attack action hits. The target's own extra die goes into that damage. These are others you see within 5 feet of you, hurt by the same roll of the weapon's damage type.", {
       steps: [gives(some, { kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: die })],
     })],
+  "subclassFeature:master's flourish|bard|phb|swords|xge|14|xge": [
+    { key: "defensive-free", name: "Defensive Flourish: d6", limit: "turn", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The d6 goes into that damage too.`,
+      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...remind("Add what the d6 showed to AC.") } },
+    { key: "slashing-free", name: "Slashing Flourish: d6", limit: "turn", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The target's own d6 goes into that damage. These are others you see within 5 feet of you, hurt by the same roll of the weapon's damage type.`,
+      steps: [gives(some, { kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: { dice: { base: 1, sides: 6 } } })] },
+  ],
 
   "subclassFeature:words of terror|bard|phb|whispers|xge|3|xge": [{
     key: "terror", name: "Words of Terror", cost: { pool: "words-of-terror", amount: 1 },
