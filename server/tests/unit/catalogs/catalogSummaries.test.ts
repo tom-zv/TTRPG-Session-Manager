@@ -41,7 +41,7 @@ test('spell catalog selects summary columns and relevant tags, retaining filters
 
 test('batch rejects invalid inputs before the service and deduplicates valid IDs', async () => {
   const calls: number[][] = [];
-  vi.spyOn(service, 'getEntitiesByIds').mockImplementation(async (_system: string, ids: number[]) => { calls.push(ids); return []; });
+  vi.spyOn(service, 'getBoardTemplates').mockImplementation(async (_system, _user, ids) => { calls.push(ids); return []; });
   let body: unknown;
   const res = { status: () => res, json: (value: unknown) => { body = value; } } as unknown as Response;
   for (const entityIds of [undefined, null, [], '1', [0], [-1], [1.2], ['1'], [null], [Number.MAX_SAFE_INTEGER + 1], Array(101).fill(1)]) {
