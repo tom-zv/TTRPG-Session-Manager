@@ -121,12 +121,18 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
     ...sections.filter(section => !primary.includes(section.key))];
   const reasons = rolls?.reasons ?? [];
-  const skills = Object.fromEntries(Object.entries(entity.skills ?? {}).map(([key, text]) => {
-    const skill = pcSkillOf(key), own = printedBonus(text, undefined);
-    if (!skill || own === undefined) return [key, text];
-    const card = rollNumber(own, { to: "check", skill, ability: PC_SKILL_ABILITIES[skill] }, reasons);
-    return [key, card.counts.length || card.calls.length ? [rollText(card), rollNotes(card)].filter(Boolean).join(" · ") : text];
-  }));
+  const skills = { ...entity.skills }, keys = Object.keys(skills);
+  const printed = new Set(keys.map(pcSkillOf));
+  const named = new Set(reasons.flatMap(reason => reason.rows.flatMap(row => row.only?.skills ?? [])));
+  for (const skill of named) if (!printed.has(skill)) keys.push(skill);
+  for (const key of keys) {
+    const skill = pcSkillOf(key);
+    if (!skill) continue;
+    const ability = PC_SKILL_ABILITIES[skill], own = printedBonus(skills[key], entity.abilityScores?.[ability]);
+    if (own === undefined) continue;
+    const card = rollNumber(own, { to: "check", skill, ability }, reasons);
+    if (card.counts.length || card.calls.length) skills[key] = [rollText(card), rollNotes(card)].filter(Boolean).join(" · ");
+  }
   const passivePerception = entity.passivePerception === undefined ? undefined : rollNumber(entity.passivePerception,
     { to: "check", ability: "wis", skill: "perception", purpose: "passive" }, reasons).total;
   const lines = buildEntityInfoLines({ ...entity, skills, passivePerception });

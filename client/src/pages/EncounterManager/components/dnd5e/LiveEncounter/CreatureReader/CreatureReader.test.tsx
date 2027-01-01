@@ -3,7 +3,8 @@ import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { creatureRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -194,10 +195,25 @@ test("a second roll of an attack shows the one before it, and nothing is sent", 
   expect(socket().emitsOf("encounter:request")).toEqual([]);
 });
 
-test("a reader that is not given the board's handler keeps the numbers as plain text", () => {
+function readBlock(block: DnD5eEntity) {
   // The reader measures the region that scrolls it.
   // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-  renderWithProviders(<div role="region" aria-label="Host"><CreatureReader entity={{ ...entity(), ...scout, actions: rays!.slice(1) }} /></div>, { user: testUser() });
+  renderWithProviders(<div role="region" aria-label="Host"><CreatureReader entity={block} /></div>, { user: testUser() });
+}
+
+test("the reader adds an unprinted skill from its ability and keeps printed training under its original key", () => {
+  const block = { ...scout, skills: { Acrobatics: "+5" }, abilityScores: { ...scout.abilityScores, dex: 14 } };
+  const rolls = creatureRolls(block, [{ id: "aid", source: "Aid", rows: [
+    { kind: "add", to: "check", only: { skills: ["stealth", "acrobatics"] }, amount: { count: 1, sides: 4 } },
+  ] }]);
+  readBlock({ ...entity(), ...block, rolls });
+  expect(screen.getByText(/Acrobatics \+5 \+1d4/)).toBeInTheDocument();
+  expect(screen.getByText(/Stealth \+2 \+1d4/)).toBeInTheDocument();
+  expect(screen.queryByText(/Acrobatics \+2/)).toBeNull();
+});
+
+test("a reader that is not given the board's handler keeps the numbers as plain text", () => {
+  readBlock({ ...entity(), ...scout, actions: rays!.slice(1) });
   expect(screen.getByText("+5", { selector: "strong" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^(Roll|Open Damage)/ })).toBeNull();
   expect(screen.queryByRole("status", { name: "" })).toBeNull();
