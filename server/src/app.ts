@@ -6,6 +6,7 @@ import cors from 'cors';
 import { serverConfig } from './config/server-config.js';
 import aiRoutes from './api/ai/aiRoutes.js';
 import authRoutes from './api/auth/authRoutes.js';
+import backupRoutes from './api/dataBackup/backupRoutes.js';
 import userRoutes from './api/users/userRoutes.js';
 import campaignRoutes from './api/campaigns/campaignRoutes.js';
 import partyLevelRoutes from './api/pcSheets/partyLevelRoutes.js';
@@ -134,6 +135,7 @@ export function createApp() {
   // ---------
   app.use('/api/ai', aiRoutes);
   app.use('/api/auth', authRoutes);
+  app.use('/api/backups', backupRoutes);
   app.use('/api/users', userRoutes);
   app.use('/api/campaigns', campaignRoutes);
   app.use('/api/audio', audioRoutes);

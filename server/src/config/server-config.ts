@@ -52,6 +52,7 @@ export interface ServerConfig {
   /** Where players open the app, for the links a GM gives them; null when not set. */
   appPublicUrl: string | null;
   rootDir: string;
+  automaticBackupDir: string;
   /** Library root: every library path helper, multer and static `/audio` read it from here. */
   publicDir: string;
   /** Always `publicDir/audio`: file rows store paths relative to `publicDir` that start with `audio/`. */
@@ -86,6 +87,7 @@ const getServerConfig = (): ServerConfig => {
     clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:3000',
     appPublicUrl: resolveAppPublicUrl(),
     rootDir,
+    automaticBackupDir: path.join(rootDir, 'db', 'backups', 'auto'),
     publicDir,
     audioDir: path.join(publicDir, 'audio'),
   };

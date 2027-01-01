@@ -1,0 +1,4 @@
+export interface BackupStatusDTO {
+  completeAgeMs: number | null;
+  lastFailure: { failedAt: string; message: string } | null;
+}

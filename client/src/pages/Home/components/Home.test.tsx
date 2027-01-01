@@ -78,6 +78,41 @@ const renderHome = () =>
     { route: "/", user: gm, sessionToken: "gm-token" },
   );
 
+describe("Home backup warning", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const failure = { failedAt: "2026-12-01T00:00:00Z", message: "Disk full." };
+
+  test("an overdue backup warns even without an error and a new visit checks for recovery", async () => {
+    let age = 3 * day;
+    server.use(http.get("/api/backups/status", () => json({ completeAgeMs: age, lastFailure: null })));
+    const { queryClient } = renderWithProviders(<><Home /><RouterProbe /></>, { user: gm, campaigns: [ashes] });
+    expect(await screen.findByText(/No complete database backup for 3 days/)).toBeVisible();
+    expect(screen.queryByText(/Last attempt failed/)).toBeNull();
+    await go("/notes");
+    age = 2 * day;
+    await go("/");
+    await screen.findByText("rowan");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.queryByText(/No complete database backup/)).toBeNull();
+  });
+
+  test("with no complete set, a failed attempt explains the problem even without a campaign", async () => {
+    campaigns = [];
+    server.use(http.get("/api/backups/status", () => json({ completeAgeMs: null, lastFailure: failure })));
+    renderHome();
+    expect(await screen.findByText(/No complete database backup was found.*Disk full/)).toBeVisible();
+  });
+
+  test("a player never requests the GM's backup status", async () => {
+    const read = vi.fn(() => json({ completeAgeMs: 3 * day, lastFailure: failure }));
+    server.use(http.get("/api/backups/status", read));
+    renderWithProviders(<Home />, { user: testUser({ isGm: false }), campaigns: [ashes] });
+    await screen.findByText("rowan");
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Disk full/)).toBeNull();
+  });
+});
+
 describe("GM home", () => {
   test("a failed campaign read offers one keyboard retry and restores the stored campaign and overview", async () => {
     const user = userEvent.setup();

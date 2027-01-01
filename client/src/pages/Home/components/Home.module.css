@@ -4,6 +4,16 @@
   gap: var(--spacing-lg);
 }
 
+.backupWarning {
+  padding: var(--spacing-sm) var(--spacing-lg);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-secondary) 85%, rgba(var(--warning-rgb), 0.4));
+  color: var(--warning);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
 .home > header {
   margin-bottom: 0;
 }

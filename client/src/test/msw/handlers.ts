@@ -1,5 +1,6 @@
 import { http, HttpResponse, type JsonBodyType } from "msw";
 import { BUILT_IN_VOCABULARY, type RuleResolveRequest, type VocabularyKind, type VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
+import type { BackupStatusDTO } from "shared/DTO/dataBackup/types.js";
 import type { NoteBackupsDTO, NoteChangesDTO, NoteOperationsDTO } from "shared/DTO/notes/types.js";
 import type { OpeningHpReview } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { EntityResolveRequest } from "shared/domain/dnd5e/references.js";
@@ -33,6 +34,7 @@ export const handlers = [
     return HttpResponse.json({ results: refs.map(ref => ({ ref: { ...ref }, entity: null })) });
   }),
   http.get("/api/users/me/preferences", () => HttpResponse.json({ preferences: {} })),
+  http.get("/api/backups/status", () => HttpResponse.json({ completeAgeMs: 0, lastFailure: null } satisfies BackupStatusDTO)),
   http.get("/api/notes/backups", () => HttpResponse.json({
     vaultId: "fixture-vault", vaultAvailable: true, location: "unset", locationProblem: null,
     running: null, dailyFailure: null, storedBytes: 0, backups: [],

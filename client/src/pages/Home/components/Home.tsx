@@ -1,4 +1,8 @@
 import React from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "src/app/contexts/AuthContext.js";
+import { getBackupStatus } from "../api/backupApi.js";
+import { HOME_KEYS } from "../api/query/keys.js";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FiBookOpen, FiChevronRight, FiFlag, FiMusic, FiUsers } from "react-icons/fi";
 import { GiCrossedSwords } from "react-icons/gi";
@@ -43,11 +47,13 @@ const QUICK_LINKS = [
  */
 export const Home: React.FC = () => {
   const { pathname } = useLocation();
+  const { currentUser } = useAuth();
   const { selected, campaigns, isLoading, loadFailure } = useCampaignSelection();
   if (pathname !== "/") return null;
 
   return (
     <div className={`page-container page-container--narrow ${styles.home}`}>
+      {currentUser?.isGm && <BackupWarning userId={currentUser.id} />}
       {selected ? (
         // Per campaign, so choosing another one and coming back reads again.
         <CampaignOverview key={selected.id} campaign={selected} />
@@ -88,6 +94,28 @@ export const Home: React.FC = () => {
     </div>
   );
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function BackupWarning({ userId }: { userId: number }) {
+  const query = useQuery({
+    queryKey: HOME_KEYS.backupStatus(userId),
+    queryFn: ({ signal }) => getBackupStatus(signal),
+    refetchOnMount: "always",
+  });
+  if (query.isError) return <div role="status" className={styles.backupWarning}>Could not check database backups.</div>;
+  if (!query.data || !isFreshRead(query)) return null;
+  const { completeAgeMs, lastFailure } = query.data;
+  if (completeAgeMs === null ? !lastFailure : completeAgeMs <= 2 * DAY_MS) return null;
+  return (
+    <div role="status" className={styles.backupWarning}>
+      {completeAgeMs === null
+        ? "No complete database backup was found."
+        : `No complete database backup for ${Math.floor(completeAgeMs / DAY_MS)} days.`}
+      {lastFailure && ` Last attempt failed: ${lastFailure.message}`}
+    </div>
+  );
+}
 
 const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const resume = useSessionResume();

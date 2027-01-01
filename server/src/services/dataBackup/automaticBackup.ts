@@ -1,3 +1,4 @@
+import type { BackupStatusDTO } from 'shared/DTO/dataBackup/types.js';
 import { lstat, mkdir, rename, rm } from 'node:fs/promises';
 import { backUpOriginals } from '../../api/gallery/galleryFiles.js';
 import { assets } from '../../api/gallery/galleryModel.js';
@@ -9,8 +10,8 @@ import { acquireBackupLock, isTestDatabase, releaseBackupLock } from './backupMo
 import { backupSetPaths, listBackupSets, pruneBackupSets, removePartialSets } from './backupSets.js';
 import { dumpSchemas } from './mysqldump.js';
 
-/** Holds only automatic sets. Manual dumps are one level up and never touched from here. */
-export const automaticBackupDir = path.join(serverConfig.rootDir, 'db', 'backups', 'auto');
+let lastFailure: BackupStatusDTO['lastFailure'] = null;
+export function lastBackupFailure() { return lastFailure; }
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SETS_KEPT = 14;
@@ -39,7 +40,7 @@ async function hasFreshSet(directory: string, report?: (warning: string) => void
  * Called once when the server starts: checks now, then an hour after each check has ended, until
  * `stopBackup`. Checks therefore never overlap.
  */
-export async function keepBackupsCurrent(directory = automaticBackupDir): Promise<void> {
+export async function keepBackupsCurrent(directory = serverConfig.automaticBackupDir): Promise<void> {
   await backUpOnStart(directory);
   if (ending.signal.aborted) return;
   nextCheck = setTimeout(() => void keepBackupsCurrent(directory), RECHECK_MS).unref();
@@ -47,19 +48,24 @@ export async function keepBackupsCurrent(directory = automaticBackupDir): Promis
 
 /**
  * One check, as made at the start and at every recheck. Backs up every schema when the newest complete
- * set is over a day old. It runs beside the server: a failure is logged and changes nothing else.
+ * set is over a day old. It runs beside the server: a failure is logged and shown to GMs.
  */
-export async function backUpOnStart(directory = automaticBackupDir): Promise<void> {
+export async function backUpOnStart(directory = serverConfig.automaticBackupDir): Promise<void> {
   if (dbConfig.port === TEST_DATABASE_PORT) return;
   try {
-    if (await hasFreshSet(directory, console.warn) || await isTestDatabase(corePool)) return;
+    if (await hasFreshSet(directory, console.warn)) {
+      lastFailure = null;
+      return;
+    }
+    if (await isTestDatabase(corePool)) return;
     ending.signal.throwIfAborted();
-    await backUpIfDue(directory);
+    if (await backUpIfDue(directory)) lastFailure = null;
   } catch (error) {
     if (ending.signal.aborted) {
       console.log('Automatic backup: broken off because the server ends. The next start takes it.');
       return;
     }
+    lastFailure = { failedAt: new Date().toISOString(), message: error instanceof Error ? error.message : String(error) };
     console.error('AUTOMATIC BACKUP FAILED. No complete set was saved. The server keeps running.', error);
   }
 }
