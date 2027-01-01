@@ -44,9 +44,11 @@ export const replacesConcentration = ({ longCast, sustained }: Pick<PcCastTiming
 type Payment = Pick<PcCastOutcome, "payment" | "castLevel"> | { payment: { kind: "item" }; castLevel: number };
 type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" | "binding" | "castTerms">>;
 
-/** The terms of its grant, where the grant itself pays. */
-export const castTermsOf = ({ castTerms }: Pick<PcSpell, "castTerms">, { kind }: { kind: Payment["payment"]["kind"] }) =>
-  kind === "atWill" || kind === "freeUse" || kind === "resource" ? castTerms : undefined;
+/** The terms of one cast: those of its grant, where the grant itself pays, with what was chosen for this cast over them. */
+export function castTermsOf({ castTerms }: Pick<PcSpell, "castTerms">, { kind }: { kind: Payment["payment"]["kind"] }, { takes, brief }: Pick<PcCastTerms, "takes" | "brief"> = {}): PcCastTerms | undefined {
+  const own = kind === "atWill" || kind === "freeUse" || kind === "resource" ? castTerms : undefined;
+  return takes || brief ? { ...own, ...(takes && { takes }), ...(brief && { brief }) } : own;
+}
 
 /** In words, for the cast dialog and the fight's form. */
 export const castTermsText = ({ takes, brief, noMaterials, note }: PcCastTerms = {}) => [
@@ -70,7 +72,7 @@ export function spellTiming(castingTime: string | undefined): PcTiming {
 export function pcCastTiming(
   spell: Spell, { payment, castLevel }: Payment, { catalog, longCast, fastRitual, printed, ...chosen }: PcCastRules = {},
 ): PcCastTiming {
-  const own = castTermsOf(spell, payment), takes = chosen.takes ?? own?.takes, brief = chosen.brief ?? own?.brief;
+  const { takes, brief } = castTermsOf(spell, payment, chosen) ?? {};
   const details = printed ?? spell.details ?? catalog?.(spell);
   const first = details?.castingTime?.split(/\s+or\s+/i, 1)[0];
   const chain = payment.kind === "atWill" && spell.binding?.kind === "chain";

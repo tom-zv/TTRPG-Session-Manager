@@ -180,7 +180,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
     name: copy.name, command, ...onTerms(printed && spellUse(printed, castLevel), terms, !!copy.details?.concentration),
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy), attackOf: spellAttackId(copy.sourceId, copy.id) }),
-    spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed }).spends,
+    spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed, takes: terms?.takes, brief: terms?.brief }).spends,
     ...(command && turnSlot && { turnSlot }),
   } };
 }
