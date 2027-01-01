@@ -98,4 +98,4 @@ export function pcRangerPayments(grants: PcSheet["ranger"], spells: PcSpellView[
   }
 }
 
-export const tirelessHp = (sheet: PcSheet, roll: number) => Math.max(0, roll + sheet.calculated.abilities.wis.modifier);
+export const tirelessHp = (sheet: PcSheet, roll: number) => Math.max(1, roll + sheet.calculated.abilities.wis.modifier);

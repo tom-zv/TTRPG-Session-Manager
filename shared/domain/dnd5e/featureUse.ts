@@ -52,7 +52,7 @@ const plus: Check = (value, path) => {
   return named.flatMap((of, index) => when(named.indexOf(of) === index, at(path, index), "Name each number once."));
 };
 
-const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)), plus: optional(plus), atLeast: optional(oneOf(1)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
+const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)), plus: optional(plus), atLeast: optional(oneOf(1)), minimumTotal: optional(oneOf(1)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
 
 export const useKey: Check = (value, path) => when(typeof value === "string" && value.length <= FEATURE_USE_LIMITS.key && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), path, "Expected a key of lower-case words joined by hyphens.");
 export const useText = (max: number): Check => (value, path) => when(typeof value === "string" && value !== "" && value.length <= max && value === value.trim(), path, `Expected a trimmed text of 1 to ${max} characters.`);
@@ -60,8 +60,9 @@ export const useText = (max: number): Check => (value, path) => when(typeof valu
 /** The card's dice stand in place of others, and only a number of the holder is added to them. Only such a number can be too low. */
 const amountsFit: Check = (value, path) => (value as unknown as FeatureUse).steps.flatMap(({ results }, step) => results.flatMap((result, place) => {
   if (!("amount" in result) || typeof result.amount !== "object") return [];
-  const { printed, dice, flat, plus: added, atLeast } = result.amount, here = at(at(at(at(at(path, "steps"), step), "results"), place), "amount");
+  const { printed, dice, flat, plus: added, atLeast, minimumTotal } = result.amount, here = at(at(at(at(at(path, "steps"), step), "results"), place), "amount");
   return [...when(!printed || dice === undefined && flat === undefined, here, "The printed amount takes the place of others."),
+    ...when(minimumTotal === undefined || dice !== undefined && atLeast === undefined, at(here, "minimumTotal"), "A rolled total can have one minimum."),
     ...when(atLeast === undefined || added !== undefined, at(here, "atLeast"), "Only what a number of its holder is added to has a minimum.")];
 }));
 

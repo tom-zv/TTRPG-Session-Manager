@@ -74,14 +74,14 @@ export const askedNumbers = (effect: Pick<LastingEffect, "changes" | "variants">
   [...new Set([effect, ...(effect?.variants ?? []).map(({ rules }) => rules)].flatMap(rules => rules?.changes ?? []).flatMap(row => askedBy(row)?.ask ?? []))];
 
 /** What to roll. A critical hit doubles the dice and nothing else. */
-export function diceOf({ dice, flat, modifier }: Amount, scale: UseScale, critical = false): Dice {
+export function diceOf({ dice, flat, modifier, minimumTotal = 0 }: Amount, scale: UseScale, critical = false): Dice {
   const count = dice ? grown(dice, scale) * (critical ? 2 : 1) : 0;
   const { sides = 0, orSides } = dice ?? {};
   const added = (flat ? grown(flat, scale) : 0) + (modifier ? scale.modifier : 0);
   const sign = added > 0 ? "+" : "−";
   return {
-    text: count ? [sides, orSides].filter(Boolean).map(die => `${count}d${die}${added ? sign + Math.abs(added) : ""}`).join(" or ") : String(added),
-    count, sides, ...(orSides && { orSides }), flat: added, min: Math.max(0, count + added), max: Math.max(0, count * (orSides ?? sides) + added),
+    text: count ? [sides, orSides].filter(Boolean).map(die => `${count}d${die}${added ? sign + Math.abs(added) : ""}`).join(" or ") + (minimumTotal ? ` (minimum total ${minimumTotal})` : "") : String(added),
+    count, sides, ...(orSides && { orSides }), flat: added, min: Math.max(minimumTotal, count + added), max: Math.max(minimumTotal, count * (orSides ?? sides) + added),
   };
 }
 

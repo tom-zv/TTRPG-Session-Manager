@@ -10,7 +10,7 @@ import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
 import { keptOff } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { answeredEffect } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import { answeredEffect, diceOf, plainAmount } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { rollNumber, withCalls } from "shared/domain/dnd5e/rollNumbers.js";
 import { isRollChange, validStatChanges } from "shared/domain/dnd5e/statChange.js";
 import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -132,6 +132,16 @@ test("Unsettling Words takes the rolled amount off the next save, or leaves a mi
   expect(card.total).toBe(2);
   expect(withCalls(card, [card.calls[0].key]).total).toBe(-2);
 });
+
+test.each(["classFeature:deft explorer improvement|ranger|phb|10|tce", "classFeature:tireless|ranger|xphb|10|xphb"])(
+  "Tireless has a minimum total of 1 for %s", key => {
+    const metadata: PcCatalogMetadata = {};
+    featureUseGrants(key, metadata);
+    const result = metadata.uses![0].steps[0].results[0];
+    if (result.kind !== "tempHp" || typeof result.amount !== "object") throw new Error("No temporary HP");
+    const amount = plainAmount(result.amount, { number: () => -2 });
+    expect(diceOf(amount, { level: 0, castLevel: 0, characterLevel: 10, modifier: 0 })).toMatchObject({ flat: -2, min: 1, max: 6 });
+  });
 
 test("Soul Cleave withholds the heal until a failed save is confirmed and accepts the total for several failures", () => {
   const metadata: PcCatalogMetadata = {};

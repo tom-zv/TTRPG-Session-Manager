@@ -78,7 +78,7 @@ export const canHalve = (test: TestChoice, { kind, on }: Pick<ResultForm, "kind"
 const toNumber = (text: string) => text.trim() ? Number(text) : NaN;
 const growing = (base: string, growth: string): Growing => ({ base: toNumber(base), ...(growth.trim() && { perLevel: toNumber(growth) }) });
 
-interface Roll { count?: number; sides?: number; orSides?: number; flat?: number; modifier?: true; printed?: true; plus?: AddedNumber[]; atLeast?: 1 }
+interface Roll { count?: number; sides?: number; orSides?: number; flat?: number; modifier?: true; printed?: true; plus?: AddedNumber[]; atLeast?: 1; minimumTotal?: 1 }
 
 /** "level", "half class level", "4 × level", "Wisdom modifier", "con", "Proficiency Bonus". */
 function readAdded(term: string): AddedNumber | undefined {
@@ -91,8 +91,9 @@ function readAdded(term: string): AddedNumber | undefined {
 
 /** "2d8 + 3 + modifier", "1d8 or 1d12" or "Wisdom modifier (at least 1)", in its parts, each at most once. Undefined when it says anything else. */
 function readRoll(text: string): Roll | undefined {
-  const lower = text.toLowerCase(), sum = lower.replace(/,?\s*(?:\(at least 1\)|\bat least 1)\s*$/, "");
-  const roll: Roll = sum === lower ? {} : { atLeast: 1 };
+  const lower = text.toLowerCase(), total = lower.replace(/\s*\(minimum total 1\)\s*$/, "");
+  const sum = total.replace(/,?\s*(?:\(at least 1\)|\bat least 1)\s*$/, "");
+  const roll: Roll = total !== lower ? { minimumTotal: 1 } : sum === lower ? {} : { atLeast: 1 };
   for (const part of sum.split("+")) {
     const term = part.trim();
     const [, count, sides, or, orSides] = /^(\d*)d(\d+)(?: or (\d*)d(\d+))?$/.exec(term) ?? [];
@@ -114,12 +115,13 @@ function readAmount(text: string, growth: string): Amount {
   const roll = readRoll(text);
   if (!roll) return {};
   const more = growth.trim() ? readRoll(growth) : {};
-  const added = !more || more.modifier || more.printed || more.plus || more.atLeast || more.sides !== undefined && more.sides !== roll.sides ? { count: NaN, flat: NaN } : more;
+  const added = !more || more.modifier || more.printed || more.plus || more.atLeast || more.minimumTotal || more.sides !== undefined && more.sides !== roll.sides ? { count: NaN, flat: NaN } : more;
   const perLevel = (value: number | undefined) => value === undefined ? {} : { perLevel: value };
   return {
     ...(roll.count !== undefined && roll.sides !== undefined && { dice: { base: roll.count, sides: roll.sides, ...(roll.orSides !== undefined && { orSides: roll.orSides }), ...perLevel(added.count) } }),
     ...((roll.flat ?? added.flat) !== undefined && { flat: { base: roll.flat ?? 0, ...perLevel(added.flat) } }),
     ...(roll.modifier && { modifier: true as const }), ...(roll.printed && { printed: true as const }), ...(roll.plus && { plus: roll.plus }), ...(roll.atLeast && { atLeast: roll.atLeast }),
+    ...(roll.minimumTotal && { minimumTotal: roll.minimumTotal }),
   };
 }
 

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcRest, PcSheet, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { druidFixture, use } from "./pcDruid/fixture.testSupport.js";
-import { pcRangerGrants } from "./pcRanger.js";
+import { pcRangerGrants, tirelessHp } from "./pcRanger.js";
 import { favored, printed, rangerFixture, tireless } from "./pcRanger.testSupport.js";
 import { pcSpellMark } from "./pcSpellGrants.js";
 import { applyPcSheetCommand, previewPcSheetCommand } from "./pcResources.js";
@@ -49,6 +49,11 @@ test("a GM rename of the name and source leaves the printed spell eligible", () 
   spell.name = "Mark of the Hunt";
   spell.source = "House";
   expect(cast(resolve(sheet))).toMatchObject({ ok: true, change: { play: { spent: { [favored]: 1 } } } });
+});
+
+test("Tireless floors the sum, leaving the Wisdom penalty on a high roll", () => {
+  const sheet = rangerFixture(10, 6);
+  expect([1, 2, 8].map(roll => tirelessHp(sheet, roll))).toEqual([1, 1, 6]);
 });
 
 test("Tireless follows the class and its award even with overlapping old classes, once per qualifying rest", () => {

@@ -191,7 +191,9 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
     const forced = own?.applies === true && entry.if === undefined;
     const halved = halves(entry, outcome) && !forced;
     // A shared amount is divided by the table, so its total belongs to nobody.
-    const amount = own?.amount ?? ("shared" in entry && entry.shared ? undefined : total?.amount);
+    const entered = own?.amount ?? ("shared" in entry && entry.shared ? undefined : total?.amount);
+    const minimum = "amount" in entry && typeof entry.amount === "object" && entry.amount.minimumTotal;
+    const amount = minimum && entered !== undefined ? Math.max(minimum, entered) : entered;
     const missing = (kind: "amount" | "damageType") => open.push({ kind, step: row.step, row: index, result });
     switch (entry.kind) {
       case "damage": {

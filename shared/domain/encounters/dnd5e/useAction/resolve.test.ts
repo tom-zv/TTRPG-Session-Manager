@@ -32,6 +32,13 @@ function rowsOf(rules: UseRules, use: UseIntent) {
 }
 
 describe("resolveUse", () => {
+  test("a minimum total also covers a low roll entered by hand", () => {
+    const step: UseStep = { ...heal, results: [{ on: "always", kind: "tempHp", amount: { dice: { base: 1, sides: 8 }, flat: { base: -2 }, minimumTotal: 1 } }] };
+    const total = (amount: number) => rowsOf({ steps: [step] }, intent({ rows: [{ step: 0, target: caster }],
+      totals: [{ step: 0, result: 0, amount }] })).steps[0].rows[0].tempHp?.amount;
+    expect([0, 6].map(total)).toEqual([1, 6]);
+  });
+
   test("one total reaches every row, halved for who resisted, and only who failed gets the effect", () => {
     const { steps, open } = rowsOf({ steps: [area], effect }, intent({
       rows: [{ step: 0, target: friend, outcome: "resisted" }, { step: 0, target: foe, outcome: "landed" }],

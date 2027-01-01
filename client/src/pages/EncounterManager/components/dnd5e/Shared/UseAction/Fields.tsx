@@ -12,7 +12,7 @@ import { memberLabel } from "../Effects/useEffectPicker.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
-const roll = ({ count, flat }: Dice, sides: number) => Math.max(0, Array.from({ length: count }, () => rollDie(sides)).reduce((sum, die) => sum + die, flat));
+const roll = ({ count, flat, min }: Dice, sides: number) => Math.max(min, Array.from({ length: count }, () => rollDie(sides)).reduce((sum, die) => sum + die, flat));
 
 /** An amount rolled at the table. Typing the total is the way in, and the app rolls only when asked. */
 export function AmountLine({ label, name = label, dice, note, value, change, children }: {

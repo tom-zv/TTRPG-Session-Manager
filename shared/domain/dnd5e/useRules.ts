@@ -85,6 +85,8 @@ export interface Amount {
   plus?: AddedNumber[];
   /** A feature's, where its text says so: all that is added up, dice aside, counts as at least 1. */
   atLeast?: 1;
+  /** A feature's minimum after the dice and modifiers have been added together. */
+  minimumTotal?: 1;
 }
 
 /** An ability is its modifier. The class is the one the feature is held by, never the character. */

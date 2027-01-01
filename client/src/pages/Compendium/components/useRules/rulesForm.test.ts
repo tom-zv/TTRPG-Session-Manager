@@ -98,6 +98,7 @@ test.each<[string, Amount, string]>([
   ["5 + 4x level + con", { flat: { base: 5 }, plus: [{ of: "classLevel", times: 4 }, { of: "con" }] }, "5 + 4 × class level + Constitution modifier"],
   ["printed + Wisdom mod + proficiency", { printed: true, plus: [{ of: "wis" }, { of: "proficiency" }] }, "printed + Wisdom modifier + Proficiency Bonus"],
   ["cha, at least 1", { plus: [{ of: "cha" }], atLeast: 1 }, "Charisma modifier (at least 1)"],
+  ["1d8 + Wis (minimum total 1)", { dice: { base: 1, sides: 8 }, plus: [{ of: "wis" }], minimumTotal: 1 }, "1d8 + Wisdom modifier (minimum total 1)"],
   ["1d6 + Con (At least 1)", { dice: { base: 1, sides: 6 }, plus: [{ of: "con" }], atLeast: 1 }, "1d6 + Constitution modifier (at least 1)"],
 ])("a feature's amount is read as typed, and comes back from its own words: %s", (typed, amount, shown) => {
   const step = healing(typed);

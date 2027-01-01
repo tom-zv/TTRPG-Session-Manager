@@ -12,7 +12,7 @@ const printed = { printed: true } as const;
 
 const tireless: FeatureUse = {
   key: "tireless", name: "Tireless", timing: "action", cost: { pool: "tireless", amount: 1 },
-  steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 8 }, plus: [{ of: "wis" }] } })],
+  steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 8 }, plus: [{ of: "wis" }], minimumTotal: 1 } })],
 };
 const veil = (boundary: "start" | "end"): FeatureUse => ({
   key: "veil", name: "Nature's Veil", timing: "bonus action", cost: { pool: "nature-s-veil", amount: 1 },
