@@ -405,6 +405,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "setCurrentHp": return id(values.targetId) && hpAmount(values.hp) && values.correction === undefined && values.source === undefined;
     case "setTempHp": return id(values.targetId) && validSource(values) && hpAmount(values.tempHp) &&
       (values.correction === undefined || values.correction === true);
+    case "setMaxHp": return Object.keys(values).length === 2 && id(values.targetId) && hpAmount(values.hp) && values.hp > 0;
     case "setArmorClass": return Object.keys(values).length === 2 && id(values.targetId) &&
       (values.ac === null || id(values.ac) && values.ac <= STAT_CHANGE_LIMITS.base);
     case "setInitiative": return id(values.targetId) && finite(values.initiative);

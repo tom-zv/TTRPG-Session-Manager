@@ -2,6 +2,7 @@ import { EFFECT_GRANTS } from "shared/domain/dnd5e/effects/spec.js";
 import type { EffectDuration, EffectRules, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ApplicationReplay, GraphReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { linked, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -90,8 +91,8 @@ const setsHpValues = (context: DnD5eAuthContext, event: TargetedEvent): boolean 
 };
 
 /**
- * Current HP: as `setsHpValues`, and a player stays within the maximum. The reducer raises the
- * maximum to an above-maximum value, and maximum HP is the GM's.
+ * Current HP: as `setsHpValues`, and a player stays within the maximum with what runs on it.
+ * What is above it asks to raise the own maximum, which is the GM's.
  */
 const setsCurrentHp = (
   context: DnD5eAuthContext,
@@ -99,7 +100,7 @@ const setsCurrentHp = (
 ): boolean => {
   if (context.isGm) return true;
   const target = findTarget(context, event);
-  return target !== undefined && maySetHpValues(actingContext(context), target) && event.values.hp <= target.maxHp;
+  return target !== undefined && maySetHpValues(actingContext(context), target) && event.values.hp <= fullHpNow(target, context.state.effects);
 };
 
 type Rules = Pick<EffectRules<unknown>, "duration" | "saves">;
@@ -211,6 +212,7 @@ const DND5E_EVENT_AUTH_RULES = {
   moveToGrave: gmOnly,
   restoreFromGrave: gmOnly,
   setHp: gmOnly,
+  setMaxHp: context => context.isGm && context.state.phase === "running",
   setHidden: gmOnly,
   setArmorClass: context => context.isGm && context.state.phase === "running",
   setConditions: gmOnly,

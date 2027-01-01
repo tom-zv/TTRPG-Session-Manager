@@ -126,7 +126,7 @@ test("Direct HP edits record zero-HP transitions without adding damage or healin
   const rows = derive(state(2),
     { type: "setCurrentHp", values: { targetId: 0, hp: 5 } },
     { type: "setHp", values: { targetId: 0, hp: 0 } },
-    { type: "setCurrentHp", values: { targetId: 0, hp: 3 } },
+    { type: "setHp", values: { targetId: 0, hp: 3 } },
     { type: "setCurrentHp", values: { targetId: 1, hp: 0 } },
     { type: "setHp", values: { targetId: 1, hp: 2 } },
   );

@@ -217,6 +217,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
         break;
       case "setCurrentHp": labels.add(exact ? `HP set to ${event.values.hp}` : "HP updated"); break;
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
+      case "setMaxHp": labels.add(gm ? `Own maximum HP ${event.values.hp}` : "HP updated"); break;
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;
       case "stabilize": if (exact) labels.add("Stabilized"); break;
       case "setSpend": {

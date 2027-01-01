@@ -4,6 +4,8 @@ import { DnD5eEncounterState } from "../encounter.js";
 import { DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterEvent, EntityEvent, isEntityEvent } from "./types.js";
 import { replayRosterChange, rosterState } from "../combat/rosterReplay.js";
+import { currentHpAfter } from "../combat/hitPointsNow.js";
+import { assignCurrentHp } from "./modules/hp.js";
 import { EntityHandlers, GlobalHandlers } from "./modules/index.js";
 
 export class DnD5eEventProcessor {
@@ -16,7 +18,13 @@ export class DnD5eEventProcessor {
       }
       const { keys, resolved, nextId } = event.values;
       const current = encounter.effects ?? normalizeEffects(rosterState(encounter));
-      return projectBoard(encounter, replaceEffects(current, keys, resolved, nextId));
+      const next = replaceEffects(current, keys, resolved, nextId);
+      projectBoard(encounter, next);
+      for (const member of encounter.entityStates) {
+        const hp = currentHpAfter(member, current, next, encounter.phase === "running");
+        if (hp !== member.currentHp) assignCurrentHp(member, hp);
+      }
+      return;
     }
     if (event.type === "useWizard") throw new Error("A Wizard action must be resolved by the server");
     if (event.type === "moveMark") throw new Error("Moving a mark must be resolved by the server");

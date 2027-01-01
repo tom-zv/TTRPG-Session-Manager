@@ -283,8 +283,10 @@ test("A mark needs control of that member in play, not exact HP, and never follo
   expect(allowed(context({ isGm: true, controls: () => true }), mark(1))).toBe(true);
 });
 
-test("Only the GM types an Armor Class, and only while the fight runs", () => {
-  const typed: DnD5eEncounterEvent = { type: "setArmorClass", values: { targetId: 0, ac: 19 } };
+test.each<[string, DnD5eEncounterEvent]>([
+  ["an Armor Class", { type: "setArmorClass", values: { targetId: 0, ac: 19 } }],
+  ["an own maximum", { type: "setMaxHp", values: { targetId: 0, hp: 68 } }],
+])("Only the GM types %s, and only while the fight runs", (_, typed) => {
   expect(allowed(context(), typed)).toBe(false);
   expect(allowed(context({ isGm: true }), typed)).toBe(true);
   const ended = context({ isGm: true });

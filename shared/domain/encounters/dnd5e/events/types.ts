@@ -136,6 +136,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'heal', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>
+  /** A creature's own maximum in a fight, without what runs on it. Nothing is healed by it. */
+  | TargetedEventBase<'setMaxHp', { hp: number }>
   // `source`: whoever killed outright without damage. The server alone writes it.
   | TargetedEventBase<'setCurrentHp', { source?: CombatEventSource; hp: number }>
   | TargetedEventBase<'setTempHp', { source?: CombatEventSource; tempHp: number;

@@ -143,6 +143,9 @@ const looked: [string, (game: Fight) => ActionRecord, string[]][] = [
     return game.act({ type: "setDeathSaves", values: { targetId: 1, successes: 3, failures: 1 } }, { type: "stabilize", values: { targetId: 1 } });
   }, ["deathSaves · Orin · 0/0 → 2/1", "life · Orin · stable → down"]],
   ["maximum HP", game => game.act({ type: "setHp", values: { targetId: 1, hp: 14 } }), ["hp · Orin · 14 → 10", "maxHp · Orin · 14 → 10"]],
+  ["a raised maximum", game => { game.act(damage(1, 4)); return game.apply({ name: "Aid", changes: [{ kind: "add", to: "hpMax", amount: 5, current: true }] }, 0, 1); },
+    ["hp · Orin · 11 → 6", "maxHp · Orin · 15 → 10", "effect · Orin · Aid · true → false"]],
+  ["an own maximum", game => game.act({ type: "setMaxHp", values: { targetId: 1, hp: 7 } }), ["hp · Orin · 7 → 10", "maxHp · Orin · 7 → 10"]],
   ["initiative", game => game.act({ type: "rosterChange", values: { type: "initiative", instanceId: 3, initiative: 25 } }),
     ["initiative · Goblin 2 · 25 → 17", "order · null → null"]],
   ["concentration", game => game.apply({ concentration: true }, 0, 1),
@@ -169,6 +172,19 @@ test.each(looked)("%s is reviewed, and the review says it", (_, make, lines) => 
   const undo = read(game.compare("undo", make(game)));
   expect(undo.review).toBe(true);
   expect(undo.lines).toEqual(lines);
+});
+
+test("Undo of Aid puts both numbers back and Redo gives them again, and a hit since then goes first", () => {
+  const game = fight({ 1: { currentHp: 3 } });
+  const orin = () => game.context.state.entityStates[1].currentHp;
+  const aid = game.apply({ name: "Aid", changes: [{ kind: "add", to: "hpMax", amount: 5, current: true }] }, 0, 1);
+  expect(orin()).toBe(8);
+  game.commit("undo", aid);
+  expect(orin()).toBe(3);
+  game.commit("redo", aid);
+  expect(orin()).toBe(8);
+  const hit = game.act(damage(1, 2));
+  expect(previewReversal(game.context, "undo", aid.operationId)).toMatchObject({ ok: false, reason: "dependency", blockerId: hit.operationId });
 });
 
 test("A turn is one outcome, with the round, who acts and the count, and the reaction it gave back", () => {

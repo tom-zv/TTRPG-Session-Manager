@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { effectAnchors, replaceEffects } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { defenseText } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
+import { hitPointsNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { buriedKey, buriedTurn, countsOf, passedTurns, previousCount, roundCursor, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -303,7 +305,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
     if (event.type === "namedReaction") for (const key of printedReactionKeys(id)) read.add(key);
     // A correction must not bring a healing block back underneath a later heal.
     if (event.type === "heal") read.add(`linkEdit:chillTouch:${id}`);
-    if (isCombatRecordingEvent(event) || event.type === "stabilize" || event.type === "moveToGrave" || event.type === "seedPcVitals") {
+    if (isCombatRecordingEvent(event) || event.type === "setMaxHp" || event.type === "stabilize" || event.type === "moveToGrave" || event.type === "seedPcVitals") {
       read.add(`vitals:${id}`);
       write.add(`vitals:${id}`);
     }
@@ -394,6 +396,14 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       for (const id of keys.fallenProne) write.add(`conditions:${id}`);
       for (const fact of state.effects?.legacy ?? []) {
         if (keys.legacy.includes(fact.id)) write.add(`conditions:${fact.instanceId}`);
+      }
+      // What moves the maximum is a change of Hit Points, so a later hit or heal goes first.
+      const now = state.effects ?? normalizeEffects(rosterState(state)), then = replaceEffects(now, keys, resolved, event.values.nextId);
+      for (const member of state.entityStates) {
+        const was = hitPointsNow(member, now), is = hitPointsNow(member, then);
+        if (was.card.total === is.card.total && was.current === is.current) continue;
+        read.add(`vitals:${member.instanceId}`);
+        write.add(`vitals:${member.instanceId}`);
       }
       const previous = (state.effects?.applications ?? []).filter(a => keys.applications.includes(a.id));
       for (const app of previous) {

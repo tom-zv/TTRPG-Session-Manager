@@ -119,6 +119,11 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["what it was spent on, which only the server says", event("setSpend", { targetId: 1, kind: "bonus", used: true, seen: { start: 3, count: 0 }, on: "Shove" })],
   ] },
   { type: "setHidden", valid: event("setHidden", { targetId: 1, hidden: true }), invalid: [["a non-boolean flag", event("setHidden", { targetId: 1, hidden: "yes" })]] },
+  { type: "setMaxHp", valid: event("setMaxHp", { targetId: 1, hp: 68 }), invalid: [
+    ["zero", event("setMaxHp", { targetId: 1, hp: 0 })],
+    ["a fraction", event("setMaxHp", { targetId: 1, hp: 6.5 })],
+    ["a field of its own", event("setMaxHp", { targetId: 1, hp: 68, current: 5 })],
+  ] },
   { type: "setArmorClass", valid: event("setArmorClass", { targetId: 1, ac: 19 }), invalid: [
     ["a fraction", event("setArmorClass", { targetId: 1, ac: 19.5 })],
     ["a negative number", event("setArmorClass", { targetId: 1, ac: -1 })],

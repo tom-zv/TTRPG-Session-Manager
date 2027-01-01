@@ -8,6 +8,8 @@ import {
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { linkedRecipients, settleDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { reactionConditionIssue } from "shared/domain/encounters/dnd5e/pcConditions.js";
@@ -934,9 +936,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             throw new Error("A target cannot regain HP right now.");
         }
         // Read after the locks, so a maximum lowered on the sheet counts too.
-        if (event.type === "restoreFromGrave" && entity?.inGrave && event.values.hp > entity.maxHp) {
-            throw new Error(`Maximum ${entity.maxHp} HP. Change maximum HP separately.`);
-        }
+        if (event.type === "restoreFromGrave" && entity?.inGrave) this.checkMaximum(entity, event.values.hp);
         // HP typed in preparation is newer than whatever the sheet changed before it, so it lands on the sheet's HP of now.
         const refresh = entity && (event.type === "setHp" || event.type === "setCurrentHp") &&
             this.pcAuthority?.refreshBeforeEdit(this.state, entity);
@@ -944,6 +944,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.applyEvent(refresh);
             lead.push(refresh);
         }
+        // After that refresh, which can bring a newer maximum from the sheet.
+        if (event.type === "setCurrentHp" && entity) this.checkMaximum(entity, event.values.hp);
         const previousHp = entity?.currentHp;
         const profile = entity && this.profiles.get(entity.templateId);
         // A player only touches the death saves of a character that is making them, clearing included.
@@ -1023,6 +1025,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (values) this.applyEffects({ ...values, kind: "hit" }, applied);
         }
         return applied;
+    }
+
+    /** Against the maximum in use. Only its own event changes what a creature has of its own. */
+    private checkMaximum(entity: DnD5eEntityState, hp: number) {
+        const fullHp = fullHpNow(entity, this.state.effects);
+        if (hp > fullHp) throw new Error(`Maximum ${fullHp} HP. Change maximum HP separately.`);
     }
 
     /** A review that every recipient prevented still commits, as an operation without events. */

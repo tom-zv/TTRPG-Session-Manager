@@ -5,6 +5,7 @@ import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, typ
 import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { useOf, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { noticeOf } from "shared/domain/encounters/dnd5e/combat/followUps.js";
+import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -136,7 +137,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const target = find(targetId);
     if (life === "alive") {
       died.delete(targetId);
-      const hp = heal === "full" ? target.maxHp : Math.min(heal ?? 1, target.maxHp);
+      const fullHp = fullHpNow(target, board.state.effects), hp = heal === "full" ? fullHp : Math.min(heal ?? 1, fullHp);
       return run(board.step(target.inGrave ? { type: "restoreFromGrave", values: { targetId, hp } } : { type: "setCurrentHp", values: { source, targetId, hp } }));
     }
     if (target.inGrave) return;
@@ -149,7 +150,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       if (spellRiders(board.state.effects, targetId, "chillTouch").length) {
         throw new ConflictError(`${plan.nameOf(targetId)} cannot regain HP right now. Leave them out, or end the effect that stops it first.`);
       }
-      run(board.step({ type: "heal", values: { source, targetId, amount: heal === "full" ? Math.max(0, target.maxHp - target.currentHp) : heal } }));
+      run(board.step({ type: "heal", values: { source, targetId, amount: heal === "full" ? Math.max(0, fullHpNow(target, board.state.effects) - target.currentHp) : heal } }));
     }
     // Fewer or as many are kept, and the record still says that they were offered.
     if (tempHp && (tempHp.replace || tempHp.amount > target.tempHp)) {

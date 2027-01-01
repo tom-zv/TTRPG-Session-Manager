@@ -5,6 +5,7 @@ import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
+import { fullHpNow } from "../hitPointsNow.js";
 import { rosterState } from "../rosterReplay.js";
 import { firstOpenRound, forecastReminders, lastRoundOf, scheduleClock, scheduleOf } from "../encounterSchedule.js";
 import { pendingForTurn } from "../triggers.js";
@@ -59,7 +60,8 @@ const pick = <T>(rows: readonly T[], n: number): T | undefined => rows.length ? 
 /** Hand-written presets covering clocks, repeat saves, concentration, a source-bound end and damage that falls due. */
 export const PRESETS: EffectPreset[] = [
   { name: "Marker", damageTiming: { anchor: "target", boundary: "start" } },
-  { name: "Bless", concentration: true, duration: { kind: "rounds", count: 3, anchor: "source", boundary: "start" } },
+  { name: "Bless", concentration: true, duration: { kind: "rounds", count: 3, anchor: "source", boundary: "start" },
+    changes: [{ kind: "add", to: "hpMax", amount: 5, current: true }] },
   { name: "Held", conditions: [{ name: "paralyzed" }], duration: { kind: "rounds", count: 5, anchor: "target", boundary: "end" },
     saves: [{ ability: "wis", dc: { kind: "fixed", value: 13 }, anchor: "target", boundary: "end",
       onSuccess: "endRecipient", onFailure: "continue" }] },
@@ -87,11 +89,11 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
     case "setTempHp":
       return target && single({ type: "setTempHp", values: { targetId: target.instanceId, tempHp: step.amount } });
     case "setCurrentHp":
-      return target && single({ type: "setCurrentHp", values: { targetId: target.instanceId, hp: step.amount } });
+      return target && single({ type: "setCurrentHp", values: { targetId: target.instanceId, hp: Math.min(step.amount, fullHpNow(target, effects)) } });
     case "bury": return target && single({ type: "moveToGrave", values: { targetId: target.instanceId } });
     case "unbury": {
       const dead = pick(members.filter(member => member.inGrave), step.pick);
-      return dead && single({ type: "restoreFromGrave", values: { targetId: dead.instanceId, hp: Math.max(1, step.amount) } });
+      return dead && single({ type: "restoreFromGrave", values: { targetId: dead.instanceId, hp: Math.min(Math.max(1, step.amount), fullHpNow(dead, effects)) } });
     }
     case "reaction": {
       if (!target) return target;

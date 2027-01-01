@@ -1,10 +1,11 @@
 import { PartialEntityHandlerMap } from "../types.js";
 import { applyDamage, DnD5eEntityState, isStable } from "../../entity.js";
+import { fullHpNow } from "../../combat/hitPointsNow.js";
 
 /**
  * Assign current HP. Recovering from 0 HP clears the death-save counters.
  */
-function assignCurrentHp(entity: DnD5eEntityState, hp: number): void {
+export function assignCurrentHp(entity: DnD5eEntityState, hp: number): void {
   if (entity.currentHp === 0 && hp > 0) {
     delete entity.stable;
     entity.deathSaveSuccesses = 0;
@@ -29,12 +30,12 @@ export const hpHandlers = {
   /**
    * Heal an entity up to their maximum HP
    */
-  heal(_s, entity, event){
-    assignCurrentHp(entity, Math.min(entity.maxHp, entity.currentHp + event.values.amount));
+  heal(state, entity, event){
+    assignCurrentHp(entity, Math.min(fullHpNow(entity, state.effects), entity.currentHp + event.values.amount));
   },
 
   /**
-   * Set both current and maximum HP to the specified value
+   * Set both current and its own maximum HP to the specified value
    */
   setHp(_s, entity, event){
     assignCurrentHp(entity, event.values.hp);
@@ -42,15 +43,18 @@ export const hpHandlers = {
   },
 
   /**
-   * Set current HP directly,
-   * If the new current HP exceeds max HP, max HP is also increased
+   * Set current HP directly. It stays within the maximum in use, which only its own event changes.
    */
-  setCurrentHp(_s, entity, event){
-    assignCurrentHp(entity, Math.max(0, event.values.hp));
-    // If current HP exceeds max HP, increase max HP to match
-    if (entity.currentHp > entity.maxHp) {
-      entity.maxHp = entity.currentHp;
-    }
+  setCurrentHp(state, entity, event){
+    assignCurrentHp(entity, Math.min(fullHpNow(entity, state.effects), Math.max(0, event.values.hp)));
+  },
+
+  /**
+   * Set a creature's own maximum in a fight. Current HP is only cut to what is then the maximum, never filled.
+   */
+  setMaxHp(state, entity, event){
+    entity.maxHp = event.values.hp;
+    entity.currentHp = Math.min(entity.currentHp, fullHpNow(entity, state.effects));
   },
 
   /**

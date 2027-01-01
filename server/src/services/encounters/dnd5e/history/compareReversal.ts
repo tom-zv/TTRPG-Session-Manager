@@ -3,6 +3,7 @@ import type { Consequences, HistoryOutcome, OutcomeKind } from "shared/DTO/encou
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { sameValue, type RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -154,8 +155,10 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     const place = (row: DnD5eEntityState | undefined) => !row ? null : row.inReserve ? "reserve" : "play";
     if (place(was) !== place(is)) add("combatant", id, place(was), place(is));
     if (!was || !is) continue;
+    /** What they read as the maximum, which an effect can move without the creature's own. */
+    const fullHp = [fullHpNow(was, before.effects), fullHpNow(is, after.effects)] as const;
     const changed = new Set((Object.keys({ ...was, ...is }) as (keyof DnD5eEntityState)[])
-      .filter(key => !FOLLOWS.has(key) && !sameValue(was[key], is[key])).sort((a, b) => rank(a) - rank(b)));
+      .filter(key => !FOLLOWS.has(key) && (!sameValue(was[key], is[key]) || key === "maxHp" && fullHp[0] !== fullHp[1])).sort((a, b) => rank(a) - rank(b)));
     const hp = hpShown(is);
     const showDeathSaves = viewer.isGm || (hp === "exact" && !shownBefore.get(id)?.disguised && !shownAfter.get(id)?.disguised &&
       !targets.some(action => action.participants.some(row => row.instanceId === id && row.identity?.disguised)));
@@ -166,7 +169,7 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     for (const key of changed) {
       switch (key) {
         case "currentHp": number("hp", was.currentHp, is.currentHp); break;
-        case "maxHp": number("maxHp", was.maxHp, is.maxHp); break;
+        case "maxHp": number("maxHp", ...fullHp); break;
         case "tempHp": number("tempHp", was.tempHp, is.tempHp); break;
         case "isConcentrating": add("concentration", id, was.isConcentrating, is.isConcentrating); break;
         case "exhaustion": add("exhaustion", id, was.exhaustion ?? 0, is.exhaustion ?? 0); break;

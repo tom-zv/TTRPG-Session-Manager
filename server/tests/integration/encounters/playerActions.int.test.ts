@@ -150,6 +150,7 @@ test("a player damages and heals other visible targets, runs only their own char
     [playerSocket, { type: "setCurrentHp", values: { targetId: ids.cora, hp: 1 } }],
     [playerSocket, { type: "setInitiative", values: { targetId: ids.cora, initiative: 1 } }],
     [playerSocket, { type: "setHp", values: { targetId: ids.bram, hp: 40 } }],
+    [playerSocket, { type: "setMaxHp", values: { targetId: ids.bram, hp: 40 } }],
     [playerSocket, { type: "setCurrentHp", values: { targetId: ids.bram, hp: 40 } }],
 
     [observerSocket, { type: "damage", values: { targetId: ids.goblin, amount: 1 } }],
@@ -172,7 +173,12 @@ test("a player damages and heals other visible targets, runs only their own char
   expect(await send(playerSocket, ambush, permitted)).toEqual({ success: true });
   expect((await atMax)[0]).toMatchObject({ appliedEvents: [permitted] });
   expect((await stored(ambush)).entityStates[ids.bram]).toMatchObject({ currentHp: 20, maxHp: 20 });
-  expect(await send(gmSocket, ambush, { ...permitted, values: { targetId: ids.bram, hp: 40 } })).toEqual({ success: true });
+  // More than the maximum needs the GM to raise that first.
+  const above = { ...permitted, values: { targetId: ids.bram, hp: 40 } };
+  expect(await send(gmSocket, ambush, above)).toMatchObject({ success: false });
+  expect(await send(gmSocket, ambush, { type: "setMaxHp", values: { targetId: ids.bram, hp: 40 } })).toEqual({ success: true });
+  expect((await stored(ambush)).entityStates[ids.bram]).toMatchObject({ currentHp: 20, maxHp: 40 });
+  expect(await send(gmSocket, ambush, above)).toEqual({ success: true });
   expect((await stored(ambush)).entityStates[ids.bram]).toMatchObject({ currentHp: 40, maxHp: 40 });
 });
 
