@@ -31,15 +31,18 @@ test("the read-only check lists only changed characters, combining shared, pact,
   const unchanged = await setup();
   await save(unchanged, entry("Renamed"), entry("Wizard", { rulesClass: "custom" }),
     entry("Pact", { rules: { spellcasting: { progression: "pact", preparation: "known" } } }));
+  const early = await setup();
+  await save(early, entry("Fighter", { level: 2, subclass: { name: "Eldritch Knight" } }));
   const before = await typed.stored();
   const { stdout } = await runAudit();
   const lines = stdout.trim().split("\n");
   expect(lines[0]).toContain(`127.0.0.1:${port}`);
-  expect(lines.filter(line => line.startsWith("#"))).toHaveLength(1);
+  expect(lines.filter(line => line.startsWith("#"))).toHaveLength(2);
   expect(lines[1]).toContain(`#${typed.id} `);
   for (const change of ["slots L2 3 → 2", "slots L4 1 → 0", "pact Warlock L2 2 → 0", "prepare Wizard 6 → 0",
     "prepare Fighter 3 → 0", "Arcane Recovery Wizard 1 → 0", "Build → Custom choices → Link to a Compendium entry…"]) expect(lines[1]).toContain(change);
   expect(lines[1]).not.toContain("Sage");
+  expect(lines[2]).toContain(`#${early.id} "Brann" · no number changes yet · Eldritch Knight: Build → Custom choices`);
   expect(await typed.stored()).toEqual(before);
 });
 

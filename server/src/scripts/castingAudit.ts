@@ -105,9 +105,10 @@ try {
         const calculate = (classes: PcClass[]) => calculatePcSheet(entity, { ...build, classes }, play ?? initialPcPlayState(), items);
         const changes = differences(calculate(build.classes.map(before)), calculate(build.classes));
         const advice = repairs(build, changes);
-        if (!changes.size) continue;
+        // A third caster below level 3 has no number to lose yet, but loses the later ones.
+        if (!changes.size && !advice) continue;
         changed++;
-        console.log(`#${id} ${JSON.stringify(entity.name)} · ${[...changes].join(", ")} · ${advice}. Save and recheck.`);
+        console.log(`#${id} ${JSON.stringify(entity.name)} · ${[...changes].join(", ") || "no number changes yet"} · ${advice}. Save and recheck.`);
       } catch (error) {
         unreadable++;
         const reason = error instanceof Error ? error.message.split("\n")[0].slice(0, 120) : "invalid character data";
