@@ -1,3 +1,4 @@
+import { canQuicken } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
 import { castOptionsOf, sameChoice } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { useEffect, useRef, useState } from "react";
@@ -207,7 +208,9 @@ export function useForm(props: FormProps) {
   const { limit } = scale, turnMember = board.roster && inThisTurn(board.roster, actor);
 
   const castOptions = sheet && spell && payment.kind === "cast" ? {
-    choices: spellOptions(castOptionsOf(sheet, spell, paidLevel ?? spell.level), props.records.spell, paidLevel ?? spell.level, bound?.brief), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
+    choices: spellOptions(castOptionsOf(sheet, spell, paidLevel ?? spell.level), props.records.spell, paidLevel ?? spell.level, {
+      brief: bound?.brief, quick: canQuicken(spell, { payment: payment.casting, castLevel: paidLevel ?? spell.level }, { printed: props.records.spell ?? undefined }),
+    }), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
   } : undefined;
   const quickWarning = turnMember && isSpell && !later && bound?.command
     ? quickenedWarning(spellTurn(board, turnMember), bound.level, limit === QUICKENED) : undefined;
@@ -381,7 +384,6 @@ export function useForm(props: FormProps) {
 
   const edit = (patch: Partial<ActionDraft>) => { setProblem(undefined); targets.editUse({ ...use, refused: undefined, lost: undefined, ...patch }); };
   const editRows = (patch: (row: RowDraft) => Partial<RowDraft> | undefined) => edit({ rows: use.rows.map(row => ({ ...row, ...patch(row) })) });
-  /** A number the stat block leaves out. The saves rolled here are judged by the DC as it is now. */
   /** A type chosen for a multi-type roll must not override the new list after a swap. Keep the rolls. */
   const tick = (options: NonNullable<ActionDraft["options"]>) => {
     const before = stored.options ?? [];
@@ -395,6 +397,7 @@ export function useForm(props: FormProps) {
         totals: clear(use.totals), rows: use.rows.map(row => !row.results ? row : { ...row, results: clear(row.results) }),
       }) });
   };
+  /** A number the stat block leaves out. The saves rolled here are judged by the DC as it is now. */
   const give = (key: keyof GivenNumbers, text: string) => {
     const given = { ...use.given, [key]: text }, { dc } = givenOf(given).given ?? {};
     edit({ given, ...(key === "dc" && { rows: use.rows.map(row => row.rolled && rules.steps[row.step].test?.kind === "save" ? { ...row, outcome: saveOutcome(row.rolled.total, dcAt({ rules, dc }, row.step)) } : row) }) });

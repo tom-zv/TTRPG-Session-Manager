@@ -18,7 +18,7 @@ import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { paladinCastDialog } from "./paladin/PaladinCast.js";
 import { druidSpellBlock } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
-import { castTermsOf, optionTerms, castNeedsConcentration, castTermsText, chosenCasting, listedCastingTime, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
+import { canQuicken, castTermsOf, optionTerms, castNeedsConcentration, castTermsText, chosenCasting, listedCastingTime, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { castTiming, concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
@@ -214,7 +214,9 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
   const available = pcCastChoices(sheet, sourceId, spellId, base, { ...chosen, ...(winter?.preview && { winter: winter.preview }) });
   const paymentChoice = available.find(row => paymentKey(row.payment) === method) ?? available[0];
   const level = paymentChoice?.castLevel ?? spell.level;
-  const ticks = spellOptions(castOptionsOf(sheet, spell, level), printed, level, paymentChoice && castTermsOf(spell, paymentChoice.payment, base)?.brief);
+  const ticks = spellOptions(castOptionsOf(sheet, spell, level), printed, level, {
+    brief: paymentChoice && castTermsOf(spell, paymentChoice.payment, base)?.brief, quick: !paymentChoice || canQuicken(spell, paymentChoice, base),
+  });
   const options = ticks.length && paymentChoice ? [paymentChoice] : available;
   const { selected } = selectedOptions(ticks, picks);
   const rules = paymentChoice ? optionTerms(spell, paymentChoice, selected, base) : base;

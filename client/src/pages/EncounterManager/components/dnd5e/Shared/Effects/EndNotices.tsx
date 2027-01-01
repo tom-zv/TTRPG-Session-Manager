@@ -41,7 +41,7 @@ export function EndNotices({ board }: { board: Board }) {
   }) : []);
 
   const notices = (effects.followUps ?? []).flatMap(row => {
-    const { owner, rules, level, castLevel, dc } = row.active;
+    const { owner, rules, level, castLevel, paidLevel, dc } = row.active;
     const moment = row.applicationId === undefined ? "ends" : "saveFails", ended = moment === "ends";
     const last = rules.steps.filter(({ when }) => when?.includes(moment));
     /** That only temporary HP are left to take back tells how many there are, so it is for whoever sees them. */
@@ -50,7 +50,7 @@ export function EndNotices({ board }: { board: Board }) {
     if (!shown.length) return [];
     const left = ended && rules.effect?.losesTempHp ? shown.filter(id => tempOf(id)) : [];
     const spell = leftOf(row, owner.name);
-    const numbers = [owner.kind === "spell" && `Cast at level ${castLevel}`, dc !== undefined && `DC ${dc}`].filter(Boolean).join(", ");
+    const numbers = [owner.kind === "spell" && `${paidLevel === undefined ? "Cast" : "Resolves"} at level ${castLevel}`, dc !== undefined && `DC ${dc}`].filter(Boolean).join(", ");
     const byHand = viewer.isGm && !casterOf(board, row) ? last : [];
     return [<div key={row.id} className={own.offer}>
       <span><strong>{spell}</strong> {ended ? "ended on" : "· failed the save again:"} {shown.map(id => nameOf(id) ?? "someone no longer here").join(", ")}.{ended && rules.effect?.afterwards && ` ${rules.effect.afterwards}`}

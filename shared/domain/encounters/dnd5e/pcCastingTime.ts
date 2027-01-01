@@ -24,6 +24,12 @@ export function optionTerms(spell: Spell, payment: Payment, choices: CastChoice[
   return takes && pcCastTiming(spell, payment, rules).spends === "action" ? { ...rules, takes } : rules;
 }
 
+/** Whether a shorter casting time has an action to replace. One whose time is unknown stays with the player. */
+export function canQuicken(spell: Spell, payment: Payment, rules?: PcCastRules) {
+  const { longCast, spends } = pcCastTiming(spell, payment, rules);
+  return !longCast && (!spends || spends === "action");
+}
+
 /** The timing a cast's own options choose, each only on a spell that offers it. */
 export function chosenCasting(
   spell: PcSpellView, { plantGrowth, feyMinute }: Pick<Extract<PcSheetCommand, { kind: "cast" }>, "plantGrowth" | "feyMinute">, rules?: PcCastRules,

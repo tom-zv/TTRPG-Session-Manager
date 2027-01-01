@@ -780,9 +780,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (reactionsBlocked(this.state.effects, targetId)) throw new Error("This combatant cannot take Reactions right now.");
     }
 
-    /** Pays for a named reaction before the mark is set. Whatever fails later takes the payment back with it. */
     private reactionLevelled?: true;
 
+    /** Pays for a named reaction before the mark is set. Whatever fails later takes the payment back with it. */
     private async useReaction({ targetId, ...request }: UseReaction["values"], user: UserDB) {
         const { transaction, campaign, pcAuthority } = this;
         if (!transaction || !campaign || !pcAuthority) throw new Error("A named reaction requires a locked encounter");

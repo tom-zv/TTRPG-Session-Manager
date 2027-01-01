@@ -1,16 +1,17 @@
-import { castOptionsOf } from "./castOptions.js";
+import { castOptionsOf, type CastChoice } from "./castOptions.js";
 import { extended, spellOptions } from "./spellOptions.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
 import type { PcCastingPayment, PcFeatureId, PcInventoryRow, PcManualPoolId, PcPlayState, PcSheet } from "../../../../DTO/pcSheets/types.js";
-import type { FeatureUse } from "../../../dnd5e/featureUse.js";
+import type { CastOption, FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { ChangeAmount, StatChange } from "../../../dnd5e/statChange.js";
 import type { Amount } from "../../../dnd5e/useRules.js";
 import { castingFocus } from "../artificer/casting.js";
 import { ARTIFICER_MARK } from "../artificer/rules.js";
 import { actionEntries } from "../pcPlayEntries.js";
+import { canQuicken } from "../pcCastingTime.js";
 import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
@@ -489,10 +490,10 @@ test("a higher effect level, longer clock and one substituted type last for ever
       when: ["cast", "enters"], results: [{ kind: "damage", on: "always", amount: { dice: { base: 2, sides: 6, perLevel: 1 } }, damageTypes: ["fire", "cold"] }] }],
   } } as unknown as Spell;
   const choices = castOptionsOf(sheet, copy, 2);
-  expect(spellOptions(choices, printed, 2).find(row => row.rule.change === "transmute")?.types).toEqual(["cold", "fire"]);
+  expect(spellOptions(choices, printed, 2, { quick: true }).find(row => row.rule.change === "transmute")?.types).toEqual(["cold", "fire"]);
   const darts = structuredClone(printed);
   darts.cast.steps[0].targets = { who: "creatures", count: { base: 3, perLevel: 1 }, repeat: true };
-  expect(spellOptions(choices, darts, 2).some(row => row.rule.change === "twin")).toBe(false);
+  expect(spellOptions(choices, darts, 2, { quick: true }).some(row => row.rule.change === "twin")).toBe(false);
   const picks = changes.map(use => ({ featureId, option, use, ...(use === "transmute" && { swap: { from: "fire", to: "acid" } as const }) }));
   const cast = intent(sheet, { kind: "cast", casting: { kind: "slot", poolId: "slot:2" } }, {
     source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: known, with: picks },
@@ -508,4 +509,22 @@ test("a higher effect level, longer clock and one substituted type last for ever
   const duration = { kind: "minutes", count: 800, anchor: "source", boundary: "start" } as const;
   expect(extended(duration)).toMatchObject({ count: 1440 });
   expect(extended({ ...duration, kind: "rounds", count: 9 })).toMatchObject({ count: 9 });
+});
+
+test("Extended needs a printed duration, and Quickened a cast that takes an action", () => {
+  const choice = (rule: CastOption) => ({ pick: {}, name: "", amount: 1, payers: [], rule }) as unknown as CastChoice;
+  const extend = choice({ change: "extend" }), quick = choice({ takes: "bonus action" }), plain = choice({});
+  const minute = { kind: "minutes", count: 1, anchor: "source", boundary: "start" };
+  const offered = (duration: string, effect: object = {}) => spellOptions([extend, quick, plain], { level: 5, duration, cast: { steps: [], effect } } as unknown as Spell, 5, { quick: false });
+  expect(offered("Instantaneous", { duration: minute })).toEqual([plain]);
+  expect(offered("Concentration, up to 1 minute", { duration: minute })).toEqual([extend, plain]);
+  expect(offered("8 hours")).toEqual([extend, plain]);
+  expect(offered("24 hours", { duration: { ...minute, count: 1440 } })).toEqual([plain]);
+  expect(spellOptions([quick, plain], null, 1, { quick: true })).toEqual([quick, plain]);
+  expect(spellOptions([quick, plain], null, 1, { quick: false })).toEqual([plain]);
+
+  const quickens = (castingTime?: string, kind: "slot" | "ritual" = "slot") => canQuicken({ name: "Spell", source: "XPHB", level: 1 },
+    { payment: kind === "slot" ? { kind, poolId: "slot:1" } : { kind }, castLevel: 1 }, { printed: { castingTime } });
+  expect([quickens("1 action"), quickens()]).toEqual([true, true]);
+  expect([quickens("1 bonus action"), quickens("1 reaction, which you take when you are hit"), quickens("10 minutes"), quickens("1 action", "ritual")]).toEqual([false, false, false, false]);
 });

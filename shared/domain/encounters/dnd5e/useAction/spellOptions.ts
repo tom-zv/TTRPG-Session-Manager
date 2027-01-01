@@ -15,9 +15,12 @@ export function extended(duration: EffectDuration): EffectDuration {
   return { ...duration, count: Math.min(1440 * minute, duration.count * 2) };
 }
 
-/** Only offer a change the spell can use. A spell can name a type in a later step alone. */
-export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, brief?: boolean) {
-  if (!choices.some(row => row.rule.change)) return choices;
+/**
+ * Only offer what the spell can use. A spell can name a type in a later step alone. An instantaneous spell has no duration
+ * to extend, whatever it leaves behind. `quick`: whether a shorter casting time would change this cast.
+ */
+export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, { brief, quick }: { brief?: boolean; quick: boolean }) {
+  if (!choices.some(({ rule }) => rule.change || rule.takes)) return choices;
   const rules = printed && castAt(printed, level).rules;
   const types = new Set([...(printed?.damageTypes ?? []), ...rules?.steps.flatMap(step =>
     step.results.flatMap(result => result.kind === "damage" ? result.damageTypes : [])) ?? []].map(type => type.toLowerCase()));
@@ -35,10 +38,10 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
       case "twin": return rules && gainsCreature(rules) ? [choice] : [];
       case "extend": {
         const duration = rules?.effect?.duration;
-        return brief || (duration ? extended(duration) !== duration : /\b\d+ (minutes?|hours?)\b/i.test(printed?.duration ?? "")) ? [choice] : [];
+        return brief || /\b\d+ (minutes?|hours?)\b/i.test(printed?.duration ?? "") && (!duration || extended(duration) !== duration) ? [choice] : [];
       }
       case "transmute": return eligible.length ? [{ ...choice, types: eligible }] : [];
-      default: return [choice];
+      default: return choice.rule.takes && !quick ? [] : [choice];
     }
   });
 }
