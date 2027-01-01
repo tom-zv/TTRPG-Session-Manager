@@ -397,7 +397,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         cast: async (command, quarryId, replaces) =>
           await held("cast") ?? settle(() => sendCast({ command, quarryId, ...(replaces && { replaces }) }, castTiming(liveSheet, command, rules)?.spends)),
       }) } : undefined,
-      trade: bound && sendTrade ? async (command, takes) => await held(command.kind) ?? settle(() => sendTrade(command, takes)) : undefined,
+      trade: bound && sendTrade ? async (command, takes, draft) => await held(command.kind) ?? settle(() => sendTrade(command, takes, draft)) : undefined,
       wizardBoard: bound && !!reaction?.sendWizard && !reaction.barred,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
         if (!allowed(command.kind)) {

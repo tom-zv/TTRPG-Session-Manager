@@ -13,7 +13,7 @@ export type UseAnswer = { kind: "applied" } | { kind: "refused"; message: string
 const isTradeRequest = (request: CastRequest | TradeRequest): request is TradeRequest => isPcTrade(request.command);
 
 /** The one use at a time that this page sends, and the one whose reply was lost. A use is never sent a second time by
- * itself. A trade that is pressed again unchanged goes out as the request whose answer was lost, so it counts once. */
+ * itself. A trade pressed again for the same draft goes out as the request whose answer was lost, so it counts once. */
 export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSendUnconfirmed, rejoin }: {
   /** The board, run and account a lost reply belongs to. */
   scope: string;
@@ -27,7 +27,6 @@ export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSend
 }) {
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  const [tradeKey] = useState(() => Symbol("trade"));
   const [lost, setLost] = useState<{ scope: string; label: string; since: number }>();
   const reads = useRef(syncs);
   useLayoutEffect(() => { reads.current = syncs; }, [syncs]);
@@ -35,14 +34,14 @@ export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSend
   // Until the whole board has come back, nothing about the use is known, and nothing says otherwise.
   const read = !own ? undefined : syncs > own.since && !held ? "done" as const : readFailed ? "failed" as const : "reading" as const;
 
-  const send = useCallback(async (label: string, targetId: number, request: ReactionRequest | CastRequest | TradeRequest | MarkMoveRequest | WizardLiveCommand | PcDruidCommand | PcArtificerCommand, version: number): Promise<UseAnswer> => {
+  const send = useCallback(async (label: string, targetId: number, request: ReactionRequest | CastRequest | TradeRequest | MarkMoveRequest | WizardLiveCommand | PcDruidCommand | PcArtificerCommand, version: number, draft?: symbol): Promise<UseAnswer> => {
     if (!actions || sending.current) return { kind: "refused", message: "Another use is still being sent. Nothing was sent." };
     sending.current = true;
     setBusy(true);
     setLost(undefined);
     try {
       if ("applicationId" in request) await actions.combat.moveMark(targetId, request, version);
-      else if ("command" in request) await (isTradeRequest(request) ? actions.combat.useTrade(targetId, request, version, tradeKey)
+      else if ("command" in request) await (isTradeRequest(request) ? actions.combat.useTrade(targetId, request, version, draft)
         : actions.combat.useCast(targetId, request, version));
       else if (!("kind" in request)) await actions.combat.useReaction(targetId, request, version);
       else if (request.kind === "artificer") await actions.combat.useArtificer(targetId, request, version);
@@ -58,7 +57,7 @@ export function useNamedUses({ scope, actions, syncs, held, readFailed, lastSend
       sending.current = false;
       setBusy(false);
     }
-  }, [actions, scope, tradeKey, lastSendUnconfirmed, rejoin]);
+  }, [actions, scope, lastSendUnconfirmed, rejoin]);
 
   return {
     send,

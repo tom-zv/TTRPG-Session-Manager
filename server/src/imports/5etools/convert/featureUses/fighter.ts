@@ -128,8 +128,11 @@ export const fighter: ClassUses = {
   "subclassFeature:know your enemy|fighter|xphb|battle master|xphb|7|xphb": [
     spend("know-your-enemy", "Know Your Enemy", "know-your-enemy", "bonus action", "Learn the Immunities, Resistances and Vulnerabilities of a creature you see within 30 feet."),
   ],
+  "subclassFeature:telekinetic movement|fighter|phb|psi warrior|tce|3|tce": [
+    spend("telekinetic-movement", "Telekinetic Movement", "telekinetic-movement", "action", "Shift a willing creature or a loose object, at most Large and within 30 feet, by up to 30 feet. With no use left, pay a Psionic Energy die at the counter on the sheet. In a fight that takes the action too."),
+  ],
   "subclassFeature:psi-powered leap|fighter|phb|psi warrior|tce|7|tce": [
-    spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your walking speed this turn. With no use left, a Psionic Energy die pays for the leap: spend it on the sheet and mark the Bonus Action by hand."),
+    spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your walking speed this turn. With no use left, pay a Psionic Energy die at the counter on the sheet. In a fight that takes the Bonus Action too."),
   ],
   "subclassFeature:psi-powered leap|fighter|xphb|psi warrior|xphb|7|xphb": [
     spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your Speed this turn. A Psionic Energy die can restore the use."),

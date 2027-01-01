@@ -29,7 +29,7 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   /** `takes`: what the cast takes of the turn, sent with what the board shows of it. */
   sendCast?: (request: Omit<CastRequest, "spends">, takes: TurnKind | null | undefined) => Promise<UseAnswer>;
   /** `takes`: what the player says it takes of the turn. */
-  sendTrade?: (command: PcTradeCommand, takes: TurnKind | null) => Promise<UseAnswer>;
+  sendTrade?: (command: PcTradeCommand, takes: TurnKind | null, draft: symbol) => Promise<UseAnswer>;
   /** The mark of a quarry that fell. Absent also when the viewer is not shown that it fell. */
   markMove?: MovableMark & {
     from: string;
@@ -88,8 +88,8 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     sendWizard: mayMark ? command => uses.send("Wizard", id, command, encounter.version) : undefined,
     sendCast: mayMark ? (request, kind) => uses.send("the cast", id,
       { ...request, ...(kind && { spends: spendChoice(encounter, entity, kind) }) }, encounter.version) : undefined,
-    sendTrade: mayMark ? (command, kind) => uses.send("the trade", id,
-      { command, spends: kind && spendChoice(encounter, entity, kind) }, encounter.version) : undefined,
+    sendTrade: mayMark ? (command, kind, draft) => uses.send("the trade", id,
+      { command, spends: kind && spendChoice(encounter, entity, kind) }, encounter.version, draft) : undefined,
     markMove: movable && fallen && {
       ...movable, from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
       used: spentText(encounter, entity, "bonus"),

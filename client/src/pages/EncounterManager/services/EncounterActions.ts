@@ -40,7 +40,7 @@ export abstract class EncounterActions<TState extends { version: number }, TEven
   }
 
   /** Sends one event for the board version the user acted on. A refusal rejects with the server's words. */
-  protected async dispatchFrom(event: TEvent, openingVersion: number, draftKey?: symbol): Promise<void> {
+  protected async dispatchFrom(event: TEvent, openingVersion: number, draftKey?: DraftKey): Promise<void> {
     if (!this.transmitBatch) throw new Error("Not connected to the encounter");
     await this.transmitBatch([event], undefined, openingVersion, draftKey);
   }

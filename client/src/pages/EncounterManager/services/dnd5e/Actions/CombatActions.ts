@@ -5,6 +5,7 @@ import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { DraftKey } from "../../EncounterActions.js";
 
 export type CastRequest = Omit<Extract<DnD5eEncounterEvent, { type: "useCast" }>["values"], "targetId">;
 export type TradeRequest = Omit<Extract<DnD5eEncounterEvent, { type: "useTrade" }>["values"], "targetId">;
@@ -15,7 +16,7 @@ export class DnD5eCombatActions {
     private emitEvent: (event: DnD5eEncounterEvent) => void,
     private sendEvent: (event: DnD5eEncounterEvent) => Promise<boolean>,
     private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion: number) => Promise<boolean>,
-    private sendFrom: (event: DnD5eEncounterEvent, openingVersion: number, draftKey?: symbol) => Promise<void>,
+    private sendFrom: (event: DnD5eEncounterEvent, openingVersion: number, draftKey?: DraftKey) => Promise<void>,
   ) {}
 
   /** Rejects with the reason. */
@@ -41,9 +42,10 @@ export class DnD5eCombatActions {
   useCast = (targetId: number, cast: CastRequest, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useCast", values: { targetId, ...cast } }, openingVersion);
 
-  /** Trades one counter of the sheet for another. `draftKey`: the same trade sent again after a lost answer counts once. */
-  useTrade = (targetId: number, trade: TradeRequest, openingVersion: number, draftKey: symbol): Promise<void> =>
-    this.sendFrom({ type: "useTrade", values: { targetId, ...trade } }, openingVersion, draftKey);
+  /** Trades one counter of the sheet for another. `draft`: after a lost answer the same one goes out again as it was first sent,
+   * whatever the sheet and the board show by now, so it counts once. Any answer ends that. */
+  useTrade = (targetId: number, trade: TradeRequest, openingVersion: number, draft?: symbol): Promise<void> =>
+    this.sendFrom({ type: "useTrade", values: { targetId, ...trade } }, openingVersion, draft && { retryOriginal: draft, rejected: () => true });
 
   /** Puts the mark that the caster already holds on another creature. Nothing is paid. */
   moveMark = (targetId: number, move: MarkMoveRequest, openingVersion: number): Promise<void> =>

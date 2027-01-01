@@ -1,4 +1,6 @@
 import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
+import { PoolActions } from "./ResourceCounter.js";
+import { useState } from "react";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -7,7 +9,7 @@ import { pcFeatSpellSlotMark } from "shared/domain/encounters/dnd5e/pcFeatSpellS
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import type { PcCommandOutcome } from "../adapter.js";
+import { PcSheetAdapterContext, type PcCommandOutcome, type PcSheetAdapter } from "../adapter.js";
 import { boundNeris, emptyCaster, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { http } from "msw";
@@ -1015,8 +1017,8 @@ test("pressing Damage without an amount moves to the amount and sends nothing", 
   expect(recorder.runs).toEqual([]);
 });
 
-test.each([false, true])("Rend Mind shows its three-die price and submits only the pool IDs and revisions (TCE %s)", async tce => {
-  const user = userEvent.setup();
+/** A level 17 Soulknife with seven of twelve dice spent and Rend Mind used. */
+function rendMind(tce: boolean) {
   const rogue = "rogue" as PcClassId;
   const dice = "dice" as PcManualPoolId;
   const rend = "rend" as PcManualPoolId;
@@ -1040,6 +1042,12 @@ test.each([false, true])("Rend Mind shows its three-die price and submits only t
     context: { ...emptyCaster.context, capabilities: { ...emptyCaster.context.capabilities, commands: ["exchangePool", "spendPool"] } },
     play: { ...emptyCaster.play, spent: { [dice]: 7, [rend]: 1 } },
   });
+  return { sheet, rend, dice };
+}
+
+test.each([false, true])("Rend Mind shows its three-die price and submits only the pool IDs and revisions (TCE %s)", async tce => {
+  const user = userEvent.setup();
+  const { sheet, rend, dice } = rendMind(tce);
   const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet });
   const pay = screen.getByRole("button", { name: (tce ? "Use" : "Restore") + " for 3 Psionic Energy Dice" });
   await user.click(pay);
@@ -1048,6 +1056,31 @@ test.each([false, true])("Rend Mind shows its three-die price and submits only t
   await screen.findByRole("button", { name: /^Psionic Energy Dice remaining: 2 of 12/ });
   expect(pay).toBeDisabled();
   expect(screen.getByRole("status", { name: "Rend Mind remaining" })).toHaveTextContent(tce ? "0 / 1" : "1 / 1");
+});
+
+test("paying for a use again is one draft until the turn changes, whatever the sheet is read as meanwhile", async () => {
+  const user = userEvent.setup();
+  const { sheet } = rendMind(true);
+  const sent: [play: number | undefined, draft: symbol][] = [];
+  const Table = ({ adapter }: { adapter: PcSheetAdapter }) => {
+    const [turn, setTurn] = useState("3"), [play, setPlay] = useState(sheet.revisions.play);
+    const now = { ...sheet, revisions: { ...sheet.revisions, play } };
+    const trade: PcSheetAdapter["trade"] = async (command, _takes, draft) => {
+      sent.push([command.expected.play, draft]);
+      return { kind: "conflict", sheet: now, reason: "Look again." };
+    };
+    return <PcSheetAdapterContext.Provider value={{ ...adapter, sheet: now, trade, reactions: { turn, used: () => undefined } as unknown as PcSheetAdapter["reactions"] }}>
+      <button type="button" onClick={() => setPlay(play + 1)}>Read again</button>
+      <button type="button" onClick={() => setTurn("4")}>Next turn</button>
+      <PoolActions poolId={"rend" as PcManualPoolId} />
+    </PcSheetAdapterContext.Provider>;
+  };
+  renderSheet(adapter => <Table adapter={adapter} />, { sheet });
+  const press = (name: string) => user.click(screen.getByRole("button", { name }));
+  for (const name of ["Use for 3 Psionic Energy Dice", "Read again", "Use for 3 Psionic Energy Dice", "Next turn", "Use for 3 Psionic Energy Dice"]) await press(name);
+  const { play } = sheet.revisions;
+  expect(sent.map(([revision]) => revision)).toEqual([play, play + 1, play + 1]);
+  expect(sent.map(([, draft]) => draft === sent[0][1])).toEqual([true, true, false]);
 });
 
 test("a spent Totem can be restored for one Rage, and the free correction stays beside it", async () => {

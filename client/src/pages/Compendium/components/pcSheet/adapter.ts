@@ -89,8 +89,9 @@ export type PcSheetAdapter = {
   wizardBoard?: boolean;
   /** The bound copy on this board: whom Hunter's Mark can be put on, and what a cast there ends. */
   markBoard?: PcMarkBoard;
-  /** Trades one counter for another on this board, with what that takes of the turn. Absent outside a running fight: a trade is then a plain command. */
-  trade?(command: PcTradeCommand, takes: TurnKind | null): Promise<PcCommandOutcome>;
+  /** Trades one counter for another on this board, with what that takes of the turn. Absent outside a running fight: a trade is then a plain command.
+   * `draft`: the choice it was pressed for. Pressed again for the same one after a lost answer, it goes out as it did the first time. */
+  trade?(command: PcTradeCommand, takes: TurnKind | null, draft: symbol): Promise<PcCommandOutcome>;
   /** Takes a supported use to the running fight. Absent where the host knows of none, so the sheet offers no such action. */
   useInEncounter?: (pick: UsePick) => void;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */

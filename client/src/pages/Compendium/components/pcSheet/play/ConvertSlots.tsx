@@ -9,7 +9,7 @@ import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
-import { useTrade } from "./useTrade.js";
+import { useTrade, type TradeDraft } from "./useTrade.js";
 import { usesLeft } from "./counterText.js";
 import { describeCounter } from "./ResourceCounter.js";
 import styles from "./CastPopover.module.css";
@@ -56,7 +56,8 @@ function ConvertPopover({ id, anchor, pool, onClose }: { id: string; anchor: HTM
 
   const conversion = pcSlotConversion(sheet.build, pool.id);
   const rows = conversionRows(sheet, pool.id);
-  const trades = { points: useTrade(command, rows.points[0]?.command), slot: useTrade(command, rows.slot[0]?.command) };
+  const draft = useRef<TradeDraft>(undefined);
+  const trades = { points: useTrade(command, rows.points[0]?.command, draft), slot: useTrade(command, rows.slot[0]?.command, draft) };
   const convert = async ({ command: request }: Row) => {
     const summary = (next: PcSheet) => [pool.id, request.slotPoolId].flatMap(poolId => {
       const now = next.calculated.pools.find(entry => entry.id === poolId);

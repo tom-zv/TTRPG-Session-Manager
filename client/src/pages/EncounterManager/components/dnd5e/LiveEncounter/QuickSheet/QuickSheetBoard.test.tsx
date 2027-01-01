@@ -14,6 +14,7 @@ import { liveDruid } from "./druidSheet.js";
 import type { PcClassId, PcFeatureId, PcManualPoolId, PcCondition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, reactionMark, spentReactions, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { inThisTurn, spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -268,32 +269,111 @@ describe("Trades on the board", () => {
     expect(commands).toEqual([]);
   });
 
-  test("the same trade pressed again after a lost answer is the same request, and a new one is not", async () => {
+  /** The sheet as the server has it once the slot was made, which is not what the request was sent from. */
+  const committed = () => {
+    const id = "sorcery" as PcManualPoolId;
+    return reprojectSheet(served, { revisions: { ...served.revisions, play: served.revisions.play + 1 },
+      play: { ...served.play, spent: { ...served.play.spent, [id]: 3 }, createdSlots: { "slot:1": 1 } } });
+  };
+  const slotButton = () => screen.getByRole("button", { name: /Extra level 1 slot/ });
+  /** One slot whose answer is lost, and a popover that is still open over the sheet read again after it. */
+  const lose = async () => {
     liveFont();
-    const user = userEvent.setup();
-    let answer: unknown;
-    socket().autoAck("encounter:request", () => answer);
+    served = reprojectSheet(served, { build: { ...served.build, pools: served.build.pools.map(pool => pool.id === "sorcery" ? { ...pool, scaling: { ...pool.scaling!, kind: "fixed", amount: 9 } } : pool) } });
+    const user = userEvent.setup(), reply: { now: unknown } = { now: undefined };
+    socket().autoAck("encounter:request", () => reply.now);
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     const dialog = await open(user);
-    const press = () => user.click(screen.getByRole("button", { name: /Extra level 1 slot/ }));
-    const joins = socket().emitsOf("encounter:join").length;
-    await press();
+    await user.click(slotButton());
     expect(await screen.findByText(/No answer came for the trade/)).toBeVisible();
-    deliver(operation(5, [{ type: "setSpend", values: { targetId: 1, kind: "action", used: true } }]));
-    await waitFor(() => expect(socket().emitsOf("encounter:join").length).toBeGreaterThan(joins));
-    answer = { success: true };
+    served = committed();
+    joinState = { ...joinState, version: 5, spends: spend(joinState, joinState.entityStates[0], "bonus", "Lay on Hands") };
+    deliver(operation(5, [{ type: "setSpend", values: { targetId: 0, kind: "bonus", used: true } }]));
+    const before = sheetReads.length;
     await user.click(await dialog.findByRole("button", { name: /Refresh|Try again|Retry/i }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /Extra level 1 slot/ })).not.toHaveAttribute("aria-disabled"));
-    await press();
-    await waitFor(() => expect(trades()).toHaveLength(2));
-    const [first, second] = trades();
-    expect(second).toEqual(first);
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Convert Sorcery Points" })).toBeNull());
+    await waitFor(() => expect(sheetReads.length).toBeGreaterThan(before));
+    await waitFor(() => expect(slotButton()).not.toHaveAttribute("aria-disabled"));
+    reply.now = { success: true };
+    return { user, reply };
+  };
+  const nth = async (count: number) => { await waitFor(() => expect(trades()).toHaveLength(count)); return trades()[count - 1]; };
+  const closed = () => waitFor(() => expect(screen.queryByRole("dialog", { name: "Convert Sorcery Points" })).toBeNull());
+
+  test("the same trade pressed again after a lost answer is the first request, whatever the sheet and the mark say by now, and a new one is not", async () => {
+    const { user } = await lose();
+    const first = trades()[0];
+    await user.click(slotButton());
+    expect(await nth(2)).toEqual(first);
+    await closed();
     await open(user);
-    await press();
-    await waitFor(() => expect(trades()).toHaveLength(3));
-    expect(trades()[2].requestId).not.toBe(first.requestId);
+    await user.click(slotButton());
+    const next = await nth(3);
+    expect(next.requestId).not.toBe(first.requestId);
+    expect(next.command).toMatchObject({ expected: { play: served.revisions.play } });
+  });
+
+  test.each<[string, (user: ReturnType<typeof userEvent.setup>, reply: { now: unknown }) => Promise<number>]>([
+    ["another choice of what it takes", async user => {
+      const takes = within(screen.getByRole("group", { name: "Points to spell slot" })).getByRole("combobox");
+      await user.selectOptions(takes, "Nothing");
+      await user.selectOptions(takes, "Bonus action");
+      return 2;
+    }],
+    ["a closed popover", async user => { await user.keyboard("{Escape}"); await closed(); await open(user); return 2; }],
+    ["a refusal", async (user, reply) => {
+      reply.now = { success: false, error: "The character changed." };
+      await user.click(slotButton());
+      expect((await nth(2)).requestId).toBe(trades()[0].requestId);
+      await waitFor(() => expect(slotButton()).not.toHaveAttribute("aria-disabled"));
+      reply.now = { success: true };
+      return 3;
+    }],
+  ])("%s ends the trade whose answer was lost", async (_, end) => {
+    const { user, reply } = await lose();
+    const count = await end(user, reply);
+    await user.click(slotButton());
+    const sent = await nth(count);
+    expect(sent.requestId).not.toBe(trades()[0].requestId);
+    expect(sent.command).toMatchObject({ expected: { play: served.revisions.play } });
+  });
+
+  test("somebody else's private trade and its Undo leave an open review, here and after a rejoin, and a public change ends it", async () => {
+    const turn = { operationId: "turn", version: 4, summary: "Turn advanced", source: "player", actorUserId: player.id, round: 1, createdAt: "", isEffective: true,
+      affected: [], results: [], reversal: null };
+    server.use(http.get("/api/dnd5e/encounters/:id/history", () => json({
+      encounterId: AMBUSH, version: joinState.version, phase: "running", runId: "fight", nextCursor: null,
+      entries: [{ ...turn, correction: { ok: true, review: true, outcomes: [{ kind: "turn", instanceId: null, name: "", before: "Goblin", after: "Neris" }],
+        preview: { encounterId: AMBUSH, runId: "fight", version: joinState.version, kind: "undo", anchorOperationId: "turn", targets: [{ operationId: "turn", expectedLastReversalId: null }] } } }],
+    })));
+    const user = userEvent.setup();
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^Activity/ }));
+    await user.click(await screen.findByRole("button", { name: /^Review Undo/ }));
+    const review = () => screen.queryByRole("dialog", { name: /^Undo .*\?$/ });
+    expect(review()).not.toBeNull();
+    const quiet = { type: "privateWork" as const, values: {} };
+    const pass = async (version: number, events: EncounterOperation["appliedEvents"]) => {
+      joinState = structuredClone(joinState);
+      joinState.version = version;
+      for (const event of events) DnD5eEventProcessor.applyEvent(joinState, event as never);
+      deliver(operation(version, events));
+      await act(async () => { await new Promise(done => setTimeout(done, 30)); });
+    };
+    await pass(5, [quiet]);
+    await pass(6, [{ type: "restoreCombat", values: { direction: "before", steps: [], advanceTurn: false } }, quiet]);
+    expect(review()).not.toBeNull();
+    // The next one is missed, so the whole board is read again.
+    joinState = { ...structuredClone(joinState), version: 7, schedule: { ...joinState.schedule!, edits: joinState.schedule!.edits + 1 } };
+    const joins = socket().emitsOf("encounter:join").length;
+    await pass(8, [quiet]);
+    await waitFor(() => expect(socket().emitsOf("encounter:join").length).toBeGreaterThan(joins));
+    await act(async () => { await new Promise(done => setTimeout(done, 30)); });
+    expect(review()).not.toBeNull();
+    // Nothing on the board changes with this either, but it is the Undo of something that players were told.
+    await pass(9, [{ type: "restoreCombat", values: { direction: "before", steps: [], advanceTurn: false } }]);
+    await waitFor(() => expect(review()).toBeNull());
+    expect(await screen.findByText(/Activity changed\. Review the latest actions/)).toBeVisible();
   });
 });
 

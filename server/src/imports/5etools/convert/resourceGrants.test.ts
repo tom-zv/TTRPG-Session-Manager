@@ -10,6 +10,7 @@ import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.
 import { pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcCostPools, pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcFighterExchange, pcRelentless } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
+import { pcTrade } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
@@ -71,15 +72,15 @@ describe.skipIf(!existsSync(data))("resources and payments from the pinned class
   let rows: PcCatalogImportRow[];
   beforeAll(() => {
     const plan = buildPcCatalogImportPlan({
-      classFiles: ["class-fighter.json", "class-warrior.json", "class-barbarian.json", "class-shaman.json"].map(file => ({ file, data: JSON.parse(readFileSync(join(data, file), "utf8")) as unknown })),
+      classFiles: ["class-fighter.json", "class-warrior.json", "class-barbarian.json", "class-shaman.json", "class-rogue.json"].map(file => ({ file, data: JSON.parse(readFileSync(join(data, file), "utf8")) as unknown })),
       races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     if (plan.invalid.length) throw new Error(JSON.stringify(plan.invalid));
     rows = plan.rows;
   });
 
-  function option(name: string, source: string, kind: PcCatalogOptionDetail["kind"] = "subclassFeature"): PcCatalogOptionDetail {
-    const row = rows.find(entry => entry.name === name && entry.source === source && entry.kind === kind)!;
+  function option(name: string, source: string, kind: PcCatalogOptionDetail["kind"] = "subclassFeature", of = ""): PcCatalogOptionDetail {
+    const row = rows.find(entry => entry.name === name && entry.source === source && entry.kind === kind && entry.key.includes(of))!;
     return { id: rows.indexOf(row) + 1, kind: row.kind, name, source, level: row.level, origin: "imported", revision: 2,
       metadata: row.content.metadata, sections: [], choices: [], references: [] };
   }
@@ -228,6 +229,23 @@ describe.skipIf(!existsSync(data))("resources and payments from the pinned class
     expect(before.ok && before.change.play?.spent).not.toEqual({ [regain]: 1 });
     const after = spend(3);
     expect(after.ok && after.change.play?.spent).toEqual({ [regain]: 1 });
+  });
+
+  // The TCE die pays for the use itself, so it takes what that use does. The XPHB one only gives the use back.
+  test.each([
+    ["Psi Warrior", "Telekinetic Movement", "telekinetic-movement", "action"], ["Psi Warrior", "Psi-Powered Leap", "psi-powered-leap", "bonus"],
+    ["Psi Warrior", "Bulwark of Force", "bulwark-of-force", "bonus"],
+    ["Soulknife", "Psychic Veil", "psychic-veil", "action"], ["Soulknife", "Rend Mind", "rend-mind", null],
+  ] as const)("%s: paying for %s takes of the turn what its imported use does, and giving it back takes nothing", (subclass, feature, key, takes) => {
+    for (const book of ["TCE", "XPHB"]) {
+      const owner = option(subclass, book, "subclass");
+      const build = held(20, owner, option("Psionic Power", book, "subclassFeature", subclass.toLowerCase()), option(feature, book));
+      const featureCatalog = Object.fromEntries(rows.map((row, index) => [index + 1, { kind: row.kind, origin: "imported" as const, revision: 2, uses: row.content.metadata.uses }]));
+      // The sheet's own copy says nothing of the time.
+      expect(build.features.map(row => row.timing)).toEqual([undefined, undefined]);
+      expect(pcTrade({ build, featureCatalog }, { kind: "exchangePool", poolId: key as PcManualPoolId, payerId: dice, expected: { build: 1, play: 1 } }))
+        .toEqual({ name: expect.any(String), takes: book === "TCE" ? takes : null });
+    }
   });
 
   describe.each(["XPHB", "TCE"])("%s Psi Warrior", book => {
