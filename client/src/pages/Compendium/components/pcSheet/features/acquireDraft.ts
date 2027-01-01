@@ -871,7 +871,8 @@ function planAcquire(
     const training = withoutGoneTraining(before.build, build);
     const losses = featureLosses(before, { build: training.build, entity }, catalog.options, base.states, training.unsure);
     const own = replacements.size > 1 ? replacementLosses(before, released, catalog.options, base.states, losses) : losses;
-    node.removes = [...new Set([...node.removes, ...own.removes])];
+    // The feature that goes stands before what its species loses with it.
+    node.removes = [...new Set([...own.removes, ...node.removes])];
     const checks = [...new Set([...node.checks ?? [], ...own.checks])];
     if (checks.length) node.checks = checks;
   }
