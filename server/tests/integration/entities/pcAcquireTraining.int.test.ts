@@ -15,6 +15,25 @@ describe('training by destination (02)', () => {
   const keysOf = (option: PcCatalogOptionDetail, build: PcBuild, entity: PcSheet['entity'], selections: PcFeatureChoice[]) =>
     resolveAcquirePlan(option, { build, entity, characterLevel: 1, selections }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
 
+  test('Undo of level one releases the first class saves before another class is taken, preserving typed training', async () => {
+    const { save, read, create, detail, levelTo } = await setup();
+    const first = await detail((await create({ kind: 'class', name: 'Keeper', description: 'Guards.', metadata: { savingThrows: ['con', 'wis'] } })).id);
+    const second = await detail((await create({ kind: 'class', name: 'Seer', description: 'Sees.', metadata: { savingThrows: ['int', 'cha'] } })).id);
+    await save({ expectedRevision: 0, build: { ...(await read()).build, saves: { wis: { rank: 'proficient' } } } }).expect(200);
+    await save(levelTo(await read(), first, 1)).expect(200);
+    const one = await read();
+    expect(one.build.saves.con?.rank).toBe('proficient');
+    const undo = resolveChangePlan(one, { kind: 'removeLevels', fromLevel: 1 }, new Map([[first.id, first]]));
+    expect(undo.removes.filter(row => row.what === 'training').map(row => row.label)).toEqual(['CON saving throws']);
+    await save({ expectedRevision: one.revisions.build, build: undo.build, entity: undo.entity }).expect(200);
+    const cleared = await read();
+    expect(cleared.build.saves.con?.rank ?? 'none').toBe('none');
+    expect(cleared.build.saves.wis?.rank).toBe('proficient');
+    await save(levelTo(cleared, second, 1)).expect(200);
+    const next = await read();
+    expect(Object.entries(next.build.saves).flatMap(([key, save]) => save.rank === 'proficient' ? [key] : []).sort()).toEqual(['cha', 'int', 'wis']);
+  });
+
   test('a player saves three picks of one mixed choice and a typed language, each in its destination; a made-up or ineligible pick or an unknown skill is refused', async () => {
     const { save, read, stored, create, detail, owner } = await setup();
     const typed = (category: 'skill' | 'tool' | 'language', key: string, label: string, extra: Partial<PcCatalogValue> = {}): PcCatalogValue => ({ value: `${category}:${key}`, label, category, ...extra });

@@ -171,6 +171,25 @@ function shape({ build, entity }: State) {
   };
 }
 
+test("Undo releases the starting saves only when the starting class leaves, keeping a feat's save", () => {
+  const guard = option(901, "feat", "Guard", { metadata: { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom" }] } });
+  const catalog = new Map(CATALOG).set(guard.id, guard);
+  const second = "second" as PcClassId;
+  const state = stoneboundTamsin();
+  const classes = [...state.build.classes, { id: second, origin: { name: "Scout" }, level: 1, hitDie: 8 as const }];
+  const multi = { ...state, build: { ...state.build, classes, levels: classRecords(...classes) } };
+  for (const change of [{ kind: "removeLevels", fromLevel: 4 }, { kind: "class", level: 4, toClassId: RG }] as const) {
+    const result = plan(multi, change);
+    expect(result.build.saves).toEqual(state.build.saves);
+  }
+  const held = acquire(guard, state, {}, catalog);
+  const undo = plan(held, { kind: "removeLevels", fromLevel: 1 }, catalog);
+  expect(undo.build.saves.con?.rank).toBe("none");
+  expect(undo.build.saves.wis?.rank).toBe("proficient");
+  expect(labels(undo.removes, "training")).toContain("CON saving throws");
+  expect(labels(undo.removes, "training")).not.toContain("WIS saving throws");
+});
+
 // ─── A subclass ───────────────────────────────────────────────────────────────
 
 test.each([
