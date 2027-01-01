@@ -146,6 +146,12 @@ describe("back at the target that it was opened with", () => {
     expect(go(go(typed(some, { only: {} }), "ac"), "save").row).toEqual({ kind: "add", to: "save", amount: 1 });
     expect(go(go(typed(some, { amount: undefined }), "ac"), "save").row).toEqual(some.row);
   });
+
+  test("leaves a cleared number open where the one it was opened with would not go with the distance", () => {
+    const near = typed(typed(open({ kind: "add", to: "save", amount: { of: "cha" } }), { amount: undefined }), { reach: 10 });
+    const away = withTarget(near.row, "ac", CHANGE_HOSTS.effect, near.memory);
+    expect(withTarget(away.row, "save", CHANGE_HOSTS.effect, away.memory).row).toEqual({ kind: "add", to: "save", reach: 10 });
+  });
 });
 
 describe("a distance and the amount that is told there", () => {

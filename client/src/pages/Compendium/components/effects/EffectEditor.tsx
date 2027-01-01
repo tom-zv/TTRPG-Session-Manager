@@ -116,7 +116,8 @@ export function EffectEditor({ viewer, draft, latest, pending, error, focusRef, 
       </div>
 
       <section className={styles.card}>
-        <VariantRules rules={preset} change={change} shownKey={shownKey} show={setShownKey} />
+        {/* Another revision starts closed: what an open field remembers belongs to the one before. */}
+        <VariantRules key={original?.revision} rules={preset} change={change} shownKey={shownKey} show={setShownKey} />
       </section>
 
       <SourcePicker viewer={viewer} preset={preset} change={change} />

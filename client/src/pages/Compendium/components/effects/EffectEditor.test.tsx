@@ -167,6 +167,29 @@ test("a Save DC of one class is still that after a look at another number, and n
   expect(JSON.stringify(body)).not.toMatch(/memory|given/);
 });
 
+test("a change that replaced the open one after a conflict knows nothing of the discarded one", async () => {
+  let current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [{ kind: "add", to: "dc", amount: 1, only: { purpose: "druid" } }] } };
+  const writes: unknown[] = [];
+  server.use(http.put(`${base}/7`, async ({ request }) => {
+    writes.push(await request.json());
+    if (writes.length > 1) return json(current);
+    current = { ...current, revision: 2, preset: { name: "Ward", changes: [{ kind: "add", to: "ac", amount: 4 }] } };
+    return json({ message: "Effect changed.", revision: 2 }, 409);
+  }));
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  await user.click(screen.getByRole("button", { name: /^Edit .*DC/ }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "What changes" }), "Initiative");
+  await user.click(await button("Save effect"));
+  await user.click(await button("Discard and reload"));
+  const replaced = await button("Edit AC +4");
+  if (replaced.getAttribute("aria-expanded") !== "true") await user.click(replaced);
+  await user.selectOptions(screen.getByRole("combobox", { name: "What changes" }), "Save DC");
+  await user.click(await button("Save effect"));
+  await button("Edit effect");
+  expect(writes[1]).toEqual({ revision: 2, patch: { changes: [{ kind: "add", to: "dc", amount: 4 }] } });
+});
+
 test("a distance and a number of the bearer are never offered together", async () => {
   const current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [{ kind: "add", to: "ac", amount: 2 }] } };
   const user = open(() => current);

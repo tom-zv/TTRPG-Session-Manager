@@ -131,7 +131,8 @@ const sameScale = (a: ChangeDraft, b: ChangeDraft) => a.kind === "add" && b.kind
 export function withTarget(row: ChangeDraft, target: ChangeTarget, host: ChangeHost, memory: ChangeMemory, how?: string): { row: ChangeDraft; memory: ChangeMemory } {
   const was = targetOf(row), opened = memory.row, way = howOf(opened);
   const atHome = was === targetOf(opened) && (was === "defense" ? (howOf(row) === "conditionImmune") === (way === "conditionImmune") : howOf(row) === way);
-  const home = atHome ? { ...row, ...(row.amount === undefined && "amount" in opened && { amount: opened.amount }) } : opened;
+  const filledIn = row.amount === undefined && "amount" in opened ? { ...row, amount: opened.amount } : row;
+  const home = !atHome ? opened : tooFar(filledIn, host) ? row : filledIn;
   const typed = row.amount === undefined || equal(row.amount, memory.given) ? memory.typed : row;
   const back = target === targetOf(home) && (how === undefined || how === howOf(home));
   const started = back ? home : startChange(target, host, how);
@@ -139,7 +140,8 @@ export function withTarget(row: ChangeDraft, target: ChangeTarget, host: ChangeH
   const next: ChangeDraft = usual && only !== undefined ? started : plain;
   const from = back ? typed : row, same = { ...next, amount: from?.amount };
   const fits = from && sameScale(from, next) && !statChangeIssues(same).length && !tooFar(same, host);
-  const turned = keeping(fits ? same : next, row, [], host);
+  // Back home only that row and what was typed have a say in the amount.
+  const turned = keeping(fits ? same : next, row, back ? ["amount"] : [], host);
   return { row: turned, memory: { ...memory, row: home, typed, given: turned.amount } };
 }
 
