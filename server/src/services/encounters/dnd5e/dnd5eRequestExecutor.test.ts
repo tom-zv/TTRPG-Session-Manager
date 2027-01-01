@@ -547,7 +547,7 @@ test("Only a GM can change membership, phase, settings, graves, hidden state or 
     expected: object;
   }[] = [
     { event: addEntity(102), expected: { entityStates: [{ templateId: 100 }, { templateId: 102 }] } },
-    { event: removeEntity(0), expected: { entityStates: [] } },
+    { event: removeEntity(0), applied: { type: "removeEntity", values: { instanceId: 0, name: combatProfile(templateId).name } }, expected: { entityStates: [] } },
     { event: startCombat, initial: encounterState([encounterEntity(0)], { phase: "setup" }), expected: { phase: "running" } },
     { event: endCombat, applied: { type: "endCombat", values: { identities } }, expected: { phase: "ended", finalIdentities: identities } },
     { event: reset, expected: { phase: "setup" } },

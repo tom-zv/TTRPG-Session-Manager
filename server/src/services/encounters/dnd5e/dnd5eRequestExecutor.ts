@@ -58,7 +58,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import { isOrdinaryRosterCommand, validateDnD5eEvent } from "./dnd5eEventValidator.js";
 import { expandComposition, expandPrep, isPrepCommand } from "./prepExpansion.js";
 import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
-import { controlsEntity, hpDisplayFor, isInPlay, sourcesOf, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, isInPlay, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { EntityCombatProfile, getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -1137,11 +1137,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         this.applyEffects(effectReplay(effects, this.followedUp(effects, next)), applied);
     }
 
-    /** The recorded removal keeps the real name while an effect that came from this one stays. */
+    /** The recorded removal keeps the real name. An effect that came from this one can stay, and an Undo can bring one back. */
     private removalOf(instanceId: number): DnD5eEncounterEvent {
-        const { applications = [], followUps = [] } = this.state.effects ?? {};
         const member = this.state.entityStates.find(row => row.instanceId === instanceId);
-        const name = [...applications, ...followUps].some(row => sourcesOf(row).includes(instanceId)) && member && this.profiles.get(member.templateId)?.name;
+        const name = member && this.profiles.get(member.templateId)?.name;
         return { type: "removeEntity", values: { instanceId, ...(name && { name }) } };
     }
 

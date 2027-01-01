@@ -19,6 +19,7 @@ test("the player hears of another number, and not of one that a save, a miss or 
 test("leaving out one of several added amounts is not a change to the others, and a number typed for an effect counts like any other", () => {
   const two = applied({ typed: { "Bonus to AC": 3 }, added: [{ ...sent.added[0], damageType: "fire", amount: 3 }, { ...sent.added[0], amount: 7 }] });
   expect(amountsChanged(two, { ...two, added: [two.added[1]] })).toBe(false);
+  expect(amountsChanged(two, applied({ added: [{ ...sent.added[0], damageType: "force", amount: 7 }] as UseIntent["added"] }))).toBe(false);
   expect(amountsChanged(two, applied({ added: [{ ...sent.added[0], amount: 6 }] }))).toBe(true);
   expect(amountsChanged(two, { ...two, typed: { "Bonus to AC": 5 } })).toBe(true);
   expect(amountsChanged(two, { ...two, typed: {} })).toBe(false);

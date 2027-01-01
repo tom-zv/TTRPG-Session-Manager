@@ -140,15 +140,16 @@ const differs = (before?: number | "full", after?: number | "full") => before !=
 
 type Typed = { damageType?: string | null; amount: number | "full" };
 
-/** Whether one of these was changed. They have no place of their own, so one that stayed as it was is set aside first: leaving out another is no change to it. */
+/** Whether one of these was changed. They have no place of their own, so the amounts that stayed are set aside first: neither leaving out another nor a new damage type is a change to one. */
 function typedOver(sent: readonly Typed[], applied: readonly Typed[]) {
   const now = [...applied];
-  const gone = sent.filter(row => {
-    const index = now.findIndex(other => other.damageType === row.damageType && other.amount === row.amount);
+  const without = (rows: readonly Typed[], same: (row: Typed, other: Typed) => boolean) => rows.filter(row => {
+    const index = now.findIndex(other => same(row, other));
     if (index >= 0) now.splice(index, 1);
     return index < 0;
   });
-  return gone.some(row => now.some(other => differs(row.amount, other.amount)));
+  const exact = without(sent, (row, other) => row.damageType === other.damageType && row.amount === other.amount);
+  return without(exact, (row, other) => row.amount === other.amount).length > 0 && now.length > 0;
 }
 
 /**

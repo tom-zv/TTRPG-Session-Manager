@@ -44,7 +44,7 @@ export interface DnD5eEncounterState extends BaseEncounterState {
   /** Instance ID for the next added entity. Only ever grows, so a removed entity's ID is never reused. */
   nextInstanceId: number;
   entityStates: DnD5eEntityState[];
-  /** The real names of those who left the board while an effect of theirs stayed. Its texts can still say them, and a player's must not (`view.ts`). Only ever grows. */
+  /** The real names of those who left the board. An effect of theirs can stay or come back, and its texts say them, and a player's must not (`view.ts`). Only ever grows. */
   formerNames?: Record<number, string>;
   /** PCs that started this fight with authority in another encounter. */
   secondaryPcIds?: number[];

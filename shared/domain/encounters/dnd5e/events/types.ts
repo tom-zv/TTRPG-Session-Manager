@@ -115,7 +115,7 @@ export type DnD5eEncounterEvent =
     }>
   | TargetedEventBase<'setHidden', { hidden: boolean }>
   | GlobalEventBase<'removeEntity', { instanceId: number;
-    /** Set by the server on the recorded removal, when an effect of this one stays. */
+    /** Set by the server on the recorded removal. Older records have none. */
     name?: string }>
   | GlobalEventBase<'startCombat', { openingHp?: OpeningHp;
     /** Set by the server on the recorded Start. Older records sort a blank like a zero. */

@@ -38,9 +38,9 @@ async function table() {
   const give = (name: string, target: number, change: ArmorChange, source?: number) => board.send({ type: "effect", values: {
     type: "apply", source: source ?? "manual", targets: [{ instanceId: target }], preset: { name, changes: [change] },
   } });
-  const undo = async () => {
+  const undo = async (version = board.state.version) => {
     const { entries } = (await send("get", `/encounters/${id}/history`).expect(200)).body as EncounterHistory;
-    const correction = entries.find(row => row.version === board.state.version)?.correction;
+    const correction = entries.find(row => row.version === version)?.correction;
     if (!correction?.ok) throw new Error(JSON.stringify(correction));
     await board.send({ type: "history", values: correction.preview });
   };
@@ -129,6 +129,15 @@ test("a source that left the board stays unnamed while its effect is kept by han
   await undo();
   expect(board.state.entityStates.map(row => row.instanceId)).toContain(2);
   expect(await when()).toEqual(["plus the creature's die, against the creature"]);
+
+  // It leaves with no effect of its own on the board, and then only the end of the effect is undone.
+  await board.send({ type: "effect", values: { type: "remove", applicationId, revision: board.state.effects!.applications[0].revision } });
+  const ended = board.state.version;
+  await board.send(removeEntity(2));
+  await undo(ended);
+  expect(board.state.entityStates.map(row => row.instanceId)).not.toContain(2);
+  expect(await when()).toEqual(["plus the creature's die, against the creature"]);
+  expect(await when(gm.token)).toEqual(["plus the Skulk's die, against the Skulk"]);
 });
 
 test("hiding a source breaks no read, whatever its text becomes: too long for a row, or the same as another's", async () => {
