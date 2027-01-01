@@ -5585,6 +5585,68 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "steps": [],
      "timing": "reaction"
     }
+   ],
+   "featureDice": [
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 12
+    }
    ]
   },
   "choices": [],
