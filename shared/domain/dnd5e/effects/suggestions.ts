@@ -32,13 +32,11 @@ function grant(actor: ActorSources, kind: Exclude<EffectSourceKind, "spell">, id
   if (id !== undefined) add(actor.grants, localEffectCandidate(kind, id), casting);
 }
 
-// Mirror classCasting's rule selection. Redaction keeps the subclass snapshot
-// (and the name used by legacy casters) even when its catalog link is gone.
+// Mirror classCasting's rule selection. Redaction keeps the snapshot even when its link is gone.
 function usesSubclassCasting(entry: PcClass): boolean {
   const { spellcasting, subclassSpellcasting } = entry.rules ?? {};
   if (spellcasting && spellcasting.progression !== "none") return false;
-  if (subclassSpellcasting) return true;
-  return !spellcasting && classCasting(entry).ability !== classCasting({ ...entry, subclass: undefined }).ability;
+  return subclassSpellcasting !== undefined;
 }
 
 /** Only consume the scoped sheet projection. A hidden grant can still confer mechanical
