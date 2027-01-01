@@ -62,11 +62,11 @@ export function isAudioFile(filename: string): boolean {
  * the scan's reads and its writes, and a second scan waits and then sees this one's result.
  * @returns A summary of operations performed
  */
-export async function syncAudioLibrary(): Promise<ScanResult> {
-  return libraryLockModel.withLibraryLock(scanLibrary);
+export async function syncAudioLibrary(removeMissingFileIds?: number[]): Promise<ScanResult> {
+  return libraryLockModel.withLibraryLock(() => scanLibrary(removeMissingFileIds));
 }
 
-async function scanLibrary(): Promise<ScanResult> {
+async function scanLibrary(removeMissingFileIds?: number[]): Promise<ScanResult> {
   // Build maps of the folders and files the database already has
   const pathToExistingFolderMap = await buildPathToFolderMap();
 
@@ -106,7 +106,8 @@ async function scanLibrary(): Promise<ScanResult> {
 
     // A batch add can span both a move and a deletion. Lock the entire set in id order
     // before the first move, or it could wait on a lower id while holding a higher one.
-    if (moves.length) await fileModel.lockLibraryFiles(missingFiles.map(file => file.id), connection);
+    // A membership add that committed while we waited must be visible to the usage check.
+    await fileModel.lockLibraryFiles(missingFiles.map(file => file.id), connection);
 
     let filesAdded = 0;
     const fileInsertArray = newFiles.filter((file) => !movedTargets.has(file));
@@ -119,19 +120,34 @@ async function scanLibrary(): Promise<ScanResult> {
       await fileModel.moveAudioFile(file.id, target.rel_path!, target.folder_id, connection);
     }
 
-    // Delete the rows whose path was not seen, files before folders (see library.md).
-    const filesToDelete = missingFiles
-      .filter((file) => !movedRows.has(file))
-      .map((file) => file.id);
-    const foldersToDelete = Array.from(pathToExistingFolderMap.values())
-      .filter((folder) => !folder.found)
-      .map((folder) => folder.id);
+    const unmatched = missingFiles.filter(file => !movedRows.has(file));
+    const confirmed = removeMissingFileIds && new Set(removeMissingFileIds);
+    const { used, collections, macros } = await fileModel.getFileUsage(
+      unmatched.filter(file => !confirmed?.has(file.id)).map(file => file.id), connection,
+    );
+
+    // Folder deletion cascades to children. Protect every missing ancestor of a retained row.
+    const missingFolders = new Map(Array.from(pathToExistingFolderMap.values())
+      .filter(folder => !folder.found).map(folder => [folder.id, folder]));
+    const filesToDelete: number[] = [];
+    for (const file of unmatched) {
+      if (confirmed ? confirmed.has(file.id) : !used.has(file.id)) {
+        filesToDelete.push(file.id);
+        continue;
+      }
+      let folder = missingFolders.get(file.folder_id);
+      while (folder) {
+        missingFolders.delete(folder.id);
+        folder = folder.parent_id === null ? undefined : missingFolders.get(folder.parent_id);
+      }
+    }
 
     const { deletedCount: filesDeleted, deletedFileIds } = await fileModel.deleteLibraryFiles(filesToDelete, connection);
-    const { deletedCount: foldersDeleted } = await folderModel.deleteFolders(foldersToDelete, connection);
+    const { deletedCount: foldersDeleted } = await folderModel.deleteFolders([...missingFolders.keys()], connection);
 
     return {
       filesAdded, filesDeleted, deletedFileIds, filesMoved: moves.length, foldersAdded, foldersDeleted, skipped,
+      ...(used.size && { missing: { fileIds: [...used], collections, macros } }),
     };
   }, "READ COMMITTED");
 }

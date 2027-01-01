@@ -467,8 +467,9 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
     }
   });
 
-  test("a successful scan removes a vanished file from the expanded folder tree, playlist, and macro", async () => {
+  test("Keep sends nothing and only confirmation removes a missing sound from the tree, playlist and macro", async () => {
     const user = userEvent.setup();
+    const scans: unknown[] = [];
     let filePresent = true;
     let filesGetCount = 0;
 
@@ -495,7 +496,12 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
           items: filePresent ? [stormDto({ delay: 0, volume: 1 })] : [],
         })
       ),
-      http.post("/api/audio/files/scan", () => {
+      http.post("/api/audio/files/scan", async ({ request }) => {
+        const body = await request.text();
+        scans.push(body ? JSON.parse(body) : null);
+        if (!body) return json({
+          ...scanResult([]), missing: { fileIds: [initialFileUI.id], collections: 1, macros: 1 },
+        });
         filePresent = false;
         return json(scanResult([initialFileUI.id]));
       })
@@ -522,9 +528,20 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
     const scanButton = screen.getByRole("button", { name: "Scan library for new files" });
     await user.click(scanButton);
 
-    // Wait for tree reload to complete before asserting disappearance
+    const keep = await screen.findByRole("button", { name: "Keep" });
+    expect(keep).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "1 file is missing" })).toHaveTextContent("1 macro");
+    await user.click(keep);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("playlist:Storm")).toBeVisible();
+    expect(screen.getByText("Storm")).toBeVisible();
+    expect(scans).toEqual([null]);
+
+    await user.click(scanButton);
+    await user.click(await screen.findByRole("button", { name: "Remove 1 file" }));
     await waitFor(() => {
-      expect(filesGetCount).toBe(2);
+      expect(scans).toEqual([null, null, { removeMissingFileIds: [initialFileUI.id] }]);
+      expect(filesGetCount).toBe(4);
       expect(screen.getByRole("tree", { name: "Audio library" })).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "Scan library for new files" })

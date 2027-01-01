@@ -383,16 +383,17 @@ export const deleteAudioFiles = async (
  * Scan the file system to synchronize audio library
  * @route POST /api/audio/files/scan
  * 
- * @returns {Object} 200 - { filesAdded, filesDeleted, deletedFileIds, filesMoved, foldersAdded, foldersDeleted, skipped }
+ * @param {number[]} [req.body.removeMissingFileIds] - Confirm removal of these still-missing files only.
  * @throws {Error} 500 - Server error during scan
  */
 export const scan = async (
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction
 ) => {
   try {
-    res.status(200).json(await syncAudioLibrary());
+    const ids: unknown = req.body?.removeMissingFileIds;
+    res.status(200).json(await syncAudioLibrary(ids === undefined ? undefined : readFileIds(ids)));
   } catch (error) {
     next(error);
   }

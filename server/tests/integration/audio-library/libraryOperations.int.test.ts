@@ -139,6 +139,25 @@ function waitForLock(table: string, count = 1) {
   });
 }
 
+test("Scan keeps a missing file added to a board while it waits for the file lock", async () => {
+  const { scan } = await session();
+  await writeAudio("sfx/pad.wav");
+  await scan();
+  const [pad] = await fileRows();
+  await fs.rm(libraryPath("sfx/pad.wav"));
+  await audioPool.execute("INSERT INTO collections (id, name, type) VALUES (1, 'Deck', 'sfx')");
+
+  const { pending } = await withTransaction(audioPool, async connection => {
+    await connection.execute("SELECT id FROM files WHERE id = ? FOR SHARE", [pad.id]);
+    const pending = scan();
+    await waitForLock("files");
+    await connection.execute("INSERT INTO collection_files (collection_id, file_id, position) VALUES (1, ?, 0)", [pad.id]);
+    return { pending };
+  });
+  expect(await pending).toMatchObject({ deletedFileIds: [], missing: { fileIds: [pad.id], collections: 1 } });
+  expect(await fileRows()).toEqual([pad]);
+});
+
 test("deletion closes a board gap even when another tab adds the file at the front while deletion waits", async () => {
   const { agent, token, scan } = await session();
   await writeAudio("sfx/first.wav");

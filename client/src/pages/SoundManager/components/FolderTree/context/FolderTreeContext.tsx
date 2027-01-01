@@ -11,7 +11,10 @@ import { getFolderUsage } from "../../../api/folderApi.js";
 import { useMoveFiles, useUpdateFolder } from "../../../api/files/useFileMutations.js";
 import type { AudioDrag } from "../../../services/audioDrag.js";
 import { canDropOnFolder, type DragSubject } from "../utils/folderRules.js";
+import type { ScanResult } from "shared/DTO/audio/files.js";
 import type { FolderUsageDTO } from "shared/DTO/audio/folders.js";
+
+type AskAboutMissing = (missing: NonNullable<ScanResult["missing"]>, remove: () => void) => void;
 
 /** The one dialog the tree has open, if any. Mounted once by the tree, not by each row. */
 type FolderTreeDialog = { id: number } & (
@@ -19,6 +22,7 @@ type FolderTreeDialog = { id: number } & (
   | { kind: "createFile"; folder: Folder }
   | { kind: "editFile"; file: AudioFileUI }
   | { kind: "renameFolder"; folder: Folder }
+  | { kind: "missingFiles"; missing: NonNullable<ScanResult["missing"]>; remove: () => void }
   | { kind: "deleteFiles"; files: AudioFileUI[] }
   | { kind: "deleteFolder"; folder: Folder; usage: FolderUsageDTO }
 );
@@ -94,6 +98,8 @@ interface FolderTreeContextValue {
   openRenameFolder: (folder: Folder) => void;
   /** Asks how much a folder holds, then opens the confirmation. A failed read becomes the notice. */
   requestDeleteFolder: (folder: Folder) => Promise<void>;
+  /** A slow scan must not replace a newer question or file editor. */
+  reserveScanDialog: () => AskAboutMissing;
   /** Confirms deleting these files, or the selection when none are given. */
   requestDeleteFiles: (files?: AudioFileUI[]) => void;
   /** Closes the dialog with this id; a late call from a dialog that was already dismissed does nothing. */
@@ -203,6 +209,12 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     (folder: Folder) => setDialog({ id: ++nextDialogId.current, kind: "renameFolder", folder }),
     []
   );
+  const reserveScanDialog = useCallback((): AskAboutMissing => {
+    const id = ++nextDialogId.current;
+    return (missing, remove) => {
+      if (id === nextDialogId.current) setDialog({ id, kind: "missingFiles", missing, remove });
+    };
+  }, []);
   const requestDeleteFolder = useCallback(async (folder: Folder) => {
     // Reserve the sequence number first: any dialog opened or dismissed meanwhile supersedes this one.
     const id = ++nextDialogId.current;
@@ -267,6 +279,7 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     openEditFile,
     openRenameFolder,
     requestDeleteFolder,
+    reserveScanDialog,
     requestDeleteFiles,
     closeDialog
   };

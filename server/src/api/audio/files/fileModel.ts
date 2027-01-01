@@ -164,6 +164,31 @@ export async function countMemberships(fileIds: number[]): Promise<number> {
   return rows[0].total;
 }
 
+/** Read after the scan locks the files. Packs link to collections, never to files directly.
+ * A macro counts even when it has no board, and a board may also use the same file directly. */
+export async function getFileUsage(fileIds: number[], connection: PoolConnection) {
+  const used = new Set<number>();
+  const collections = new Set<number>();
+  const macros = new Set<number>();
+  if (fileIds.length) {
+    type Usage = RowDataPacket & { file_id: number; collection_id: number | null; macro_id: number | null };
+    const [rows] = await connection.query<Usage[]>(
+      `SELECT file_id, collection_id, NULL AS macro_id FROM collection_files WHERE file_id IN (?)
+       UNION ALL
+       SELECT mf.file_id, cm.collection_id, mf.macro_id FROM sfx_macro_files mf
+       LEFT JOIN collection_sfx_macros cm ON cm.macro_id = mf.macro_id
+       WHERE mf.file_id IN (?)`,
+      [fileIds, fileIds],
+    );
+    for (const { file_id, collection_id, macro_id } of rows) {
+      used.add(file_id);
+      if (collection_id !== null) collections.add(collection_id);
+      if (macro_id !== null) macros.add(macro_id);
+    }
+  }
+  return { used, collections: collections.size, macros: macros.size };
+}
+
 /** Take the same file order as batch membership adds, including when a scan also moves files. */
 export async function lockLibraryFiles(fileIds: number[], connection: PoolConnection): Promise<number[]> {
   if (!fileIds.length) return [];
@@ -197,6 +222,7 @@ export default {
   getFilesByIds,
   getFilesInFolders,
   countMemberships,
+  getFileUsage,
   lockLibraryFiles,
   deleteLibraryFiles,
   getAllAudioFiles,

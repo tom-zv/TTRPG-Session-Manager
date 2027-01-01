@@ -85,8 +85,10 @@ export async function session() {
   const { token } = await createGm();
   // Loading a page gives this agent the cookie for sound files, as it does a browser.
   await asToken(agent.get("/api/auth/user-session"), token).expect(200);
-  const scan = async () => {
-    const response = await asToken(agent.post("/api/audio/files/scan"), token).expect(200);
+  const scan = async (removeMissingFileIds?: number[]) => {
+    const request = asToken(agent.post("/api/audio/files/scan"), token);
+    if (removeMissingFileIds) request.send({ removeMissingFileIds });
+    const response = await request.expect(200);
     return response.body;
   };
   const createPlaylist = async (fileIds: number[]) => {

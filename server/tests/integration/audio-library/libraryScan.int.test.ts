@@ -77,10 +77,10 @@ describe("scanning keeps the identity of moved files", () => {
 
     // Fail after the file cascade and position writes, before the old folder can be removed.
     vi.spyOn(folderModel, "deleteFolders").mockRejectedValueOnce(new Error("folder write failed"));
-    await asToken(agent.post("/api/audio/files/scan"), token).expect(500);
+    await asToken(agent.post("/api/audio/files/scan"), token).send({ removeMissingFileIds: [gone.id] }).expect(500);
     expect(await libraryRows()).toEqual(before);
 
-    const result = await scan();
+    const result = await scan([gone.id]);
     expect(await playlist()).toEqual([{ id: stays.id, position: 0 }, { id: moved.id, position: 1 }]);
     const board = await asToken(agent.get("/api/audio/collections/sfx/42?includeFiles=true"), token).expect(200);
     expect(board.body.items).toMatchObject([
@@ -107,7 +107,11 @@ describe("scanning keeps the identity of moved files", () => {
     await moveAudio("music/Old/a.wav", "music/New/a.wav");
     await writeAudio("music/Other/a.wav");
     await moveAudio("music/Old/c.wav", "music/New/c.wav");
-    expect(await scan()).toMatchObject({ filesAdded: 3, filesDeleted: 2, filesMoved: 0 });
+    expect(await scan()).toMatchObject({
+      filesAdded: 3, filesDeleted: 0, filesMoved: 0,
+      missing: { fileIds: expect.arrayContaining([a.id, c.id]), collections: 1 },
+    });
+    expect(await scan([a.id, c.id])).toMatchObject({ filesAdded: 0, filesDeleted: 2, filesMoved: 0 });
 
     const rows = await fileRows();
     expect(rows.map((row) => row.rel_path)).toEqual([
@@ -137,7 +141,7 @@ describe("scanning keeps the identity of moved files", () => {
     ));
 
     await moveAudio("music/a.wav", "music/Camp/a.wav");
-    expect(await scan()).toMatchObject({ filesAdded: 1, filesDeleted: 2, filesMoved: 0 });
+    expect(await scan([a.id, twin.id])).toMatchObject({ filesAdded: 1, filesDeleted: 2, filesMoved: 0 });
 
     // Neither row inherits the file: picking one would hand it the other's memberships.
     const rows = await fileRows();
@@ -179,6 +183,70 @@ describe("scanning keeps the identity of moved files", () => {
   });
 });
 
+describe("a missing file in use", () => {
+  test("keeps a pack’s tracks, scene, pads and macro layers until their folder comes back", async () => {
+    const { agent, token, scan } = await session();
+    const names = ["layer", "pad", "scene", "standalone", "track"];
+    for (const name of names) await writeAudio(`music/Old/Deep/${name}.wav`);
+    await scan();
+    const [layer, pad, scene, standalone, track] = await fileRows();
+    await audioPool.execute(
+      "INSERT INTO collections (id, name, type) VALUES (1, 'Town', 'playlist'), (2, 'Rain', 'ambience'), (3, 'Deck', 'sfx')",
+    );
+    await audioPool.execute(
+      `INSERT INTO collection_files (collection_id, file_id, position, volume, active) VALUES
+       (1, ?, 0, 1, 0), (1, ?, 1, 0.25, 0), (2, ?, 0, 0.5, 1), (3, ?, 0, 1, 0)`,
+      [pad.id, track.id, scene.id, pad.id],
+    );
+    await audioPool.execute("INSERT INTO sfx_macros (id, name) VALUES (1, 'Roll'), (2, 'Loose')");
+    await audioPool.execute("INSERT INTO collection_sfx_macros VALUES (3, 1, 1)");
+    await audioPool.execute(
+      "INSERT INTO sfx_macro_files (macro_id, file_id, delay, volume) VALUES (1, ?, 250, 0.5), (2, ?, 0, 0)",
+      [layer.id, standalone.id],
+    );
+    await asToken(agent.post("/api/audio/packs"), token)
+      .send({ name: "Docks", collectionIds: { playlist: 1, ambience: 2, sfx: 3 } }).expect(201);
+    const before = await libraryRows();
+    const aside = path.join(path.dirname(libraryPath("")), "aside");
+    await fs.rename(libraryPath("music/Old"), aside);
+    const result = await scan();
+    expect(result).toMatchObject({
+      filesDeleted: 0, foldersDeleted: 0, deletedFileIds: [],
+      missing: { collections: 3, macros: 2 },
+    });
+    expect(result.missing.fileIds.sort()).toEqual([layer.id, pad.id, scene.id, standalone.id, track.id].sort());
+    expect(await libraryRows()).toEqual(before);
+
+    await fs.rename(aside, libraryPath("music/Old"));
+    expect(await scan()).not.toHaveProperty("missing");
+    expect(await libraryRows()).toEqual(before);
+    await agent.get(`/${track.rel_path}`).expect(200);
+
+    // Only the macro references this sound directly. Its board still counts.
+    await fs.rm(libraryPath("music/Old/Deep/layer.wav"));
+    expect(await scan()).toMatchObject({ missing: { fileIds: [layer.id], collections: 1, macros: 1 } });
+  });
+
+  test("confirmation removes only listed files still missing, even if another file disappeared", async () => {
+    const { agent, token, scan, createPlaylist } = await session();
+    for (const name of ["a", "b", "c", "unused"]) await writeAudio(`music/${name}.wav`);
+    await scan();
+    const [a, b, c, unused] = await fileRows();
+    const members = await createPlaylist([a.id, b.id, c.id]);
+    for (const file of [a, b, unused]) await fs.rm(libraryPath(`music/${file.name}.wav`));
+    const result = await scan();
+    expect(result.deletedFileIds).toEqual([unused.id]);
+    expect(result.missing.fileIds.sort()).toEqual([a.id, b.id].sort());
+    await writeAudio("music/b.wav");
+    await fs.rm(libraryPath("music/c.wav"));
+    await asToken(agent.post("/api/audio/files/scan"), token).send({ removeMissingFileIds: [a.id, "oops"] }).expect(400);
+    expect(await scan(result.missing.fileIds)).toMatchObject({
+      deletedFileIds: [a.id], missing: { fileIds: [c.id], collections: 1 },
+    });
+    expect(await members()).toEqual([{ id: b.id, position: 0 }, { id: c.id, position: 1 }]);
+  });
+});
+
 describe("a missing built-in folder", () => {
   test.each([
     { name: "a populated folder", missing: "music", named: "audio/music" },
@@ -213,7 +281,7 @@ describe("a missing built-in folder", () => {
     await expect(fs.access(libraryPath(missing))).rejects.toMatchObject({ code: "ENOENT" });
 
     await fs.rename(aside, libraryPath(missing));
-    expect(await scan()).toEqual({
+    expect(await scan([gone.id])).toEqual({
       filesAdded: 1, filesDeleted: 1, deletedFileIds: [gone.id], filesMoved: 0, foldersAdded: 1, foldersDeleted: 0, skipped: [],
     });
     await asToken(agent.post("/api/audio/files/upload"), token)
@@ -234,7 +302,7 @@ describe("a missing built-in folder", () => {
     expect(after.sfx_macro_files).toEqual(before.sfx_macro_files);
   });
 
-  test("any other missing folder is still removed with its contents", async () => {
+  test("a missing folder with only unused files is removed with its contents", async () => {
     const { scan } = await session();
     const { folders } = await libraryRows();
     await writeAudio("music/Battle/Boss/a.wav");
