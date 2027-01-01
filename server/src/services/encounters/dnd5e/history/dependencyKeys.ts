@@ -46,6 +46,9 @@ export const deadKey = (target: number) => `dead:${target}`;
 /** What takes part in a creature's maximum under one name, of which the strongest counts. */
 export const maximumKey = (target: number, name: string) => `linkEdit:maximum:${target}:${name}`;
 
+/** Whether a creature has temporary HP. Written only by what gives the first or takes the last, so no other hit or heal waits for who reads it. */
+export const hasTempHpKey = (target: number) => `hasTempHp:${target}`;
+
 /** What an effect gives one creature against damage and conditions. Written when it starts to, read by whatever it lessened or kept
  * off. Its end writes nothing here, so an older hit stays free after that. */
 export const defendsKey = (recipientId: number) => `linkEdit:defends:${recipientId}`;

@@ -6,6 +6,8 @@ import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damage
 import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { linkedDamage, linkedRecipients, settleDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
+import type { ActiveUse } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { withCommonSteps, withFollowUps } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { afterDamage, finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
@@ -642,7 +644,8 @@ function effectTable() {
   profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [7] }));
   function change(command: EffectChange, references = [0]) {
     const previous = context.state.effects!;
-    const nextEffects = changeEffects(previous, rosterState(context.state), command)!;
+    const changed = changeEffects(previous, rosterState(context.state), command)!;
+    const nextEffects = withFollowUps(previous, withCommonSteps(previous, changed), context.state.entityStates);
     const { keys, after, nextId } = effectDelta(previous, nextEffects)!;
     return record({ type: "effectChange", values: {
       kind: "manual", keys, resolved: after, nextId, affectedIds: [1], references,
@@ -746,6 +749,49 @@ test("an extra that was ended comes back only with the effect it goes with, on t
     commit(preview("rewind", removed));
     expect(names()).toEqual(before);
   }
+});
+
+/** What an effect keeps of the use that left it. */
+const kept = (rules: ActiveUse["rules"]): ActiveUse => ({ rules, owner: { kind: "feature", id: 1, revision: 1, key: "draught", name: "Draught", concentration: false },
+  level: 0, castLevel: 0, characterLevel: 1, modifier: 0 });
+
+describe("an effect whose temporary HP go with it", () => {
+  const drunk = () => {
+    const game = effectTable(), { context, change, apply, record } = game;
+    record({ type: "setTempHp", values: { targetId: 1, tempHp: 8 } });
+    change({ ...apply, active: kept({ steps: [], effect: { duration: { kind: "manual" }, losesTempHp: true } }) });
+    const end = () => {
+      const { id: applicationId, revision } = context.state.effects!.applications[0];
+      return change({ type: "remove", applicationId, revision });
+    };
+    return { ...game, end, notices: () => context.state.effects!.followUps?.length ?? 0 };
+  };
+
+  test("ends without a word once they are gone, so that end is taken back before the hit that took them", () => {
+    const game = drunk(), { context, commit, preview, record, end, notices } = game;
+    const hit = record(damage(1, 8)), ended = end();
+    expect(notices()).toBe(0);
+    // What follows has nothing to do with it, in either direction.
+    for (const other of [record(damage(1, 3)), record({ type: "heal", values: { targetId: 1, amount: 2 } })].reverse()) commit(preview("undo", other));
+    expectOrderedCorrection(game, hit, ended);
+    commit(preview("undo", ended));
+    commit(preview("undo", hit));
+    end();
+    expect([context.state.entityStates[1].tempHp, notices()]).toEqual([8, 1]);
+  });
+
+  test("leaves every other hit free, before its end and when the notice was given", () => {
+    const some = drunk(), part = some.record(damage(1, 3));
+    some.end();
+    some.commit(some.preview("undo", part));
+    expect([some.context.state.entityStates[1].tempHp, some.notices()]).toEqual([8, 1]);
+    const none = drunk();
+    none.record(damage(1, 8));
+    const later = none.record(damage(1, 2));
+    none.end();
+    none.commit(none.preview("undo", later));
+    expect(none.context.state.entityStates[1]).toMatchObject({ tempHp: 0, currentHp: 10 });
+  });
 });
 
 test.each(["burial", "lethal hit", "parking"])("an empty %s still spends the successor's start", path => {

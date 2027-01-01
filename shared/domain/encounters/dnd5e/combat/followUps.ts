@@ -6,6 +6,9 @@ import { useOf, type ActiveUse, type EffectsState, type FollowUp } from "./effec
 const follows = ({ steps, effect }: UseRules, tempHp: number) => !!effect?.afterwards || (!!effect?.losesTempHp && tempHp > 0) ||
   steps.some(({ when }) => when?.includes("ends"));
 
+/** Whether it says something only while some of its temporary HP are left. */
+export const asksOfTempHp = ({ rules }: ActiveUse) => follows(rules, 1) && !follows(rules, 0);
+
 /** Whether that is still to do when the creature itself has left play: something the table does, or an area it only stood for. */
 export const outlastsHolder = ({ steps, effect }: UseRules) => !!effect?.afterwards || steps.some(({ when, targets: { who } }) =>
   when?.includes("ends") && who !== "affected" && who !== "self");

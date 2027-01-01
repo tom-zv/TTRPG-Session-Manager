@@ -4,6 +4,7 @@ import type { EffectApplication, EffectsState } from "shared/domain/encounters/d
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { defenseText } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
+import { asksOfTempHp } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { hitPointCandidates, hitPointsNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -24,7 +25,7 @@ import type { PreparedDamage } from "../damageRequest.js";
 import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
-import { anchorKeys, boundaryKeys, deadKey, defendsKey, maximumKey, printedReactionKeys, restingOn, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, deadKey, defendsKey, hasTempHpKey, maximumKey, printedReactionKeys, restingOn, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -428,7 +429,12 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         }
         // A missing dormant recipient produces no delta when either side deploys.
         for (const recipient of app.recipients) {
-          if (!recipient.dormant) continue;
+          if (!recipient.dormant) {
+            // Without temporary HP its end said nothing about them, which holds only while they stay gone.
+            const ended = !next?.recipients.some(({ id }) => id === recipient.id) && state.entityStates.find(row => row.instanceId === recipient.instanceId);
+            if (ended && !ended.inGrave && ended.tempHp <= 0 && app.active && asksOfTempHp(app.active)) read.add(hasTempHpKey(recipient.instanceId));
+            continue;
+          }
           write.add(`dormant:${recipient.instanceId}`);
           if (typeof app.source === "number") write.add(`dormant:${app.source}`);
         }
@@ -748,6 +754,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     for (const row of state.entityStates) {
       const old = before.entityStates.find(member => member.instanceId === row.instanceId);
       if (old && (old.currentHp <= 0) !== (row.currentHp <= 0)) write.add(`zeroHp:${row.instanceId}`);
+      if (old && (old.tempHp > 0) !== (row.tempHp > 0)) write.add(hasTempHpKey(row.instanceId));
       if (old && !isDeepStrictEqual(deathCauses(before, old), deathCauses(rosterState(state), row))) write.add(deadKey(row.instanceId));
       if ((old?.lastStart ?? 0) !== row.lastStart) write.add(`began:${row.instanceId}:${row.lastStart}`);
     }
