@@ -51,6 +51,12 @@ const dread = (key: string, resists: Parameters<typeof defend>[0], text: string,
   steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 10 }, plus: [{ of: "classLevel" }] } }, { kind: "end", conditions: ["frightened"] }, effect)],
   effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated", "sourceDead"], ...defend({ ...resists, conditionImmune: ["frightened"] }), ...remind(text) },
 });
+/** The form of the older patron, which nothing but the holder's will or the minute ends. */
+const olderDread = (key: string, more: Parameters<typeof defend>[0] = {}, replaces?: string): FeatureUse => ({
+  key, name: "Form of Dread", timing: "bonus action", cost: { pool: "form-of-dread", amount: 1 }, ...(replaces && { replaces }),
+  steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 10 }, plus: [{ of: "classLevel" }] } }, effect)],
+  effect: { duration: minutes(1), ...defend({ ...more, conditionImmune: ["frightened"] }), ...remind(DREAD_HIT) },
+});
 const DREAD_HIT = "Once per turn, when it hits with an attack roll, it can force a save against fear.";
 
 export const warlock: ClassUses = {
@@ -152,12 +158,8 @@ export const warlock: ClassUses = {
     steps: [gives(self, effect)], effect: { duration: minutes(10), ...remind("Fly Speed 30 feet, can hover.") },
   }],
 
-  "subclassFeature:form of dread|warlock|phb|undead|vrgr|1|vrgr": [{
-    key: "dread", name: "Form of Dread", timing: "bonus action", cost: { pool: "form-of-dread", amount: 1 },
-    steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 10 }, plus: [{ of: "classLevel" }] } }, effect)],
-    effect: { duration: minutes(1), ...defend({ conditionImmune: ["frightened"] }), ...remind(DREAD_HIT) },
-  }, dreadFear("While transformed, the creature you hit with an attack roll.")],
-  "subclassFeature:necrotic husk|warlock|phb|undead|vrgr|10|vrgr": [{
+  "subclassFeature:form of dread|warlock|phb|undead|vrgr|1|vrgr": [olderDread("dread"), dreadFear("While transformed, the creature you hit with an attack roll.")],
+  "subclassFeature:necrotic husk|warlock|phb|undead|vrgr|10|vrgr": [olderDread("dread-husk", { immune: ["necrotic"] }, "dread"), {
     key: "husk", name: "Necrotic Husk", timing: "reaction", cost: { pool: "necrotic-husk", amount: 1 },
     note: "As you would drop to 0 HP: you drop to 1 instead. Those you choose within 30 feet take the damage, and you take 1 Exhaustion level. Comes back after 1d4 Long Rests.",
     steps: [gives(some, { kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 2, sides: 10 }, plus: [{ of: "classLevel" }] } })],
@@ -166,7 +168,7 @@ export const warlock: ClassUses = {
     key: "projection", name: "Spirit Projection", timing: "action", concentration: true, cost: { pool: "spirit-projection", amount: 1 },
     note: "The body stays behind, Unconscious. Damage to either is damage to both.",
     steps: [gives(self, effect)],
-    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE }), ...remind("Spirit and body apart. Flies and hovers, and moves through creatures and objects.") },
+    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE }), ...remind("Spirit and body apart. Flies and hovers, and moves through creatures and objects. 1d10 Force damage if it ends its turn inside one. In the Form of Dread, once on each of its turns, necrotic damage it deals heals it for half as much.") },
   }],
 
   "subclassFeature:form of dread|warlock|xphb|undead|rhw|3|rhw": [
@@ -207,7 +209,7 @@ export const warlock: ClassUses = {
   }],
   "optionalFeature:gaze of two minds|phb": [{
     key: "gaze", name: "Gaze of Two Minds", timing: "action", note: "A willing Humanoid you touch. On later turns another action keeps it up on the same plane.",
-    steps: [gives(one, effect)], effect: { duration: next("source", "end"), ...remind("The Warlock perceives through its senses.") },
+    steps: [gives(one, effect)], effect: { duration: next("source", "end"), ...remind("The Warlock perceives through its senses, and is Blinded and Deafened to its own surroundings.") },
   }],
   "optionalFeature:one with shadows|phb": [{
     key: "shadows", name: "One with Shadows", timing: "action", note: "In dim light or darkness.",
