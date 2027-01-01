@@ -16,6 +16,19 @@ import { pcFeatureDice, pcFeatureDiceMark, pcFeatureDiceTable } from "../pcFeatu
 import { entity, option, runes, rules, runeguard, ID, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
 
 describe("counters on the feature's own class", () => {
+  test("a formula counter waits for its class level both when offered and after level Undo", () => {
+    const resource = { key: "runes", label: "Runes", recovery: [{ on: "long", kind: "all" }],
+      capacity: { kind: "formula", by: "proficiency", factor: 1, fromClassLevel: 4 } } as const;
+    const grant = { ...runeguard, metadata: { resources: [{ ...resource, recovery: [...resource.recovery] }] } };
+    const low = withClass(classOf({ level: 3 }));
+    expect(acquire(grant, low, { classId: ID, characterLevel: 7 }).build.pools).toEqual([]);
+    const taken = acquire(grant, withClass(classOf({ level: 4 })), { classId: ID }).build;
+    expect(taken.pools).toHaveLength(1);
+    expect(validatePcBuild(taken)).toEqual([]);
+    const lowered = { ...low, pools: taken.pools };
+    expect(calculatePcSheet(entity, lowered, initialPcPlayState()).pools.some(row => row.id === taken.pools[0].id)).toBe(false);
+  });
+
   test("an existing Soul Fragments counter waits for Demon Hunter 3 even with levels in another class", () => {
     const hero = classOf({ level: 2, origin: { name: "Hero", catalogId: 10, choices: [], applied: ["effect.ranger=Demon Hunter"] },
       subclass: { name: "Renamed", book: "WoW", catalogId: 11, choices: [] } });

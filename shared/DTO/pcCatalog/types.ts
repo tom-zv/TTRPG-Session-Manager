@@ -324,7 +324,8 @@ export interface PcCatalogResource {
   label: string;
   /** Only this alternative of a group gives it. */
   branch?: PcCatalogBranch;
-  capacity:
+  /** The owning class must reach this level before the counter can be taken, spent or recovered. */
+  capacity: { fromClassLevel?: number } & (
     | { kind: "fixed"; amount: number }
     | {
         kind: "table";
@@ -345,7 +346,8 @@ export interface PcCatalogResource {
         /** How often the ability modifier counts: "twice your Intelligence modifier". Once without it. */
         abilityTimes?: number;
         minimum?: number;
-      };
+      }
+  );
   recovery: PcRecoveryRule[];
 }
 

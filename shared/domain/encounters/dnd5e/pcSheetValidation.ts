@@ -167,14 +167,15 @@ export const checkPcSpellcasting: Check = (value, path) => {
     return issue(`${path}.fixedUnlocks`, "Combine picks for the same class and spell level.");
   }
 };
+const fromClassLevel = optional(integer(1, PC_LIMITS.level));
 const capacityRule = (extra: Record<string, Check> = {}, table: Record<string, Check> = {}) => taggedVariant<PcCatalogResource["capacity"]["kind"]>("kind", {
-  fixed: object({ kind: choices("fixed"), amount, ...extra }),
+  fixed: object({ kind: choices("fixed"), amount, fromClassLevel, ...extra }),
   table: object({ kind: choices("table"), by: choices("classLevel", "characterLevel"), table: progressionTable, acrossClasses: optional(confirmed),
-    unlimitedFrom: optional(integer(1, PC_LIMITS.level)), ...extra, ...table }),
+    unlimitedFrom: optional(integer(1, PC_LIMITS.level)), fromClassLevel, ...extra, ...table }),
   formula: object({
     kind: choices("formula"), by: choices("classLevel", "characterLevel", "proficiency"), factor,
     plus: optional(combatBonus), ability: optional(ability), abilityTimes: optional(integer(2, 5)),
-    minimum: optional(combatTotal), ...extra,
+    minimum: optional(combatTotal), fromClassLevel, ...extra,
   }),
 });
 const pcClass = object<PcClass>({

@@ -1,4 +1,4 @@
-import { demonHunterPrinting, earnsSoulFragments } from "../pcClassPrintings.js";
+import { pcClassPoolReady } from "../pcClassPrintings.js";
 import { runeOf } from "../pcPaladin/runes.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogSuggestion, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
@@ -646,7 +646,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const heldByOwner = (key: string) => offeredBy !== undefined && build.pools.some(pool => pool.resourceKey === key && pool.source.catalogId === offeredBy);
   for (const resource of metadata.resources ?? []) {
     if (replaced.has(pcResourceGrant(resource.key)) || !inSelected(selected)(resource) || heldByOwner(resource.key)) continue;
-    if (resource.key === "soul-fragments" && demonHunterPrinting(option) && (!entry || !earnsSoulFragments(entry, classLevel))) continue;
+    if (!pcClassPoolReady(entry, resource.key, resource.capacity.fromClassLevel, classLevel, option)) continue;
     const { capacity } = resource;
     const byClass = "by" in capacity && capacity.by === "classLevel";
     // A table resource that starts at a later level joins the plan then.

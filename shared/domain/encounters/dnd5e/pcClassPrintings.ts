@@ -71,12 +71,18 @@ export const holdsDemonHunter = (entry: PcClass, linked?: PcCatalogOptionIdentit
   entry.origin.applied?.includes(RANGER_MARK + "Demon Hunter")
   || (linked?.id === entry.origin.catalogId && demonHunterPrinting(linked));
 
-// The class carries the counter for sibling costs. Its only direct subclass earns it at 3.
-// Earlier saves can still have a Ranger subclass from another book. A new fixed
-// link can carry just its ID until the server resolves its printing.
-export const earnsSoulFragments = (entry: PcClass, level = entry.level) =>
-  level >= 3 && (entry.subclass?.applied?.includes(DEMON_HUNTER_SUBCLASS) || entry.subclass?.book === "WoW"
-    || (entry.subclass?.book === undefined && entry.subclass?.catalogId !== undefined));
+/** Checked on the proposed grant and on its saved scaling, including after a level Undo. */
+export function pcClassPoolReady(entry: PcClass | undefined, key: string | undefined, fromClassLevel?: number,
+  level = entry?.level, option?: PcCatalogOptionIdentity): boolean {
+  // Older catalogs and held counters predate fromClassLevel. Ranger loans on old heroes never earn the direct subclass's pool.
+  const fragments = key === "soul-fragments" && (option ? demonHunterPrinting(option) : entry && holdsDemonHunter(entry));
+  if ((level ?? 0) < (fromClassLevel ?? (fragments ? 3 : 0))) return false;
+  if (!fragments) return true;
+  const subclass = entry?.subclass;
+  // Before the mark, an old link has its book and a new fixed link can carry just its ID.
+  return !!subclass?.applied?.includes(DEMON_HUNTER_SUBCLASS) || subclass?.book === "WoW"
+    || (subclass?.book === undefined && subclass?.catalogId !== undefined);
+}
 
 /** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
 export const classPrintings: readonly ClassPrinting[] = [
