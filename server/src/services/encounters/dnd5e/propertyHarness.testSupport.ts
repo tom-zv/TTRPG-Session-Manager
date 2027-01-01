@@ -24,6 +24,7 @@ import { prepareDamageRequest } from "./damageRequest.js";
 import type { DnD5eRequestExecutor } from "./dnd5eRequestExecutor.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import type { ActionRecord, NewAction } from "./history/actionRecord.js";
+import type { prepareReversal } from "./history/commitReversal.js";
 import { planReversal, previewReversal, type ReversalContext, type ReversalPreview } from "./history/planReversal.js";
 
 export const gm = encounterUser();
@@ -135,7 +136,9 @@ export async function prepareReversalDouble(_transaction: SqlExecutor, state: Dn
   };
   const plan = planReversal(context, expected);
   if (!plan.ok) return plan;
-  return { ok: true as const, restore: plan.restore, pcAuthority: authority, append: async (operation: EncounterOperation) => {
+  return { ok: true as const, restore: plan.restore, pcAuthority: authority,
+    operationIds: new Set(plan.preview.targets.map(target => target.operationId)), redo: plan.preview.kind === "redo",
+    append: async (operation: EncounterOperation) => {
     const { kind, targets } = plan.preview;
     for (const row of journal.records) {
       if (!targets.some(target => target.operationId === row.operationId)) continue;
@@ -144,7 +147,7 @@ export async function prepareReversalDouble(_transaction: SqlExecutor, state: Dn
     }
     journal.records.push({ ...journal.records[0], ...operation, actorUserId: user.id, source: "gm", kind, runId: RUN_ID,
       appliedEvents: [], changes: [], isEffective: true, lastReversalId: null, reversal: { kind, targets } });
-  } };
+  } } satisfies Awaited<ReturnType<typeof prepareReversal>>;
 }
 
 class JournalEngine extends RecordingEncounterEngine {
