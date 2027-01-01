@@ -42,7 +42,7 @@ function Payment({ form }: { form: Form }) {
       </select></label> : <strong>{told}</strong>}
     {(spent || marked) && (reviewing ? marked && <span>Already marked{sheet && " on the sheet"}</span> : <label className={s.tick}>
       <input type="checkbox" checked={marked} onChange={event =>
-        form.edit({ payment: { ...payment as Extract<UsePayment, { kind: "cast" }>, marked: event.target.checked || undefined } })} />Already marked</label>)}
+        form.edit({ payment: { ...payment as Extract<UsePayment, { kind: "cast" }>, artificer: undefined, marked: event.target.checked || undefined } })} />Already marked</label>)}
     {form.focus?.choices && !reviewing && <label className={s.focus}>Spellcasting focus in hand
       <select value={form.focus.focus} onChange={event => form.edit({ payment: { ...payment as Extract<UsePayment, { kind: "cast" }>, artificer: { focus: event.target.value } } })}>
         {form.focus.choices.map(row => <option key={row.key} value={row.key}>{row.label}</option>)}
