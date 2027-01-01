@@ -8,10 +8,10 @@ import { effectClock } from "../../combat/timing.js";
 export const statHandlers = {
   setSpend(state, entity, event): void {
     const { kind, used, on, thisTurn } = event.values, holder = thisTurn ? inThisTurn(rosterState(state), entity) : entity;
-    state.spends = used ? spend(state, holder, kind, on) : unspend(state, holder, kind);
+    state.spends = used ? spend(state, holder, kind, on, event.values.levelled ? inThisTurn(rosterState(state), entity).lastStart : undefined) : unspend(state, holder, kind);
   },
   namedReaction(state, entity, event): void {
-    state.spends = spend(state, entity, "reaction", event.values.use?.name);
+    state.spends = spend(state, entity, "reaction", event.values.use?.name, event.values.levelled ? inThisTurn(rosterState(state), entity).lastStart : undefined);
   },
   setConditions(state, entity, event): void {
     const board = rosterState(state);

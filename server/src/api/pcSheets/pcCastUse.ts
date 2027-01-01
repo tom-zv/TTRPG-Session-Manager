@@ -24,8 +24,10 @@ const castName = (sheet: PcSheet, command: CastRequest["command"]) => command.ki
   : sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId)!.name;
 
 /** What the cast takes of the turn, under its name. Nobody is told what a hidden combatant does. */
-export const castMarks = (sheet: PcSheet, command: CastRequest["command"], member: DnD5eEntityState, { spends, turnSlot }: { spends?: TurnKind; turnSlot?: true }): DnD5eEncounterEvent[] => [
-  ...(spends ? [{ type: "setSpend", values: { targetId: member.instanceId, kind: spends, used: true, ...(!member.hidden && { on: castName(sheet, command) }) } } as const] : []),
+export const castMarks = (sheet: PcSheet, command: CastRequest["command"], member: DnD5eEntityState, { spends, turnSlot, limit }: { spends?: TurnKind; turnSlot?: true; limit?: string }): DnD5eEncounterEvent[] => [
+  ...(spends ? [{ type: "setSpend", values: { targetId: member.instanceId, kind: spends, used: true,
+    ...(!turnSlot && (command.kind === "castItem" ? command.level : sheet.calculated.spells.find(row => row.id === command.spellId && row.sourceId === command.sourceId)?.level) && { levelled: true as const }), ...(!member.hidden && { on: castName(sheet, command) }) } } as const] : []),
+  ...(limit ? [{ type: "setSpend", values: { targetId: member.instanceId, kind: limit, used: true, thisTurn: true } } as const] : []),
   ...(turnSlot ? [slotMark(member, castName(sheet, command))] : []),
 ];
 
@@ -60,7 +62,8 @@ export async function payForCast(
     effect = { type: "apply", source: targetId, preset: markEffect(castLevel, copy.printing, slayer ? "1d10" : "1d6", !!winterCast(input, command)), targets: [{ instanceId: quarryId }],
       cast: { name: "huntersMark", printing: copy.printing }, ...(replaces && { concentration: "replace", replaces }) };
   }
-  const events = castMarks(input, command, member, { spends, turnSlot });
+  const options = result.castOptions ?? [];
+  const events = castMarks(input, command, member, { spends, turnSlot, limit: options.find(row => row.limit)?.limit });
   if (effect) events.push({ type: "effect", values: effect });
   if (winterTempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp: winterTempHp } });
   const brief = briefSpell(input, command);
@@ -82,9 +85,11 @@ export async function payForCast(
   const { pools, costs } = command.kind === "cast" ? reactionPayment(result, command.payment, command.winter?.haunt) : reactionPayment(result);
   if (charge && command.payment.kind === "charges") costs.push({ kind: "pool", label: "Charge", amount: command.payment.amount });
   const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
+  const name = castName(input, command);
   const reaction: PaidReaction = {
-    use: { name: castName(input, command), spell: true, costs, ...(spends !== "reaction" && { took: spends ?? null }), ...publicRecall(cast) },
+    use: { name: [name, ...options.map(row => row.name)].join(" · "), spell: true, costs, ...(spends !== "reaction" && { took: spends ?? null }), ...publicRecall(cast) },
     pools, ...(concentrates && { concentration: true }), ...(brief !== undefined && { brief }), ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
   };
+  if (options.length) reaction.publicUse = { ...reaction.use, name, costs: [] };
   return { events, effect, follows, after: row, takesConcentration, spends, payment: { kind: "reaction" as const, reaction } };
 }

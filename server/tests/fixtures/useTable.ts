@@ -76,6 +76,8 @@ export type SpellName = keyof typeof SPELLS;
 const hits: UseStep["results"] = [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 1, sides: 4 } } }, { on: "always", kind: "effect" }];
 /** The uses of one feature of our own, one for each way a feature is paid, rolled and left. Its card shows 1d10 + the Cleric level and a DC. */
 const USES = {
+  quick: { name: "Quickened Spell", onCast: { group: "metamagic", takes: "bonus action" }, limit: "turn", cost: { pool: "breath", amount: 2 }, steps: [] },
+  subtle: { name: "Subtle Spell", onCast: { group: "metamagic" }, cost: { pool: "breath", amount: 1 }, steps: [] },
   mend: { name: "Second Wind", timing: "bonus action", cost: { pool: "breath", amount: 1 },
     steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },
   stun: { name: "Stunning Blow", cost: { pool: "breath", amount: 2 },

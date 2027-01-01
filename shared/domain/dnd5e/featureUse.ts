@@ -20,7 +20,7 @@ export interface FeatureUse extends UseRules {
   /** Where only one printing of that feature qualifies. */
   requiresBook?: string;
   /** This form starts only as part of the named cast, which also pays for it. */
-  onCast?: "huntersMark";
+  onCast?: "huntersMark" | CastOption;
   timing?: Exclude<PcTiming, "other">;
   /** Absent: it costs nothing. An extra never does: the use it goes with pays. */
   cost?: UseCost;
@@ -39,6 +39,14 @@ export interface FeatureUse extends UseRules {
   effect?: FeatureEffect;
   /** A spell chosen as it is made, which then says everything that happens. */
   casts?: CastFromList;
+}
+
+/** An option of a spell, chosen and paid for when casting it. */
+export interface CastOption {
+  spells?: string[];
+  group?: "metamagic";
+  beside?: true;
+  takes?: "bonus action";
 }
 
 /** Any spell on the list of the class that holds the feature, prepared or not, at its own level. What the cast takes is the timing of the use. */
@@ -61,7 +69,7 @@ export function castIssue({ upTo, noReaction, also = [] }: CastFromList, spell: 
 }
 
 /** Taken from the feature's own counter of this `resourceKey`: a fixed amount, or so much for each Hit Point it restores and each condition it ends. */
-export type UseCost = { pool: string } & ({ amount: number; per?: never } | { amount?: never; per: { hp?: number; condition?: number } });
+export type UseCost = { pool: string } & ({ amount: number; per?: never } | { amount?: never; per: { hp?: number; condition?: number; level?: number } });
 
 export interface FeatureEffect extends LastingEffect {
   /** The number on the feature's card stands beside the effect's name, as it was at the use: "Bardic Inspiration d8". */
@@ -93,7 +101,7 @@ const amountsFit: Check = (value, path) => (value as unknown as FeatureUse).step
 }));
 
 const price = whole(1, FEATURE_USE_LIMITS.amount);
-const cost = object({ pool: useText(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price) })) },
+const cost = object({ pool: useText(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price), level: optional(price) })) },
   (value, path) => when((value.amount === undefined) !== (value.per === undefined), path, "Expected one price: an amount, or so much for each thing.")
     .concat(when(value.per === undefined || Object.keys(value.per as object).length > 0, at(path, "per"), "Say what it costs for each.")));
 
@@ -104,6 +112,7 @@ export const resultsAtOnce = ({ steps }: Pick<FeatureUse, "steps">) => steps.fla
 const pricedContent: Check = (value, path) => {
   const { cost: paid, steps } = value as unknown as FeatureUse, results = resultsAtOnce({ steps }), here = at(at(path, "cost"), "per");
   return [
+    ...when(!paid?.per?.level || typeof (value as FeatureUse).onCast === "object", at(here, "level"), "Only a cast has a spell level."),
     ...when(!paid?.per?.hp || results.some(result => result.kind === "heal" && result.amount !== "full"), at(here, "hp"), "It heals no amount that could be paid for."),
     ...when(!paid?.per?.condition || results.some(result => result.kind === "end" && result.conditions), at(here, "condition"), "It ends no named condition that could be paid for."),
   ];
@@ -129,13 +138,23 @@ const castAlone: Check = (value, path) => {
     ...(["with", "effect", "concentration", "endsConcentration", "onCast"] as const).flatMap(field => when(own[field] === undefined, at(path, field), "The spell says this."))];
 };
 
+const castOption = object({
+  spells: optional(list(useText(FEATURE_USE_LIMITS.name), 1)), group: optional(oneOf("metamagic")),
+  beside: optional(oneOf(true)), takes: optional(oneOf("bonus action")),
+});
+const onCast: Check = (value, path) => value === "huntersMark" ? [] : castOption(value, path);
+
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
   requiresFeature: optional(useText(FEATURE_USE_LIMITS.name)), requiresBook: optional(useText(FEATURE_USE_LIMITS.name)),
-  onCast: optional(oneOf("huntersMark")), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
+  onCast: optional(onCast), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
   cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), casts: optional(casts), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
+  ...typeof value.onCast !== "object" ? [] : [
+    ...when(!(value.steps as UseRules["steps"]).length, at(path, "steps"), "The spell says what happens."),
+    ...["timing", "with", "effect", "concentration", "endsConcentration"].flatMap(field => when(value[field] === undefined, at(path, field), "The cast says this.")),
+  ],
   ...when(!value.requiresBook || !!value.requiresFeature, at(path, "requiresBook"), "Name the required feature too."),
   ...value.with === undefined ? [] : extraAlone(value, path), ...value.casts === undefined ? [] : castAlone(value, path),
   ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);
@@ -154,10 +173,10 @@ export function validateFeatureUses(input: unknown, path = ""): WriteValidation<
 }
 
 /** What a use costs, how often it can be made and which other it belongs to, in a few words. */
-export function termsOfUse({ cost, limit, concentration, with: main, replaces, requiresFeature, requiresBook, casts: cast }: FeatureUse): string[] {
+export function termsOfUse({ onCast: choice, cost, limit, concentration, with: main, replaces, requiresFeature, requiresBook, casts: cast }: FeatureUse): string[] {
   const words = (key: string) => key.replaceAll("-", " ");
-  const each = [cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
-  return [...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [],
+  const each = [cost?.per?.level && `${cost.per.level} per spell level (at least one)`, cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
+  return [...typeof choice === "object" ? [`When casting ${choice.spells?.join(" or ") ?? "a spell"}`] : [], ...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [],
     ...cast ? [`casts a spell of its class up to level ${cast.upTo}${cast.noReaction ? ", no Reaction" : ""}${cast.also ? `, or ${cast.also.join(", ")}` : ""}`] : [],
     ...requiresFeature ? [`requires ${requiresFeature}${requiresBook ? ` (${requiresBook})` : ""}`] : [],
     ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];

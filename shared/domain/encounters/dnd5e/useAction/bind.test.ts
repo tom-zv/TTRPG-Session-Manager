@@ -436,3 +436,33 @@ test("Improved Potent Spellcasting needs the linked option in that class even wh
   sheet.build.features[1].classId = classId;
   expect(check()).toEqual([1, true]);
 });
+
+test("a cast and its options pay together, including a spell paid from the same points", () => {
+  const sheet = pcCastingFixture("shadow");
+  const featureId = sheet.build.features[0].id, option = { id: 20, revision: 1 };
+  sheet.featureCatalog = { 20: { kind: "optionalFeature", revision: 1, origin: "imported", uses: [
+    { key: "quick", name: "Quickened Spell", onCast: { group: "metamagic", takes: "bonus action" }, cost: { pool: "sorcery-points", amount: 2 }, limit: "turn", steps: [] },
+    { key: "twin", name: "Twinned Spell", onCast: { group: "metamagic" }, cost: { pool: "sorcery-points", per: { level: 1 } }, steps: [] },
+  ] } };
+  const adept = "adept" as PcManualPoolId;
+  sheet.build.pools.push({ id: adept, resourceKey: "metamagic-adept-points", label: "Adept", capacity: 2, recovery: [], source: { name: "Adept" } });
+  sheet.calculated = calculatePcSheetPreview(sheet);
+  const [spell] = sheet.calculated.spells;
+  const known = { id: 8, revision: 3 };
+  spell.spellId = known.id;
+  const quick = { use: "quick", featureId, option }, twin = { ...quick, use: "twin" };
+  const cast = (picks: typeof quick[], marked?: true) => bindUse(sheet, intent(sheet, { kind: "cast", casting: { kind: "resource", poolId: sheet.build.pools[0].id }, marked }, {
+    source: { kind: "spell", sourceId: spell.sourceId, entryId: spell.id, spell: known, with: picks },
+  }), { spell: { ...known, name: spell.name, level: 2, castingTime: "1 action", cast: { steps: [] } } as unknown as Spell });
+  expect(cast([quick, quick])).toMatchObject({ ok: false });
+  expect(cast([{ ...quick, option: { ...option, revision: 2 } }])).toMatchObject({ ok: false });
+  expect(cast([quick, twin])).toMatchObject({ ok: false, message: expect.stringContaining("has 1") });
+  expect(sheet.play.spent).toEqual({});
+  const split = [quick, { ...twin, poolId: adept }];
+  const bound = cast(split);
+  if (!bound.ok || !bound.use.command) throw new Error(JSON.stringify(bound));
+  expect(bound.use).toMatchObject({ spends: "bonus", limit: "Quickened Spell", command: { kind: "cast", options: split } });
+  expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, change: { play: { spent: { points: 5, adept: 2 } } } });
+  expect(cast(split, true)).toMatchObject({ ok: true, use: { command: null, spends: null } });
+  expect(cast(split, true)).not.toHaveProperty("use.limit");
+});

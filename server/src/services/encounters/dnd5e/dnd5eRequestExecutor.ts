@@ -781,6 +781,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     /** Pays for a named reaction before the mark is set. Whatever fails later takes the payment back with it. */
+    private reactionLevelled?: true;
+
     private async useReaction({ targetId, ...request }: UseReaction["values"], user: UserDB) {
         const { transaction, campaign, pcAuthority } = this;
         if (!transaction || !campaign || !pcAuthority) throw new Error("A named reaction requires a locked encounter");
@@ -795,10 +797,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         // The engine runs every request in one transaction on a pooled connection.
         const before = pcAuthority.commandRow(member);
-        const { changed, after, turnSlot, ...paid } = await this.payForReaction(transaction as PoolConnection,
+        const { changed, after, turnSlot, levelled, ...paid } = await this.payForReaction(transaction as PoolConnection,
             { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request, before);
         if (changed) pcAuthority.stageCommand(member, before, after, { kind: "reaction", reaction: paid });
         this.paidReaction = { entityId: member.templateId, instanceId: member.instanceId, ...paid };
+        this.reactionLevelled = levelled;
         this.sheetEvents = turnSlot ? [slotMark(member, paid.use.name)] : [];
     }
 
@@ -850,7 +853,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (!this.paidReaction) throw new Error("Missing payment");
             const { targetId } = requested.values;
             const event: DnD5eEncounterEvent = { type: "namedReaction",
-                values: { targetId, ...(!this.findEntity(targetId).hidden && { use: this.paidReaction.use }) } };
+                values: { targetId, ...(this.reactionLevelled && { levelled: true }), ...(!this.findEntity(targetId).hidden && { use: this.paidReaction.use }) } };
             const events = [event, ...this.sheetEvents ?? []];
             for (const each of events) this.applyEvent(each);
             // Blood pays with HP, not damage. Use the normal zero-HP and concentration consequences

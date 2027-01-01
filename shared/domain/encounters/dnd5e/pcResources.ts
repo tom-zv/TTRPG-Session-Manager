@@ -1,3 +1,4 @@
+import { castOptionsOf, selectedOptions, type SelectedOption } from "./useAction/castOptions.js";
 import { tirelessHp } from "./pcRanger.js";
 import { payHaunt, planWinterCast } from "./pcWinterWalker.js";
 import { planStartingGear, type StartingCatalog } from "./startingGear/award.js";
@@ -162,6 +163,7 @@ interface PcCommandChange {
 }
 
 export interface PcCastOutcome {
+  options?: SelectedOption[];
   /** A slot cast can still trigger cast effects if Spell Recall leaves its slot unspent. */
   slotExpended?: boolean;
   sourceId: PcSpellSourceId;
@@ -804,6 +806,24 @@ function planSettleMaxHp(sheet: PcSheet): Plan {
   return { change: { build, maxHp, ...(full || currentHp > maxHp ? { currentHp: maxHp } : {}) } };
 }
 
+/** Begin with the spell's payment. A spell and several options may all draw on the same counter. */
+function withCastOptions(sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "cast" }>, plan: Plan): Plan {
+  if ("ok" in plan || !plan.cast || !command.options?.length) return plan;
+  const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId)!;
+  const choices = selectedOptions(castOptionsOf(sheet, spell, plan.cast.castLevel), command.options);
+  if (!choices.selected) return conflict("eligibility", choices.message, "build");
+  let play = plan.change.play;
+  for (const { payer, name, amount } of choices.selected) {
+    if (!payer || payer.unlimited) continue;
+    const paid = play ?? sheet.play, used = pcPoolUsed(paid.spent, payer), left = Math.max(0, payer.capacity - used);
+    if (left < amount) return conflict("resource", `${name} takes ${amount} of ${payer.label}, and ${sheet.entity.name} has ${left}.`, "play");
+    const spent = { ...paid.spent };
+    setPoolSpent(spent, payer, used + amount);
+    play = { ...paid, spent };
+  }
+  return { ...plan, cast: { ...plan.cast, options: choices.selected }, change: { ...plan.change, ...(play && { play }) } };
+}
+
 /** Adds what a Winter Walker gains from this cast. A refusal of any part leaves the whole cast unpaid. */
 function withWinter(sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "cast" }>, plan: Plan, where: Parameters<typeof planWinterCast>[3]): Plan {
   if ("ok" in plan) return plan;
@@ -940,7 +960,8 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return planSpell(sheet, command);
     case "cast": {
       const cast = withCastingTools(sheet, command.artificer, withHomunculus(sheet, planSpell(sheet, command)), preview);
-      return withWinter(sheet, command, withCauldron(sheet, command, options, cast), { board: options.markLive, preview });
+      const winter = withWinter(sheet, command, withCauldron(sheet, command, options, cast), { board: options.markLive, preview });
+      return withCastOptions(sheet, command, winter);
     }
     case "castItem":
       return planItemCast(sheet, command, options);

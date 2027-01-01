@@ -27,7 +27,7 @@ import { publicRecall, reactionCast } from "src/api/pcSheets/pcReactionCast.js";
 import { reactionPayment } from "src/api/pcSheets/pcReactionUse.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readPcCatalogLinks } from "src/api/pcSheets/pcSheetModel.js";
-import { commandOnLockedSheet } from "src/api/pcSheets/pcSheetService.js";
+import { readCastCatalog, commandOnLockedSheet } from "src/api/pcSheets/pcSheetService.js";
 import type { UsePlan } from "./applyActionUse.js";
 import type { ApprovedProposal } from "./actionProposals.js";
 import { loadDamageDefenses, readConditionImmunities } from "./damageDefenses.js";
@@ -177,11 +177,11 @@ export function amountsChanged(sent: UseIntent, applied: UseIntent) {
   return sent.added.some(row => typedOver(addedLike(sent, row), addedLike(applied, row)));
 }
 
-function labelOf({ name, owner, rules, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {
+function labelOf({ name, owner, options, rules, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {
   const variant = effect?.kind === "own" ? rules.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
   const later = source.kind === "laterStep" && momentName(source.moment, owner?.kind);
   const slot = castLevel > 0 && (castLevel > level || later || (payment.kind === "cast" && payment.casting.kind === "slot"));
-  return [name, variant, ...(rules.extras ?? []).map(part => part.name), slot && `level ${castLevel}`, later].filter(Boolean).join(" · ");
+  return [name, variant, ...options?.map(choice => choice.name) ?? [], ...(rules.extras ?? []).map(part => part.name), slot && `level ${castLevel}`, later].filter(Boolean).join(" · ");
 }
 
 /**
@@ -239,6 +239,7 @@ export async function prepareActionUse(
   const result = await commandOnLockedSheet(db, owner, member.templateId, async (sheet: PcSheet) => {
     // Already-paid casts skip the sheet command and its quarry guard. Check their locked copy here.
     if (intent.source.kind === "spell" && intent.payment.kind === "cast" && intent.payment.marked) sheet.huntersMarks = await huntersMarks(db, sheet.build);
+    if (intent.source.kind === "spell" && intent.source.with) sheet.featureCatalog = await readCastCatalog(db, owner, intent.source.with);
     resolved = check(bindUse(sheet, intent, await readUseRecords(db, owner, intent)));
     if (resolved.use.lent) sheet.lent = resolved.use.lent;
     return resolved.use.command;

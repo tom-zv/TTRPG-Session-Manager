@@ -1,7 +1,7 @@
 import type { StandardCondition } from "../../../dnd5e/effects/conditionRules.js";
 import type { LaterMoment } from "../../../dnd5e/useRules.js";
 import type { ArtificerCast } from "../../../../DTO/pcSheets/artificer.js";
-import type { PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcInventoryRowId, PcItemCastPayment, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastOption, PcCastingPayment, PcFeatureId, PcHitDiceSpend, PcInventoryRowId, PcItemCastPayment, PcPoolId, PcSpellId, PcSpellSourceId } from "../../../../DTO/pcSheets/types.js";
 import type { ItemRecord } from "../inventory.js";
 import type { HeldConcentration } from "../combat/applications.js";
 import type { RecipientDefenses } from "../combat/damageDefenses.js";
@@ -50,7 +50,7 @@ export interface UseMember {
 
 export type UseSource =
   /** The grant on the sheet, and the Compendium spell as it was read. Null when the sheet's copy has no such spell. */
-  | { kind: "spell"; sourceId: PcSpellSourceId; entryId: PcSpellId; spell: { id: number; revision: number } | null }
+  | { kind: "spell"; sourceId: PcSpellSourceId; entryId: PcSpellId; with?: PcCastOption[]; spell: { id: number; revision: number } | null }
   /** `use`: the key among the uses of the catalog option behind the feature, as that option was read. */
   | { kind: "feature"; featureId: PcFeatureId; use: string; option: { id: number; revision: number };
     /** The extras chosen with it, in the order they are applied. */

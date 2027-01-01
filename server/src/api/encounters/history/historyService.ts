@@ -198,7 +198,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
     // Whoever kept their own left no event, so the row reads the same with or without one.
     if (actionUse.grantsTempHp) labels.add("Temporary HP");
   }
-  if (action.sheetUse && !actionUse) labels.add(reactionUseText(action.sheetUse.use));
+  if (action.sheetUse && !actionUse) labels.add(reactionUseText(gm || own ? action.sheetUse.use : action.sheetUse.publicUse ?? action.sheetUse.use));
   let added = 0;
   const outcomes = action.reviewedDamage?.outcomes.length ? action.reviewedDamage.outcomes : undefined;
   if (outcomes) {
@@ -377,7 +377,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
       ...(action.actionUse && (viewer.isGm || own) && { actionLabel: (viewer.isGm ? undefined : action.actionUse.approval?.label) ?? action.actionUse.label }),
-      ...(action.sheetUse && !action.actionUse && { use: action.sheetUse.use }),
+      ...(action.sheetUse && !action.actionUse && { use: viewer.isGm || own ? action.sheetUse.use : action.sheetUse.publicUse ?? action.sheetUse.use }),
       reversal: action.reversal?.kind ?? null,
       affected: participants.filter(row => affected.has(row.instanceId))
         .map(row => ({ instanceId: row.instanceId, name: nameOf(row) })),

@@ -58,7 +58,7 @@ import {
   attachItemRules, newInventoryRowId, projectInventory, readInventory, storeLockedInventory,
 } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import {
-  readPcCurrentHp, readPcItemRules, readRangerPrintings,
+  readPcCurrentHp, readPcItemRules, readRangerPrintings, readPcCatalogLinks,
   readPcSheetRow, storePcBuild, storePcCurrentHp, storePcPlay, type PcSheetRow,
 } from "./pcSheetModel.js";
 import { clampPcCurrentHp, normalizePcBuildOverrides, pcStatBlockFields } from "./pcStatBlock.js";
@@ -764,6 +764,7 @@ export async function commandOnLockedSheet(
   if (!chosen) return { locked, input, entity, row, currentHp, inventory, changed: false };
   const { authority } = input.context;
   if (chosen.kind === "cast") {
+    if (chosen.options && !input.featureCatalog) input.featureCatalog = await readCastCatalog(connection, viewer, chosen.options);
     // Known by its import. The planner needs it for a copy whose printing this viewer cannot read.
     const marks = await huntersMarks(connection, build);
     if (marks) input.huntersMarks = marks;
@@ -887,7 +888,13 @@ export async function commandOnLockedSheet(
     }
   }
   const changed = change.stone !== undefined || change.build !== undefined || change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, takesConcentration: outcome.takesConcentration, concentrates: outcome.concentrates, spends: outcome.spends, turnSlot: outcome.turnSlot, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, winterTempHp: change.winterTempHp, artificerVitals: change.artificerVitals };
+  return { locked, input, entity, row, currentHp, inventory, changed, castLevel: outcome.cast?.castLevel, castOptions: outcome.cast?.options, takesConcentration: outcome.takesConcentration, concentrates: outcome.concentrates, spends: outcome.spends, turnSlot: outcome.turnSlot, wizardBoard: change.wizardBoard, druidVitals: change.druidVitals, winterTempHp: change.winterTempHp, artificerVitals: change.artificerVitals };
+}
+
+/** Read the option revisions visible to this caster, both when binding the form and when paying directly. */
+export async function readCastCatalog(db: PoolConnection, viewer: PcSheetViewer, picks: { option: { id: number } }[]): Promise<PcSheet["featureCatalog"]> {
+  const { rows } = await readPcCatalogLinks(db, [...new Set(picks.map(row => row.option.id))], viewer);
+  return Object.fromEntries(rows.map(({ id, revision, uses, imported, kind }) => [id, { revision, uses: uses ?? undefined, kind, origin: imported ? "imported" : "homebrew" }]));
 }
 
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {

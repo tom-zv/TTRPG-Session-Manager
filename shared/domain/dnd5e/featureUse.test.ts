@@ -129,3 +129,12 @@ test("a use that casts a chosen spell leaves everything that happens to it, and 
   expect([asks("Heal", 6, "action", true), asks("Fireball", 3, "action", false), asks("Shield", 1, "reaction", true)]).toEqual([
     "Heal is a level 6 spell. The limit is level 5.", "Fireball is not on the spell list of this class.", "Shield is cast as a Reaction, which this cannot do."]);
 });
+
+test("only a cast may charge by spell level and it has no separate steps or timing", () => {
+  const price = { pool: "points", per: { level: 1 } };
+  const choice = { key: "twin", name: "Twin", onCast: { group: "metamagic" }, steps: [], cost: price };
+  expect(paths(choice)).toEqual([]);
+  expect(paths({ ...choice, onCast: undefined })).toContain("uses.0.cost.per.level");
+  expect(paths({ ...choice, timing: "action", steps: heal.steps })).toEqual(expect.arrayContaining(["uses.0.timing", "uses.0.steps"]));
+  expect(paths({ ...choice, onCast: { takes: "reaction" } })).toContain("uses.0.onCast.takes");
+});

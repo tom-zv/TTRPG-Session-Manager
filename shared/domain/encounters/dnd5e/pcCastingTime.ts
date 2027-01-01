@@ -1,3 +1,4 @@
+import type { CastChoice } from "./useAction/castOptions.js";
 import type { PcItemSpell, PcSheet, PcSheetCommand, PcSpell, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import type { PcCastTerms } from "shared/DTO/pcCatalog/types.js";
 import type { WizardScroll } from "shared/DTO/pcSheets/wizard.js";
@@ -15,6 +16,12 @@ export interface PcCastRules extends Pick<PcCastTerms, "takes" | "brief"> {
   longCast?: boolean;
   /** A verified use of Awakened Spellbook (TCE p79) removes the extra ten minutes only. */
   fastRitual?: boolean;
+}
+
+/** An action can be shortened even when the action came from a grant. */
+export function optionTerms(spell: Spell, payment: Payment, choices: CastChoice[] = [], rules?: PcCastRules) {
+  const takes = choices.find(row => row.rule.takes)?.rule.takes;
+  return takes && pcCastTiming(spell, payment, rules).spends === "action" ? { ...rules, takes } : rules;
 }
 
 /** The timing a cast's own options choose, each only on a spell that offers it. */

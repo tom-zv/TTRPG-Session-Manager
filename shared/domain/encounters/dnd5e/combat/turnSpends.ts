@@ -34,6 +34,8 @@ const TIMINGS = new Map<string | undefined, TurnKind>([["action", "action"], ["b
 export const timingSpends = (timing: string | undefined): TurnKind | null => TIMINGS.get(timing) ?? null;
 
 export interface Spend {
+  /** The turn being played when a spell of level 1+ took this action, including slotless casts. */
+  spellTurn?: number;
   /** What it was spent on. Absent on a mark by hand, and for someone players cannot see. */
   on?: string;
 }
@@ -132,11 +134,25 @@ export function spentText(state: Board, member: SpendMember, kind: string): stri
 }
 
 /** Takes the lowest free number, also past the allowance, so every spend is a record of its own. */
-export function spend(state: Board, member: SpendMember, kind: string, on?: string): Spends {
+export function spend(state: Board, member: SpendMember, kind: string, on?: string, spellTurn?: number): Spends {
   const used = taken(state, member, kind);
   let number = 1;
   while (used.includes(number)) number++;
-  return { ...state.spends, [keyOf(member, kind, number)]: on === undefined ? {} : { on } };
+  return { ...state.spends, [keyOf(member, kind, number)]: { ...(on !== undefined && { on }), ...(spellTurn !== undefined && { spellTurn }) } };
+}
+
+/** An action marked on somebody else's turn still belongs to that turn for Quickened Spell. */
+export const QUICKENED = "Quickened Spell";
+export const LEVELLED_CAST = "met:spell";
+export function spellTurn(state: Board, turn: SpendMember) {
+  const levelled = isSpent(state, turn, TURN_SLOT) || isSpent(state, turn, LEVELLED_CAST)
+    || Object.entries(state.spends ?? {}).some(([key, mark]) => mark.spellTurn === turn.lastStart && spendParts(key).instanceId === turn.instanceId);
+  return { levelled, quickened: isSpent(state, turn, QUICKENED) };
+}
+
+export function quickenedWarning(turn: ReturnType<typeof spellTurn> | undefined, level: number, quickened: boolean) {
+  if (turn?.levelled && quickened) return "A spell of level 1 or higher was already cast this turn. Check Quickened Spell.";
+  if (turn?.quickened && level > 0) return "Quickened Spell was used this turn. Check before casting another spell of level 1 or higher.";
 }
 
 /** Gives the highest number back. */

@@ -1,5 +1,6 @@
+import { castOptionsOf, selectedOptions } from "./useAction/castOptions.js";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { chosenCasting, itemCastSpell, itemSpellLevel, pcCastTiming, replacesConcentration, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
+import { optionTerms, chosenCasting, itemCastSpell, itemSpellLevel, pcCastTiming, replacesConcentration, type PcCastRules, type PcCastTiming } from "./pcCastingTime.js";
 import { timingSpends } from "./combat/turnSpends.js";
 import { wizardCastingTime } from "./pcWizard/cast.js";
 
@@ -18,7 +19,10 @@ export function castTiming(sheet: PcSheet, command: PcSheetCommand, rules?: PcCa
   }
   if (command.kind !== "cast") return undefined;
   const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId);
-  return spell && wizardCastingTime(sheet, spell, command.payment, command.wizard, chosenCasting(spell, command, rules));
+  if (!spell) return;
+  const chosen = chosenCasting(spell, command, rules);
+  const options = command.options && selectedOptions(castOptionsOf(sheet, spell, spell.level), command.options).selected;
+  return wizardCastingTime(sheet, spell, command.payment, command.wizard, optionTerms(spell, { payment: command.payment, castLevel: spell.level }, options, chosen));
 }
 
 /** Whether this cast would end the caster's concentration. */

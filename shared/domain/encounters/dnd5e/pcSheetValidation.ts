@@ -1,3 +1,4 @@
+import { castOptionPicks } from "./useAction/intent.js";
 import { warcraftChecks } from "./pcWarcraft/validation.js";
 import { wizardChecks } from "./pcWizard/validation.js";
 import { artificerActionCheck } from "./artificer/validation.js";
@@ -581,7 +582,7 @@ const commandFields = {
     revision: integer(0, PC_LIMITS.revision), positive, flag, confirmed, amount }) },
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
-  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, plantGrowth: optional(choices("overgrowth", "enrichment")), feyMinute: optional(confirmed), noQuarry: optional(confirmed),
+  setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment, options: optional((value, path) => castOptionPicks(value, path)[0]), plantGrowth: optional(choices("overgrowth", "enrichment")), feyMinute: optional(confirmed), noQuarry: optional(confirmed),
     winter: optional(object({ roll: integer(1, 10), tempHp: optional(object({ choice: choices("keep", "replace"), over: integer(1) })), haunt: optional(poolId) })), wizard: optional(wizard.cast),
     potionId: optional(catalogId), artificer: artificerCast, druidChoice: optional(integer(0, 3)),
     hitDice: optional(list(object({ poolId, count: integer(1, 9) }), 9, 1)) }, rest: { rest },

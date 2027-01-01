@@ -1,3 +1,5 @@
+import { activeFeatures, chosenUse, heldUses, type HeldSheet, type HeldUse } from "./heldUses.js";
+export { heldUses, type HeldUse } from "./heldUses.js";
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
 import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcLentSpell, PcPoolId, PcSpellView } from "../../../../DTO/pcSheets/types.js";
@@ -14,11 +16,9 @@ import { endsWithMore } from "../combat/followUps.js";
 import { timingSpends, type TurnKind } from "../combat/turnSpends.js";
 import type { DnD5eEntityDetails } from "../entity.js";
 import { markCopy } from "../pcRangerMark.js";
-import { pcBranchSelected } from "../pcBranchMarks.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { castTiming } from "../pcConcentration.js";
-import { castTermsOf, castTermsText, pcCastTiming } from "../pcCastingTime.js";
-import { pcMonk } from "../pcMonk/grants.js";
+import { optionTerms, castTermsOf, castTermsText, pcCastTiming } from "../pcCastingTime.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { sheetNumber, spellAttackId } from "../pcHits.js";
 import { calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.js";
@@ -28,6 +28,7 @@ import { answeredEffect, askedNumbers, heldEffect, plainAmount, type HolderNumbe
 import { PC_LIMITS } from "../pcSheet.js";
 import { bindCreatureSpell, type AskedNumber, type SpellCreature, type UseCounter } from "./creatureSpells.js";
 import { carriedSpell, carriedUses, castCommandOf } from "./itemUses.js";
+import type { SelectedOption } from "./castOptions.js";
 import { priceOf } from "./price.js";
 import { laterMoments, ownSteps, partOf, resolveUse, stepsOf, type ExtraPart, type ResolvedStep, type WholeRules } from "./resolve.js";
 import type { UseExtra, UseIntent, UsePayment, UseSource } from "./types.js";
@@ -64,6 +65,7 @@ export interface BoundUse extends UseScale {
   limit?: string;
   /** The cast spends a spell slot, of which the character's rules allow one a turn. */
   turnSlot?: true;
+  options?: SelectedOption[];
   /** What a creature's spell marks as used on the board. Absent for one that costs nothing, or that was marked before. */
   counter?: UseCounter;
   /** The numbers that the stat block leaves out, to be typed. */
@@ -136,13 +138,13 @@ export function paymentOptions(sheet: PcSheet, spell: PcSpellView): PaymentOptio
 }
 
 /** What the payment takes from the sheet and the level it casts at. The sheet's own command decides both. */
-function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
+function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment, options?: Source<"spell">["with"]) {
   if (payment.kind !== "cast") return refuse("Choose what pays for this spell.");
   const { casting, hitDice, artificer, marked } = payment;
   // One marked before needs no focus in hand now.
-  const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(hitDice && { hitDice }), ...(artificer && !marked && { artificer }) };
+  const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(options && { options }), ...(hitDice && { hitDice }), ...(artificer && !marked && { artificer }) };
   const result = askSheet(sheet, command, marked);
-  if (result.ok && result.cast) return { ok: true, casting, turnSlot: result.turnSlot, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
+  if (result.ok && result.cast) return { ok: true, casting, options: result.cast.options, turnSlot: result.turnSlot, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
   const pool = poolOf(sheet, casting);
   if (pool && !marked && pool.current < 1) {
     // The sheet's own words are about any counter. Here it is one person's slot.
@@ -172,15 +174,18 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   if (source.spell && (copy.spellId !== source.spell.id || spell?.id !== source.spell.id || spell.revision !== source.spell.revision)) {
     return refuse("This spell changed in the Compendium. Open it again.");
   }
-  const paid = pay(sheet, copy, payment);
+  const paid = pay(sheet, copy, payment, source.with);
   if (!paid.ok) return paid;
-  const { casting, castLevel, command, turnSlot } = paid;
-  const printed = source.spell && spell ? spell : undefined, terms = castTermsOf(copy, casting);
+  const { casting, castLevel, command, turnSlot, options } = paid;
+  const printed = source.spell && spell ? spell : undefined;
+  const timing = optionTerms(copy, { payment: casting, castLevel }, options, { printed });
+  const terms = castTermsOf(copy, casting, timing), limit = options?.find(choice => choice.limit)?.limit;
   return { ok: true, use: {
     name: copy.name, command, ...onTerms(printed && spellUse(printed, castLevel), terms, !!copy.details?.concentration),
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy), attackOf: spellAttackId(copy.sourceId, copy.id) }),
-    spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed, takes: terms?.takes, brief: terms?.brief }).spends,
+    spends: command && pcCastTiming(copy, { payment: casting, castLevel }, timing).spends,
+    ...(options && { options }), ...(command && limit && { limit }),
     ...(command && turnSlot && { turnSlot }),
   } };
 }
@@ -197,38 +202,6 @@ export interface UsesOption {
   id: number;
   revision: number;
   uses?: FeatureUse[];
-}
-
-export interface HeldUse {
-  feature: PcFeature;
-  use: FeatureUse;
-  option: { id: number; revision: number };
-}
-
-type HeldSheet = Pick<PcSheet, "build" | "featureCatalog">;
-/** Uses name each other by key within one class, so that those of two classes never meet. */
-const names = (field: "replaces" | "with", one: Pick<HeldUse, "feature" | "use">, other: Pick<HeldUse, "feature" | "use">) =>
-  one.use[field] === other.use.key && one.feature.classId === other.feature.classId;
-
-/** What a character has now. A feature that was exchanged stays on the sheet for Undo, and does nothing. */
-function activeFeatures(build: HeldSheet["build"]): PcFeature[] {
-  const dormant = pcMonk(build)?.dormant;
-  return build.features.filter(({ id }) => !dormant?.has(id));
-}
-
-const chosenUse = (active: PcFeature[], feature: PcFeature, use: FeatureUse) =>
-  (!use.branch || pcBranchSelected(use.branch, feature.choices)) &&
-  (!use.requiresFeature || feature.classId !== undefined && active.some(other => other.id !== feature.id && other.classId === feature.classId
-    && other.source.catalogId !== undefined && other.source.name === use.requiresFeature && (!use.requiresBook || other.source.book === use.requiresBook)));
-
-/** The uses of the features on a sheet, by the options they are linked to, without those that a better version replaces. */
-export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {
-  const active = activeFeatures(build);
-  const all = active.flatMap((feature): HeldUse[] => {
-    const id = feature.source.catalogId, option = id === undefined ? undefined : featureCatalog?.[id];
-    return id === undefined || !option?.uses ? [] : option.uses.filter(use => chosenUse(active, feature, use)).map(use => ({ feature, use, option: { id, revision: option.revision } }));
-  });
-  return all.filter(held => !all.some(other => names("replaces", other, held)));
 }
 
 /** What can be chosen by itself, each with the feature whose earlier version it takes the place of. */
@@ -326,7 +299,7 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   const main = readUse(sheet, source, options);
   if (!main.ok) return main;
   const { use, print, owner } = main;
-  if (use.onCast) return refuse("Choose this form when casting Hunter’s Mark on the encounter sheet.");
+  if (use.onCast) return refuse(use.onCast === "huntersMark" ? "Choose this form when casting Hunter’s Mark on the encounter sheet." : "Choose this option when casting a spell.");
   if (use.with !== undefined) return refuse(`${use.name} goes with another use. Choose it there.`);
   if (!use.casts && source.spell) return refuse(`${use.name} casts no spell.`);
   const chosen = use.casts && castChosen(sheet, main, use.casts, source.spell, records);

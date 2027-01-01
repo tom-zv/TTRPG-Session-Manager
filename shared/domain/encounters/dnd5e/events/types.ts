@@ -69,6 +69,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setSpend', { kind: string; used: boolean;
       /** The server alone writes it: filed under the turn being played, not the combatant's own. */
       thisTurn?: true;
+      /** A spell of level 1+ took this mark. Set by the server only. */
+      levelled?: true;
       /** Every request says what its sender saw. Absent on what the server adds to another request. */
       seen?: SpendSeen;
       /** The server alone writes it. */
@@ -89,7 +91,7 @@ export type DnD5eEncounterEvent =
   /** Request only. Moves the caster's own mark once its quarry has fallen. It costs no slot and no use. */
   | TargetedEventBase<'moveMark', { applicationId: number; quarryId: number; spends: SpendChoice }>
   // Replay only. Spends the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
-  | TargetedEventBase<'namedReaction', { use?: ReactionUse }>
+  | TargetedEventBase<'namedReaction', { use?: ReactionUse; levelled?: true }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
   | GlobalEventBase<'markSecondaryPc', { templateId: number }>
   // Request only. The server expands these before replay.

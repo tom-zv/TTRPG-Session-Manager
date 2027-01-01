@@ -31,6 +31,8 @@ export interface PoolFact {
 
 export interface PaidReaction {
   use: ReactionUse;
+  /** The spell without the caster's private options or their prices. */
+  publicUse?: ReactionUse;
   pools: PoolFact[];
   artificer?: ArtificerReaction;
   cast?: ReactionCast;
@@ -104,7 +106,7 @@ export function reactionPayment(
  */
 export async function payForReaction(
   connection: PoolConnection, viewer: PcSheetViewer, entityId: number, request: ReactionRequest, before: PcSheetRow,
-): Promise<PaidReaction & { changed: boolean; after: PcSheetRow; turnSlot?: true }> {
+): Promise<PaidReaction & { changed: boolean; after: PcSheetRow; turnSlot?: true; levelled?: true }> {
   const { key, payment, override, expected } = request;
   let entry: ActionEntry | undefined;
   const { locked, input, row, changed, takesConcentration, turnSlot } = await commandOnLockedSheet(connection, viewer, entityId, (sheet, catalog) => {
@@ -116,7 +118,7 @@ export async function payForReaction(
     return commandFor(sheet, entry, request);
   }, { row: before });
   const { costs, pools } = reactionPayment({ locked, input, row }, payment);
-  const spell = entrySpell(input, entry!) !== undefined;
+  const copy = entrySpell(input, entry!), spell = copy !== undefined;
   const cast = row.play && row.playRevision !== input.revisions.play
     ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
   const knight = paladinOf(input.build);
@@ -126,7 +128,7 @@ export async function payForReaction(
     ? { classId: drake.classId, featureId: drake.featureId, stamp: drake.stamp } : undefined;
   return {
     use: { name: entry!.label, spell, costs, ...(override && { override }), ...publicRecall(cast) },
-    pools, changed, after: row, ...(turnSlot && { turnSlot }), ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(takesConcentration && { concentration: true }), ...(cast && { cast }),
+    pools, changed, after: row, ...(copy && copy.level > 0 && !turnSlot && { levelled: true as const }), ...(turnSlot && { turnSlot }), ...(beside && { drake: beside }), ...(bloodLoss && { bloodLoss }), ...(takesConcentration && { concentration: true }), ...(cast && { cast }),
   };
 }
 

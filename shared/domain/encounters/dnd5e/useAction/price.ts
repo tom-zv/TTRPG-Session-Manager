@@ -11,12 +11,12 @@ export interface UsePrice {
 }
 
 /** The one place that works out a price. `steps` are those of the use itself, as they were filled in. */
-export function priceOf({ amount, per = {} }: UseCost, steps: readonly ResolvedStep[]): UsePrice {
+export function priceOf({ amount, per = {} }: UseCost, steps: readonly ResolvedStep[], level = 0): UsePrice {
   const rows = steps.flatMap(step => step.rows);
   const hp = per.hp ? rows.reduce((sum, { heal }) => sum + (typeof heal === "number" ? heal : 0), 0) : 0;
   const ended = new Map(per.condition ? rows.flatMap(({ target, ends }) => ends.flatMap(({ conditions = [] }) =>
     conditions.map(condition => [`${target.instanceId}:${condition}`, condition] as const))) : []);
-  return { amount: (amount ?? 0) + hp * (per.hp ?? 0) + ended.size * (per.condition ?? 0), hp, conditions: [...ended.values()] };
+  return { amount: (amount ?? 0) + Math.max(1, level) * (per.level ?? 0) + hp * (per.hp ?? 0) + ended.size * (per.condition ?? 0), hp, conditions: [...ended.values()] };
 }
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });

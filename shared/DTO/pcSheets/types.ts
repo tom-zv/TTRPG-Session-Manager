@@ -880,6 +880,14 @@ export interface PcSheetContext {
 
 export type PcSpecialFeatureFamily = "maneuver" | "invocation" | "metamagic";
 
+/** A held cast option as it was read. The server determines the price. */
+export interface PcCastOption {
+  featureId: PcFeatureId;
+  use: string;
+  option: { id: number; revision: number };
+  poolId?: PcPoolId;
+}
+
 export interface PcFeatureCatalogEntry {
   kind: PcCatalogKind;
   revision: number;
@@ -1131,7 +1139,7 @@ export type PcSheetCommand =
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
-    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting;
+    | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; options?: PcCastOption[]; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting;
       /** The Hit Dice Arcane Vigor spends with its slot. No other spell takes them. */
       hitDice?: PcHitDiceSpend[] }
     | { kind: "rest"; rest: PcRest }

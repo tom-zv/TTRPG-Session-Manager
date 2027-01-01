@@ -8,7 +8,7 @@ import { noticeOf } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { fullHpNow, hitPointCandidates } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { EXTRA_ACTION, LEVELLED_CAST, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { activeUse, dcAt, effectSource, OWNER_CATEGORY, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -268,9 +268,11 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     }
   };
 
+  const levelled = use.command && use.level > 0 && !use.turnSlot;
   if (intent.spends) {
-    run(board.step({ type: "setSpend", values: { targetId: caster, kind: intent.spends.kind, used: true, ...(!find(caster).hidden && { on: use.name }) } }));
+    run(board.step({ type: "setSpend", values: { targetId: caster, kind: intent.spends.kind, used: true, ...(levelled && { levelled: true }), ...(!find(caster).hidden && { on: use.name }) } }));
   }
+  if (levelled && !intent.spends) run(board.step({ type: "setSpend", values: { targetId: caster, kind: LEVELLED_CAST, used: true, thisTurn: true } }));
   if (use.counter) run(board.step({ type: "setSpend", values: { targetId: caster, kind: use.counter.kind, used: true } }));
   if (use.turnSlot) run(board.step(slotMark(find(caster), use.name)));
   if (use.limit !== undefined) run(board.step({ type: "setSpend", values: { targetId: caster, kind: use.limit, used: true, thisTurn: true } }));

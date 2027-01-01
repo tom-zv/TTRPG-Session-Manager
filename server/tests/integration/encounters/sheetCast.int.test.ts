@@ -1,6 +1,7 @@
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { expect, test } from "vitest";
 import type { PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, spendSeen, spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { CAPTAIN, LIN, useTable, type SpellName } from "../../fixtures/useTable.js";
 import { slot } from "../../fixtures/reactionTable.js";
 import { rebuild } from "../../support/markedHunt.js";
@@ -230,4 +231,34 @@ test("a hidden caster's mark has no name", async () => {
   await t.gmSends({ type: "setHidden", values: { targetId: LIN, hidden: true } });
   expect(await t.send(await t.from("swift"), undefined, t.table)).toEqual({ success: true });
   expect(await t.marks()).toEqual(["bonus: undefined"]);
+});
+
+test.each(["form", "sheet"])("one Undo and Redo cover the slot, two cast options and every mark from the %s", async path => {
+  const t = await castTable();
+  await rebuild(t.lin, build => { build.classes[0].origin.book = "XPHB"; });
+  const request = t.form("mend"), feature = t.use("quick").intent.source;
+  if (feature.kind !== "feature" || request.intent.source.kind !== "spell") throw new Error("Missing feature or spell");
+  const { featureId, option } = feature;
+  const options = ["quick", "subtle"].map(use => ({ featureId, option, use }));
+  const state = await t.stored(), member = await t.member(LIN), spends = spendChoice(state, member, "bonus");
+  let operation: string;
+  if (path === "form") {
+    request.intent.source.with = options;
+    request.intent.spends = spends;
+    request.intent.limit = spendSeen(state, inThisTurn(rosterState(state), member), "Quickened Spell");
+    operation = await t.accept(request);
+  } else {
+    const command = await t.from("mend");
+    if (command.kind !== "cast") throw new Error("Missing cast");
+    expect(await t.send({ ...command, options }, { baseVersion: state.version, spends })).toEqual({ success: true });
+    operation = (await t.entries(t.gm))[0].operationId;
+  }
+  const stands = async () => [await t.left("slot:1"), await t.left("breath"), await t.marks()];
+  const paid = [3, 1, ["Quickened Spell: undefined", "bonus: mend", "slot: mend"]];
+  expect(await stands()).toEqual(paid);
+  expect((await t.entry(operation, t.gm))?.summary).toContain("Subtle Spell");
+  expect(await t.undo(operation)).toBe(true);
+  expect(await stands()).toEqual([4, 4, []]);
+  expect(await t.undo(operation)).toBe(true);
+  expect(await stands()).toEqual(paid);
 });

@@ -1,0 +1,67 @@
+import type { PcCastOption, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { CastOption } from "../../../dnd5e/featureUse.js";
+import { linkedPayer } from "../pcSpellGrants.js";
+import { heldUses, type HeldUse } from "./heldUses.js";
+import { priceOf } from "./price.js";
+
+export interface CastChoice {
+  pick: PcCastOption;
+  name: string;
+  note?: string;
+  rule: CastOption;
+  amount: number;
+  payers: PcPoolView[];
+  limit?: string;
+}
+
+/** Class points can pay for a feat's option and vice versa. Adept's own points never qualify for an ordinary use. */
+function payersOf(sheet: PcSheet, { feature, use }: HeldUse, rule: CastOption) {
+  if (!use.cost) return [];
+  const own = linkedPayer(sheet, feature, use.cost.pool);
+  const payers = own ? [own] : [];
+  if (rule.group === "metamagic" && use.cost.pool === "sorcery-points") {
+    for (const { id, resourceKey } of sheet.build.pools) {
+      if (id === own?.id || resourceKey !== "sorcery-points" && resourceKey !== "metamagic-adept-points") continue;
+      const pool = sheet.calculated.pools.find(row => row.id === id);
+      if (pool) payers.push(pool);
+    }
+  }
+  return payers;
+}
+
+export const sameChoice = (a: PcCastOption, b: PcCastOption) => a.featureId === b.featureId && a.use === b.use;
+
+/** Both the form and the sheet pay the price of the actual cast, before any increase in its effective level. */
+export function castOptionsOf(sheet: PcSheet, spell: Pick<PcSpellView, "name">, level: number): CastChoice[] {
+  return heldUses(sheet).flatMap((held): CastChoice[] => {
+    const { feature, use, option } = held, rule = use.onCast;
+    if (typeof rule !== "object" || rule.spells && !rule.spells.some(name => name.toLowerCase() === spell.name.toLowerCase())) return [];
+    const payers = payersOf(sheet, held, rule);
+    return [{ pick: { featureId: feature.id, use: use.key, option }, name: use.name, note: use.note, rule, payers,
+      amount: use.cost ? priceOf(use.cost, [], level).amount : 0, ...(use.limit && { limit: use.limitName ?? use.name }) }];
+  });
+}
+
+export interface SelectedOption extends CastChoice {
+  payer?: PcPoolView;
+}
+
+export function selectedOptions(choices: CastChoice[], picks: PcCastOption[]) {
+  const selected: SelectedOption[] = [];
+  for (const pick of picks) {
+    const choice = choices.find(row => sameChoice(row.pick, pick));
+    if (!choice || choice.pick.option.id !== pick.option.id || choice.pick.option.revision !== pick.option.revision) {
+      return { message: "A cast option changed in the Compendium or on the sheet. Open it again." };
+    }
+    if (selected.some(row => row.pick.option.id === pick.option.id && row.pick.use === pick.use)) return { message: `Choose ${choice.name} once.` };
+    const payer = pick.poolId === undefined ? choice.payers[0] : choice.payers.find(row => row.id === pick.poolId);
+    if ((choice.amount || pick.poolId !== undefined) && !payer) return { message: `Choose a counter that pays for ${choice.name}.` };
+    selected.push({ ...choice, pick, payer });
+  }
+  return { selected };
+}
+
+export function combinationNote(choices: CastChoice[]) {
+  const count = choices.filter(({ rule }) => rule.group === "metamagic" && !rule.beside).length;
+  if (count > 1) return "Normally one Metamagic option. Sorcery Incarnate allows two while Innate Sorcery is active.";
+}
