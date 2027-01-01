@@ -112,8 +112,14 @@ async function importedClass(wantedOne: Wanted, uses: readonly Wanted[]) {
   // Some uses belong to a single answer on the granted feature itself.
   const branches: Answers = [...app.options.values()].flatMap(option => (option.metadata.uses ?? []).flatMap(({ branch, name }) =>
     branch ? [[option, [picks(`branch.${branch.groupId}`, [branch.alternativeId, name])]] as Answers[number]] : []));
+  const required = new Set([...app.options.values()].flatMap(option => option.metadata.uses?.flatMap(use => use.requiresFeature ?? []) ?? []));
+  const prerequisites: Answers = [...app.options.values()].flatMap(owner => owner.choices.flatMap(choice => {
+    if (choice.kind !== "catalog") return [];
+    const target = choice.options.find(row => required.has(app.options.get(row.id)?.name ?? ""));
+    return target ? [[owner, [picks(choice.key, [`option:${target.id}`, app.options.get(target.id)!.name, { catalogId: target.id }])]] as Answers[number]] : [];
+  }));
   const levelUp = async (level: number, answers: Answers) => {
-    const sheet = await app.level(klass, level, own, [...answers, ...branches]);
+    const sheet = await app.level(klass, level, own, [...answers, ...branches, ...prerequisites]);
     return wantedOne.origin ? takeOrigins(app, uses) : sheet;
   };
   return { ...app, levelUp, templateId };

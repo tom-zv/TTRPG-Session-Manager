@@ -330,3 +330,21 @@ test("a form filled from an action that has changed since is refused, whatever t
   expect(bindCreature(viper("It bites.", { effect: use.effect, steps: use.steps }), from).ok).toBe(true);
   for (const other of [viper("It bites twice.", use), viper("It bites."), viper("It bites.", { ...use, note: "Once." })]) expect(bindCreature(other, from)).toMatchObject({ ok: false });
 });
+
+test("Improved Potent Spellcasting needs the linked option in that class even when sent directly", () => {
+  const sheet = pcCastingFixture("shadow");
+  const featureId = "strikes" as PcFeatureId, classId = sheet.build.classes[0].id;
+  const option = { id: 7, revision: 1 };
+  const use = { key: "vitality", name: "Improved Potent Spellcasting", requiresFeature: "Potent Spellcasting", steps: [] };
+  sheet.featureCatalog = { 7: { kind: "classFeature", origin: "imported", revision: 1, uses: [use] } };
+  const request = intent(sheet, { kind: "none" }, { source: { kind: "feature", featureId, use: use.key, option } });
+  const check = () => [offeredUses(sheet).length, bindUse(sheet, request, { options: [{ ...option, uses: [use] }] }).ok];
+  sheet.build.features = [{ id: featureId, classId, name: "Improved Blessed Strikes", category: "class",
+    source: { name: "Improved Blessed Strikes", catalogId: 7 }, paragraphs: [], choices: [] }];
+  expect(check()).toEqual([0, false]);
+  sheet.build.features.push({ ...sheet.build.features[0], id: "chosen" as PcFeatureId, name: "Renamed",
+    source: { name: "Potent Spellcasting", catalogId: 8 }, classId: monkId });
+  expect(check()).toEqual([0, false]);
+  sheet.build.features[1].classId = classId;
+  expect(check()).toEqual([1, true]);
+});

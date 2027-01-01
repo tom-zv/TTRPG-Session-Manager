@@ -14,6 +14,8 @@ export interface FeatureUse extends UseRules {
   name: string;
   /** Only available while this answer is selected on the feature. */
   branch?: PcCatalogBranch;
+  /** The catalog name of another option held in the same class. */
+  requiresFeature?: string;
   /** This form starts only as part of the named cast, which also pays for it. */
   onCast?: "huntersMark";
   timing?: Exclude<PcTiming, "other">;
@@ -95,7 +97,7 @@ const extraAlone: Check = (value, path) => {
 
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
-  onCast: optional(oneOf("huntersMark")), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
+  requiresFeature: optional(useText(FEATURE_USE_LIMITS.name)), onCast: optional(oneOf("huntersMark")), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
   cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),

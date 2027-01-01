@@ -159,6 +159,11 @@ function UseFields({ use }: { use: FeatureUse }) {
         <LiveToggle id={`${id}.limit`} label={`${name} can be used once per turn`} text="once" pressed={use.limit === "turn"}
           onToggle={on => change(withField(use, "limit", on ? "turn" : undefined))} />
       </Line>
+      <Line label="Requires feature">
+        <LiveSpecField spec={textField(lens, "requiresFeature", { id: `${id}.requiresFeature`, label: `${name} requires feature`,
+          placeholder: "none" }, { max: LIMITS.name })} />
+        <span className={styles.hint}>Catalog name of another feature in the same class.</span>
+      </Line>
       <Line label="Other uses">
         {(["replaces", "with"] as const).map(field => (
           <span key={field} className={styles.pair}>{field === "with" ? "goes with" : field} <LiveSpecField spec={textField(lens, field, { id: `${id}.${field}`, label: `${name} ${field === "with" ? "goes with" : field}`,

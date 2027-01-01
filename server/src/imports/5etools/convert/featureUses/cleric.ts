@@ -3,7 +3,7 @@ import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules, UseTargets } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { channel, LEVEL, one, type ClassUses } from "./shared.js";
+import { channel, LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -135,6 +135,34 @@ const blessing = (note: string, duration: EffectDuration): FeatureUse[] => [{
 }];
 
 export const cleric: ClassUses = {
+  "subclassFeature:sentinel at death's door|cleric|xphb|grave|rhw|6|rhw": [
+    spend("sentinel-at-death-s-door", "Sentinel at Death's Door", "sentinel-at-death-s-door", "reaction", "Halve attack damage, rounding down, and cancel critical effects for yourself or a Bloodied creature you see within 60 feet."),
+  ],
+  "subclassFeature:sentinel at death's door|cleric|phb|grave|xge|6|xge": [
+    spend("sentinel-at-death-s-door", "Sentinel at Death's Door", "sentinel-at-death-s-door", "reaction", "Turn a critical hit on you or somebody you see within 30 feet into an ordinary hit."),
+  ],
+  "subclassFeature:channel divinity: war god's blessing|cleric|phb|war|phb|6|phb": [
+    spend("war-god-s-blessing", "War God's Blessing", "channel-divinity", "reaction", "Add 10 to an attack within 30 feet before the outcome."),
+  ],
+  "subclassFeature:oketra's blessing|cleric|phb|solidarity (psa)|psa|6|psa": [
+    spend("oketra-s-blessing", "Oketra's Blessing", "channel-divinity", "reaction", "Add 10 to an attack within 30 feet before the outcome."),
+  ],
+  "subclassFeature:rhonas's blessing|cleric|phb|strength (psa)|psa|6|psa": [
+    spend("rhonas-s-blessing", "Rhonas's Blessing", "channel-divinity", "reaction", "Add 10 to a Strength attack, check or save within 30 feet before the outcome."),
+  ],
+  "subclassFeature:blaze of glory|cleric|phb|zeal (psa)|psa|17|psa": [
+    spend("blaze-of-glory", "Blaze of Glory", "blaze-of-glory", "reaction", "At 0 HP move toward the visible attacker and make a final melee weapon attack if in reach."),
+  ],
+  "subclassFeature:guided strike|cleric|xphb|war|xphb|3|xphb": [
+    spend("guided-strike-for-another", "Guided Strike for Another", "channel-divinity", "reaction", "Add 10 to a missed attack by somebody else within 30 feet."),
+  ],
+  "subclassFeature:war priest|cleric|xphb|war|xphb|3|xphb": [
+    spend("war-priest", "War Priest", "war-priest", "bonus action", "Make a weapon attack or Unarmed Strike."),
+  ],
+  "subclassFeature:war priest|cleric|phb|war|phb|1|phb": [
+    spend("war-priest", "War Priest", "war-priest", "bonus action", "Make a weapon attack with your Attack action’s follow-up."),
+  ],
+
   "classFeature:divine spark|cleric|xphb|2|xphb": [
     { key: "spark-heal", name: "Divine Spark: heal", ...channel, note: "Somebody else within 30 feet whom you see.",
       steps: [gives(one, { kind: "heal", amount: { printed: true } })] },
@@ -153,7 +181,7 @@ export const cleric: ClassUses = {
     steps: [gives({ who: "affected" }, { kind: "damage", damageTypes: ["radiant"], amount: { printed: true } })],
   }],
   "classFeature:improved blessed strikes|cleric|xphb|14|xphb": [{
-    key: "vitality", name: "Improved Potent Spellcasting", note: "If you chose Potent Spellcasting. As a Cleric cantrip deals damage: you or somebody within 60 feet.",
+    key: "vitality", name: "Improved Potent Spellcasting", requiresFeature: "Potent Spellcasting", note: "As a Cleric cantrip deals damage: you or somebody within 60 feet.",
     steps: [gives(one, { kind: "tempHp", amount: { plus: [{ of: "wis", times: 2 }] } })],
   }],
   // The older one imposes no condition. What Destroy Undead kills depends on the Challenge Rating, which stays with the table.

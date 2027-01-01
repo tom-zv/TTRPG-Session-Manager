@@ -131,6 +131,7 @@ describe("Option editor", () => {
     });
     await user.type(field("Add a use"), "Mend{Enter}");
     const mend = group("Mend");
+    await user.type(mend.getByRole("textbox", { name: "Mend requires feature" }), "Training");
     await user.selectOptions(mend.getByRole("combobox", { name: "Mend takes" }), "bonus action");
     await retype(user, mend.getByRole("combobox", { name: "Mend counter" }), "breath");
     await retype(user, mend.getByRole("textbox", { name: "Mend price" }), "2");
@@ -156,7 +157,7 @@ describe("Option editor", () => {
     await user.type(within(screen.getByRole("dialog")).getByRole("textbox", { name: "Note" }), "Once.");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
     await save(user);
-    expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ key: "mend", name: "Mend", timing: "bonus action", cost: { pool: "breath", amount: 2 },
+    expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ key: "mend", name: "Mend", requiresFeature: "Training", timing: "bonus action", cost: { pool: "breath", amount: 2 },
       steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }],
       effect: { duration: { kind: "manual" }, shows: "printed" }, note: "Once." }]);
   });

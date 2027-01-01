@@ -202,13 +202,17 @@ function activeFeatures(build: HeldSheet["build"]): PcFeature[] {
   return build.features.filter(({ id }) => !dormant?.has(id));
 }
 
-const chosenUse = (feature: PcFeature, use: FeatureUse) => !use.branch || pcBranchSelected(use.branch, feature.choices);
+const chosenUse = (active: PcFeature[], feature: PcFeature, use: FeatureUse) =>
+  (!use.branch || pcBranchSelected(use.branch, feature.choices)) &&
+  (!use.requiresFeature || feature.classId !== undefined && active.some(other => other.id !== feature.id && other.classId === feature.classId
+    && other.source.catalogId !== undefined && other.source.name === use.requiresFeature));
 
 /** The uses of the features on a sheet, by the options they are linked to, without those that a better version replaces. */
 export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {
-  const all = activeFeatures(build).flatMap((feature): HeldUse[] => {
+  const active = activeFeatures(build);
+  const all = active.flatMap((feature): HeldUse[] => {
     const id = feature.source.catalogId, option = id === undefined ? undefined : featureCatalog?.[id];
-    return id === undefined || !option?.uses ? [] : option.uses.filter(use => chosenUse(feature, use)).map(use => ({ feature, use, option: { id, revision: option.revision } }));
+    return id === undefined || !option?.uses ? [] : option.uses.filter(use => chosenUse(active, feature, use)).map(use => ({ feature, use, option: { id, revision: option.revision } }));
   });
   return all.filter(held => !all.some(other => names("replaces", other, held)));
 }
@@ -216,9 +220,9 @@ export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {
 /** What can be chosen by itself, each with the feature whose earlier version it takes the place of. */
 export function offeredUses(sheet: HeldSheet): (HeldUse & { inPlaceOf?: PcFeature })[] {
   return heldUses(sheet).filter(({ use }) => !use.onCast && use.with === undefined).map(held => {
-    const earlier = held.use.replaces === undefined ? undefined : activeFeatures(sheet.build).find(feature => {
+    const earlier = held.use.replaces === undefined ? undefined : activeFeatures(sheet.build).find((feature, _, active) => {
       const id = feature.source.catalogId;
-      return feature.classId === held.feature.classId && id !== undefined && !!sheet.featureCatalog?.[id]?.uses?.some(use => use.key === held.use.replaces && chosenUse(feature, use));
+      return feature.classId === held.feature.classId && id !== undefined && !!sheet.featureCatalog?.[id]?.uses?.some(use => use.key === held.use.replaces && chosenUse(active, feature, use));
     });
     return earlier ? { ...held, inPlaceOf: earlier } : held;
   });
@@ -253,11 +257,12 @@ export function payerOf(sheet: PcSheet, { feature, use: { cost, replaces } }: Pi
 /** A use as the sheet and the Compendium have it now, with the numbers of its card, or why it cannot be made. */
 function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<UseExtra, "variant">, options: readonly UsesOption[]) {
   const { build, calculated } = sheet;
-  const feature = activeFeatures(build).find(entry => entry.id === featureId);
+  const active = activeFeatures(build);
+  const feature = active.find(entry => entry.id === featureId);
   if (!feature || feature.source.catalogId !== read.id) return refuse("This feature is no longer on the sheet.");
   const use = options.find(({ id, revision }) => id === read.id && revision === read.revision)?.uses?.find(entry => entry.key === key);
   if (!use) return refuse("This feature changed in the Compendium. Open it again.");
-  if (!chosenUse(feature, use)) return refuse("This option is no longer selected on the feature.");
+  if (!chosenUse(active, feature, use)) return refuse("This option is no longer selected on the feature.");
   const print = pcFeaturePrint(feature, build, calculated), needs = printedNeeds(use);
   if ((["dice", "dc", "attack"] as const).some(kind => needs[kind] && print[kind] === undefined)) return refuse(`The sheet shows no number for ${use.name}. Update the feature on the sheet, or choose the class it follows.`);
   const classLevel = build.classes.find(({ id }) => id === feature.classId)?.level;
