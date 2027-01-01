@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { AudioCollection, CollectionItemsDisplayProps } from "./types.js";
+import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
+import { AudioCollection, AudioItem, CollectionItemsDisplayProps } from "./types.js";
 import ListView from "./components/ListView/ListView.js";
 import StatusMessages from "./components/StatusMessages.js";
 import { useAudioItems } from "./hooks/useAudioItems.js";
@@ -31,6 +32,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
   acceptedDropTypes = [],
   itemFilter,
 }) => {
+  const [pendingDelete, setPendingDelete] = useState<AudioItem[] | null>(null);
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
 
   const { data, isLoading, error, refetch } = useCollectionQuery(collectionType, collectionId);
@@ -100,7 +102,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       showActions,
       // Event handlers
       addItems: addItemsMutation, 
-      removeItems: removeItemsMutation, 
+      removeItems: collectionId === -1 && collectionType === "playlist" ? setPendingDelete : removeItemsMutation,
       onDeleteFiles: askToDelete,
       onItemSelect: isSelectable ? handleItemSelection : undefined,
       updateItemPosition: updateItemPositionsMutation, 
@@ -122,6 +124,8 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       showActions,
       addItemsMutation,
       removeItemsMutation,
+      collectionId,
+      collectionType,
       askToDelete,
       updateItemPositionsMutation,
       handleItemSelection,
@@ -183,6 +187,32 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
         />
       )}
 
+      {pendingDelete && (
+        <ConfirmDialog
+          isOpen
+          danger
+          title={pendingDelete.length === 1
+            ? `Delete “${pendingDelete[0].name}”?`
+            : `Delete ${pendingDelete.length} playlists?`}
+          message={
+            <>
+              {pendingDelete.length === 1
+                ? "The playlist, its track order and its volumes are deleted."
+                : <>
+                    {pendingDelete.map(({ id, name }) => <React.Fragment key={id}>{name}<br /></React.Fragment>)}
+                    <br />The playlists, their track orders and their volumes are deleted.
+                  </>}
+              {" "}The sound files stay in the library and in other collections.
+            </>
+          }
+          confirmLabel="Delete"
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            setPendingDelete(null);
+            removeItemsMutation(pendingDelete);
+          }}
+        />
+      )}
       {deleteDialogs}
     </div>
   );

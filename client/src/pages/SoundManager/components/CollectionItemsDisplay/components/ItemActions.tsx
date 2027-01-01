@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { MdEdit, MdClose, MdMoreVert } from "react-icons/md";
 import { Popover } from "src/components/Popover/Popover.js";
-import { isAudioFile, type AudioFile, type AudioItem, type AudioItemActions } from "../types.js";
+import { isAudioFile, isPlaylistCollection, type AudioFile, type AudioItem, type AudioItemActions } from "../types.js";
 import { useMenuButton } from "../hooks/useMenuButton.js";
 import styles from "./ItemActions.module.css";
 
@@ -45,6 +45,7 @@ type MenuCommand = {
  */
 const ItemActions: React.FC<ItemActionsProps> = ({
   item,
+  collectionId,
   selectedItems = [],
   removeItems,
   isSmall = false,
@@ -83,9 +84,13 @@ const ItemActions: React.FC<ItemActionsProps> = ({
   if (removeItems) {
     // A macro has no file on disk, so a mixed selection deletes only its files.
     const filesToDelete = onDeleteFiles ? itemsToRemove.filter(isAudioFile) : [];
+    const count = itemsToRemove.length;
+    const label = collectionId === -1 && isPlaylistCollection(item)
+      ? count > 1 ? `Delete ${count} playlists` : "Delete playlist"
+      : count > 1 ? `${removeLabel} ${count} selected` : removeLabel;
     commands.push({
       key: "remove",
-      label: itemsToRemove.length > 1 ? `${removeLabel} ${itemsToRemove.length} selected` : removeLabel,
+      label,
       icon: <MdClose />,
       danger: true,
       hint: filesToDelete.length > 0 ? "Ctrl-click to delete from the library and disk" : undefined,

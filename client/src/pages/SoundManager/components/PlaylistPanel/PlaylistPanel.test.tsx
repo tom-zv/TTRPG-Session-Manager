@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { expect, it, vi } from "vitest";
@@ -109,4 +109,42 @@ it("keeps a loaded playlist playable when its refresh fails", async () => {
   expect(screen.getByText("Sea shanty")).toBeVisible();
   expect(screen.getByText(/^1 track/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Play playlist" })).toBeEnabled();
+});
+
+it("keeps a cancelled playlist and asks once before deleting the selected playlists", async () => {
+  installLayoutApis();
+  const user = userEvent.setup();
+  let playlists = ["Tavern", "Harbor", "Market", "Forest"].map((name, i) => ({
+    ...audioCollection(i + 1, "playlist", [audioFile(11)]), name,
+  }));
+  const deleted: number[] = [];
+  server.use(
+    http.get("/api/audio/collections/playlist", () => json(playlists)),
+    http.delete("/api/audio/collections/playlist/:id", ({ params }) => {
+      deleted.push(Number(params.id));
+      playlists = playlists.filter(({ id }) => id !== Number(params.id));
+      return json({ success: true });
+    }),
+  );
+  renderWithProviders(
+    <AudioProvider><ItemDrawerProvider><PlaylistPanelProvider><PlaylistPanel /></PlaylistPanelProvider></ItemDrawerProvider></AudioProvider>,
+    { route: "/sound-manager", user: testUser() },
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Actions for Tavern" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete playlist" }));
+  const single = screen.getByRole("dialog", { name: "Delete “Tavern”?" });
+  await user.click(within(single).getByRole("button", { name: "Cancel" }));
+  expect(deleted).toEqual([]);
+
+  fireEvent.click(screen.getByText("Tavern"), { ctrlKey: true });
+  fireEvent.click(screen.getByText("Market"), { shiftKey: true });
+  await user.click(screen.getByRole("button", { name: "Actions for Harbor" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete 3 playlists" }));
+  const batch = screen.getByRole("dialog", { name: "Delete 3 playlists?" });
+  expect(batch).toHaveTextContent(/Tavern.*Harbor.*Market/);
+  expect(deleted).toEqual([]);
+  await user.click(within(batch).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(deleted.toSorted()).toEqual([1, 2, 3]));
+  expect(screen.getByText("Forest")).toBeVisible();
 });

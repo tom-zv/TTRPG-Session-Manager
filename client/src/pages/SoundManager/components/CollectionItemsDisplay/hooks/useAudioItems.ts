@@ -44,14 +44,11 @@ export function useAudioItems({
     
     if (isMultiSelect || isShiftSelect) {
       handleSelect(item, items, isMultiSelect, isShiftSelect);
-    } else {
-      clearSelection();
+      return; // Opening a playlist would unmount the list and lose the selection.
     }
-    
-    // After selection, trigger the parent click handler if provided
-    if (onItemClick) {
-      onItemClick(itemId);
-    }
+
+    clearSelection();
+    onItemClick?.(itemId);
   }, [items, handleSelect, clearSelection, onItemClick]);
   
   return {
