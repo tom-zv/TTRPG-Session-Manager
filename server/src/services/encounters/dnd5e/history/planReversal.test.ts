@@ -638,8 +638,7 @@ test.each<[string, EffectChange]>([
   }
 });
 
-function effectTable() {
-  const board = table();
+function effectTable(board: ReturnType<typeof table> = table()) {
   const { context, profilesByTemplateId, record } = board;
   profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [7] }));
   function change(command: EffectChange, references = [0]) {
@@ -751,6 +750,25 @@ test("an extra that was ended comes back only with the effect it goes with, on t
   }
 });
 
+test("the end of an effect at 0 temporary HP and a change of the maximum or a death never wait for each other", () => {
+  for (const deadly of [false, true]) for (const first of ["end", "other"]) {
+    const { context, change, apply, record, commit, preview } = effectTable();
+    record({ type: "setTempHp", values: { targetId: 1, tempHp: 8 } });
+    change({ ...apply, active: kept({ steps: [], effect: { duration: { kind: "manual" }, losesTempHp: true } }) });
+    record(damage(1, 8));
+    const { id: applicationId, revision } = context.state.effects!.applications[0];
+    const end = () => change({ type: "remove", applicationId, revision });
+    const other = () => deadly ? record({ type: "effectChange", values: { kind: "exhaustion", affectedIds: [1], level: 6, references: [] } })
+      : change({ ...apply, preset: { name: "Aid", changes: [{ kind: "add", to: "hpMax", amount: 5, current: true }] } });
+    const earlier = first === "end" ? end() : other();
+    if (first === "end") other(); else end();
+    const before = structuredClone(context.state.entityStates);
+    commit(preview("undo", earlier));
+    commit(preview("redo", earlier));
+    expect(context.state.entityStates).toEqual(before);
+  }
+});
+
 test("an Armor Class typed for someone who was removed since waits for that removal", () => {
   const game = effectTable(), { context, record } = game;
   expectOrderedCorrection(game, record({ type: "setArmorClass", values: { targetId: 1, ac: 19 } }), record(removeEntity(1)));
@@ -839,6 +857,64 @@ describe("the later step that the parts of one use share", () => {
     expect(shared()).toEqual([2, 3]);
     commit(preview("undo", stiff));
     expect(shared()).toEqual([2, 3]);
+  });
+});
+
+describe("a fight recorded before an end, a part, a payment and a removal named what they rest on", () => {
+  const added = /^(hasTempHp|linkEdit:parts):|^counter:.*@/;
+  function older() {
+    const paid = paidTable(), game = effectTable(paid), { context, change, apply, record } = game;
+    const end = (at: number) => {
+      const { id: applicationId, revision } = context.state.effects!.applications[at];
+      return change({ type: "remove", applicationId, revision });
+    };
+    const look = () => structuredClone({ members: context.state.entityStates, effects: context.state.effects?.applications ?? [], notices: context.state.effects?.followUps ?? [],
+      spends: context.state.spends ?? {}, slot: paid.stand(100, "slot:2") });
+    const start = look();
+    record({ type: "setTempHp", values: { targetId: 1, tempHp: 8 } });
+    change({ ...apply, active: kept({ steps: [], effect: { duration: { kind: "manual" }, losesTempHp: true } }) });
+    const hit = record(damage(1, 8));
+    end(0);
+    const useId = context.state.effects!.nextId;
+    for (const key of ["charm", "stiff"]) change({ ...apply, useId, part: { key, name: key }, active: kept({ steps: [{ when: ["targetTurnStart"], targets: { who: "affected" }, test: null, results: [], ...(key === "stiff" && { part: key }) }] }) });
+    const stiff = end(1);
+    end(0);
+    const slot = paid.pay(100, "slot:2");
+    paid.pay(100, "slot:2");
+    const typed = record({ type: "setArmorClass", values: { targetId: 1, ac: 19 } }), removal = record(removeEntity(1));
+    const rows = [...context.history];
+    for (const row of rows) {
+      row.readKeys = row.readKeys.filter(key => !added.test(key) && (row !== removal || !key.startsWith("armor:")));
+      row.writeKeys = row.writeKeys.filter(key => !added.test(key));
+    }
+    const reverse = (kind: ActionReversal["kind"], action: ActionRecord) => expect(paid.reverse(kind, action)).toMatchObject({ ok: true });
+    return { ...game, look, start, rows, hit, stiff, slot, typed, removal, reverse };
+  }
+
+  test("goes back and forth one by one and as a whole", () => {
+    const { look, start, rows, reverse } = older(), finish = look();
+    for (const row of [...rows].reverse()) reverse("undo", row);
+    expect(look()).toEqual(start);
+    for (const row of rows) reverse("redo", row);
+    expect(look()).toEqual(finish);
+    reverse("rewind", rows[0]);
+    expect(look()).toEqual(start);
+    reverse("redo", rows[0]);
+    expect(look()).toEqual(finish);
+  });
+
+  test("is still judged as it was then, one action at a time", () => {
+    const { context, look, hit, stiff, slot, typed, removal, reverse } = older();
+    expect(previewReversal(context, "undo", slot.operationId)).toMatchObject({ ok: false, reason: "resource" });
+    expect(previewReversal(context, "undo", typed.operationId)).toMatchObject({ ok: false, reason: "mismatch" });
+    reverse("undo", removal);
+    for (const action of [hit, stiff]) {
+      const before = look();
+      reverse("undo", action);
+      expect(look()).not.toEqual(before);
+      reverse("redo", action);
+      expect(look()).toEqual(before);
+    }
   });
 });
 
