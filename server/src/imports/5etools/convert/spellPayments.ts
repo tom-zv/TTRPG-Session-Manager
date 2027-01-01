@@ -62,7 +62,7 @@ const consult: SpellPaymentRule = { level: "10", spells: ["augury", "clairvoyanc
 // Its casts of Command count nothing. The prepared Command is a sibling.
 const mantle = (spell: string): SpellPaymentRule => ({
   level: "6", spells: [spell], ...AT_WILL,
-  castTerms: { takes: "bonus action", note: "Only while Mantle of Majesty stands. The Command cast as it starts takes nothing more: choose Nothing for what it takes." },
+  castTerms: { takes: "bonus action", note: "Only while Mantle of Majesty stands. The Command cast as it starts takes nothing more: cast that one in the encounter form and choose Nothing under Takes." },
 });
 const ritual = { bucket: "ritual", terms: { kind: "ritual" }, withSlot: false } as const;
 const SCHOOLS = {
