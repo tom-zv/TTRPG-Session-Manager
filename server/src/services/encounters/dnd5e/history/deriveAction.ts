@@ -562,6 +562,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       read.add(`vitals:${id}`);
       read.add(`conditions:${id}`);
       read.add(`metadata:${id}`);
+      read.add(`armor:${id}`);
       read.add(`exhaustion:${id}`);
       read.add(`concentration:${id}`);
       read.add(`linkEdit:${id}`);

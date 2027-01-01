@@ -751,6 +751,12 @@ test("an extra that was ended comes back only with the effect it goes with, on t
   }
 });
 
+test("an Armor Class typed for someone who was removed since waits for that removal", () => {
+  const game = effectTable(), { context, record } = game;
+  expectOrderedCorrection(game, record({ type: "setArmorClass", values: { targetId: 1, ac: 19 } }), record(removeEntity(1)));
+  expect(context.state.entityStates).toHaveLength(1);
+});
+
 /** What an effect keeps of the use that left it. */
 const kept = (rules: ActiveUse["rules"]): ActiveUse => ({ rules, owner: { kind: "feature", id: 1, revision: 1, key: "draught", name: "Draught", concentration: false },
   level: 0, castLevel: 0, characterLevel: 1, modifier: 0 });
