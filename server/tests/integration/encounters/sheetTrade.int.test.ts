@@ -6,7 +6,7 @@ import { pcSlotConversionMark } from "shared/domain/encounters/dnd5e/pcSlotConve
 import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { encounterRequest } from "../../fixtures/encounters.js";
-import { LIN, type SpellName, useTable } from "../../fixtures/useTable.js";
+import { LIN, ORIN, type SpellName, useTable } from "../../fixtures/useTable.js";
 import { rebuild } from "../../support/markedHunt.js";
 import { asToken } from "../../support/http.js";
 import { emitWithAck } from "../../support/socket.js";
@@ -143,6 +143,27 @@ test("what a trade did is for the GM and its player, and it refuses nothing to t
   expect(await t.post(encounterRequest([{ type: "sheetTrade", values: { targetId: LIN } }], { encounterId: t.encounterId, baseVersion: (await t.stored()).version }))).toMatchObject({ success: false });
 });
 
+test("a trade that marks nothing, and its Undo, leave another player's open review as it was", async () => {
+  const t = await tradeTable();
+  const sam = await t.join(t.sam), state = await t.stored();
+  const mark = { type: "setSpend" as const, values: { targetId: ORIN, kind: "action" as const, used: true, seen: spendChoice(state, await t.member(ORIN), "action").seen } };
+  expect(await t.post(encounterRequest([mark], { encounterId: t.encounterId, baseVersion: state.version }), sam)).toEqual({ success: true });
+  const marked = (await t.entries(t.sam))[0].operationId;
+  const open = async () => {
+    const correction = (await t.entry(marked, t.sam))?.correction;
+    if (!correction?.ok) throw new Error("Sam may take it back");
+    return correction.preview;
+  };
+  const reviewed = await open();
+  const made = await t.trade(await t.make(1));
+  expect(await t.undo(made)).toBe(true);
+  expect(await t.correct(sam, reviewed)).toEqual({ success: true });
+  // A mark on the turn is there for everybody, so that one does.
+  const again = await open();
+  await t.trade(await t.make(1), "bonus");
+  expect(await t.correct(sam, again)).toMatchObject({ success: false });
+});
+
 test("a Rewind that took a trade along still tells the others what it did to the rest", async () => {
   const t = await tradeTable();
   const cast = await t.sheetCast("mend", 1);
@@ -167,12 +188,12 @@ test("the same request twice trades once, also once it was undone, and another d
   expect([await t.stand(1), await t.marks()]).toEqual([["5/5", "4/4"], []]);
 });
 
-test.each(["long rest", "one counter by hand"])("after a %s the trade keeps what it did, alone and in a Rewind", async between => {
+test.each(["long rest", "one counter by hand", "lost slot alone"])("after a %s the trade keeps what it did, alone and in a Rewind", async between => {
   const t = await tradeTable();
   const hit = await (async () => { await t.send({ type: "setTempHp", values: { targetId: LIN, tempHp: 5 } }); return (await t.entries(t.gm))[0].operationId; })();
   const made = await t.trade(await t.make(1), "bonus");
   await t.adjust(play => {
-    if (between === "long rest") { play.spent = {}; delete play.createdSlots; } else play.spent[POINTS] = 3;
+    if (between === "long rest") { play.spent = {}; delete play.createdSlots; } else if (between === "lost slot alone") delete play.createdSlots; else play.spent[POINTS] = 3;
   });
   const now = await t.stand(1);
   expect(await t.undo(made)).toMatchObject({ ok: false, reason: "resource" });
