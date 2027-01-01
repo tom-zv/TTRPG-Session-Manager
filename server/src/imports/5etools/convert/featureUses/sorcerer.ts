@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { bond, one, type ClassUses } from "./shared.js";
 
@@ -109,7 +109,7 @@ const OLD_SURGE: FeatureUse[] = [
       surge("33-34", "Highest damage", remind("The next spell that deals damage deals the most its dice can. Ends with it.")),
       surge("41-42", "Potted plant", { duration: next("source", "start"), ...impose("incapacitated"), ...defend({ vulnerable: allBut() }), ...remind("Ends at 0 Hit Points.") }),
       surge("43-44", "Teleport", remind("Can teleport up to 20 feet as a Bonus Action.")),
-      surge("51-52", "Shield", remind("Armor Class 2 higher. Magic Missile does nothing.")),
+      surge("51-52", "Shield", { ...change(ac(2)), ...remind("Magic Missile does nothing.") }),
       surge("67-68", "Frightened", { duration: next("source", "end"), ...impose("frightened"), ...remind("Of the nearest creature.") }),
       surge("71-72", "Resistance", defend({ resist: allBut() })),
       surge("73-74", "Poison", { duration: manual, ...impose("poisoned"), ...remind("A random creature within 60 feet, for 1d4 hours.") }),
@@ -154,7 +154,7 @@ export const sorcerer: ClassUses = {
         surge("37-40", "Potted plant", { duration: next("source", "start"), ...impose("incapacitated"), ...defend({ vulnerable: allBut() }), ...remind("Ends at 0 Hit Points.") }),
         surge("41-44", "Teleport", remind("Can teleport up to 20 feet as a Bonus Action.")),
         surge("45-48", "Invisibility", { ...impose("invisible"), ...remind("The Sorcerer and up to three others within 30 feet. Ends on each once it attacks, deals damage or casts.") }),
-        surge("49-52", "Shield", remind("Armor Class 2 higher. Magic Missile does nothing.")),
+        surge("49-52", "Shield", { ...change(ac(2)), ...remind("Magic Missile does nothing.") }),
         surge("61-64", "Fiery touch", remind("A flammable nonmagical object it touches takes 1d4 Fire damage and burns, unless somebody else wears or carries it.")),
         surge("65-68", "Second life", { duration: minutes(60), ...remind("If the Sorcerer dies, it revives at once as if by Reincarnate.") }),
         surge("69-72", "Fear", { duration: next("source", "end"), ...impose("frightened"), ...remind("The GM says of what.") }),

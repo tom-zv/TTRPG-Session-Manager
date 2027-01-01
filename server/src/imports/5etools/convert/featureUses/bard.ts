@@ -1,7 +1,7 @@
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
-import { impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
+import { ac, change, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -21,8 +21,10 @@ const INSPIRED = "Somebody else within 60 feet who sees or hears you. One die ea
 const OLD_INSPIRED = "Somebody else within 60 feet who hears you. One die each.";
 
 /** The College of Valor's die does more, so it is offered in place of the plain one. */
-const combat = (duration: number, note: string, reminder: string): FeatureUse =>
-  inspire(duration, note, reminder, { key: "inspire-valor", replaces: "inspire" });
+const combat = (duration: number, note: string, reminder: string): FeatureUse => {
+  const use = inspire(duration, note, reminder, { key: "inspire-valor", replaces: "inspire" });
+  return { ...use, effect: { ...use.effect!, ...change(ac({ ask: "the Bardic die" }, { when: "against one attack, as a Reaction" })) } };
+};
 
 const majesty = (again: string): FeatureUse[] => [{
   key: "mantle-of-majesty", name: "Mantle of Majesty", timing: "bonus action", concentration: true, cost: { pool: "mantle-of-majesty", amount: 1 },
@@ -110,7 +112,7 @@ const TALES: FeatureUse[] = [
   tale("avenger", "Avenger", avenging(minutes(1))),
   tale("traveler", "Traveler", {
     steps: [gives(one, { kind: "tempHp", amount: { printed: true, plus: [{ of: "classLevel" }] } }, effect)],
-    effect: { duration: manual, endsWithoutTempHp: true, ...remind("Walking Speed +10 feet and +1 to AC.") },
+    effect: { duration: manual, endsWithoutTempHp: true, ...change(ac(1)), ...remind("Walking Speed +10 feet.") },
   }),
   tale("beguiler", "Beguiler", {
     steps: [saves("wis", one, ...rolls(2, "psychic"), effect)], effect: { duration: next("target", "end"), ...impose("incapacitated") },
@@ -211,13 +213,13 @@ export const bard: ClassUses = {
   "subclassFeature:tales from beyond|bard|phb|spirits|vrgr|3|vrgr": TALES,
   "subclassFeature:empowered channeling|bard|xphb|spirits|rhw|6|rhw": [{
     key: "manifestation", name: "Spiritual Manifestation", cost: { pool: "spiritual-manifestation", amount: 1 }, note: "As you cast Spirit Guardians. The spell itself is cast beside this.",
-    steps: [gives(self, effect)], effect: { duration: minutes(10), ...remind("The Bard and allies within the Emanation of Spirit Guardians have Half Cover: +2 to AC and Dexterity saves. Ends with the spell.") },
+    steps: [gives(self, effect)], effect: { duration: minutes(10), ...change(ac(2, { group: "cover" })), ...remind("Half Cover: also +2 to Dexterity saves. Allies within the Emanation of Spirit Guardians have both, with +2 to AC. Ends with the spell.") },
   }],
 
   "subclassFeature:combat inspiration|bard|xphb|valor|xphb|3|xphb": [combat(60, INSPIRED,
-    "Roll the die after a failed D20 Test, as a Reaction to add it to AC against a hit, or after its own hit to add it to the damage. End this once it is rolled.")],
+    "Roll the die after a failed D20 Test, or after its own hit to add it to the damage. End this once it is rolled.")],
   "subclassFeature:combat inspiration|bard|phb|valor|phb|3|phb": [combat(10, OLD_INSPIRED,
-    "Add the die to one check, attack roll, save or weapon damage roll, or as a Reaction to AC against one attack. End this once it is rolled.")],
+    "Add the die to one check, attack roll, save or weapon damage roll. End this once it is rolled.")],
 
   "subclassFeature:mote of potential|bard|phb|creation|tce|3|tce": [
     { key: "mote-attack", name: "Mote: attack", note: "As the die is added to an attack roll: the target, and those you choose within 5 feet of it.",
@@ -243,7 +245,7 @@ export const bard: ClassUses = {
 
   "subclassFeature:defensive flourish|bard|phb|swords|xge|3|xge": [flourish("defensive", "Defensive Flourish",
     "As a weapon of your Attack action hits. The die goes into that damage too.", {
-      steps: [gives(self, effect)], effect: { duration: next("source", "start"), shows: "printed", ...remind("Add what the die showed to AC.") },
+      steps: [gives(self, effect)], effect: { duration: next("source", "start"), shows: "printed", ...change(ac({ ask: "the Bardic die" })) },
     })],
   "subclassFeature:slashing flourish|bard|phb|swords|xge|3|xge": [flourish("slashing", "Slashing Flourish",
     "As a weapon of your Attack action hits. The target's own extra die goes into that damage. These are others you see within 5 feet of you, hurt by the same roll of the weapon's damage type.", {
@@ -251,7 +253,7 @@ export const bard: ClassUses = {
     })],
   "subclassFeature:master's flourish|bard|phb|swords|xge|14|xge": [
     { key: "defensive-free", name: "Defensive Flourish: d6", limit: "turn", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The d6 goes into that damage too.`,
-      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...remind("Add what the d6 showed to AC.") } },
+      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(ac({ ask: "the d6" })) } },
     { key: "slashing-free", name: "Slashing Flourish: d6", limit: "turn", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The target's own d6 goes into that damage. These are others you see within 5 feet of you, hurt by the same roll of the weapon's damage type.`,
       steps: [gives(some, { kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: { dice: { base: 1, sides: 6 } } })] },
   ],

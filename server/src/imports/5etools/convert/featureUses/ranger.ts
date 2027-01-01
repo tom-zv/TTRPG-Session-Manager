@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../effectRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -39,19 +39,18 @@ const swarm: FeatureUse = {
 };
 
 const UNNERVED: Effect = { duration: next("source", "start"), ...impose("frightened") };
-/** One effect for the form, and the part of it that lies on those who fail the save against its aura. */
-const wrath = (key: string, frightened: LastingRules, more: Pick<FeatureUse, "replaces"> = {}, extra: string[] = []): FeatureUse => ({
+/** One effect for the form, and the part of it that lies on those who fail the save against its aura. `armor`: Ancient Armor, by the Ranger's level. */
+const wrath = (key: string, armor: number, frightened: LastingRules, more: Pick<FeatureUse, "replaces"> = {}, extra: string[] = []): FeatureUse => ({
   key, name: "Wrath of the Wild", timing: "bonus action", cost: { pool: "favored-enemy", amount: 1 }, ...more,
   note: "The aura: creatures of your choice within 10 feet, as you transform and at the start of each of your turns.",
   steps: [gives(self, effect), { ...saves("wis", some, { kind: "effect", variant: "frightened" }), when: ["cast", "casterTurnStart"] }],
   effect: {
-    duration: minutes(1), endsWhen: ["sourceIncapacitated", "sourceDead"],
+    duration: minutes(1), endsWhen: ["sourceIncapacitated", "sourceDead"], ...change(ac(armor)),
     reminders: [
-      { context: "active", text: "Ancient Armor: +1 AC, +2 from Ranger level 11." },
       { context: "active", text: "Prowling Retribution: when a creature within 5 feet damages you or an ally, you can make an Opportunity Attack against it." },
       ...extra.map(text => ({ context: "active" as const, text })),
     ],
-    variants: [{ key: "frightened", name: "Frightened", rules: { ...frightened, duration: next("source", "start"), endsWhen: [] } }],
+    variants: [{ key: "frightened", name: "Frightened", rules: { ...change(), ...frightened, duration: next("source", "start"), endsWhen: [] } }],
   },
 });
 
@@ -105,8 +104,8 @@ export const ranger: ClassUses = {
 
   // Hunter
   "subclassFeature:multiattack defense|ranger|phb|hunter|phb|7|phb": [{
-    key: "multiattack-guard", name: "Multiattack Defense", note: "The creature that hit you.",
-    steps: [gives(one, effect)], effect: { duration: manual, ...remind("The Ranger has +4 AC against its later attacks. Ends with this turn.") },
+    key: "multiattack-guard", name: "Multiattack Defense", note: "As a creature hits you with an attack.",
+    steps: [gives(self, effect)], effect: { duration: manual, ...change(ac(4, { when: "against the later attacks of the creature that hit" })), ...remind("Ends with this turn.") },
   }],
   "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb": [{
     key: "multiattack-defense", name: "Multiattack Defense", note: "If this is the tactic you chose. The creature that hit you.",
@@ -142,7 +141,7 @@ export const ranger: ClassUses = {
   "subclassFeature:mighty swarm|ranger|phb|swarmkeeper|tce|11|tce": [
     { ...swarm, key: "swarm-topple", replaces: "swarm-push", steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") } },
     { key: "swarm-cover", name: "Gathered Swarm: cover", limit: "turn", note: "Right after your hit, in place of the other two: the swarm moves you 5 feet horizontally.",
-      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...remind("Half Cover: +2 to AC and Dexterity saves.") } }],
+      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(ac(2, { group: "cover" })), ...remind("Half Cover: also +2 to Dexterity saves.") } }],
   "subclassFeature:swarming dispersal|ranger|phb|swarmkeeper|tce|15|tce": [
     braced("dispersal", "Swarming Dispersal", "As you take damage. You then teleport up to 30 feet.",
       { ...defend({ resist: allBut() }), ...remind("Only against the damage that set this off. End it then.") }, { cost: { pool: "swarming-dispersal", amount: 1 } })],
@@ -169,13 +168,13 @@ export const ranger: ClassUses = {
   }],
 
   // Hollow Warden
-  "subclassFeature:wrath of the wild|ranger|xphb|hollow warden|rhw|3|rhw": [wrath("wrath", { ...UNNERVED, reminders: [] })],
+  "subclassFeature:wrath of the wild|ranger|xphb|hollow warden|rhw|3|rhw": [wrath("wrath", 1, { ...UNNERVED, reminders: [] })],
   "subclassFeature:hungering might|ranger|xphb|hollow warden|rhw|7|rhw": [{
     key: "hungering-might", name: "Hungering Might", limit: "turn", note: "While transformed, when you hit while Bloodied.",
     steps: [gives(self, { kind: "heal", amount: { dice: { base: 1, sides: 10 }, plus: [{ of: "wis" }] } })],
   }],
   "subclassFeature:rot and violence|ranger|xphb|hollow warden|rhw|11|rhw": [
-    wrath("wrath-rot", { ...UNNERVED, reminders: [{ context: "active", text: "Can't regain HP or take Reactions." }] }, { replaces: "wrath" },
+    wrath("wrath-rot", 2, { ...UNNERVED, reminders: [{ context: "active", text: "Can't regain HP or take Reactions." }] }, { replaces: "wrath" },
       ["Strangling Roots: a weapon hit can also use Sap or Slow, beside another mastery property."])],
   "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw": [{
     key: "persistent-wrath", name: "Persistent Wrath", cost: { pool: "persistent-wrath", amount: 1 },

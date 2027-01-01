@@ -133,3 +133,17 @@ test("whoever eats a treat pays for it and not its cook, brewed poison ignores R
   expect(treat.timing).toBeUndefined();
   expect([treat.note, poison.note, mantle.note]).toEqual([expect.stringContaining("its own Bonus Action"), expect.stringContaining("ignores Resistance"), expect.stringContaining("at least one")]);
 });
+
+test("Wrath of the Wild gives its Armor Class to the Ranger, more from the later feature, and none to those it frightens", () => {
+  const armor = ["wrath of the wild|ranger|xphb|hollow warden|rhw|3|rhw", "rot and violence|ranger|xphb|hollow warden|rhw|11|rhw"].map(key => {
+    const metadata: PcCatalogMetadata = {};
+    featureUseGrants(`subclassFeature:${key}`, metadata);
+    const [use] = metadata.uses!;
+    return [undefined, "frightened"].map(variant => {
+      const snapshot = resolveEffectSnapshot(leftPreset({ name: use.name, category: "Feature", concentration: false }, use.effect, variant));
+      if (!snapshot.ok) throw new Error(JSON.stringify(snapshot));
+      return snapshot.value.changes ?? [];
+    });
+  });
+  expect(armor).toEqual([[[{ kind: "add", to: "ac", amount: 1 }], []], [[{ kind: "add", to: "ac", amount: 2 }], []]]);
+});

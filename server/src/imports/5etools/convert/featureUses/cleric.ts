@@ -1,7 +1,7 @@
 import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import type { UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
+import type { LastingRules, UseTargets } from "shared/domain/dnd5e/useRules.js";
+import { ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -88,14 +88,14 @@ const balm = (): FeatureUse[] => [{
 }];
 
 /** `more`: what Twilight Shroud adds to it. */
-const sanctuary = (key: string, more = "", extra: Pick<FeatureUse, "replaces"> = {}): FeatureUse => ({
+const sanctuary = (key: string, more = "", { changes, ...extra }: Pick<FeatureUse, "replaces"> & Pick<LastingRules, "changes"> = {}): FeatureUse => ({
   key, name: "Twilight Sanctuary", ...channel, ...extra, note: "A creature that ends its turn in the sphere gets one of the two later steps.",
   steps: [
     gives(self, effect),
     { ...gives(one, { kind: "tempHp", amount: { dice: { base: 1, sides: 6 }, plus: [{ of: "classLevel" }] } }), when: ["targetTurnEnd"] },
     { ...gives(one, { kind: "end", conditions: ["charmed", "frightened"], one: true }), when: ["trigger"] },
   ],
-  effect: { duration: minutes(1), ...whileAble, ...remind(`Dim light 30 feet around you.${more}`) },
+  effect: { duration: minutes(1), ...whileAble, ...(changes && { changes }), ...remind(`Dim light 30 feet around you.${more}`) },
 });
 
 const knowledge = (): FeatureUse[] => [onSelf("knowledge", "Knowledge of the Ages", channel, minutes(10), "Proficiency with the skill or tool you chose.")];
@@ -216,7 +216,7 @@ export const cleric: ClassUses = {
     note: "As a Long Rest ends: a nonmagical suit of armor or a Simple or Martial weapon. It lasts until your next Long Rest or your death.",
     steps: [gives(one, effect)],
     effect: { duration: manual, endsWhen: ["sourceDead"], variants: [
-      { key: "armor", name: "Armor", rules: remind("Wearing that armor: +1 to AC.") },
+      { key: "armor", name: "Armor", rules: { ...change(ac(1, { needs: "armor" })), ...remind("Only while that armor is the one worn.") } },
       { key: "weapon", name: "Weapon", rules: remind("With that weapon: +1 to attack and damage rolls.") },
     ] },
   }],
@@ -273,7 +273,7 @@ export const cleric: ClassUses = {
   "subclassFeature:steps of night|cleric|phb|twilight|tce|6|tce": [onSelf("steps", "Steps of Night", own("steps-of-night", "bonus action"), minutes(1),
     "A Fly Speed equal to your walking Speed.", { note: "In Dim Light or Darkness." })],
   "subclassFeature:twilight shroud|cleric|phb|twilight|tce|17|tce": [
-    sanctuary("sanctuary-17", " The Cleric and allies have Half Cover in it: +2 to AC and Dexterity saves.", { replaces: "sanctuary" })],
+    sanctuary("sanctuary-17", " Half Cover: also +2 to Dexterity saves. Allies in it have both, with +2 to AC.", { replaces: "sanctuary", ...change(ac(2, { group: "cover" })) })],
 
   // ─── Discipline ───
   "subclassFeature:atonement|cleric|xphb|discipline|wow|3|wow": [{
