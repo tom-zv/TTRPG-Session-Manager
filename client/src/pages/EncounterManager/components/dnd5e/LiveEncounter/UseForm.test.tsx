@@ -1032,3 +1032,48 @@ test("a spell that deals no damage is offered none by a reason", async () => {
   expect(form.getByRole("textbox", { name: "Healing" })).toBeVisible();
   expect(form.queryByText(/Radiant Soul/)).toBeNull();
 });
+
+test("a later attack shows the number that it rolls, and keeps what helps the spells of its class alone", async () => {
+  const bless: BoardChange = { source: "Bless", id: "effect:bless", rows: [{ kind: "add", to: "attack", amount: { count: 1, sides: 4 } }] };
+  const wand = (amount: number): BoardChange => ({ source: "Wand", id: "effect:wand", rows: [{ kind: "add", to: "attack", amount, only: { with: ["spell"] } }] });
+  const grimoire = { rowId: "book" as never, name: "+1 Arcane Grimoire", quantity: 1, equipped: true, itemId: 12, copy: { attuned: true as const },
+    rules: { category: "wondrous item" as const, requiresAttunement: true as const, castingItem: "grimoire" as const, effects: [{ kind: "add" as const, to: "attack" as const, amount: 1, only: { with: ["spell" as const] } }] } };
+  const { build } = sheet, [source] = build.spellSources;
+  const [wizard] = build.classes.map(entry => ({ ...entry, origin: { ...entry.origin, name: "Wizard", book: "XPHB", catalogId: 1, choices: [] } }));
+  // The same spell again, of a source that the book does nothing for.
+  const twice = (changes: BoardChange[]) => reprojectSheet(changed(...changes), { inventory: [grimoire], build: { ...build, classes: [wizard], spellSources: [source, { ...source, id: "gift" as never, classId: undefined }] } });
+  const facts = async (shown: PcSheet, cast: Parameters<typeof board>[2] = {}) => {
+    board("Giant Hand", 0, cast);
+    table.sheet = shown;
+    const { user, view } = open("phone", false);
+    await user.click(within(await screen.findByRole("group", { name: "Later steps of Giant Hand" })).getByRole("button"));
+    const form = await formOf("Giant Hand");
+    await choose(user, form, "Orc");
+    const head = form.getByText(/^melee.*attack/i).textContent, row = form.getByRole("group", { name: "Orc" }).textContent;
+    await user.click(form.getByRole("button", { name: "Roll d20 for Orc" }));
+    const rolled = form.getByRole("group", { name: "Orc" }).textContent;
+    view.unmount();
+    sessionStorage.clear();
+    return [head, row, rolled].map(text => text!.match(/[+-]\d+(?!d|\d)/)?.[0]);
+  };
+  const [book, gift] = twice([bless]).calculated.spells.filter(row => row.name === "Giant Hand");
+  expect(book.attack).toBe(gift.attack! + 1);
+  expect(await facts(twice([bless]), { cast: { attackOf: "spell:book:Giant Hand" } })).toEqual(["+8", "+8", "+8"]);
+  expect(await facts(twice([bless]), { cast: { attackAdds: 0, attackOf: "spell:gift:Giant Hand" } })).toEqual(["+8", "+8", "+8"]);
+  // A +1 of the cast is a +3 now.
+  expect(await facts(changed(wand(3)), {})).toEqual(["+10", undefined, "+10"]);
+});
+
+test("an attack bonus against one target alone stands on its line, and for the step while all have it", async () => {
+  table.sheet = changed({ source: "Mark", id: "effect:mark", rows: [{ kind: "add", to: "attack", amount: 2, of: "caster" }], on: { id: ORC, name: "Orc" } });
+  const { attack } = sheet.calculated.spells.find(row => row.name === "Scorching Ray")!, [own, more] = [`+${attack}`, `+${attack! + 2}`];
+  const { user } = open("phone");
+  const form = await useSpell(user, "Scorching Ray");
+  const head = () => form.getByText(/^ranged.*attack/i);
+  await choose(user, form, "Orc");
+  expect(head()).toHaveTextContent(more);
+  await choose(user, form, "Goblin");
+  expect(head()).not.toHaveTextContent(/[+]/);
+  expect(form.getByRole("group", { name: "Orc 1" })).toHaveTextContent(more);
+  expect(form.getByRole("group", { name: "Goblin" })).toHaveTextContent(own);
+});

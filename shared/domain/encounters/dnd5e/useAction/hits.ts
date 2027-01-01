@@ -5,8 +5,8 @@ import type { LastingRules, UseStep } from "../../../dnd5e/useRules.js";
 // What changes the attack and the damage of one row of a use: the same question as for an attack on the sheet, with a target.
 
 export type UseHitter = Pick<HitQuestion, "reasons" | "number"> & {
-  /** What the user's own attack bonus says already: a spell's on the sheet holds everything that needs no target. As a number, what it held when it was written down. */
-  told?: true | number;
+  /** What the user's own attack bonus says already: a spell's on the sheet holds everything that needs no target. */
+  told?: true;
   /** Which attack or spell of the sheet it is, for what is on that one alone. */
   id?: string;
   abilities: HitQuestion["attack"]["abilities"];
@@ -36,7 +36,7 @@ export function hitsOfUse(step: UseStep, hitter: UseHitter, { target, ticked, de
   if (!kinds.length) return { attack: { bonus: 0, dice: [], calls: [] }, damage: none };
   const question: HitQuestion = { attack: { id, with: kinds, abilities }, reasons, number, ticked, ...(target !== undefined && { target }) };
   const { total, dice, calls } = attackNumber(0, question);
-  const known = typeof told === "number" ? told : told ? attackNumber(0, { ...question, target: undefined, ticked: undefined }).total : 0;
+  const known = told ? attackNumber(0, { ...question, target: undefined, ticked: undefined }).total : 0;
   const damage = deals.length || step.test?.kind === "attack" && step.results.every(({ kind }) => kind !== "damage") ? damageNumbers(deals.map(({ type }): DamagePart => ({ dice: [], flat: 0, ...(type && { type }) })), question) : none;
   return { attack: { bonus: total - known, dice, calls }, damage: { calls: damage.calls, counts: damage.counts.map((count): UseCount => {
     const { part, type, types } = count, open = [...new Set(deals.flatMap(({ type }) => type ?? []))];

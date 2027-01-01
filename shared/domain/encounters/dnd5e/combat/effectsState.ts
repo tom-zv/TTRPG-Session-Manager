@@ -37,6 +37,8 @@ export interface ActiveUse {
   attack?: number;
   /** How much of `attack` came from what changed attacks then. What changes them now takes its place. */
   attackAdds?: number;
+  /** The spell on its caster's sheet that it was made with. */
+  attackOf?: string;
 }
 
 export interface EffectRecipient {

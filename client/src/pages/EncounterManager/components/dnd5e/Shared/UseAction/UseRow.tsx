@@ -78,7 +78,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   // Darts and other rows of one step are one hit on their target, so they have one ruling.
   const ruled = attack ? rows : same;
   const hits = form.hitsOn(row);
-  const dice: D20 | undefined = form.waits ? undefined : save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack + (hits?.attack.bonus ?? 0), dice: hits?.attack.dice } : undefined);
+  const bonus = attack ? form.attackOn(row) : undefined;
+  const dice: D20 | undefined = form.waits ? undefined : save?.dice ?? (bonus !== undefined ? { bonus, dice: hits?.attack.dice } : undefined);
   const hurts = takesExtra(rules.steps[row.step], outcome);
   const asksWeapon = form.asksWeapon(row);
   const ready = hurts ? form.extrasFor(row) : [], lowered = hurts ? (hits?.damage.counts ?? []).filter(lowers) : [];
@@ -111,7 +112,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
         {attack && isGm && member && <span>AC <ArmorValue ac={member.ac} card={member.armorCard} />{sentAc !== undefined && sentAc !== member.ac && ` now, ${sentAc} when sent`}</span>}
         {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}
-        {!row.rolled && !outcome && dice?.dice?.length ? <span>{attackText(dice.bonus, { dice: [...dice.dice] })}</span> : null}
+        {!row.rolled && !outcome && dice && (dice.dice?.length || attack && form.attackAt(row.step) === undefined) ? <span>{attackText(dice.bonus, { dice: [...dice.dice ?? []] })}</span> : null}
         {save && test?.kind === "save" && test.ability === "dex" && results.some(result => result.kind === "damage" && result.half) && member && <Evasion viewer={form.board.viewer} member={member} />}</div>
       {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>
         {MARKS[test.kind].map(mark => <button key={mark.outcome} type="button" data-mark={mark.outcome} aria-pressed={outcome === mark.outcome}

@@ -14,7 +14,7 @@ import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcCond
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { castingFocus } from "shared/domain/encounters/dnd5e/artificer/casting.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, usableRows, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { attackAddsOf, bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, usableRows, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
@@ -118,15 +118,27 @@ function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals"
     ...(told && { vitals: member.inGrave ? "dead" : status === "stable" ? "dying" : status ?? "up" }) };
 }
 
+/** The spell on the sheet that this is made with. What an effect keeps of it can name the spell alone, and the character can have it twice. */
+function copiesOf({ sheet, reasonsOf = sheet, pick }: FormProps, { owner, attackOf }: BoundUse) {
+  return reasonsOf?.calculated.spells.filter(row => pick.kind === "spell" ? row.sourceId === pick.sourceId && row.id === pick.entryId
+    : pick.kind === "laterStep" && (attackOf !== undefined ? spellAttackId(row.sourceId, row.id) === attackOf : owner?.kind === "spell" && row.spellId === owner.id)) ?? [];
+}
+
+/** A later attack keeps the number of the cast, with what changes that spell on the sheet now in place of what did so then. */
+function attackNow(props: FormProps, bound: BoundUse) {
+  const { attack, attackAdds } = bound;
+  const [adds, other] = attack === undefined || attackAdds === undefined || props.pick.kind !== "laterStep" ? [] : unique(copiesOf(props, bound).map(attackAddsOf));
+  return adds === undefined || other !== undefined ? bound : { ...bound, attack: attack! - attackAdds! + adds };
+}
+
 /** What changes the attacks of whoever acts: a character's sheet says it, and for a creature the board. */
-function hitterOf({ actor, sheet, reasonsOf = sheet, pick }: FormProps, { attack, attackAdds, owner }: BoundUse, isSpell: boolean): UseHitter | undefined {
+function hitterOf(props: FormProps, bound: BoundUse, isSpell: boolean): UseHitter | undefined {
+  const { actor, sheet, reasonsOf = sheet, pick } = props;
   if (reasonsOf) {
-    const { abilities, proficiency, hits, spells } = reasonsOf.calculated;
-    // What an effect keeps of a spell names the spell, and the character can have it twice.
-    const copies = pick.kind === "spell" ? spells.filter(row => row.sourceId === pick.sourceId && row.id === pick.entryId) : pick.kind === "laterStep" && owner?.kind === "spell" ? spells.filter(row => row.spellId === owner.id) : [];
-    const known = unique(copies.flatMap(({ ability }) => ability ?? [])), [copy] = copies;
+    const { abilities, proficiency, hits } = reasonsOf.calculated;
+    const copies = copiesOf(props, bound), known = unique(copies.flatMap(({ ability }) => ability ?? [])), [copy] = copies;
     return { reasons: hits, number: of => of === "proficiency" ? proficiency : of === "classLevel" ? 0 : abilities[of].modifier,
-      abilities: known.length ? known : ABILITY_KEYS, isSpell, ...(copies.length === 1 && { id: spellAttackId(copy.sourceId, copy.id) }), ...(isSpell && attack !== undefined && { told: (pick.kind === "laterStep" ? attackAdds : undefined) ?? true }) };
+      abilities: known.length ? known : ABILITY_KEYS, isSpell, ...(copies.length === 1 && { id: spellAttackId(copy.sourceId, copy.id) }), ...(isSpell && bound.attack !== undefined && { told: true as const }) };
   }
   if (!actor.hits?.length) return undefined;
   const text = pick.kind === "creatureAction" ? usableRows(actor).find(row => row.section === pick.section && row.name === pick.name)?.description : undefined;
@@ -178,7 +190,7 @@ export function useForm(props: FormProps) {
   const waits = !!bound && !!ungivenIssue(bound, unanswered);
   const choice = variantsOf(partOf(rules, -1));
   const base: UseIntent = { ...unanswered, effect: rules.effect ? { kind: "own", ...(choice && stored.variant !== undefined && { variant: stored.variant }) } : null };
-  const scale: BoundUse = bound ?? { name: "", rules, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: null };
+  const scale: BoundUse = bound ? attackNow(props, bound) : { name: "", rules, level: 0, castLevel: 0, characterLevel: 0, modifier: 0, concentration: false, command: null, spends: null };
   /** What it takes of the turn: as printed until somebody says otherwise. */
   const takes = stored.spends === undefined ? scale.spends : stored.spends;
 
@@ -210,6 +222,13 @@ export function useForm(props: FormProps) {
     return [{ result: at, type: own?.damageType ?? use.totals[totalKey(row.step, at)]?.damageType ?? (result.damageTypes.length === 1 ? result.damageTypes[0] : undefined) }];
   });
   const hitsOn = (row: RowDraft, ticked = tickedOf(row)) => hitter && hitsOfUse(rules.steps[row.step], hitter, { target: row.target, ticked, deals: dealsOn(row) });
+  /** The attack bonus against one target as it is rolled, dice aside. */
+  const attackOn = (row: RowDraft) => scale.attack === undefined ? undefined : scale.attack + (hitsOn(row)?.attack.bonus ?? 0);
+  /** The same for a whole step, as long as it is one number for everybody. */
+  const attackAt = (step: number) => {
+    const all = unique(use.rows.filter(row => row.step === step).map(attackOn));
+    return all.length > 1 ? undefined : all.length ? all[0] : scale.attack === undefined ? undefined : scale.attack + (hitter ? hitsOfUse(rules.steps[step], hitter, { deals: [] }).attack.bonus : 0);
+  };
   /** Every line that the reasons have for a row, whatever it gets and whatever type is chosen. */
   const namedFor = ({ step, target }: RowDraft) => {
     const { counts, calls } = (hitter && hitsOfUse(rules.steps[step], hitter, { target, deals: rules.steps[step].results.flatMap((result, at): DealtResult[] =>
@@ -425,7 +444,7 @@ export function useForm(props: FormProps) {
       ?? ([...unique(holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held)))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
     addedIndex: addedStep(rules),
-    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, dealsOn, hitsOn, extrasFor, asksWeapon, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
+    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, dealsOn, hitsOn, attackOn, attackAt, extrasFor, asksWeapon, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
     mayMark: (row: RowDraft) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), outcome: "landed" }] }),
     mayOverrule: (row: RowDraft, result: number) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), results: [{ result, applies: true }] }] }),
     rulingOf: (row: RowDraft) => ruled.rowRuling(filledIn.rowDrafts.indexOf(row)),

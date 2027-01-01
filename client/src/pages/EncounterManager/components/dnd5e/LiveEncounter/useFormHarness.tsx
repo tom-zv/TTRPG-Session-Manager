@@ -17,7 +17,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { inThisTurn, spend } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
-import { activeUse, spellUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { activeUse, spellUse, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
@@ -147,7 +147,7 @@ export function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<
 }
 
 /** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`, and spent `spent` since her turn began, or with `thisTurn` in the one being played. `onSheet`: a condition her sheet brought. */
-export function board(held?: string, tempHp = 0, { raging, conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false, onSheet, drained = [] }: { /** What the Orc used of its stat block, or a mark and what it went on. */ drained?: (string | [string, string])[]; raging?: number; onSheet?: string; thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
+export function board(held?: string, tempHp = 0, { raging, conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false, onSheet, drained = [], cast = {} }: { /** What the held spell keeps of its cast, where that is another. */ cast?: Partial<BoundUse>; /** What the Orc used of its stat block, or a mark and what it went on. */ drained?: (string | [string, string])[]; raging?: number; onSheet?: string; thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
   const encounterState = state(3, { id: 7, version: 41, currentTurn: turn - PC, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
     entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
       entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
@@ -163,7 +163,7 @@ export function board(held?: string, tempHp = 0, { raging, conditions = [], buri
     encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, {
       type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true },
       ...(held in CASTS && { active: activeUse({ name: held, ...spellUse(spellOf(held), 4), level: CASTS[held].level, castLevel: 4, characterLevel: 7,
-        modifier: 4, dc: 15, attack: 8, attackAdds: 1, concentration: true, command: null, spends: null }) }) })!;
+        modifier: 4, dc: 15, attack: 8, attackAdds: 1, concentration: true, command: null, spends: null, ...cast }) }) })!;
   }
   if (ended) {
     const roster = rosterState(encounterState), before = encounterState.effects!, [{ id: applicationId, revision }] = before.applications;
