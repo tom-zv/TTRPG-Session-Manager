@@ -20,6 +20,7 @@ export function Tireless({ poolId }: { poolId: PcPoolId }) {
   if (!pool || !canRun(context, bound ? "spendPool" : "tireless")) return null;
   const { build, play, inventory } = sheet.revisions;
   return <>
+    {bound && <span className={styles.header}>Choose Use → Tireless on the combat board to spend a use, mark your action and gain temporary HP.</span>}
     <Button className={styles.convert} size="sm" variant="ghost" aria-haspopup="dialog" disabled={!pool.current || locked}
       onClick={() => setOpen(true)}>{bound ? "Roll Tireless" : "Use Tireless"}</Button>
     {open && <TirelessRoll key={`${build}-${play}-${inventory}-${bound}`} poolId={poolId} close={() => setOpen(false)} />}
@@ -51,7 +52,7 @@ function TirelessRoll({ poolId, close }: { poolId: PcPoolId; close: () => void }
         <Button onClick={() => change(rollDie?.(8) ?? Math.floor(Math.random() * 8) + 1)}>Roll d8</Button>
       </div>
       {amount !== undefined && <output>{amount} temporary HP</output>}
-      {bound ? <p>Spend one use on your sheet and apply the temporary HP on the combat board.</p> :
+      {bound ? <p>If Use → Tireless is unavailable on the combat board, spend one use on your sheet, then mark your action and apply the temporary HP on the board.</p> :
         current > 0 && amount !== undefined && <TempHpPicker recipient="You" current={current} grant={amount} value={choice} change={setChoice} />}
       <div className={styles.useInline}>
         {!bound && <Button variant="primary" disabled={command.locked || amount === undefined || current > 0 && !choice}

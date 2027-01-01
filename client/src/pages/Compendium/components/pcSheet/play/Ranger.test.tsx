@@ -201,9 +201,11 @@ test("bound quick sheet rolls without writing vitals and cannot rest", async () 
   const base = rangerFixture();
   const sheet = reprojectSheet(base, { ranger: base.ranger, context: boundNeris.context });
   const { recorder } = renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet, rollDie: () => 5 });
+  expect(screen.getByText(/Use.*combat board.*action.*temporary HP/)).toBeVisible();
   await user.click(button("Roll Tireless"));
   await user.click(button("Roll d8"));
-  expect(screen.getByText(/on the combat board/)).toBeVisible();
+  expect(screen.getByText(/If Use.*spend.*board/)).toBeVisible();
+  expect(screen.getByText("8 temporary HP")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Spend 1 use" })).toBeNull();
   expect(recorder.runs).toEqual([]);
   expect(previewRest(sheet, { kind: "short", completed: true }).ok).toBe(false);
