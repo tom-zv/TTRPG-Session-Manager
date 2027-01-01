@@ -44,6 +44,17 @@ test("finished levels show each increase in the Soul Fragments maximum once", ()
   expect(gains(17)).toEqual(["Soul Fragments 4 → 5"]);
 });
 
+test("a class counter is not named again on the level whose feature brings it", () => {
+  const classId = "cleric" as PcClassId, pool = "channel" as PcManualPoolId;
+  const sheet = reprojectSheet(newPc, { build: { ...newPc.build,
+    classes: [{ id: classId, origin: { name: "Cleric", catalogId: 41, choices: [] }, level: 6, hitDie: 8 }],
+    features: [{ id: "channel-divinity" as PcFeatureId, classId, acquiredAtLevel: 2, source: { name: "Channel Divinity", catalogId: 42 }, name: "Channel Divinity", category: "class", paragraphs: [], choices: [], poolIds: [pool] }],
+    pools: [{ id: pool, label: "Channel Divinity", source: { name: "Cleric", catalogId: 41 }, recovery: [], capacity: 0,
+      scaling: { kind: "table", by: "classLevel", classId, table: Array.from({ length: 20 }, (_, level) => level < 1 ? 0 : level < 5 ? 2 : 3) } }],
+  } });
+  expect([2, 6].map(level => levelGains(sheet, classId, level, level))).toEqual([[], ["Channel Divinity 2 → 3"]]);
+});
+
 test("Healing Light Dice first grow after the feature is acquired, even with a different counter name", () => {
   const classId = "warlock" as PcClassId;
   const source = { name: "Healing Light", catalogId: 37 };

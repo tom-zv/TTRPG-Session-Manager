@@ -82,11 +82,14 @@ export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: numbe
   const after = calculate(afterBuild);
   const beforeBuild = { ...at(classLevel - 1), proficiencyOverride: after.proficiency };
   const before = classNumbers(classId, calculate(beforeBuild), beforeBuild, earlier);
+  // The feature that brings a counter on this level is listed by name already.
+  const brought = new Set(then.features.filter(feature => history && "previous" in history ? !earlier.features.some(held => held.id === feature.id)
+    : (history?.awardLevels.get(feature.id) ?? feature.acquiredAtLevel) === characterLevel).flatMap(feature => feature.poolIds ?? []).map(id => `pool:${id}`));
   const changed = new Map<string, string[]>();
   for (const [key, { label, value }] of classNumbers(classId, after, afterBuild, earlier)) {
     // A counter the lower level did not have yet (a first slot of a new level) was at none.
     const was = before.get(key)?.value ?? (key.startsWith("pool:") ? "0" : undefined);
-    if (was === value) continue;
+    if (was === value || was === "0" && brought.has(key)) continue;
     // Entries that show one number (a die every maneuver rolls) are named together.
     const change = was === undefined ? value : `${was} → ${value}`;
     changed.set(change, [...new Set([...changed.get(change) ?? [], label])]);
