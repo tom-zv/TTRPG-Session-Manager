@@ -13,7 +13,7 @@ const entity: DnD5eEntityDetails = {
   speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
   resistances: [{ damageType: "cold", conditionNote: "while raging" }],
 };
-const wizard: PcClass = { id: "w" as PcClass["id"], origin: { name: "Wizard" }, level: 5, hitDie: 6, spellcasting: "full" };
+const wizard: PcClass = { id: "w" as PcClass["id"], origin: { name: "Wizard" }, level: 5, hitDie: 6, rules: { spellcasting: { progression: "full", preparation: "prepared", ability: "int" } } };
 
 /** A build that derives its Armor Class. */
 const derived: PcBuild = { ...initialPcBuild(entity), classes: [wizard], armor: { options: [], manual: null } };

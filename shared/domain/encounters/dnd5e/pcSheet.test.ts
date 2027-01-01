@@ -209,7 +209,7 @@ describe("PC sheet projection", () => {
     ["Fighter", 5, "third", 2, [3]],
   ] as const)("uses the 2024 multiclass rule for %s %d plus Wizard 1", (name, level, progression, effective, slots) => {
     const multiclass = pcClass(name, level, progression);
-    const wizard = pcClass("Wizard", 1, "full");
+    const wizard = { ...pcClass("Wizard", 1), rulesClass: "wizard" as const };
     const sheet = project({
       ...initialPcBuild(entity), classes: [multiclass, wizard],
       spellSources: [{
@@ -308,7 +308,7 @@ describe("PC sheet projection", () => {
   });
 
   test("a class-level reduction drops ineligible preparations and keeps eligible spells", () => {
-    const wizard = pcClass("Wizard", 1, "full");
+    const wizard = { ...pcClass("Wizard", 1), rulesClass: "wizard" as const };
     const shield = "shield" as PcSpellId;
     const mistyStep = "misty-step" as PcSpellId;
     const build: PcBuild = {

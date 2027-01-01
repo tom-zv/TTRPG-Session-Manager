@@ -21,8 +21,8 @@ const entity: DnD5eEntityDetails = {
   speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
 };
 
-const wizard: PcClass = { id: "w" as PcClass["id"], origin: { name: "Wizard" }, level: 4, hitDie: 6, spellcasting: "full" };
-const warlock: PcClass = { id: "p" as PcClass["id"], origin: { name: "Warlock" }, level: 2, hitDie: 8, spellcasting: "pact" };
+const wizard: PcClass = { id: "w" as PcClass["id"], origin: { name: "Wizard" }, level: 4, hitDie: 6, rulesClass: "wizard", spellcasting: "full" };
+const warlock: PcClass = { id: "p" as PcClass["id"], origin: { name: "Warlock" }, level: 2, hitDie: 8, rulesClass: "warlock", spellcasting: "pact" };
 const ward = "ward" as PcManualPoolId;
 const focus = "focus" as PcManualPoolId;
 const wizardSource = "book" as PcSpellSourceId;
@@ -1418,7 +1418,7 @@ describe("optional combat recovery", () => {
 describe("optional short-rest recovery", () => {
   const points = "points" as PcManualPoolId, use = "restoration" as PcManualPoolId;
   function sorcerer(level: number, used: number, extra: PcRecoveryRule[] = []) {
-    const owner = { ...wizard, origin: { name: "Sorcerer" }, level };
+    const owner = { ...wizard, rulesClass: "sorcerer" as const, origin: { name: "Sorcerer" }, level };
     return projection(["rest"], {
       currentHp: 10, play: { ...initialPcPlayState(), spent: { [points]: used } },
       build: { ...initialPcBuild(entity), classes: [owner, warlock], pools: [

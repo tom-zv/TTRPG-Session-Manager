@@ -47,9 +47,10 @@ describe("refreshing an origin", () => {
     expect(refreshed).not.toHaveProperty("sourceParagraphs");
   });
 
-  test("an older Fighter that casts through its subclass's name keeps casting", () => {
+  test("refreshing Fighter keeps its subclass casting snapshot", () => {
     const fighter = option(60, "class", "Fighter", { metadata: { hitDie: { count: 1, faces: 10 } } });
-    const build = withClass(classOf({ origin: { name: "Fighter", catalogId: 60, choices: [] }, subclass: { name: "Eldritch Knight" } }));
+    const build = withClass(classOf({ origin: { name: "Fighter", catalogId: 60, choices: [] }, subclass: { name: "Eldritch Knight" },
+      rules: { subclassSpellcasting: { progression: "third", preparation: "known", ability: "int" } } }));
     const refreshed = refreshPcOrigin(build, `class:${ID}`, fighter)!;
     expect(calculatePcSheet(entity, refreshed, initialPcPlayState()).effectiveCasterLevel).toBe(1);
   });
@@ -82,7 +83,7 @@ describe("a feature and a spell that use a built-in pool the change takes away",
     hitDie: { count: 1, faces: 6 }, spellcasting: { ability: "int", progression: "full", preparation: "prepared" },
   } });
   const uses = `arcane-recovery:${ID}` as const;
-  const build = withClass(classOf({ origin: { name: "Wizard", catalogId: 70, choices: [] }, hitDie: 6 }), {
+  const build = withClass(classOf({ origin: { name: "Wizard", catalogId: 70, choices: [] }, rulesClass: "wizard", hitDie: 6 }), {
     features: [{ id: "recovery" as PcFeatureId, name: "Arcane Recovery", source: { name: "Wizard" }, category: "class", choices: [], paragraphs: [],
       poolIds: [uses, "slot:1", "own" as PcManualPoolId] }],
     pools: [{ id: "own" as PcManualPoolId, label: "Own", capacity: 1, source: { name: "House rule" }, recovery: [] }],

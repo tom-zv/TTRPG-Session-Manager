@@ -657,7 +657,7 @@ describe("a feat's spell packages are one question answered by ID (12)", () => {
     const manualSpell = { id: "spell-manual" as PcSpellId, name: "Magic Missile", source: "XPHB", spellId: 103, level: 1, availability: "preparable" as const };
     const wizardAt = (choices: PcFeatureChoice[], spells: PcSpell[]): PcBuild => ({
       ...emptyCaster.build,
-      classes: [{ id: wizard, origin: { name: "Wizard", catalogId: 1700, choices: [] }, subclass: { name: "Pickyborn", catalogId: subclass.id, choices }, level: 3, hitDie: 6 }],
+      classes: [{ id: wizard, origin: { name: "Wizard", catalogId: 1700, choices: [] }, subclass: { name: "Pickyborn", catalogId: subclass.id, choices }, level: 3, hitDie: 6, rulesClass: "wizard" }],
       spellSources: [{ id: "wizard-spells" as PcSpellSourceId, origin: { name: "Wizard", catalogId: 1700, choices: [] }, classId: wizard, spells }],
     });
     const asked = (build: PcBuild) => openDecisions(build, emptyCaster.entity, known).decisions.flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : []);

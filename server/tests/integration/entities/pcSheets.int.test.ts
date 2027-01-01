@@ -30,7 +30,7 @@ const pcInput = (name: string) => ({
 
 const wizard = (build: PcBuild, level = 3): PcBuild => ({
   ...build, startingClassId: WIZARD, levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: WIZARD, spells: [] })),
-  classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6 }],
+  classes: [{ id: WIZARD, origin: { name: 'Wizard' }, level, hitDie: 6, rulesClass: 'wizard' }],
 });
 
 async function listOption(id: number, campaignId: number, hidden = false) {

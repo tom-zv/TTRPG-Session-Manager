@@ -91,7 +91,7 @@ describe("a class's acquire plan", () => {
     } });
     const old: PcSpellSource = { id: "old" as PcSpellSourceId, origin: { name: "Cleric" }, ability: "wis", spells: ["Bless", "Cure Wounds"]
       .map(name => ({ id: name as PcSpellId, name, level: 1, availability: "preparable" })) };
-    const build = withClass(classOf({ origin: { name: "Cleric" }, level: 5, subclass: { name: "Life Domain", catalogId: 21, choices: [] } }), { spellSources: [old] });
+    const build = withClass(classOf({ origin: { name: "Cleric" }, rulesClass: "cleric", level: 5, subclass: { name: "Life Domain", catalogId: 21, choices: [] } }), { spellSources: [old] });
     expect(fresh(life, build, { classId: ID }).map(line => line.label)).toEqual(["Aid"]);
 
     const acquired = acquire(life, build, { classId: ID }).build;
@@ -99,16 +99,16 @@ describe("a class's acquire plan", () => {
     expect(acquire(life, acquired, { classId: ID }).build).toEqual(acquired);
   });
 
-  test("a subclass's casting reaches a class that does not cast, and never replaces the spell slots of an older Wizard", () => {
+  test("a subclass's casting reaches a class that does not cast, and never replaces the spell slots of an explicit Wizard override", () => {
     const stonebound = option(20, "subclass", "Stonebound", { metadata: { spellcasting: { ability: "int", progression: "third", preparation: "known" } } });
     const subclass = { name: "Stonebound", catalogId: 20, choices: [] };
-    const slots = (name: string) => {
-      const build = withClass(classOf({ origin: { name }, subclass }));
+    const slots = (rulesClass: "fighter" | "wizard") => {
+      const build = withClass(classOf({ origin: { name: "Guard" }, rulesClass, subclass }));
       return calculatePcSheet(entity, acquire(stonebound, build, { classId: ID }).build, initialPcPlayState()).pools
         .filter(pool => pool.kind === "slot").map(pool => pool.capacity);
     };
-    expect(slots("Fighter")).toEqual([2]);
-    expect(slots("Wizard")).toEqual([4, 2]);
+    expect(slots("fighter")).toEqual([2]);
+    expect(slots("wizard")).toEqual([4, 2]);
   });
 });
 

@@ -412,7 +412,7 @@ test("rest refreshes staged carry in the applied events, then damage and slot sp
   await asToken(f.http.put(f.path(f.home.id, "/build")), f.gm.token)
     .send({ expectedRevision: 0, build: { ...initial.build, startingClassId: wizard,
       levels: [1, 2, 3].map(level => ({ level, classId: wizard, spells: [] })),
-      classes: [{ id: wizard, origin: { name: "Wizard" }, level: 3, hitDie: 6 }] } }).expect(200);
+      classes: [{ id: wizard, origin: { name: "Wizard" }, level: 3, hitDie: 6, rules: { spellcasting: { progression: "full", preparation: "prepared" } } }] } }).expect(200);
   await f.command({ kind: "setHp", hp: 12, expected: (await f.read()).revisions }).expect(200);
   await f.command({ kind: "setTempHp", hp: 4, expected: (await f.read()).revisions }).expect(200);
   await f.command({ kind: "setConditions", conditions: [poison], expected: (await f.read()).revisions }).expect(200);
