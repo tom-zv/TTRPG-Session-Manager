@@ -514,7 +514,7 @@ test("a second spend is a warning and is recorded, and only one that did not kno
   // The sender may say that it took something else, or nothing.
   await t.accept(t.cast("stride", { spends: await taking(t, "reaction") }));
   await t.accept(t.cast("stride"));
-  expect(await marks(t)).toEqual([["bonus", "Second Wind"], ["bonus", "swift"], ["reaction", "stride"]]);
+  expect(await marks(t)).toEqual([["bonus", "Second Wind"], ["bonus", "swift"], ["reaction", "stride"], ["met", undefined]]);
 });
 
 test("a feature's use marks its bonus action with its name, a second one is warned of and recorded, and Undo returns counter, effect and mark together", async () => {

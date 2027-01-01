@@ -31,6 +31,7 @@ export interface ActiveUse {
   /** The spell's own level. Zero for a cantrip and anything that is no spell. */
   level: number;
   castLevel: number;
+  paidLevel?: number;
   characterLevel: number;
   modifier: number;
   dc?: number;

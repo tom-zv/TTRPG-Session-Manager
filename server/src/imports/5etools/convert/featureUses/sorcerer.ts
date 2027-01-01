@@ -129,11 +129,11 @@ const OLD_SURGE: FeatureUse[] = [
 ];
 
 /** Only the revised printings change a cast. A legacy option keeps its own instructions and price. */
-const metamagic = (name: string, price: number | "level", note: string, takes?: "bonus action"): FeatureUse[] => [{
+const metamagic = (name: string, price: number | "level", note: string, action?: "bonus action" | "twin" | "extend" | "transmute"): FeatureUse[] => [{
   key: name.toLowerCase(), name: name + " Spell", steps: [], note,
-  onCast: { group: "metamagic", ...((name === "Empowered" || name === "Seeking") && { beside: true }), ...(takes && { takes }) },
+  onCast: { group: "metamagic", ...((name === "Empowered" || name === "Seeking") && { beside: true }), ...(action === "bonus action" ? { takes: action } : action && { change: action }) },
   cost: { pool: "sorcery-points", ...price === "level" ? { per: { level: 1 } } : { amount: price } },
-  ...(takes && { limit: "turn" }),
+  ...(action === "bonus action" && { limit: "turn" }),
 }];
 
 const distant = "Double a range of at least 5 feet. Touch reaches 30 feet. Self stays Self.";
@@ -149,7 +149,7 @@ export const sorcerer: ClassUses = {
   "optionalFeature:distant spell|phb": metamagic("Distant", 1, distant),
   "optionalFeature:empowered spell|xphb": metamagic("Empowered", 1, empowered),
   "optionalFeature:empowered spell|phb": metamagic("Empowered", 1, empowered),
-  "optionalFeature:extended spell|xphb": metamagic("Extended", 1, "Double a duration of at least a minute, up to 24 hours. Advantage on saves to maintain this spell’s Concentration."),
+  "optionalFeature:extended spell|xphb": metamagic("Extended", 1, "Double a duration of at least a minute, up to 24 hours. Advantage on saves to maintain this spell’s Concentration.", "extend"),
   "optionalFeature:extended spell|phb": metamagic("Extended", 1, "Double a duration of at least a minute, up to 24 hours."),
   "optionalFeature:heightened spell|xphb": metamagic("Heightened", 2, "Choose one target now. It has Disadvantage on every save against this casting."),
   "optionalFeature:heightened spell|phb": metamagic("Heightened", 3, "One target has Disadvantage on its first save against this casting."),
@@ -159,9 +159,9 @@ export const sorcerer: ClassUses = {
   "optionalFeature:seeking spell|tce": metamagic("Seeking", 2, seeking),
   "optionalFeature:subtle spell|xphb": metamagic("Subtle", 1, "Only costly or consumed materials are needed. No words or gestures."),
   "optionalFeature:subtle spell|phb": metamagic("Subtle", 1, "No words or gestures. Materials still apply."),
-  "optionalFeature:transmuted spell|xphb": metamagic("Transmuted", 1, transmuted),
+  "optionalFeature:transmuted spell|xphb": metamagic("Transmuted", 1, transmuted, "transmute"),
   "optionalFeature:transmuted spell|tce": metamagic("Transmuted", 1, transmuted),
-  "optionalFeature:twinned spell|xphb": metamagic("Twinned", 1, "For a spell that gains a creature at a higher level. Resolve one level higher for the same slot."),
+  "optionalFeature:twinned spell|xphb": metamagic("Twinned", 1, "For a spell that gains a creature at a higher level. Resolve one level higher for the same slot.", "twin"),
   "optionalFeature:twinned spell|phb": metamagic("Twinned", "level", "Choose a second creature in range for a single-target spell. Self does not qualify."),
   "subclassFeature:bend luck|sorcerer|phb|wild|phb|6|phb": [
     spend("bend-luck", "Bend Luck", "sorcery-points", "reaction", "Just after another creature you see rolls a check, save or attack, add or subtract 1d4.", 2),

@@ -1,3 +1,6 @@
+import { useSpell } from "../../../api/query/useSpellQueries.js";
+import type { Spell } from "shared/domain/dnd5e/spell.js";
+import { spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
 import { CastTicks, optionCost } from "./CastTicks.js";
 import { castOptionsOf, selectedOptions } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { quickenedWarning, QUICKENED } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -125,7 +128,19 @@ type CastPopoverProps = {
  * The spell's name opens its full rules. The granting source's attack and DC stay the same whichever
  * pool pays (design §4).
  */
-export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: CastPopoverProps) {
+export function CastPopover(props: CastPopoverProps) {
+  const { sheet } = usePcSheetAdapter();
+  const spell = sheet.calculated.spells.find(entry => entry.sourceId === props.sourceId && entry.id === props.spellId);
+  return spell?.spellId && castOptionsOf(sheet, spell, spell.level).some(row => row.rule.change)
+    ? <WithSpell {...props} id={spell.spellId} /> : <CastChoicesPanel {...props} />;
+}
+
+function WithSpell({ id, ...props }: CastPopoverProps & { id: number }) {
+  const { data } = useSpell(id);
+  return <CastChoicesPanel {...props} printed={data} />;
+}
+
+function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printed }: CastPopoverProps & { printed?: Spell | null }) {
   const { sheet, context, inGrave, owner, reactions, markBoard, retired: tellRetired } = usePcSheetAdapter();
   const command = useCommand();
   // A reaction of a running fight is paid, marked and recorded by the board. Any other cast stays the sheet's.
@@ -198,7 +213,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const base = chosenCasting(spell, chosen, { catalog });
   const available = pcCastChoices(sheet, sourceId, spellId, base, { ...chosen, ...(winter?.preview && { winter: winter.preview }) });
   const paymentChoice = available.find(row => paymentKey(row.payment) === method) ?? available[0];
-  const ticks = castOptionsOf(sheet, spell, paymentChoice?.castLevel ?? spell.level);
+  const level = paymentChoice?.castLevel ?? spell.level;
+  const ticks = spellOptions(castOptionsOf(sheet, spell, level), printed, level, paymentChoice && castTermsOf(spell, paymentChoice.payment, base)?.brief);
   const options = ticks.length && paymentChoice ? [paymentChoice] : available;
   const { selected } = selectedOptions(ticks, picks);
   const rules = paymentChoice ? optionTerms(spell, paymentChoice, selected, base) : base;

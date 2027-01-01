@@ -1,3 +1,4 @@
+import { TRANSMUTABLE } from "../../../../DTO/pcSheets/types.js";
 import { STANDARD_CONDITIONS } from "../../../dnd5e/effects/conditionRules.js";
 import { STAT_CHANGE_LIMITS } from "../../../dnd5e/statChange.js";
 import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
@@ -22,7 +23,8 @@ const pick = { applicationId: id, recipientId: id, revision: id };
 const typed = { damageType: nullable(damageType), amount };
 
 const record = object({ id: whole(1, ID), revision: whole(1, ID) });
-export const castOptionPicks = list(object({ featureId: text(200), use: text(64), option: record, poolId: optional(text(200)) }), 1, 20);
+export const castOptionPicks = list(object({ featureId: text(200), use: text(64), option: record, poolId: optional(text(200)),
+  swap: optional(object({ from: oneOf(...TRANSMUTABLE), to: oneOf(...TRANSMUTABLE) })) }), 1, 20);
 const itemRecord = object({ id: whole(1, ID), revision: whole(1, ID), family: optional(record) });
 const source = variants("kind", {
   spell: object({ kind: oneOf("spell"), sourceId: text(200), entryId: text(200), with: optional(castOptionPicks), spell: nullable(record) }),

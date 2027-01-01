@@ -177,7 +177,7 @@ export function amountsChanged(sent: UseIntent, applied: UseIntent) {
   return sent.added.some(row => typedOver(addedLike(sent, row), addedLike(applied, row)));
 }
 
-function labelOf({ name, owner, options, rules, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {
+function labelOf({ name, owner, options, rules, castLevel: effective, paidLevel: castLevel = effective, level }: BoundUse, { effect, payment, source }: UseIntent) {
   const variant = effect?.kind === "own" ? rules.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
   const later = source.kind === "laterStep" && momentName(source.moment, owner?.kind);
   const slot = castLevel > 0 && (castLevel > level || later || (payment.kind === "cast" && payment.casting.kind === "slot"));

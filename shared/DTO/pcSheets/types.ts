@@ -881,7 +881,11 @@ export interface PcSheetContext {
 export type PcSpecialFeatureFamily = "maneuver" | "invocation" | "metamagic";
 
 /** A held cast option as it was read. The server determines the price. */
+export const TRANSMUTABLE = ["acid", "cold", "fire", "lightning", "poison", "thunder"] as const;
+export type Transmutable = typeof TRANSMUTABLE[number];
+
 export interface PcCastOption {
+  swap?: { from: Transmutable; to: Transmutable };
   featureId: PcFeatureId;
   use: string;
   option: { id: number; revision: number };

@@ -1,3 +1,4 @@
+import { spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
 import { castOptionsOf } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { useEffect, useRef, useState } from "react";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
@@ -206,7 +207,7 @@ export function useForm(props: FormProps) {
   const { limit } = scale, turnMember = board.roster && inThisTurn(board.roster, actor);
 
   const castOptions = sheet && spell && payment.kind === "cast" ? {
-    choices: castOptionsOf(sheet, spell, paidLevel ?? spell.level), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
+    choices: spellOptions(castOptionsOf(sheet, spell, paidLevel ?? spell.level), props.records.spell, paidLevel ?? spell.level, bound?.brief), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
   } : undefined;
   const quickWarning = turnMember && isSpell && !later && bound?.command
     ? quickenedWarning(spellTurn(board, turnMember), bound.level, limit === QUICKENED) : undefined;

@@ -1,3 +1,5 @@
+import { castOptionsOf } from "./castOptions.js";
+import { extended, spellOptions } from "./spellOptions.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
@@ -465,4 +467,45 @@ test("a cast and its options pay together, including a spell paid from the same 
   expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, change: { play: { spent: { points: 5, adept: 2 } } } });
   expect(cast(split, true)).toMatchObject({ ok: true, use: { command: null, spends: null } });
   expect(cast(split, true)).not.toHaveProperty("use.limit");
+});
+
+test("a higher effect level, longer clock and one substituted type last for every later step at the original price", () => {
+  const sheet = pcCastingFixture("shadow");
+  const grant = sheet.build.spellSources[0].spells[0];
+  delete grant.binding;
+  grant.withSlot = true;
+  sheet.calculated = calculatePcSheetPreview(sheet);
+  const [copy] = sheet.calculated.spells;
+  const featureId = sheet.build.features[0].id, option = { id: 20, revision: 1 };
+  const changes = ["twin", "extend", "transmute"] as const;
+  sheet.featureCatalog = { 20: { kind: "optionalFeature", revision: 1, origin: "imported", uses: changes.map(change => ({
+    key: change, name: change, onCast: { group: "metamagic", change }, steps: [], cost: { pool: "sorcery-points", amount: 1 },
+  })) } };
+  const known = { id: 8, revision: 3 };
+  copy.spellId = known.id;
+  const printed = { ...known, name: copy.name, level: 2, damageTypes: ["fire", "cold"], cast: {
+    effect: { duration: { kind: "minutes", count: 480, anchor: "source", boundary: "start" } },
+    steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 } }, test: null,
+      when: ["cast", "enters"], results: [{ kind: "damage", on: "always", amount: { dice: { base: 2, sides: 6, perLevel: 1 } }, damageTypes: ["fire", "cold"] }] }],
+  } } as unknown as Spell;
+  const choices = castOptionsOf(sheet, copy, 2);
+  expect(spellOptions(choices, printed, 2).find(row => row.rule.change === "transmute")?.types).toEqual(["cold", "fire"]);
+  const darts = structuredClone(printed);
+  darts.cast.steps[0].targets = { who: "creatures", count: { base: 3, perLevel: 1 }, repeat: true };
+  expect(spellOptions(choices, darts, 2).some(row => row.rule.change === "twin")).toBe(false);
+  const picks = changes.map(use => ({ featureId, option, use, ...(use === "transmute" && { swap: { from: "fire", to: "acid" } as const }) }));
+  const cast = intent(sheet, { kind: "cast", casting: { kind: "slot", poolId: "slot:2" } }, {
+    source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: known, with: picks },
+  });
+  const bound = bindUse(sheet, cast, { spell: printed });
+  if (!bound.ok || !bound.use.command) throw new Error(JSON.stringify(bound));
+  expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, cast: { castLevel: 2 }, change: { play: { spent: { points: 3, "slot:2": 1 } } } });
+  const active = activeUse(bound.use);
+  expect(active).toMatchObject({ castLevel: 3, paidLevel: 2, rules: { effect: { duration: { count: 960 } } } });
+  const next = bindLaterStep({ active, source: actor.instanceId }, { ...cast, payment: { kind: "none" }, source: { kind: "laterStep", moment: "enters" } as never });
+  expect(next).toMatchObject({ ok: true, use: { castLevel: 3, paidLevel: 2, command: null, rules: { steps: [{ results: [{ damageTypes: ["acid", "cold"] }] }] } } });
+  expect(printed.cast.steps[0].results[0]).toMatchObject({ damageTypes: ["fire", "cold"] });
+  const duration = { kind: "minutes", count: 800, anchor: "source", boundary: "start" } as const;
+  expect(extended(duration)).toMatchObject({ count: 1440 });
+  expect(extended({ ...duration, kind: "rounds", count: 9 })).toMatchObject({ count: 9 });
 });

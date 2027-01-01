@@ -1,3 +1,4 @@
+import { changedRules, effectiveLevel } from "./spellOptions.js";
 import { activeFeatures, chosenUse, heldUses, type HeldSheet, type HeldUse } from "./heldUses.js";
 export { heldUses, type HeldUse } from "./heldUses.js";
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
@@ -66,6 +67,8 @@ export interface BoundUse extends UseScale {
   /** The cast spends a spell slot, of which the character's rules allow one a turn. */
   turnSlot?: true;
   options?: SelectedOption[];
+  /** The slot paid where the spell takes effect at a different level. */
+  paidLevel?: number;
   /** What a creature's spell marks as used on the board. Absent for one that costs nothing, or that was marked before. */
   counter?: UseCounter;
   /** The numbers that the stat block leaves out, to be typed. */
@@ -179,10 +182,12 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   const { casting, castLevel, command, turnSlot, options } = paid;
   const printed = source.spell && spell ? spell : undefined;
   const timing = optionTerms(copy, { payment: casting, castLevel }, options, { printed });
+  const effective = effectiveLevel(printed, castLevel, options);
   const terms = castTermsOf(copy, casting, timing), limit = options?.find(choice => choice.limit)?.limit;
+  const cast = onTerms(printed && spellUse(printed, effective), terms, !!copy.details?.concentration);
   return { ok: true, use: {
-    name: copy.name, command, ...onTerms(printed && spellUse(printed, castLevel), terms, !!copy.details?.concentration),
-    level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
+    name: copy.name, command, ...cast, rules: changedRules(cast.rules, options),
+    level: copy.level, castLevel: effective, ...(effective !== castLevel && { paidLevel: castLevel }), characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy), attackOf: spellAttackId(copy.sourceId, copy.id) }),
     spends: command && pcCastTiming(copy, { payment: casting, castLevel }, timing).spends,
     ...(options && { options }), ...(command && limit && { limit }),
@@ -531,7 +536,7 @@ export function bindCreatureUse(creature: UseCreature & SpellCreature, { source,
  * What an effect keeps of the use that left it. Nothing where there is no more to do or to say. The later steps of one part
  * go with that part alone. `common`: this effect also keeps those of the whole use, which one effect of it does.
  */
-export function activeUse({ owner, byCreature, rules: whole, level, castLevel, characterLevel, modifier, dc, attack, attackAdds, attackOf }: BoundUse, variant?: string, common = true): ActiveUse | undefined {
+export function activeUse({ owner, byCreature, rules: whole, level, castLevel, paidLevel, characterLevel, modifier, dc, attack, attackAdds, attackOf }: BoundUse, variant?: string, common = true): ActiveUse | undefined {
   // An extra says nothing about later moments.
   const { effect, steps: all } = partOf(whole, -1);
   const own = all.some(({ part }) => part !== undefined && part === variant);
@@ -539,7 +544,7 @@ export function activeUse({ owner, byCreature, rules: whole, level, castLevel, c
   const steps = all.filter(({ when = ["cast"], part }) => part === undefined ? common || when.includes("cast") : part === variant);
   const rules: UseRules = { steps, ...(effect && { effect }), ...(whole.note !== undefined && { note: whole.note }) };
   if (!owner || !laterMoments(rules).length && !endsWithMore(rules)) return undefined;
-  return { ...structuredClone({ owner, rules }), ...(byCreature && { byCreature }), level, castLevel, characterLevel, modifier,
+  return { ...structuredClone({ owner, rules }), ...(byCreature && { byCreature }), level, castLevel, ...(paidLevel !== undefined && { paidLevel }), characterLevel, modifier,
     ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }), ...(attackAdds !== undefined && { attackAdds }), ...(attackOf !== undefined && { attackOf }) };
 }
 

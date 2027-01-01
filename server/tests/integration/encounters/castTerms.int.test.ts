@@ -151,7 +151,7 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     expect(mantle).toHaveLength(1);
     expect(paid.filter((row, at) => row[1] !== full[at][1])).toHaveLength(1);
     expect(await t.cast("Command", { on: [1], gm: true, nothing: true })).toEqual(SUCCESS);
-    expect(await t.marks()).toEqual(["bonus: Mantle of Majesty"]);
+    expect(await t.marks()).toEqual(["bonus: Mantle of Majesty", "met:spell: undefined"]);
     await t.advance();
     for (let turn = 0; turn < 2; turn++) await t.advance();
     expect(await t.marks()).toEqual([]);

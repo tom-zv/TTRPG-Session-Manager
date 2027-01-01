@@ -74,7 +74,7 @@ function costOf(pool: PcPoolView, amount: number, payment: ReactionPayment | und
   if (pool.kind === "pact") return { kind: "slot", label: "Pact Magic slot", amount };
   // An item's own name is for those who may read the sheet.
   if (pool.kind === "item") return { kind: "pool", label: "Item use", amount };
-  if (payment?.kind === "freeUse") return { kind: "freeUse", amount };
+  if (payment?.kind === "freeUse" && payment.poolId === pool.id) return { kind: "freeUse", amount };
   return { kind: "pool", label: pool.label, amount };
 }
 

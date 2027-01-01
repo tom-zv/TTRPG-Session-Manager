@@ -1,3 +1,4 @@
+import { TRANSMUTABLE, type Transmutable } from "shared/DTO/pcSheets/types.js";
 import { useState } from "react";
 import type { PcCastOption, PcCastingPayment, PcPoolId, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { combinationNote, sameChoice, selectedOptions, type CastChoice, type SelectedOption } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
@@ -35,6 +36,8 @@ export function CastTicks({ choices, picks, spell, payment, marked, readOnly, ch
       const key = JSON.stringify([pick.featureId, pick.use]);
       const at = picks.findIndex(row => sameChoice(row, pick)), checked = at >= 0;
       if (readOnly && !checked) return null;
+      const from = choice.types?.[0], swap = picks[at]?.swap;
+      const initial = from && { from, to: TRANSMUTABLE.find(type => type !== from)! };
       const payer = payers.find(pool => pool.id === (picks[at]?.poolId ?? preferred[key])) ?? payers[0];
       const base = "poolId" in payment && payment.poolId === payer?.id
         ? payment.kind === "resource" && spell.binding?.kind === "resource" ? spell.binding.amount : 1 : 0;
@@ -46,7 +49,7 @@ export function CastTicks({ choices, picks, spell, payment, marked, readOnly, ch
       return <div key={key}>
         <label className={s.tick}>
           <input type="checkbox" checked={checked} disabled={disabled}
-            onChange={() => change(checked ? picks.toSpliced(at, 1) : [...picks, { ...pick, ...(payer && { poolId: payer.id }) }])} />
+            onChange={() => change(checked ? picks.toSpliced(at, 1) : [...picks, { ...pick, ...(initial && { swap: initial }), ...(payer && { poolId: payer.id }) }])} />
           <span>{name}</span><small>{price}</small>
         </label>
         {payers.length > 1 && <label className={s.payer}>Pay with
@@ -58,6 +61,23 @@ export function CastTicks({ choices, picks, spell, payment, marked, readOnly, ch
             {payers.map(pool => <option key={pool.id} value={pool.id}>{pool.label} · {pool.current} left</option>)}
           </select>
         </label>}
+        {checked && swap && choice.types && <>
+          <label className={s.payer}>Replace
+            <select value={swap.from} disabled={readOnly} onChange={event => {
+              const from = event.target.value as Transmutable;
+              change(picks.with(at, { ...picks[at], swap: { from, to: from === swap.to ? swap.from : swap.to } }));
+            }}>
+              {choice.types.map(type => <option key={type}>{type}</option>)}
+            </select>
+          </label>
+          <label className={s.payer}>With
+            <select value={swap.to} disabled={readOnly} onChange={event => change(picks.with(at, {
+              ...picks[at], swap: { ...swap, to: event.target.value as Transmutable },
+            }))}>
+              {TRANSMUTABLE.filter(type => type !== swap.from).map(type => <option key={type}>{type}</option>)}
+            </select>
+          </label>
+        </>}
         {checked && choice.note && <p>{choice.note}</p>}
       </div>;
     })}

@@ -1,4 +1,4 @@
-import type { PcCastOption, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastOption, Transmutable, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { CastOption } from "../../../dnd5e/featureUse.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { heldUses, type HeldUse } from "./heldUses.js";
@@ -6,6 +6,7 @@ import { priceOf } from "./price.js";
 
 export interface CastChoice {
   pick: PcCastOption;
+  types?: Transmutable[];
   name: string;
   note?: string;
   rule: CastOption;
@@ -54,9 +55,13 @@ export function selectedOptions(choices: CastChoice[], picks: PcCastOption[]) {
       return { message: "A cast option changed in the Compendium or on the sheet. Open it again." };
     }
     if (selected.some(row => row.pick.option.id === pick.option.id && row.pick.use === pick.use)) return { message: `Choose ${choice.name} once.` };
+    if (choice.rule.change === "transmute" ? !pick.swap || pick.swap.from === pick.swap.to : !!pick.swap) {
+      return { message: "Choose the damage type to replace and a different type to use." };
+    }
     const payer = pick.poolId === undefined ? choice.payers[0] : choice.payers.find(row => row.id === pick.poolId);
     if ((choice.amount || pick.poolId !== undefined) && !payer) return { message: `Choose a counter that pays for ${choice.name}.` };
-    selected.push({ ...choice, pick, payer });
+    const name = pick.swap ? `${choice.name} (${pick.swap.from} → ${pick.swap.to})` : choice.name;
+    selected.push({ ...choice, pick, name, payer });
   }
   return { selected };
 }

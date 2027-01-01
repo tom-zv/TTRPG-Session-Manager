@@ -1,3 +1,4 @@
+import { extended } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
 import type { PoolConnection } from "mysql2/promise";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -53,16 +54,18 @@ export async function payForCast(
   if (!takesConcentration && (replaces || quarryId !== undefined)) throw new Error(quarryId === undefined ? "This cast ends no concentration." : "Only Hunter's Mark takes a quarry.");
   // A quarry off the board leaves a concentration that is no mark to the table, as an ordinary cast does.
   let effect: EffectChange | undefined = replaces && { type: "endConcentration", instanceId: targetId };
+  const options = result.castOptions ?? [];
   const copy = command.kind === "cast" ? markCopy(input.huntersMarks, command) : undefined;
   if (quarryId === undefined) {
     if (copy && command.kind === "cast" && !command.noQuarry) throw new Error("Choose a quarry, or say that it is not on the board.");
   } else {
     if (!copy || command.kind !== "cast" || castLevel === undefined) throw new Error("Only Hunter's Mark takes a quarry.");
     const slayer = !!before.build?.classes.some(entry => entry.level >= FOE_SLAYER_LEVEL) && hasFoeSlayer(before.build, await readRangerPrintings(db));
-    effect = { type: "apply", source: targetId, preset: markEffect(castLevel, copy.printing, slayer ? "1d10" : "1d6", !!winterCast(input, command)), targets: [{ instanceId: quarryId }],
+    const preset = markEffect(castLevel, copy.printing, slayer ? "1d10" : "1d6", !!winterCast(input, command));
+    if (preset.duration && options.some(row => row.rule.change === "extend")) preset.duration = extended(preset.duration);
+    effect = { type: "apply", source: targetId, preset, targets: [{ instanceId: quarryId }],
       cast: { name: "huntersMark", printing: copy.printing }, ...(replaces && { concentration: "replace", replaces }) };
   }
-  const options = result.castOptions ?? [];
   const events = castMarks(input, command, member, { spends, turnSlot, limit: options.find(row => row.limit)?.limit });
   if (effect) events.push({ type: "effect", values: effect });
   if (winterTempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp: winterTempHp } });
