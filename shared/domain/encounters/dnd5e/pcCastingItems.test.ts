@@ -102,21 +102,31 @@ test("the Moon Sickle keeps earlier Rangers and Druids but rejects namesakes and
   expect(result([hunter], [{ ...row, name: "+2 Moon Sickle", itemId: undefined, item: undefined, rules: undefined }]).itemModifiers).toEqual([]);
 });
 
+test.each([["Druid", "sickle"], ["Paladin", "devout"], ["Warlock", "rod"]] as const)(
+  "an unmarked Warcraft %s keeps its linked %s bonus but a typed namesake gets none", (name, item) => {
+    const owner = caster(name, 33);
+    owner.origin.book = "WoW";
+    expect(result([owner], [focus(item)]).spells[0]).toMatchObject({ attack: 7, dc: 15 });
+    delete owner.origin.catalogId;
+    expect(result([owner], [focus(item)]).spells[0]).toMatchObject({ attack: 5, dc: 13 });
+  },
+);
+
 test.each([
   ["Priest", "cleric", "effect.cleric=WoW", "devout"],
   ["Death Knight", "paladin", "effect.paladin=deathKnight", "devout"],
   ["Evoker", "sorcerer", "effect.sorcerer=WoW", "vial"],
   ["Mage", "wizard", "effect.wizard=mage", "grimoire"],
   ["Warlock", "warlock", "effect.warlock=WoW", "rod"],
-] as const)("a marked %s gets the %s bonus with the same spell scope, a namesake gets none", (name, rulesClass, mark, item) => {
+] as const)("a marked %s gets the %s bonus with the same spell scope", (name, rulesClass, mark, item) => {
   const owner = { ...caster(name, 33), rulesClass };
   owner.origin.book = "WoW";
   const other = caster("Druid", 34);
   const bonuses = () => result([owner, other], [focus(item)]).spells.filter(spell => spell.name === "Ice")
     .map(({ attack, dc }) => [attack, dc]);
-  expect(bonuses()).toEqual([[6, 14], [6, 14]]);
-  owner.origin.applied = ["effect.warcraft=azerothClass"];
   const expected = [[8, 16], item === "devout" ? [8, 16] : [6, 14]];
+  expect(bonuses()).toEqual(name === "Warlock" ? expected : [[6, 14], [6, 14]]);
+  owner.origin.applied = ["effect.warcraft=azerothClass"];
   expect(bonuses()).toEqual(expected);
   owner.origin = { name, applied: [mark] };
   expect(bonuses()).toEqual(expected);

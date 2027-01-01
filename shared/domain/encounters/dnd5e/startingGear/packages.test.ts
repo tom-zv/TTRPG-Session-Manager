@@ -17,6 +17,24 @@ const coins = (label: string, group = "A") => ({ label, kind: "text" as const, g
 const gear = (owner: StartingOwner) => startingBundle(owner, "equipment");
 
 describe("starting packages", () => {
+  test("Bard can take any instrument before or after choosing proficiencies", () => {
+    for (const training of [undefined, "Lute"]) {
+      const owner = makeOwner("Bard", [coins("Musical instrument")], { kind: "class" }, training);
+      const { blocked, questions: [question] } = gear(owner);
+      expect(blocked).toBeUndefined();
+      expect(question.values).toHaveLength(23);
+      expect(startingBundle(owner, "equipment", [{ key: question.key, value: "Cittern" }]).items)
+        .toEqual([{ name: "Cittern", quantity: 1, link: { name: "Cittern", source: "FRHoF" } }]);
+    }
+  });
+
+  test.each([["Acolyte", "prayers"], ["Hermit", "philosophy"], ["Sage", "history"]])(
+    "%s keeps the printed subject and links the ordinary Book", (name, subject) => {
+      const owner = makeOwner(name, [item("book", name === "Acolyte" ? "Book (Prayers)" : undefined)]);
+      expect(gear(owner).items).toEqual([{ name: `Book (${subject})`, quantity: 1, link: { name: "Book", source: "xphb" } }]);
+    },
+  );
+
   test("Monk follows its own saved proficiency, even if another tool is in the character's training", () => {
     const entries = [item("spear"), { ...item("dagger"), quantity: 5 }, coins("Musical instrument or Artisan's tools"), coins("11 GP"), coins("50 GP", "B")];
     expect(gear(makeOwner("Monk", entries, { kind: "class" })).blocked).toMatch(/tool proficiency/i);

@@ -41,8 +41,9 @@ function qualifies(entry: PcClass, item: PcCastingItem) {
   if (name === "Artificer") return catalogId !== undefined && (book === "EFA" || book === "TCE") && wielders[item].includes(name);
   const base = itemClass(entry);
   if (base) return wielders[item].includes(base);
-  // Earlier core links predate marks. A Warcraft namesake can share both its name and book.
-  return catalogId !== undefined && wielders[item].includes(name) && (book === "XPHB" || book === "PHB");
+  // Older links and GM-edited classes can lack marks. Keep the same-name Warcraft printings only.
+  return catalogId !== undefined && wielders[item].includes(name)
+    && (book === "XPHB" || book === "PHB" || book === "WoW" && warcraftBase(name) === name);
 }
 
 export function castingItemActive(row: PcInventoryRow, classes: readonly PcClass[]) {

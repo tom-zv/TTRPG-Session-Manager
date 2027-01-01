@@ -96,6 +96,8 @@ function tools(owner: StartingOwner, name: string) {
   const gaming = tag.includes("gaming set");
   if (!artisan && !music && !gaming) return;
   const candidates = [...artisan ? ARTISAN_TOOLS : [], ...music ? [...MUSICAL_INSTRUMENTS, ...instruments.keys()] : [], ...gaming ? GAMING_SETS : []];
+  // XPHB p. 59 lets the Bard choose an instrument independently of its tool proficiencies.
+  if (music && owner.part === "firstClass" && owner.option.source === "XPHB" && owner.option.name === "Bard") return candidates;
   // Older packages can give any tool of the specified kind. The 2024 Wayfarer and Circus Trouper also say "any".
   if (tag.includes("(any)") || (owner.option.source === "XPHB" && owner.option.name === "Wayfarer")
     || (owner.option.edition !== "2024" && !/same|matching/.test(tag))) return candidates;
@@ -134,7 +136,7 @@ function addItem(owner: StartingOwner, entry: PcCatalogEquipmentSuggestion, inde
     if (base === "Wizard" && key === "quarterstaff") return take("Arcane Focus (Quarterstaff)", 1, "Quarterstaff");
     if (base === "Sorcerer" && key === "crystal") return take("Arcane Focus (Crystal)", 1, "Crystal");
     if (base === "Warlock" && key === "orb") return take("Arcane Focus (Orb)", 1, "Orb");
-    if (base === "Warlock" && key === "book") return take("Book (Occult Lore)", 1, "Book");
+    if (base === "Warlock" && key === "book") return take("Book (occult lore)", 1, "Book");
   }
   // Give ammunition on rows the player can spend one projectile at a time.
   if (option.edition === "2024" && (key === "arrows (20)" || key === "bolts (20)")) {
@@ -149,8 +151,10 @@ function addItem(owner: StartingOwner, entry: PcCatalogEquipmentSuggestion, inde
     return choose("Arcane Focus", ["Crystal", "Wand"]);
   }
   // XPHB pp. 182–184 and FRHoF's Mulhorandi Tomb Raider. Some import rows omit a unit or place it in the caption.
-  if (option.source === "XPHB" && key === "book" && ["Hermit", "Sage"].includes(option.name)) {
-    return take(option.name === "Hermit" ? "Book (Philosophy)" : "Book (History)", 1, "Book");
+  if (option.source === "XPHB" && key === "book") {
+    if (option.name === "Acolyte") return take("Book (prayers)", 1, "Book");
+    if (option.name === "Hermit") return take("Book (philosophy)", 1, "Book");
+    if (option.name === "Sage") return take("Book (history)", 1, "Book");
   }
   if (option.source === "XPHB" && option.name === "Scribe" && (key === "oil" || key === "parchment")) {
     return take(title(key), key === "oil" ? 3 : 12, key);

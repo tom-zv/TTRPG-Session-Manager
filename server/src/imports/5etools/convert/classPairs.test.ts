@@ -95,10 +95,12 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("printed class opti
       expect(result.kit.items.every(item => item.link)).toBe(true);
       expect([result.kit.coins.gp, result.gold]).toEqual([gp, gold]);
     };
-    check("bard", 19, 90, ["Leather Armor", "2 × Dagger", "Flute", "Entertainer's Pack"], ["Flute", "Lute"]);
+    check("bard", 19, 90, ["Leather Armor", "2 × Dagger", "Bagpipes", "Entertainer's Pack"],
+      expect.arrayContaining(["Bagpipes", "Flute", "Lute", "Cittern", "Zulkoon"]));
     check("cleric", 7, 110, ["Chain Shirt", "Shield", "Mace", "Amulet", "Priest's Pack"], ["Amulet", "Emblem", "Reliquary"]);
     check("sorcerer", 28, 50, ["Spear", "2 × Dagger", "Arcane Focus (Crystal)", "Dungeoneer's Pack"]);
-    check("warlock", 15, 100, ["Leather Armor", "Sickle", "2 × Dagger", "Arcane Focus (Orb)", "Book (Occult Lore)", "Scholar's Pack"]);
+    check("warlock", 15, 100, ["Leather Armor", "Sickle", "2 × Dagger", "Arcane Focus (Orb)", "Book (occult lore)", "Scholar's Pack"]);
+    expect(kits.get("class:warlock|xphb")!.kit.items.find(item => item.name === "Book (occult lore)")?.link?.name.toLowerCase()).toBe("book");
   });
 
   test("every 2014 Cleric domain offers Blessed Strikes against its own level 8 feature, and each row stays valid", () => {
