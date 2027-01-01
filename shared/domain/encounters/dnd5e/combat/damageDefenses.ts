@@ -2,6 +2,7 @@ import type { DamageModifier, DnD5eEntityDetails } from "../entity.js";
 import type { PcBuild, PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { pcItemPicks } from "../pcItemPicks.js";
 import { itemDefenses, projectItemEffects } from "../pcItemEffects.js";
+import { isDefenseChange } from "shared/domain/dnd5e/statChange.js";
 import { recipientEffect } from "./applications.js";
 import type { EffectsState } from "./effectsState.js";
 
@@ -24,7 +25,7 @@ export function defensesNow(own: Defenses, effects: Pick<EffectsState, "applicat
   for (const app of effects?.applications ?? []) for (const recipient of app.recipients) {
     if (recipient.instanceId !== instanceId || recipient.dormant) continue;
     const { name, changes = [] } = recipientEffect(app, recipient);
-    for (const { mode, value } of changes) now[mode].push({ value, sourceLabel: name });
+    for (const { mode, value } of changes.filter(isDefenseChange)) now[mode].push({ value, sourceLabel: name });
   }
   return now;
 }

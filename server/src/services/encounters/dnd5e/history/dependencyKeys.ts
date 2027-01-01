@@ -3,7 +3,7 @@ import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import type { StatChange } from "shared/domain/dnd5e/statChange.js";
+import { isDefenseChange, type DefenseChange } from "shared/domain/dnd5e/statChange.js";
 import type { EffectDuration, EffectTiming } from "shared/DTO/effects/types.js";
 import type { ActionRecord } from "./actionRecord.js";
 
@@ -48,9 +48,9 @@ export const deadKey = (target: number) => `dead:${target}`;
 export const defendsKey = (recipientId: number) => `linkEdit:defends:${recipientId}`;
 
 /** The keys of the running effects that answered one of these rows for a creature. */
-export const restingOn = (effects: Pick<EffectsState, "applications"> | undefined, instanceId: number, answers: (row: StatChange) => boolean) =>
+export const restingOn = (effects: Pick<EffectsState, "applications"> | undefined, instanceId: number, answers: (row: DefenseChange) => boolean) =>
   (effects?.applications ?? []).flatMap(app => app.recipients.filter(row => row.instanceId === instanceId && !row.dormant &&
-    recipientEffect(app, row).changes?.some(answers)).map(row => defendsKey(row.id)));
+    recipientEffect(app, row).changes?.filter(isDefenseChange).some(answers)).map(row => defendsKey(row.id)));
 
 /** Whether a Death Ward is on a creature. */
 export const deathWardKey = (target: number) => `linkEdit:deathWard:${target}`;

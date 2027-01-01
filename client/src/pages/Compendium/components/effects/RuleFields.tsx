@@ -2,7 +2,9 @@ import { FiTrash2 } from "react-icons/fi";
 import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, statChangeTexts, type DefenseChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import {
+  armorChangeText, DAMAGE_TYPE_NAMES, DEFENSE_MODES, isArmorChange, isDefenseChange, STAT_CHANGE_LIMITS, statChangeTexts, type ArmorChange, type DefenseChange,
+} from "shared/domain/dnd5e/statChange.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
@@ -141,7 +143,7 @@ const MODES: Record<DefenseChange["mode"], string> = {
 };
 
 /** One line for each defense. The next one is offered with what is not named yet. */
-function DefenseFields({ changes, change }: { changes: StatChange[]; change: (changes: StatChange[]) => void }) {
+function DefenseFields({ changes, change }: { changes: DefenseChange[]; change: (changes: DefenseChange[]) => void }) {
   const valuesOf = (mode: DefenseChange["mode"]) => mode === "conditionImmune" ? STANDARD_CONDITIONS : DAMAGE_TYPE_NAMES;
   const free = (mode: DefenseChange["mode"], own?: string) => valuesOf(mode).filter(value =>
     value === own || !changes.some(row => row.mode === mode && row.value === value));
@@ -161,6 +163,24 @@ function DefenseFields({ changes, change }: { changes: StatChange[]; change: (ch
       </li>)}
     </ul>}
     {next?.value !== undefined && <Button size="sm" onClick={() => change([...changes, { kind: "defense", mode: next.mode, value: next.value! }])}>Add defense</Button>}
+  </>;
+}
+
+/** Each change of Armor Class. A plain number and its condition can be typed, any other row is only read or removed. */
+function ArmorFields({ changes, change }: { changes: ArmorChange[]; change: (changes: ArmorChange[]) => void }) {
+  return <>
+    {changes.length > 0 && <ul className={styles.entries}>
+      {changes.map((row, i) => <li key={i} className={styles.entry}>
+        {row.kind === "add" && typeof row.amount === "number" ? <div className={styles.sentence}>
+          AC <Slot label="Change of AC"><input type="number" required className={styles.number} min={-STAT_CHANGE_LIMITS.amount} max={STAT_CHANGE_LIMITS.amount}
+            value={row.amount || ""} onChange={e => change(replaceAt(changes, i, { ...row, amount: Number(e.target.value) }))} /></Slot>
+          when <Slot label="Only when"><input value={row.when ?? ""} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text}
+            onChange={e => change(replaceAt(changes, i, { ...row, when: e.target.value || undefined }))} /></Slot>
+        </div> : <div className={styles.sentence}>{armorChangeText(row)}</div>}
+        <Remove label="Remove change of AC" onClick={() => change(changes.filter((_, index) => index !== i))} />
+      </li>)}
+    </ul>}
+    <Button size="sm" onClick={() => change([...changes, { kind: "add", to: "ac", amount: 1 }])}>Add change of AC</Button>
   </>;
 }
 
@@ -234,8 +254,9 @@ export function RuleFields({ rules, change, base, owner, issue }: {
       </div>)}
     </RuleGroup>
 
-    <RuleGroup {...group} title="Defenses" field="changes" hint="Counted for each target while the effect lasts">
-      <DefenseFields changes={changes} change={next => change({ changes: list(next) })} />
+    <RuleGroup {...group} title="Armor Class and defenses" field="changes" hint="Counted for each target while the effect lasts">
+      <ArmorFields changes={changes.filter(isArmorChange)} change={next => change({ changes: list([...next, ...changes.filter(isDefenseChange)]) })} />
+      <DefenseFields changes={changes.filter(isDefenseChange)} change={next => change({ changes: list([...changes.filter(isArmorChange), ...next]) })} />
     </RuleGroup>
 
     <section className={styles.rule}>

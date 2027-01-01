@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { EffectOverrides } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
-import type { StatChange } from "shared/domain/dnd5e/statChange.js";
+import type { DefenseChange, StatChange } from "shared/domain/dnd5e/statChange.js";
 import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { defensesNow, normalizeDamageDefenses, ownDefenses, resolvedDamageDefenses } from "./damageDefenses.js";
 import type { EffectApplication } from "./effectsState.js";
@@ -37,7 +37,7 @@ test("only active gear adds damage rules, two copies add one, and condition immu
   expect(resolvedDamageDefenses(ownDefenses({}))).toEqual([]);
 });
 
-const gives = (mode: StatChange["mode"], value: string): StatChange => ({ kind: "defense", mode, value });
+const gives = (mode: DefenseChange["mode"], value: string): StatChange => ({ kind: "defense", mode, value });
 const effect = (id: number, name: string, changes: StatChange[], recipient: { dormant?: true; overrides?: EffectOverrides } = {}): EffectApplication => {
   const result = resolveEffectSnapshot({ name, changes });
   if (!result.ok) throw new Error("Invalid effect");

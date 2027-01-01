@@ -63,7 +63,7 @@ export function EffectReader({ effect, onNavigate, compact = false, headerAction
           <dd>{length}{clock && <span className={styles.clock}>{clock}</span>}</dd>
         </div>
         {rules.concentration && <div data-changed={changed("concentration")}><dt>Concentration</dt><dd>Required</dd></div>}
-        {rules.changes?.length ? <div data-changed={changed("changes")}><dt>Defenses</dt><dd>{statChangeTexts(rules.changes).join(", ")}</dd></div> : null}
+        {rules.changes?.length ? <div data-changed={changed("changes")}><dt>Changes</dt><dd>{statChangeTexts(rules.changes).join(", ")}</dd></div> : null}
         {rules.extraAction && <div data-changed={changed("extraAction")}><dt>Gives</dt><dd>One more action a turn</dd></div>}
         {endsWhen.length > 0 && (
           <div data-changed={changed("endsWhen")}>
