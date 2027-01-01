@@ -8,6 +8,7 @@ import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effects
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { hpDisplayFor, getHpStatus } from "shared/domain/encounters/dnd5e/view.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -144,6 +145,22 @@ test("the maximum in use comes beside the own one, and a hidden source gives its
   const member = async (isGm: boolean) => (await compose(isGm, { entityStates, effects, phase: "running" }, mimic, wolf)).entities.at(-1)!;
   expect(await member(true)).toMatchObject({ maxHp: 75, fullHp: 80, hpCard: { total: 80, counts: [{ source: "Mimic's gift", amount: 5 }] } });
   expect(await member(false)).toMatchObject({ maxHp: 75, fullHp: 80, hpCard: { counts: [{ source: "Something", amount: 5 }] } });
+});
+
+test.each(["exact", "status"] as const)("a disguised recipient keeps its maximum in use as a combat number, without a reason (%s)", async monsterHp => {
+  const entityStates = [entity({ instanceId: 0, templateId: 7, displayName: "Chest", displayNameSource: "explicit", currentHp: 34, maxHp: 75 })];
+  const board = normalizeDnD5eEncounterState(state(1, { entityStates, phase: "running" }));
+  const settings = { ...board.settings, visibility: { ...board.settings.visibility, monsterHp } };
+  const effects = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 0 }],
+    preset: { name: "Mimic's gift", changes: [{ kind: "add", to: "hpMax", amount: 5 }] } })!;
+  Object.assign(entityStates[0], { currentHp: 39 });
+  const read = async (isGm: boolean) => (await compose(isGm, { entityStates, effects, settings, phase: "running" })).entities[0];
+  const seen = await read(false);
+  expect(seen).toMatchObject({ name: "Chest", currentHp: 39, fullHp: 80, hp: 0, identity: { disguised: true } });
+  expect(getHpStatus(seen)).toBe("bloodied");
+  expect(hpDisplayFor({ userId: 2, isGm: false }, seen, settings)).toBe(monsterHp);
+  expect(seen).not.toHaveProperty("hpCard");
+  expect(await read(true)).toMatchObject({ fullHp: 80, hpCard: { counts: [{ source: "Mimic's gift", amount: 5 }] } });
 });
 
 test("an effect switched to manual tracking keeps the name and text a player saw, and the GM keeps the full ones", async () => {

@@ -156,7 +156,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       const { catalog, ...details } = entityDetails;
       void catalog; // GM evidence must not reach either player layout.
       return {
-        ...(identity.disguised ? disguisedDetails(details, identity.name) : details),
+        ...(identity.disguised ? { ...disguisedDetails(details, identity.name), fullHp: details.fullHp } : details),
         iconKey: playerIconKey({ identity, iconKey: details.iconKey }),
         // The role of a past fight stays too: HP visibility follows it.
         role,
