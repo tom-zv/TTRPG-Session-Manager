@@ -1,3 +1,7 @@
+import { pcBranchedMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcChangeMark } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import type { PcCatalogBranch } from "./types.js";
 import { describe, expect, test } from "vitest";
 import { validatePcCatalogOption } from "./validation.js";
 
@@ -238,6 +242,18 @@ describe("catalog effect limits and packages", () => {
 
   const forms = { id: "form", label: "Form", alternatives: [{ id: "a", label: "A" }, { id: "b", label: "B" }] };
   const of = (alternativeId: string) => ({ groupId: "form", alternativeId });
+
+  test("a change is short enough for a sheet together with the answer that it belongs to", () => {
+    const row = (length: number) => ({ kind: "add" as const, to: "damage" as const, amount: { by: "classLevel" as const, steps: Array.from({ length: 14 }, (_, at): [number, { count: number; sides: number }] => [at + 1, { count: 1, sides: 6 }]) }, when: "x".repeat(length) });
+    const fits = (length: number, branch?: PcCatalogBranch) => {
+      const result = validatePcCatalogOption(option({ groups: [forms], changes: [{ row: row(length), ...(branch && { branch }) }] }));
+      const kept = pcBranchedMark(pcChangeMark(row(length)), branch).length <= PC_LIMITS.label;
+      return [result.ok, kept];
+    };
+    const free = PC_LIMITS.label - pcChangeMark(row(0)).length - 1, ending = pcBranchedMark("", of("a")).length;
+    const most = Math.min(free, 99);
+    expect([fits(most), fits(free - ending - 1, of("a")), fits(free - ending + 3, of("a")), fits(most, of("a"))]).toEqual([[true, true], [true, true], [false, false], [false, false]]);
+  });
 
   const uses = { key: "spit", label: "Spit", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] } as const;
   test("an alternative can give a speed, a sense, an armor bonus, an unarmed rule or nothing on the sheet", () => {

@@ -252,6 +252,17 @@ describe('item effects', () => {
     }
   });
 
+  test('a speed is taken as it is sent, so an empty limit is refused and never read as no limit', () => {
+    const speed = { kind: 'add', to: 'speed', amount: 10 };
+    const paths = (row: object) => {
+      const result = withEffects([row]);
+      return result.ok ? [] : result.issues.map(issue => issue.path);
+    };
+    expect(paths({ ...speed, when: 'in the dark', only: { modes: ['walk'] }, requires: 'carried' })).toEqual([]);
+    expect([{ only: null }, { only: '' }, { when: '' }, { while: null }, { louder: 1 }].map(more => paths({ ...speed, ...more }).length)).toEqual([1, 1, 1, 1, 1]);
+    expect(paths({ kind: 'times', to: 'speed', by: 2, while: 'stunned' })).toEqual(['details.effects.0.amount']);
+  });
+
   test('a problem names the field of the effect it is in', () => {
     const result = withEffects([
       { kind: 'curse' }, { kind: 'add', to: 'ac' }, { kind: 'add', to: 'attack', only: { with: ['this'] } }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },

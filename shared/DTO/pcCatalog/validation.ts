@@ -5,6 +5,7 @@ import { PC_ATTACKS_MAX } from "shared/domain/encounters/dnd5e/pcAttackCount.js"
 import { isPcItemPick } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { isPcFeatureValue, PC_FEATURE_VALUES_MAX } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { PC_ARMOR_FORMULAS, pcArmorFormula, pcChangeMark, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcBranchedMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_UNARMED_RULES } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
@@ -95,6 +96,19 @@ const distance = integer(0, 999);
 const ruleId = matches(value => typeof value === "string" && value.length > 0 && value.length <= PC_LIMITS.localId
   && value === value.trim() && !/[\p{Cc}]/u.test(value), "Expected a bounded rule ID.");
 const branch = object<PcCatalogBranch>({ groupId: ruleId, alternativeId: ruleId });
+const ownChangeFields = object<NonNullable<PcCatalogMetadata["changes"]>[number]>({ row: (value, path) => {
+  const [found] = statChangeIssues(value);
+  if (found) return issue([path, found.path].filter(Boolean).join("."), found.message);
+  if (!validOwnChange(value)) return issue(path, "Expected a change of Armor Class, a roll or a DC.");
+}, branch: optional(branch) });
+/** A sheet keeps the row together with the answer that it belongs to. */
+const ownChange: Check = (value, path) => {
+  const found = ownChangeFields(value, path);
+  if (found) return found;
+  const { row, branch: answer } = value as NonNullable<PcCatalogMetadata["changes"]>[number];
+  if (pcBranchedMark(pcChangeMark(row), answer).length > PC_LIMITS.label) return issue(`${path}.row`, "This is too long to keep on a sheet. Use fewer limits or a shorter text.");
+};
+
 const namedRule = { id: ruleId, label };
 const allowanceLines = optional(list(object({ text: paragraph, feature: optional(label) }), 1, PC_CATALOG_LIMITS.entries));
 const fixedGrant = { grantId: optional(ruleId), branch: optional(branch) };
@@ -190,12 +204,7 @@ const metadata = object<PcCatalogMetadata>({
   sizes: optional(list(label)),
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
   hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
-  changes: optional(list(object({ row: (value, path) => {
-    const [found] = statChangeIssues(value);
-    if (found) return issue([path, found.path].filter(Boolean).join("."), found.message);
-    if (!validOwnChange(value)) return issue(path, "Expected a change of Armor Class, a roll or a DC.");
-    if (pcChangeMark(value).length > PC_LIMITS.label) return issue(path, "This is too long to keep on a sheet. Use fewer limits or a shorter text.");
-  }, branch: optional(branch) }), 1)),
+  changes: optional(list(ownChange, 1)),
   mediumArmorDexterity: optional(integer(3, 10)),
   armorFormulas: optional(list(object({
     id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),

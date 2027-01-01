@@ -644,10 +644,10 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
     }
     return kind && { kind };
   };
-  /** A row that changes a number, by the same rules as anywhere else. What an item cannot count is refused. */
-  const readChange = (entry: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
+  /** A row that changes a number, by the same rules as anywhere else. What an item cannot count is refused. A speed is taken as it is sent. */
+  const readChange = ({ requires: _requires, wielder: _wielder, ...entry }: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
     const when = typeof entry.when === "string" ? entry.when.trim() : entry.when;
-    const row = Object.fromEntries(CHANGE_FIELDS.map(key => [key, key === "when" ? when : entry[key]]).filter(([, value]) => !isAbsent(value) && value !== ""));
+    const row = entry.to === "speed" ? entry : Object.fromEntries(CHANGE_FIELDS.map(key => [key, key === "when" ? when : entry[key]]).filter(([, value]) => !isAbsent(value) && value !== ""));
     const issues = statChangeIssues(row);
     for (const { path, message } of issues) issue(path ? prefix + path : prefix.slice(0, -1), message);
     if (issues.length) return undefined;
