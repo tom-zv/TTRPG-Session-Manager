@@ -176,6 +176,7 @@ export function resetFakeSockets(): void {
 
 export const socketModule = {
   getSocket: (namespace = "/") => fakeSocket(namespace),
+  reopenSocket: (socket: FakeSocket) => { if (!socket.connected && !socket.active) socket.connect(); },
   disconnectSocket: (namespace?: string) => {
     if (namespace) {
       sockets.get(namespace)?.disconnect();

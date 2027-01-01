@@ -15,11 +15,22 @@ const AI_NAMESPACE = '/ai';
 /** Socket.IO does not try again after the server refused a handshake. */
 const REFUSED_AGAIN_MS = 3000;
 
+/** Sockets whose token the server refused. Only another session gets a working one. */
+const refusedSockets = new WeakSet<Socket>();
+
+/**
+ * Connects a socket that nothing is retrying. One that is already trying may be in its handshake, where
+ * `connect()` would open a second connection.
+ */
+export const reopenSocket = (socket: Socket): void => {
+  if (!socket.connected && !socket.active && !refusedSockets.has(socket)) socket.connect();
+};
+
 /** A phone that comes back does not wait for the next try of a socket nobody is retrying. */
 const reopenClosed = () => {
   for (const [namespace, socket] of Object.entries(socketInstances)) {
     // The AI's sockets are retried by whoever uses them.
-    if (namespace !== AI_NAMESPACE && !socket.connected && !socket.active) socket.connect();
+    if (namespace !== AI_NAMESPACE) reopenSocket(socket);
   }
 };
 window.addEventListener('online', reopenClosed);
@@ -74,11 +85,14 @@ export const getSocket = (namespace: string = '/'): Socket => {
 
   socket.on('connect_error', (error) => {
     console.error(`Socket connection error for namespace ${namespace}:`, error);
-    if (error.message === 'Auth error: invalid token') reportSessionRefused();
+    if (error.message === 'Auth error: invalid token') {
+      refusedSockets.add(socket);
+      reportSessionRefused();
+    }
     // A refusal for any other reason can pass, for example while the database is still starting.
     else if (!isAi && !socket.active) {
       setTimeout(() => {
-        if (socketInstances[namespace] === socket && !socket.connected && !socket.active) socket.connect();
+        if (socketInstances[namespace] === socket) reopenSocket(socket);
       }, REFUSED_AGAIN_MS);
     }
   });

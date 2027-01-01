@@ -5,15 +5,22 @@ import { send } from "src/api/request.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, renderWithProviders, testUser } from "src/test/render.js";
+import { disconnectSocket, getSocket } from "src/services/SocketService/socket.js";
 import { useAuth } from "./AuthContext.js";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  disconnectSocket();
+  vi.restoreAllMocks();
+});
 
 const Who = () => <p>{useAuth().currentUser?.username ?? "signed out"}</p>;
 
 test("a device whose session was ended elsewhere signs out on its next refused request", async () => {
   renderWithProviders(<Who />, { user: testUser({ username: "bram" }) });
   await screen.findByText("bram");
+  // The real socket, which never gets through here.
+  server.use(http.all("/socket.io/", () => HttpResponse.error()));
+  const socket = getSocket("/encounter");
   server.use(
     http.get("/api/campaigns", () => apiError(401, "Authentication failed")),
     http.get("/api/auth/user-session", () => apiError(401, "Authentication failed")),
@@ -23,6 +30,8 @@ test("a device whose session was ended elsewhere signs out on its next refused r
 
   await screen.findByText("signed out");
   await waitFor(() => expect(localStorage.getItem("sessionToken")).toBeNull());
+  // Dropped, so waking the device cannot open it again.
+  expect(socket.active).toBe(false);
 });
 
 test("a refusal about an older session keeps a session the server still accepts", async () => {

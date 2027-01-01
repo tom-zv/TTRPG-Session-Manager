@@ -9,7 +9,7 @@ import {
 } from "shared/DTO/downloadEvents.js";
 import { SocketEvent } from "shared/sockets/types.js";
 import type { Socket } from "socket.io-client";
-import { AudioEventTypes, DOWNLOAD_NAMESPACE, disconnectSocket, getDownloadSocket } from "../SocketService/index.js";
+import { AudioEventTypes, DOWNLOAD_NAMESPACE, disconnectSocket, getDownloadSocket, reopenSocket } from "../SocketService/index.js";
 
 const DOWNLOAD_EVENTS = [AudioEventTypes.FILE_DOWNLOAD_STATUS, AudioEventTypes.FILE_METADATA_FETCHED];
 
@@ -57,8 +57,7 @@ class DownloadEventBus {
     for (const eventType of DOWNLOAD_EVENTS) this.socket.on(eventType, this.forward);
     this.socket.on("connect", this.handleConnect);
     // Socket.IO gives up after a few attempts, which would leave unfinished entries unmarked until
-    // a reload. A slow retry after any loss of the connection keeps trying; connecting an
-    // already connecting socket does nothing.
+    // a reload. A slow retry opens a socket the server closed or refused.
     this.socket.on("disconnect", this.scheduleRetry);
     this.socket.on("connect_error", this.scheduleRetry);
   }
@@ -74,7 +73,7 @@ class DownloadEventBus {
     if (this.retryTimer) return;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      if (this.socket && !this.socket.connected) this.socket.connect();
+      if (this.socket) reopenSocket(this.socket);
     }, RECONNECT_RETRY_MS);
   };
 

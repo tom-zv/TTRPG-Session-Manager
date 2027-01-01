@@ -44,6 +44,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
   private readonly handleDisconnect: () => void;
   private readonly handleConnect: () => void;
   private readonly handleReconnectError: () => void;
+  private readonly handleConnectError: () => void;
   private readonly handleTemplateUpdated: (payload: { templateId: number }) => void;
   private readonly ACK_TIMEOUT_MS = 10_000;
   private readonly OVERDUE_AFTER_TRIES = 5;
@@ -82,6 +83,10 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
       this.failedTries += 1;
       if (this.failedTries === this.OVERDUE_AFTER_TRIES) this.callbacks.onReconnectOverdue?.();
     };
+    // A refused handshake is a failed try too. The manager reports the others itself.
+    this.handleConnectError = () => {
+      if (!this.socket.active) this.handleReconnectError();
+    };
 
     this.setupListeners();
   }
@@ -93,7 +98,8 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
    */
   reconnect(): boolean {
     if (this.disposed || this.socket.connected) return false;
-    this.socket.connect();
+    // While it is trying, `connect()` during the handshake would open a second connection.
+    if (!this.socket.active) this.socket.connect();
     return true;
   }
 
@@ -106,6 +112,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
     this.socket.on("error", this.handleError);
     this.socket.on("disconnect", this.handleDisconnect);
     this.socket.on("connect", this.handleConnect);
+    this.socket.on("connect_error", this.handleConnectError);
     this.socket.io.on("reconnect_error", this.handleReconnectError);
   }
 
@@ -121,6 +128,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
     this.socket.off("error", this.handleError);
     this.socket.off("disconnect", this.handleDisconnect);
     this.socket.off("connect", this.handleConnect);
+    this.socket.off("connect_error", this.handleConnectError);
     this.socket.io.off("reconnect_error", this.handleReconnectError);
   }
 

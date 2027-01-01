@@ -104,6 +104,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCurrentUser(null);
       setSessionToken(null);
       removeSessionToken();
+      disconnectSocket('/encounter');
     }
     setIsLoading(false);
   }, [sessionToken, nextAttempt, followStorage]);

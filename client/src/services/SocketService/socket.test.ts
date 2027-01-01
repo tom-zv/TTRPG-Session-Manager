@@ -82,3 +82,26 @@ test("a phone that comes back online or into view opens the sockets nothing is r
   expect(retrying!.connect).not.toHaveBeenCalled();
   expect(ai!.connect).not.toHaveBeenCalled();
 });
+
+test("a socket whose token was refused is not tried again, and the next sign-in gets one that is", () => {
+  vi.useFakeTimers();
+  localStorage.setItem("sessionToken", "revoked");
+  getSocket("/encounter");
+  const [revoked] = created;
+  revoked!.active = false;
+  // A refusal that could pass was already waiting for its retry.
+  revoked!.listeners.get("connect_error")!(new Error("Auth error"));
+  revoked!.listeners.get("connect_error")!(new Error("Auth error: invalid token"));
+  vi.advanceTimersByTime(3000);
+  window.dispatchEvent(new Event("online"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(revoked!.connect).not.toHaveBeenCalled();
+
+  localStorage.setItem("sessionToken", "new");
+  getSocket("/encounter");
+  const signedIn = created[1]!;
+  expect(signedIn.auth).toEqual({ token: "new" });
+  signedIn.active = false;
+  window.dispatchEvent(new Event("online"));
+  expect(signedIn.connect).toHaveBeenCalledOnce();
+});

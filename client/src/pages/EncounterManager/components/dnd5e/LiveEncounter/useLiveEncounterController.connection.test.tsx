@@ -107,16 +107,32 @@ test("after five failed tries the board offers a Reconnect that stays until the 
   failTries(1);
   expect(result.current.reconnect).toBeTypeOf("function");
 
-  // A press while the next try is still to come changes nothing, and the button stays.
-  const connect = vi.spyOn(socket(), "connect").mockReturnValueOnce(socket());
+  // A press while the socket is trying, perhaps mid-handshake, must not open a second connection.
+  const connect = vi.spyOn(socket(), "connect");
   act(() => result.current.reconnect!());
-  expect(connect).toHaveBeenCalledOnce();
+  expect(connect).not.toHaveBeenCalled();
   expect(result.current.reconnect).toBeTypeOf("function");
 
+  socket().active = false;
   act(() => result.current.reconnect!());
   await waitFor(() => expect(result.current.isWritable).toBe(true));
   expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1);
   expect(result.current).toMatchObject({ connectionLost: false, hasDataError: false });
+  expect(result.current.reconnect).toBeUndefined();
+});
+
+test("a board whose handshake keeps being refused offers Reconnect after five", async () => {
+  const { result } = renderController();
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  const refuse = (times: number) => act(() => {
+    for (let i = 0; i < times; i += 1) socket().serverRefuse(new Error("Auth error"));
+  });
+  act(() => socket().serverDisconnect());
+  refuse(4);
+  expect(result.current.reconnect).toBeUndefined();
+  refuse(1);
+  act(() => result.current.reconnect!());
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
   expect(result.current.reconnect).toBeUndefined();
 });
 
@@ -166,6 +182,7 @@ test("a player's phone keeps the board and shows one line with Reconnect", async
   expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
 
   failTries(5);
+  socket().active = false;
   await user.click(await screen.findByRole("button", { name: "Reconnect" }));
   await waitFor(() => expect(screen.queryByText(/Reconnecting/)).toBeNull());
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
