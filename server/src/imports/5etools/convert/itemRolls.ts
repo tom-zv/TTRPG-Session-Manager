@@ -16,6 +16,7 @@ const skill = (amount: number | string, skills: Limits["skills"], when?: string)
   rollBonus("check", amount, { only: { skills }, ...(when && { when }) });
 const carried = (row: RollChange): ItemRoll => ({ ...row, requires: "carried" });
 const disarm = { when: "against dropping or disarming" };
+const able = { when: "while not incapacitated" };
 
 /** Reviewed bonuses the item fields lack. A paid use stays with the item's action. */
 export const itemRolls: ReadonlyMap<string, ItemRoll[]> = new Map<string, ItemRoll[]>([
@@ -39,7 +40,7 @@ export const itemRolls: ReadonlyMap<string, ItemRoll[]> = new Map<string, ItemRo
   ["named:gloves of swimming and climbing|xdmg", [skill(5, ["athletics"], "to climb or swim")]],
   ["named:accounting and valuation of all things|coa", [skill(5, ["persuasion"], "to barter")]],
   ["named:finder's goggles|erlw", [skill("1d4", ["insight"])]],
-  ["named:uncommon glamerweave|erlw", [skill("1d4", ["performance", "persuasion"])]],
+  ["named:uncommon glamerweave|erlw", [rollBonus("check", "1d4", { only: { abilities: ["cha"], skills: ["performance", "persuasion"] }, when: "once until dawn" })]],
   ["named:thespian's playbill|au", [rollBonus("check", { of: "cha" }, { only: { abilities: ["int"] }, when: "Study action" })]],
   ["named:ioun stone, supreme intellect|llk", [rollBonus("check", 1, { only: { abilities: ["int"] } })]],
   ["named:ioun stone, historical knowledge|llk", [skill(1, ["history"], "if already proficient")]],
@@ -50,8 +51,8 @@ export const itemRolls: ReadonlyMap<string, ItemRoll[]> = new Map<string, ItemRo
   ["named:portable ram|phb", [carried(rollBonus("check", 4, { only: { abilities: ["str"] }, when: "to break a door" }))]],
   ["named:portable ram|xphb", [carried(rollBonus("check", 4, { only: { abilities: ["str"] }, when: "to break a door" }))]],
   ["named:rod of lordly might|xdmg", [skill(10, ["athletics"], "as a battering ram, to break through a barrier")]],
-  ["named:scorpion armor|toa", [rollBonus("initiative", 5)]],
-  ["named:shield of the silver dragon|cos", [rollBonus("initiative", 2)]],
+  ["named:scorpion armor|toa", [rollBonus("initiative", 5, able)]],
+  ["named:shield of the silver dragon|cos", [rollBonus("initiative", 2, able)]],
   ["named:sword of kas|xdmg", [rollBonus("initiative", "1d10")]],
   ["named:sword of kas|dmg", [rollBonus("initiative", "1d10")]],
   ["named:scourge of shadow|coa", [rollBonus("initiative", { of: "cha" })]],

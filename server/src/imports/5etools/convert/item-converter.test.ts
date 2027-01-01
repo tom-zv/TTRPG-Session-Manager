@@ -582,3 +582,29 @@ test("a Loadstone in the pack asks about its curse without automatically slowing
   expect(modes.walk).toBe(30);
   expect(card.calls).toEqual([{ source: "Loadstone", text: "Speed −5 ft, cursed" }]);
 });
+
+test("a limited, a transferred and a secret part never count as an item's own standing bonus", () => {
+  const bare = (name: string, source: string, rest: object = {}) => ({ name, source, type: "W", rarity: "uncommon", reqAttune: true, ...rest });
+  const plan = buildItemImportPlan(itemSources({
+    items: [
+      bare("Uncommon Glamerweave", "ERLW"), bare("Scorpion Armor", "ToA"), bare("Shield of the Silver Dragon", "CoS"),
+      bare("Pennant of the Vind Rune", "SKT"), bare("Opal of the Ild Rune", "SKT", { resist: ["cold"] }),
+      bare("Stone of Ill Luck", "TftYP", { bonusSavingThrow: "-2", bonusAbilityCheck: "-2" }),
+    ],
+    variants: [{ name: "Bloodshed Blade", type: "GV|XDMG", requires: [{ sword: true }], inherits: { nameSuffix: " of Bloodshed", source: "BGG", rarity: "rare", reqAttune: true, bonusWeaponDamage: "+1" } }],
+  }));
+  const effects = (key: string) => find(plan, key).details.effects ?? [];
+  const awake = "while not incapacitated";
+  expect(effects("named:uncommon glamerweave|erlw")).toEqual([
+    { kind: "add", to: "check", amount: { count: 1, sides: 4 }, only: { abilities: ["cha"], skills: ["performance", "persuasion"] }, when: "once until dawn" },
+  ]);
+  expect(effects("named:scorpion armor|toa")).toEqual([{ kind: "add", to: "initiative", amount: 5, when: awake }]);
+  expect(effects("named:shield of the silver dragon|cos")).toEqual([{ kind: "add", to: "initiative", amount: 2, when: awake }]);
+  // What the thing made from it does is not what it does.
+  expect(effects("named:pennant of the vind rune|skt")).toEqual([]);
+  expect(effects("named:opal of the ild rune|skt")).toEqual([{ kind: "defense", mode: "resist", value: "cold" }]);
+  // The bearer reads a bonus. The GM applies the penalty.
+  expect(effects("named:stone of ill luck|tftyp")).toEqual([{ kind: "add", to: "save", amount: 1 }, { kind: "add", to: "check", amount: 1 }]);
+  for (const key of ["family:bloodshed blade|bgg", "specific:bloodshed blade|bgg>longsword|xphb"])
+    expect(effects(key)).toEqual([{ kind: "add", to: "damage", amount: { of: "con", atLeast: 1 }, only: { with: ["this"] } }]);
+});

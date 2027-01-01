@@ -183,7 +183,6 @@ const ROWS: Record<string, ItemHit[]> = {
   "named:donjon's sundering sphere|bmt": plus(1, { ...made(["meleeWeapon"]), when: "with the weapon it is attached to" }),
   "named:infiltrator's key (awakened)|egw": plus(1, { ...made(WEAPON), when: "with the key as a dagger" }),
   "named:infiltrator's key (exalted)|egw": plus(1, { ...made(WEAPON), when: "with the key as a dagger" }),
-  "named:opal of the ild rune|skt": [damage("1d6", "fire", { ...made(WEAPON), when: "with the inscribed weapon" })],
   "named:platinum scarf|ftd": [damage("2d4", "radiant", { ...made(WEAPON), when: "with its hammer against a chromatic dragon" })],
   "named:warrior's passkey|bmt": plus(1, { ...made(["meleeWeapon"]), when: "with the key as a longsword" }),
 
@@ -249,5 +248,6 @@ export const itemHitTexts: Readonly<Record<string, readonly string[]>> = {
   ],
   "Used up, drunk or put on a weapon: its use says it": ["family:ammunition of slaying|xdmg", "named:basic poison|xphb", "named:blasting powder|egw", "named:oil|xphb", "named:potion of pugilism|xdmg"],
   "For everybody in a place": ["named:banner of the krig rune|skt"],
+  "Only for the weapon that takes its magic, which ends the item": ["named:opal of the ild rune|skt"],
   "One of many random gifts": ["named:deck of wonder|bmt", "named:teeth of dahlver-nar|tce", "named:the infernal machine of lum the mad|imr"],
 };

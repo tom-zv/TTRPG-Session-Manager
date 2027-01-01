@@ -8,7 +8,6 @@ const burrow = grantSpeed("burrow", "walk");
 /** Standing grants beyond the fixed distances of wornSpeeds. Activated movement stays on the use. */
 export const itemSpeeds: ReadonlyMap<string, (SpeedChange & { requires?: "carried" })[]> = new Map<string, (SpeedChange & { requires?: "carried" })[]>([
   ["named:wayfarer's boots|bgg", [pace(10, "walk")]],
-  ["named:pennant of the vind rune|skt", [pace(5)]],
   ["named:bracers of celerity|pabtso", [pace(10)]],
   ["named:cloak of arachnida|xdmg", [climb]],
   ["named:slippers of spider climbing|xdmg", [climb]],

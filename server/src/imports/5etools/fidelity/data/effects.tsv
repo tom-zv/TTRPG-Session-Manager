@@ -436,8 +436,8 @@ S	{"kind":"add","to":"damage","amount":1,"only":{"with":["this"]}}	#bonusWeapon	
 S	{"kind":"add","to":"hpMax","amount":{"of":"level"}}	#entries	1	a2ef5e	own
 S	{"kind":"add","to":"hpMax","amount":{"of":"level"}}	#entries	3	16595e	generated
 @family:bloodshed blade|bgg
-B	{"kind":"add","to":"damage","amount":1,"only":{"with":["this"]}}	#bonusWeaponDamage	6	7abba4	generated	Constitution modifier, minimum +1	an effect holds a fixed number; the text gives the ability rule
-B	{"kind":"add","to":"damage","amount":1,"only":{"with":["this"]}}	#bonusWeaponDamage	1	3ff7b3	own	Constitution modifier, minimum +1	an effect holds a fixed number; the text gives the ability rule
+S	{"kind":"add","to":"damage","amount":{"of":"con","atLeast":1},"only":{"with":["this"]}}	#bonusWeaponDamage	6	7abba4	generated
+S	{"kind":"add","to":"damage","amount":{"of":"con","atLeast":1},"only":{"with":["this"]}}	#bonusWeaponDamage	1	3ff7b3	own
 @family:cast-off armor|xdmg
 S	{"kind":"base","to":"ac","base":11,"abilities":["dex"]}	base:leather armor|xphb#baseAc	1	030b78	generated
 S	{"kind":"base","to":"ac","base":11,"abilities":["dex"]}	base:padded armor|xphb#baseAc	1	030b78	generated
@@ -2213,7 +2213,6 @@ B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn
 B	{"kind":"spell","name":"chill touch","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	1411dc	own	{"will":["chill touch|xphb"] | chill touch at will	attuned counts as worn or held
 @named:opal of the ild rune|skt
 B	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	120013	own	["cold"] | cold; applies while holding opal (or wor	attuned counts as worn or held
-S	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["meleeWeapon","rangedWeapon"]},"type":"fire","when":"with the inscribed weapon"}	#entries	1	120013	own
 @named:orb of damara|fraif
 S	{"kind":"spell","name":"disguise self","source":"XPHB","saveDc":18,"cost":{"kind":"atWill"}}	#attachedSpells	1	30ba77	own
 S	{"kind":"spell","name":"fire shield","source":"XPHB","cost":{"kind":"charges","amount":2}}	#attachedSpells	1	30ba77	own
@@ -2250,7 +2249,6 @@ S	{"kind":"add","to":"damage","amount":1,"only":{"with":["this"]}}	#bonusWeapon	
 @named:pennant of the vind rune|skt
 B	{"kind":"spell","name":"feather fall","cost":{"kind":"perRest","uses":1,"rest":"short"}}	#attachedSpells	1	6405dc	own	{"rest":{"1e":["feather fall","levitate"] | feather fall per rest; levitate bonus ac	attuned counts as worn or held
 B	{"kind":"spell","name":"levitate","cost":{"kind":"perRest","uses":1,"rest":"short"}}	#attachedSpells	1	6405dc	own	{"rest":{"1e":["feather fall","levitate"] | feather fall per rest; levitate bonus ac	attuned counts as worn or held
-S	{"kind":"add","to":"speed","amount":5}	#entries	1	6405dc	own
 @named:peregrine mask|ggr
 S	{"kind":"gives","to":"speed","amount":60,"mode":"fly"}	#modifySpeed	1	12625c	own
 @named:periapt of proof against poison|xdmg
@@ -2537,7 +2535,7 @@ S	{"kind":"add","to":"attack","amount":2,"only":{"with":["this"]}}	#bonusWeapon	
 S	{"kind":"add","to":"damage","amount":2,"only":{"with":["this"]}}	#bonusWeapon	1	bee306	own
 @named:scorpion armor|toa
 S	{"kind":"base","to":"ac","base":18,"abilities":[],"requires":"equipped"}	#baseAc	1	8cb0f8	own
-S	{"kind":"add","to":"initiative","amount":5}	#entries	1	8cb0f8	own
+S	{"kind":"add","to":"initiative","amount":5,"when":"while not incapacitated"}	#entries	1	8cb0f8	own
 @named:scourge of shadow|coa
 S	{"kind":"add","to":"attack","amount":3,"only":{"with":["this"]}}	#bonusWeapon	1	7f5c2d	own
 S	{"kind":"add","to":"damage","amount":3,"only":{"with":["this"]}}	#bonusWeapon	1	7f5c2d	own
@@ -2633,7 +2631,7 @@ B	{"kind":"spell","name":"wall of fire","saveDc":21,"cost":{"kind":"charges","am
 @named:shield of the silver dragon|cos
 S	{"kind":"add","to":"ac","amount":2}	#baseAc	1	915eed	own
 S	{"kind":"add","to":"ac","amount":2}	#bonusAc	1	915eed	own
-S	{"kind":"add","to":"initiative","amount":2}	#entries	1	e81be8	own
+S	{"kind":"add","to":"initiative","amount":2,"when":"while not incapacitated"}	#entries	1	e81be8	own
 @named:shield of the tortoise|bmt
 S	{"kind":"add","to":"ac","amount":1}	#bonusAc	1	fe5e4f	own
 S	{"kind":"add","to":"ac","amount":2,"requires":"equipped"}	#baseAc	1	fe5e4f	own
@@ -2855,8 +2853,8 @@ B	{"kind":"spell","name":"legend lore","cost":{"kind":"charges","amount":1}}	#at
 S	{"kind":"add","to":"check","amount":1}	#bonusAbilityCheck	1	d0d114	own
 S	{"kind":"add","to":"save","amount":1}	#bonusSavingThrow	1	d0d114	own
 @named:stone of ill luck|tftyp
-S	{"kind":"add","to":"check","amount":-2}	#bonusAbilityCheck	1	ad1338	own
-S	{"kind":"add","to":"save","amount":-2}	#bonusSavingThrow	1	ad1338	own
+L	{"kind":"add","to":"check","amount":1}	#bonusAbilityCheck	1	ad1338	own	the real -2, which the GM applies in secret	a line for it would tell the player of the curse
+L	{"kind":"add","to":"save","amount":1}	#bonusSavingThrow	1	ad1338	own	the real -2, which the GM applies in secret	a line for it would tell the player of the curse
 @named:stonebreaker's breastplate|bgg
 S	{"kind":"base","to":"ac","base":14,"abilities":["dex"],"dexCap":2,"requires":"equipped"}	#baseAc	1	c8bedf	own
 B	{"kind":"defense","mode":"resist","value":"bludgeoning"}	#resist	1	c8bedf	own	["bludgeoning","piercing","slashing"] | B/P/S worn	attuned counts as worn or held
@@ -3487,7 +3485,7 @@ S	{"kind":"add","to":"damage","amount":{"count":2,"sides":8},"only":{"with":["th
 @named:tiny abomination in a jar|icc
 S	{"kind":"add","to":"damage","amount":2,"when":"for each Mote of Anger"}	#entries	1	637f4a	own
 @named:uncommon glamerweave|erlw
-S	{"kind":"add","to":"check","amount":{"count":1,"sides":4},"only":{"skills":["performance","persuasion"]}}	#entries	1	bdffa2	own
+S	{"kind":"add","to":"check","amount":{"count":1,"sides":4},"only":{"abilities":["cha"],"skills":["performance","persuasion"]},"when":"once until dawn"}	#entries	1	bdffa2	own
 @named:wakened dragon-touched focus|ftd
 S	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["spell"],"types":["acid","cold","fire","lightning","poison"]},"when":"from a chromatic hoard, on one damage roll of a spell cast with a slot"}	#entries	1	c0bf05	own
 @named:wyrmreaver gauntlets|bgg

@@ -1623,7 +1623,7 @@
 1545	B	r:table:5.3eee7fe0:xdmg:2.05c3e212~table minor beneficial	link	words only	the app has no link of this kind
 1546	B	r:table:5.f6d68c2c:xdmg:2.9e28def6~table major beneficial	link	words only	the app has no link of this kind
 1547	M				no selector
-@named:shield of the silver dragon|cos	82ccbb53
+@named:shield of the silver dragon|cos	e747050c
 1548	S	v:name	shield of the silver dragon
 1549	S	d:cite	cos 68
 1550	M				summary of the name; no stored field holds it
@@ -2089,12 +2089,12 @@
 1991	S	r:variantrule:2.8dd5a465:xphb:2.8dd5a465~variantrule dim light	link
 1992	S	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link
 1993	S	r:variantrule:2.1cdf7599:xphb:2.1cdf7599~variantrule fly speed	link
-@family:bloodshed blade|bgg	0e0c2cc7
+@family:bloodshed blade|bgg	ec1e73f1
 1994	S	v:name	bloodshed blade
 1995	S	d:cite	bgg 111
 1996	S	v:rarity	very rare
 1997	S	d:attunement	requires attunement
-1998	S	ef:kind=add,to=damage,amount=1~+1 bonus to	yes
+1998	S	ef:kind=add,to=damage,amount.of=con~+1 bonus to	yes
 1999	M				eligibility rules are stored in another form, not as these words
 2000	M				no selector
 2001	S	t:6.a86d2932+6.4b3fa3a9~the hilt of	yes

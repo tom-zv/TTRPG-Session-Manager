@@ -21,6 +21,11 @@ export const reviewedPassives = new Map<string, Review>([
   ["named:stormgirdle (exalted)|egw", stormgirdle(25)],
   ["named:netherese ring of protection|pabtso", effect =>
     effect.kind === "add" && effect.to === "save" ? { ...effect, amount: 1 } : effect], // +4 only against dropping or disarm
+  // A stone of good luck to its bearer. The GM applies the real penalty in secret, so no line may tell of it.
+  ["named:stone of ill luck|tftyp", effect =>
+    effect.kind === "add" && (effect.to === "save" || effect.to === "check") ? { ...effect, amount: 1 } : effect],
+  ["family:bloodshed blade|bgg", effect => // its field has the least it can be
+    effect.kind === "add" && effect.to === "damage" ? { ...effect, amount: { of: "con", atLeast: 1 } } : effect],
   ["named:staff of the spirit aegis|aud", effect =>
     effect.kind === "defense" && effect.mode === "resist" && effect.value !== "necrotic" ? undefined : effect], // Unholy Protection
   ["named:leather golem armor|llk", omit("save")], // magic only
