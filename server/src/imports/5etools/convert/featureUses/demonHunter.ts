@@ -12,7 +12,7 @@ export const demonHunter: ClassUses = {
       gives(self, { kind: "heal", if: "at least one creature failed its save", amount: "byHand" })],
   }],
   "subclassFeature:torment|demon hunter|wow|demon hunter|wow|7|wow": [{
-    key: "aura-of-pain", name: "Torment: Aura of Pain", limit: "turn", note: "When you hit a creature under your Hunter's Mark. In place of Chaos Strike's damage.",
+    key: "aura-of-pain", name: "Torment: Aura of Pain", limit: "turn", note: "Once per turn on a hit with a weapon or Ranger spell attack against your Hunter's Mark. Choose this or Chaos Strike.",
     steps: [gives(one, effect)], effect: { duration: next("source", "end"), ...change(rollBonus("save", "-1d4", { when: "on the next save" })), ...remind("End after the next save.") },
   }],
 };

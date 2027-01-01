@@ -49,6 +49,10 @@ export const FEATURE_HITS: Readonly<Record<string, HitChange[]>> = {
   "subclassFeature:divine strike|cleric|phb|twilight|tce|8|tce": strike("radiant"),
   "subclassFeature:divine strike|cleric|phb|forge|xge|8|xge": strike("fire"),
   "subclassFeature:circle of mortality|cleric|xphb|grave|rhw|3|rhw": mortality("once a turn, against a creature that is missing Hit Points"),
+  "subclassFeature:torment|demon hunter|wow|demon hunter|wow|7|wow": [
+    extra("1d8", "fire", { with: [...WEAPON, "meleeSpell", "rangedSpell"],
+      when: "once per turn on your Hunter's Mark by weapon or Ranger spell attack. Chaos Strike or Aura of Pain" }),
+  ],
   "subclassFeature:dreadful strikes|ranger|phb|fey wanderer|tce|3|tce": feyOrFrost("psychic"),
   "subclassFeature:dreadful strikes|ranger|xphb|fey wanderer|xphb|3|xphb": feyOrFrost("psychic"),
   "subclassFeature:frigid explorer|ranger|xphb|winter walker|frhof|3|frhof": feyOrFrost("cold"),

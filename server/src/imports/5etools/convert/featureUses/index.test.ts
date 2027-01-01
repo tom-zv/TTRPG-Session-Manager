@@ -143,6 +143,12 @@ test.each(["classFeature:deft explorer improvement|ranger|phb|10|tce", "classFea
     expect(diceOf(amount, { level: 0, castLevel: 0, characterLevel: 10, modifier: 0 })).toMatchObject({ flat: -2, min: 1, max: 6 });
   });
 
+test("Aura of Pain uses the same marked hit as Chaos Strike", () => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("subclassFeature:torment|demon hunter|wow|demon hunter|wow|7|wow", metadata);
+  expect(metadata.uses![0]).toMatchObject({ limit: "turn", note: expect.stringMatching(/weapon.*Ranger spell attack.*Hunter.s Mark.*Chaos Strike/i) });
+});
+
 test("Soul Cleave withholds the heal until a failed save is confirmed and accepts the total for several failures", () => {
   const metadata: PcCatalogMetadata = {};
   featureUseGrants("subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow", metadata);

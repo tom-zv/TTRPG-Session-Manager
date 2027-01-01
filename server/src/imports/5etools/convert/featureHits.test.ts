@@ -12,6 +12,13 @@ const data = join(process.env.CATALOG_CACHE || fileURLToPath(new URL("../../../.
 const read = <T>(file: string) => JSON.parse(readFileSync(join(data, file), "utf8")) as T;
 const cached = existsSync(join(data, "races.json"));
 
+test("Chaos Strike shares Torment’s choice with Aura of Pain on weapon and Ranger spell attacks", () => {
+  const [row] = FEATURE_HITS["subclassFeature:torment|demon hunter|wow|demon hunter|wow|7|wow"] ?? [];
+  expect(row).toMatchObject({ type: "fire", amount: { count: 1, sides: 8 },
+    only: { with: ["meleeWeapon", "rangedWeapon", "meleeSpell", "rangedSpell"] } });
+  expect(row.when).toMatch(/once.*turn.*Hunter.s Mark.*Ranger spell attack.*Aura of Pain/i);
+});
+
 test("every row is one that an option can hold", () => {
   expect(Object.entries(FEATURE_HITS).filter(([, rows]) => !validStatChanges(rows)).map(([key]) => key)).toEqual([]);
 });
