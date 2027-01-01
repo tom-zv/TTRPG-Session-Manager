@@ -395,7 +395,7 @@ export function useForm(props: FormProps) {
         turn: turn ? { id: turn, start: actor.lastStart } : null });
     },
     sendBack: () => proposal && void finish({ kind: "return", useId: proposal.useId, revision: proposal.revision,
-      note: use.note?.trim() || "Check the action and send it again.", review: answers }),
+      note: use.note?.trim() || "Check the action and send it again.", review: { ...answers, ...(typed && { typed }) } }),
     withdraw: () => proposal && void finish({ kind: "withdraw", useId: proposal.useId, revision: proposal.revision }),
   };
 }

@@ -1,7 +1,7 @@
 import type { UseIntent } from "../domain/encounters/dnd5e/useAction/types.js";
 
 /** The part of a request that the GM may answer differently. */
-export type UseAnswers = Pick<UseIntent, "rows" | "totals" | "effect" | "added">;
+export type UseAnswers = Pick<UseIntent, "rows" | "totals" | "effect" | "added" | "typed">;
 
 /** Each transition replaces this revision. Only GM reads include the private review. */
 export interface ActionProposal {

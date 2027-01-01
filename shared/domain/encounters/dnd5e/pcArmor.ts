@@ -1,7 +1,7 @@
 import type {
   PcAbility, PcBuild, PcCalculatedArmorFormula, PcCalculatedSheet, PcInventoryRow, PcItemModifier,
 } from "shared/DTO/pcSheets/types.js";
-import { armorClass, TYPED_ON_SHEET, UNARMORED, wornMeets, type ArmorAnswer, type ArmorOffer, type ArmorReason, type StatCard } from "shared/domain/dnd5e/armorClass.js";
+import { armorClass, UNARMORED, wornMeets, type ArmorAnswer, type ArmorOffer, type ArmorReason, type StatCard } from "shared/domain/dnd5e/armorClass.js";
 import { isArmorChange, WORN_TEXT, type ArmorChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 import { isArmorBase, isArmorRow, isShieldRow, pcItemWielder, pcWornArmor, projectItemEffects } from "./pcItemEffects.js";
 import { pcItemPicks } from "./pcItemPicks.js";
@@ -52,7 +52,7 @@ const MEDIUM_DEXTERITY = 2;
 /** The rows of an item that belong to Armor Class, by the row in Gear they come from. */
 type ItemRows = Map<ArmorReason, PcItemModifier[]>;
 
-function itemReasons({ rows, shell }: Base, { itemModifiers, build, effects }: ArmorInput): ItemRows {
+function itemReasons({ rows, shell }: Base, { items, itemModifiers, build, effects }: ArmorInput): ItemRows {
   const { untrainedShields, mediumDexterity = 0 } = pcArmorWearer(build, rows, effects);
   const changing = itemModifiers.filter(({ effect }) => isArmorChange(effect));
   return new Map([...new Set(changing.map(({ rowId }) => rowId))].map(rowId => {
@@ -64,8 +64,10 @@ function itemReasons({ rows, shell }: Base, { itemModifiers, build, effects }: A
       return effect.kind === "base" && effect.dexCap === MEDIUM_DEXTERITY && row?.rules?.category === "medium armor" && mediumDexterity > MEDIUM_DEXTERITY
         ? { ...effect, dexCap: mediumDexterity } : effect;
     }).filter(change => change !== undefined);
+    // Two copies of one item count once, whatever they are called in Gear.
+    const itemId = items.find(entry => entry.rowId === rowId)?.itemId;
     const reason: ArmorReason = {
-      source: modifiers[0].item, id: `item:${modifiers[0].item.trim().toLowerCase()}`, rows: changes,
+      source: modifiers[0].item, id: itemId ? `item:#${itemId}` : `item:${modifiers[0].item.trim().toLowerCase()}`, rows: changes,
       ...(armor ? { worn: "armor" as const } : shield && { worn: "shield" as const }),
       ...(shield && untrainedShields?.has(rowId) && { barred: NO_TRAINING }),
       // The shell stands in for armor, which is still worn, so what counts only without armor does not.
@@ -192,8 +194,7 @@ export function pcArmorClass(input: ArmorInput): PcCalculatedSheet["ac"] {
     const used = answer.used.get(reason);
     modifiers.forEach((modifier, index) => { if (!used?.has(reason.rows[index])) modifier.overruled = true; });
   }
-  const typed = lasting !== undefined && answer.card.base.source === TYPED_ON_SHEET;
-  const shield = body || typed || board?.typed !== undefined ? undefined : shieldPick(input, answer);
+  const shield = body || lasting !== undefined || board?.typed !== undefined ? undefined : shieldPick(input, answer);
   const wearer = pcArmorWearer(build, items, effects);
   const untrainedShield = (option?.shieldBonus ?? 0) > 0 && wearer.untrainedOwnShield || items.some(row => row.equipped && wearer.untrainedShields?.has(row.rowId));
   return {

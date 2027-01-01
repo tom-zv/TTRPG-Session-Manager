@@ -100,6 +100,12 @@ describe("Typed Armor Class", () => {
     expect(ask([mageArmor, ring, faith], { typed: { lasting: 16 } })).toMatchObject({ total: 18, base: { source: TYPED_ON_SHEET, total: 16 } });
   });
 
+  test("a minimum of the sheet does not lift a lasting total, and one on the board does", () => {
+    const robe: ArmorReason = { source: "Old robe", rows: [{ kind: "atLeast", to: "ac", amount: 18 }] };
+    expect(ask([robe], { typed: { lasting: 15 } })).toMatchObject({ total: 15, lost: [{ source: "Old robe", why: "the typed total stands for it" }] });
+    expect(ask([robe, barkskin], { typed: { lasting: 15 } })).toMatchObject({ total: 17, counts: [{ source: "Barkskin", amount: 2 }] });
+  });
+
   test("a total typed for this fight wins, and the calculated one stays visible", () => {
     expect(ask([mail, shieldSpell], { typed: { fight: 19 } })).toMatchObject({ total: 19, typed: 19, calculated: 21 });
   });

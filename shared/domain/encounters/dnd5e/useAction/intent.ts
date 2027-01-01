@@ -4,7 +4,7 @@ import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
 import { isRecord, list, nullable, object, oneOf, optional, variants, when, whole, type Check } from "../../../shapeChecks.js";
 import { knownDefenseFacts } from "../combat/damageRequest.js";
 import { TURN_KINDS } from "../combat/turnSpends.js";
-import type { ProposalCommand } from "../../../../DTO/actionProposals.js";
+import type { ProposalCommand, UseAnswers } from "../../../../DTO/actionProposals.js";
 import { GIVEN_RANGES, type UseActionRequest, type UseIntent } from "./types.js";
 
 /** A crowded area, or a spell with many darts. */
@@ -80,14 +80,14 @@ const held = object({
   applications: list(object({ id, recipients: list(id, 0, MAX_USE_ROWS) }), 0, 100),
 });
 
-const answers = {
-  rows: list(row, 0, MAX_USE_ROWS), totals: list(object({ step, result: step, amount, damageType: optional(damageType) }), 0, 100),
-  effect: nullable(effect), added: list(addedResult, 0, MAX_USE_ROWS),
-};
-const given = object(Object.fromEntries(Object.entries(GIVEN_RANGES).map(([key, range]) => [key, optional(whole(...range))])));
 const typedNumbers: Check = (value, path) => when(isRecord(value) && Object.entries(value).length <= 20 && Object.entries(value).every(([ask, number]) =>
   ask.length <= STAT_CHANGE_LIMITS.text && Number.isInteger(number) && Math.abs(number as number) <= STAT_CHANGE_LIMITS.amount), path, "Expected whole numbers.");
-const intent = object({ runId: uuid, actor: member, source, payment, given: optional(given), typed: optional(typedNumbers), spends: optional(spends), limit: optional(seen), replaces: optional(held), ...answers });
+const answers = {
+  rows: list(row, 0, MAX_USE_ROWS), totals: list(object({ step, result: step, amount, damageType: optional(damageType) }), 0, 100),
+  effect: nullable(effect), added: list(addedResult, 0, MAX_USE_ROWS), typed: optional(typedNumbers),
+};
+const given = object(Object.fromEntries(Object.entries(GIVEN_RANGES).map(([key, range]) => [key, optional(whole(...range))])));
+const intent = object({ runId: uuid, actor: member, source, payment, given: optional(given), spends: optional(spends), limit: optional(seen), replaces: optional(held), ...answers });
 
 const defense: Check = object({ step, facts: (value, path) => when(isRecord(value) && typeof value.targetId === "number" && knownDefenseFacts(value, value.targetId), path, "Expected known defenses.") });
 const request = object({
@@ -97,7 +97,7 @@ const request = object({
 
 /** Sizes and shapes alone. Whether an intent fits its use is for `resolveUse`. */
 export const isUseIntent = (value: unknown): value is UseIntent => !intent(value, "").length;
-export const isUseAnswers = (value: unknown): value is Pick<UseIntent, "rows" | "totals" | "effect" | "added"> => !object(answers)(value, "").length;
+export const isUseAnswers = (value: unknown): value is UseAnswers => !object(answers)(value, "").length;
 const sentTurn = nullable(object({ id, start: id }));
 export const isSentTurn = (value: unknown): value is Extract<ProposalCommand, { kind: "send" }>["turn"] => !sentTurn(value, "").length;
 export const isUseActionRequest = (value: unknown): value is UseActionRequest => !request(value, "").length;

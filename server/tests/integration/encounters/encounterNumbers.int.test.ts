@@ -90,6 +90,42 @@ test("a hidden creature's name stays out of the reason that a player reads", asy
   expect(await reasons(gm.token)).toEqual(["Skulk's gloom"]);
 });
 
+test("neither a condition nor a prompt names a hidden or a disguised source, on the board and in the sheet", async () => {
+  const { gm, board, mine, numbers, sheet, give } = await table();
+  await give("Gloom", 0, { kind: "add", to: "ac", amount: { ask: "the Skulk's die" }, when: "against the Skulk" }, 2);
+  const when = async (token?: string) => (await numbers(token))[0].card?.calls.map(row => row.when);
+  expect(await when()).toEqual(["plus the Skulk's die, against the Skulk"]);
+  const edits: [boolean, () => Promise<unknown>][] = [
+    [false, () => board.send({ type: "setHidden", values: { targetId: 2, hidden: true } })],
+    [true, () => board.send({ type: "setHidden", values: { targetId: 2, hidden: false } })],
+    [false, () => board.send({ type: "roster", values: { expectedVersion: board.state.version, command: { type: "identity", instanceId: 2, name: "A shape", disguised: true } } })],
+  ];
+  for (const [open, edit] of edits) {
+    // What the player has read is no longer right, so their board is told.
+    const changed = waitForEvent(mine.socket, "encounter:numbersChanged");
+    await edit();
+    await changed;
+    expect(await when()).toEqual([open ? "plus the Skulk's die, against the Skulk" : "plus the creature's die, against the creature"]);
+    const { calculated, context } = await sheet();
+    expect(JSON.stringify([calculated.ac.card, context.authority]).includes("Skulk")).toBe(open);
+  }
+  expect(await when(gm.token)).toEqual(["plus the Skulk's die, against the Skulk"]);
+});
+
+test("a total typed on a second copy of a character reaches the players when it is set, cleared and undone", async () => {
+  const { lin, board, mine, totals, undo } = await table();
+  await board.send(addEntity(lin));
+  const told = async (change: () => Promise<unknown>) => {
+    const changed = waitForEvent(mine.socket, "encounter:numbersChanged");
+    await change();
+    await changed;
+    return (await totals()).find(([id]) => id === 3);
+  };
+  expect(await told(() => board.send({ type: "setArmorClass", values: { targetId: 3, ac: 22 } }))).toEqual([3, 22]);
+  expect(await told(() => board.send({ type: "setArmorClass", values: { targetId: 3, ac: null } }))).toEqual([3, 12]);
+  expect(await told(undo)).toEqual([3, 22]);
+});
+
 test("an Armor Class typed for this fight stays under every effect, is undone alone, and is over with the fight", async () => {
   const { gm, id, board, mine, numbers, totals, sheet, give, undo } = await table();
   await board.send({ type: "setArmorClass", values: { targetId: 0, ac: 19 } });

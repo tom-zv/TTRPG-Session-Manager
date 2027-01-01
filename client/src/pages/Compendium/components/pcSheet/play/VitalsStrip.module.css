@@ -119,6 +119,50 @@
 }
 
 /* AC preview */
+.muted {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.acOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.acOption[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent-text) 40%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
+
+.acOptionName {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.acOptionTotal {
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.acOption[data-active="true"] .acOptionTotal {
+  color: var(--accent-text);
+}
+
 /* Hit points: label, numbers and the everyday change on one line over a thin bar. */
 .hpLine {
   --hp-tone: var(--accent-primary);

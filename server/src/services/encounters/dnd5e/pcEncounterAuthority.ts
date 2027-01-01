@@ -68,6 +68,20 @@ export async function readLivePc(
   return null;
 }
 
+/** All that the board says of a PC's Armor Class, on any copy: what is typed, what changes it, and who of its sources a player knows. */
+function armorOnBoard(board: DnD5eEncounterState, entityId: number) {
+  return board.entityStates.filter(({ templateId }) => templateId === entityId).flatMap(({ instanceId, typedAc }) => {
+    const applications = (board.effects?.applications ?? []).filter(app => armorChangesNow({ applications: [app] }, instanceId).length);
+    if (typedAc === undefined && !applications.length) return [];
+    const sources = new Set(applications.flatMap(({ source, formerSources = [] }) => [source, ...formerSources]));
+    return [{
+      instanceId, typedAc, changes: armorChangesNow({ applications }, instanceId),
+      sources: board.entityStates.filter(row => sources.has(row.instanceId)).map(row =>
+        [row.instanceId, row.hidden, !!row.inReserve, row.displayName ?? null, row.displayNameSource ?? null, row.publicIdentity ?? null]),
+    }];
+  });
+}
+
 function lastingConditions(instance: DnD5eEntityState, now = Date.now()): PcCondition[] {
   return (instance.conditions ?? []).flatMap(condition =>
     condition.duration === null && condition.carry && !hasPcConditionExpired(condition.carry, now) ? [condition.carry] : []);
@@ -709,7 +723,8 @@ export class PcEncounterAuthority {
     };
   }
 
-  async persist(db: SqlExecutor, next?: DnD5eEncounterState): Promise<PcEncounterChanges> {
+  /** `previous`: the board before a request on a running one. */
+  async persist(db: SqlExecutor, next?: DnD5eEncounterState, previous?: DnD5eEncounterState): Promise<PcEncounterChanges> {
     const sheetChanges: PcSheetChange[] = [];
     const templateIds: number[] = [];
     for (const pc of this.pcs.values()) {
@@ -731,16 +746,19 @@ export class PcEncounterAuthority {
         sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }
+      if (next?.phase === "running" && previous && this.selection === this.boardId && !sameJson(armorOnBoard(next, entityId), armorOnBoard(previous, entityId))) {
+        sheetChanges.push({ entityId, reason: "sheet" });
+        continue;
+      }
       if (next && row.binding?.encounterId === this.boardId && this.selection === this.boardId && pc.live) {
         const instance = next.entityStates.find(entity => entity.instanceId === row.binding?.instanceId);
-        const previous = pc.live.instance;
+        const held = pc.live.instance;
         if (!instance) continue;
-        const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
-          instance.inReserve !== previous.inReserve || instance.typedAc !== previous.typedAc ||
-          !sameJson(armorChangesNow(next.effects, instance.instanceId), armorChangesNow(pc.live.snapshot.effects, instance.instanceId)) ? "sheet" :
-          sameJson(combatProjection(next, instance), combatProjection(pc.live.snapshot, previous)) &&
+        const reason = instance.hidden !== held.hidden || instance.inGrave !== held.inGrave ||
+          instance.inReserve !== held.inReserve ? "sheet" :
+          sameJson(combatProjection(next, instance), combatProjection(pc.live.snapshot, held)) &&
           sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
-            [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";
+            [held.maxHp, held.currentHp, held.tempHp, held.exhaustion]) ? null : "live-vitals";
         if (reason === "sheet") sheetChanges.push({ entityId, reason });
         if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden || !!instance.inReserve });
       }

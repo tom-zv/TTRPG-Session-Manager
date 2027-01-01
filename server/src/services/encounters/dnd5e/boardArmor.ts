@@ -3,7 +3,7 @@ import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntity
 import { armorChangesNow, type BoardArmorChange } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
 import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { effectNameFor, hasUnknownSource, withoutCreature, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
+import { effectNameFor, effectsForPlayer, hasUnknownSource, withoutCreature, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
 
 const NAMELESS = "Something";
 
@@ -24,5 +24,9 @@ export async function readBoardArmor(
     if (app.preset?.kind === "spell" || !hasUnknownSource(reader, app, combatantOf)) return name;
     return withoutCreature(name, [...combatants.values()].map(row => row.name)) === name ? name : NAMELESS;
   };
-  return instanceId => armorChangesNow({ applications }, instanceId, nameOf);
+  if (!applications.length) return () => [];
+  // The conditions as a player reads them. `nameOf` still needs the stored name.
+  const read = effectsForPlayer({ ...board.effects!, applications }, combatantOf, instanceId => combatantOf(instanceId)?.name).applications
+    .map((app, index) => ({ ...app, snapshot: { ...app.snapshot, name: applications[index].snapshot.name } }));
+  return instanceId => armorChangesNow({ applications: read }, instanceId, nameOf);
 }

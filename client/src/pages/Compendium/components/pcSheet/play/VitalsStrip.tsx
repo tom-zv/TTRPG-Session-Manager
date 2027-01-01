@@ -146,6 +146,23 @@ function ArmorClassPreview() {
           <CommandNote command={save.command} />
         </>
       )}
+      {ac.formulas.length === 0 && ac.options.length > 0 && (
+        <ul className={styles.acOptions} aria-label="Saved armor">
+          {ac.options.map(option => {
+            const active = ac.manual === undefined && option.id === ac.selectedId;
+            return (
+              <li key={option.id} className={styles.acOption} data-active={active || undefined}>
+                <span className={styles.acOptionName}>
+                  {option.label}
+                  {active && <span className="visually-hidden"> (in use)</span>}
+                  {option.condition && <span className={styles.muted}>{option.condition}</span>}
+                </span>
+                <span className={styles.acOptionTotal}>{option.total}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </ArmorCard>
   );
 }

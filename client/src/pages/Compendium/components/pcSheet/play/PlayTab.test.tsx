@@ -10,7 +10,7 @@ import type { PcCommandOutcome } from "../adapter.js";
 import { boundNeris, emptyCaster, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { http } from "msw";
-import type { PcAttackId, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcArmorId, PcAttackId, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -211,12 +211,17 @@ describe("Play on a wide sheet", () => {
 
   test("the AC crest previews where the number comes from", async () => {
     const user = userEvent.setup();
-    renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet: nerisVoss });
-    const { ac } = nerisVoss.calculated;
+    const { calculated } = nerisVoss, [mageArmor] = calculated.ac.options;
+    const ac = { ...calculated.ac, options: [{ ...mageArmor, id: "plate" as PcArmorId, label: "Borrowed plate", condition: "At court", total: 18 }, mageArmor] };
+    renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet: { ...nerisVoss, calculated: { ...calculated, ac } } });
     await user.click(within(region("Combat vitals")).getByRole("button", { name: new RegExp(`Armor Class ${ac.total}\\b`) }));
     const preview = screen.getByRole("dialog", { name: new RegExp(`^Armor Class ${ac.total}\\b`) });
     // Neris wears Mage Armor (fixtures).
     expect(within(preview).getByRole("list", { name: "Counts" })).toHaveTextContent("Mage Armor");
+    const saved = within(within(preview).getByRole("list", { name: "Saved armor" })).getAllByRole("listitem");
+    expect(saved.map(row => row.textContent.includes("(in use)"))).toEqual([false, true]);
+    expect(saved[0]).toHaveTextContent("Borrowed plateAt court18");
+    expect(saved[1]).toHaveTextContent(mageArmor.label);
   });
 
   test("filters skills with the All / Proficient toggle and opens skill derivation preview", async () => {

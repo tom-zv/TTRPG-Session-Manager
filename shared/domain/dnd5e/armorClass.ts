@@ -156,7 +156,9 @@ export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQues
   const counts = counted.map(({ reason, amount }) => ({ source: reason.source, amount }));
   let total = base.total + sum(counts.map(({ amount }) => amount));
   for (const { reason, row, amount } of floors) {
-    if (total < amount) {
+    if (stands && !reason.running) {
+      lose(reason, "the typed total stands for it");
+    } else if (total < amount) {
       counts.push({ source: reason.source, amount: amount - total });
       total = amount;
       use(reason, row);

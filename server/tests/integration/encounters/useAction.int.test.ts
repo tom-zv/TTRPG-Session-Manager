@@ -238,11 +238,13 @@ test("attacks land one after another, and a second step finds the board the firs
 
 test("the GM reads the Armor Class that an attack was sent against, and the player who sent it does not", async () => {
   const t = await useTable();
+  await t.send({ type: "setArmorClass", values: { targetId: CAPTAIN, ac: 17 } });
+  await t.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: ORIN }], preset: { name: "Shield of Faith", changes: [{ kind: "add", to: "ac", amount: 2 }] } } });
   const { useId, controllerRevision, intent } = t.cast("rays", { rows: [t.row(CAPTAIN), t.row(CAPTAIN), t.row(ORIN)] });
   await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   const [waiting] = await t.pending(t.gm), [own] = await t.pending();
-  expect(Object.keys(waiting.seenAc!).map(Number)).toEqual([CAPTAIN, ORIN].sort((a, b) => a - b));
-  expect(Object.values(waiting.seenAc!).every(ac => ac > 0)).toBe(true);
+  // Typed on the captain, and 12 with the spell on Orin.
+  expect(waiting.seenAc).toEqual({ [CAPTAIN]: 17, [ORIN]: 14 });
   expect(own).not.toHaveProperty("seenAc");
 });
 

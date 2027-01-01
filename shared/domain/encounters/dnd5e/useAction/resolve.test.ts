@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { UseRules, UseStep } from "../../../dnd5e/useRules.js";
 import { diceOf, targetLimit, type UseScale } from "./amounts.js";
 import { carryReview } from "./carry.js";
-import { isUseIntent } from "./intent.js";
+import { isUseAnswers, isUseIntent } from "./intent.js";
 import { useNotes } from "./notes.js";
 import { priceOf, priceText } from "./price.js";
 import { appliesDirectly, isUnchosen, playerMaySend, resolveUse, variantsOf, type WholeRules } from "./resolve.js";
@@ -194,6 +194,15 @@ test("a corrected request keeps the GM's answers wherever the player left theirs
   const ruled = { ...review, rows: review.rows.map(row => ({ ...row, finalDamage: 10 })) };
   expect(carryReview(before, ruled, next).rows).toEqual([review.rows[0], { step: 0, target: member(5) }, review.rows[1]]);
   expect(carryReview(before, ruled, { ...next, totals: before.totals }).rows).toEqual([ruled.rows[0], { step: 0, target: member(5) }, ruled.rows[1]]);
+});
+
+test("a number that the GM corrected stays with the request until the player changes that number", () => {
+  const sent = { rows: [], totals: [], effect: null, added: [], typed: { "the die": 3, "the other die": 2 } };
+  const review = { ...sent, typed: { "the die": 5, "the other die": 2 } };
+  expect(isUseAnswers(review)).toBe(true);
+  expect(carryReview(sent, review, sent).typed).toEqual(review.typed);
+  expect(carryReview(sent, review, { ...sent, typed: { "the die": 4, "the other die": 2 } }).typed).toEqual({ "the die": 4, "the other die": 2 });
+  expect(carryReview(sent, review, { ...sent, typed: { "the die": 3, "the other die": 6 } }).typed).toEqual({ "the die": 5, "the other die": 6 });
 });
 
 test("the wire takes exactly this shape", () => {

@@ -26,6 +26,8 @@ function merge<T>(before: readonly T[], review: readonly T[], next: readonly T[]
 export function carryReview(before: UseAnswers, review: UseAnswers, next: UseAnswers): UseAnswers {
   const totals = merge(before.totals, review.totals, next.totals, ({ step, result }) => `${step}:${result}`);
   const rolled = (rows: UseAnswers["totals"], step: number) => rows.filter(row => row.step === step).sort((a, b) => a.result - b.result);
+  const numbers = ({ typed = {} }: UseAnswers) => Object.entries(typed);
+  const typed = merge(numbers(before), numbers(review), numbers(next), ([ask]) => ask);
   return {
     // The GM ruled on the damage of the old roll. Who saved stays as it was.
     rows: merge(before.rows, review.rows, next.rows, ({ step, target }) => `${step}:${target.instanceId}`).sort((a, b) => a.step - b.step)
@@ -34,5 +36,6 @@ export function carryReview(before: UseAnswers, review: UseAnswers, next: UseAns
     totals,
     effect: sameJson(before.effect, next.effect) ? review.effect : next.effect,
     added: merge(before.added, review.added, next.added, ({ kind, target }) => `${kind}:${target.instanceId}`),
+    ...(typed.length && { typed: Object.fromEntries(typed) }),
   };
 }

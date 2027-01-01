@@ -188,7 +188,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
     protected override async afterRequest(
         transaction: SqlExecutor, draft: DnD5eEncounterState, executor: DnD5eRequestExecutor,
     ) {
-        const changes = await executor.pcAuthority?.persist(transaction, draft);
+        const changes = await executor.pcAuthority?.persist(transaction, draft, this.state);
         const publish = changes && await afterPcCommit(changes);
         const requester = executor.actionUse?.approval?.requestedBy;
         if (requester === undefined) return publish;

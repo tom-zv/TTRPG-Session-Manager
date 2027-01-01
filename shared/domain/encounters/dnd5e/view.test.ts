@@ -200,6 +200,22 @@ test("Reminders, reference and variant of an effect name its creature only while
   expect(read({ identity: { disguised: false } })).toEqual(effects.applications[0].snapshot);
 });
 
+test("The condition and the prompt of a change name an unknown source neither on the effect nor in the use that left it", () => {
+  const board = normalizeDnD5eEncounterState(state(2));
+  const changes = [{ kind: "add" as const, to: "ac" as const, amount: { ask: "the Skulk's die" }, when: "against the Skulk" }];
+  const active = { owner: { kind: "feature", id: 1, revision: 1, key: "gloom", name: "Gloom" }, rules: { steps: [], effect: { duration: { kind: "manual" }, changes, variants: [{ key: "deep", name: "Deep", rules: { changes } }] } } } as unknown as ActiveUse;
+  const effects = changeEffects(board.effects!, board, { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name: "Gloom", changes }, active })!;
+  effects.applications[0].recipients[0].overrides = { changes };
+  const read = (source: Partial<NamedCombatant>) => {
+    const { applications: [{ snapshot, recipients, active: use }] } = effectsForPlayer(effects, () => ({ hidden: false, name: "Skulk", ...source }), () => "Skulk");
+    const { effect } = use!.rules;
+    return [snapshot.changes, recipients[0].overrides.changes, effect!.changes, effect!.variants![0].rules.changes];
+  };
+  const neutral = [{ kind: "add", to: "ac", amount: { ask: "the creature's die" }, when: "against the creature" }];
+  for (const source of [{ hidden: true }, { identity: { disguised: true } }]) expect(read(source)).toEqual([neutral, neutral, neutral, neutral]);
+  expect(read({ identity: { disguised: false } })).toEqual([changes, changes, changes, changes]);
+});
+
 test("What a spell says of its end is cleaned of an unknown caster while it lasts and in the notice that it ended", () => {
   const board = normalizeDnD5eEncounterState(state(2));
   const active = { owner: { kind: "spell", id: 1, name: "Fly" }, rules: { steps: [], effect: { afterwards: "Veshra returns to her tower." } }, level: 3, castLevel: 3, characterLevel: 5, modifier: 3 } as unknown as ActiveUse;

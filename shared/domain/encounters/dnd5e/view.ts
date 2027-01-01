@@ -13,6 +13,7 @@ import type { RosterState } from "./combat/rosterTypes.js";
 import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
 import type { AppliedFrom } from "shared/DTO/effects/library.js";
 import type { EffectOverrides } from "shared/DTO/effects/types.js";
+import type { StatChange } from "shared/domain/dnd5e/statChange.js";
 import type { EncounterSettings } from "./settings.js";
 
 /** The person looking at or acting on an encounter. */
@@ -96,6 +97,13 @@ export function effectNameFor(
   return sourcesOf(application).some(id => combatantOf(id)?.identity?.disguised) ? withoutCreature(ability, [name.slice(0, cut)]) : ability;
 }
 
+/** What an effect changes, with its condition and the number it asks for in words that name nobody. */
+const neutralChanges = (rows: readonly StatChange[], neutral: (text: string) => string): StatChange[] => rows.map(row =>
+  row.kind !== "add" ? row : {
+    ...row, ...(row.when && { when: neutral(row.when) }),
+    ...(typeof row.amount === "object" && "ask" in row.amount && { amount: { ask: neutral(row.amount.ask) } }),
+  });
+
 type Sourced = { source: number | string; formerSources?: number[] };
 type LeftName = { preset?: Pick<AppliedFrom, "kind">; snapshot: { name: string; variant?: { name: string } } };
 
@@ -159,7 +167,7 @@ export function withoutCreatureUses<T extends Pick<EffectsState, "applications" 
 
 /**
  * The effects as a player reads them. An effect whose source creature is not theirs to know keeps its rules, but
- * its reminders, reference and variant no longer name that creature, and neither does the name of a use that left it.
+ * its reminders, changes, reference and variant no longer name that creature, and neither does the name of a use that left it.
  * A preset's stored name stays for matching (`effectNameFor`). `templateNameOf` gives the source's real name, which the effect's own name may not.
  */
 export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId: number) => NamedCombatant | undefined,
@@ -169,7 +177,12 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
   const projectUse = <T extends NonNullable<EffectApplication["active"]>>(active: T, neutral: (text: string) => string): T => {
     const { owner, rules, rules: { effect } } = active;
     return { ...active, ...(owner.kind !== "spell" && { owner: { ...owner, name: neutral(owner.name) } }),
-      ...(effect?.afterwards && { rules: { ...rules, effect: { ...effect, afterwards: neutral(effect.afterwards) } } }) };
+      ...(effect && { rules: { ...rules, effect: {
+        ...effect, ...(effect.afterwards && { afterwards: neutral(effect.afterwards) }), ...(effect.changes && { changes: neutralChanges(effect.changes, neutral) }),
+        ...(effect.variants && { variants: effect.variants.map(variant => ({ ...variant, rules: {
+          ...variant.rules, ...(variant.rules.changes && { changes: neutralChanges(variant.rules.changes, neutral) }),
+        } })) }),
+      } } }) };
   };
   const known = withoutCreatureUses(effects);
   const applications = known.applications.map(app => {
@@ -179,10 +192,11 @@ export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId
     const creatures = [...(cut >= 0 ? [snapshot.name.slice(0, cut)] : []), ...namesOf(app, templateNameOf)];
     const neutral = (text: string) => withoutCreature(cut >= 0 && text.startsWith(snapshot.name.slice(0, cut + PRESET_SEPARATOR.length))
       ? text.slice(cut + PRESET_SEPARATOR.length) : text, creatures);
-    const project = <T extends Pick<EffectOverrides, "reminders" | "reference">>(rules: T): T => ({
+    const project = <T extends Pick<EffectOverrides, "reminders" | "reference" | "changes">>(rules: T): T => ({
       ...rules,
       ...(rules.reminders && { reminders: rules.reminders.map(reminder => ({ ...reminder, text: neutral(reminder.text) })) }),
       ...(rules.reference && { reference: neutral(rules.reference) }),
+      ...(rules.changes && { changes: neutralChanges(rules.changes, neutral) }),
     });
     return {
       ...app,

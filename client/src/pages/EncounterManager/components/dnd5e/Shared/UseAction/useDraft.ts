@@ -365,13 +365,13 @@ function pickOf(source: UseSource): UsePick {
 /** A request opened again: by its player as they sent it, by the GM with the answers they had given. */
 export function openProposal(proposal: ActionProposal, gm: boolean, controllerRevision = proposal.controllerRevision) {
   const { intent, useId } = proposal;
-  const { rows, totals, effect, added } = gm && proposal.review || intent;
+  const { rows, totals, effect, added, typed: numbers } = gm && proposal.review || intent;
   const { source } = intent;
   const use: ActionDraft = {
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
     pick: pickOf(source),
     ...(source.kind === "feature" && source.with && { with: source.with }),
-    ...(intent.typed && { typed: Object.fromEntries(Object.entries(intent.typed).map(([ask, number]) => [ask, String(number)])) }),
+    ...(numbers && { typed: Object.fromEntries(Object.entries(numbers).map(([ask, number]) => [ask, String(number)])) }),
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),

@@ -150,6 +150,21 @@ describe("Armor Class", () => {
     });
   });
 
+  test("copies of one item count once whatever they are called, and two items of one name both count", () => {
+    const ring = (rowId: string, name: string, itemId: number) => ({ ...worn(name, [acBonus(1)], { itemId }), rowId });
+    expect(calculate([ring("a", "Lucky", 11), ring("b", "Protection", 11)]).ac.total).toBe(13);
+    expect(calculate([ring("a", "Lucky", 11), ring("b", "Lucky", 12)]).ac.total).toBe(14);
+    expect(calculate([worn("Lucky", [acBonus(1)]), { ...worn("lucky", [acBonus(1)]), rowId: "b" }]).ac.total).toBe(13);
+  });
+
+  test("a manual Armor Class offers no shield, also while Mage Armor is higher", () => {
+    const manual = { ...derived, armor: { options: [], manual: 16 } };
+    const board = { changes: [{ source: "Mage Armor", rows: [{ kind: "base" as const, to: "ac" as const, base: 13, abilities: ["dex" as const] }] }] };
+    const { ac } = calculatePcSheet(entity, manual, initialPcPlayState(), [shield("Shield", 2)], { board });
+    expect(ac).toMatchObject({ total: 17, card: { base: { source: "Mage Armor" } } });
+    expect(ac.card.shield).toBeUndefined();
+  });
+
   test("a manual Armor Class wins over every item", () => {
     const items = [worn("Plate", [acBase(18, 0)]), shield("Shield", 2)];
     const { ac, itemModifiers } = calculate(items, { ...derived, armor: { options: [], manual: 12 } });
