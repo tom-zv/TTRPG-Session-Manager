@@ -91,6 +91,11 @@ function castBefore(spell: Spell, sheet: PcSheet, moment: LaterMoment) {
   const after = withFollowUps(state, changeEffects(state, roster, { type: "remove", applicationId: app.id, revision: app.revision })!, members);
   return { state: after, app: after.followUps![0] };
 }
+/** The caster's sheet is open in the running fight. */
+const inFight: PcSheet["context"] = { campaignId: 1,
+  authority: { kind: "live", encounterId: 7, instanceId: CASTER, operationVersion: 1, vitals: { currentHp: 20, maxHp: 40, tempHp: 0, exhaustion: 0, conditions: [] },
+    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false } },
+  capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } };
 const wizard = nerisVoss.build.classes[0];
 /** A level 20 wizard with that one spell. A sheet with the whole book is slow to work out. */
 const sheetWith = ({ name, level, id }: Spell) => reprojectSheet(nerisVoss, {
@@ -99,8 +104,7 @@ const sheetWith = ({ name, level, id }: Spell) => reprojectSheet(nerisVoss, {
     spellSources: [{ id: "book" as never, origin: { name: "Wizard" }, classId: wizard.id, ability: "int",
       spells: [{ id: name as never, name, level, availability: "alwaysPrepared", spellId: id }] }] },
   play: { ...nerisVoss.play, preparedSpellIds: [], spent: {} }, currentHp: undefined,
-  context: { campaignId: 1, authority: { kind: "live", encounterId: 7, instanceId: CASTER, operationVersion: 1, vitals: { currentHp: 20, maxHp: 40, tempHp: 0, exhaustion: 0, conditions: [] },
-    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionSpent: false, isConcentrating: false } }, capabilities: { editBuild: true, commands: ALL_PC_COMMANDS, liveActions: true } },
+  context: inFight,
 });
 
 /** The dice a field shows, answered with their average. A field without dice takes any number. */
@@ -160,7 +164,7 @@ test.each([false, true])("Soul Cleave asks for the total heal only after confirm
   const source = { name: "Soul Cleave", catalogId: 7, applied: metadata.featureValues!.map(pcFeatureValueMark) };
   base.build.features.push({ id: featureId, classId: base.build.classes[0].id, source, category: "subclass", name: source.name, choices: [], paragraphs: [], poolIds: [favored] });
   Object.assign(base.build.pools[0], { resourceKey: "soul-fragments", label: "Soul Fragments" });
-  const sheet = reprojectSheet(base, { context: sheetWith(spells[0]).context });
+  const sheet = reprojectSheet(base, { context: inFight });
   const options = [{ id: 7, revision: 1, uses: metadata.uses }];
   sheet.featureCatalog = { 7: { kind: "subclassFeature", origin: "imported", revision: 1, uses: metadata.uses } };
   let sent: UseIntent | undefined;
