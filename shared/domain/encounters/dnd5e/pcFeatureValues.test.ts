@@ -7,7 +7,7 @@ import { pcFeatureNumbers } from "./pcFeatureValues.js";
 
 const fighter = "fighter" as PcClassId;
 const numbers = (level: number, scores: Partial<Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>> = {}) => ({
-  level, proficiency: 2 + Math.floor((level - 1) / 4),
+  level, itemModifiers: [], proficiency: 2 + Math.floor((level - 1) / 4),
   abilities: Object.fromEntries((["str", "dex", "con", "int", "wis", "cha"] as const)
     .map(key => [key, { score: scores[key] ?? 10, modifier: Math.floor(((scores[key] ?? 10) - 10) / 2) }])),
 }) as unknown as PcCalculatedSheet;

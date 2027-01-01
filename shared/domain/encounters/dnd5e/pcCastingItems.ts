@@ -1,4 +1,4 @@
-import type { PcClass, PcInventoryRow, PcItemModifier } from "shared/DTO/pcSheets/types.js";
+import type { PcClass, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { classPrintings } from "./pcClassPrintings.js";
 
 // Eligibility to attune is separate from which of the wearer's spells get the bonus.
@@ -47,7 +47,3 @@ export const castingItemScope = (item?: PcCastingItem) =>
 /** Whether the bonus of an item counts for the spells of this class. A spell from an item has no owning class. */
 export const castingItemReaches = (item: PcCastingItem | undefined, caster?: PcClass): boolean =>
   !item || item === "devout" || !!caster && qualifies(caster, item);
-
-/** One calculation for the character and for encounter suggestions. */
-export const pcSpellItemDc = (modifiers: readonly PcItemModifier[], caster?: PcClass): number =>
-  modifiers.reduce((dc, { effect, castingItem }) => effect.kind === "add" && effect.to === "dc" && !effect.when && typeof effect.amount === "number" && castingItemReaches(castingItem, caster) ? dc + effect.amount : dc, 0);

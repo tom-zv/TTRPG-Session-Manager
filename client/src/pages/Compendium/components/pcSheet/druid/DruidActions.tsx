@@ -1,3 +1,4 @@
+import { classDc } from "shared/domain/encounters/dnd5e/pcDc.js";
 import { useRef, useState } from "react";
 import { druidState, pcFormUser } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import { guardianPool, wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
@@ -107,7 +108,7 @@ function FormActions() {
   const wisdom = calculated.abilities.wis.modifier;
   const first = calculated.spells.find(spell => druidSpellSource(sheet.build, druid, spell) && spell.eligible);
   const attack = first?.attack ?? calculated.proficiency + wisdom;
-  const dc = first?.dc ?? 8 + calculated.proficiency + wisdom;
+  const dc = classDc(sheet.build, calculated, druid.entry, "wis");
   const open = (key: Panel, label: string) => (
     <Button size="sm" aria-haspopup="dialog" aria-expanded={panel === key} onClick={event => {
       opener.current = event.currentTarget;

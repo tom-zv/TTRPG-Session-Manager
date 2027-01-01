@@ -1,3 +1,4 @@
+import { classDc, pcDc } from "./pcDc.js";
 import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { expect, test } from "vitest";
 import type { PcBuild, PcClass, PcClassId, PcInventoryRow, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
@@ -159,4 +160,16 @@ test("a Moon Sickle adds to its own attack for its wielder, and to none of their
   const { suggestedAttacks } = result([caster("Druid", 33)], [held, plain]);
   expect(suggestedAttacks.map(({ damageValues }) => damageValues[0].expression)).toEqual(["1d4+3", "1d4"]);
   expect(suggestedAttacks[0].attackCard?.counts).toEqual([expect.objectContaining({ source: "A gift", amount: 3 })]);
+});
+
+test("without a sample spell the class DC still includes its focus, its own typed total and only its running changes", () => {
+  const druid = caster("Druid", 33), wizard = caster("Wizard", 34);
+  const build: PcBuild = { ...initialPcBuild(pc), classes: [druid, wizard], spellSources: [] };
+  const calculated = calculatePcSheet(pc, build, initialPcPlayState(), [focus("sickle")]);
+  calculated.rolls.push({ source: "Tree of Life", running: true, rows: [{ kind: "add", to: "dc", amount: 1, only: { purpose: "druid" } }] });
+  expect(classDc(build, calculated, druid, "wis")).toBe(17);
+  expect(classDc(build, calculated, wizard, "int")).toBe(14);
+  expect(pcDc(calculated, { ability: "wis" }).total).toBe(14);
+  build.spellSources.push({ id: "list" as PcSpellSourceId, origin: druid.origin, classId: druid.id, spells: [], dcOverride: 18 });
+  expect(classDc(build, calculated, druid, "wis")).toBe(19);
 });

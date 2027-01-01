@@ -5,7 +5,7 @@ import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
 import { pcPickAncestors, pcTrainingOwners, type PcTrainingOwner } from "../../encounters/dnd5e/pcAcquire/origins.js";
 import { PC_AWARD_MARK } from "../../encounters/dnd5e/pcAcquire/marks.js";
 import { classCasting } from "../../encounters/dnd5e/pcClassRules.js";
-import { pcSpellItemDc } from "../../encounters/dnd5e/pcCastingItems.js";
+import { pcDc } from "../../encounters/dnd5e/pcDc.js";
 import { pcSlotRank, pcSpellMarks, pcSpellRights } from "../../encounters/dnd5e/pcSpellGrants.js";
 
 export interface Casting {
@@ -112,8 +112,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     for (const source of castings) {
       const ability = source?.ability ?? classAbility;
       const owner = source?.classId ?? casterId;
-      const bonus = pcSpellItemDc(calculated.itemModifiers, owner ? classes.get(owner) : undefined);
-      const dc = source?.dcOverride ?? (ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus);
+      const dc = ability ? pcDc(calculated, { spell: true, ability, caster: owner ? classes.get(owner) : undefined, override: source?.dcOverride }).total : source?.dcOverride;
       grant(actor, "option", origin.catalogId, { ability, dc });
       for (const choice of selections) {
         // A pick held as its own feature grants its effect itself, with its own casting.
@@ -129,7 +128,6 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     ...visibleSources.map(source => source.ability)].filter(ability => ability !== undefined));
   const ability = abilities.size === 1 ? [...abilities][0] : undefined;
   const unclear = new Set<number>();
-  const bonus = pcSpellItemDc(calculated.itemModifiers);
   for (const row of inventory.items) {
     if (!row.item || row.itemId === undefined) continue;
     const attunement = row.rules?.requiresAttunement || (row.attunement && !row.attunement.optional);
@@ -140,7 +138,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     if (!casting) continue;
     // The item sheet normally chooses the highest modifier, which can include
     // a redacted class. Only use the single visible ability here.
-    const dc = ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus;
+    const dc = ability && pcDc(calculated, { ability, spell: true }).total;
     for (const { spellId, saveDc } of casting.spells) {
       if (spellId === undefined) continue;
       if (saveDc === undefined && abilities.size > 1) {

@@ -5,6 +5,7 @@ import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared
 import { pcRitualAvailable } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcCastingRows } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { sourceDc } from "shared/domain/encounters/dnd5e/pcDc.js";
 import { pcIsSaveDcSource } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { paladinPreparation } from "shared/domain/encounters/dnd5e/pcPaladin/choices.js";
 import { PaladinPreparationLink } from "../play/paladin/Choices.js";
@@ -377,7 +378,7 @@ function splitGroupsMonotonic<T extends { entries: readonly unknown[] }>(groups:
 
 /** A source's casting numbers as the GM reader writes them: "INT · DC 15 · +7 to hit". */
 function castingSummary(source: PcSpellSource, sample: PcSpellView | undefined, dc = sample?.dc) {
-  const ability = sample?.ability ?? source.ability;
+  const ability = source.ability ?? sample?.ability;
   return [
     ability?.toUpperCase(),
     dc !== undefined ? `DC ${dc}` : undefined,
@@ -404,10 +405,9 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
   const limitId = useId();
   const all = sheet.calculated.spells.filter(spell => spell.sourceId === source.id);
   const sample = all[0];
-  const ability = sample?.ability ?? source.ability;
-  // A species' save DC with no spell beside it: nothing but the ability and the proficiency bonus.
-  const dc = sample?.dc ?? (ability && pcIsSaveDcSource(sheet.build, source)
-    ? source.dcOverride ?? 8 + sheet.calculated.proficiency + sheet.calculated.abilities[ability].modifier : undefined);
+  const ability = source.ability ?? sample?.ability;
+  const dc = sample || source.classId || source.dcOverride !== undefined || pcIsSaveDcSource(sheet.build, source)
+    ? sourceDc(sheet.build, sheet.calculated, source, ability)?.total : undefined;
   const preparation = sheet.calculated.spellPreparation.find(entry => entry.sourceId === source.id);
   const preparable = all.some(spell => spell.canPrepare);
   const changes = useSpellChanges(source.classId && !source.featureId ? sheet.build.classes.find(entry => entry.id === source.classId) : undefined);
@@ -562,6 +562,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const sole = (gm || player) && slots.length > 0 && casting.length === 1 ? casting[0] : undefined;
   const castingRows = pcCastingRows(sheet.calculated.spells);
   const soleSample = sole && sheet.calculated.spells.find(spell => spell.sourceId === sole.id);
+  const soleDc = sole && sourceDc(sheet.build, sheet.calculated, sole, soleSample?.ability)?.total;
   const needle = q.trim().toLowerCase();
   // On the player's sheet the slot heading opens search and sort, so the first spells show without scrolling.
   const findable = player && slots.length > 0;
@@ -623,7 +624,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
         <section className={styles.slots}>
           <div className={styles.slotHeading}>
             <h3>Spell slots</h3>
-            {sole && <small>{`${sole.origin.name} · ${castingSummary(sole, sheet.calculated.spells.find(spell => spell.sourceId === sole.id))}`}</small>}
+            {sole && <small>{`${sole.origin.name} · ${castingSummary(sole, soleSample, soleDc)}`}</small>}
           </div>
           <GmSlotBand pools={slots} />
         </section>
@@ -632,7 +633,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
         <section className={styles.slots} aria-label="Spell slots">
           <div className={rows.group}>
             <span>Spell slots</span>
-            {soleSample && <small>{[soleSample.dc !== undefined && `Save DC ${soleSample.dc}`, soleSample.attack !== undefined && `Attack ${attackText(soleSample.attack, soleSample.attackCard)}`].filter(Boolean).join(" · ")}</small>}
+            {soleSample && <small>{[soleDc !== undefined && `Save DC ${soleDc}`, soleSample.attack !== undefined && `Attack ${attackText(soleSample.attack, soleSample.attackCard)}`].filter(Boolean).join(" · ")}</small>}
             <button type="button" className={rows.find} aria-label="Search and sort spells" title="Search and sort spells" aria-expanded={finding}
               onClick={() => { if (finding) closeFind(); else setFindOpen(true); }}><FiSearch aria-hidden="true" /></button>
           </div>

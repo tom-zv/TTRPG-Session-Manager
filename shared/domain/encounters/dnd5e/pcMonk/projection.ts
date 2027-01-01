@@ -1,24 +1,15 @@
-import type { PcAttack, PcAttackId, PcBuild, PcInventoryRow, PcSpellView } from "shared/DTO/pcSheets/types.js";
-import { monkEquipment } from "./gear.js";
+import type { PcAttack, PcAttackId, PcBuild, PcSpellSource, PcSpell } from "shared/DTO/pcSheets/types.js";
 import { pcMonk } from "./grants.js";
 import { pcMartialArtsDieAt } from "../pcUnarmedRules.js";
 
 /** FTD p23, PHB pp78–81. A discipline cast through a Ki grant uses the same
  * save DC bonus as its Monk action. Ordinary slot casts and explicit overrides do not. */
-export function monkSpellDcs(build: PcBuild, items: readonly PcInventoryRow[], spells: PcSpellView[]) {
-  if (!spells.length || !items.some(row => row.rules?.monkGear?.kind === "belt")) return spells;
-  const bonus = monkEquipment(items).dc;
-  const monk = bonus && pcMonk(build);
-  if (!monk) return spells;
-  const features = new Set([...monk.features.values()].map(feature => feature.id));
-  const granted = new Set(build.spellSources.filter(source => source.dcOverride === undefined && (
-    source.featureId ? features.has(source.featureId)
-      : source.origin.catalogId !== undefined && source.origin.catalogId === monk.entry.subclass?.catalogId
-  )).map(source => source.id));
-  return spells.map(spell => spell.binding?.kind === "resource" && spell.binding.classId === monk.entry.id
-    && ["focus-points", "ki-points"].includes(spell.binding.resourceKey) && spell.rights?.poolId && spell.eligible
-    && granted.has(spell.sourceId) && spell.dcOverride === undefined && spell.dc !== undefined
-    ? { ...spell, dc: spell.dc + bonus } : spell);
+export function monkSpell(build: PcBuild, source: PcSpellSource, spell: PcSpell, paid: boolean) {
+  if (!paid || spell.binding?.kind !== "resource" || !["focus-points", "ki-points"].includes(spell.binding.resourceKey)) return false;
+  const monk = pcMonk(build);
+  if (!monk || spell.binding.classId !== monk.entry.id) return false;
+  return source.featureId ? [...monk.features.values()].some(feature => feature.id === source.featureId)
+    : source.origin.catalogId !== undefined && source.origin.catalogId === monk.entry.subclass?.catalogId;
 }
 
 /** The attacks that a Monk's features make from the others. */

@@ -8,7 +8,7 @@ import {
 import { answerMastery, followBeastMastery, masteryState, needsMasteryAnswer, settleBeastMastery, spentMastery } from "./pcBeastMastery.js";
 import { linkedBeastPools, withOneBeastSpell } from "./pcBeastSpell.js";
 import { bondedMax, planBondedBeast, restBondedBeast, type BondOptions } from "./pcBondedBeast.js";
-import { pcSpellItemDc } from "./pcCastingItems.js";
+import { classDc } from "./pcDc.js";
 import { pcFeatureHits, pcItemHits, pcSpellAttack } from "./pcHits.js";
 import { drakeCompanion, planDrake, restDrake, settleDrake } from "./pcDrakewarden.js";
 import { pcHeldMasteries } from "./pcMastery.js";
@@ -209,7 +209,7 @@ export function primalBeastCasting(sheet: PcSheet, { classId }: PrimalBeastGrant
     attack: pcSpellAttack(proficiency + wis, { override: own?.attackOverride, ability: "wis" },
       [...pcItemHits(itemModifiers, sheet.inventory.items, caster), ...pcFeatureHits(pcGrantedEffects(sheet.build), sheet.build, sheet.calculated)],
       { abilities: Object.fromEntries(ABILITY_KEYS.map(key => [key, abilities[key].modifier])) as Record<PcAbility, number>, proficiency })!.total,
-    dc: own?.dcOverride ?? 8 + proficiency + wis + pcSpellItemDc(itemModifiers, caster),
+    dc: classDc(sheet.build, sheet.calculated, caster, "wis"),
   };
 }
 

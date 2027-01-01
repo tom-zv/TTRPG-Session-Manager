@@ -1,3 +1,4 @@
+import { classDc } from "shared/domain/encounters/dnd5e/pcDc.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { ARTISAN_TOOLS } from "../pcTools.js";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
@@ -94,7 +95,7 @@ export function artificerCasting(sheet: PcSheet, owner: Artificer) {
   const sources = sheet.build.spellSources.filter(source => source.classId === owner.id && !source.featureId);
   const spell = sheet.calculated.spells.find(row => sources.some(source => source.id === row.sourceId)
     && row.attackOverride === undefined && row.dcOverride === undefined && row.abilityModifier === int);
-  return { int, bonus: Math.max(1, int), proficiency, attack: spell?.attack ?? proficiency + int, dc: spell?.dc ?? 8 + proficiency + int };
+  return { int, bonus: Math.max(1, int), proficiency, attack: spell?.attack ?? proficiency + int, dc: classDc(sheet.build, sheet.calculated, sheet.build.classes.find(entry => entry.id === owner.id), "int") };
 }
 
 export function isArtificerCopy(value: unknown): value is ArtificerCopy {

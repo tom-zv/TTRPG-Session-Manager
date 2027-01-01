@@ -1,3 +1,4 @@
+import { classDc } from "shared/domain/encounters/dnd5e/pcDc.js";
 import type { PaladinCast } from "shared/DTO/pcSheets/paladin.js";
 import type { PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { Paladin } from "./traits.js";
@@ -13,7 +14,7 @@ export function paladinMagic(sheet: PcSheet, paladin: Paladin) {
   const source = sheet.build.spellSources.find(row => row.classId === paladin.entry.id);
   const example = paladinSpells(sheet, paladin).find(spell => spell.ability === "cha" && spell.attackOverride === undefined && spell.dcOverride === undefined);
   const base = sheet.calculated.proficiency + sheet.calculated.abilities.cha.modifier;
-  return { attack: example?.attack ?? source?.attackOverride ?? base, dc: example?.dc ?? source?.dcOverride ?? 8 + base };
+  return { attack: example?.attack ?? source?.attackOverride ?? base, dc: classDc(sheet.build, sheet.calculated, paladin.entry, "cha") };
 }
 
 /** The published spell leaves a steed on the sheet. A copy of another book, or one the GM wrote, is cast like any spell. */

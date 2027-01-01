@@ -46,7 +46,7 @@ const strike = (sheet: PcSheet) => sheet.calculated.attacks.find(attack => attac
 describe.skipIf(!existsSync(pinnedData))("Monk equipment through the import, inventory and player commands", () => {
   test("attunement, item visibility and the saved dawn lock govern the belt's Focus recovery", async () => {
     const t = await monkGear();
-    const dc = (sheet: PcSheet) => sheet.calculated.monkDcBonus;
+    const dc = (sheet: PcSheet) => sheet.calculated.rolls.flatMap(reason => reason.rows).find(row => row.only?.purpose === "monk")?.amount;
     const uses = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.label.startsWith(belt))?.current;
     const before = await t.read();
     expect([dc(before), uses(before)]).toEqual([undefined, undefined]);

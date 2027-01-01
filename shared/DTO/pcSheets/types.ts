@@ -700,6 +700,7 @@ export interface PcSpellView extends PcSpell {
   canPrepare: boolean;
   attack?: number;
   attackCard?: AttackCard;
+  dcCard?: import("shared/domain/dnd5e/rollNumbers.js").RollCard;
   dc?: number;
   abilityModifier?: number;
   proficiency: number;
@@ -720,8 +721,6 @@ export interface PcCalculatedSheet {
   /** Effective armor worn without training. A Shield alone only loses its AC bonus. */
   untrainedArmor?: { categories: ("light" | "medium" | "heavy")[]; reason: string };
   druidForm?: { name: string; senses: string[] };
-  /** Applies only to the Focus save DC of this Monk. */
-  monkDcBonus?: number;
   level: number;
   proficiency: number;
   derivedProficiency: number;

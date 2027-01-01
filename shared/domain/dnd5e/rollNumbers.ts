@@ -10,7 +10,7 @@ export interface RollQuestion {
   purpose?: Limits["purpose"];
   rank?: "none" | "half" | "proficient" | "expertise";
   typed?: boolean;
-  attuned?: number;
+  monk?: boolean;
   ignoreCover?: boolean;
 }
 
@@ -25,13 +25,13 @@ export interface RollCard extends AttackCard {
   calls: (HitCall & Part)[];
 }
 
-export function applies(row: RollChange, { to, skill, ability, purpose, ignoreCover }: RollQuestion): boolean {
+export function applies(row: RollChange, { to, skill, ability, purpose, monk, ignoreCover }: RollQuestion): boolean {
   const { abilities, skills, purpose: needed } = row.only ?? {};
   return (row.to === to || to === "initiative" && row.to === "check")
     && !(ignoreCover && row.group === "cover")
     && (!abilities || !!ability && abilities.includes(ability))
     && (!skills || !!skill && skills.includes(skill))
-    && (!needed || purpose === needed || needed === "spell" && purpose === "druid");
+    && (!needed || needed === "monk" && !!monk || purpose === needed || needed === "spell" && purpose === "druid");
 }
 
 /** Choices belong to this roll alone. Compare the amounts after selecting, including the bearer's own aura or cover. */
@@ -61,7 +61,6 @@ export function rollNumber(own: number, question: RollQuestion, reasons: readonl
       if (row.only?.proficient && !question.rank) amount = undefined;
       if (typeof amount === "number") {
         if (row.positive) amount = Math.max(0, amount);
-        if (row.perAttuned) amount *= question.attuned ?? 0;
       }
       if (amount === 0 || question.purpose === "passive" && (typeof amount !== "number" || row.when)) continue;
       const key = `${i}.${j}`, same = row.group ?? row.rule ?? id;

@@ -1,3 +1,4 @@
+import { classDc } from "shared/domain/encounters/dnd5e/pcDc.js";
 import { useRef, useState, type RefObject } from "react";
 import { FiBookOpen } from "react-icons/fi";
 import type { PcClass, PcClassId, PcSheet, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
@@ -89,7 +90,7 @@ export function WizardDialog({ classId, initial, onClose, anchor, exchange }: {
       return true;
     },
     canWrite: context.capabilities.editBuild && canRun(context, "wizardBook"),
-    locked: command.locked, intelligence, dc: spells[0]?.dc ?? 8 + sheet.calculated.proficiency + intelligence,
+    locked: command.locked, intelligence, dc: classDc(sheet.build, sheet.calculated, entry, "int"),
   };
   const pages: [Page, string][] = [];
   if (wizardTradition(entry) && entry.subclass) pages.push(["tradition", entry.subclass.name]);
