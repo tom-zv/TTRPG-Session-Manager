@@ -78,34 +78,29 @@ function warlockPact(level: number): PcPactSlots {
   };
 }
 
-/** The official class whose built-in behaviour applies. A class with its own rules never uses its name. */
-export function pcRulesClass(entry: PcClass): PcRulesClass {
-  if (entry.rules) return "custom";
-  const name = entry.origin.name.trim().toLowerCase();
-  return entry.rulesClass ?? (Object.hasOwn(CLASS_CASTING_ABILITY, name) || name === "fighter" || name === "rogue"
-    ? name as PcRulesClass : "custom");
+/** An explicit class preset applies only in the absence of a snapshot. */
+function castingPreset(entry: PcClass): PcRulesClass {
+  return entry.rules ? "custom" : entry.rulesClass ?? "custom";
 }
 
-function legacyProgression(entry: PcClass): NonNullable<PcClass["spellcasting"]> {
+function overrideProgression(entry: PcClass): NonNullable<PcClass["spellcasting"]> {
   if (entry.spellcasting !== undefined) return entry.spellcasting;
-  const kind = pcRulesClass(entry);
+  const kind = castingPreset(entry);
   if (kind === "paladin" || kind === "ranger") return "half";
   if (kind === "warlock") return "pact";
-  const subclass = entry.subclass?.name.trim().toLowerCase();
-  if ((kind === "fighter" && subclass === "eldritch knight") || (kind === "rogue" && subclass === "arcane trickster")) return "third";
   return Object.hasOwn(CLASS_CASTING_ABILITY, kind) ? "full" : "none";
 }
 
 export function hasArcaneRecovery(entry: PcClass): boolean {
   if (entry.rules) return entry.rules.arcaneRecovery === true;
-  return pcRulesClass(entry) === "wizard" && legacyProgression(entry) === "full";
+  return castingPreset(entry) === "wizard" && overrideProgression(entry) === "full";
 }
 
-/** Builds without a rules block: the 2024 rules by class name, with the stored overrides on top. */
-function legacyCasting(entry: PcClass): PcClassCasting {
+/** Only explicit overrides can grant casting without a snapshot. */
+function overrideCasting(entry: PcClass): PcClassCasting {
   const { level } = entry;
-  const kind = pcRulesClass(entry);
-  const progression = legacyProgression(entry);
+  const kind = castingPreset(entry);
+  const progression = overrideProgression(entry);
   const contribution = progression === "full" ? level
     : progression === "half" ? Math.ceil(level / 2)
     : progression === "third" ? Math.floor(level / 3) : 0;
@@ -187,12 +182,12 @@ function branchedAbility(rules: PcCatalogSpellcasting, { origin, subclass }: PcC
 
 /**
  * Resolves a class's spellcasting: its rules block (the subclass's when the class itself does not
- * cast), then the older fields on the class, then the official tables by class name.
+ * cast), then explicit overrides on the class.
  */
 export function classCasting(entry: PcClass): PcClassCasting {
   const { spellcasting, subclassSpellcasting } = entry.rules ?? {};
   const rules = spellcasting && spellcasting.progression !== "none" ? spellcasting : subclassSpellcasting ?? spellcasting;
-  return rules ? rulesCasting(rules, entry) : legacyCasting(entry);
+  return rules ? rulesCasting(rules, entry) : overrideCasting(entry);
 }
 
 /** The shared Spellcasting slots, by spell level. Pact Magic stays separate. */

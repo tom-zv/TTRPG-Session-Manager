@@ -22,9 +22,7 @@ type ClassRulesFieldsProps = {
 
 /**
  * The spellcasting block of a custom class (design §6 "Custom entries"): a class typed by the player
- * has no catalog option to copy rules from, so they set them here. With a block, the class name decides
- * nothing; "No spellcasting" keeps an empty block, so a custom class named like an official one does not
- * cast by its name.
+ * has no catalog option to copy rules from, so they set them here.
  */
 export function ClassRulesFields({ className, rules = {}, onChange, disabled }: ClassRulesFieldsProps) {
   const id = useId();

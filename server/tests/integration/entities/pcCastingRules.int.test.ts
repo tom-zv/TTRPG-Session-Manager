@@ -4,6 +4,7 @@ import type { PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { ID, setup } from "../../support/pcAcquireSetup.js";
 import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
 test.skipIf(!existsSync(pinnedData))("imported class and subclass plans persist separate casting limits, shared slots, pact slots and recovery", async () => {
@@ -47,4 +48,22 @@ test.skipIf(!existsSync(pinnedData))("imported class and subclass plans persist 
   const reread = await made.read();
   expect(reread.build.classes.map(entry => entry.rules)).toEqual(saved.build.classes.map(entry => entry.rules));
   expect(reread.calculated.spellPreparation).toEqual(saved.calculated.spellPreparation);
+});
+
+test("a bare Wizard link grants nothing until the character takes the option's casting rules on Update", async () => {
+  const app = await setup();
+  const wizard = await app.create({ kind: "class", name: "Wizard", description: "A house class." });
+  const { build } = app.levelTo(await app.read(), wizard, 3);
+  await app.save({ expectedRevision: 0, build }).expect(200);
+  const bare = await app.read();
+  expect(bare.calculated.pools.map(pool => pool.kind)).toEqual(["hitDie"]);
+  await app.edit(wizard.id, { name: "Renamed", metadata: {
+    spellcasting: { progression: "pact", preparation: "known", ability: "cha" },
+  } });
+  const pending = await app.read();
+  expect(pending.calculated.pools.map(pool => pool.kind)).toEqual(["hitDie"]);
+  await app.command({ kind: "refreshOrigin", originRef: `class:${ID}`, expected: { build: pending.revisions.build } }).expect(200);
+  const changed = await app.read();
+  expect(changed.build.classes[0].origin.name).toBe("Renamed");
+  expect(changed.calculated.pools).toMatchObject([{ kind: "hitDie" }, { kind: "pact", capacity: 2, slotLevel: 2 }]);
 });

@@ -998,9 +998,9 @@ export function updateCommandLines(option: PcCatalogOptionDetail, keys: readonly
 
 export const acquireItemId = ({ optionId, classId, featureId }: AcquireItem) => [optionId, classId, featureId].filter(Boolean).join("@");
 
-// ─── Rules an older class had by name ─────────────────────────────────────────
+// ─── Benefits lost on a rules change ─────────────────────────────────────────
 
-/** A benefit the class-name tables gave and the Compendium's class rules do not. */
+/** A benefit the new class rules no longer give. */
 export type LostRule = { label: string; poolId?: PcPoolId; classId?: PcClassId };
 
 export function lostRules(entity: DnD5eEntityDetails, before: PcBuild, after: PcBuild): LostRule[] {

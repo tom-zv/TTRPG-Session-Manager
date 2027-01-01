@@ -3,6 +3,7 @@ import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "r
 import { MdChevronRight, MdExpandMore } from "react-icons/md";
 import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { pcRitualAvailable } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { isCaster } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcCastingRows } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { sourceDc } from "shared/domain/encounters/dnd5e/pcDc.js";
@@ -410,7 +411,9 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
     ? sourceDc(sheet.build, sheet.calculated, source, ability)?.total : undefined;
   const preparation = sheet.calculated.spellPreparation.find(entry => entry.sourceId === source.id);
   const preparable = all.some(spell => spell.canPrepare);
-  const changes = useSpellChanges(source.classId && !source.featureId ? sheet.build.classes.find(entry => entry.id === source.classId) : undefined);
+  const owner = source.classId && !source.featureId ? sheet.build.classes.find(entry => entry.id === source.classId) : undefined;
+  const changes = useSpellChanges(owner);
+  const missingRules = owner && !owner.rules?.spellcasting && !owner.rules?.subclassSpellcasting && !isCaster(owner);
   const limitText = preparation
     ? `${preparation.count}${preparation.limit !== undefined ? ` / ${preparation.limit}` : ""} ${preparation.known ? "known" : "prepared"}` : "";
   const full = preparation?.limit !== undefined && preparation.count >= preparation.limit;
@@ -460,6 +463,7 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
           </p>
         )}
       </header>
+      {missingRules && <p className={styles.changes}>No spellcasting rules recorded for this class.</p>}
       {changes && <p className={styles.changes}>{changes}</p>}
       <PaladinPreparationLink source={source} />
       {spells.length === 0 ? <p className={styles.muted}>{all.length === 0 && pcIsSaveDcSource(sheet.build, source) ? "No spells." : "No spells in this view."}</p> : view === "level" ? (

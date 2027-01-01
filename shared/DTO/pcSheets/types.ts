@@ -104,8 +104,8 @@ export interface PcClass {
   level: number;
   hitDie: 4 | 6 | 8 | 10 | 12 | 20;
   /**
-   * Rules copied from the class and subclass at acquisition. While present, the class name and
-   * `rulesClass` decide nothing. Each block is server-owned while its class or subclass links the
+   * Rules copied from the class and subclass at acquisition. Names never grant casting. A snapshot
+   * takes precedence over `rulesClass`. Each block is server-owned while its class or subclass links the
    * catalog; a custom one is typed by the user. `unarmoredMovementByLevel` is the bonus to walking speed by this class's
    * own level while the character wears no armor and holds no shield (08).
    */

@@ -67,13 +67,28 @@ describe("PC class rules", () => {
     expect(calculate([pcClass("Binder", 13, rules)]).spellPreparation[0]).toMatchObject({ limit: 10, maxLevel: 5 });
   });
 
-  test("classes saved without rules keep the official casting of their names", () => {
-    const knight = calculate([pcClass("Fighter", 7, undefined, { subclass: { name: "Eldritch Knight" } })]);
+  test("names alone confer no shared slots, pact slots, recovery or preparation", () => {
+    const sheet = calculate([pcClass("Wizard", 3), pcClass("Warlock", 3),
+      pcClass("Fighter", 7, undefined, { rulesClass: "fighter", subclass: { name: "Eldritch Knight" } })]);
+    expect(sheet.pools.map(pool => pool.kind)).toEqual(["hitDie", "hitDie", "hitDie"]);
+    expect(sheet.spellPreparation[0]).toMatchObject({ maxLevel: -1, limit: 0 });
+    expect(eligible(sheet)).toEqual([]);
+  });
+
+  test("explicit progression and preparation overrides do not borrow recovery or defaults from a name", () => {
+    const sheet = calculate([pcClass("Wizard", 2, undefined, { spellcasting: "full", preparedByLevel: [1, 2] })]);
+    expect(slots(sheet)).toEqual({ 1: 3 });
+    expect(sheet.spellPreparation[0].limit).toBe(2);
+    expect(sheet.pools.some(pool => pool.kind === "arcaneRecovery")).toBe(false);
+  });
+
+  test("explicit casting overrides keep their tables on renamed classes", () => {
+    const knight = calculate([pcClass("Guard", 7, undefined, { spellcasting: "third" })]);
     expect(slots(knight)).toEqual({ 1: 4, 2: 2 });
     expect(knight.spellPreparation[0]).toMatchObject({ maxLevel: 2, limit: 5 });
     expect(knight.spells[0].ability).toBe("int");
 
-    const paladin = calculate([pcClass("Paladin", 2), pcClass("Sorcerer", 3)]);
+    const paladin = calculate([pcClass("Knight", 2, undefined, { rulesClass: "paladin" }), pcClass("Mage", 3, undefined, { rulesClass: "sorcerer" })]);
     expect(slots(paladin)).toEqual({ 1: 4, 2: 3 });
     expect(paladin.spellPreparation[0]).toMatchObject({ maxLevel: 1, limit: 3 });
   });

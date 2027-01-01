@@ -20,8 +20,8 @@ import {
 import { pcHidesSlotFeat, pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { resolveAcquirePlan } from "./plan.js";
 import {
-  bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcGivenBranch, pcGivenCopy,
-  pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withoutSubclass, withRules,
+  bindSpell, castingAbility, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcGivenBranch, pcGivenCopy,
+  pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withRules,
 } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
@@ -258,14 +258,13 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
     case "class":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
         const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin, choices), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
-        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting, metadata);
+        return withRules(refreshed, "spellcasting", metadata.spellcasting, metadata);
       }));
     case "subclass": {
       const updated = withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
-        // Checked under the old name, which can be what makes an older build cast.
-        const keepsTables = !entry.rules && (!metadata.spellcasting || isCaster(withoutSubclass(entry)));
+        const keepsOverrides = !entry.rules && (!metadata.spellcasting || isCaster(entry));
         const subclass = entry.subclass && refreshedBuildOrigin(option, entry.subclass, choices);
-        return keepsTables ? { ...entry, subclass } : withRules({ ...entry, subclass }, "subclassSpellcasting", metadata.spellcasting);
+        return keepsOverrides ? { ...entry, subclass } : withRules({ ...entry, subclass }, "subclassSpellcasting", metadata.spellcasting);
       }));
       // A class feature this update says the subclass replaces goes, with its line in the preview.
       return withoutReplacedClassFeatures(updated, id as PcClassId, option);

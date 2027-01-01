@@ -12,17 +12,13 @@ import { abilityOf, CLASS_KINDS, ownerFeature, owningClass, type PcAcquireContex
 
 /** Whether a class gets spells at some level, whatever its level now. */
 export const isCaster = (entry: PcClass) => classCasting({ ...entry, level: PC_LIMITS.level }).maxSpellLevel >= 0;
-export const withoutSubclass = (entry: PcClass): PcClass => ({ ...entry, subclass: undefined });
-
-/** A build saved before class rules, such as a Fighter that casts because its subclass is named Eldritch Knight. */
-export const castsBySubclassName = (entry: PcClass) => !entry.rules && isCaster(entry) && !isCaster(withoutSubclass(entry));
 
 export function hasRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting", spellcasting: PcCatalogSpellcasting | undefined): boolean {
   if (block === "spellcasting") {
-    return entry.rules ? !spellcasting || entry.rules.spellcasting !== undefined : !spellcasting && castsBySubclassName(entry);
+    return !!entry.rules && (!spellcasting || entry.rules.spellcasting !== undefined);
   }
-  // A rules block switches off the class-name tables, so a subclass never adds one to a class that casts by name.
-  return entry.rules?.subclassSpellcasting !== undefined || (!entry.rules && isCaster(withoutSubclass(entry)));
+  // A subclass snapshot would suppress an explicit class preset.
+  return entry.rules?.subclassSpellcasting !== undefined || (!entry.rules && isCaster(entry));
 }
 
 /** The class block also carries the class's own capabilities: Arcane Recovery (06) and Unarmored Movement (08). */
@@ -387,13 +383,10 @@ export function pcSlotFeatSpells(option: PcCatalogOptionDetail, context: PcAcqui
     })));
 }
 
-/**
- * Whether the class writes in a spellbook. An older sheet may not say so by its table: its source is marked or holds a
- * book spell, or the class is the Wizard. Only the Wizard and the Warcraft Mage have Arcane Recovery; the name covers rules saved before it.
- */
+/** A book table, recovery or a book already held identifies a spellbook. */
 function keepsSpellbook(entry: PcClass, source: PcSpellSource): boolean {
   return classCasting(entry).book !== undefined || source.ritualFromSpellbook === true || source.spells.some(spell => spell.inSpellbook)
-    || hasArcaneRecovery(entry) || same(entry.origin.name, "wizard");
+    || hasArcaneRecovery(entry);
 }
 
 export function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGrantSpell, source: PcSpellSource, entry?: PcClass): PcSpell {

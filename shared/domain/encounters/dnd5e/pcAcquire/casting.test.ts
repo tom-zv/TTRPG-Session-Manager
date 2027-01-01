@@ -238,7 +238,7 @@ describe("a spell a record writes in the spellbook (C9-1)", () => {
   });
 
   // PHB p. 118: only a class that keeps a spellbook writes in one. A GM may add the feature to any class.
-  test.each(["Cleric", "Sorcerer", "Druid"])("is granted as any other spell to a %s, which keeps no book", name => {
+  test.each(["Cleric", "Sorcerer", "Druid", "Wizard"])("is granted as any other spell to a %s, which keeps no book", name => {
     const { build: next } = acquire(thralls, named(name, caster({ spellcasting: casting })), context);
     expect(held(next)).toMatchObject([{ name: "animate dead", availability: "alwaysPrepared" }]);
     expect(held(next)[0]).not.toHaveProperty("inSpellbook");
@@ -250,12 +250,14 @@ describe("a spell a record writes in the spellbook (C9-1)", () => {
 
   // A Wizard saved before the book table: its source need not be marked.
   test.each<[string, PcClass["rules"], PcSpell[]]>([
-    ["no rules and an empty source", undefined, []],
-    ["no rules and a book spell", undefined, [shield]],
-    ["rules without the table and an empty source", { spellcasting: casting }, []],
+    ["an explicit preset and an empty source", undefined, []],
+    ["an explicit preset and a book spell", undefined, [shield]],
+    ["casting and recovery without the table", { spellcasting: casting, arcaneRecovery: true }, []],
     ["rules without the table and a book spell", { spellcasting: casting }, [shield]],
   ])("goes in the book of an older Wizard with %s", (_, rules, spells) => {
-    const { build: next } = acquire(thralls, named("Wizard", caster(rules, spells)), context);
+    const build = named("Wizard", caster(rules, spells));
+    if (!rules) build.classes[0].rulesClass = "wizard";
+    const { build: next } = acquire(thralls, build, context);
     expect(held(next).find(spell => spell.name === "animate dead")).toMatchObject({ availability: "preparable", inSpellbook: true });
     expect(next.spellSources[0].ritualFromSpellbook).toBe(true);
   });

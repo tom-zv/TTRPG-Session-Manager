@@ -20,7 +20,7 @@ import { pcRangerPayments } from "./pcRanger.js";
 import { pcUntrainedArmor } from "./pcArmorTraining.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
-import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
+import { classCasting, hasArcaneRecovery, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemDefenses, itemSpeedReasons, itemSpellPools, itemSpellSources,
   pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
@@ -652,7 +652,8 @@ export function pcJackOfAllTrades(build: PcBuild, effects = pcGrantedEffects(bui
   if (build.jackOfAllTrades === false) return undefined;
   if (effects.jack.has("skillsAndInitiative")) return "skillsAndInitiative";
   if (build.jackOfAllTrades === true || effects.jack.has("skills")) return "skills";
-  return build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard") ? "skills" : undefined;
+  return build.classes.some(entry => entry.level >= 2 && !entry.rules
+    && (entry.rulesClass ?? entry.origin.name.trim().toLowerCase()) === "bard") ? "skills" : undefined;
 }
 
 /** A table's entry for a level. A table shorter than the level keeps its last entry. */

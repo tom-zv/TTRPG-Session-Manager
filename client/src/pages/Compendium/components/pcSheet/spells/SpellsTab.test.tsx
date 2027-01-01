@@ -92,6 +92,15 @@ describe("Spellcasting sources", () => {
     expect(recorder.runs[0]).toMatchObject({ kind: "spendPool" });
   });
 
+  test("a class source without rules explains the missing slots beside its spells", () => {
+    const { build } = nerisVoss;
+    renderSpells(reprojectSheet(nerisVoss, { build: {
+      ...build, classes: build.classes.map(entry => entry.id === NERIS_IDS.wizard ? { ...entry, rulesClass: undefined } : entry),
+    } }));
+    expect(block("Wizard")).toHaveTextContent("No spellcasting rules recorded for this class.");
+    expect(block("Warlock")).not.toHaveTextContent("No spellcasting rules recorded");
+  });
+
   test("a character with no slots has no Spell slots box", () => {
     const fighter = reprojectSheet(emptyCaster, {
       build: { ...emptyCaster.build, classes: [{ ...emptyCaster.build.classes[0], origin: { name: "Fighter" }, rulesClass: "fighter", hitDie: 10 }] },

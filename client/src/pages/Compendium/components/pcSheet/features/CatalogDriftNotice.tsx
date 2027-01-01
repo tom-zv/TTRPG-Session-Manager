@@ -163,7 +163,7 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
       add("Hit Die", `d${was.hitDie}`, `d${now.hitDie}`);
       const casting = (entry: typeof was) => entry.rules
         ? castingText(kind === "class" ? entry.rules.spellcasting : entry.rules.subclassSpellcasting)
-        : classCasting(entry).maxSpellLevel >= 0 ? "Spellcasting by class name" : "No spellcasting";
+        : classCasting(entry).maxSpellLevel >= 0 ? "Spellcasting override" : "No spellcasting";
       add("Spellcasting", casting(was), casting(now));
     }
   }
