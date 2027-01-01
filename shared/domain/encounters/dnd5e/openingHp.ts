@@ -3,7 +3,10 @@ export interface OpeningVitals {
   /** The sheet's stored revision, before Start releases the fight being replaced. */
   carryRevision: number;
   currentHp: number;
+  /** The own maximum. */
   maxHp: number;
+  /** With what runs on them in preparation. It is what "full" means. */
+  fullHp: number;
   tempHp: number;
   /** The running copy Start would take the PC from, or null while no fight holds it. */
   source: { encounterId: number; instanceId: number } | null;

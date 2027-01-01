@@ -517,7 +517,7 @@ test("only a saved HP change updates a template, after the operation and indepen
   await board.apply(await reviewed(board.id, "endCombat"));
   expect(order).toEqual(["operation", "operation", "template"]);
   await check(20);
-  expect((await f.read()).vitals).toMatchObject({ currentHp: 20, maxHp: 30 });
+  expect((await f.read()).vitals).toMatchObject({ currentHp: 20, fullHp: 30 });
 });
 
 test("A buried PC whose maximum another client lowered returns only within it, and the sheet keeps the lower maximum", async () => {
@@ -535,7 +535,7 @@ test("A buried PC whose maximum another client lowered returns only within it, a
   expect([await board.stored(), await f.read()]).toEqual(lowered);
   expect(await act(restore(12))).toEqual({ success: true });
   await board.apply(await reviewed(board.id, "endCombat"));
-  expect((await f.read()).vitals).toMatchObject({ currentHp: 12, maxHp: 12 });
+  expect((await f.read()).vitals).toMatchObject({ currentHp: 12, fullHp: 12 });
 });
 
 test("replacement, removal, deletion and archive finalize only the bound instance and reset discards live vitals", async () => {
@@ -649,7 +649,7 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
   await resized.apply({ type: "setHp", values: { targetId: 0, hp: 8 } });
   await resized.apply(await reviewed(resized.id, "endCombat"));
   expect(await f.read()).toMatchObject({
-    vitals: { maxHp: 8, currentHp: 8 },
+    vitals: { fullHp: 8, currentHp: 8 },
     revisions: { build: beforeResize.revisions.build + 1, play: beforeResize.revisions.play + 1 },
   });
   expect((await f.persistent()).carryRevision).toBe(carryBeforeResize + 1);
@@ -1018,7 +1018,7 @@ async function review(board: Board, choices: Record<number, OpeningHpChoice["hp"
     choices: await Promise.all(Object.entries(choices).map(async ([id, value]) => {
       const { templateId, currentHp, maxHp, tempHp, pcCarryRevision } = entityStates.find(entity => entity.instanceId === Number(id))!;
       const { binding } = await readPcSheetRow(dnd5ePool, templateId);
-      return { instanceId: Number(id), hp: value, reviewed: { currentHp, maxHp, tempHp, carryRevision: pcCarryRevision!, source: binding } };
+      return { instanceId: Number(id), hp: value, reviewed: { currentHp, maxHp, fullHp: maxHp, tempHp, carryRevision: pcCarryRevision!, source: binding } };
     })) } } };
 }
 
@@ -1072,10 +1072,10 @@ test("reviewed starting HP survives a changed sheet and a failed binding, then a
   await unchanged();
 
   // The staged board still shows 18. A read of the sheet supplies the carried 14 and its revision.
-  const { currentHp, maxHp, tempHp } = (await f.read()).vitals;
+  const { currentHp, fullHp, tempHp } = (await f.read()).vitals;
   const fresh = structuredClone(stale);
   fresh.values.openingHp!.choices[1].reviewed = {
-    currentHp, maxHp, tempHp, source: null, carryRevision: (await f.persistent()).carryRevision,
+    currentHp, maxHp: fullHp, fullHp, tempHp, source: null, carryRevision: (await f.persistent()).carryRevision,
   };
   const request = board.request([fresh]);
   await dnd5ePool.query(`CREATE TRIGGER fail_opening BEFORE UPDATE ON dnd5e.pc_sheets FOR EACH ROW
@@ -1202,7 +1202,7 @@ test("starting HP refuses later copies, companions, reserves and a changed roste
     const source = entityStates.find(entity => entity.instanceId === id) ?? entityStates[0];
     const event: DnD5eEncounterEvent = { type: "startCombat", values: { openingHp: {
       expectedVersion: (await board.stored()).version, choices: [{ instanceId: id, hp: "full", reviewed: {
-        currentHp: source.currentHp, maxHp: source.maxHp, tempHp: source.tempHp, source: null,
+        currentHp: source.currentHp, maxHp: source.maxHp, fullHp: source.maxHp, tempHp: source.tempHp, source: null,
         carryRevision: source.pcCarryRevision ?? seeded,
       } }],
     } } };

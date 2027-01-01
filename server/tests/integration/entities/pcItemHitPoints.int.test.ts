@@ -160,7 +160,7 @@ describe('the Amulet of Health on a level 5 character with Constitution 14', () 
     const before = await made.stored();
     const { row, sheet } = await wearAmulet(made);
     expect(sheet.calculated.abilities.con.score).toBe(19);
-    expect(sheet.vitals).toMatchObject({ maxHp: 54, currentHp: 54 });
+    expect(sheet.vitals).toMatchObject({ fullHp: 54, currentHp: 54 });
     expect(sheet.calculated.hp).toEqual({ bonus: 10, owed: 0 });
     const worn = await made.stored();
     expect(worn).toEqual({ maximum: 54, credit: 10, currentHp: null, revisions: {
@@ -169,7 +169,7 @@ describe('the Amulet of Health on a level 5 character with Constitution 14', () 
     expect(sheet.revisions).toMatchObject({ build: worn.revisions.build, play: worn.revisions.play });
 
     const off = await made.command({ kind: 'endAttunement', rowId: row.rowId, completedRest: true });
-    expect(off.vitals).toMatchObject({ maxHp: 44, currentHp: 44 });
+    expect(off.vitals).toMatchObject({ fullHp: 44, currentHp: 44 });
     expect(await made.stored()).toMatchObject({ maximum: 44, credit: 0 });
   });
 
@@ -216,7 +216,7 @@ describe('the Amulet of Health on a level 5 character with Constitution 14', () 
     await made.carry([row, { name: 'Rope', quantity: 1 }]);
     expect(await made.stored()).toMatchObject({ maximum: 44, credit: 0 });
     expect((await made.read()).calculated.hp).toEqual({ bonus: 10, owed: 10 });
-    expect((await made.command({ kind: 'settleMaxHp' })).vitals.maxHp).toBe(54);
+    expect((await made.command({ kind: 'settleMaxHp' })).vitals.fullHp).toBe(54);
     expect(await made.stored()).toMatchObject({ maximum: 54, credit: 10 });
   });
 
@@ -226,7 +226,7 @@ describe('the Amulet of Health on a level 5 character with Constitution 14', () 
     await made.deleteItem(amulet.id);
     await made.carry([row, { name: 'Rope', quantity: 1 }]);
     expect(await made.stored()).toMatchObject({ maximum: 54, credit: 10 });
-    expect((await made.command({ kind: 'settleMaxHp' })).vitals.maxHp).toBe(44);
+    expect((await made.command({ kind: 'settleMaxHp' })).vitals.fullHp).toBe(44);
     expect(await made.stored()).toMatchObject({ maximum: 44, credit: 0 });
   });
 });
@@ -273,7 +273,7 @@ describe('an item equipped in Gear', () => {
     const [row] = await made.carry([{ name: 'Belt', quantity: 1, itemId: belt.id, equipped: true }]);
     expect(await made.stored()).toMatchObject({ maximum: 49, credit: 5 });
     const sheet = await made.command({ kind: 'consumeItem', rowId: row.rowId, amount: 1 });
-    expect(sheet.vitals.maxHp).toBe(44);
+    expect(sheet.vitals.fullHp).toBe(44);
     const { maximum, revisions } = await made.stored();
     expect({ maximum, build: revisions.build, play: revisions.play }).toEqual({ maximum: 44, build: sheet.revisions.build, play: sheet.revisions.play });
   });
@@ -312,7 +312,7 @@ test('while an encounter holds the character the amount stays owed, a typed scor
 
   const before = await made.stored();
   const bound = await made.command({ kind: 'attune', rowId: row.rowId, completedRest: true });
-  expect(bound.vitals.maxHp).toBe(44);
+  expect(bound.vitals.fullHp).toBe(44);
   expect(bound.calculated.hp).toEqual({ bonus: 10, owed: 10 });
   expect(await made.stored()).toEqual(before);
 
@@ -321,7 +321,7 @@ test('while an encounter holds the character the amount stays owed, a typed scor
   expect(await made.stored()).toMatchObject({ maximum: 44, credit: -5 });
 
   await encounter.end();
-  expect((await made.command({ kind: 'settleMaxHp' })).vitals.maxHp).toBe(54);
+  expect((await made.command({ kind: 'settleMaxHp' })).vitals.fullHp).toBe(54);
   expect(await made.stored()).toMatchObject({ maximum: 54, credit: 5 });
 });
 
@@ -418,10 +418,10 @@ describe('a roll owed below a typed total', () => {
     await typedTotal(made);
     const encounter = await enter(made);
     const { sheet } = await wearAmulet(made);
-    expect(sheet.vitals.maxHp).toBe(58);
+    expect(sheet.vitals.fullHp).toBe(58);
     expect(sheet.calculated.hp).toEqual({ bonus: 14, owed: 14 });
     await encounter.end();
-    expect((await made.command({ kind: 'settleMaxHp' })).vitals.maxHp).toBe(72);
+    expect((await made.command({ kind: 'settleMaxHp' })).vitals.fullHp).toBe(72);
     expect(await made.stored()).toMatchObject({ maximum: 72, credit: 14 });
   });
 });
@@ -447,7 +447,7 @@ describe('Undo of a typed total after a Constitution that moved no hit points', 
     const sheet = await made.read();
     const { build, entity } = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: sheet.build.levels!.length }, new Map());
     // The start's five levels, and what was owed before the total.
-    return (await made.save({ build, entity })).vitals.maxHp;
+    return (await made.save({ build, entity })).vitals.fullHp;
   };
 
   // The undone level takes its die at the Constitution held now: 58 less 12 + 3, or less 12 + 1.

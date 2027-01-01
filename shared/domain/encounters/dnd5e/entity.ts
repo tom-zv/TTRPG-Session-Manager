@@ -290,10 +290,17 @@ export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
   identity?: PublicIdentity;
   /** What `ac` is made of, where this viewer may know it. Only in a running fight. */
   armorCard?: StatCard;
+  /** The maximum in use, with what runs on them. `maxHp` stays their own. Read it through `fullHpOf`. */
+  fullHp?: number;
+  /** What it is made of, where this viewer may know it and something changes it. */
+  hpCard?: StatCard;
   /** What the board adds to a creature's attacks, for whoever runs it. A character's stand on its sheet. */
   hits?: HitReason[];
   rolls?: import("./combat/rollsNow.js").BoardRolls;
 }
+
+/** The maximum that healing stops at and that everybody reads. */
+export const fullHpOf = ({ maxHp, fullHp }: Pick<DnD5eEntity, "maxHp" | "fullHp">) => fullHp ?? maxHp;
 
 /** Damage consumes temporary HP before it reduces current HP. */
 export function applyDamage({ currentHp, tempHp }: { currentHp: number; tempHp: number }, amount: number) {

@@ -5,6 +5,7 @@ export type LifecycleAction = "endCombat" | "resetEncounter" | "deleteEncounter"
 
 export interface LifecycleVitals {
   currentHp: number;
+  /** The own maximum. */
   maxHp: number;
   tempHp: number;
   exhaustion: number;
@@ -24,7 +25,10 @@ export interface LifecycleReview {
     instanceId: number;
     name: string;
     stored: LifecycleVitals;
+    /** What goes home: without the effects of the fight. */
     live: LifecycleVitals;
+    /** What the board shows, where an effect has moved the maximum. */
+    board?: { currentHp: number; fullHp: number };
   }[];
   /** Delete only: the saved revision of the Notes tab, which goes with the encounter. */
   notesRevision?: number;

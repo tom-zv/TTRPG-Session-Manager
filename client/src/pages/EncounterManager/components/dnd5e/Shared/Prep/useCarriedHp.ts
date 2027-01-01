@@ -43,8 +43,8 @@ export function useCarriedHp(encounter: DnD5eEncounter, campaignId: number): DnD
         const reviewed = opening.get(member.instanceId);
         // HP typed since that read is newer than it. The next read confirms it.
         if (!reviewed || readFor.get(member.instanceId) !== boardHp(member)) return member;
-        const { currentHp, maxHp, tempHp } = reviewed;
-        return { ...member, currentHp, maxHp, tempHp };
+        const { currentHp, maxHp, fullHp, tempHp } = reviewed, { hpCard } = member;
+        return { ...member, currentHp, maxHp, fullHp, tempHp, ...(hpCard && { hpCard: { ...hpCard, total: fullHp, base: { ...hpCard.base, total: maxHp } } }) };
       }),
     };
   }, [data, encounter]);

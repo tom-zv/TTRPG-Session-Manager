@@ -1,7 +1,7 @@
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
-import { hasPcConditionExpired } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { hasPcConditionExpired, pcShownVitals } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { isWizard } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { artificerOf } from "shared/domain/encounters/dnd5e/artificer/rules.js";
@@ -19,10 +19,10 @@ export function liveDruid(sheet: PcSheet, encounterId: number, entity?: DnD5eEnt
       !!wornGuardian(sheet.inventory.items, sheet.play.druid) || sheet.play.druid?.shape?.form === "guardian"))) return sheet;
   const { currentHp, maxHp, tempHp, exhaustion, conditions } = entity;
   const now = Date.now();
-  const vitals = { ...sheet.vitals, currentHp, maxHp, tempHp: tempHp ?? 0, exhaustion: exhaustion ?? sheet.vitals.exhaustion,
+  const own = { currentHp, maxHp, tempHp: tempHp ?? 0, exhaustion: exhaustion ?? sheet.vitals.exhaustion,
     conditions: (conditions ?? []).flatMap(row => row.carry && !hasPcConditionExpired(row.carry, now) ? [row.carry] : []) };
   const combat = { ...authority.combat, isConcentrating: entity.isConcentrating, conditions: conditions?.filter(row => !row.carry) ?? null };
-  const live = { ...authority, vitals, combat };
+  const live = { ...authority, vitals: own, combat }, vitals = pcShownVitals(own, combat.changes);
   const shown = { ...sheet, vitals, context: { ...sheet.context, authority: live } };
   if (exhaustionChanged || wizard || paladin) shown.calculated = calculatePcSheetPreview(shown);
   return shown;

@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { PC_XP_THRESHOLDS } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_LIMITS, pcOwnMaximum } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
@@ -240,7 +240,7 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
   const current: StopEffect[] = [
     // No level number until Level 1 is confirmed with a class.
     ...(hasClass ? [{ label: "Level", now: String(status.total) }] : []),
-    { label: "Max HP", now: String(sheet.vitals.maxHp) },
+    { label: "Max HP", now: String(pcOwnMaximum(sheet.vitals)) },
   ];
   const showStop = section === null;
   const effects = showStop && stopEffects ? stopEffects : current;

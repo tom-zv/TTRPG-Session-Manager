@@ -34,7 +34,7 @@ function MasterTransmuter({ panel }: { panel: WizardPanel }) {
         {Object.entries(powers).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select>
     </label>
-    {effect === "panacea" && <p>Heal half the target’s maximum HP ({Math.floor(sheet.vitals.maxHp / 2)} for you). End Poisoned and Petrified. Clear magical contagions, curses and cursed attunements with the GM.</p>}
+    {effect === "panacea" && <p>Heal half the target’s maximum HP ({Math.floor(sheet.vitals.fullHp / 2)} for you). End Poisoned and Petrified. Clear magical contagions, curses and cursed attunements with the GM.</p>}
     {effect === "youth" && <p>A willing target loses Exhaustion and appears 3d10 years younger, down to young adulthood.</p>}
     {effect === "transformation" && <p>Handle a nonmagical object for 10 minutes. Up to a 10 ft. cube or eight linked 5 ft. cubes. Keep similar size and mass, with equal or lower value.</p>}
     {effect === "life" && <p>Cast Raise Dead using the stone in place of material components. No spell slot required.</p>}

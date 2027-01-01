@@ -27,7 +27,7 @@ describe("Wild Shape", () => {
     expect(view.passivePerception.total).toEqual(17);
     expect(view.saves).toMatchObject({ dex: { total: 6 }, con: { total: 5 }, wis: { total: 7 } });
     expect(pool(shaped, ws).current).toBe(2);
-    expect(shaped.vitals).toMatchObject({ maxHp: 42, currentHp: 32, tempHp: 18 });
+    expect(shaped.vitals).toMatchObject({ fullHp: 42, currentHp: 32, tempHp: 18 });
     const reverted = use(run(shaped, { kind: "damage", amount: 10 }), { kind: "leave" });
     expect(reverted.calculated.abilities).toEqual(own.calculated.abilities);
     expect(reverted.calculated.ac).toEqual(own.calculated.ac);

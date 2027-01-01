@@ -150,7 +150,7 @@ describe('who can read and write a character sheet', () => {
     expect(sheet.build.training.languages).toEqual(['Common', 'Elvish']);
     expect(sheet.build.story.alignment).toBe('CG');
     expect(sheet.calculated.skills.stealth.total).toBe(7);
-    expect(sheet.vitals).toMatchObject({ currentHp: 20, maxHp: 20, tempHp: 0, conditions: [] });
+    expect(sheet.vitals).toMatchObject({ currentHp: 20, fullHp: 20, tempHp: 0, conditions: [] });
     expect(sheet.context).toMatchObject({ campaignId: campaign.id, authority: { kind: 'persistent' }, capabilities: { editBuild: true } });
     expect(sheet.context.capabilities.commands).toEqual(expect.arrayContaining(['setCharges', 'spendCharge', 'rest']));
     expect((await read(gm.token)).entity.name).toBe('Lin');
@@ -1031,18 +1031,18 @@ describe('legacy template writes and the build revision', () => {
     await editStatBlock({ hp: 18 }).expect(200);
     expect(await currentHp(id)).toBeNull();
     expect(await sheetRow(id)).toMatchObject({ play_revision: 1, carry_revision: 1 });
-    expect((await read()).vitals).toMatchObject({ currentHp: 18, maxHp: 18 });
+    expect((await read()).vitals).toMatchObject({ currentHp: 18, fullHp: 18 });
 
     // Sheet: lower below current HP, then raise again; the old current HP never returns.
     let sheet = await read();
     sheet = (await command(owner.token, { kind: 'setHp', hp: 15, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
     let row = await sheetRow(id);
     sheet = (await saveBuild(owner.token, { expectedRevision: sheet.revisions.build, build: sheet.build, entity: { hp: 10 } }).expect(200)).body as PcSheet;
-    expect(sheet.vitals).toMatchObject({ currentHp: 10, maxHp: 10 });
+    expect(sheet.vitals).toMatchObject({ currentHp: 10, fullHp: 10 });
     expect(await currentHp(id)).toBe(10);
     expect(await sheetRow(id)).toMatchObject({ play_revision: row.play_revision + 1, carry_revision: row.carry_revision + 1 });
     sheet = (await saveBuild(owner.token, { expectedRevision: sheet.revisions.build, build: sheet.build, entity: { hp: 20 } }).expect(200)).body as PcSheet;
-    expect(sheet.vitals).toMatchObject({ currentHp: 10, maxHp: 20 });
+    expect(sheet.vitals).toMatchObject({ currentHp: 10, fullHp: 20 });
 
     // Legacy: the same through the stat-block editor.
     sheet = (await command(owner.token, { kind: 'setHp', hp: 15, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
@@ -1051,7 +1051,7 @@ describe('legacy template writes and the build revision', () => {
     expect(await currentHp(id)).toBe(10);
     expect(await sheetRow(id)).toMatchObject({ play_revision: row.play_revision + 1, carry_revision: row.carry_revision + 1 });
     await editStatBlock({ hp: 20 }).expect(200);
-    expect((await read()).vitals).toMatchObject({ currentHp: 10, maxHp: 20 });
+    expect((await read()).vitals).toMatchObject({ currentHp: 10, fullHp: 20 });
     // A stale play command from before the change is refused.
     await command(owner.token, { kind: 'setHp', hp: 20, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
   });

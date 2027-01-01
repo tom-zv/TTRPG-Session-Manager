@@ -1,3 +1,4 @@
+import { pcOwnMaximum } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { VitalsPreview } from "./VitalsPreview.js";
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PcChange, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
@@ -58,7 +59,7 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   const { build } = sheet;
   useStopEffects([
     ...(build.classes.length ? [{ label: "Level", now: String(pcTotalLevel(build)) }] : []),
-    { label: "Max HP before saving", now: String(sheet.vitals.maxHp) },
+    { label: "Max HP before saving", now: String(pcOwnMaximum(sheet.vitals)) },
   ]);
   const inPlace = useContext(BuildLayoutContext) === "wide";
   const { touch, report } = host;

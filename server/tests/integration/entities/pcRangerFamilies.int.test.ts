@@ -188,7 +188,7 @@ describe.skipIf(!existsSync(pinnedData))("Warcraft pet families on a saved playe
       .toEqual(direct ? { pets: 1, roving: 0, walk: 30 } : { pets: 0, roving: 1, walk: 40 });
     expect(beast(six)?.hp).toBe(20);
     expect(strength(six).max).toBe(direct ? 41 : 35);
-    expect(six.vitals.maxHp).toBe(body.vitals.maxHp);
+    expect(six.vitals.fullHp).toBe(body.vitals.fullHp);
     const cast = await app.command({ kind: "primalBeast", action: { type: "spell", stamp }, expected: six.revisions });
     expect(cast.status).toBe(direct ? 200 : 409);
     expect((await app.read()).play.beastSpellSpent).toBe(direct ? true : undefined);

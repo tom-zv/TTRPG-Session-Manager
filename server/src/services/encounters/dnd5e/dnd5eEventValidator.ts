@@ -294,13 +294,13 @@ function validOpeningHp(value: unknown) {
   return value.choices.every((choice: unknown) => {
     if (!record(choice) || Object.keys(choice).length !== 3 || !record(choice.reviewed)) return false;
     const { instanceId, hp, reviewed } = choice;
-    const { carryRevision, currentHp, maxHp, tempHp, source } = reviewed;
-    if (!rosterId(instanceId) || seen.has(instanceId) || Object.keys(reviewed).length !== 5 || !rosterId(carryRevision) ||
-        !nonNegative(currentHp) || !nonNegative(maxHp) || !nonNegative(tempHp) ||
+    const { carryRevision, currentHp, maxHp, fullHp, tempHp, source } = reviewed;
+    if (!rosterId(instanceId) || seen.has(instanceId) || Object.keys(reviewed).length !== 6 || !rosterId(carryRevision) ||
+        !nonNegative(currentHp) || !nonNegative(maxHp) || !nonNegative(fullHp) || !nonNegative(tempHp) ||
         !(source === null || (record(source) && Object.keys(source).length === 2 &&
           rosterId(source.encounterId) && rosterId(source.instanceId)))) return false;
     seen.add(instanceId);
-    return hp === "full" || hp === "keep" || (hpAmount(hp) && hp <= maxHp);
+    return hp === "full" || hp === "keep" || (hpAmount(hp) && hp <= fullHp);
   });
 }
 

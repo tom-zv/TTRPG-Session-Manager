@@ -13,7 +13,7 @@ export interface Choices {
 export const noChoices: Choices = { wholeParty: false, byPc: new Map() };
 
 const same = (a: OpeningVitals, b: OpeningVitals) =>
-  a.carryRevision === b.carryRevision && a.currentHp === b.currentHp && a.maxHp === b.maxHp &&
+  a.carryRevision === b.carryRevision && a.currentHp === b.currentHp && a.maxHp === b.maxHp && a.fullHp === b.fullHp &&
   a.tempHp === b.tempHp && a.source?.encounterId === b.source?.encounterId &&
   a.source?.instanceId === b.source?.instanceId;
 

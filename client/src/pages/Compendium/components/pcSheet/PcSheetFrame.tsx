@@ -17,6 +17,7 @@ import { CommandNote } from "./CommandNote.js";
 import { PlayTab, type PlayDisclosures } from "./play/PlayTab.js";
 import { healthBand, InspirationToggle, StatusChips } from "./play/VitalsStrip.js";
 import { ArmorValue } from "../ArmorCard/ArmorCard.js";
+import { FullHp } from "../ArmorCard/HpCard.js";
 import { ShieldPick } from "./play/ShieldPick.js";
 import { RestDialog } from "./rest/RestDialog.js";
 import { StoryTab } from "./story/StoryTab.js";
@@ -28,7 +29,9 @@ import styles from "./PcSheetFrame.module.css";
 /** Board-supplied vitals for the encounter quick header (surfaces U7). Read-only here. */
 export type PcQuickVitals = {
   currentHp: number;
-  maxHp: number;
+  /** The maximum in use. */
+  fullHp: number;
+  hpCard?: StatCard;
   tempHp: number;
   ac: number;
   /** What it is made of. */
@@ -298,7 +301,7 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
   const authority = sheet.context.authority;
   const combat = authority.kind === "live" ? authority.combat : undefined;
   const vitals: PcQuickVitals = quickVitals ?? {
-    currentHp: sheet.vitals.currentHp, maxHp: sheet.vitals.maxHp, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
+    currentHp: sheet.vitals.currentHp, fullHp: sheet.vitals.fullHp, hpCard: sheet.vitals.hpCard, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,
@@ -314,9 +317,9 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
           <span className={styles.gmClass}>{classNames(sheet)}</span>
           {headerAction}
         </div>
-        <p className={styles.gmLine} data-health={healthBand(vitals.currentHp, vitals.maxHp)}>
+        <p className={styles.gmLine} data-health={healthBand(vitals.currentHp, vitals.fullHp)}>
           <span>AC <b><QuickArmor vitals={vitals} /></b></span>
-          <span>HP <b>{vitals.currentHp} / {vitals.maxHp}</b>{vitals.tempHp > 0 && <em> +{vitals.tempHp} temp</em>}</span>
+          <span>HP <b>{vitals.currentHp} / <FullHp fullHp={vitals.fullHp} card={vitals.hpCard} /></b>{vitals.tempHp > 0 && <em> +{vitals.tempHp} temp</em>}</span>
           <span>Speed <b>{sheet.calculated.speeds.walk ?? 0} ft.</b></span>
         </p>
         {turnMarks}
@@ -332,7 +335,7 @@ function QuickHeader({ quickVitals, turnMarks, headerAction, identitySwitch }: {
     <header className={styles.playerHeader}>
       {(identitySwitch ?? ((identity: ReactNode) => <div>{identity}</div>))(<>
         <h2 tabIndex={-1}>{vitals.displayName ?? sheet.entity.name}{vitals.inGrave && " · Grave"}</h2>
-        <span>HP <strong>{vitals.currentHp} / {vitals.maxHp}</strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC <QuickArmor vitals={vitals} /></span>
+        <span>HP <strong>{vitals.currentHp} / <FullHp fullHp={vitals.fullHp} card={vitals.hpCard} /></strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC <QuickArmor vitals={vitals} /></span>
       </>)}
       <span className={styles.boardHint}>Change HP on the board.</span>
       {headerAction}
@@ -346,7 +349,7 @@ function PlayerStatus({ quickVitals, turnMarks }: { quickVitals?: PcQuickVitals;
   const { sheet } = usePcSheetAdapter();
   const combat = sheet.context.authority.kind === "live" ? sheet.context.authority.combat : undefined;
   const vitals = quickVitals ?? {
-    currentHp: sheet.vitals.currentHp, maxHp: sheet.vitals.maxHp, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
+    currentHp: sheet.vitals.currentHp, fullHp: sheet.vitals.fullHp, hpCard: sheet.vitals.hpCard, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total, armorCard: sheet.calculated.ac.card,
     conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
     exhaustion: sheet.vitals.exhaustion,
     concentrating: combat?.isConcentrating ?? false,

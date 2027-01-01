@@ -11,7 +11,7 @@ const token = { runId: uuid, turnGeneration: 1, slotId: "actor:0" };
 const advance = { token, controllers: [{ controllerUserIds: [], controllerRevision: 0 }], pendingIds: [], defer: false };
 const preview = { encounterId: 12, runId: uuid, version: 3, kind: "undo", anchorOperationId: uuid,
   targets: [{ operationId: uuid, expectedLastReversalId: null }] };
-const choice = { instanceId: 1, hp: 15, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, tempHp: 3, source: null } };
+const choice = { instanceId: 1, hp: 15, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, fullHp: 26, tempHp: 3, source: null } };
 const opening = (choices: object[], extra: object = {}) => event("startCombat", { openingHp: { expectedVersion: 4, choices, ...extra } });
 const reviewed = { encounterId: 12, runId: null, source: null, actionSource: { kind: "unknown" }, mode: "rolled", expression: "5 + 9",
   portions: [{ amount: 5, damageType: "fire" }, { amount: 9, damageType: null }],
@@ -78,8 +78,8 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["an unknown word", opening([{ ...choice, hp: "half" }])],
     ["a missing review", opening([{ instanceId: 1, hp: 15 }])],
     ["a review without its carry revision", opening([{ ...choice, reviewed: { ...choice.reviewed, carryRevision: undefined } }])],
-    ["a review without temporary HP", opening([{ ...choice, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, source: null } }])],
-    ["a review without its source", opening([{ ...choice, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, tempHp: 3 } }])],
+    ["a review without temporary HP", opening([{ ...choice, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, fullHp: 26, source: null } }])],
+    ["a review without its source", opening([{ ...choice, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, fullHp: 26, tempHp: 3 } }])],
     ["a partial source", opening([{ ...choice, reviewed: { ...choice.reviewed, source: { encounterId: 9 } } }])],
     ["a temporary HP change", opening([{ ...choice, tempHp: 3 }])],
     ["a missing board version", event("startCombat", { openingHp: { choices: [choice] } })],

@@ -11,7 +11,7 @@ import type {
   PcAbility, PcBuild, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeature, PcFieldIssue, PcInventoryRow, PcItemModifier, PcModifierInput, PcPlayState,
   PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpell, PcSpellSource, PcSpellView,
-  PcSpeedBonus, PcWalkingSpeed,
+  PcSheetVitals, PcSpeedBonus, PcVitals, PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -31,7 +31,8 @@ import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import {
   pcAttackKinds, pcAttackNumbers, pcCompleteAttack, pcFeatureHits, pcItemHits, pcSpellAttack, saidCard, type PcHitContext, type PcPlainAttack, type PcSharedHits,
 } from "./pcHits.js";
-import { boardHits } from "./combat/changesNow.js";
+import { hitPoints } from "shared/domain/dnd5e/hitPoints.js";
+import { boardHits, type BoardChange } from "./combat/changesNow.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
 import { withToolCantrips } from "./artificer/tools.js";
@@ -811,6 +812,15 @@ export function calculatePcCommandSheet(
 
 export const calculatePcPlaySheet = calculatePcCommandSheet;
 
+/** What the sheet shows of its stored vitals, or of those the board holds. */
+export function pcShownVitals({ maxHp, ...vitals }: PcVitals, changes: readonly BoardChange[] = []): PcSheetVitals {
+  const { card } = hitPoints(maxHp, changes);
+  return { ...vitals, fullHp: card.total, ...((card.counts.length || card.calls.length) && { hpCard: card }) };
+}
+
+/** The own maximum behind it, which the build and its credit work with. */
+export const pcOwnMaximum = ({ fullHp, hpCard }: Pick<PcSheetVitals, "fullHp" | "hpCard">) => hpCard?.base?.total ?? fullHp;
+
 /** Read projection. Missing documents use defaults independently of their revisions. */
 export function projectPcSheet(input: PcSheetInput): PcSheet {
   const { entity, context } = input;
@@ -818,11 +828,11 @@ export function projectPcSheet(input: PcSheetInput): PcSheet {
   const items = [...(input.inventory ?? [])];
   const play = withOneBeastSpell(wizardVolumePlay(wizardVolumeBuild(build, items), input.play ?? initialPcPlayState(), items), input.ranger?.beastSpellPools);
   const revisions = { build: 0, play: 0, inventory: 0, ...input.revisions };
-  const vitals = context.authority.kind === "live" ? context.authority.vitals : {
+  const vitals = context.authority.kind === "live" ? pcShownVitals(context.authority.vitals, context.authority.combat.changes) : pcShownVitals({
     maxHp: entity.hp, currentHp: Math.min(entity.hp, Math.max(0, input.currentHp ?? entity.hp)),
     tempHp: play.tempHp, conditions: play.conditions.filter(condition => !hasPcConditionExpired(condition, input.asOf)),
     exhaustion: play.exhaustion,
-  };
+  });
   return {
     ...(input.ranger && { ranger: input.ranger }),
     entity, build, hasStoredBuild: input.build != null, play, revisions, context, vitals,

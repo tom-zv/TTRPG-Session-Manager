@@ -403,7 +403,7 @@ test("a saved Hunter without the new fields gains nothing from a rest or a save"
   const rested = after(start, sleep(start, plainLong));
   expect(beastMastery(rested)).toMatchObject({ open: true, active: false, given: undefined });
   expect(rested.play.primalBeast).toBeUndefined();
-  expect(rested.vitals.maxHp).toBe(start.vitals.maxHp);
+  expect(rested.vitals.fullHp).toBe(start.vitals.fullHp);
   const ranger = beastMaster(rangerFixture(6));
   expect(after(ranger, sleep(ranger, plainLong)).play).not.toHaveProperty("beastMastery");
 });

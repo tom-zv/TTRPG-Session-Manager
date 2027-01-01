@@ -309,7 +309,7 @@ const CharacterCard: React.FC<CharacterProps & {
       </div>
       <dl className={styles.stats}>
         <div><dt>AC</dt><dd>{sheet?.calculated.ac.total ?? "—"}</dd></div>
-        <div><dt>HP</dt><dd>{sheet ? `${sheet.vitals.currentHp} / ${sheet.vitals.maxHp}` : "—"}</dd></div>
+        <div><dt>HP</dt><dd>{sheet ? `${sheet.vitals.currentHp} / ${sheet.vitals.fullHp}` : "—"}</dd></div>
         <div><dt>Speed</dt><dd>{walk === undefined ? "—" : `${walk} ft`}</dd></div>
       </dl>
       <dl className={styles.abilities}>

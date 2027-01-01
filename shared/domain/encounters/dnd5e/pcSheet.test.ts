@@ -363,7 +363,7 @@ describe("catalog vitals on the calculated sheet", () => {
     const dwarf = { ...build, species: { name: "Dwarf", applied: ["effect.hp=level:1"] }, hpCredit: 3 };
     const sheet = project(dwarf);
     expect(sheet.calculated.hp).toEqual({ bonus: 5, owed: 2 });
-    expect(sheet.vitals).toMatchObject({ maxHp: 20, currentHp: 20 });
+    expect(sheet.vitals).toMatchObject({ fullHp: 20, currentHp: 20 });
     expect(project({ ...dwarf, species: undefined }).calculated.hp).toEqual({ bonus: 0, owed: -3 });
   });
 

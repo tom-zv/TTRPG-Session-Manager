@@ -17,7 +17,7 @@ const wholeNumber = (text: string, max: number) => {
 };
 
 const hpText = (sheet: PcSheet) =>
-  `Hit points: ${sheet.vitals.currentHp} of ${sheet.vitals.maxHp}${sheet.vitals.tempHp ? `, ${sheet.vitals.tempHp} temporary` : ""}.`;
+  `Hit points: ${sheet.vitals.currentHp} of ${sheet.vitals.fullHp}${sheet.vitals.tempHp ? `, ${sheet.vitals.tempHp} temporary` : ""}.`;
 
 const hpRevisions = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
 
@@ -32,7 +32,7 @@ export function HpAdjust() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [amount, setAmount] = useState("");
   const value = wholeNumber(amount, PC_LIMITS.amount);
-  const { currentHp, maxHp } = sheet.vitals;
+  const { currentHp, fullHp } = sheet.vitals;
 
   const send = async (request: (from: PcSheet, amount: number) => PcSheetCommand) => {
     if (!value) {
@@ -74,9 +74,9 @@ export function HpAdjust() {
         <Button
           size="sm"
           className={styles.adjustButton}
-          disabled={!canRun(context, "setHp") || command.blocked || currentHp >= maxHp}
+          disabled={!canRun(context, "setHp") || command.blocked || currentHp >= fullHp}
           onClick={() => void send((from, amount) => ({
-            kind: "setHp", hp: Math.min(from.vitals.maxHp, from.vitals.currentHp + amount), expected: hpRevisions(from),
+            kind: "setHp", hp: Math.min(from.vitals.fullHp, from.vitals.currentHp + amount), expected: hpRevisions(from),
           }))}
         >
           Heal
@@ -320,7 +320,7 @@ export function HpFields() {
   const { sheet } = usePcSheetAdapter();
   return (
     <div className={styles.stepperGrid}>
-      <NumberCommandField label="Current HP" setLabel="Set current HP" max={sheet.vitals.maxHp} kind="setHp" focusOnOpen />
+      <NumberCommandField label="Current HP" setLabel="Set current HP" max={sheet.vitals.fullHp} kind="setHp" focusOnOpen />
       <NumberCommandField label="Temporary HP" setLabel="Set temporary HP" max={PC_LIMITS.amount} kind="setTempHp" />
     </div>
   );

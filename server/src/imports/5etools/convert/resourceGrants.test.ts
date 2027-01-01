@@ -59,7 +59,7 @@ describe.skipIf(!existsSync(data))("resources and payments from the pinned class
         { id: "other" as PcClassId, origin: { name: "Bard" }, level: 1, hitDie: 8 },
       ] }, `pool:${pool.id}`, detail)!;
       const play = recoverPcInitiative(build, { ...initialPcPlayState(), spent: { [pool.id]: capacity - left } }, scores);
-      return [capacity - (play.spent[pool.id] ?? 0), recoveryOffers(build, play, scores, { currentHp: 20, maxHp: 20 }).map(row => row.restores)];
+      return [capacity - (play.spent[pool.id] ?? 0), recoveryOffers(build, play, scores, { currentHp: 20, fullHp: 20 }).map(row => row.restores)];
     };
     expect(start(level - 1, 0)).toEqual([0, []]);
     expect(start(level, 0)).toEqual(book === "AU" ? [0, [1]] : [1, []]);

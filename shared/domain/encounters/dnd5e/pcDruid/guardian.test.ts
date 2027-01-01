@@ -67,7 +67,7 @@ test("reviewed defenses use the active body and worn gear, and never expose gear
 test("Polymorph keeps mental scores, uses the form's bonuses and blocks Moon casting until it ends", () => {
   const ready = withHide(3, druidFixture(19, "moon", { play: { tempHp: 80 } }));
   const wolf = transform(ready, true);
-  expect(wolf.vitals).toMatchObject({ tempHp: 80, currentHp: 42, maxHp: 42 });
+  expect(wolf.vitals).toMatchObject({ tempHp: 80, currentHp: 42, fullHp: 42 });
   expect(wolf.calculated).toMatchObject({ ac: { total: 17 }, proficiency: 2, size: "huge",
     abilities: { str: { score: 22 }, con: { score: 16 }, wis: { score: 18 }, int: { score: 13 }, cha: { score: 10 } },
     skills: { perception: { total: 8 }, nature: { rank: "none" } }, saves: { con: { total: 3 } } });

@@ -866,7 +866,7 @@ describe("opening initiative", () => {
 
 describe("Starting HP and Start", () => {
   const socket = () => fakeSocket("/encounter");
-  const vitals = (currentHp: number, carryRevision: number, maxHp = 33) => ({ carryRevision, currentHp, maxHp, tempHp: 0, source: null });
+  const vitals = (currentHp: number, carryRevision: number, maxHp = 33) => ({ carryRevision, currentHp, maxHp, fullHp: maxHp, tempHp: 0, source: null });
   let review: OpeningHpReview;
   let reads: number;
   const scored = () => {

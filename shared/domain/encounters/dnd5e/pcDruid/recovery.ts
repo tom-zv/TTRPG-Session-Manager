@@ -110,7 +110,7 @@ export function afterDruidVitals(play: PcPlayState, incapacitated: boolean, noTe
 
 /** Projecting a live copy and committing the board must end the same forms. */
 export function afterLiveVitals(
-  play: PcPlayState, vitals: PcVitals, combat: Pick<DnD5eEntityState, "conditions" | "deathSaveFailures">,
+  play: PcPlayState, vitals: Omit<PcVitals, "maxHp">, combat: Pick<DnD5eEntityState, "conditions" | "deathSaveFailures">,
 ) {
   const conditions = combat.conditions ?? [];
   const died = combat.deathSaveFailures >= 3 || vitals.exhaustion >= 6

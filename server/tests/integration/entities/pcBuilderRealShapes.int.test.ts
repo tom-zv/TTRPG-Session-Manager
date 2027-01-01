@@ -1462,7 +1462,7 @@ describe('level 20 score capstones through the real import, build save, reload a
     { who: 'Kiri, a 2024 Monk', name: 'Monk', source: 'XPHB', faces: 8, second: 'wis', scores: { dex: 20, con: 16, wis: 19 }, was: [155, 19], hp: 163, ac: 23, after: { dex: 24, wis: 23 } },
   ] as const)('$who gains 4 in both scores at 20, keeps them through a reload and an unrelated save, and Undo returns level 19', async ({ name, source, faces, second, scores, was, hp, ac, after }) => {
     const made = await nineteen(name, source, faces, scores);
-    const shown = (sheet: PcSheet) => [sheet.vitals.maxHp, unarmored(sheet.entity.abilityScores, second)];
+    const shown = (sheet: PcSheet) => [sheet.vitals.fullHp, unarmored(sheet.entity.abilityScores, second)];
     expect(shown(made.sheet)).toEqual(was);
     const raised = await made.twenty(made.sheet);
     expect(shown(raised)).toEqual([hp, ac]);
@@ -1495,7 +1495,7 @@ describe('level 20 score capstones through the real import, build save, reload a
     expect(held.entity.abilityScores).toMatchObject({ str: 25, con: 24 });
     const undone = await made.undo(held);
     expect(undone.entity.abilityScores).toMatchObject({ str: 23, con: 20 });
-    expect(undone.vitals.maxHp).toBe(233);
+    expect(undone.vitals.fullHp).toBe(233);
   });
 
   test('a score already at the maximum gains nothing and one raised above it by hand is not lowered, while the other still rises', async () => {
@@ -1505,9 +1505,9 @@ describe('level 20 score capstones through the real import, build save, reload a
       expect(raised.entity.abilityScores).toMatchObject({ str, con: 25 });
       expect(made.marks(raised)).toEqual([['fixed.con', 'capped.con=3']]);
       // Constitution 22 to 25 is +6 to +7: 145 + 140, and 138 + 19 × 6 again after Undo.
-      expect(raised.vitals.maxHp).toBe(285);
+      expect(raised.vitals.fullHp).toBe(285);
       const undone = await made.undo(raised);
-      expect([undone.vitals.maxHp, undone.entity.abilityScores.str, undone.entity.abilityScores.con]).toEqual([252, str, 22]);
+      expect([undone.vitals.fullHp, undone.entity.abilityScores.str, undone.entity.abilityScores.con]).toEqual([252, str, 22]);
     }
   });
 
@@ -1538,7 +1538,7 @@ describe('level 20 score capstones through the real import, build save, reload a
     ] });
     for (const sheet of [apart, together]) {
       expect(sheet.entity.abilityScores).toMatchObject({ str: 25, con: 24 });
-      expect(sheet.vitals.maxHp).toBe(285);
+      expect(sheet.vitals.fullHp).toBe(285);
     }
     expect(one.marks(together)).toEqual(two.marks(apart));
   });

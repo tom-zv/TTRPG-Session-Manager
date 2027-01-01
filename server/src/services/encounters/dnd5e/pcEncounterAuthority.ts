@@ -1,3 +1,4 @@
+import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import type { LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
@@ -365,7 +366,7 @@ export class PcEncounterAuthority {
       const pc = this.pcs.get(templateId);
       if (!pc?.row.play || !pc.row.play.druid && !pc.row.play.wizards || this.written.has(templateId) || !this.isBound(templateId, instanceId)) continue;
       const next = afterLiveVitals(pc.row.play, {
-        currentHp: member.currentHp, maxHp: member.maxHp, tempHp: member.tempHp ?? 0, conditions: [],
+        currentHp: member.currentHp, tempHp: member.tempHp ?? 0, conditions: [],
         exhaustion: member.exhaustion ?? pc.row.play.exhaustion,
       }, member);
       if (next === pc.row.play) continue;
@@ -523,10 +524,12 @@ export class PcEncounterAuthority {
       if (state.phase !== "running" || this.selection !== state.id || binding?.encounterId !== state.id) continue;
       const member = state.entityStates.find(m => m.templateId === pc.entityId && m.instanceId === binding.instanceId);
       if (!member) continue;
+      const fullHp = fullHpNow(member, state.effects);
       sheets.push({
         entityId: pc.entityId, instanceId: member.instanceId, name: member.displayName ?? "", stored,
+        ...(fullHp !== member.maxHp && { board: { currentHp: member.currentHp, fullHp } }),
         live: {
-          currentHp: member.currentHp, maxHp: member.maxHp, tempHp: member.tempHp ?? 0,
+          currentHp: Math.min(member.maxHp, member.currentHp), maxHp: member.maxHp, tempHp: member.tempHp ?? 0,
           exhaustion: member.exhaustion ?? play.exhaustion, conditions: lastingConditions(member, this.now),
         },
       });
@@ -621,7 +624,7 @@ export class PcEncounterAuthority {
       if (!pc || this.selection !== state.id || state.secondaryPcIds?.includes(pc.entityId) || pc.row.binding || pc.live) continue;
       const { currentHp, maxHp, tempHp } = this.startingSeed(pc, instance).values.vitals ?? instance;
       opening.set(instance, {
-        carryRevision: pc.original.carryRevision, currentHp, maxHp, tempHp: tempHp ?? 0,
+        carryRevision: pc.original.carryRevision, currentHp, maxHp, fullHp: fullHpNow({ ...instance, maxHp }, state.effects), tempHp: tempHp ?? 0,
         source: sources.get(pc.entityId) ?? null,
       });
     }
@@ -644,7 +647,7 @@ export class PcEncounterAuthority {
       if (!vitals || !sameJson(vitals, reviewed)) {
         const member = state.entityStates.find(entry => entry.instanceId === instanceId);
         stale.push(member ? nameOf(member) : "a character");
-      } else if (hp !== "keep") opening.set(instanceId, hp === "full" ? vitals.maxHp : hp);
+      } else if (hp !== "keep") opening.set(instanceId, hp === "full" ? vitals.fullHp : hp);
     }
     if (openingHp.wholeParty) {
       const listed = new Set(openingHp.choices.map(choice => choice.instanceId));
@@ -727,7 +730,9 @@ export class PcEncounterAuthority {
       const before = pc.row.play ?? initialPcPlayState();
       const play = recoverPcInitiative(pc.row.build, before, pc.scores, pc.items);
       // No vitals in the seed means the board keeps the GM's setup edits.
-      const offers = recoveryOffers(pc.row.build, play, pc.scores, seed.values.vitals ?? instance, pc.items);
+      const opened = seed.values.vitals ?? instance;
+      const offers = recoveryOffers(pc.row.build, play, pc.scores,
+        { currentHp: opened.currentHp, fullHp: fullHpNow({ ...instance, maxHp: opened.maxHp }, state.effects) }, pc.items);
       if (play !== before || offers.length || before.offers?.length) {
         pc.row.play = { ...play, offers };
         pc.playChanged = true;

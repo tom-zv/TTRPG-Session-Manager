@@ -1355,7 +1355,7 @@ describe("optional combat recovery", () => {
     };
     const spent = { ...(used && { [focus]: used }), ...(paid && { [allowanceId]: 1 }) };
     const play = recoverPcInitiative(character, { ...initialPcPlayState(), spent }, entity.abilityScores);
-    const offers = recoveryOffers(character, play, entity.abilityScores, { currentHp: hp, maxHp: 20 });
+    const offers = recoveryOffers(character, play, entity.abilityScores, { currentHp: hp, fullHp: 20 });
     return projection(["answerRecovery", "spendPool", "rest"], { build: character, play: { ...play, offers }, currentHp: hp });
   }
   const answer = (sheet: PcSheet, accept: boolean, expected = sheet.revisions) =>

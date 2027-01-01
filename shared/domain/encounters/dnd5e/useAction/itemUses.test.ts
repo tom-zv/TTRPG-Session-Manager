@@ -19,7 +19,7 @@ const klass = (name: string, level: number): PcClass => ({ id: name as PcClass["
 const holds = (items: PcInventoryRow[], classes = [klass("Wizard", 5)], features: PcFeature[] = []) => {
   const build: PcBuild = { ...initialPcBuild(entity), classes, features };
   return { build, calculated: calculatePcSheet(entity, build, initialPcPlayState(), items), inventory: { items, revision: 1 }, entity, play: initialPcPlayState(),
-    vitals: { currentHp: 20, maxHp: 20, tempHp: 0, conditions: [] }, revisions: { build: 1, play: 1, inventory: 1 },
+    vitals: { currentHp: 20, fullHp: 20, tempHp: 0, conditions: [] }, revisions: { build: 1, play: 1, inventory: 1 },
     context: { authority: { kind: "persistent" }, capabilities: { commands: ["consumeItem", "spendCharge", "setCharges", "castItem"] } } } as unknown as PcSheet;
 };
 /** Opens a use from something carried, as the server does. */

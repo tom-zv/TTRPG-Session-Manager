@@ -35,7 +35,7 @@ test("the full sheet routes equal Guardian replacements to the board and permits
   const base = withHide(3);
   const live = reprojectSheet(base, { context: {
     ...base.context, capabilities: { ...base.context.capabilities, liveActions: true },
-    authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: { ...base.vitals, tempHp: 66 },
+    authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: { ...base.vitals, maxHp: base.vitals.fullHp, tempHp: 66 },
       combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionSpent: false, isConcentrating: false } },
   } });
   const { recorder } = renderSheet(<DruidActions />, { sheet: { ...live, druidBeasts: base.druidBeasts } });
@@ -243,7 +243,7 @@ test("a board restriction on the Druid’s reactions leaves a familiar’s react
   const sheet = reprojectSheet(base, {
     play: { ...base.play, druid: { ...base.play.druid!, familiar: { beast: familiar, hp: 3 } } },
     context: { ...base.context, capabilities: { ...base.context.capabilities, liveActions: true },
-      authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: base.vitals,
+      authority: { kind: "live", encounterId: 1, instanceId: 0, operationVersion: 8, vitals: { ...base.vitals, maxHp: base.vitals.fullHp },
         combat: { conditions: [], deathSaveFailures: 0, deathSaveSuccesses: 0, reactionSpent: false, isConcentrating: false } } },
   });
   const reactions = { name: sheet.entity.name, spent: false, used: () => undefined, seen: { start: 3, count: 0 }, locked: false, blockedReason: "Reaction blocked.",

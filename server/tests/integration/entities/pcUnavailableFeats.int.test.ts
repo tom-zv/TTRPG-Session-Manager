@@ -58,7 +58,7 @@ describe('a background whose printed feat is not available', () => {
     const { take, said, background, option, detail, tokens, withFeature } = await world([xphb]);
     const other = await option('feat', 'Tough');
     const held = await take();
-    expect([held.vitals.maxHp, await said()]).toEqual([39, { player: NOTICE, gm: NOTICE }]);
+    expect([held.vitals.fullHp, await said()]).toEqual([39, { player: NOTICE, gm: NOTICE }]);
     for (const token of Object.values(tokens)) {
       const { references, choices, unavailableFeat } = await detail(background.id, token);
       expect([references, choices.filter(notSubstitute), unavailableFeat]).toEqual([[], [], true]);
@@ -75,7 +75,7 @@ describe('a background whose printed feat is not available', () => {
     const tough = await option('feat', 'Tough');
     await hide(tough.id);
     const held = await take();
-    expect([held.vitals.maxHp, await said()]).toEqual([39, { player: NOTICE, gm: NOTICE }]);
+    expect([held.vitals.fullHp, await said()]).toEqual([39, { player: NOTICE, gm: NOTICE }]);
     const player = [await detail(background.id, tokens.player), await read(tokens.player)];
     expect(JSON.stringify(player)).not.toMatch(/Tough/);
     expect(player[0]).toMatchObject({ unavailableFeat: true, references: [] });
@@ -94,12 +94,12 @@ describe('a background whose printed feat is not available', () => {
   test('available: 49 HP and no notice, also once it is hidden after it was given', async () => {
     const { take, said, hide, option, read, tokens } = await world([phb]);
     const held = await take();
-    expect([held.vitals.maxHp, await said()]).toEqual([49, { player: undefined, gm: undefined }]);
+    expect([held.vitals.fullHp, await said()]).toEqual([49, { player: undefined, gm: undefined }]);
     const tough = await option('feat', 'Tough');
     await hide(tough.id);
     expect(await said()).toEqual({ player: undefined, gm: undefined });
     const player = await read(tokens.player);
-    expect([player.vitals.maxHp, player.featureCatalog?.[tough.id]]).toEqual([49, undefined]);
+    expect([player.vitals.fullHp, player.featureCatalog?.[tough.id]]).toEqual([49, undefined]);
   });
 
   test('hidden: goes once the linked feat is on the character and comes back when it is taken off; a typed one does not count', async () => {

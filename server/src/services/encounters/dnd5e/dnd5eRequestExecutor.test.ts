@@ -429,7 +429,7 @@ test("Starting combat rejects an empty initiative, including when every member i
 
 test("Starting HP is refused for a player, a changed board, a later phase or a board without locked characters, and plain Start still works.", async () => {
   const start = (expectedVersion: number): DnD5eEncounterEvent => ({ type: "startCombat", values: { openingHp: {
-    expectedVersion, choices: [{ instanceId: 0, hp: "full", reviewed: { carryRevision: 0, currentHp: 7, maxHp: 10, tempHp: 0, source: null } }],
+    expectedVersion, choices: [{ instanceId: 0, hp: "full", reviewed: { carryRevision: 0, currentHp: 7, maxHp: 10, fullHp: 10, tempHp: 0, source: null } }],
   } } });
   const engine = new RecordingEncounterEngine(encounterState([encounterEntity(0, { currentHp: 7, affiliation: "party" })], { phase: "setup", version: 4 }));
   const before = engine.snapshot();

@@ -101,13 +101,13 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   const { change } = result;
   const play = change.play ?? sheet.play;
   const hpAfter = change.currentHp ?? sheet.vitals.currentHp;
-  const { calculated: after, vitals: { maxHp: maximum } } = projectPcSheet({
+  const { calculated: after, vitals: { fullHp: maximum } } = projectPcSheet({
     ...sheet, play, build: change.build ?? sheet.build, currentHp: hpAfter, inventory: change.items ?? sheet.inventory.items,
   });
   const changes: Change[] = [];
   const stays: PcPoolView[] = [];
   changes.push(...druidRestChanges(sheet, play, rest));
-  if (maximum !== sheet.vitals.maxHp) changes.push({ label: "Maximum HP", before: sheet.vitals.maxHp, after: maximum });
+  if (maximum !== sheet.vitals.fullHp) changes.push({ label: "Maximum HP", before: sheet.vitals.fullHp, after: maximum });
   if (hpAfter !== sheet.vitals.currentHp) changes.push({ label: "Hit points", before: sheet.vitals.currentHp, after: hpAfter, of: maximum });
   const prior = sheet.play.paladin;
   if (play.paladin?.rest?.prepare && !prior?.rest?.prepare) changes.push({ label: "Change choices", ends: "Replace one prepared Paladin spell" });
@@ -181,7 +181,7 @@ function HitDiceSection({ draft, setDraft, preview }: { draft: Draft; setDraft: 
   const { sheet, rollDie } = usePcSheetAdapter();
   const [entries, setEntries] = useState<Partial<Record<PcPoolId, string>>>({});
   const hitDice = sheet.calculated.pools.filter(pool => pool.kind === "hitDie");
-  const atMax = preview.ok ? preview.hpAfter >= preview.maximum : sheet.vitals.currentHp >= sheet.vitals.maxHp;
+  const atMax = preview.ok ? preview.hpAfter >= preview.maximum : sheet.vitals.currentHp >= sheet.vitals.fullHp;
   const con = sheet.calculated.abilities.con.modifier;
 
   const add = (pool: PcPoolView, roll: number) => {
@@ -421,8 +421,8 @@ function OpenRestDialog({ kind, onClose, returnFocusRef }: RestDialogProps & { k
           const outcome = await command.submit(
             { kind: "rest", rest, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
             {
-              describe: next => `${title} complete. Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}.`,
-              current: next => isCurrent() ? `Hit points ${next.vitals.currentHp} of ${next.vitals.maxHp}. The preview now shows the current sheet.` : undefined,
+              describe: next => `${title} complete. Hit points ${next.vitals.currentHp} of ${next.vitals.fullHp}.`,
+              current: next => isCurrent() ? `Hit points ${next.vitals.currentHp} of ${next.vitals.fullHp}. The preview now shows the current sheet.` : undefined,
             },
           );
           if (outcome?.kind === "ok" && isCurrent()) {

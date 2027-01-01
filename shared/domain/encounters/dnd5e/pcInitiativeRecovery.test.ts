@@ -23,7 +23,7 @@ test("only a unique one-use long-rest allowance on the owning class can fund an 
   const duplicate = { ...allowance, id: "second" as PcManualPoolId };
   const foreign = { ...duplicate, scaling: { ...duplicate.scaling!, classId: other.id } };
   const offers = (...allowances: PcPoolDefinition[]) => recoveryOffers(
-    { story: {}, classes: [monk, other], pools: [target, ...allowances] }, spent(14), scores, { currentHp: 10, maxHp: 20 },
+    { story: {}, classes: [monk, other], pools: [target, ...allowances] }, spent(14), scores, { currentHp: 10, fullHp: 20 },
   );
   expect(offers(allowance, foreign)).toEqual([{ poolId: id, allowanceId: allowance.id, restores: 7 }]);
   expect(offers(foreign)).toEqual([]);
@@ -51,7 +51,7 @@ test("an offer caps a saved overspend at the equipped capacity and uses only the
     id: "use" as PcManualPoolId, resourceKey: "restore", label: "Restore", source: monk.origin,
     capacity: 0, scaling: { classId: monk.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
   };
-  const offers = recoveryOffers({ story: {}, classes: [monk], pools: [target, allowance] }, spent(9), scores, { currentHp: 20, maxHp: 20 }, [{
+  const offers = recoveryOffers({ story: {}, classes: [monk], pools: [target, allowance] }, spent(9), scores, { currentHp: 20, fullHp: 20 }, [{
     name: "Crown", rowId: "crown", quantity: 1, equipped: true,
     rules: { effects: [{ kind: "abilityScore", ability: "wis", mode: "bonus", value: 2 }] },
   }]);
@@ -87,9 +87,9 @@ test("a counter without a limit is left alone, and offers to regain nothing", ()
     capacity: 0, scaling: { classId: monk.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
   };
   const offering = limitless({ on: "initiative", kind: "optional", allowance: "restore" });
-  expect(recoveryOffers({ story: {}, classes, pools: [offering, allowance] }, start, scores, { currentHp: 10, maxHp: 10 })).toEqual([]);
+  expect(recoveryOffers({ story: {}, classes, pools: [offering, allowance] }, start, scores, { currentHp: 10, fullHp: 10 })).toEqual([]);
   // An offer that also heals still stands for a hurt character.
   const healing = limitless({ on: "initiative", kind: "optional", allowance: "restore", healsLevelPlusDie: true });
-  expect(recoveryOffers({ story: {}, classes, pools: [healing, allowance] }, start, scores, { currentHp: 5, maxHp: 10 }))
+  expect(recoveryOffers({ story: {}, classes, pools: [healing, allowance] }, start, scores, { currentHp: 5, fullHp: 10 }))
     .toEqual([{ poolId: id, allowanceId: allowance.id, restores: 0 }]);
 });

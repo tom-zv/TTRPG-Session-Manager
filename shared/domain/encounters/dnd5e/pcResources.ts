@@ -517,7 +517,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
 
   const { pools, abilities } = sheet.calculated;
   const spent = { ...play.spent };
-  const maximum = vitals.maxHp;
+  const maximum = vitals.fullHp;
   let hp = Math.min(vitals.currentHp, maximum);
   if (benefits.kind === "short") {
     for (const { poolId, roll } of benefits.hitDice ?? []) {
@@ -788,9 +788,8 @@ function planSettleMaxHp(sheet: PcSheet): Plan {
   const maxHp = pcAdjustedMaximum(sheet.entity.hp, owed);
   if (maxHp === sheet.entity.hp) return { change: { build } };
   const { currentHp } = sheet.vitals;
-  const adjusted = maxHp + (sheet.vitals.maxHp - sheet.entity.hp);
-  const full = currentHp === sheet.vitals.maxHp && adjusted > currentHp;
-  return { change: { build, maxHp, ...(full || currentHp > adjusted ? { currentHp: adjusted } : {}) } };
+  const full = currentHp === sheet.entity.hp && maxHp > currentHp;
+  return { change: { build, maxHp, ...(full || currentHp > maxHp ? { currentHp: maxHp } : {}) } };
 }
 
 /** Adds what a Winter Walker gains from this cast. A refusal of any part leaves the whole cast unpaid. */
@@ -833,7 +832,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return entry ? wizardAction(sheet, entry, command.action, !!options.wizardLive) : unavailable("This Wizard is unavailable.");
     }
     case "setHp":
-      if (!isPcInteger(command.hp, 0, sheet.vitals.maxHp)) return invalid("hp", "HP must fit the current maximum.");
+      if (!isPcInteger(command.hp, 0, sheet.vitals.fullHp)) return invalid("hp", "HP must fit the current maximum.");
       return { change: command.hp === sheet.vitals.currentHp ? {} : { currentHp: command.hp } };
     case "damage": {
       if (!isPcInteger(command.amount)) return invalid("amount", "Expected bounded damage.");

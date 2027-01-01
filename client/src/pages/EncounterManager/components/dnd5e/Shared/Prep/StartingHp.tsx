@@ -73,7 +73,7 @@ export function StartingHp({ encounter, hp, disabled }: { encounter: DnD5eEncoun
 }
 
 function PcChoice({ name, iconKey, reviewed, choice, disabled, onFull, onExact, onUndo }: {
-  name: string; iconKey?: string; reviewed: { currentHp: number; maxHp: number; tempHp: number };
+  name: string; iconKey?: string; reviewed: { currentHp: number; fullHp: number; tempHp: number };
   choice: number | "full" | "keep" | undefined; disabled: boolean;
   onFull: () => void; onExact: (value: number) => void; onUndo: () => void;
 }) {
@@ -81,21 +81,21 @@ function PcChoice({ name, iconKey, reviewed, choice, disabled, onFull, onExact, 
   const [zero, setZero] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const drop = () => { setText(undefined); setZero(false); };
-  const start = choice === "full" ? reviewed.maxHp : typeof choice === "number" ? choice : reviewed.currentHp;
+  const start = choice === "full" ? reviewed.fullHp : typeof choice === "number" ? choice : reviewed.currentHp;
   const typed = text ?? String(start);
   const value = /^\d+$/.test(typed.trim()) ? Number(typed) : null;
-  const invalid = value === null || value > reviewed.maxHp;
+  const invalid = value === null || value > reviewed.fullHp;
   const changed = choice !== undefined && choice !== "keep";
   return <div className={styles.pc} data-changed={(!invalid && value !== reviewed.currentHp) || undefined}>
     <div className={styles.who}>
       <CreatureMark iconKey={iconKey} affiliation="party" />
       <div>
         <strong>{name}</strong>
-        <small className={styles.from}>Was {reviewed.currentHp} / {reviewed.maxHp}</small>
+        <small className={styles.from}>Was {reviewed.currentHp} / {reviewed.fullHp}</small>
         {reviewed.tempHp > 0 && <small>+{reviewed.tempHp} temp</small>}
       </div>
     </div>
-    <span className={styles.old}>{reviewed.currentHp} / {reviewed.maxHp}</span>
+    <span className={styles.old}>{reviewed.currentHp} / {reviewed.fullHp}</span>
     <div className={styles.cell}>
       <input ref={input} type="text" inputMode="numeric" autoComplete="off" aria-label={`Starting HP for ${name}`} value={typed} aria-invalid={invalid || undefined}
         disabled={disabled} onFocus={event => event.currentTarget.select()} onChange={event => {
@@ -116,7 +116,7 @@ function PcChoice({ name, iconKey, reviewed, choice, disabled, onFull, onExact, 
           event.preventDefault();
           event.currentTarget.blur();
         }} />
-      <span>/ {reviewed.maxHp}</span>
+      <span>/ {reviewed.fullHp}</span>
     </div>
     <div className={styles.side}>
       <Button size="sm" className={`${styles.control} ${styles.full}`} disabled={disabled} onClick={() => { drop(); onFull(); }} aria-label={`Full HP for ${name}`}>Full</Button>

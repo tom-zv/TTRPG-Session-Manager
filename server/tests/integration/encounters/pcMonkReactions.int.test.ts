@@ -44,7 +44,7 @@ test("at full HP and Focus a spent fourth-level slot still offers Metabolism on 
     t.request({ kind: "spendPool", poolId, amount, expected: (await t.sheet()).revisions }).expect(200);
   await spend("slot:4", 1);
   const full = await restart();
-  expect(full.vitals.currentHp).toBe(full.vitals.maxHp);
+  expect(full.vitals.currentHp).toBe(full.vitals.fullHp);
   expect(full.calculated.offers).toMatchObject([{ poolId: focusId, allowanceId: allowance.id, restores: 0, healing: { level: 19 } }]);
   const answer = { kind: "answerRecovery", allowanceId: allowance.id, accept: true, mysticSlot: "slot:4" };
   await t.request({ ...answer, accept: false, expected: full.revisions }).expect(409);

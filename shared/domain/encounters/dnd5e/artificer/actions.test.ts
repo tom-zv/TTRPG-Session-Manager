@@ -585,7 +585,7 @@ describe("Owner and companion reactions", () => {
   const disabled = (sheet: PcSheet): PcSheet => ({ ...sheet, vitals: { ...sheet.vitals,
     conditions: [{ name: "Stunned", id: "held" as PcCondition["id"] }] } });
   const live = (sheet: PcSheet, reactionSpent: boolean): PcSheet => ({ ...sheet, context: { ...sheet.context,
-    authority: { kind: "live", encounterId: 4, instanceId: 3, operationVersion: 7, vitals: sheet.vitals,
+    authority: { kind: "live", encounterId: 4, instanceId: 3, operationVersion: 7, vitals: { ...sheet.vitals, maxHp: sheet.vitals.fullHp },
       combat: { reactionSpent, conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, isConcentrating: false } },
   } });
   const actions: [string, PcSheet, ArtificerAction][] = [

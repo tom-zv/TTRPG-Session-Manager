@@ -1,3 +1,4 @@
+import { pcShownVitals } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcBuildSave, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
@@ -54,11 +55,8 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
   const { inventory } = inventorySource;
   const vitalsSource = playSource.context.authority.kind === "persistent" && context.authority.kind === "persistent"
     ? playSource.vitals : incoming.vitals;
-  const maxHp = entity.hp;
-  const vitals = context.authority.kind === "live" ? context.authority.vitals : {
-    ...vitalsSource, maxHp,
-    currentHp: Math.min(maxHp, vitalsSource.currentHp),
-  };
+  const vitals = context.authority.kind === "live" ? pcShownVitals(context.authority.vitals, context.authority.combat.changes)
+    : { ...vitalsSource, fullHp: entity.hp, currentHp: Math.min(entity.hp, vitalsSource.currentHp) };
   const sheet: PcSheet = {
     ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, lineageFeatureId, featureCatalog, catalogStates, leftOutClassFeatures, turnedDownLines,
     revisions: {

@@ -159,7 +159,7 @@ function Wildfire() {
       </section>}
     </section>
     {level >= 10 && <p>Cauterizing Flames <Pool name="cauterizing-flames" /> · Reaction · 2d10{bonus(wisdom)} healing or Fire damage.</p>}
-    {level >= 14 && <p>Blazing Revival <Pool name="blazing-revival" /> · at 0 HP, sacrifice the spirit within 120 ft. and stand at {Math.floor(sheet.vitals.maxHp / 2)} HP.</p>}
+    {level >= 14 && <p>Blazing Revival <Pool name="blazing-revival" /> · at 0 HP, sacrifice the spirit within 120 ft. and stand at {Math.floor(sheet.vitals.fullHp / 2)} HP.</p>}
   </>;
 }
 

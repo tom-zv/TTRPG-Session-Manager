@@ -827,6 +827,7 @@ export interface PcRevisions {
   inventory: number;
 }
 
+/** As they are stored. `maxHp` is the character's own maximum, without what runs on them. */
 export interface PcVitals {
   currentHp: number;
   maxHp: number;
@@ -834,6 +835,14 @@ export interface PcVitals {
   conditions: PcPlayState["conditions"];
   exhaustion: number;
 }
+
+/** As the sheet shows them. */
+export type PcSheetVitals = Omit<PcVitals, "maxHp"> & {
+  /** The maximum in use. Nothing adds to it, and nothing stores it. */
+  fullHp: number;
+  /** What it is made of, while something changes it. */
+  hpCard?: StatCard;
+};
 
 export type PcSheetAuthority =
   | { kind: "persistent" }
@@ -908,7 +917,7 @@ export interface PcSheet {
   inventory: { items: PcInventoryRow[]; revision: number };
   revisions: PcRevisions;
   context: PcSheetContext;
-  vitals: PcVitals;
+  vitals: PcSheetVitals;
   calculated: PcCalculatedSheet;
   legacyFeatures: PcFeature[];
   /** Local feature held for the species' lineage choice, even when the catalog links are hidden. */

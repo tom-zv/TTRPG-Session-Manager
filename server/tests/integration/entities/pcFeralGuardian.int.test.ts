@@ -79,7 +79,7 @@ describe.skipIf(!existsSync(pinnedData))('Hide of the Feral Guardian on a non-Dr
     await app.cast(before, name === 'Cave Bear' ? 'Polar Bear' : name).expect(200);
     const shape = await app.read();
     expect(shape.calculated.druidForm?.name).toBe(name);
-    expect(shape.vitals).toMatchObject({ currentHp: before.vitals.currentHp, maxHp: before.vitals.maxHp, tempHp: hp });
+    expect(shape.vitals).toMatchObject({ currentHp: before.vitals.currentHp, fullHp: before.vitals.fullHp, tempHp: hp });
     expect(shape.calculated.ac.total).toBe(ac);
     expect(shape.calculated.proficiency).toBe(2);
     expect(shape.calculated.skills.perception.total).toBe(7);

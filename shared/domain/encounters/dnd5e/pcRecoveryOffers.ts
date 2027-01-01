@@ -1,6 +1,6 @@
 import type {
   PcBuild, PcInventoryRow, PcPlayState, PcPoolDefinition, PcPoolId, PcPoolView, PcRecoveryOffer,
-  PcOptionalRecovery, PcRecoveryOfferView, PcRecoveryRule, PcRestKind, PcVitals,
+  PcOptionalRecovery, PcRecoveryOfferView, PcRecoveryRule, PcRestKind, PcSheetVitals,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { poolCapacity, poolUnlimited } from "./pcClassRules.js";
@@ -79,7 +79,7 @@ export function shortRestRecoveries(build: RecoveryBuild, pools: PcPoolView[]): 
 /** Called after automatic recovery with the vitals the encounter actually starts with. */
 export function recoveryOffers(
   build: RecoveryBuild & Partial<Pick<PcBuild, "features">>, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"],
-  vitals: Pick<PcVitals, "currentHp" | "maxHp">, items: readonly PcInventoryRow[] = [],
+  vitals: Pick<PcSheetVitals, "currentHp" | "fullHp">, items: readonly PcInventoryRow[] = [],
 ): PcRecoveryOffer[] {
   const context = pcCapacityContext(build, scores, projectItemEffects(items, [], build).modifiers);
   const offers: PcRecoveryOffer[] = [];
@@ -89,7 +89,7 @@ export function recoveryOffers(
     if (pool !== allowance && (poolCapacity(allowance, context) !== 1 || pcPoolSpent(play.spent, allowance.id))) continue;
     const restores = poolUnlimited(pool, context) ? 0
       : amount(recovery, pcPoolUsed(play.spent, { ...pool, capacity: poolCapacity(pool, context) }));
-    const metabolism = rule.healsLevelPlusDie && (vitals.currentHp < vitals.maxHp
+    const metabolism = rule.healsLevelPlusDie && (vitals.currentHp < vitals.fullHp
       || hasMysticSlot({ ...build, features: build.features ?? [] }, play, pool.id));
     if (restores || metabolism) {
       offers.push({ poolId: pool.id, allowanceId: allowance.id, restores });

@@ -31,7 +31,7 @@ describe.skipIf(!hasWizard)("the revised Wizard traditions through the authentic
     expect(ward(sheet)).toBe(23);
     sheet = await made.run(sheet, { kind: "setTempHp", hp: 4, expected: { play: sheet.revisions.play } });
     sheet = await made.run(sheet, { kind: "damage", amount: 25 });
-    expect([ward(sheet), sheet.vitals.tempHp, sheet.vitals.currentHp]).toEqual([0, 2, sheet.vitals.maxHp]);
+    expect([ward(sheet), sheet.vitals.tempHp, sheet.vitals.currentHp]).toEqual([0, 2, sheet.vitals.fullHp]);
     sheet = await made.run(sheet, { kind: "cast", sourceId, spellId: held(sheet, "Alarm").id, payment: { kind: "ritual" } });
     expect(ward(sheet)).toBe(0);
     sheet = await made.cast(sheet, "Counterspell", 4);

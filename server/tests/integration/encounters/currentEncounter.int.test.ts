@@ -180,7 +180,7 @@ test("a Start with starting HP that cannot switch the players' board keeps the f
   ] satisfies DnD5eEncounterEvent[]) expect(await send(gmSocket, next, event)).toEqual({ success: true });
   const setup = await dnd5eEncounterSnapshotsModel.getSnapshot(next);
   const start: DnD5eEncounterEvent = { type: "startCombat", values: { openingHp: { expectedVersion: 3, choices: [
-    { instanceId: 0, hp: "full", reviewed: { carryRevision: setup!.entityStates[0].pcCarryRevision!, currentHp: 7, maxHp: 24, tempHp: 0, source: null } },
+    { instanceId: 0, hp: "full", reviewed: { carryRevision: setup!.entityStates[0].pcCarryRevision!, currentHp: 7, maxHp: 24, fullHp: 24, tempHp: 0, source: null } },
   ] } } };
 
   const failure = vi.spyOn(currentEncounterModel, "setCurrentEncounter").mockRejectedValueOnce(new Error("selection unavailable"));

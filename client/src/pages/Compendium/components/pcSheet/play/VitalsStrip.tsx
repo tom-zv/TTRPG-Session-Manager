@@ -11,6 +11,7 @@ import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import type { PcQuickVitals } from "../PcSheetFrame.js";
 import { useCommand } from "../useCommand.js";
+import { FullHp } from "../../ArmorCard/HpCard.js";
 import { ArmorCard } from "../../ArmorCard/ArmorCard.js";
 import { rollNotes } from "shared/domain/dnd5e/rollNumbers.js";
 import { modifierText } from "./AbilitiesAndSkills.js";
@@ -212,12 +213,12 @@ export function PlayVitals() {
   const bound = isBound(context);
   const editable = !bound && (["setHp", "setTempHp", "damage"] as const).some(kind => canRun(context, kind));
   const { vitals, calculated } = sheet;
-  const hp = hpLabel(vitals.currentHp, vitals.maxHp, vitals.tempHp);
+  const hp = hpLabel(vitals.currentHp, vitals.fullHp, vitals.tempHp);
   const showVitals = editingVitals && editable;
   const numbers = (
     <>
       <span className={styles.hpCurrent}>{vitals.currentHp}</span>
-      <span className={styles.hpMax}>/ {vitals.maxHp}</span>
+      <span className={styles.hpMax}>/ {editable ? vitals.fullHp : <FullHp fullHp={vitals.fullHp} card={vitals.hpCard} />}</span>
       {vitals.tempHp > 0 && <span className={styles.hpTemp}>+{vitals.tempHp} temp</span>}
     </>
   );
@@ -225,7 +226,7 @@ export function PlayVitals() {
   return (
     <section className={styles.vitals} aria-label="Combat vitals">
       <ArmorClassShield />
-      <div className={styles.hpLine} data-health={healthBand(vitals.currentHp, vitals.maxHp)}>
+      <div className={styles.hpLine} data-health={healthBand(vitals.currentHp, vitals.fullHp)}>
         <span className={styles.vitalLabel} aria-hidden="true">HP</span>
         {editable ? (
           <button
@@ -243,7 +244,7 @@ export function PlayVitals() {
           </button>
         ) : <span className={styles.hpNumbersStatic} role="group" aria-label={`Hit points ${hp}`}>{numbers}</span>}
         {editable && <div className={styles.hpControls}><HpAdjust /></div>}
-        <HpBar current={vitals.currentHp} max={vitals.maxHp} temp={vitals.tempHp} />
+        <HpBar current={vitals.currentHp} max={vitals.fullHp} temp={vitals.tempHp} />
       </div>
       {showVitals && (
         <VitalsPopover id={vitalsId} label="Edit vitals" title="Vitals" anchorRef={hpRef} onClose={() => setEditingVitals(false)}>

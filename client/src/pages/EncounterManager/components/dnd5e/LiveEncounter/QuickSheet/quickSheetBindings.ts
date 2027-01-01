@@ -7,7 +7,7 @@ import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js
 import { catalogSpellRef } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { requiresWizardBoard } from "shared/domain/encounters/dnd5e/pcWizard/live.js";
 import type { PcSheet, PcSheetCommand, PcSheetCommandKind } from "shared/DTO/pcSheets/types.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { fullHpOf, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { BoardReaction } from "../boardReaction.js";
 import type { MarkMoveRequest } from "../../../../services/dnd5e/Actions/CombatActions.js";
 import type { UseAnswer } from "../useNamedUses.js";
@@ -55,7 +55,8 @@ type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 export function boardQuickVitals(entity: DnD5eEntity): PcQuickVitals {
   return {
     currentHp: entity.currentHp,
-    maxHp: entity.maxHp,
+    fullHp: fullHpOf(entity),
+    hpCard: entity.hpCard,
     tempHp: entity.tempHp,
     ac: entity.ac,
     armorCard: entity.armorCard,

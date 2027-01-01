@@ -105,4 +105,4 @@ export function Specialization({ grant, beast, level, wis, locked, run }: {
     </div>
   </Entry>;
 }
-const ownMaximum = ({ vitals: { maxHp } }: PcSheet, level: number) => `${maxHp + level} in place of ${maxHp}`;
+const ownMaximum = ({ vitals: { fullHp } }: PcSheet, level: number) => `${fullHp + level} in place of ${fullHp}`;

@@ -97,7 +97,7 @@ export class Workshop {
   /** Only a sheet out of a fight, or the inventor's own live reaction, writes this. The board holds every other HP. */
   heal(amount: number, replace = false) {
     const hp = replace ? amount : this.sheet.vitals.currentHp + Math.max(0, amount);
-    this.currentHp = Math.min(this.sheet.vitals.maxHp, hp);
+    this.currentHp = Math.min(this.sheet.vitals.fullHp, hp);
   }
 
   requireLongRest(used?: boolean) {

@@ -118,8 +118,8 @@ test("a read claims nothing, and after the sheet changes a fresh read is what St
   const before = await f.persisted(former.id, board.id);
   const review = await board.read();
   expect(review).toEqual({ version: before.boards[1]!.version, unavailable: [], others: [], party: [
-    { instanceId: 0, reviewed: { carryRevision: before.sheets[0].carryRevision, currentHp: 7, maxHp: 24, tempHp: 0, source: null } },
-    { instanceId: 1, reviewed: { carryRevision: before.sheets[1].carryRevision, currentHp: 18, maxHp: 26, tempHp: 3, source: null } },
+    { instanceId: 0, reviewed: { carryRevision: before.sheets[0].carryRevision, currentHp: 7, maxHp: 24, fullHp: 24, tempHp: 0, source: null } },
+    { instanceId: 1, reviewed: { carryRevision: before.sheets[1].carryRevision, currentHp: 18, maxHp: 26, fullHp: 26, tempHp: 3, source: null } },
   ] });
   expect(await f.persisted(former.id, board.id)).toEqual(before);
 
@@ -194,7 +194,7 @@ test("HP typed over a hit in the fight being replaced stays until that fight or 
   expect(await opening()).toEqual([[4, 24, 0], [16, 26, 0]]);
   const type = (targetId: number, hp: number) => board.apply({ type: "setCurrentHp", values: { targetId, hp } });
   await type(0, 20);
-  await type(1, 30);
+  await board.apply({ type: "setHp", values: { targetId: 1, hp: 30 } });
   expect(await opening()).toEqual([[20, 24, 0], [30, 30, 0]]);
   // Typed twice, it still counts from the same hit.
   await type(1, 25);
