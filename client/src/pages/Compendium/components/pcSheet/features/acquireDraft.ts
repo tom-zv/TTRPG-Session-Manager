@@ -24,6 +24,7 @@ import { pcAddedScaling } from "shared/domain/encounters/dnd5e/pcAcquire/pools.j
 import { pcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcFollowedPackages, pcFollowedPicks, pcFollowerIds, pcFollowers } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
+import { pcReconcileSpellGrants } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcDisplacedFeatures, pcGivenUpCopies, pcPickedSpeedOwnerIds, pcReleasePickedSpeeds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcLineageLosses, pcLostTrainingAndTraits } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import type { PcChange } from "shared/DTO/pcSheets/changePlan.js";
@@ -736,7 +737,13 @@ function planAcquire(
         ...draftsFromChoices(reached, item.answered ? [] : openAbilities ? stored.filter(answer => answer.key !== PC_INITIATE_ABILITY) : stored), ...typed,
       },
     };
-    if (gone().length) replacements.set(node, { before, released: { build, entity } });
+    // A spell answered anew leaves its old copy at the save (`applyAcquireLines`), so that is a loss to name too.
+    const answersSpell = owner !== undefined && given.some(answer => reached.some(choice => choice.kind === "spell" && choice.key === answer.key));
+    const released = answersSpell ? pcReconcileSpellGrants(before.build, isPcBuildOriginRef(owner) ? pcWithOriginAnswers(build, owner, originAnswers) : build) : build;
+    const heldSpells = new Set(released.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
+    if (gone().length || (answersSpell && before.build.spellSources.some(source => source.spells.some(spell => !heldSpells.has(spell.id))))) {
+      replacements.set(node, { before, released: { build: released, entity } });
+    }
     nodes.push(node);
     if (item.repair && repairId && !repair) lines.push({ id: repairId, line: item.repair, state: "add", ticked: false });
     // A counter that follows an answered ability counts the score this save leaves, so it is read once every line is applied.

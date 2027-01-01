@@ -2375,3 +2375,53 @@ describe('a granted cantrip already known gives another one (PHB p. 118, XPHB p.
     });
   });
 });
+
+describe.skipIf(!existsSync(pinnedData))('a subclass spell pick is exchanged', () => {
+  test('Lore swaps one Magical Discovery: the grant follows it, preparations stay, and Undo and a retake keep to it', async () => {
+    const app = await pinnedWorld({ classFile: pinnedClasses(['bard', 'XPHB', 'Lore|XPHB']), throughLevel: 6 });
+    const fireball = await app.createSpell('Fireball', false, 3, false, 'XPHB', ['Wizard']);
+    const bless = await app.createSpell('Bless', false, 1, false, 'XPHB', ['Cleric']);
+    const counterspell = await app.createSpell('Counterspell', false, 3, false, 'XPHB', ['Wizard']);
+    const healing = await app.createSpell('Healing Word', false, 1, false, 'XPHB', ['Bard']);
+    const options = await app.previewOptions();
+    const bard = options.find(row => row.kind === 'class')!;
+    const lore = options.find(row => row.kind === 'subclass')!;
+    const [first, second] = lore.choices.filter(choice => choice.kind === 'spell').map(choice => choice.key);
+    const discovery = (key: string, name: string, spellId: number) => picks(key, [`new-spell-${spellId}`, name, { spellId }]);
+    const take = async (sheet: PcSheet, selections: PcFeatureChoice[]) => {
+      const { build, acquire } = app.levelTo(sheet, bard, 6);
+      build.classes[0].subclass = sheet.build.classes[0]?.subclass ?? pcBuildOrigin(lore);
+      return app.saved([...acquire, app.asks({ ...sheet, build: previewClassRules(build, bard) }, lore, selections)], { build });
+    };
+    let sheet = await take(await app.read(), [discovery(first, 'Fireball', fireball), discovery(second, 'Bless', bless)]);
+    const classSource = sheet.build.spellSources.find(source => source.classId === ID)!;
+    const ordinary: PcSpell = { id: 'ordinary-healing' as PcSpell['id'], name: 'Healing Word', spellId: healing, level: 1, availability: 'preparable' };
+    classSource.spells.push(ordinary);
+    sheet = await app.saved([], { build: sheet.build });
+    await app.command({ kind: 'setPrepared', sourceId: classSource.id, spellId: ordinary.id, prepared: true,
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
+    sheet = await app.read();
+    const rows = (of: PcSheet) => of.build.spellSources.flatMap(source => source.spells.map(spell => spell.spellId)).sort();
+    const granted = (of: PcSheet) => pcSpellMarks(of.build.classes[0].subclass).map(mark =>
+      of.build.spellSources.flatMap(source => source.spells).find(spell => spell.id === mark.id)?.spellId).sort();
+    expect(granted(sheet)).toEqual([fireball, bless].sort());
+    const held = sheet.play.preparedSpellIds;
+    expect(held).toContain(ordinary.id);
+
+    await app.saved([app.asks(sheet, lore, [discovery(first, 'Counterspell', counterspell)])]);
+    const reloaded = await app.read();
+    expect(rows(reloaded)).toEqual([bless, counterspell, healing].sort());
+    expect(granted(reloaded)).toEqual([bless, counterspell].sort());
+    expect(reloaded.play.preparedSpellIds).toEqual(held);
+    expect(reloaded.build.classes[0].subclass!.choices!.map(answer => [answer.key, answer.selections.map(pick => pick.spellId)]))
+      .toEqual(expect.arrayContaining([[first, [counterspell]], [second, [bless]]]));
+
+    const undone = await app.undo(6, options);
+    expect(rows(undone)).toEqual([healing]);
+    expect(undone.play.preparedSpellIds).toEqual(held);
+    const retaken = await take(undone, [discovery(first, 'Fireball', fireball), discovery(second, 'Bless', bless)]);
+    expect(rows(retaken)).toEqual([bless, fireball, healing].sort());
+    expect(granted(retaken)).toEqual([fireball, bless].sort());
+    expect(retaken.play.preparedSpellIds).toEqual(held);
+  });
+});

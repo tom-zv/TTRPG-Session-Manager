@@ -223,13 +223,16 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const answeredHere = status.answered.filter(answer => answer.stop === key);
   const editable = answeredHere.flatMap(answer => {
     const { optionId, choice } = answer;
+    // A spell picked from a list is exchanged here too: the save releases the old copy and links the new one to the
+    // same grant. A pick from the spells already known gives no copy, so it has nothing to exchange.
+    const spell = choice?.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-");
     // A weapon mastery award is changed in place like a linked pick (design §5): the rebuild path, no rest dialog.
     // So is the answer the class's casting follows (a Spellcaster Sidekick's role): the book picks it once, and a
     // wrong pick is put right here without losing the spells. A printed feature or its replacement is one saved answer
     // the player can change, too.
     const casts = choice && isPcBranchChoice(choice.key) && entry?.rules?.spellcasting?.abilityBranches
       ?.some(({ branch }) => `${PC_BRANCH_CHOICE}${branch.groupId}` === choice.key);
-    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !casts && !answer.pair && !isPcMasteryChoice(choice))) return [];
+    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !casts && !answer.pair && !spell && !isPcMasteryChoice(choice))) return [];
     const item = { optionId, classId: entry.id };
     const stored = originOf(previous, item)?.choices?.find(row => row.key === choice.key);
     return stored ? [{ ...answer, kind: "answered" as const, item, choice, stored }] : [];

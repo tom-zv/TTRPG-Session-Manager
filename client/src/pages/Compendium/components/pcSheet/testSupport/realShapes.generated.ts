@@ -5714,6 +5714,11 @@ export const REAL_OPTIONS: PcRealOption[] = [
       "Wizard"
      ]
     },
+    "allowances": [
+     {
+      "text": "When you gain a Bard level, you can replace one of these spells with another from the same lists."
+     }
+    ],
     "spellGrant": {
      "groupId": "spells-1",
      "levelBasis": "classLevel"
@@ -5739,6 +5744,11 @@ export const REAL_OPTIONS: PcRealOption[] = [
       "Wizard"
      ]
     },
+    "allowances": [
+     {
+      "text": "When you gain a Bard level, you can replace one of these spells with another from the same lists."
+     }
+    ],
     "spellGrant": {
      "groupId": "spells-1",
      "levelBasis": "classLevel"

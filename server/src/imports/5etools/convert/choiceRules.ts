@@ -74,6 +74,9 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<s
     "Whenever you gain a Mystic level, you can replace one of these spells with a different Wizard spell of level 1 to 3.")]],
   ["subclassFeature:storm aura|barbarian|phb|storm herald|xge|3|xge", [rule("options-4",
     "When you gain a Barbarian level, you can change your environment.")]],
+  // XPHB p. 69 and FRHoF p. 22: exchanges of their own, beside the class's.
+  ["subclass:lore|bard|xphb|xphb", [rule("spell", "When you gain a Bard level, you can replace one of these spells with another from the same lists.")]],
+  ["subclass:moon|bard|xphb|frhof", [rule("spell", "When you gain a Bard level, you can replace this cantrip with another Druid cantrip.")]],
   ["class:warlock|xphb", [invocations("a Warlock")]],
   ["class:warlock|wow", [invocations("a Warlock")]],
   ["class:warlock|phb", [

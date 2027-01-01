@@ -11,7 +11,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import type { PcSheetTab } from "../adapter.js";
 import { catalogDetailsFrom, PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
 import { emptyCaster, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { acquireAsServer } from "../testSupport/realShapes.js";
@@ -2076,5 +2076,63 @@ describe("a feature's choice left short by a lost pick", () => {
     ]);
     expect(stored.sheet?.build.skills.insight).toEqual({ rank: "expertise" });
     expect(track().getByRole("button", { name: /^Level 3/ })).not.toHaveAccessibleDescription(/open/);
+  });
+});
+
+describe("a spell picked through a subclass is exchanged where it was picked", () => {
+  const LINE = "When you gain a Runeguard level, you can replace one of these spells with another from the same lists.";
+  const SECRETS: PcCatalogChoice = {
+    kind: "spell", key: "secrets", label: "Choose spells", level: 3, count: 2, mode: "prepared", filter: { levels: [3], classes: ["Wizard"] },
+    spellGrant: { groupId: "secrets" }, allowances: [{ text: LINE }],
+  };
+  const SPELLS = ["Fireball", "Counterspell", "Fly"].map((name, at) => spellSummary(9301 + at, name, 3, ["Wizard"]));
+  const subclass = { ...stonebound, metadata: { ...stonebound.metadata, spellGroups: [{ id: "secrets", label: "Secrets" }] }, choices: [SECRETS] };
+  const options = () => catalogOptions().map(option => option.id === stonebound.id ? subclass : option);
+  const adapter = () => createFakeCatalog({ options: options(), spells: SPELLS }).adapter;
+  const picked = (ids: number[]) => ({ key: "secrets", selections: ids.map(id => ({ key: `${id}`, label: SPELLS.find(spell => spell.id === id)!.name, spellId: id })) });
+  /** The subclass's two picks as the save that took them left them. */
+  const held = () => {
+    const base = tracked();
+    const context = { build: base.build, entity: base.entity, classId, characterLevel: 3, selections: [picked([9301, 9302])] };
+    const keys = resolveAcquirePlan(subclass, context).lines.flatMap(line => line.apply?.kind === "spell" || line.apply?.kind === "spellSource" ? [line.key] : []);
+    const build = acquireAsServer(base.build, base.entity, [{ optionId: subclass.id, classId, selections: [picked([9301, 9302])], keys }], new Map([[subclass.id, subclass]]));
+    // The stand-in server numbers what each save adds from one: these are an earlier save's.
+    return reprojectSheet(base, { build: JSON.parse(JSON.stringify(build).replaceAll("saved-", "held-")) as PcSheet["build"] });
+  };
+  const spells = (sheet: PcSheet) => sheet.build.spellSources.flatMap(source => source.spells.map(spell => spell.name));
+
+  test("Level 3 lets one pick go for another, names what goes, and saves the new one to the same grant", async () => {
+    const user = userEvent.setup();
+    const sheet = held();
+    expect(spells(sheet)).toEqual(expect.arrayContaining(["Fireball", "Counterspell"]));
+    const { recorder, stored } = renderTrack(sheet, adapter(), options());
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    expect(stop.getByRole("button", { name: "Choose spells" })).toHaveAccessibleDescription("Done Fireball, Counterspell");
+    await user.click(stop.getByRole("button", { name: "Choose spells" }));
+    const panel = within(stop.getByRole("region", { name: "Choose spells" }));
+    await user.click(await panel.findByRole("checkbox", { name: "Fireball" }));
+    await user.click(panel.getByRole("checkbox", { name: "Fly" }));
+    expect(panel.getByText("Saving removes: Fireball.")).toHaveAttribute("role", "status");
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.[0].selections?.[0].selections.map(pick => pick.spellId)).toEqual([9302, 9303]);
+    expect(spells(stored.sheet!).sort()).toEqual([...spells(sheet).filter(name => name !== "Fireball"), "Fly"].sort());
+    // Each spell left is one the subclass gave: its mark names it.
+    const linked = stored.sheet!.build.classes[0].subclass!.applied!.map(mark => mark.split("..").at(-1));
+    expect(linked.sort()).toEqual(stored.sheet!.build.spellSources.flatMap(source => source.spells.map(spell => spell.id)).sort());
+  });
+
+  test("a later level of the class leads back to it", async () => {
+    const user = userEvent.setup();
+    renderTrack(withGrantedLevel(held(), 4), adapter(), options());
+    await openBuild(user);
+    const level = await screen.findByRole("form", { name: "Level 4" });
+    const offer = within(within(level).getByRole("region", { name: "You can also replace" }));
+    await user.click(offer.getByRole("button", { name: "Change Fireball, Counterspell at level 3" }));
+    const third = await screen.findByRole("form", { name: "Finished Level 3" });
+    expect(row(third, "Choose spells")).toHaveFocus();
   });
 });

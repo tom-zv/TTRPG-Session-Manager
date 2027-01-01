@@ -31,7 +31,9 @@ const levelOf = (stop: StopKey) => stop === "origin" ? 0 : Number(stop.slice("le
 /** The answers given before this stop that a stop can change in place: those a finished stop draws with a chooser. */
 function earlier(answered: readonly AnsweredChoice[], level: number) {
   return answered.filter(({ choice, stop, values }) => choice && values.length > 0 && levelOf(stop) < level
-    && (choice.kind === "feat" || choice.kind === "optionalFeature" || choice.kind === "catalog" || isPcMasteryChoice(choice)));
+    && (choice.kind === "feat" || choice.kind === "optionalFeature" || choice.kind === "catalog" || isPcMasteryChoice(choice)
+      // Origin shows its spell picks without a chooser.
+      || (choice.kind === "spell" && stop !== "origin")));
 }
 
 function PickRows({ picks, locked, go }: { picks: readonly AnsweredChoice[]; locked?: boolean; go: (stop: StopKey, decision: string) => void }) {

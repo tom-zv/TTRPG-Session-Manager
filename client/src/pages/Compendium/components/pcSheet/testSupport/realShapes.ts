@@ -101,7 +101,7 @@ export function acquiredAsServer(
     };
     const lines = resolveAcquirePlan(option, context).lines.filter(line => request.keys.includes(line.key));
     const spells = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell"
-      ? [[key, { name: apply.spell.name, level: 1 } as Omit<PcSpell, "id" | "availability">] as const] : []));
+      ? [[key, { name: apply.spell.name, level: 1, ...(apply.spell.spellId !== undefined ? { spellId: apply.spell.spellId } : {}) } as Omit<PcSpell, "id" | "availability">] as const] : []));
     ({ build: current, entity: state } = applyAcquireLines(option, context, lines, { options, spells, newId: prefix => `saved-${prefix}-${++ids}` }));
   }
   return { build: current, entity: state };
