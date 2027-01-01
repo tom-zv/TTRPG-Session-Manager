@@ -182,19 +182,24 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
   const { actionUse } = action;
+  // What a defense stopped in a use is the GM's. A player reads the damage that was dealt.
+  const paired = gm && !!actionUse?.steps.some(({ damage }) => damage.length);
+  const healingText = (amount: number) => exact ? `Healing ${amount}` : "Healing";
   if (actionUse) {
     if (!gm && actionUse.approval) return own ? actionUse.approval.label : "Action";
     if (gm || own) labels.add(actionUse.label);
     if ((gm || own) && "marked" in actionUse.request.intent.payment) labels.add("Already marked on sheet");
     const results = gm && resultsByTarget(actionUse, nameOf);
-    if (results) labels.add(results);
+    // Each creature has its own part, so what healed the user does not read as the last target's.
+    const healed = paired ? action.appliedEvents.flatMap(event => event.type === "heal"
+      ? [`${nameOf(event.values.targetId)}: ${healingText(event.values.amount)}`] : []) : [];
+    const byCreature = [results, ...healed].filter(Boolean).join(" · ");
+    if (byCreature) labels.add(byCreature);
     // Whoever kept their own left no event, so the row reads the same with or without one.
     if (actionUse.grantsTempHp) labels.add("Temporary HP");
   }
   if (action.sheetUse && !actionUse) labels.add(reactionUseText(action.sheetUse.use));
   let added = 0;
-  // What a defense stopped in a use is the GM's. A player reads the damage that was dealt.
-  const paired = gm && !!actionUse?.steps.some(({ damage }) => damage.length);
   const outcomes = action.reviewedDamage?.outcomes.length ? action.reviewedDamage.outcomes : undefined;
   if (outcomes) {
     if (!exact) labels.add("Damage");
@@ -206,11 +211,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "damage":
         if (!outcomes && !paired) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
         break;
-      case "heal": {
-        const healing = exact ? `Healing ${event.values.amount}` : "Healing";
-        labels.add(paired ? `${nameOf(event.values.targetId)}: ${healing}` : healing);
-        break;
-      }
+      case "heal": if (!paired) labels.add(healingText(event.values.amount)); break;
       case "setTempHp":
         // Only the GM's row says it was a correction. A player reads that HP changed, also with exact HP.
         if (event.values.correction) {

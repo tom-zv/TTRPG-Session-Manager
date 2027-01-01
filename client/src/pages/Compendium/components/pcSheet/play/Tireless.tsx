@@ -20,7 +20,7 @@ export function Tireless({ poolId }: { poolId: PcPoolId }) {
   if (!pool || !canRun(context, bound ? "spendPool" : "tireless")) return null;
   const { build, play, inventory } = sheet.revisions;
   return <>
-    {bound && <span className={styles.header}>Choose Use → Tireless on the combat board to spend a use, mark your action and gain temporary HP.</span>}
+    {bound && !!pool.current && <span className={styles.header}>On your turn, choose Use → Tireless on the combat board to spend a use, mark your action and gain temporary HP.</span>}
     <Button className={styles.convert} size="sm" variant="ghost" aria-haspopup="dialog" disabled={!pool.current || locked}
       onClick={() => setOpen(true)}>{bound ? "Roll Tireless" : "Use Tireless"}</Button>
     {open && <TirelessRoll key={`${build}-${play}-${inventory}-${bound}`} poolId={poolId} close={() => setOpen(false)} />}

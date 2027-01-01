@@ -25,7 +25,7 @@ test("only the GM sees who healed alongside two targets’ save results", async 
     rows: [t.row(CAPTAIN, "resisted"), t.row(ORIN, "landed")], totals: [{ step: 0, result: 0, amount: 14 }],
     added: [{ kind: "heal", target: t.copy(LIN), amount: 6 }],
   }, { saveDc: 11, defenses: t.plain([0, CAPTAIN], [0, ORIN]) }), t.table);
-  expect((await t.entry(operation, t.gm))!.summary).toContain("Captain: Saved, 7 · Orin: Failed, 14, Lin 1: Healing 6");
+  expect((await t.entry(operation, t.gm))!.summary).toContain("Captain: Saved, 7 · Orin: Failed, 14 · Lin 1: Healing 6");
   expect((await t.entry(operation))!.summary).toBe("Damage, Healing");
   await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
   expect(await t.entry(operation)).toBeUndefined();
