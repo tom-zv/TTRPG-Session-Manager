@@ -41,6 +41,8 @@ Use MySQL 8 and a current Node.js 24 release (24.15.0 or later in the 24.x serie
 
 Open `http://localhost:5173` and sign in with the GM credentials from step 2. Vite proxies API, media and Socket.IO requests to Express on port 3000.
 
+For remote development, set `TTRPG_DEV_LAUNCHER` in the repository root’s local `.env` to the absolute path of a terminal launcher. Then `npm run dev:all` runs that launcher. On the development host, set `TTRPG_DEV_HOST=127.0.0.1` for a loopback-only Vite server and set `HOST=127.0.0.1` in `server/.env` for Express. Forward port 5173 over SSH.
+
 For production, run `npm run build:all` and then `npm start` from the repository root. Express serves both the API and the built client at `http://localhost:3000` with the example settings.
 
 ## Invite your first player

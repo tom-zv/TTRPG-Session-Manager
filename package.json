@@ -7,7 +7,8 @@
   "scripts": {
     "start": "cross-env NODE_ENV=production npm --prefix server start",
 
-    "dev:all": "cross-env NODE_ENV=development concurrently \"npm run dev:server:watch\" \"npm run dev:client\"",
+    "dev:all": "node scripts/dev-all.mjs",
+    "dev:local": "cross-env NODE_ENV=development concurrently \"npm run dev:server:watch\" \"npm run dev:client\"",
     "dev:server": "cd server && cross-env NODE_ENV=development npm run dev",
     "dev:server:watch": "cd server && cross-env NODE_ENV=development npm run dev:watch",
     "dev:client": "cd client && cross-env NODE_ENV=development npm run dev",
