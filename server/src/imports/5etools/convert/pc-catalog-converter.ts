@@ -43,7 +43,7 @@ import { armorModels, optionalReplacements, subclassReplacements, worldSkipped, 
 import { printedUses } from "./printedUses.js";
 import { rageDamageEntries } from "./rageDamage.js";
 import { classTableColumns } from "./classTableColumns.js";
-import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, reviewedSpellbookPicks, spellSlots, writesInBook } from "./spellPayments.js";
+import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPackageLabel, reviewedPayments, reviewedSpellbookPicks, spellSlots, writesInBook } from "./spellPayments.js";
 import { bonusDisciplines, PSIONIC_FAMILIES, psionicOption, psionicProgressions } from "./psionics.js";
 import { applyChoiceRules } from "./choiceRules.js";
 import { applyMonkCost, applyMonkRules } from "./monkRules.js";
@@ -258,6 +258,42 @@ function parentOf(kind: PcCatalogKind, row: UpstreamRecord): Identity | undefine
       });
     default:
       return undefined;
+  }
+}
+
+/**
+ * A printed choice that reprints leave empty offers what the left-out records were reprinted as: the College of Swords'
+ * two styles are feats in the 2024 book, as are the 2014 feats the Rewarded and Ruined backgrounds name. A choice with
+ * anything left to offer keeps its own list, and a saved answer is kept either way.
+ */
+function offerReprints(rows: PcCatalogImportRow[], index: ReadonlyMap<string, InputRow>, planned: ReadonlyMap<string, PcCatalogImportRow>): void {
+  const reprints = (key: string): PcCatalogImportRow[] => {
+    const input = index.get(key);
+    if (!input || planned.has(key)) return [];
+    return asArray(input.raw.reprintedAs).flatMap(value => planned.get(reprintTarget(input, value)?.key ?? "") ?? []);
+  };
+  for (const row of rows) {
+    row.content.choices = row.content.choices.map((choice): PcCatalogStoredChoice => {
+      if (choice.kind === "catalog") {
+        if (!choice.positions.length || choice.positions.some(position => planned.has(row.references[position].target.key))) return choice;
+        for (const position of choice.positions) {
+          const [offered] = reprints(row.references[position].target.key);
+          if (offered) row.references[position] = { ...row.references[position], target: { kind: offered.kind, key: offered.key } };
+        }
+        return choice;
+      }
+      if ((choice.kind !== "feat" && choice.kind !== "optionalFeature") || !choice.filter.families.length) return choice;
+      const { kind, filter: { families, sources } } = choice;
+      const fits = (kindOf: PcCatalogKind, source: string, held: readonly string[]) =>
+        kindOf === kind && (!sources || sources.includes(source)) && held.some(family => families.includes(family));
+      if (rows.some(other => fits(other.kind, other.source, other.families))) return choice;
+      const offered = uniqueBy([...index].flatMap(([key, { identity, normalized }]) =>
+        !planned.has(key) && fits(identity.kind, identity.source, strings(normalized.category ?? normalized.featureType)) ? reprints(key) : []),
+      target => target.key);
+      if (!offered.length) return choice;
+      const positions = offered.map(target => row.references.push({ relation: "grant", target: { kind: target.kind, key: target.key } }) - 1);
+      return { kind: "catalog", key: choice.key, label: choice.label, count: choice.count, level: choice.level, positions };
+    });
   }
 }
 
@@ -1695,7 +1731,7 @@ function spellPackages(raw: UpstreamRecord, groups: UpstreamRecord[], { row, uns
     const namedId = name && `spells-named-${pcTrainingKey(name)}`;
     const id = namedId && !ids.has(namedId) ? namedId : `spells-${index + 1}`;
     ids.add(id);
-    const label = name ?? `Spell package ${index + 1}`;
+    const label = reviewedPackageLabel(row.key) ?? name ?? `Spell package ${index + 1}`;
     const branch = groups.length > 1 ? { groupId: "spell-package", alternativeId: id } : undefined;
     const entry: PcCatalogSpellGroup = planar?.[index] ?? { id, label, ...(branch ? { branch } : {}) };
     const ability = abilityCode(group.ability);
@@ -1759,7 +1795,7 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   const slots = spellSlots(row.key, raw.entries);
   groups.forEach((group, index) => {
     const { id: groupId, label, branch } = packages[index];
-    const groupName = branch ? label : text(group.name);
+    const groupName = branch ? label : reviewedPackageLabel(row.key) ?? text(group.name);
     const payments = groups.length === 1 || group.name !== undefined ? reviewedPayments(row.key, group) : [];
     if (payments.length && row.key === "subclass:wild heart|barbarian|xphb|xphb") {
       packages[index].ability = "wis";
@@ -3486,6 +3522,10 @@ export function buildPcCatalogImportPlan(
   }
 
   consolidateOptionalProgressions({
+    reprintedFamilies: key => {
+      const input = index.get(key);
+      return input && !planned.has(key) && input.raw.reprintedAs ? strings(input.normalized.featureType) : undefined;
+    },
     rows: plan.rows,
     groupsOf: (row: PcCatalogImportRow) => records(index.get(row.key)?.normalized.optionalfeatureProgression),
     keyOf: (uid: string) => decodeUid("optionalFeature", uid)?.key,
@@ -3503,6 +3543,7 @@ export function buildPcCatalogImportPlan(
   const mixed = new Set(plan.rows.filter(row => row.content.choices.some(choice => choice.kind === "manual" && choice.key.startsWith("options-"))).map(row => row.key));
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
 
+  offerReprints(plan.rows, index, planned);
   // Both read only planned records: a variant this selection leaves out leaves the printed feature alone.
   const printed = pairLookup(index, planned);
   optionalReplacements(plan.rows, printed);
@@ -3520,8 +3561,8 @@ export function buildPcCatalogImportPlan(
   }
 
   const classResources = plan.rows.flatMap(row => row.kind === "class" ? row.content.metadata.resources ?? [] : []);
-  // A kept subclass printing on another class reuses features written for a class this selection leaves out. Their Channel
-  // Divinity is that of the class the subclass is on.
+  // A kept subclass printing on another class reuses features written for a class this selection leaves out. Their counters
+  // are those of the class the subclass is on.
   const borrowedClass = (feature: string) => plan.rows.find(row => {
     if (row.kind !== "subclass") return false;
     const reached = new Set<string>();
@@ -3541,7 +3582,7 @@ export function buildPcCatalogImportPlan(
     const consumes = raw && reviewedCost(row.key, raw.consumes);
     if (!raw || !consumes) continue;
     let ownerKey = parentOf("classFeature", raw)?.key;
-    if (ownerKey && !planned.has(ownerKey) && isRecord(consumes) && consumes.name === "Channel Divinity") ownerKey = borrowedClass(row.key);
+    if (ownerKey && !planned.has(ownerKey)) ownerKey = borrowedClass(row.key);
     const resources = ownerKey !== undefined ? planned.get(ownerKey)?.content.metadata.resources : row.kind === "optionalFeature" ? classResources : undefined;
     const links = consumption(row.key, raw.featureType, consumes, resources ?? [],
       provider => planned.get(provider)?.content.metadata.resources, message => plan.unsupported.push({ label: row.key, message }));

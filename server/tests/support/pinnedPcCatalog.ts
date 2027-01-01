@@ -11,7 +11,7 @@ import pcCatalogService from 'src/api/compendium/pcCatalog/pcCatalogService.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from 'src/imports/5etools/convert/pc-catalog-converter.js';
-import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
+import { createSourceFilter, type SourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { ID, setup } from './pcAcquireSetup.js';
 
 /** Upstream records, with the fields the importer reads, as the pinned 5etools data has them. */
@@ -62,13 +62,16 @@ export const picks = (key: string, ...selections: [key: string, label: string, l
 /** A campaign whose catalog holds the given pinned records, imported as the importer does. */
 export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent) {
   const made = await setup();
-  /** Imports the records. `earlier`: with these rows' content as an import before their rules were reviewed gave it. */
-  const load = async (records: PinnedRecords, before: EarlierContent = {}) => {
+  /**
+   * Imports the records, keeping reprinted ones unless `filter` says otherwise. `earlier`: with these rows' content as
+   * an import before their rules were reviewed gave it.
+   */
+  const load = async (records: PinnedRecords, before: EarlierContent = {}, filter?: SourceFilter) => {
     const plan = buildPcCatalogImportPlan({
       classFiles: records.classFile ? [{ file: 'class/class-pinned.json', data: records.classFile }] : [], races: { race: records.races ?? [], subrace: records.subraces ?? [] },
       backgrounds: { background: records.backgrounds ?? [] }, itemsBase: { baseitem: records.baseItems ?? [] }, items: { item: [] }, feats: { feat: records.feats ?? [] }, optionalFeatures: { optionalfeature: records.optionalFeatures ?? [] },
       ...(records.psionics ? { psionics: { psionic: records.psionics } } : {}),
-    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    }, filter ?? createSourceFilter({ exclude: [], includeReprinted: true }));
     // Convert the full printing together, then skip SQL for future features. The importer keeps their links pending.
     const { throughLevel } = records;
     if (throughLevel !== undefined) {

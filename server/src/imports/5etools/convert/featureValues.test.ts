@@ -53,6 +53,8 @@ const ONE_MANEUVER = ["Superiority die 1d6@1", "Maneuver DC str/dex"];
 
 /** Record → the values it prints. */
 const PRINTED: Readonly<Record<string, string[]>> = {
+  "subclassFeature:unbreakable majesty|bard|phb|glamour|xge|14|xge": ["spell DC cha"],
+  "subclassFeature:unbreakable majesty|bard|xphb|glamour|xphb|14|xphb": ["spell DC cha"],
   "subclassFeature:experimental elixir|artificer|efa|alchemist|efa|3|efa": ["Healing elixir 2d8@3 3d8@9 4d8@15 +int"],
   "subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce": ["Healing elixir 2d4@3 +int"],
   "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": ["Jolt to Life 2d4@3 3d4@11 4d4@17", "spell DC int"],

@@ -918,6 +918,13 @@ describe("casting a granted spell", () => {
     }
   });
 
+  test("a Chain grant without the ritual is the Magic action alone", () => {
+    const sheet = pcCastingFixture("chain");
+    sheet.build.spellSources[0].spells[0].binding = { kind: "chain", noRitual: true };
+    expect(cast(sheet, { kind: "atWill" }).ok).toBe(true);
+    expect(cast(sheet, { kind: "ritual" }).ok).toBe(false);
+  });
+
   test("an at will grant is cast again and again, and takes a slot only where its record prints one", () => {
     const shadows = pcCastingFixture("shadows");
     const rote = pcCastingFixture("rote");

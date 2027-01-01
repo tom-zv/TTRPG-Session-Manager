@@ -117,7 +117,8 @@ export type PcSpellTerms =
   | PcSpellAllowance
   | { kind: "resource"; resourceKey: "focus-points" | "ki-points" | "rages" | "sorcery-points"; amount: number }
   | { kind: "ritual" }
-  | { kind: "chain" }
+  /** `noRitual`: the Magic action alone (WoW Pact of the Legion). */
+  | { kind: "chain"; noRitual?: true }
   /** `whilePrepared`: only while the same spell is prepared on its source by itself. The grant never prepares it (2014 Spell Mastery). */
   | { kind: "atWill"; whilePrepared?: true }
   /** Each use of the grant's own `daily` allowance also spends a Pact Magic slot, and the cast is made at that slot's level. */

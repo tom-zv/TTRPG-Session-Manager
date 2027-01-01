@@ -642,7 +642,6 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "species:grimlock|dmg": traits(unaffected("blinded")),
 
   // ─── Records a player picks: the Divine and Primal Order roles and the Storm Herald's environments ──
-  // Their Wisdom bonus to two Intelligence skills stays text: a character has no bonus of that kind to hold it.
   "classFeature:thaumaturge|cleric|xphb|1|xphb": { extraCantrip: "Cleric" },
   "classFeature:magician|druid|xphb|1|xphb": { extraCantrip: "Druid" },
   "classFeature:warden|druid|xphb|1|xphb": grant(MARTIAL, MEDIUM),

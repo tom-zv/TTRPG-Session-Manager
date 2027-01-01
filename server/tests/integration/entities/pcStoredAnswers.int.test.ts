@@ -289,18 +289,17 @@ test.each(['before', 'after'])('Sage increases confirmed %s the array survive re
 });
 
 describe('exclusive background packages (14b)', () => {
-  test('Rewarded on the XPHB default import offers no feat and grants none; a forged package is refused and writes nothing', async () => {
+  test('Rewarded on the XPHB default import offers the 2024 printings of its feats; a forged package is refused and writes nothing', async () => {
     const { read, detail, takeBackground, pick } = await packages(XPHB_DEFAULT());
     const rewarded = await detail('background', 'Rewarded');
-    expect(rewarded.choices.filter(choice => choice.branch)).toEqual([]);
-    expect(pcBranchChoices(rewarded)).toEqual([expect.objectContaining({ key: 'branch.feats', values: [] })]);
-    const taken = ok(await takeBackground(rewarded, []));
-    expect(feats(taken)).toEqual([]);
+    expect(pcBranchChoices(rewarded)).toEqual([expect.objectContaining({ key: 'branch.feats',
+      values: ['Lucky', 'Magic Initiate', 'Skilled'].map(label => expect.objectContaining({ label })) })]);
+    const taken = ok(await takeBackground(rewarded, [pick('branch.feats', 'feats-2')]));
+    expect(feats(taken)).toEqual([['Magic Initiate', { ref: 'background', choice: 'feats-2' }]]);
     expect(taken.build.skills).toMatchObject({ insight: { rank: 'proficient' }, persuasion: { rank: 'proficient' } });
 
-    const forged = await takeBackground(rewarded, [pick('branch.feats', 'feats-1')], taken);
+    const forged = await takeBackground(rewarded, [pick('branch.feats', 'feats-4')], taken);
     expect(forged.status).toBe(400);
-    expect(forged.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.0.selections.0.key' })]);
     expect((await read()).revisions.build).toBe(taken.revisions.build);
   });
 
@@ -569,13 +568,12 @@ describe('switching and customizing a package (14b-R1–R6)', () => {
     expect(feats(await withPhb.read())).toEqual([['Tough', { ref: 'background', choice: 'feats-3' }]]);
   });
 
-  test('Ruined on the XPHB default import through the player API: the package stays open and a forged one is refused', async () => {
+  test('Ruined on the XPHB default import through the player API: one 2024 feat, and a forged one is refused', async () => {
     const xphb = await packages(XPHB_DEFAULT());
     const plain = await xphb.detail('background', 'Ruined');
-    expect(pcBranchChoices(plain)[0]).toMatchObject({ values: [] });
-    const open = ok(await xphb.takeBackground(plain, []));
-    expect(feats(open)).toEqual([]);
-    expect((await xphb.takeBackground(plain, [xphb.pick('branch.feats', 'feats-1')], open)).status).toBe(400);
+    const taken = ok(await xphb.takeBackground(plain, [xphb.pick('branch.feats', 'feats-1')]));
+    expect(feats(taken)).toEqual([['Alert', { ref: 'background', choice: 'feats-1' }]]);
+    expect((await xphb.takeBackground(plain, [xphb.pick('branch.feats', 'feats-4')], taken)).status).toBe(400);
   });
 });
 

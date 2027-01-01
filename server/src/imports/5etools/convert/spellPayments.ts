@@ -96,6 +96,21 @@ const lineageCast = (
 const paladin = [freeCast("2", "divine smite|xphb"), freeCast("5", "find steed|xphb")];
 /** XPHB p. 155: Contact Patron casts the prepared Contact Other Plane once without a slot. */
 const contactPatron = [freeCast("9", "contact other plane|xphb")];
+/**
+ * Sorcery Points as a second way to cast, on the feature that prints it: its own copy of the spell, beside the subclass's
+ * row, which takes the slots. From the level the Sorcerer holds both the feature and the spell.
+ */
+const forPoints = (level: number, amount: number, ...spells: string[]): PrintedSpell[] => spells.map(spell => (
+  { spell, level, terms: { kind: "resource", resourceKey: "sorcery-points", amount }, withSlot: false }
+));
+/** Psionic Sorcery (TCE and XPHB, Aberrant 6): points equal to the level of a Psionic Spells spell. Mind Sliver is a cantrip. */
+const psionicSorcery = (hadar: string, whispers: string, calm: string, thoughts: string, hunger: string, sending: string,
+  tentacles: string, aberration: string, bond: string, telekinesis: string): PrintedSpell[] => [
+  ...forPoints(6, 1, hadar, whispers), ...forPoints(6, 2, calm, thoughts), ...forPoints(6, 3, hunger, sending),
+  ...forPoints(7, 4, tentacles, aberration), ...forPoints(9, 5, bond, telekinesis),
+];
+/** Eldritch Hex (XPHB and WoW, Great Old One 10) keeps Hex prepared, which upstream lists as a spell of the feature's own. */
+const eldritchHex: SpellPaymentRule = { level: "10", spells: ["hex|xphb"], prepared: true, withSlot: true };
 /** Star Map: TCE p. 38 counts Proficiency Bonus, XPHB p. 88 the Wisdom modifier. */
 const starMap = (level: string, spell: string, capacity: Extract<PcSpellTerms, { kind: "limited" }>["capacity"]): SpellPaymentRule => ({
   level, mode: "prepared", spells: [spell], terms: { ...onceLong, capacity }, withSlot: true,
@@ -251,6 +266,8 @@ const rules = new Map<string, SpellPaymentRule[]>([
     level: "6", bucket: "resource", quantity: "3", resourceName: "Sorcery Point", spells: ["summon beast|xphb"],
     terms: { kind: "resource", resourceKey: "sorcery-points", amount: 3 }, withSlot: false,
   }]],
+  ["subclass:great old one|warlock|xphb|xphb", [eldritchHex]],
+  ["subclass:great old one|warlock|wow|wow", [eldritchHex]],
   ["subclass:phantom|rogue|xphb|rhw", [{
     level: "9", ability: "dex", bucket: "rest", quantity: "1", spells: ["speak with dead|xphb"], terms: once, withSlot: false,
   }]],
@@ -302,6 +319,10 @@ const rules = new Map<string, SpellPaymentRule[]>([
   ["feat:strixhaven mascot|scc", [{ ...ritual, level: "_", spells: ["find familiar"] }]],
   ["optionalFeature:pact of the chain|xphb", [{
     ...ritual, level: "_", ability: "cha", spells: ["find familiar|xphb"], terms: { kind: "chain" },
+  }]],
+  // WoW p. 64: a Magic action without a slot, in place of the spell's hour, and no ritual of its own.
+  ["optionalFeature:pact of the legion|wow", [{
+    level: "_", ability: "cha", spells: ["find familiar|xphb"], terms: { kind: "chain", noRitual: true }, withSlot: false,
   }]],
 ]);
 
@@ -388,6 +409,19 @@ const printedSpells = new Map<string, PrintedSpell[]>([
     ({ spell, level: 15, terms: onceLong, withSlot: false }))],
   // PHB p. 69.
   ["subclassFeature:thousand forms|druid|phb|moon|phb|14|phb", [{ spell: "alter self", level: 14, ...AT_WILL }]],
+  ["subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce", psionicSorcery(
+    "arms of Hadar", "dissonant whispers", "calm emotions", "detect thoughts", "hunger of Hadar", "sending",
+    "Evard's black tentacles", "summon aberration|tce", "Rary's telepathic bond", "telekinesis",
+  )],
+  ["subclassFeature:psionic sorcery|sorcerer|xphb|aberrant|xphb|6|xphb", psionicSorcery(
+    "arms of hadar|xphb", "dissonant whispers|xphb", "calm emotions|xphb", "detect thoughts|xphb", "hunger of hadar|xphb",
+    "sending|xphb", "evard's black tentacles|xphb", "summon aberration|xphb", "rary's telepathic bond|xphb", "telekinesis|xphb",
+  )],
+  // XGE p. 50: "by spending 2 sorcery points or by expending a spell slot". The subclass's row takes the slot.
+  ["subclassFeature:eyes of the dark|sorcerer|phb|shadow|xge|1|xge", forPoints(3, 2, "darkness")],
+  // DSotDQ pp. 35-36: from 6, one free level 1 spell of each phase. "Only while that phase is current" is the table's.
+  ["subclassFeature:waxing and waning|sorcerer|phb|lunar|dsotdq|6|dsotdq", ["shield", "ray of sickness", "color spray"].map(spell =>
+    ({ spell, level: 6, terms: onceLong, withSlot: false }))],
   // PHB p. 76: 8 Ki, beside the 4 the feature itself costs.
   ["classFeature:empty body|monk|phb|18|phb", [{
     spell: "astral projection", level: 18, ability: "wis", terms: { kind: "resource", resourceKey: "ki-points", amount: 8 }, withSlot: false,
@@ -449,6 +483,14 @@ const spellbookPicks = new Map<string, SpellbookPick[]>([
 ]);
 
 export const reviewedSpellbookPicks = (key: string): SpellbookPick[] => spellbookPicks.get(key) ?? [];
+
+/** Package names upstream gets wrong: the Lunar list holds all three phases under the first one's name (DSotDQ p. 34). */
+const PACKAGE_LABELS = new Map([
+  ["subclass:lunar|sorcerer|phb|dsotdq", "Lunar Spells"],
+  ["subclass:lunar|sorcerer|xphb|dsotdq", "Lunar Spells"],
+]);
+
+export const reviewedPackageLabel = (key: string): string | undefined => PACKAGE_LABELS.get(key);
 
 /** Spells upstream lists as known where the record only writes them in the spellbook (AU p. 17). */
 const BOOK_SPELLS = new Map([["subclass:necromancer|wizard|xphb|au", ["find familiar|xphb"]]]);

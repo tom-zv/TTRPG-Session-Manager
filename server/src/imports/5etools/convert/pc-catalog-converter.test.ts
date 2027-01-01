@@ -2505,15 +2505,15 @@ describe("alternative packages and lineage overwrites (14b)", () => {
     ]);
       });
 
-  test.each(["Rewarded", "Ruined"])("%s keeps its three PHB feats as three linked branches whether or not PHB is imported", name => {
-    for (const filter of [createSourceFilter({}), createSourceFilter({ exclude: [], includeReprinted: true })]) {
+  test.each(["Rewarded", "Ruined"])("%s keeps its three feats as three linked branches, in the printing the import holds", name => {
+    for (const [filter, source] of [[createSourceFilter({}), "xphb"], [createSourceFilter({ exclude: [], includeReprinted: true }), "phb"]] as const) {
       const row = byName(plan(filter).rows, name, "background");
       expect(row.content.metadata.groups?.[0].alternatives.map(alternative => alternative.id)).toEqual(["feats-1", "feats-2", "feats-3"]);
       const linked = row.content.choices.filter(choice => choice.branch?.groupId === "feats");
       expect(linked.map(choice => choice.kind)).toEqual(["catalog", "catalog", "catalog"]);
-      // Every branch names its PHB printing by position; no branch is granted outright.
+      // Every branch names its feat by position; no branch is granted outright.
       const targets = linked.map(choice => choice.kind === "catalog" ? row.references[choice.positions[0]].target.key : "");
-      expect(targets.every(key => key.endsWith("|phb"))).toBe(true);
+      expect(targets.map(key => key.split("|")[1])).toEqual([source, source, source]);
     }
   });
 

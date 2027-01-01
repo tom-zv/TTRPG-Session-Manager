@@ -191,7 +191,6 @@ const AT_WILL: Record<string, string> = {
   "optionalFeature:far scribe|tce": "sending@_",
   "optionalFeature:one with shadows|xphb": "invisibility@_",
   "optionalFeature:shroud of shadow|xge": "invisibility@_",
-  "optionalFeature:pact of the legion|wow": "find familiar@_",
   "feat:drow high magic|xge": "detect magic@_",
   "feat:svirfneblin magic|mtf": "nondetection@_",
   "species:gnome (deep)|dmg": "nondetection@1",
@@ -415,9 +414,9 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     expect(counters("subclassFeature:natural recovery|druid|xphb|land|xphb|6|xphb")).toEqual([
       ["natural-recovery", { kind: "fixed", amount: 1 }], ["natural-recovery-free-cast", { kind: "fixed", amount: 1 }],
     ]);
-    // One of the current phase, then one of each phase from 6.
+    // One of the current phase; from 6 Waxing and Waning's casts replace it.
     expect(counters("subclassFeature:lunar embodiment|sorcerer|phb|lunar|dsotdq|1|dsotdq"))
-      .toEqual([["lunar-embodiment", { kind: "table", by: "classLevel", table: [1, 1, 1, 1, 1, 3] }]]);
+      .toEqual([["lunar-embodiment", { kind: "table", by: "classLevel", table: [1, 1, 1, 1, 1, 0] }]]);
   });
 
   test("Spell Mastery and Signature Spells ask for spells of the Wizard's own book, paid as each edition prints", () => {

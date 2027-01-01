@@ -237,7 +237,7 @@ export function pcSpellRights(build: PcBuild) {
     if (source.classId ? source.classId !== owner.classId : source.origin.catalogId !== owner.origin.catalogId) return undefined;
     if (source.featureId && owner.ref !== `feature:${source.featureId}`) return undefined;
     const withSlot = (binding.kind === "limited" || binding.kind === "atWill") && binding.withSlot;
-    const ritual = binding.kind === "ritual" || binding.kind === "chain" || (withSlot && spell.ritual === true);
+    const ritual = binding.kind === "ritual" || (binding.kind === "chain" && !binding.noRitual) || (withSlot && spell.ritual === true);
     const rights = { withSlot, ritual, atWill: binding.kind === "chain" || binding.kind === "atWill" };
     if (binding.kind === "resource" && binding.classId === owner.classId) {
       const pool = pcSpellResourcePool(build, binding);

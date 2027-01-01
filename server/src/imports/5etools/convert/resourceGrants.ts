@@ -173,7 +173,7 @@ export function withPrintedClassPool(
 }
 
 // Printed text that spends a use although the record has no `consumes` field (PHB p. 66, and PHB options of PSA pp. 24, 26 and DMG p. 97).
-const UNMARKED_COSTS: Readonly<Record<string, string>> = {
+const UNMARKED_COSTS: Readonly<Record<string, string | { name: string; amount: number }>> = {
   "classFeature:wild shape|druid|phb|2|phb": "Wild Shape",
   "subclassFeature:wrath of the wild|ranger|xphb|hollow warden|rhw|3|rhw": "Favored Enemy",
   "subclassFeature:runic power|death knight|wow|ebon blade|wow|3|wow": "Channel Divinity",
@@ -184,11 +184,20 @@ const UNMARKED_COSTS: Readonly<Record<string, string>> = {
   "subclassFeature:guarded mind|fighter|phb|psi warrior|tce|10|tce": "Psionic Energy Die",
   // TCE p. 63 spends one die.
   "subclassFeature:psychic teleportation|rogue|phb|soulknife|tce|9|tce": "Psionic Energy Die",
+  // TCE pp. 66 and 68, DSotDQ p. 34: the points that give the feature's use back.
+  "subclassFeature:warping implosion|sorcerer|phb|aberrant mind|tce|18|tce": { name: "Sorcery Point", amount: 5 },
+  "subclassFeature:trance of order|sorcerer|phb|clockwork soul|tce|14|tce": { name: "Sorcery Point", amount: 5 },
+  "subclassFeature:clockwork cavalcade|sorcerer|phb|clockwork soul|tce|18|tce": { name: "Sorcery Point", amount: 7 },
+  "subclassFeature:lunar phenomenon|sorcerer|phb|lunar|dsotdq|18|dsotdq": { name: "Sorcery Point", amount: 5 },
 };
 
 /** The record's cost as reviewed: an unmarked one added, a misprinted one corrected, otherwise the record's own. */
 export function reviewedCost(key: string, raw: unknown): unknown {
-  if (raw === undefined) return Object.hasOwn(UNMARKED_COSTS, key) ? { name: UNMARKED_COSTS[key] } : undefined;
+  if (raw === undefined) {
+    if (!Object.hasOwn(UNMARKED_COSTS, key)) return undefined;
+    const cost = UNMARKED_COSTS[key];
+    return typeof cost === "string" ? { name: cost } : { ...cost };
+  }
   // FRHoF p. 25 restores Crown of Spellfire for 5 Sorcery Points; the pinned field says 7.
   return key === "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof" && isRecord(raw) && raw.amount === 7
     ? { ...raw, amount: 5 } : raw;
@@ -306,9 +315,9 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   "subclassFeature:natural recovery|druid|xphb|land|xphb|6|xphb": [
     use("natural-recovery", "Natural Recovery"), use("natural-recovery-free-cast", "Natural Recovery (free Circle spell)"),
   ],
-  // DSotDQ p. 34: one 1st-level spell of the current phase, and from Waxing and Waning (6) one of each phase.
+  // DSotDQ pp. 35-36: one 1st-level spell of the current phase. From 6, Waxing and Waning's own free casts replace it.
   "subclassFeature:lunar embodiment|sorcerer|phb|lunar|dsotdq|1|dsotdq": [
-    use("lunar-embodiment", "Lunar Embodiment (free phase spell)", byClass([1, 1], [6, 3])),
+    use("lunar-embodiment", "Lunar Embodiment (free phase spell, levels 1–5)", byClass([1, 1], [6, 0])),
   ],
   // XPHB: any prepared spell, so no spell payment holds it.
   "classFeature:divine intervention|cleric|xphb|10|xphb": [use("divine-intervention", "Divine Intervention")],

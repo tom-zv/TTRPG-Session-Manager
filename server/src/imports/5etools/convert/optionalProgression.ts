@@ -145,6 +145,8 @@ export interface ProgressionInputs {
   outside: () => readonly PcCatalogImportRow[];
   groupsOf: (row: PcCatalogImportRow) => readonly UpstreamRecord[];
   listsOf: ReadonlyMap<string, readonly OptionList[]>;
+  /** The families of an optional feature the plan leaves out for its reprint. A list of those repeats a progression all the same. */
+  reprintedFamilies?: (key: string) => readonly string[] | undefined;
   /** The import key of an optional feature named by a `required` uid. */
   keyOf: (uid: string) => string | undefined;
 }
@@ -169,7 +171,7 @@ function requiredKeys(group: UpstreamRecord, keyOf: (uid: string) => string | un
  */
 export function matchProgressionList(
   owner: PcCatalogImportRow, level: number, feature: PcCatalogImportRow, list: OptionList,
-  planned: ReadonlyMap<string, PcCatalogImportRow>, inputs: Pick<ProgressionInputs, "groupsOf" | "keyOf">,
+  planned: ReadonlyMap<string, PcCatalogImportRow>, inputs: Pick<ProgressionInputs, "groupsOf" | "keyOf" | "reprintedFamilies">,
 ): ProgressionListMatch[] {
   const targets = list.positions.map(position => feature.references[position]?.target.key);
   if (!targets.length || targets.some(key => key === undefined)) return [];
@@ -178,7 +180,7 @@ export function matchProgressionList(
     const required = requiredKeys(group, inputs.keyOf, level);
     const covers = targets.every(key => {
       const target = planned.get(key!);
-      if (!target) return required.has(key!);
+      if (!target) return required.has(key!) || !!inputs.reprintedFamilies?.(key!)?.some(family => families.includes(family));
       return target.kind === "optionalFeature" && target.families.some(family => families.includes(family));
     });
     const gained = gainedAt(group, level);

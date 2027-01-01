@@ -218,7 +218,7 @@ const allowance = {
 const resourceCost = {
   kind: choices("resource"), resourceKey: choices("focus-points", "ki-points", "rages", "sorcery-points"), amount: spellCount,
 };
-const repeatable = { ritual: object({ kind: choices("ritual") }), chain: object({ kind: choices("chain") }) };
+const repeatable = { ritual: object({ kind: choices("ritual") }), chain: object({ kind: choices("chain"), noRitual: optional(choices(true)) }) };
 const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group">("per", {
   spell: object({ ...allowance, ...extra, per: choices("spell") }),
   group: object({ ...allowance, ...extra, per: choices("group"), bucketId: id }),

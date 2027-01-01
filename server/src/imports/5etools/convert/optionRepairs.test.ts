@@ -80,6 +80,7 @@ describe.skipIf(!existsSync(data))("option repairs on the pinned records", () =>
       "subclass:clockwork soul|sorcerer|xphb|tce": ["summon construct|xphb"],
       "subclass:fathomless|warlock|xphb|tce": ["summon elemental|xphb"],
       "subclass:hexblade|warlock|xphb|xge": ["shining smite|xphb"],
+      "subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce": ["summon aberration|xphb"],
     }],
     ["a selection that keeps the named printing leaves it", 1, {}],
   ] as const)("%s", (_, at, moved) => {
