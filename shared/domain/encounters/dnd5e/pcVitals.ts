@@ -4,9 +4,10 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcClass, PcClassId, PcFeature, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
+import { once } from "shared/domain/dnd5e/reasons.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { pcItemPicks } from "./pcItemPicks.js";
-import { itemAbilityScore, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
+import { itemAbilityScore, itemCopies, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
 import { isHitPointChange, validArmorChange, validHitChange, validRollChange, type RollChange, type ArmorChange, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { PC_XP_THRESHOLDS, pcOwesRoll, pcTotalLevel } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
@@ -228,10 +229,11 @@ export const pcItemHitPoints = (build: PcBuild, own: number, withItems: number):
 export const pcConstitutionWithItems = (build: PcBuild, own: number, rows: readonly PcInventoryRow[]): number =>
   itemAbilityScore(projectItemEffects(rows, pcItemPicks(build, rows), build).modifiers, "con", own);
 
-/** What items add to maximum HP outright, by the character's level where they say so. */
+/** What items add to maximum HP outright, by the character's level where they say so. Two copies of one item count once. */
 export const pcItemMaximum = (build: PcBuild, modifiers: readonly PcItemModifier[]): { item: string; amount: number }[] =>
-  modifiers.flatMap(({ item, effect }) => !isHitPointChange(effect) ? [] : typeof effect.amount === "number" ? [{ item, amount: effect.amount }]
-    : "of" in effect.amount ? [{ item, amount: pcTotalLevel(build) }] : []);
+  once(itemCopies(modifiers, isHitPointChange).map(({ source, id, rows }) => ({ item: source, id, amount: rows.reduce((sum, { amount }) =>
+    sum + (typeof amount === "number" ? amount : "of" in amount ? pcTotalLevel(build) : 0), 0) })), ({ id }) => id, ({ amount }) => amount, () => undefined, () => false)
+    .map(({ item, amount }) => ({ item, amount }));
 const pcItemMaximumBonus = (build: PcBuild, rows: readonly PcInventoryRow[]) =>
   pcItemMaximum(build, projectItemEffects(rows, pcItemPicks(build, rows), build).modifiers).reduce((sum, { amount }) => sum + amount, 0);
 

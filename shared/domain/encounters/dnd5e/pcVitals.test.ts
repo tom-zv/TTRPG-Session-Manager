@@ -78,6 +78,17 @@ test("an item adds to maximum HP by level while it counts, and armor only while 
   expect(bonus([armor({ copy: { attuned: true } })])).toEqual([0, 0]);
 });
 
+test("two copies of one item add to maximum HP once, by the stronger copy, and another item adds to it", () => {
+  const ring = (rowId: string, itemId: number | undefined, name: string, ...amounts: number[]): PcInventoryRow => ({ rowId, name, quantity: 1, equipped: true, ...(itemId && { itemId }),
+    rules: { effects: amounts.map(amount => ({ kind: "add" as const, to: "hpMax" as const, amount })) } });
+  const bonus = (...rows: PcInventoryRow[]) => [pcMaximumBonus(base, 14, rows), calculatePcSheet(entity, base, initialPcPlayState(), rows).hp.bonus];
+  const silver = ring("a", 71, "Silver Ring", 5);
+  expect(bonus(silver, ring("b", 71, "Grandfather's ring", 5))).toEqual([5, 5]);
+  expect(bonus(silver, ring("b", 71, "Silver Ring", 4, 3))).toEqual([7, 7]);
+  expect(bonus(silver, ring("b", 72, "Silver Ring", 5))).toEqual([10, 10]);
+  expect(bonus(ring("a", undefined, "Silver Ring", 5), ring("b", undefined, "silver ring", 5))).toEqual([5, 5]);
+});
+
 describe("Maximum HP from items that change Constitution", () => {
   const wizard: PcBuild = { ...base, classes: [pcClass("Wizard", 5)] };
   const worn = (mode: "set" | "bonus", value: number, more: Partial<PcInventoryRow> = {}): PcInventoryRow => ({

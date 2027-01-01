@@ -88,11 +88,26 @@ export function projectItemEffects(
       if (castingItem && !castingItemActive(row, build?.classes ?? [])) continue;
       if (effect.kind === "spell") projection.spells.push({ row, effect });
       else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect,
-        ...(isRollChange(effect) && row.itemId && { itemId: row.itemId }), ...(castingItem && { castingItem }) });
+        ...((isRollChange(effect) || isHitPointChange(effect)) && row.itemId && { itemId: row.itemId }), ...(castingItem && { castingItem }) });
     }
   }
   projection.modifiers.push(...pcItemPickModifiers(picks));
   return projection;
+}
+
+/** One reason per physical copy, with its own rows. A second copy competes by catalog ID or name. */
+export function itemCopies<Row extends PcItemModifier["effect"]>(modifiers: readonly PcItemModifier[], accepts: (effect: PcItemModifier["effect"], modifier: PcItemModifier) => effect is Row) {
+  const copies = new Map<string, { source: string; id: string; rows: Row[] }>();
+  for (const modifier of modifiers) {
+    const { effect, item, rowId, itemId, featureId } = modifier;
+    if (!accepts(effect, modifier)) continue;
+    const key = `${rowId} ${featureId ?? ""}`;
+    const id = featureId ? `feature:${featureId}` : itemId ? `item:#${itemId}` : `item:${item.trim().toLowerCase()}`;
+    const copy = copies.get(key) ?? { source: item, id, rows: [] };
+    copy.rows.push(effect);
+    copies.set(key, copy);
+  }
+  return [...copies.values()];
 }
 
 const ofKind = <K extends PcItemModifier["effect"]["kind"]>(modifiers: readonly PcItemModifier[], kind: K): ModifierOf<K>[] =>

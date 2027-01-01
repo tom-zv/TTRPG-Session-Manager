@@ -3,26 +3,15 @@ import { applies, exhaustionRolls, rollNumber, rollReasons, type RollQuestion, t
 import { settledHit } from "shared/domain/dnd5e/hitNumbers.js";
 import { isRollChange, type RollChange } from "shared/domain/dnd5e/statChange.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
+import { itemCopies } from "./pcItemEffects.js";
 import { pcSkillOf } from "./pcTraining.js";
 import type { PcVitalEffects } from "./pcVitals.js";
 import type { PcBoardChanges } from "./pcArmor.js";
 import type { PcHitContext } from "./pcHits.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
-/** One reason per physical copy, with its own rows. A second copy competes by catalog ID or name. */
-export function itemRolls(modifiers: readonly PcItemModifier[], accepts: (effect: RollChange, modifier: PcItemModifier) => boolean): RollReason[] {
-  const copies = new Map<string, { source: string; id: string; rows: RollChange[] }>();
-  for (const modifier of modifiers) {
-    const { effect, item, rowId, itemId, featureId } = modifier;
-    if (!isRollChange(effect) || !accepts(effect, modifier)) continue;
-    const key = `${rowId} ${featureId ?? ""}`;
-    const id = featureId ? `feature:${featureId}` : itemId ? `item:#${itemId}` : `item:${item.trim().toLowerCase()}`;
-    const copy = copies.get(key) ?? { source: item, id, rows: [] };
-    copy.rows.push(effect);
-    copies.set(key, copy);
-  }
-  return [...copies.values()];
-}
+export const itemRolls = (modifiers: readonly PcItemModifier[], accepts: (effect: RollChange, modifier: PcItemModifier) => boolean): RollReason[] =>
+  itemCopies(modifiers, (effect, modifier): effect is RollChange => isRollChange(effect) && accepts(effect, modifier));
 
 /** Read each choice and amount on the body wearing the items. A neighbour receives a number, never a reference to their own Charisma. */
 export function heldRolls({ changes = [] }: PcVitalEffects, modifiers: readonly PcItemModifier[], items: readonly PcInventoryRow[],
