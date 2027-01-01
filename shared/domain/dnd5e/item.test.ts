@@ -261,6 +261,8 @@ describe('item effects', () => {
     expect(paths({ ...speed, when: 'in the dark', only: { modes: ['walk'] }, requires: 'carried' })).toEqual([]);
     expect([{ only: null }, { only: '' }, { when: '' }, { while: null }, { louder: 1 }].map(more => paths({ ...speed, ...more }).length)).toEqual([1, 1, 1, 1, 1]);
     expect(paths({ kind: 'times', to: 'speed', by: 2, while: 'stunned' })).toEqual(['details.effects.0.amount']);
+    const stored = withEffects([{ when: 'in the dark', mode: 'swim', amount: 30, to: 'speed', kind: 'gives' }]);
+    expect(stored.ok && JSON.stringify(stored.value.details.effects)).toBe('[{"kind":"gives","to":"speed","amount":30,"mode":"swim","when":"in the dark"}]');
   });
 
   test('a problem names the field of the effect it is in', () => {
