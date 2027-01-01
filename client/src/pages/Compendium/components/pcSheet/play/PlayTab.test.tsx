@@ -815,6 +815,19 @@ describe("Choosing what Actions and Limited uses show", () => {
       expect(total(reprojectSheet(sheet, { build: recorder.saves[0].build }))).toEqual(total(sheet));
     });
 
+    test("the row says what only the table can judge, and a tap on a number opens its reasons", async () => {
+      const user = userEvent.setup();
+      const tongue = { ...blade, rules: { ...blade.rules, effects: [...weaponBonus(1),
+        { kind: "add" as const, to: "damage" as const, amount: { count: 2, sides: 6 }, type: "fire", only: { with: ["this" as const] }, when: "while it is ablaze" }] } };
+      const sheet = reprojectSheet(armed(), { inventory: [tongue] });
+      renderSheet(<PlayTab layout="wide" />, { sheet });
+      const row = actions().getByRole("button", { name: "Rune Blade" }).closest("li")!;
+      expect(row).toHaveTextContent("Rune Blade · +2d6 fire · while it is ablaze");
+      await user.click(within(row).getByRole("button", { name: /^To hit/ }));
+      const card = await screen.findByRole("dialog", { name: "Rune Blade, to hit" });
+      expect(within(card).getByRole("list", { name: "Counts" })).toHaveTextContent(`The attack itself+${Number(sheet.calculated.attacks[0].rollValue) - 1}Rune Blade+1`);
+    });
+
     test("the player's own bonus is stored alone and counts on top", async () => {
       const user = userEvent.setup();
       const sheet = armed();

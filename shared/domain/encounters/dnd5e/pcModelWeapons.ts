@@ -1,5 +1,5 @@
 import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
-import { weaponBonus } from "shared/domain/dnd5e/statChange.js";
+import { weaponBonus, type ChangeDice } from "shared/domain/dnd5e/statChange.js";
 import type { PcAbility, PcAttack, PcAttackId } from "shared/DTO/pcSheets/types.js";
 
 // Weapons built into worn armor, given like a natural attack: a mark holds only the rule's ID (`PC_UNARMED_RULES`) and the
@@ -17,10 +17,12 @@ interface ModelWeapon {
   dice: readonly (readonly [level: number, count: number, sides: number])[];
   /** The class level from which attack and damage rolls have +1. */
   plusOneFrom?: number;
+  /** More of its damage on one hit each turn. */
+  onceATurn?: ChangeDice;
 }
 
 const LAUNCHER = {
-  name: "Lightning Launcher", type: "lightning", ranged: true, range: "90/300 ft.", notes: "Extra 1d6 lightning once a turn on a hit",
+  name: "Lightning Launcher", type: "lightning", ranged: true, range: "90/300 ft.", onceATurn: { count: 1, sides: 6 },
 } as const;
 
 const MODEL_WEAPONS = {
@@ -43,13 +45,16 @@ export const pcModelWeaponFollowsClass = (id: PcModelWeapon): boolean => {
   return weapon.plusOneFrom !== undefined || weapon.dice.length > 1;
 };
 
-/** Its +1 from a later level. */
+/** Its +1 from a later level, and what one hit a turn deals more. */
 export function pcModelWeaponHits(id: PcModelWeapon, level: number): HitReason[] {
-  const { name, plusOneFrom = Infinity }: ModelWeapon = MODEL_WEAPONS[id];
-  return level < plusOneFrom ? [] : [{
-    source: `${name}, level ${plusOneFrom}`, id: `model:${id}`, attack: `unarmed:${id}`,
-    rows: weaponBonus(1),
-  }];
+  const { name, type, plusOneFrom = Infinity, onceATurn }: ModelWeapon = MODEL_WEAPONS[id], attack = `unarmed:${id}`;
+  return [
+    ...(level < plusOneFrom ? [] : [{ source: `${name}, level ${plusOneFrom}`, id: `model:${id}`, attack, rows: weaponBonus(1) }]),
+    ...(onceATurn ? [{
+      source: name, id: `model:${id}:turn`, attack,
+      rows: [{ kind: "add" as const, to: "damage" as const, amount: onceATurn, type, only: { with: ["this" as const] }, when: "once a turn on a hit" }],
+    }] : []),
+  ];
 }
 
 /**

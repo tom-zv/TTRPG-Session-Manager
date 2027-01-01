@@ -26,7 +26,7 @@ import { useWinterCast } from "./useWinterCast.js";
 import { useQuarry } from "./useQuarry.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
-import { formatModifier } from "./AbilitiesAndSkills.js";
+import { attackText } from "../../ArmorCard/HitCard.js";
 import { ignoreHeldEnter, ReactionException, ReviewAgain, useNamedReaction, useReactionBlock, useReactionMoved, useSendReaction } from "./ReactionUse.js";
 import { SpellActionName, useCastingTimePending, useCatalogCasting } from "./SpellActionPreview.js";
 import styles from "./CastPopover.module.css";
@@ -201,7 +201,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const casting = [
     source?.origin.name,
     spell.dc !== undefined ? `Save DC ${spell.dc}` : undefined,
-    spell.attack !== undefined ? `Attack ${formatModifier(spell.attack)}` : undefined,
+    spell.attack !== undefined ? `Attack ${attackText(spell.attack, spell.attackCard)}` : undefined,
   ].filter(Boolean).join(" · ");
 
   const unready = timing || (cauldron && !cauldron.potionId) || (quarry && !quarry.ready) || (winter && !winter.ready);

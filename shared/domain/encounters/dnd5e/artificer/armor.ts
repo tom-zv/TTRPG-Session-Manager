@@ -28,9 +28,8 @@ export function modelAttacks(build: PcBuild, play: PcPlayState, rows: readonly P
       line.notes = "On a hit, push a smaller creature straight away or pull it toward you up to 10 ft.";
     } else if (model === "Guardian") {
       line.notes = `On a hit · ${hitEffect(model)} until your next turn.`;
-    } else {
-      line.notes = "On a hit, add 1d6 Lightning once on each of your turns."
-        + (perfected ? ` On Lightning damage · ${hitEffect(model)} until your next turn.` : "");
+    } else if (perfected) {
+      line.notes = `On Lightning damage · ${hitEffect(model)} until your next turn.`;
     }
     return line;
   });

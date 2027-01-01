@@ -18,7 +18,7 @@ import { useSpellChanges } from "../build/classSpells.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
-import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import { attackText } from "../../ArmorCard/HitCard.js";
 import { ArmorTrainingNotice } from "../ArmorTraining.js";
 import { CastPopover, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
 import { GmSlotBand, poolRecoveryLabel } from "../play/PlayTab.js";
@@ -381,7 +381,7 @@ function castingSummary(source: PcSpellSource, sample: PcSpellView | undefined, 
   return [
     ability?.toUpperCase(),
     dc !== undefined ? `DC ${dc}` : undefined,
-    sample?.attack !== undefined ? `${formatModifier(sample.attack)} to hit` : undefined,
+    sample?.attack !== undefined ? `${attackText(sample.attack, sample.attackCard)} to hit` : undefined,
   ].filter(Boolean).join(" · ");
 }
 
@@ -451,7 +451,7 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
         {!gm && !player ? <dl className={styles.casting}>
           {ability && <div><dt>Ability</dt><dd>{ability.toUpperCase()}</dd></div>}
           {dc !== undefined && <div><dt>Save DC</dt><dd>{dc}</dd></div>}
-          {sample?.attack !== undefined && <div><dt>Spell attack</dt><dd>{formatModifier(sample.attack)}</dd></div>}
+          {sample?.attack !== undefined && <div><dt>Spell attack</dt><dd>{attackText(sample.attack, sample.attackCard)}</dd></div>}
         </dl> : !headed && <p className={styles.castingLine}>{castingSummary(source, sample, dc)}</p>}
         {preparable && preparation && (
           <p className={styles.prepSummary} data-full={full || undefined}>
@@ -632,7 +632,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
         <section className={styles.slots} aria-label="Spell slots">
           <div className={rows.group}>
             <span>Spell slots</span>
-            {soleSample && <small>{[soleSample.dc !== undefined && `Save DC ${soleSample.dc}`, soleSample.attack !== undefined && `Attack ${formatModifier(soleSample.attack)}`].filter(Boolean).join(" · ")}</small>}
+            {soleSample && <small>{[soleSample.dc !== undefined && `Save DC ${soleSample.dc}`, soleSample.attack !== undefined && `Attack ${attackText(soleSample.attack, soleSample.attackCard)}`].filter(Boolean).join(" · ")}</small>}
             <button type="button" className={rows.find} aria-label="Search and sort spells" title="Search and sort spells" aria-expanded={finding}
               onClick={() => { if (finding) closeFind(); else setFindOpen(true); }}><FiSearch aria-hidden="true" /></button>
           </div>

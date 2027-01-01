@@ -10,7 +10,7 @@ import { PipCounter } from "../ui/PipCounter.js";
 import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
-import { formatModifier } from "./AbilitiesAndSkills.js";
+import { AttackReasons, attackText, DamageReasons, damageText, hitCallLines, ReasonValue } from "../../ArmorCard/HitCard.js";
 import { pcArmorDisadvantage } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
 import { CastPopover, castUnavailable, pcCastChoices } from "./CastPopover.js";
 import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
@@ -40,21 +40,15 @@ function rollText(attack: Attack): string | undefined {
   if (typeof rollValue === "string") return rollValue;
   switch (roll.kind) {
     case "attack":
-      return formatModifier(rollValue);
+      return attackText(rollValue, attack.attackCard);
     case "save":
       // `roll.ability` sets the DC; naming it here would read as the ability the target saves with.
       return `DC ${rollValue}`;
     case "spell":
-      return roll.roll === "attack" ? formatModifier(rollValue) : `DC ${rollValue}`;
+      return roll.roll === "attack" ? attackText(rollValue, attack.attackCard) : `DC ${rollValue}`;
     case "manual":
       return String(rollValue);
   }
-}
-
-function damageText(attack: Attack): string {
-  return attack.damageValues
-    .map(damage => `${damage.expression} ${damage.type}${damage.beams && damage.beams > 1 ? ` × ${damage.beams}` : ""}`)
-    .join(" + ");
 }
 
 /**
@@ -157,7 +151,7 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
   const dedicatable = dedicatedWeapon && (sheet.build.dedicatedWeaponId === attack.id || dedicatedWeapon.offered.includes(attack.id));
   const facts = [
     ["Roll", rollText(attack)],
-    ["Damage", damageText(attack)],
+    ["Damage", damageText(attack.damageValues)],
     ["Range", attack.range],
     ["Mastery", attack.mastery],
     ["Properties", attack.properties?.join(", ")],
@@ -169,6 +163,8 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
       <dl className={styles.breakdown}>
         {facts.map(([label, value]) => <div key={label} className={styles.breakdownRow}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
+      {attack.attackCard && <AttackReasons card={attack.attackCard} />}
+      {attack.damageCard && <DamageReasons damage={attack.damageValues} card={attack.damageCard} />}
       {attack.notes && <p>{attack.notes}</p>}
       {edit && pactMarkable && <WeaponMarkToggle attack={attack} field="pactWeaponId" label={pactWeaponName(!!pactWeapon.hexOffered)} />}
       {edit && dedicatable && <WeaponMarkToggle attack={attack} field="dedicatedWeaponId" label="Dedicated weapon" />}
@@ -217,7 +213,7 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
     reaction && !spell && reactions?.use ? reactionPrice(sheet, reaction) : undefined,
   ].filter(Boolean).join(" · ");
   const hitOrDc = written === undefined ? rollText(attack) : undefined;
-  const damage = damageText(attack);
+  const damage = damageText(attack.damageValues);
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
@@ -233,8 +229,12 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
       <div className={styles.actionSide}>
         {(hitOrDc || damage) && (
           <div className={styles.actionPills}>
-            {hitOrDc && <span className={styles.actionHitPill}>{hitOrDc}</span>}
-            {damage && <span className={styles.actionDmgPill}>{damage}</span>}
+            {hitOrDc && <span className={styles.actionHitPill}>
+              <ReasonValue name={attack.name} what="To hit" card={attack.attackCard && <AttackReasons card={attack.attackCard} />}>{hitOrDc}</ReasonValue>
+            </span>}
+            {damage && <span className={styles.actionDmgPill}>
+              <ReasonValue name={attack.name} what="Damage" card={attack.damageCard && <DamageReasons damage={attack.damageValues} card={attack.damageCard} />}>{damage}</ReasonValue>
+            </span>}
           </div>
         )}
         {feature && !spell?.binding && <FeaturePools feature={feature} rowKey={rowKey} />}
@@ -257,6 +257,7 @@ function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCas
         {reaction && !spell && <UseReaction entry={reaction} />}
         {spell && <UseInEncounter pick={{ kind: "spell", sourceId: spell.sourceId, entryId: spell.id }} />}
       </div>
+      {hitCallLines(attack).map(({ key, text }) => <span key={key} className={`${styles.actionMeta} ${styles.actionNotes}`}>{text}</span>)}
       {attack.notes && <span className={`${styles.actionMeta} ${styles.actionNotes}`}>{attack.notes}</span>}
     </li>
   );
