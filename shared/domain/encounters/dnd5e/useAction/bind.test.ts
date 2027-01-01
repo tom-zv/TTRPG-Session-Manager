@@ -1,7 +1,7 @@
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
-import type { PcCastingPayment, PcFeatureId, PcManualPoolId, PcSheet } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeatureId, PcInventoryRow, PcManualPoolId, PcPlayState, PcSheet } from "../../../../DTO/pcSheets/types.js";
 import type { FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { ChangeAmount, StatChange } from "../../../dnd5e/statChange.js";
@@ -9,7 +9,7 @@ import type { Amount } from "../../../dnd5e/useRules.js";
 import { castingFocus } from "../artificer/casting.js";
 import { ARTIFICER_MARK } from "../artificer/rules.js";
 import { actionEntries } from "../pcPlayEntries.js";
-import { calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.js";
+import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
 import { classId as monkId, feature, held as monkOf, marked, sheetOf } from "../pcMonk/monk.testSupport.js";
@@ -175,19 +175,35 @@ test("a feature casts a spell that is not on the sheet with the numbers of its c
   const sheet = pcCastingFixture("warGod"), { build } = sheet, option = { id: 20, revision: 4 };
   const plea: FeatureUse = { key: "plea", name: "Plea", timing: "action", cost: { pool: "channel-divinity", amount: 1 }, note: "Once.", steps: [], casts: { upTo: 5, noReaction: true, terms: { noMaterials: true } } };
   build.features[0].poolIds = [build.pools[0].id];
-  sheet.context.capabilities.commands.push("spendPool");
   sheet.featureCatalog = { 20: { kind: "classFeature", origin: "imported", revision: 4, uses: [plea] } };
   const hold = { ...printed("Hold Person", 2, "1 action", true), id: 31 };
-  const bind = (change: Partial<UseRecords> = {}, chosen: { id: number; revision: number } | undefined = { id: 31, revision: 1 }) => bindUse(sheet, { runId: "", actor, rows: [], totals: [], added: [], effect: null,
-    source: { kind: "feature", featureId: build.features[0].id, use: "plea", option, ...(chosen && { spell: chosen }) }, payment: { kind: "pool", poolId: build.pools[0].id } },
+  const bind = (change: Partial<UseRecords> = {}, chosen: { id: number; revision: number } | undefined = { id: 31, revision: 1 }, on = sheet, marked?: true) => bindUse(on, { runId: "", actor, rows: [], totals: [], added: [], effect: null,
+    source: { kind: "feature", featureId: build.features[0].id, use: "plea", option, ...(chosen && { spell: chosen }) }, payment: { kind: "pool", poolId: build.pools[0].id, marked } },
   { options: [{ ...option, uses: [plea] }], spell: hold, lists: [10], ...change });
   const own = sheet.calculated.spells[0];
   expect(own.dc).toBeDefined();
   expect(bind()).toMatchObject({ ok: true, use: { name: "Hold Person", owner: { kind: "spell", id: 31 }, level: 2, castLevel: 2, dc: own.dc, attack: own.attack, modifier: own.abilityModifier, concentration: true, spends: "action",
-    command: { kind: "spendPool", amount: 1 }, rules: { note: expect.stringMatching(/Takes an action\. Needs no Material components\. Once\.$/) as string } } });
+    command: { kind: "cast", payment: { kind: "freeUse", poolId: "points" } }, rules: { note: expect.stringMatching(/Takes an action\. Needs no Material components\. Once\.$/) as string } } });
   expect(bind({ lists: [11] })).toMatchObject({ ok: false, message: expect.stringMatching(/not on the spell list/) as string });
   expect(bind({ spell: null })).toMatchObject({ ok: false, message: expect.stringMatching(/changed in the Compendium/) as string });
   expect(bind({}, { id: 31, revision: 2 }).ok).toBe(false);
+  // It is a cast like any other, except for what pays.
+  const worn: PcInventoryRow = { rowId: "plate" as PcInventoryRow["rowId"], name: "Plate Armor", quantity: 1, equipped: true, category: "heavy armor", notes: "" };
+  Object.assign(build.classes[0].origin, { book: "XPHB", catalogRevision: 1 });
+  build.training.armor = ["Light armor"];
+  const armored = { ...sheet, inventory: { ...sheet.inventory, items: [worn] } }, guardian = { ...sheet, play: { ...sheet.play, druid: { classes: {}, shape: { form: "guardian" } } as unknown as PcPlayState["druid"] } };
+  for (const marked of [undefined, true] as const) {
+    expect(bind({}, undefined, armored, marked)).toMatchObject({ ok: false, message: expect.stringMatching(/lack training with heavy armor/) as string });
+    expect(bind({}, undefined, guardian, marked)).toMatchObject({ ok: false, message: expect.stringMatching(/End Polymorph before casting/) as string });
+  }
+  const open = { ...sheet, play: { ...sheet.play, wizards: [{ classId: build.classes[0].id, prepare: 2 }] as unknown as PcPlayState["wizards"] } }, bound = bind({}, undefined, open);
+  if (!bound.ok || !bound.use.command) throw new Error("Not bound.");
+  const before = structuredClone(open), cast = applyPcSheetCommand({ ...open, lent: bound.use.lent }, bound.use.command);
+  expect(cast).toMatchObject({ ok: true, change: { play: { spent: { points: 1 } } } });
+  expect(cast.ok && cast.change.play?.wizards?.some(row => row.prepare)).toBeFalsy();
+  expect(open.play.wizards?.some(row => row.prepare)).toBe(true);
+  expect(cast).not.toHaveProperty("change.build");
+  expect(open).toEqual(before);
   // Only the spell says what happens, so without one there is nothing to send.
   expect(bindUse(sheet, { runId: "", actor, rows: [], totals: [], added: [], effect: null, source: { kind: "feature", featureId: build.features[0].id, use: "plea", option },
     payment: { kind: "pool", poolId: build.pools[0].id } }, { options: [{ ...option, uses: [plea] }] })).toMatchObject({ ok: false, message: "Choose the spell that Plea casts." });

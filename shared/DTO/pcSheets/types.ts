@@ -323,6 +323,9 @@ export interface PcSpell extends SpellEntry {
   };
 }
 
+/** A spell that a feature lets its class cast without having it. */
+export interface PcLentSpell { classId: PcClassId; spell: PcSpell }
+
 /** A catalog alternative. Its owner keeps only the formula ID in an effect mark. */
 export interface PcArmorFormula {
   id: PcArmorId;
@@ -909,6 +912,8 @@ export interface PcSheet {
   };
   /** While an encounter holds the character: the copies of an official Hunter's Mark. A cast has to say who the quarry is, or that they are off the board. */
   huntersMarks?: { sourceId: PcSpellSourceId; spellId: PcSpellId; printing: "revised" | "older" }[];
+  /** Only while its one cast is planned. Never sent or stored. */
+  lent?: PcLentSpell;
   winterWalker?: WinterWalker;
   wizardBeasts?: WizardBeastChoice[];
   /** The Beasts a 2014 Beast Master may bond with now. */

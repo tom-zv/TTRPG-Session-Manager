@@ -1,6 +1,6 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
-import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSourceId, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcLentSpell, PcPoolId, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { castIssue, needsClassLevel, printedNeeds, type CastFromList, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
@@ -22,6 +22,7 @@ import { pcMonk } from "../pcMonk/grants.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { sheetNumber, spellAttackId } from "../pcHits.js";
 import { calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.js";
+import { LENT, lend, withLentSpell } from "../pcLentSpell.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { answeredEffect, askedNumbers, heldEffect, plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
 import { PC_LIMITS } from "../pcSheet.js";
@@ -55,6 +56,8 @@ export interface BoundUse extends UseScale {
   brief?: true;
   /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
   command: PcSheetCommand | null;
+  /** The spell that `command` casts where the sheet does not have it. */
+  lent?: PcLentSpell;
   /** What it takes of a turn, as printed. Null for a longer casting, one whose time is unknown, and one marked before. */
   spends: TurnKind | null;
   /** The name it is remembered by where a turn allows it once. Absent for one marked before. */
@@ -296,16 +299,9 @@ export function castForm(sheet: PcSheet, feature: PcFeature, option: UsesOption,
   return preset && active && { preset, active };
 }
 
-const LENT = { source: "lent" as PcSpellSourceId, spell: "lent" as PcSpellId };
-
 /** A spell that is not on the sheet, as the class with this feature would cast it: with its ability and all that changes its DC and its attack. */
-export function lentSpell(sheet: PcSheet, { classId }: Pick<PcFeature, "classId">, { id: spellId, name, source, level }: Pick<Spell, "id" | "name" | "source" | "level">): PcSpellView | undefined {
-  const { build } = sheet, entry = build.classes.find(({ id }) => id === classId);
-  if (!entry) return undefined;
-  const own = build.spellSources.find(row => row.classId === classId && row.featureId === undefined) ?? { classId, origin: entry.origin };
-  const spells: PcSpell[] = [{ id: LENT.spell, spellId, name, source, level, availability: "alwaysPrepared" }];
-  return calculatePcSheetPreview({ ...sheet, build: { ...build, spellSources: [...build.spellSources, { ...own, id: LENT.source, spells }] } })
-    .spells.find(row => row.sourceId === LENT.source && row.id === LENT.spell);
+export function lentSpell(sheet: PcSheet, { classId }: Pick<PcFeature, "classId">, spell: Spell): PcSpellView | undefined {
+  return classId && calculatePcSheetPreview(withLentSpell({ ...sheet, lent: lend(classId, spell) })).spells.find(row => row.sourceId === LENT.sourceId && row.id === LENT.spellId);
 }
 
 /** The list that a use which casts a spell chooses from: that of the class with the feature. */
@@ -319,9 +315,9 @@ function castChosen(sheet: PcSheet, { feature, use }: Pick<HeldUse, "feature" | 
   if (issue) return refuse(issue);
   const copy = lentSpell(sheet, feature, spell);
   if (!copy) return refuse(`${use.name} goes by a class. Choose the class it follows on the sheet.`);
-  const takes = use.timing === "action" || use.timing === "bonus action" ? use.timing : undefined, known = onTerms(spellUse(spell), { ...casts.terms, ...(takes && { takes }) }, false);
+  const takes = use.timing === "action" || use.timing === "bonus action" ? use.timing : undefined, terms = { ...casts.terms, ...(takes && { takes }) }, known = onTerms(spellUse(spell), terms, false);
   const note = [known.rules.note, use.note].filter(Boolean).join(" ");
-  return { ok: true, cast: { ...known, rules: { ...known.rules, ...(note && { note }) }, name: spell.name, level: spell.level, castLevel: spell.level,
+  return { ok: true, lend: (poolId?: PcPoolId) => lend(feature.classId!, spell, terms, poolId), cast: { ...known, rules: { ...known.rules, ...(note && { note }) }, name: spell.name, level: spell.level, castLevel: spell.level,
     modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack, ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy) }) } } as const;
 }
 
@@ -354,25 +350,34 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   if (parts.length) rules.extras = parts;
 
   const marked = "marked" in payment && !!payment.marked;
-  let command: PcSheetCommand | null = null;
+  let command: PcSheetCommand | null = null, pays: PcPoolId | undefined;
   if (use.cost) {
     const pool = payerOf(sheet, main);
     if (!pool) return refuse(`No counter on the sheet pays for ${use.name}.`);
     if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose ${pool.label} to pay for this.`);
     const resolved = resolveUse(rules, intent);
+    pays = pool.id;
     const { amount } = priceOf(use.cost, resolved.ok ? resolved.steps.filter(({ step }) => step < ownSteps(rules)) : []);
     if (amount) {
       const spend = { kind: "spendPool", poolId: pool.id, amount, expected: expected(sheet) } as const;
       if (!marked && !pool.unlimited && pool.current < amount) {
         return refuse(pool.current ? `${use.name} takes ${amount} of ${pool.label}, and ${sheet.entity.name} has ${pool.current}.` : `${sheet.entity.name} has no use of ${pool.label} left.`);
       }
-      const result = askSheet(sheet, spend, marked);
-      if (!result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
+      const result = chosen ? undefined : askSheet(sheet, spend, marked);
+      if (result && !result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
       command = marked ? null : spend;
     } else if (!marked && !pool.unlimited && !pool.current) return refuse(`${sheet.entity.name} has no use of ${pool.label} left.`);
   } else if (payment.kind !== "none") return refuse(`${use.name} costs nothing.`);
+  // The same question as for a spell on the sheet, with the feature's counter as its free use.
+  const lent = chosen?.lend(pays);
+  if (lent) {
+    const cast: PcSheetCommand = { kind: "cast", ...LENT, payment: pays ? { kind: "freeUse", poolId: pays } : { kind: "atWill" }, expected: expected(sheet) };
+    const result = askSheet({ ...sheet, lent }, cast, marked);
+    if (!result.ok) return refusedBy(result, "The sheet refuses this cast.");
+    command = marked ? null : cast;
+  }
   return { ok: true, use: {
-    name: use.name, rules, command, ...numbers, owner,
+    name: use.name, rules, command, ...numbers, owner, ...(lent && { lent }),
     level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
     spends: marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
     ...(use.limit && !marked && { limit: use.limitName ?? use.name }), ...(use.cost?.per && { cost: use.cost }),

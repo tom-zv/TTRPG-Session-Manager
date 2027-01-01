@@ -31,6 +31,7 @@ import { unavailable } from "./pcWizard/state.js";
 import { wizardAction } from "./pcWizard/actions.js";
 import { pcResolveSpellRecall } from "./pcSpellRecall.js";
 import type { TurnKind } from "./combat/turnSpends.js";
+import { withLentSpell } from "./pcLentSpell.js";
 import { castTiming, endsConcentration } from "./pcConcentration.js";
 import { itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
 import { fixedDamageTypes, inactiveEtherealnessPools } from "./pcItemEffects.js";
@@ -1013,7 +1014,8 @@ function retainGrantDecisions(spells: SpellViews, projected: SpellViews, build: 
   pcFollowPreparation(spells, build);
 }
 
-function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions, projected?: SpellViews): PcCommandResult {
+function checkedCommand(given: PcSheet, command: PcSheetCommand, options: PcCommandOptions, projected?: SpellViews): PcCommandResult {
+  const sheet = command.kind === "cast" ? withLentSpell(given) : given;
   if (sheet.context.authority.kind !== "persistent" && PERSISTENT_VITALS_COMMANDS.has(command.kind)) {
     return conflict("liveAuthority", "The encounter controls the character's vitals.", "play");
   }

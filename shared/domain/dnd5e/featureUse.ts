@@ -125,6 +125,7 @@ const casts = object({ upTo: whole(0, 9), noReaction: optional(oneOf(true)), als
 const castAlone: Check = (value, path) => {
   const { steps, ...own } = value as unknown as FeatureUse;
   return [...when(!steps.length, at(path, "steps"), "The spell says what happens."),
+    ...when(!own.cost || own.cost.amount === 1, at(path, "cost"), "A cast takes one use."),
     ...(["with", "effect", "concentration", "endsConcentration", "onCast"] as const).flatMap(field => when(own[field] === undefined, at(path, field), "The spell says this."))];
 };
 

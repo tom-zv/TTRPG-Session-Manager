@@ -164,7 +164,13 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
       await refused("Wish", /not on the spell list/, gm);
     }
 
+    // What keeps its Cleric from casting keeps it from this.
+    await app.replaceInventory([{ name: "Plate Armor", quantity: 1, equipped: true, category: "heavy armor" }]);
+    for (const gm of [false, true]) await refused("Bless", /lack training with heavy armor/, gm);
+    await app.replaceInventory([]);
+
     expect(await by("Bless", { on: [1] })).toEqual(SUCCESS);
+    expect((await app.read()).build.spellSources.some(row => row.id === "lent")).toBe(false);
     const cast = [await t.lying(), await t.marks(), await left()];
     expect(cast).toEqual([["Bless@1"], ["action: Bless"], 0]);
     expect((await t.held()).applications).toHaveLength(1);

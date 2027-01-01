@@ -240,6 +240,7 @@ export async function prepareActionUse(
     // Already-paid casts skip the sheet command and its quarry guard. Check their locked copy here.
     if (intent.source.kind === "spell" && intent.payment.kind === "cast" && intent.payment.marked) sheet.huntersMarks = await huntersMarks(db, sheet.build);
     resolved = check(bindUse(sheet, intent, await readUseRecords(db, owner, intent)));
+    if (resolved.use.lent) sheet.lent = resolved.use.lent;
     return resolved.use.command;
   }, { row: before });
   if (!resolved) throw new Error("Missing action outcome.");

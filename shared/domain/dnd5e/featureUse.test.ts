@@ -122,6 +122,7 @@ test("a use that casts a chosen spell leaves everything that happens to it, and 
   expect(termsOfUse(plea)).toEqual(["1 of plea", "casts a spell of its class up to level 5, no Reaction, or Wish"]);
   expect(paths({ ...plea, steps: heal.steps })).toEqual(["uses.0.steps"]);
   expect(paths({ ...plea, concentration: true })).toContain("uses.0.concentration");
+  expect(paths({ ...plea, cost: { pool: "plea", amount: 2 } })).toEqual(["uses.0.cost"]);
   expect(paths({ ...plea, casts: { ...plea.casts, terms: { takes: "action" } } })).toEqual(["uses.0.casts.terms.takes"]);
   const asks = (name: string, level: number, castingUnit: string, listed: boolean) => castIssue(plea.casts, { name, level, castingUnit }, listed);
   expect([asks("Raise Dead", 5, "hour", true), asks("Light", 0, "action", true), asks("Wish", 9, "action", false)]).toEqual([undefined, undefined, undefined]);
