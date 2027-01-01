@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
+import { paymentOptions } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { asToken } from "../../support/http.js";
 import { castFight, castWorld } from "../../support/castTable.js";
 import { holdSpells, rebuild } from "../../support/markedHunt.js";
@@ -73,7 +74,7 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     expect(await t.marks()).toContain("bonus: Spiritual Weapon");
   });
 
-  test("a cast of War God's Blessing rests on the one before it having ended", async () => {
+  test("a cast of War God's Blessing rests on the one before it having ended, and takes its place from the sheet too", async () => {
     const app = await castWorld({ file: "cleric", subclass: "War|XPHB", spells: ["Shield of Faith", "Spiritual Weapon"] });
     await app.levelUp(6);
     const channel = async () => app.pool(await app.read(), "Channel Divinity").current, full = await channel();
@@ -102,6 +103,25 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     expect([await t.lying(), await channel()]).toEqual([[], full]);
     await t.rewind(first.operationId, "redo");
     expect([await t.lying(), await channel()]).toEqual(after);
+
+    // From the sheet: only the board's own Cast ends the earlier one, and in the same step.
+    const sheet = await app.read(), { sourceId, id: spellId } = app.copy(sheet, "Shield of Faith");
+    const refused = await app.command({ kind: "cast", sourceId, spellId, payment: paymentOptions(sheet, app.copy(sheet, "Shield of Faith"))[0].casting, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
+    expect((refused.body as { message: string }).message).toMatch(/Cast it from My Sheet/);
+    expect([await t.lying(), await channel()]).toEqual(after);
+    expect(await t.sheetCast("Shield of Faith", "bonus")).toEqual(SUCCESS);
+    const fromSheet = [await t.lying(), await channel(), (await t.marks()).filter(mark => mark.startsWith("bonus"))];
+    expect(fromSheet).toEqual([[], full - 3, ["bonus: Shield of Faith"]]);
+    await t.turnBack(false, false);
+    expect([await t.lying(), await channel()]).toEqual(after);
+    await t.turnBack(true, false);
+    expect([await t.lying(), await channel(), (await t.marks()).filter(mark => mark.startsWith("bonus"))]).toEqual(fromSheet);
+    await t.turnBack();
+    // It looked as well, so an end before it stays ended.
+    expect(await t.end("Shield of Faith")).toEqual(SUCCESS);
+    const [last] = await t.standing();
+    expect(await t.sheetCast("Shield of Faith", "bonus")).toEqual(SUCCESS);
+    expect((await t.standing()).find(row => row.operationId === last.operationId)!.correction).toMatchObject({ ok: false });
   });
 
   test("Mind Magic casts Legend Lore with an action, from the form and from the sheet", async () => {

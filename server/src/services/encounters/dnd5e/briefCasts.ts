@@ -1,5 +1,7 @@
+import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { BRIEF_ENDINGS } from "shared/domain/dnd5e/spellEffect.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { castTermsOf } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 
 /** Whose cast of which spell lasts a minute without concentration. The same one held by concentration, or from an item, is another. */
 const castOf = ({ source, snapshot, preset }: EffectApplication) => typeof source === "number" && !snapshot.concentration && preset?.kind === "spell"
@@ -17,4 +19,10 @@ export function changedBriefs(before: EffectsState | undefined, after: EffectsSt
   const casts = (effects: EffectsState | undefined) => new Map((effects?.applications ?? []).map(app => [app.id, castOf(app)]));
   const old = casts(before), now = casts(after);
   return [...new Set([...old.keys(), ...now.keys()])].flatMap(id => old.get(id) === now.get(id) ? [] : [old.get(id), now.get(id)].filter(key => key !== undefined));
+}
+
+/** The spell that the sheet casts this way, by the terms of the grant that pays. */
+export function briefSpell({ calculated }: Pick<PcSheet, "calculated">, command: PcSheetCommand): number | undefined {
+  const spell = command.kind === "cast" ? calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId) : undefined;
+  return command.kind === "cast" && spell && castTermsOf(spell, command.payment)?.brief ? spell.spellId : undefined;
 }

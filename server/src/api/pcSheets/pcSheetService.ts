@@ -71,6 +71,7 @@ import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applica
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { holdsMark, markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { briefSpell, earlierBrief } from "src/services/encounters/dnd5e/briefCasts.js";
 import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { huntersMarks } from "./pcRangerMarkModel.js";
 import { readCompanionBeast } from "./pcRangerBeastModel.js";
@@ -808,10 +809,17 @@ export async function commandOnLockedSheet(
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
   // A mark ends on its board in one operation with the payment. Paid from anywhere else, it would run on.
-  if (outcome.takesConcentration && chosen.kind === "cast" && typeof command !== "function" && !live && authority.kind !== "persistent") {
+  // So does the earlier of two such casts that last a minute without concentration.
+  const brief = briefSpell(input, chosen);
+  if ((outcome.takesConcentration || brief !== undefined) && chosen.kind === "cast" && typeof command !== "function" && !live && authority.kind !== "persistent") {
     const bound = await readLivePc(connection, entityId, locked.row);
     const effects = bound && normalizeEffects(rosterState(bound.snapshot));
-    if (effects && holdsMark(effects, heldConcentration(effects, bound.instance.instanceId))) {
+    if (effects && brief !== undefined && earlierBrief(effects, bound.instance.instanceId, brief).length) {
+      throw await conflict(connection, locked, viewer, "liveAuthority", authority.kind === "live"
+        ? "This would end the same spell cast this way before. Cast it from My Sheet in the encounter."
+        : "The same spell cast this way before has to end first. Ask the GM.");
+    }
+    if (effects && outcome.takesConcentration && holdsMark(effects, heldConcentration(effects, bound.instance.instanceId))) {
       throw await conflict(connection, locked, viewer, "liveAuthority", authority.kind === "live"
         ? "This would end Hunter's Mark. Cast it from My Sheet in the encounter."
         : "Another concentration has to end first. Ask the GM.");

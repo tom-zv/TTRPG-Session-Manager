@@ -706,6 +706,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (sheetUse?.drake) read.add(`beast:${sheetUse.entityId}:vanished`);
   // A cast on the sheet marks its reaction as one by hand does.
   if (sheetUse && !actionUse && sheetUse.use.took === undefined) for (const key of printedReactionKeys(sheetUse.instanceId)) read.add(key);
+  if (sheetUse?.brief !== undefined) read.add(briefKey(sheetUse.instanceId, sheetUse.brief));
   if (sheetUse?.concentration) read.add(`concentration:${sheetUse.instanceId}`);
   // Two reactions or casts paid from one counter go newest first, and the older one names the newer.
   // One that a correction on the sheet came between shares no stand with the next, so undoing that would not help it.

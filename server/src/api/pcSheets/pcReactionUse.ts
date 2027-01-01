@@ -38,6 +38,8 @@ export interface PaidReaction {
   drake?: Pick<Drake, "classId" | "featureId" | "stamp">;
   /** It was cast as a spell that needs concentration, whatever that did to the board. */
   concentration?: true;
+  /** The Compendium spell that it was a cast of without concentration, which makes way for the next such cast. */
+  brief?: number;
   /** Fixed cost of Blood Runic Mastery. Derived from the locked reaction, never a client amount. */
   bloodLoss?: number;
 }

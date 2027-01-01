@@ -1,5 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
@@ -9,6 +10,7 @@ import { markCopy, markEffect } from "shared/domain/encounters/dnd5e/pcRangerMar
 import { FOE_SLAYER_LEVEL, hasFoeSlayer } from "shared/domain/encounters/dnd5e/pcRangerFocus.js";
 import { slotMark, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { briefSpell, earlierBrief } from "src/services/encounters/dnd5e/briefCasts.js";
 import { itemPayment } from "./itemPayments.js";
 import { publicRecall, reactionCast } from "./pcReactionCast.js";
 import { reactionPayment, type PaidReaction } from "./pcReactionUse.js";
@@ -30,7 +32,7 @@ export const castMarks = (sheet: PcSheet, command: CastRequest["command"], membe
 /** Pays for the cast and says what it does to the board. The caller has checked the caster, the quarry and `replaces`. */
 export async function payForCast(
   db: PoolConnection, viewer: PcSheetViewer, member: DnD5eEntityState,
-  { targetId, command, quarryId, replaces }: CastRequest, before: PcSheetRow,
+  { targetId, command, quarryId, replaces }: CastRequest, before: PcSheetRow, effects: EffectsState,
 ) {
   const result = await commandOnLockedSheet(db, viewer, member.templateId, command, { row: before, markLive: true });
   const { locked, input, row, inventory, currentHp, castLevel, takesConcentration, concentrates, wizardBoard, winterTempHp, spends, turnSlot } = result;
@@ -61,10 +63,11 @@ export async function payForCast(
   const events = castMarks(input, command, member, { spends, turnSlot });
   if (effect) events.push({ type: "effect", values: effect });
   if (winterTempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp: winterTempHp } });
+  const brief = briefSpell(input, command);
+  const follows: EffectChange[] = brief === undefined ? [] : earlierBrief(effects, targetId, brief).map(({ id, revision }) => ({ type: "remove", applicationId: id, revision }));
   // An operation has to change the board. The sheet's own cast pays for one that does not.
-  if (!events.length) throw new Error("This cast changes nothing on the board. Review it and try again.");
+  if (!events.length && !follows.length) throw new Error("This cast changes nothing on the board. Review it and try again.");
   // The board shows the form beside the spell it lasts for, so without a mark there it stays at the table.
-  let form: EffectChange | undefined;
   if (quarryId !== undefined && command.kind === "cast" && command.winter?.haunt !== undefined) {
     // The award owns the free counter even if a slot paid this time. A second copy cannot supply the form.
     const pool = input.build.pools.find(row => row.id === input.winterWalker?.haunt);
@@ -74,14 +77,14 @@ export async function payForCast(
     const option = feature && id && (await readPcCatalogLinks(db, [id], { ...viewer, isGm: true })).rows[0];
     const rules = feature && option && option.uses && castForm(input, feature, { id: option.id, revision: option.revision, uses: option.uses }, "huntersMark");
     if (!rules) throw new Error("Frozen Haunt is unavailable. Check its catalog entry or cast without the form.");
-    form = { type: "apply", source: targetId, ...rules, targets: [{ instanceId: targetId }] };
+    follows.push({ type: "apply", source: targetId, ...rules, targets: [{ instanceId: targetId }] });
   }
   const { pools, costs } = command.kind === "cast" ? reactionPayment(result, command.payment, command.winter?.haunt) : reactionPayment(result);
   if (charge && command.payment.kind === "charges") costs.push({ kind: "pool", label: "Charge", amount: command.payment.amount });
   const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;
   const reaction: PaidReaction = {
     use: { name: castName(input, command), spell: true, costs, ...(spends !== "reaction" && { took: spends ?? null }), ...publicRecall(cast) },
-    pools, ...(concentrates && { concentration: true }), ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
+    pools, ...(concentrates && { concentration: true }), ...(brief !== undefined && { brief }), ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }),
   };
-  return { events, effect, form, after: row, takesConcentration, spends, payment: { kind: "reaction" as const, reaction } };
+  return { events, effect, follows, after: row, takesConcentration, spends, payment: { kind: "reaction" as const, reaction } };
 }

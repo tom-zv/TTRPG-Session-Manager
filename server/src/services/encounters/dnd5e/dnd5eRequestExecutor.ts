@@ -263,8 +263,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
     paidReaction?: SheetUse;
     private sheetEvents?: DnD5eEncounterEvent[];
-    /** Applied once the mark it follows stands. */
-    private markForm?: EffectChange;
+    /** What a cast from the sheet does to other effects, applied once its payment and its mark stand. */
+    private castFollows: EffectChange[] = [];
     /** Takes the cost on the locked sheet. A test without a database replaces it. */
     payForReaction = payForReaction;
     /** Checks a reviewed hit against the locked board. A test without a database replaces it. */
@@ -532,7 +532,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 ? await payForWizard(this.transaction as PoolConnection, viewer, member, sheetUse.values, before,
                     rosterState(this.state).effects)
                 : sheetUse.type === "useCast"
-                ? await payForCast(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
+                ? await payForCast(this.transaction as PoolConnection, viewer, member, sheetUse.values, before, effects)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
             if (paid.events.some(event => isEntityEvent(event) && spendsReaction(event))) this.checkPrintedReaction(member.instanceId);
             if (sheetUse.type === "useCast" && "takesConcentration" in paid && paid.spends) this.checkSpend(member.instanceId, paid.spends, sheetUse.values.spends);
@@ -547,7 +547,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (paid.payment.kind === "reaction") this.paidReaction = { entityId: member.templateId, instanceId: member.instanceId, ...paid.payment.reaction };
             this.pcAuthority.stageCommand(member, before, paid.after, paid.payment);
             this.sheetEvents = paid.events;
-            if ("form" in paid) this.markForm = paid.form;
+            if ("follows" in paid) this.castFollows = paid.follows;
         }
         if (move) {
             this.authorizeEvent(move, user);
@@ -809,12 +809,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
 
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         if (requested.type === "useWizard" || requested.type === "useCast" || requested.type === "useDruid" || requested.type === "useArtificer") {
-            if (!this.sheetEvents?.length) throw new Error("Missing live sheet payment");
-            const applied = this.sheetEvents.flatMap(event => this.applyRequested(event));
-            if (this.markForm) {
-                // Resolved on the new board, so that it follows the casting just made and no earlier one.
-                this.effect = this.resolveEffect(this.markForm);
-                applied.push(...this.applyRequested({ type: "effect", values: this.markForm }));
+            if (!this.sheetEvents?.length && !this.castFollows.length) throw new Error("Missing live sheet payment");
+            const applied = (this.sheetEvents ?? []).flatMap(event => this.applyRequested(event));
+            for (const values of this.castFollows) {
+                // Resolved on the new board, so that a form follows the casting just made and no earlier one.
+                this.effect = this.resolveEffect(values);
+                applied.push(...this.applyRequested({ type: "effect", values }));
             }
             return applied;
         }
