@@ -123,7 +123,7 @@ const bar = () => within(screen.getByRole("group", { name: "Board selection" }))
 const chosen = () => order.filter(id => row(id)?.querySelector('[role="checkbox"][aria-checked="true"]'));
 const amount = () => screen.getByRole("textbox", { name: /^Amount( agreed at the table)?$/ });
 const applyButton = () => button(/^Apply/);
-const sent = () => socket().emitsOf("encounter:request").map(([request]) => request as { baseVersion: number; requestedEvents: { type: string; values: Record<string, unknown> }[] });
+const sent = () => socket().emitsOf("encounter:request").map(([request]) => request as { requestId: string; baseVersion: number; requestedEvents: { type: string; values: Record<string, unknown> }[] });
 const last = () => sent().at(-1)?.requestedEvents;
 const deliver = (...events: object[]) => {
   snapshot = { ...snapshot, version: snapshot.version + 1 };
@@ -1112,6 +1112,7 @@ test("a lost answer, the other target gone and a review leave the half that was 
   await waitFor(() => expect(amount()).toHaveValue("6"));
   await apply(user);
   expect(recipients()).toEqual([[FIRST, "full", 6]]);
+  expect(sent()[1].requestId).not.toBe(sent()[0].requestId);
 });
 
 test("another amount while a place stands lets nobody into a heal who was skipped", async () => {
@@ -1269,12 +1270,14 @@ test("after a lost answer and a drop, a reviewed heal still leaves out who was s
   await user.click(button("Choose who receives healing"));
   await user.click(portion(1, "Skip"));
   await user.click(button("Done"));
-  await sendLoseAndReview(user);
+  await sendLoseAndReview(user, () => { snapshot = { ...snapshot, version: 42 }; });
   expect(applyButton()).toHaveTextContent("Apply to 2 targets");
   await apply(user);
   expect(sent()).toHaveLength(2);
   expect(sent()[1].requestedEvents).toEqual(sent()[0].requestedEvents);
   expect(last()!.map(({ values }) => values.targetId)).toEqual([ORIN, SECOND]);
+  expect(sent().map(request => request.baseVersion)).toEqual([41, 42]);
+  expect(sent()[1].requestId).toBe(sent()[0].requestId);
 });
 
 test("after a lost answer and a drop, a reviewed hit keeps its shares, types, rulings and table amounts", async () => {
@@ -1295,6 +1298,7 @@ test("after a lost answer and a drop, a reviewed hit keeps its shares, types, ru
   await apply(user);
   expect(sent()).toHaveLength(2);
   expect(sent()[1].requestedEvents).toEqual(sent()[0].requestedEvents);
+  expect(sent()[1].requestId).toBe(sent()[0].requestId);
   expect(last()).toMatchObject([{ values: { portions: [{ amount: 6, damageType: "fire" }, { amount: 8, damageType: null }],
     recipients: [{ share: "half", rulings: [{ damageType: "fire", outcome: "resistance" }] }, { share: "zero" }, { share: "full", settledAmount: 9 }] } }]);
 });

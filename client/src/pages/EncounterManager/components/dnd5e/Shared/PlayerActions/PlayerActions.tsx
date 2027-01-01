@@ -303,11 +303,12 @@ function PlayerHpForm({ controller, board, targets, titled }: {
         const facts = entries();
         const scope = controller.boardScope;
         const included = affected.map(member => member.instanceId);
-        void targets.submit(async memberIds => {
+        void targets.submit(async (memberIds, _, key) => {
           const applied = damage
-            ? hit?.request ? await actions.hp.reviewDamage(hit.request, targets.version) : false
-            : await actions.hp.applyBatch(memberIds.filter(id => included.includes(id)), { type: "heal", actionSource: source, amount: parsed ?? 0 });
-          if (applied && facts.length) announce?.(facts, scope, controller.lastSendOperation());
+            ? hit?.request ? await actions.hp.reviewDamage(hit.request, targets.version, key) : false
+            : await actions.hp.applyBatch(memberIds.filter(id => included.includes(id)), { type: "heal", actionSource: source, amount: parsed ?? 0 }, key);
+          const operation = controller.lastSendOperation();
+          if (applied && facts.length && !operation?.replayed) announce?.(facts, scope, operation);
           return applied;
         });
       }}>
@@ -442,11 +443,12 @@ function PlayerVitalsForm({ controller, board, targets, titled, onHealing }: {
         const entry: NoticeEntry = { id: member.instanceId, kind: current ? "hp" : "temp", from: old, to: next };
         const scope = controller.boardScope;
         const credited = source ?? { kind: "unknown" as const };
-        void targets.submit(async (memberIds, expectedVersion) => {
+        void targets.submit(async (memberIds, expectedVersion, key) => {
           const applied = await actions.hp.applyBatch(memberIds, current
             ? { type: "setCurrentHp", actionSource: credited, hp: next, expectedVersion }
-            : { type: "setTempHp", actionSource: credited, tempHp: next, expectedVersion });
-          if (applied) announce?.([entry], scope, controller.lastSendOperation());
+            : { type: "setTempHp", actionSource: credited, tempHp: next, expectedVersion }, key);
+          const operation = controller.lastSendOperation();
+          if (applied && !operation?.replayed) announce?.([entry], scope, operation);
           return applied;
         });
       }}>

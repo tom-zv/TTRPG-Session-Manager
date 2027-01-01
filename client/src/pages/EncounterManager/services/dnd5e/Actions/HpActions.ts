@@ -17,15 +17,15 @@ type HpBatch = { actionSource: CombatEventSource } & (
 export class DnD5eHpActions {
   constructor(
     private sendEvent: SendEvent,
-    private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion?: number) => Promise<boolean>,
+    private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion?: number, draftKey?: symbol) => Promise<boolean>,
   ) {}
 
-  reviewDamage(values: DamageRequest, version: number): Promise<boolean> {
-    return this.sendBatch([{ type: "reviewDamage", values }], version);
+  reviewDamage(values: DamageRequest, version: number, draftKey?: symbol): Promise<boolean> {
+    return this.sendBatch([{ type: "reviewDamage", values }], version, draftKey);
   }
 
   /** Resolve credit per recipient. Only automatic GM damage to the acting member loses credit. */
-  async applyBatch(targetIds: readonly number[], command: HpBatch): Promise<boolean> {
+  async applyBatch(targetIds: readonly number[], command: HpBatch, draftKey?: symbol): Promise<boolean> {
     if (!targetIds.length || targetIds.length > 500 || new Set(targetIds).size !== targetIds.length) return false;
     const events = targetIds.map((targetId): DnD5eEncounterEvent => {
       if (command.type === "setTempHp") {
@@ -39,14 +39,14 @@ export class DnD5eHpActions {
         ? { kind: "unknown" } : command.actionSource;
       return { type: command.type, values: { targetId, amount: command.amount, source } };
     });
-    return this.sendBatch(events, "expectedVersion" in command ? command.expectedVersion : undefined);
+    return this.sendBatch(events, "expectedVersion" in command ? command.expectedVersion : undefined, draftKey);
   }
 
   /** Exact current HP. `maxHp`: an own maximum that makes room for it first. */
-  correctHp(rows: readonly { id: number; hp: number; maxHp: number | undefined }[], expectedVersion: number | undefined): Promise<boolean> {
+  correctHp(rows: readonly { id: number; hp: number; maxHp: number | undefined }[], expectedVersion: number | undefined, draftKey?: symbol): Promise<boolean> {
     return this.sendBatch(rows.flatMap(({ id: targetId, hp, maxHp }): DnD5eEncounterEvent[] => [
       ...(maxHp !== undefined ? [{ type: "setMaxHp" as const, values: { targetId, hp: maxHp } }] : []), { type: "setCurrentHp", values: { targetId, hp } },
-    ]), expectedVersion);
+    ]), expectedVersion, draftKey);
   }
 
   private emitEvent(event: DnD5eEncounterEvent): void {

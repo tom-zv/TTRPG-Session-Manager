@@ -727,7 +727,7 @@ export function useLiveEncounterController({
   // to the board or sheet where the player opened it.
   const place = sheetRoute.boardActive ? requestedSheetId ?? "board" : "away";
 
-  const submit = async (advance: boolean, results: SaveResolution[], reminded: ReminderAnswer[] = []) => {
+  const submit = async (advance: boolean, results: SaveResolution[], reminded: ReminderAnswer[] = [], draftKey?: symbol) => {
     if (hold || !board || !isWritable || !actions || sendingTurn.current || advancing) return "unsent";
     const eligible = advance ? turnRows : storedRows;
     if (results.some(r => !eligible.some(({ prompt }) => prompt.id === r.pendingId && prompt.revision === r.revision))) {
@@ -747,10 +747,10 @@ export function useLiveEncounterController({
           token, controllers: turn.controllers, pendingIds: settled.map(p => String(p.id)),
           defer: results.length < settled.length, ...(results.length ? { resolutions: results } : {}),
           ...(reminded.length ? { reminders: reminded } : {}),
-        });
+        }, draftKey);
       } else {
         if (!results.length) return "unsent";
-        accepted = await actions.effects.apply(version, { type: "resolve", resolutions: results });
+        accepted = await actions.effects.apply(version, { type: "resolve", resolutions: results }, draftKey);
       }
       if (sendingTurn.current !== request) return "unsent";
       if (accepted) return true;
@@ -769,7 +769,7 @@ export function useLiveEncounterController({
   const turnReview = useTurnReview({
     enabled: !phase || isRunning, gm: isGm, ready: isWritable && isRunning && !isBootstrapping, scope: boardScope, runId: run?.runId, board, entities: encounter?.entities ?? [],
     held: !!hold, syncs, moves: turnMoves, whose: active?.label ?? "", losses, rows, reminders: forecast, busy: advancing,
-    advance: (results, reminded) => submit(true, results, reminded), save: results => submit(false, results),
+    advance: (results, reminded, key) => submit(true, results, reminded, key), save: (results, key) => submit(false, results, [], key),
   });
   const checkNotice = useCheckNotice({ scope: `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}`, runId: run?.runId, phase,
     ready: isGm && isWritable && isRunning && !isBootstrapping, shown: !!turnReview.view, rows: storedRows });

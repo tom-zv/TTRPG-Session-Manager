@@ -5,6 +5,7 @@ import {
   EncounterDataCallbacks,
   EncounterRoomRequest,
 } from "src/services/SocketService/namespaces/encounters.js";
+import { canonicalJson } from "shared/domain/sameJson.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import { EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
 import {
@@ -118,7 +119,7 @@ export interface LiveEncounterConfig<
  * is sent as a request and shows up when its operation arrives.
  */
 /** The operation that a request of this page became. */
-export type SentOperation = { operationId: string; version: number };
+export type SentOperation = { operationId: string; version: number; replayed?: true };
 
 /** A request and the state it was sent against. */
 type SentRequest<TState, TEvent> = { before: TState | undefined; events: TEvent[] };
@@ -218,8 +219,11 @@ export function useGenericLiveEncounter<
   const reconnectRef = useRef<(() => void) | null>(null);
   const reconnect = useCallback(() => reconnectRef.current?.(), []);
 
+  // A held draft and the one open beside it may have sent identical hits. Only that draft
+  // can retry its unanswered request. Dropping the draft releases the payload as well.
+  const unanswered = useRef(new WeakMap<symbol, { contents: string; requestId: string }>());
   const transmitEvents = useCallback<TransmitBatch<TEvent>>(
-    async (events, expectedVersion, openingVersion) => {
+    async (events, expectedVersion, openingVersion, draftKey) => {
       unconfirmedRef.current = false;
       unsentRef.current = false;
       operationRef.current = undefined;
@@ -237,17 +241,20 @@ export function useGenericLiveEncounter<
         throw new Error(HELD_BOARD);
       }
 
-      const requestId =
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
       const before = queryClient.getQueryData<{ encounterState: TState }>(queryKeys.state(encounterId))?.encounterState;
       if (expectedVersion !== undefined && expectedVersion !== before?.version) {
         const error = "The encounter changed. Review the targets and try again.";
         setCommandError(error);
         throw new Error(error);
       }
+      // Compare exactly the ordered events sent to the server. A rejoin can change the
+      // envelope's baseVersion and timestamp without changing anything in the draft.
+      const contents = draftKey && canonicalJson([encounterId, events]);
+      const previous = draftKey && unanswered.current.get(draftKey);
+      const requestId = previous && previous.contents === contents ? previous.requestId
+        : typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       const request: EncounterRequest<TEvent> = {
         encounterId,
         requestId,
@@ -260,6 +267,10 @@ export function useGenericLiveEncounter<
       const ledger = requestLedgerRef.current;
       ledger?.sent(requestId, { before, events });
       const ack = await socketService.sendMessage(EncounterSocketEvents.REQUEST, request);
+      if (draftKey && contents) {
+        if ("unconfirmed" in ack) unanswered.current.set(draftKey, { contents, requestId });
+        else if (!("unsent" in ack)) unanswered.current.delete(draftKey);
+      }
       operationRef.current = ownOperations.current.get(requestId);
       ownOperations.current.delete(requestId);
 
@@ -540,7 +551,16 @@ export function useGenericLiveEncounter<
     });
 
     const applyOperation = (operation: EncounterOperation<TEvent>) => {
-      if (isCurrentSession() && operation.encounterId === encounterId) operationQueue.receive(operation);
+      if (!isCurrentSession() || operation.encounterId !== encounterId) return;
+      const id = operation.causedByRequestId;
+      // A retry can return an operation already in the rejoined board. Settle its ledger
+      // entry without waiting for a new version or announcing a second HP change.
+      if (id && sent.has(id) && !applied.has(id) && operation.version <= (getState()?.version ?? -1)) {
+        requested.delete(id);
+        applied.add(id);
+        ownOperations.current.set(id, { operationId: operation.operationId, version: operation.version, replayed: true });
+      }
+      operationQueue.receive(operation);
     };
 
     const handleError = (error: EncounterError) => {

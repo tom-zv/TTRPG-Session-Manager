@@ -424,16 +424,17 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const versionFor = (opened: BoardSeen) => opened.play === seen.play ? seen.version : opened.version;
 
   // A late acknowledgement must never close a newer draft on another board.
-  async function submit(send: (ids: number[], openingVersion: number) => Promise<boolean>,
+  async function submit(send: (ids: number[], openingVersion: number, requestKey: symbol) => Promise<boolean>,
     use?: NonNullable<Draft["use"]>["submitted"]) {
     if (paused || !members || !draft || draft.pending || draft.failed || draft.was || missing.length || draft.action !== "use" && !ids.length || ids.length > 500) return;
+    const requestKey = draft.requestKey ?? Symbol();
     const pending = { ...draft, pending: true, ...(draft.use && use && { use: { ...draft.use, submitted: use, receipt: undefined } }) };
     setDraft(pending);
     // A sender that throws leaves the draft to review, like one that answers false.
     let applied = false, refused: string | undefined;
     try {
       // The form of a use shows the board as it is now, so it is judged on that one.
-      applied = await send(ids, draft.use ? seen.version : versionFor(draft.seen));
+      applied = await send(ids, draft.use ? seen.version : versionFor(draft.seen), requestKey);
     } catch (error) {
       if (error instanceof Error) refused = error.message;
     }
@@ -443,7 +444,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     // A plain refusal wrote nothing. The form of a use says why and stays open for another answer.
     if (!applied && !unconfirmed && draft.use) return setDraft(value => value !== pending ? value : { ...draft, use: { ...draft.use!, refused: refused ?? "This was not applied. Check it and try again." } });
     const outcome = applied ? undefined : settle(unconfirmed);
-    setDraft(value => value !== pending ? value : outcome ? { ...draft, ...(outcome.unconfirmed && use && { use: pending.use }), failed: true, sentTo: ids, ...outcome } : undefined);
+    setDraft(value => value !== pending ? value : outcome ? { ...draft, requestKey, ...(outcome.unconfirmed && use && { use: pending.use }), failed: true, sentTo: ids, ...outcome } : undefined);
   }
 
   /**

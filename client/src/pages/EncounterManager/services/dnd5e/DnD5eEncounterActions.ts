@@ -48,22 +48,22 @@ export class DnD5eEncounterActions extends EncounterActions<
       void sendEvent(event);
     };
 
-    this.hp = new DnD5eHpActions(sendEvent, (events, version) => this.dispatchBatch(events, version));
-    this.effects = new EffectActions((events, expected, opening) => this.dispatchBatch(events, expected, opening));
+    this.hp = new DnD5eHpActions(sendEvent, (events, version, key) => this.dispatchBatch(events, version, undefined, key));
+    this.effects = new EffectActions((events, expected, opening, key) => this.dispatchBatch(events, expected, opening, key));
     this.prep = new PrepActions((version, commands) => this.applyRosterBatch(version, commands));
     this.roster = new RosterActions(sendEvent);
     this.history = new DnD5eHistoryActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
     this.global = new DnD5eGlobalActions(sendEvent);
     this.combat = new DnD5eCombatActions(emitEvent, sendEvent, (events, version) => this.dispatchBatch(events, version),
-      (event, version) => this.dispatchFrom(event, version));
+      (event, version, key) => this.dispatchFrom(event, version, key));
   }
 
-  applyRosterBatch(expectedVersion: number, commands: readonly RosterRequest[]): Promise<boolean> {
+  applyRosterBatch(expectedVersion: number, commands: readonly RosterRequest[], draftKey?: symbol): Promise<boolean> {
     if (commands.length > 100) return Promise.resolve(false);
     return this.dispatchBatch(commands.map(command => ({
       type: "roster", values: { expectedVersion, command },
-    })), expectedVersion);
+    })), expectedVersion, undefined, draftKey);
   }
 
   /**

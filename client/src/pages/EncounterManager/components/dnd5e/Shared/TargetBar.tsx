@@ -190,13 +190,13 @@ function RosterEditor({ targets, action }: { targets: CombatTargets; action: "gr
     <form className={`${styles.bar} ${styles.draft}`} aria-label="Action targets" onKeyDown={preventRepeatedEnter} onSubmit={event => {
       event.preventDefault();
       if (invalid) return;
-      void targets.submit((memberIds, expectedVersion) => {
+      void targets.submit((memberIds, expectedVersion, key) => {
         switch (action) {
-          case "group": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds, name: input.trim(), rollerId }]);
-          case "split": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds }]);
+          case "group": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds, name: input.trim(), rollerId }], key);
+          case "split": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds }], key);
           case "hide":
           case "reveal": return actions.applyRosterBatch(expectedVersion,
-            memberIds.map(instanceId => ({ type: "edit", instanceId, hidden: action === "hide" })));
+            memberIds.map(instanceId => ({ type: "edit", instanceId, hidden: action === "hide" })), key);
         }
       });
     }}>

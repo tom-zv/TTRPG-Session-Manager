@@ -29,7 +29,7 @@ const encounter = { id: 7, campaignId: 1, name: "Ford", system: "dnd5e", status:
   description: "", location: "", difficulty: "", createdAt: "2026-11-01" } as const;
 const NAMES = ["Captain", "Seren", "Rook", "Vey", "Moss"];
 const socket = () => fakeSocket("/encounter");
-type Request = { baseVersion: number; requestedEvents: { type: string; values: Record<string, unknown> }[] };
+type Request = { requestId: string; baseVersion: number; requestedEvents: { type: string; values: Record<string, unknown> }[] };
 const requests = () => socket().emitsOf("encounter:request").map(args => args[0] as Request);
 const sent = () => requests().map(({ requestedEvents: [{ values }] }) => values);
 
@@ -298,6 +298,24 @@ test("answers saved while the line dropped are not called unsent, nor their chec
   expect(pending().queryByText(/check changed/)).toBeNull();
   expect(pressed(pending())).toEqual([]);
   expect(requests()).toHaveLength(1);
+});
+
+test("the same marked saves after a reconnect reuse the unanswered request until a refusal", async () => {
+  const board = waiting();
+  const { user, holds } = await open(board);
+  await user.click(button("5 pending"));
+  await user.click(within(pending().getByRole("group", { name: /^Rook .*Roar/ })).getByRole("button", { name: "Pass" }));
+  dropOnRequest();
+  holds({ ...board, version: board.version + 1 });
+  await user.click(button("Save results"));
+  await act(async () => { socket().serverConnect(); });
+  await waitFor(() => expect(button("Save results")).toBeEnabled());
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(button("Save results"));
+  expect(requests()[1]).toMatchObject({ requestId: requests()[0].requestId, baseVersion: board.version + 1 });
+  await waitFor(() => expect(button("Save results")).toBeEnabled());
+  await user.click(button("Save results"));
+  expect(requests()[2].requestId).not.toBe(requests()[0].requestId);
 });
 
 test("an answer whose request never arrived keeps its mark, and one given again after that can be lost", async () => {

@@ -103,6 +103,8 @@ export type Draft = Selection & {
   failed?: boolean;
   /** It failed without an answer, so it may have applied. */
   unconfirmed?: boolean;
+  /** Local to this draft, including while set aside or waiting for a rejoin. */
+  requestKey?: symbol;
   /** Whom that send was for, whoever is chosen since. */
   sentTo?: number[];
   /** It never left: there was no connection. Nothing reached the server. */
@@ -268,7 +270,7 @@ export function retireDraft(draft: Draft | undefined, connectionLost = false): D
   // Enough to check the reply, without the sheet or anything private.
   const use = draft.use?.submitted && (draft.use.pick ? { ...newDraft(), useId: draft.use.useId, submitted: draft.use.submitted } : draft.use);
   const kept: Draft = { action, use, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened,
-    dirty: true, failed: true, unconfirmed: draft.unconfirmed, unsent: draft.unsent, again, damage: entered(draft.damage), choices: skips(draft.choices),
+    dirty: true, failed: true, requestKey: draft.requestKey, unconfirmed: draft.unconfirmed, unsent: draft.unsent, again, damage: entered(draft.damage), choices: skips(draft.choices),
     before: before && draft.before && (Object.keys(before) as (keyof Before)[]).every(key => before[key] === draft.before![key]) ? draft.before : before,
     effect: draft.effect && withoutSuggestion(draft.effect) };
   const same = (Object.keys(draft) as (keyof Draft)[]).every(key => draft[key] === undefined || draft[key] === kept[key] || key === "origin");

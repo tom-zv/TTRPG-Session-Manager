@@ -1,8 +1,9 @@
 import { LocalStateManager } from "./LocalStateManager.js";
 
 /** `expectedVersion` refuses the batch unless the board is still at that version. `openingVersion` only
- * tells the server which board the user acted on, for a change that others' actions do not invalidate. */
-export type TransmitBatch<TEvent> = (events: TEvent[], expectedVersion?: number, openingVersion?: number) => Promise<void>;
+ * tells the server which board the user acted on, for a change that others' actions do not invalidate.
+ * A draft keeps its key across attempts, so an unanswered request can be identified at send time. */
+export type TransmitBatch<TEvent> = (events: TEvent[], expectedVersion?: number, openingVersion?: number, draftKey?: symbol) => Promise<void>;
 
 /**
  * Base class for encounter actions
@@ -35,16 +36,16 @@ export abstract class EncounterActions<TState extends { version: number }, TEven
   }
 
   /** Sends one event for the board version the user acted on. A refusal rejects with the server's words. */
-  protected async dispatchFrom(event: TEvent, openingVersion: number): Promise<void> {
+  protected async dispatchFrom(event: TEvent, openingVersion: number, draftKey?: symbol): Promise<void> {
     if (!this.transmitBatch) throw new Error("Not connected to the encounter");
-    await this.transmitBatch([event], undefined, openingVersion);
+    await this.transmitBatch([event], undefined, openingVersion, draftKey);
   }
 
   /** A single-event transport must never fall back to sending a prefix of a batch. */
-  protected async dispatchBatch(events: TEvent[], expectedVersion?: number, openingVersion?: number): Promise<boolean> {
+  protected async dispatchBatch(events: TEvent[], expectedVersion?: number, openingVersion?: number, draftKey?: symbol): Promise<boolean> {
     if (!this.transmitBatch || !events.length) return false;
     try {
-      await this.transmitBatch(events, expectedVersion, openingVersion);
+      await this.transmitBatch(events, expectedVersion, openingVersion, draftKey);
       return true;
     } catch {
       // The live session reports the refusal or connection failure.

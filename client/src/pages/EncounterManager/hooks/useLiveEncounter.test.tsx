@@ -763,6 +763,49 @@ describe("one HP gesture for several recipients", () => {
   const hp = (result: Rendered) => result.current.live.encounter?.entities.map(row => row.currentHp);
   const requests = () => fakeSocket("/encounter").emitsOf("encounter:request").map(([request]) => request as EncounterRequest);
 
+  test("a replay after a rejoin leaves HP alone, and the next equal hit is a new operation", async () => {
+    const { result } = await readyBoard();
+    const socket = fakeSocket("/encounter");
+    const key = Symbol();
+    const send = () => result.current.live.actions.hp.applyBatch([0, 1], damage, key);
+    socket.autoAck("encounter:request", () => undefined);
+    await act(async () => { expect(await send()).toBe(false); });
+    const [first] = requests();
+    joined = { ...fight(), version: 4 };
+    joined.entityStates[0].currentHp = 22;
+    joined.entityStates[1].currentHp = 4;
+    await act(async () => { await result.current.live.rejoin(); });
+    const original = operationAt(4, first.requestedEvents, first.requestId);
+    socket.autoAck("encounter:request", () => {
+      socket.serverEmit("encounter:operation", original);
+      return { success: true };
+    });
+    await act(async () => { expect(await send()).toBe(true); });
+    expect(requests()[1]).toMatchObject({ baseVersion: 4, requestId: first.requestId });
+    expect(result.current.live.lastSendOperation()).toMatchObject({ operationId: original.operationId, replayed: true });
+    expect(hp(result)).toEqual([22, 4]);
+
+    socket.autoAck("encounter:request", () => ({ success: true }));
+    await act(async () => { expect(await send()).toBe(true); });
+    expect(requests()[2].requestId).not.toBe(first.requestId);
+  });
+
+  test("identical drafts have separate retries and changing the amount starts a new request", async () => {
+    const { result } = await readyBoard();
+    const first = Symbol(), held = Symbol();
+    fakeSocket("/encounter").autoAck("encounter:request", () => undefined);
+    const hit = (key: symbol, amount: number) => result.current.live.actions.hp.applyBatch([0, 1], { ...damage, amount }, key);
+    await act(async () => {
+      await hit(first, 3);
+      await hit(held, 3);
+      await hit(first, 3);
+      await hit(held, 4);
+    });
+    const [one, two, retry, edited] = requests().map(request => request.requestId);
+    expect(retry).toBe(one);
+    expect(new Set([one, two, edited]).size).toBe(3);
+  });
+
   test("one ID, no optimistic prefix and no resend when the acknowledged operation is missed", async () => {
     const { result, queryClient } = await readyBoard();
     const socket = fakeSocket("/encounter");

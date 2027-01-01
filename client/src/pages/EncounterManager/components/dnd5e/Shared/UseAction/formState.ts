@@ -427,7 +427,7 @@ export function useForm(props: FormProps) {
     const saves = resolved.some(({ test }) => test?.kind === "save");
     const request: UseActionRequest = { useId: use.useId, intent, controllerRevision: proposal?.controllerRevision ?? actor.controllerRevision ?? 0,
       ...(saves && scale.dc !== undefined && { saveDc: scale.dc }), ...(isGm && hits.length && { defenses: hits }), ...(proposal && { proposalRevision: proposal.revision }) };
-    void targets.submit(async (_, version) => { await actions.combat.useAction(request, version); return true; }, { runId: run, useId: use.useId });
+    void targets.submit(async (_, version, key) => { await actions.combat.useAction(request, version, key); return true; }, { runId: run, useId: use.useId });
   };
   return {
     ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, focus, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !further ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,

@@ -160,7 +160,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
   const imposed = pickedConditions(pick, board.impliedConditions).filter(isStandardCondition);
   const icon = <EffectEmblem {...preset} condition={snapshot?.conditions[0]?.name} />;
 
-  const apply = () => void targets.submit(async (ids, version) => {
+  const apply = () => void targets.submit(async (ids, version, key) => {
     // Freeze the reviewed actor values even if character data changes before the command arrives.
     const reviewed: EffectOverrides = preview?.length ? { ...overrides, saves: fixed(preview) } : overrides;
     const common = { source, targets: ids.map(instanceId => ({ instanceId })),
@@ -168,7 +168,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
       ...(needsChoice && concentration === "replace" && pick.replaces && { replaces: pick.replaces }) };
     const accepted = await targets.actions!.effects.apply(version, installed
       ? { ...common, type: "preset", effect: { kind: installed.kind, id: installed.id, revision: installed.revision }, castLevel, variantKey, ...(typed && { typed }) }
-      : { ...common, type: "apply", preset: custom! });
+      : { ...common, type: "apply", preset: custom! }, key);
     if (accepted && installed) rememberApplied(viewer.userId, installed);
     return accepted;
   });
@@ -346,9 +346,9 @@ export function ExhaustionReview({ board, targets, pick, choose, back, recipient
     : targets.outdated ? "Review the current level."
     : level === now ? `Already at level ${now}.` : undefined;
   const off = disabled || !!problem;
-  const send = (instanceId: number) => void targets.submit((_, version) => targets.actions!.effects.apply(version, {
+  const send = (instanceId: number) => void targets.submit((_, version, key) => targets.actions!.effects.apply(version, {
     type: "exhaustion", instanceId, level, ...(level === 6 && { confirmed: true }),
-  }));
+  }, key));
   const apply = () => {
     if (off) return;
     if (level === 6) setLethal(member.instanceId);

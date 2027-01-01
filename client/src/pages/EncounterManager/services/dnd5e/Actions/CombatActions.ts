@@ -14,12 +14,12 @@ export class DnD5eCombatActions {
     private emitEvent: (event: DnD5eEncounterEvent) => void,
     private sendEvent: (event: DnD5eEncounterEvent) => Promise<boolean>,
     private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion: number) => Promise<boolean>,
-    private sendFrom: (event: DnD5eEncounterEvent, openingVersion: number) => Promise<void>,
+    private sendFrom: (event: DnD5eEncounterEvent, openingVersion: number, draftKey?: symbol) => Promise<void>,
   ) {}
 
   /** Rejects with the reason. */
-  useAction = (values: UseActionRequest, version: number): Promise<void> =>
-    this.sendFrom({ type: "useAction", values }, version);
+  useAction = (values: UseActionRequest, version: number, draftKey?: symbol): Promise<void> =>
+    this.sendFrom({ type: "useAction", values }, version, draftKey);
 
   /** Without healing anybody. What runs on them stays on top. */
   setMaxHp = (targetId: number, hp: number): Promise<boolean> => this.sendEvent({ type: "setMaxHp", values: { targetId, hp } });

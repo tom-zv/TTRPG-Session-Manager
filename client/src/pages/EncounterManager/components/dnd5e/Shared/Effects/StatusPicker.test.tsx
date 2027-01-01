@@ -634,8 +634,14 @@ test.each([[true, /No answer/], [false, /Action failed/]] as const)(
     expect(!!screen.queryByText(/was not applied/)).toBe(!lost);
     expect(applyButton()).toBeDisabled();
     expect(button(lost ? "Review again" : "Use current board")).toBeEnabled();
-    // The board was read again, never sent again.
+    // Only another Apply sends, under the original ID only if no answer came.
     expect(requests()).toHaveLength(1);
+    const first = request() as { requestId: string };
+    await user.click(button(lost ? "Review again" : "Use current board"));
+    await user.click(applyButton());
+    expect(requests()).toHaveLength(2);
+    const retry = request() as { requestId: string };
+    expect(retry.requestId === first.requestId).toBe(lost);
   });
 
 const spell = { ...bless, preset: { name: "Ward", concentration: true } };

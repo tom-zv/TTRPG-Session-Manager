@@ -817,13 +817,14 @@ test("1617 · a hit whose reply was lost reads the board again, shows Activity a
   await user.click(screen.getByRole("button", { name: "Open Activity" }));
   expect(screen.getByRole("region", { name: "Activity" })).toBeVisible();
 
-  // Reviewing again is not applying again: Apply stays a separate gesture, and it sends a new request.
+  // Reviewing again is not applying again: Apply stays a separate gesture, and reuses the unanswered ID.
   await user.click(button("Review again"));
   expect(document.body).not.toHaveFocus();
   expect(amount()).toHaveValue("5");
   expect(requests()).toHaveLength(1);
   await user.click(await ready());
   expect(requests()).toHaveLength(2);
+  expect(request()).toMatchObject({ requestId: (requests()[0][0] as { requestId: string }).requestId });
 });
 
 const lostReply = () => {

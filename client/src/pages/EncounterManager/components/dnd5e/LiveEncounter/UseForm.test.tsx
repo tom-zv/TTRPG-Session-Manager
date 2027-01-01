@@ -450,6 +450,7 @@ test("a draft outlives a reload, and one sent without a reply is checked before 
   await user.click((await formOf("Cure Wounds")).getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(2));
   expect(used()[1].useId).toBe(used()[0].useId);
+  expect(requests()[1].requestId).toBe(requests()[0].requestId);
 });
 
 test("a refusal comes back to the form with everything still filled in", async () => {

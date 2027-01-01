@@ -177,20 +177,20 @@ export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
 
   const skipped = damage && !review ? effectSkips(targets, hit, draft.input) : undefined;
   /** Nobody takes anything, so the turn is settled without a hit. */
-  const settleNothing = () => void targets.submit(() => actions.effects.apply(targets.version, { type: "noDamage",
-    dueId: draft.link!.dueId!, recipientIds: skipped!.nobody!.map(({ id }) => id) }));
+  const settleNothing = () => void targets.submit((_, __, key) => actions.effects.apply(targets.version, { type: "noDamage",
+    dueId: draft.link!.dueId!, recipientIds: skipped!.nobody!.map(({ id }) => id) }, key));
 
   function send() {
-    void targets.submit((memberIds, expectedVersion) => {
-      if (damage) return hit?.request ? actions!.hp.reviewDamage(hit.request, targets.version) : Promise.resolve(false);
+    void targets.submit((memberIds, expectedVersion, key) => {
+      if (damage) return hit?.request ? actions!.hp.reviewDamage(hit.request, targets.version, key) : Promise.resolve(false);
       const chosen = memberIds.filter(id => plan!.sent.some(row => row.id === id));
       const value = plan!.amount!;
       switch (action) {
-        case "heal": return actions!.hp.applyBatch(chosen, { type: "heal", actionSource, amount: value });
+        case "heal": return actions!.hp.applyBatch(chosen, { type: "heal", actionSource, amount: value }, key);
         // Worked out on this board, balance by balance, so it is sent for this board.
-        case "setTempHp": return actions!.hp.applyBatch(chosen, { type: "setTempHp", actionSource, tempHp: value, expectedVersion: targets.version });
-        case "correctTempHp": return actions!.hp.applyBatch(chosen, { type: "correctTempHp", actionSource, tempHp: value, expectedVersion });
-        case "setCurrentHp": return actions!.hp.correctHp(plan!.sent.filter(({ id }) => chosen.includes(id)).map(({ id, after, raisedTo }) => ({ id, hp: after, maxHp: raisedTo })), expectedVersion);
+        case "setTempHp": return actions!.hp.applyBatch(chosen, { type: "setTempHp", actionSource, tempHp: value, expectedVersion: targets.version }, key);
+        case "correctTempHp": return actions!.hp.applyBatch(chosen, { type: "correctTempHp", actionSource, tempHp: value, expectedVersion }, key);
+        case "setCurrentHp": return actions!.hp.correctHp(plan!.sent.filter(({ id }) => chosen.includes(id)).map(({ id, after, raisedTo }) => ({ id, hp: after, maxHp: raisedTo })), expectedVersion, key);
       }
     });
   }

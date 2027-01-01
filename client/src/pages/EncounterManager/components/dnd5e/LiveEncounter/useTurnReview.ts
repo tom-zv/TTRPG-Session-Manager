@@ -40,6 +40,9 @@ interface Work {
   from?: Shown;
   /** A player's stored checks are open, and these were there then. */
   saves?: SaveRow[];
+  /** Pending and Before advancing can each have an unanswered request. */
+  saveKey?: symbol;
+  advanceKey?: symbol;
   /** What is on its way, and the checks it answers. */
   sending?: { what: "turn" | "saves"; keys: ReadonlySet<string> };
   /** `given`: the checks it answered. */
@@ -74,8 +77,8 @@ interface Options {
   rows: SaveRow[];
   reminders: PlannedReminder[];
   busy: boolean;
-  advance: (resolutions: SaveResolution[], reminders: ReminderAnswer[]) => Promise<SaveSent>;
-  save: (resolutions: SaveResolution[]) => Promise<SaveSent>;
+  advance: (resolutions: SaveResolution[], reminders: ReminderAnswer[], key: symbol) => Promise<SaveSent>;
+  save: (resolutions: SaveResolution[], key: symbol) => Promise<SaveSent>;
 }
 
 const isDue = (row: SaveRow) => row.prompt.status === "due";
@@ -106,7 +109,7 @@ function follow(work: Work, turn: string, { moves, whose, losses, runId, rows, r
     const ownSaves = work.sending?.what === "saves" ? work.sending.keys : undefined;
     const count = Object.entries(work.answers).filter(([key, given]) => !(key in answers) && isAnswered(given) && !unsure?.has(key) && !ownSaves?.has(key)).length;
     const how = work.sending?.what === "turn" ? "sending" : unsure && work.doubt?.what === "turn" ? "unknown" : "unsent";
-    return { scope: work.scope, runId, turn, moves, whose, losses, open: false, saves: work.saves, answers, lost: 0, choices: {}, sending: work.sending, doubt,
+    return { scope: work.scope, runId, turn, moves, whose, losses, open: false, saves: work.saves, saveKey: work.saveKey, answers, lost: 0, choices: {}, sending: work.sending, doubt,
       problem: work.problem?.what === "saves" ? work.problem : undefined,
       moved: count || how !== "unsent" ? { whose: work.whose, losses: work.losses, count, how } : work.moved };
   }
@@ -152,11 +155,13 @@ export function useTurnReview(options: Options) {
   /** The answers stay for the next time, and so does what is still to be said about them. */
   const leave = () => setWork(latest => ({ ...latest, open: false, saves: undefined }));
 
-  async function send(what: "turn" | "saves", answered: SaveRow[], request: () => Promise<SaveSent>) {
+  async function send(what: "turn" | "saves", answered: SaveRow[], request: (key: symbol) => Promise<SaveSent>) {
     const keys = new Set(answered.map(({ key }) => key));
     const given = answered.filter(row => isAnswered(answerFor(work.answers, row))).map(({ key }) => key);
-    setWork(latest => ({ ...latest, sending: { what, keys }, problem: undefined, moved: undefined, doubt: latest.doubt?.read ? undefined : latest.doubt }));
-    const sent = await request();
+    const field = what === "turn" ? "advanceKey" : "saveKey";
+    const key = work[field] ?? Symbol();
+    setWork(latest => ({ ...latest, [field]: key, sending: { what, keys }, problem: undefined, moved: undefined, doubt: latest.doubt?.read ? undefined : latest.doubt }));
+    const sent = await request(key);
     setWork(latest => {
       const { moved, ...rest } = { ...latest, sending: undefined };
       const over = moved?.how === "sending";
@@ -175,9 +180,9 @@ export function useTurnReview(options: Options) {
 
   function submit(all?: ReminderChoice) {
     if (busy) return;
-    void send("turn", due, () => options.advance(settle(work.answers, due).resolutions, reminders.map(item => ({
+    void send("turn", due, key => options.advance(settle(work.answers, due).resolutions, reminders.map(item => ({
       reminderId: item.reminderId, round: item.round, revision: item.revision,
-      ...((all ?? work.choices[reminderKey(item)]) === "done" && { done: true as const }) }))));
+      ...((all ?? work.choices[reminderKey(item)]) === "done" && { done: true as const }) })), key));
   }
   function save() {
     const { canceled, resolutions, later, invalid } = settle(work.answers, pending);
@@ -185,7 +190,7 @@ export function useTurnReview(options: Options) {
     const all = [...resolutions, ...deferred], ids = new Set(all.map(({ pendingId }) => pendingId));
     if (busy || invalid || !all.length) return;
     // A canceled check goes with the failure before it, and so does an answer it had.
-    void send("saves", pending.filter(({ key, prompt }) => ids.has(prompt.id) || canceled.has(key)), () => options.save(all));
+    void send("saves", pending.filter(({ key, prompt }) => ids.has(prompt.id) || canceled.has(key)), key => options.save(all, key));
   }
 
   const marks: SaveMarks = {
