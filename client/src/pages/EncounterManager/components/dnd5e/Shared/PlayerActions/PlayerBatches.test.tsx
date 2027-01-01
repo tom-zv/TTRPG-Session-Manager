@@ -1120,6 +1120,28 @@ test("a lost hit retries everyone before a missing target refusal allows the rem
   expect(sent()[2].requestId).not.toBe(sent()[0].requestId);
 });
 
+test.each([false, true])("removing a target hidden after reviewing an unanswered hit keeps the retry until the amount changes (edited: %s)", async edited => {
+  const user = await board(true);
+  await open(user, "Damage", ORIN, FIRST);
+  await user.keyboard("5");
+  await sendLoseAndReview(user, () => {
+    patch(ORIN, { currentHp: 0 });
+    patch(FIRST, { currentHp: 15 });
+    snapshot = { ...snapshot, version: 42 };
+  });
+  expect(recipients()).toEqual([[ORIN, "full", 5], [FIRST, "full", 5]]);
+  deliver(hide(ORIN));
+  const remove = await screen.findByRole("button", { name: "Remove unavailable target" });
+  expect(applyButton()).toBeDisabled();
+  await user.click(remove);
+  if (edited) fireEvent.change(amount(), { target: { value: "3" } });
+  await apply(user);
+  expect(sent()).toHaveLength(2);
+  const [original, retry] = sent();
+  expect(retry.requestId === original.requestId).toBe(!edited);
+  expect(recipients()).toEqual(edited ? [[FIRST, "full", 3]] : [[ORIN, "full", 5], [FIRST, "full", 5]]);
+});
+
 test("another amount while a place stands lets nobody into a heal who was skipped", async () => {
   const user = await board();
   await open(user, "Heal", ORIN, FIRST);

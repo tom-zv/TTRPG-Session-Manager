@@ -530,7 +530,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   }
 
   /** Takes one unavailable recipient off a player's draft. Which one it was is never told, only its place. */
-  const removeLost = (index: number) => edit(latest => {
+  const removeLost = (index: number) => change(latest => {
     const left = latest.left?.filter((_, place) => place !== index) ?? [];
     // Taking the last one off is the look at the board that whoever left asked for.
     return singleTarget({ ...latest, dirty: true, blocked: false, ...(left.length ? { left } : { left: undefined, seen }),
