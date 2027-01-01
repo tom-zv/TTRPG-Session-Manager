@@ -1299,7 +1299,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     },
     effect: { duration: minutes(10), ...remind("You and designated creatures pass unharmed. Others that see it are tested on coming within 20 feet or starting there. Crossing makes a Dexterity save per layer. Layers are destroyed one at a time, red to violet; track which remain.") },
     variants: [
-      { name: "Nearby", rules: { duration: minutes(1), ...impose("blinded") } },
+      { name: "Nearby", rules: { reminders: [], duration: minutes(1), ...impose("blinded") } },
       { name: "Indigo", rules: { duration: manual, ...impose("restrained"), ...repeat("con", "end", "manual", "manual"), ...remind("Count successes and failures separately. Three successes end it; three failures turn it Petrified until Greater Restoration or similar.") } },
       { name: "Petrified", rules: { duration: manual, ...impose("petrified"), ...remind("Clear when restored.") } },
       { name: "Violet", rules: { duration: next("source", "start"), ...impose("blinded"), ...remind("At expiry make a Wisdom save. Blindness ends either way; a failure sends it to another plane.") } },

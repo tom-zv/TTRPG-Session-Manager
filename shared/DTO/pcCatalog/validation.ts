@@ -4,7 +4,7 @@ import { PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/
 import { PC_ATTACKS_MAX } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
 import { isPcItemPick } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { isPcFeatureValue, PC_FEATURE_VALUES_MAX } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
-import { PC_ARMOR_FORMULAS, pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { PC_ARMOR_FORMULAS, pcArmorFormula, pcChangeMark, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_UNARMED_RULES } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
@@ -17,7 +17,7 @@ import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import { validateFeatureUses } from "shared/domain/dnd5e/featureUse.js";
-import { validArmorChange, validHitChange, validRollChange } from "shared/domain/dnd5e/statChange.js";
+import { statChangeIssues, validOwnChange } from "shared/domain/dnd5e/statChange.js";
 import { SPELL_CASTING_UNITS, SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
@@ -190,7 +190,12 @@ const metadata = object<PcCatalogMetadata>({
   sizes: optional(list(label)),
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
   hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
-  changes: optional(list(object({ row: (value, path) => validArmorChange(value) || validHitChange(value) || validRollChange(value) ? undefined : issue(path, "Expected a change of Armor Class, a roll or a DC."), branch: optional(branch) }), 1)),
+  changes: optional(list(object({ row: (value, path) => {
+    const [found] = statChangeIssues(value);
+    if (found) return issue([path, found.path].filter(Boolean).join("."), found.message);
+    if (!validOwnChange(value)) return issue(path, "Expected a change of Armor Class, a roll or a DC.");
+    if (pcChangeMark(value).length > PC_LIMITS.label) return issue(path, "This is too long to keep on a sheet. Use fewer limits or a shorter text.");
+  }, branch: optional(branch) }), 1)),
   mediumArmorDexterity: optional(integer(3, 10)),
   armorFormulas: optional(list(object({
     id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),

@@ -120,22 +120,6 @@ export type SpeedChange = { to: "speed"; when?: string } & (
 
 export const isSpeedChange = (row: { kind: string; to?: unknown }): row is SpeedChange => row.to === "speed";
 
-export function validSpeedChange(row: unknown): row is SpeedChange {
-  if (!isRow(row) || row.to !== "speed" || row.when !== undefined && !isText(row.when)) return false;
-  const keys = ["kind", "to", "when"];
-  if (row.kind === "gives") return only(row, ...keys, "mode", "amount", "hover") && MOVEMENTS.some(mode => mode === row.mode)
-    && (row.hover === undefined || row.mode === "fly" && row.hover === true)
-    && (whole(row.amount, 0, 1000) || row.amount === "walk" || row.amount === "walk x2");
-  if (row.only !== undefined && !(isRow(row.only) && only(row.only, "modes") && someOf(MOVEMENTS, row.only.modes))) return false;
-  keys.push("only");
-  if (row.kind === "times") return only(row, ...keys, "by", "while") && oneOf(["stunned"], row.while) && (row.by === 2 || row.by === 0.5);
-  if (row.kind === "atMost") return only(row, ...keys, "amount", "while") && whole(row.amount, 0, 1000) && oneOf(["charmed", "stunned"], row.while);
-  const feet = (n: unknown) => whole(n, -1000, 1000) && n !== 0;
-  const a = row.amount;
-  return row.kind === "add" && only(row, ...keys, "amount") && (feet(a) || isRow(a)
-    && ("ask" in a && validAmount(a) || a.by === "slot" && validHitAmount(a, feet)));
-}
-
 export function speedChangeText(row: SpeedChange): string {
   const label = row.kind === "gives" ? row.mode : row.only?.modes.join("/");
   const name = label ? capitalize(label) + " speed" : "Speed";
@@ -171,25 +155,33 @@ const oneOf = (values: readonly unknown[], value: unknown) => value === undefine
 const someOf = (values: readonly unknown[], list: unknown, min = 1) => Array.isArray(list) && list.length >= min
   && new Set(list).size === list.length && list.every(value => values.includes(value));
 
+/** What is wrong with a row, by the field that holds it ("amount", "only.skills"). "" is the row itself. */
+export type ChangeIssue = { path: string; message: string };
+type Check = [ok: boolean, path: string, message: string];
+const failed = (...checks: Check[]): ChangeIssue[] => checks.flatMap(([ok, path, message]) => ok ? [] : [{ path, message }]);
+
+const fits = (row: Row, ...keys: string[]): Check => [only(row, "kind", "to", ...keys), "", "It holds something that this change does not have."];
+const judged = ({ when }: Row): Check => [when === undefined || isText(when), "when", `Say when in at most ${STAT_CHANGE_LIMITS.text} characters, without “|”.`];
+const near = ({ reach }: Row): Check => [reach === undefined || whole(reach, 1, 1000), "reach", "Enter a distance from 1 to 1000 feet."];
+const sameKind = (row: Row, ...kinds: string[]): Check => [kinds.some(kind => kind === row.kind), "kind", "Choose what it does to that number."];
+
+/** What to say about an amount that is refused. */
+function amountIssue(ok: boolean, amount: unknown, numbers: string): Check {
+  const message = !isRow(amount) ? numbers
+    : "ask" in amount ? `Name the number that is asked for, in at most ${STAT_CHANGE_LIMITS.text} characters, without “|”.`
+    : "by" in amount ? "Give each level once, lowest first, with an amount beside it."
+    : "count" in amount ? `Enter up to ${STAT_CHANGE_LIMITS.dice} dice of 4, 6, 8, 10, 12 or 20 sides.`
+    : "Choose a number that this change can use.";
+  return [ok, "amount", message];
+}
+const between = (min: number, max: number) => `Enter a whole number from ${min < 0 ? `−${-min}` : min} to ${max}${min < 0 ? ", but not 0" : ""}.`;
+const NUMBER_TEXT = between(-STAT_CHANGE_LIMITS.amount, STAT_CHANGE_LIMITS.amount), NUMBER_OR_DICE = NUMBER_TEXT.replace(".", ", or dice such as 1d4.");
+
 function validAmount(value: unknown, numbers = NUMBERS): boolean {
   if (!isRow(value)) return whole(value, -STAT_CHANGE_LIMITS.amount, STAT_CHANGE_LIMITS.amount) && value !== 0;
   if ("ask" in value) return only(value, "ask", "subtract") && isText(value.ask) && oneOf([true], value.subtract);
   return only(value, "of", "times", "atLeast") && numbers.includes(value.of) && oneOf([1], value.atLeast)
     && (value.times === undefined || value.times === 0.5 || whole(value.times, 2, STAT_CHANGE_LIMITS.times));
-}
-
-export function validArmorChange(row: unknown): row is ArmorChange {
-  if (!isRow(row) || row.to !== "ac" || !oneOf(WORN_NEEDS, row.needs)) return false;
-  switch (row.kind) {
-    case "add": return only(row, "kind", "to", "amount", "needs", "when", "group", "reach") && (row.reach === undefined || whole(row.reach, 1, 1000)) && validAmount(row.amount)
-      && (row.when === undefined || isText(row.when)) && oneOf(["cover"], row.group);
-    case "base": return only(row, "kind", "to", "base", "abilities", "dexCap", "needs") && whole(row.base, 0, STAT_CHANGE_LIMITS.base)
-      && Array.isArray(row.abilities) && new Set(row.abilities).size === row.abilities.length
-      && row.abilities.every(ability => ABILITIES.some(known => known === ability))
-      && (row.dexCap === undefined || row.abilities.length > 0 && whole(row.dexCap, 1, STAT_CHANGE_LIMITS.amount));
-    case "atLeast": return only(row, "kind", "to", "amount") && whole(row.amount, 1, STAT_CHANGE_LIMITS.base);
-    default: return false;
-  }
 }
 
 const validDice = (value: unknown) => isRow(value) && only(value, "count", "sides") && value.count !== 0
@@ -209,65 +201,113 @@ function validHitAmount(value: unknown, points?: (value: unknown) => boolean): b
   });
 }
 
-export function validHitChange(row: unknown): row is HitChange {
-  if (!isRow(row) || row.kind !== "add" || !only(row, "kind", "to", "amount", "type", "types", "only", "when", "of")) return false;
-  const damage = row.to === "damage", limits = row.only;
-  if (!damage && (row.to !== "attack" || row.type !== undefined || row.types !== undefined)) return false;
-  return validHitAmount(row.amount) && oneOf(DAMAGE_TYPE_NAMES, row.type)
-    && (row.types === undefined || row.type === undefined && someOf(DAMAGE_TYPE_NAMES, row.types, 2))
-    && (row.when === undefined || isText(row.when)) && oneOf(["caster"], row.of)
-    && (limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "with", "abilities", "reach", ...damage ? ["types"] : [])
-      && (!("with" in limits) || someOf(["this", ...ATTACK_KINDS], limits.with)) && (!("abilities" in limits) || someOf(ABILITIES, limits.abilities)) && (!("reach" in limits) || limits.reach === "melee")
-      && (!("types" in limits) || someOf(DAMAGE_TYPE_NAMES, limits.types)));
+function speedIssues(row: Row): ChangeIssue[] {
+  const { kind, amount, mode, only: limits } = row, feet = (n: unknown) => whole(n, -1000, 1000) && n !== 0;
+  const scope: Check = [limits === undefined || isRow(limits) && only(limits, "modes") && someOf(MOVEMENTS, limits.modes), "only.modes", "Choose the movements it is for."];
+  const wrong = (...conditions: string[]): Check => [oneOf(conditions, row.while), "while", "This condition does not fit here."];
+  switch (kind) {
+    case "gives": return failed(fits(row, "when", "mode", "amount", "hover"), judged(row), [MOVEMENTS.some(known => known === mode), "mode", "Choose a movement."],
+      [row.hover === undefined || mode === "fly" && row.hover === true, "hover", "Only a flying speed can hover."],
+      [whole(amount, 0, 1000) || amount === "walk" || amount === "walk x2", "amount", between(0, 1000)]);
+    case "times": return failed(fits(row, "when", "only", "by", "while"), judged(row), scope, wrong("stunned"), [row.by === 2 || row.by === 0.5, "by", "A speed is doubled or halved."]);
+    case "atMost": return failed(fits(row, "when", "only", "amount", "while"), judged(row), scope, wrong("charmed", "stunned"), [whole(amount, 0, 1000), "amount", between(0, 1000)]);
+    case "add": return failed(fits(row, "when", "only", "amount"), judged(row), scope,
+      amountIssue(feet(amount) || isRow(amount) && ("ask" in amount && validAmount(amount) || amount.by === "slot" && validHitAmount(amount, feet)), amount, between(-1000, 1000)));
+    default: return failed(sameKind(row));
+  }
 }
 
-export function validRollChange(row: unknown): row is RollChange {
-  if (!isRow(row) || row.kind !== "add" || !ROLL_STATS.some(to => row.to === to)
-    || !only(row, "kind", "to", "amount", "only", "rank", "perAttuned", "positive", "reach", "group", "when", "rule")) return false;
-  const { to, amount, only: limits, rank, reach, group, when, rule } = row;
-  if (!validHitAmount(amount) || to === "dc" && !validAmount(amount)) return false;
-  if (rank !== undefined && (!oneOf(["full", "halfUp", "halfDown"], rank) || !isRow(amount) || amount.of !== "proficiency" || !only(amount, "of")
-    || to !== "check" && to !== "initiative" || when !== undefined || reach !== undefined)) return false;
-  if (reach !== undefined && !whole(reach, 1, 1000) || group !== undefined && (to !== "save" || group !== "cover")
-    || when !== undefined && !isText(when) || rule !== undefined && !isText(rule)
-    || row.perAttuned !== undefined && (row.perAttuned !== true || typeof amount !== "number")
-    || row.positive !== undefined && (row.positive !== true || !isRow(amount) || !("of" in amount))) return false;
-  if (limits === undefined) return true;
-  if (!isRow(limits) || !Object.keys(limits).length || !only(limits, "abilities", "skills", "picked", "purpose", "proficient")) return false;
-  const { abilities, skills, picked, purpose, proficient } = limits;
-  return (abilities === undefined || someOf(ABILITIES, abilities))
-    && (skills === undefined || to === "check" && someOf(ROLL_SKILLS, skills))
-    && (picked === undefined || to === "check" && skills === undefined && isText(picked))
-    && (proficient === undefined || to === "check" && skills !== undefined && proficient === true && isRow(amount) && amount.of === "proficiency")
-    && oneOf(to === "save" ? ["concentration", "death"] : to === "check" ? ["passive"] : to === "dc" ? ["spell", "monk", "druid"] : [], purpose);
+function armorIssues(row: Row): ChangeIssue[] {
+  const worn: Check = [oneOf(WORN_NEEDS, row.needs), "needs", "Choose what must be worn."], { base, abilities, dexCap } = row;
+  switch (row.kind) {
+    case "add": return failed(fits(row, "amount", "needs", "when", "group", "reach"), amountIssue(validAmount(row.amount), row.amount, NUMBER_TEXT), worn, near(row), judged(row),
+      [oneOf(["cover"], row.group), "group", "Cover is the only group."]);
+    case "base": return failed(fits(row, "base", "abilities", "dexCap", "needs"), [whole(base, 0, STAT_CHANGE_LIMITS.base), "base", between(0, STAT_CHANGE_LIMITS.base)], worn,
+      [Array.isArray(abilities) && someOf(ABILITIES, abilities, 0), "abilities", "Choose the abilities that add to it."],
+      [dexCap === undefined || Array.isArray(abilities) && abilities.length > 0 && whole(dexCap, 1, STAT_CHANGE_LIMITS.amount), "dexCap", between(1, STAT_CHANGE_LIMITS.amount)]);
+    case "atLeast": return failed(fits(row, "amount"), [whole(row.amount, 1, STAT_CHANGE_LIMITS.base), "amount", between(1, STAT_CHANGE_LIMITS.base)]);
+    default: return failed(sameKind(row));
+  }
 }
 
-export function validHitPointChange(row: unknown): row is HitPointChange {
-  if (!isRow(row) || row.kind !== "add" || row.to !== "hpMax" || !only(row, "kind", "to", "amount", "current") || !oneOf([true], row.current)) return false;
-  const { amount } = row, points = (value: unknown) => whole(value, 1, STAT_CHANGE_LIMITS.hitPoints);
-  if (!isRow(amount)) return points(amount);
-  if ("ask" in amount) return only(amount, "ask") && isText(amount.ask);
-  if ("of" in amount) return only(amount, "of") && amount.of === "level";
-  return "by" in amount && validHitAmount(amount, points);
+const ONLY = "Choose at least one, each once.";
+
+function hitIssues(row: Row): ChangeIssue[] {
+  const damage = row.to === "damage", limits = row.only, held = isRow(limits) ? limits : {};
+  return failed(sameKind(row, "add"), fits(row, "amount", "only", "when", "of", ...damage ? ["type", "types"] : []),
+    amountIssue(validHitAmount(row.amount), row.amount, NUMBER_OR_DICE), judged(row),
+    [oneOf(DAMAGE_TYPE_NAMES, row.type), "type", "Choose a damage type."],
+    [row.types === undefined || row.type === undefined && someOf(DAMAGE_TYPE_NAMES, row.types, 2), "types", "Choose two damage types or more, each once."],
+    [oneOf(["caster"], row.of), "of", "It counts for its bearer or for whoever put it there."],
+    [limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "with", "abilities", "reach", ...damage ? ["types"] : []), "only", "This limit does not fit here."],
+    [!("with" in held) || someOf(["this", ...ATTACK_KINDS], held.with), "only.with", ONLY],
+    [!("abilities" in held) || someOf(ABILITIES, held.abilities), "only.abilities", ONLY],
+    [!("reach" in held) || held.reach === "melee", "only.reach", "Only a melee attack can be asked for."],
+    [!("types" in held) || someOf(DAMAGE_TYPE_NAMES, held.types), "only.types", ONLY]);
 }
 
-function validDefense(row: unknown): row is DefenseChange {
-  if (!isRow(row) || row.kind !== "defense" || !only(row, "kind", "mode", "value")) return false;
-  const { mode, value } = row;
-  if (!DEFENSE_MODES.some(known => known === mode)) return false;
-  return mode === "conditionImmune" ? isStandardCondition(value) : DAMAGE_TYPE_NAMES.some(type => type === value);
+function rollIssues(row: Row): ChangeIssue[] {
+  const { to, amount, only: limits, rank, reach, group, when, rule } = row, held = isRow(limits) ? limits : {};
+  const { abilities, skills, picked, purpose, proficient } = held, number = isRow(amount) ? amount : {};
+  const purposes = to === "save" ? ["concentration", "death"] : to === "check" ? ["passive"] : to === "dc" ? ["spell", "monk", "druid"] : [];
+  return failed(sameKind(row, "add"), fits(row, "amount", "only", "rank", "perAttuned", "positive", "reach", "group", "when", "rule"),
+    amountIssue(to === "dc" ? validAmount(amount) : validHitAmount(amount), amount, to === "dc" ? NUMBER_TEXT : NUMBER_OR_DICE), near(row), judged(row),
+    [rank === undefined || oneOf(["full", "halfUp", "halfDown"], rank) && number.of === "proficiency" && only(number, "of") && (to === "check" || to === "initiative")
+      && when === undefined && reach === undefined, "rank", "A training grant is the Proficiency Bonus, without a condition or a distance."],
+    [group === undefined || to === "save" && group === "cover", "group", "Only saves have cover."],
+    [rule === undefined || isText(rule), "rule", "Name the rule that it shares."],
+    [row.perAttuned === undefined || row.perAttuned === true && typeof amount === "number", "perAttuned", "Only a plain number counts for each attuned item."],
+    [row.positive === undefined || row.positive === true && "of" in number, "positive", "Only a number of the character can be kept above 0."],
+    [limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "abilities", "skills", "picked", "purpose", "proficient"), "only", "This limit does not fit here."],
+    [abilities === undefined || someOf(ABILITIES, abilities), "only.abilities", ONLY],
+    [skills === undefined || to === "check" && someOf(ROLL_SKILLS, skills), "only.skills", ONLY],
+    [picked === undefined || to === "check" && skills === undefined && isText(picked), "only.picked", "This skill choice does not fit here."],
+    [proficient === undefined || to === "check" && skills !== undefined && proficient === true && number.of === "proficiency", "only.proficient", "It needs a skill and the Proficiency Bonus."],
+    [oneOf(purposes, purpose), "only.purpose", "This kind of roll does not fit here."]);
+}
+
+function hitPointIssues(row: Row): ChangeIssue[] {
+  const { amount, current } = row, points = (value: unknown) => whole(value, 1, STAT_CHANGE_LIMITS.hitPoints);
+  const ok = !isRow(amount) ? points(amount) : "ask" in amount ? only(amount, "ask") && isText(amount.ask)
+    : "of" in amount ? only(amount, "of") && amount.of === "level" : "by" in amount && validHitAmount(amount, points);
+  return failed(sameKind(row, "add"), fits(row, "amount", "current"), amountIssue(ok, amount, between(1, STAT_CHANGE_LIMITS.hitPoints)),
+    [oneOf([true], current), "current", "Current Hit Points rise with it or not."]);
+}
+
+function defenseIssues(row: Row): ChangeIssue[] {
+  const { mode, value } = row, condition = mode === "conditionImmune";
+  return failed([only(row, "kind", "mode", "value"), "", "A defense has no other limits."], [DEFENSE_MODES.some(known => known === mode), "mode", "Choose a defense."],
+    [condition ? isStandardCondition(value) : DAMAGE_TYPE_NAMES.some(type => type === value), "value", condition ? "Choose a condition." : "Choose a damage type."]);
+}
+
+/** Every reason that a row is refused, or none. The one set of rules for effects, items, features and what is typed on the board. */
+export function statChangeIssues(row: unknown): ChangeIssue[] {
+  if (!isRow(row)) return failed([false, "", "Expected a change."]);
+  if (row.kind === "defense") return defenseIssues(row);
+  switch (row.to) {
+    case "speed": return speedIssues(row);
+    case "ac": return armorIssues(row);
+    case "attack":
+    case "damage": return hitIssues(row);
+    case "hpMax": return hitPointIssues(row);
+    default: return ROLL_STATS.some(to => to === row.to) ? rollIssues(row) : failed([false, "to", "Choose what it changes."]);
+  }
+}
+const isStatChange = (row: unknown): row is StatChange => !statChangeIssues(row).length;
+/** The rows that a feature has of its own. Its Hit Points, speeds and defenses have fields of their own. */
+export type OwnChange = ArmorChange | HitChange | RollChange;
+export const validOwnChange = (row: unknown): row is OwnChange => isStatChange(row) && (isArmorChange(row) || isHitChange(row) || isRollChange(row));
+
+const sameRow = (row: StatChange) => isDefenseChange(row) ? `${row.mode}:${row.value}` : JSON.stringify(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
+/** The place of the first row that an earlier one already says. */
+export function repeatedChange(rows: readonly StatChange[]): number | undefined {
+  const keys = rows.map(sameRow), at = keys.findIndex((key, index) => keys.indexOf(key) < index);
+  return at < 0 ? undefined : at;
 }
 
 /** Known rows, each once. Defenses name the built-in damage types and conditions. */
-export function validStatChanges(input: unknown): input is StatChange[] {
-  if (!Array.isArray(input)) return false;
-  const seen = new Set<string>();
-  return Array.from(input as unknown[]).every(row => {
-    if (!validSpeedChange(row) && !validDefense(row) && !validArmorChange(row) && !validHitChange(row) && !validRollChange(row) && !validHitPointChange(row)) return false;
-    const key = isDefenseChange(row) ? `${row.mode}:${row.value}` : JSON.stringify(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
-    return !seen.has(key) && !!seen.add(key);
-  });
-}
+export const validStatChanges = (input: unknown): input is StatChange[] =>
+  Array.isArray(input) && Array.from(input as unknown[]).every(isStatChange) && repeatedChange(input) === undefined;
 
 const WORDS: Record<DefenseChange["mode"], string> = {
   resist: "Resistance to", immune: "Immunity to", vulnerable: "Vulnerability to", conditionImmune: "Immunity to",

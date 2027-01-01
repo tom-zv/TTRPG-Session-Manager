@@ -1,7 +1,8 @@
 import type { SpellRef } from "./spell.js";
 import { validateItemUses, type ItemUse } from "./itemUse.js";
 import {
-  DEFENSE_MODES, STAT_CHANGE_LIMITS, validSpeedChange, type SpeedChange, validArmorChange, validHitChange, validHitPointChange, validRollChange, type HitPointChange, type RollChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
+  DEFENSE_MODES, isHitPointChange, isSpeedChange, statChangeIssues,
+  type ArmorChange, type DefenseChange, type HitChange, type HitPointChange, type RollChange, type SpeedChange, type StatChange,
 } from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
@@ -137,6 +138,9 @@ export interface ItemWielder { classes: string[]; alignment: ItemWielderAlignmen
 /** `requires` defaults to `attuned` on an item that requires attunement, else to `equipped`. */
 export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder };
 export type ItemEffectKind = ItemEffect["kind"];
+/** Every field of a row that changes a number. Anything else that is sent along is dropped. */
+const CHANGE_FIELDS = ["kind", "to", "amount", "base", "abilities", "dexCap", "mode", "by", "needs", "only", "type", "types", "rank", "perAttuned", "positive", "reach", "group", "rule", "of", "hover", "current", "while", "when"] as const;
+
 export const ITEM_EFFECT_KINDS = [
   "add", "base", "atLeast", "abilityScore", "defense", "gives", "times", "atMost", "spell",
 ] as const satisfies readonly ItemEffectKind[];
@@ -640,68 +644,28 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
     }
     return kind && { kind };
   };
+  /** A row that changes a number, by the same rules as anywhere else. What an item cannot count is refused. */
+  const readChange = (entry: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
+    const when = typeof entry.when === "string" ? entry.when.trim() : entry.when;
+    const row = Object.fromEntries(CHANGE_FIELDS.map(key => [key, key === "when" ? when : entry[key]]).filter(([, value]) => !isAbsent(value) && value !== ""));
+    const issues = statChangeIssues(row);
+    for (const { path, message } of issues) issue(path ? prefix + path : prefix.slice(0, -1), message);
+    if (issues.length) return undefined;
+    const change = row as unknown as Exclude<StatChange, DefenseChange>, amount = "amount" in change ? change.amount : undefined;
+    const counts = isSpeedChange(change) ? !("while" in change) && typeof amount !== "object"
+      : !isHitPointChange(change) || typeof amount !== "object" || "of" in amount;
+    if (counts) return change;
+    issue(`${prefix}amount`, "An item gives a number here that is always the same.");
+    return undefined;
+  };
   // Undefined after an issue.
   const readRule = (entry: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
     const bonusLimit = ITEM_LIMITS.bonus;
-    const needs = () => isAbsent(entry.needs) ? undefined : choice(entry, "needs", "What must be worn", WORN_NEEDS, prefix);
-    const armorChange = (row: ArmorChange, path: string) => {
-      const change = dropUndefined(row);
-      if (validArmorChange(change)) return change;
-      issue(path, "This is no change of Armor Class.");
-      return undefined;
-    };
     const kind = choice(entry, "kind", "Effect", ITEM_EFFECT_KINDS, prefix);
-    if (entry.to === "speed" || kind === "gives" || kind === "times" || kind === "atMost") {
-      const row = { ...entry };
-      delete row.requires;
-      delete row.wielder;
-      if (validSpeedChange(row) && !(row.kind === "add" && typeof row.amount !== "number") && !((row.kind === "atMost" || row.kind === "times") && row.while)) return row;
-      issue(prefix + "amount", "Choose a movement and a valid speed in feet.");
-      return undefined;
-    }
+    if (kind && kind !== "abilityScore" && kind !== "defense" && kind !== "spell") return readChange(entry, prefix);
     switch (kind) {
       case undefined:
         return undefined;
-      case "add": {
-        const to = choice(entry, "to", "What it changes", ["ac", "attack", "damage", "save", "check", "dc", "initiative", "hpMax"], prefix);
-        if (to === "hpMax") {
-          const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Hit Points", 1, STAT_CHANGE_LIMITS.hitPoints, prefix);
-          const change = { kind, to, amount };
-          if (validHitPointChange(change) && !(typeof change.amount === "object" && !("of" in change.amount))) return change;
-          if (amount !== undefined) issue(`${prefix}amount`, "This is no change of the Hit Point maximum.");
-          return undefined;
-        }
-        if (to === "save" || to === "check" || to === "dc" || to === "initiative") {
-          const { only, group, reach, positive, rule } = entry;
-          const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Bonus", -bonusLimit, bonusLimit, prefix);
-          const change = dropUndefined({ kind, to, amount, only, group, reach, positive, rule, when: text(entry, "when", "Condition", STAT_CHANGE_LIMITS.text, false, prefix) });
-          if (validRollChange(change)) return change;
-          if (amount !== undefined) issue(`${prefix}amount`, "Expected a change to a roll or DC.");
-          return undefined;
-        }
-        if (to === "attack" || to === "damage") {
-          const { type, types, only, of } = entry;
-          const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount : required(entry, "amount", "Bonus", -bonusLimit, bonusLimit, prefix);
-          const change = dropUndefined({ kind, to, amount, type, types, only, when: text(entry, "when", "Condition", STAT_CHANGE_LIMITS.text, false, prefix), of });
-          if (amount !== undefined && !validHitChange(change)) issue(`${prefix}amount`, "This is no change of an attack or its damage.");
-          return validHitChange(change) ? change : undefined;
-        }
-        const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount as ChangeAmount
-          : required(entry, "amount", "Armor Class bonus", -bonusLimit, bonusLimit, prefix);
-        const when = text(entry, "when", "Condition", STAT_CHANGE_LIMITS.text, false, prefix);
-        return amount === undefined ? undefined : armorChange({ kind, to: "ac", amount, needs: needs(), when, group: entry.group as "cover" | undefined }, `${prefix}amount`);
-      }
-      case "base": {
-        choice(entry, "to", "What it changes", ["ac"], prefix);
-        const base = required(entry, "base", "Armor Class", 0, ITEM_LIMITS.armorClass, prefix);
-        const dexCap = whole(entry, "dexCap", "Maximum Dexterity bonus", 1, bonusLimit, prefix);
-        return base === undefined ? undefined : armorChange({ kind, to: "ac", base, abilities: entry.abilities as ArmorBase["abilities"], dexCap, needs: needs() }, `${prefix}abilities`);
-      }
-      case "atLeast": {
-        choice(entry, "to", "What it changes", ["ac"], prefix);
-        const amount = required(entry, "amount", "Armor Class", 1, ITEM_LIMITS.armorClass, prefix);
-        return amount === undefined ? undefined : { kind, to: "ac", amount };
-      }
       case "abilityScore": {
         const ability = choice(entry, "ability", "Ability", ["str", "dex", "con", "int", "wis", "cha"], prefix);
         const mode = choice(entry, "mode", "Ability score effect", ["set", "bonus"], prefix);

@@ -8,7 +8,7 @@ import { once } from "shared/domain/dnd5e/reasons.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { pcItemPicks } from "./pcItemPicks.js";
 import { itemAbilityScore, itemCopies, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
-import { isHitPointChange, validArmorChange, validHitChange, validRollChange, type RollChange, type ArmorChange, type HitChange } from "shared/domain/dnd5e/statChange.js";
+import { isHitPointChange, validOwnChange, type OwnChange } from "shared/domain/dnd5e/statChange.js";
 import { PC_XP_THRESHOLDS, pcOwesRoll, pcTotalLevel } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
@@ -50,7 +50,7 @@ type SizeByLevel = NonNullable<PcCatalogMetadata["sizeByLevel"]>;
 export const PC_VITAL_BONUS_MAX = 100;
 
 /** What an option can change about whoever holds it. */
-export type PcOwnChange = ArmorChange | HitChange | RollChange;
+export type PcOwnChange = OwnChange;
 
 interface EffectOwner {
   origin: PcOrigin;
@@ -103,7 +103,7 @@ export const pcChangeMark = ({ kind, to, ...rest }: PcOwnChange): string => PC_C
 export function pcMarkedChange(mark: string): PcOwnChange | undefined {
   try {
     const row: unknown = JSON.parse(mark.slice(PC_CHANGE_MARK.length));
-    return validArmorChange(row) || validHitChange(row) || validRollChange(row) ? row : undefined;
+    return validOwnChange(row) ? row : undefined;
   } catch {
     return undefined;
   }

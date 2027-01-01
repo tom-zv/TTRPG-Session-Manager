@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
+import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { SPELL_RULES } from "./spellRules.js";
 import { castSpell } from "../../../../tests/fixtures/bookSpells.js";
 
@@ -183,4 +184,13 @@ test("a slot decides what a spell adds, and the result holds plain numbers and d
   expect(rows("Conjure Minor Elementals", 6)).toEqual(["Damage +4d8 Acid, Cold, Fire, or Lightning, against a creature within 15 feet"]);
   // A success leaves the weaker part, which takes nothing off damage.
   expect(rows("Ray of Enfeeblement", 2, "initial-success")).toEqual([]);
+});
+
+test.each([
+  ["XPHB", "Prismatic Wall", ["Nearby"]], ["FTD", "Nathair's Mischief", ["Charmed", "Blinded"]], ["XGE", "Wall of Light", ["Blinded"]],
+  ["FRHoF", "Cacophonic Shield", ["Deafened"]], ["FRHoF", "Doomtide", ["Shaken"]], ["AU", "Lightning Ring", ["Deafened"]],
+])("%s %s does not remind its victims of what the caster does", (source, name, variants) => {
+  const rules = source === "XPHB" ? SPELL_RULES[name] : OTHER_SPELL_RULES[source][name];
+  expect(rules?.effect?.reminders).toHaveLength(1);
+  for (const variant of variants) expect(rules?.variants?.find(entry => entry.name === variant)?.rules.reminders).toEqual([]);
 });

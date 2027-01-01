@@ -1,6 +1,6 @@
 import type { FighterUse } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
-import type { ArmorChange, HitChange, RollChange } from "shared/domain/dnd5e/statChange.js";
+import type { OwnChange } from "shared/domain/dnd5e/statChange.js";
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
@@ -493,7 +493,7 @@ export interface PcCatalogMetadata {
   hitPointBonus?: { by: "level" | "class" | "flat"; amount: number };
   armorFormulas?: PcArmorFormula[];
   /** What it changes about whoever has it, always or with one answer. */
-  changes?: { row: ArmorChange | HitChange | RollChange; branch?: PcCatalogBranch }[];
+  changes?: { row: OwnChange; branch?: PcCatalogBranch }[];
   /** The most Dexterity medium armor adds. */
   mediumArmorDexterity?: number;
   speeds?: Record<string, number>;

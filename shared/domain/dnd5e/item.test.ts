@@ -236,6 +236,22 @@ describe('item effects', () => {
     expect(withEffects([])).toMatchObject({ ok: true, value: { details: { effects: [] } } });
   });
 
+  test('a row keeps every field that another owner of rows has', () => {
+    const effects = [
+      { kind: 'add', to: 'ac', amount: 1, reach: 10 }, { kind: 'add', to: 'check', amount: 1, perAttuned: true },
+      { kind: 'add', to: 'initiative', amount: { of: 'proficiency' }, rank: 'full' }, { kind: 'add', to: 'hpMax', amount: 5, current: true },
+    ];
+    const result = withEffects(effects);
+    expect(result.ok && result.value.details.effects).toEqual(effects);
+  });
+
+  test('an item gives no number that somebody has to type or that grows with a slot', () => {
+    for (const row of [{ to: 'speed', amount: { ask: 'the roll' } }, { to: 'hpMax', amount: { ask: 'the roll' } }, { to: 'hpMax', amount: { by: 'slot', steps: [[1, 5]] } }]) {
+      const result = withEffects([{ kind: 'add', ...row }]);
+      expect(result.ok ? [] : result.issues.map(issue => issue.path)).toEqual(['details.effects.0.amount']);
+    }
+  });
+
   test('a problem names the field of the effect it is in', () => {
     const result = withEffects([
       { kind: 'curse' }, { kind: 'add', to: 'ac' }, { kind: 'add', to: 'attack', only: { with: ['this'] } }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },

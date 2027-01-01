@@ -514,7 +514,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(10), ...remind("Blocks sight but not movement. Bright Light 120 feet, Dim 120 more. An action fires a beam at a creature within 60 feet of the wall and shortens it by 10 feet, hit or miss; at 0 feet the spell ends.") },
       variants: [
-        { name: "Blinded", rules: { duration: minutes(1), ...own, ...impose("blinded"), ...repeat("con") } },
+        { name: "Blinded", rules: { reminders: [], duration: minutes(1), ...own, ...impose("blinded"), ...repeat("con") } },
       ],
     },
     "Wall of Sand": {
@@ -824,8 +824,8 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(1), ...remind("At each of your turn starts move the cube up to 10 feet and roll again.") },
       variants: [
-        { name: "Charmed", rules: { duration: next("source", "start"), ...own, ...impose("charmed") } },
-        { name: "Blinded", rules: { duration: next("source", "start"), ...own, ...impose("blinded") } },
+        { name: "Charmed", rules: { reminders: [], duration: next("source", "start"), ...own, ...impose("charmed") } },
+        { name: "Blinded", rules: { reminders: [], duration: next("source", "start"), ...own, ...impose("blinded") } },
         { name: "Giggling", rules: { duration: next("source", "start"), ...own, ...impose("incapacitated"), ...remind("Spends all its movement in a random direction.") } },
       ],
       note: "Roll 1d4 and fill in that one: 1 Wisdom save or Charmed, 2 Dexterity save or Blinded, 3 Wisdom save or giggling, 4 Difficult Terrain without a save.",
@@ -960,7 +960,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Cacophonic Shield": {
       effect: { duration: minutes(10), ...defend({ resist: ["thunder"] }), ...remind("10 feet around you; designated creatures are unaffected and others are tested at most once per turn, also when it moves onto them. Ranged attack rolls against you have Disadvantage.") },
       variants: [
-        { name: "Deafened", rules: { duration: next("source", "start"), ...own, ...defend(), ...impose("deafened") } },
+        { name: "Deafened", rules: { reminders: [], duration: next("source", "start"), ...own, ...defend(), ...impose("deafened") } },
       ],
     },
     "Conjure Constructs": {
@@ -1012,7 +1012,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(1), ...remind("20-foot radius of magical Darkness. At your turn start it moves 10 feet away from you. A creature is tested at most once per turn, also when it moves onto them. Strong wind ends it. As a Circle spell it lasts until dispelled, without Concentration.") },
       variants: [
-        { name: "Shaken", rules: { duration: next("target", "end"), ...own, ...change(rollBonus("save", "-1d6")) } },
+        { name: "Shaken", rules: { reminders: [], duration: next("target", "end"), ...own, ...change(rollBonus("save", "-1d6")) } },
       ],
     },
     "Elminster's Effulgent Spheres": {
@@ -1231,7 +1231,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(10), ...remind("10 feet around you; you choose who is tested, also when it moves onto them. A Magic action sends a 60-foot line.") },
       variants: [
-        { name: "Deafened", rules: { duration: minutes(1), ...own, ...impose("deafened") } },
+        { name: "Deafened", rules: { reminders: [], duration: minutes(1), ...own, ...impose("deafened") } },
       ],
     },
     "Negative Energy Flood": {
