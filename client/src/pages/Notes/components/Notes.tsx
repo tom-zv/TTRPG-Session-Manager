@@ -368,16 +368,18 @@ export const Notes: FC = () => {
   const pane = getActivePane(workspace.state);
   const selectedPath = workspace.activePath;
   const tree = useNoteTree({ enabled });
-  // Records belong to one account and vault; without a readable vault id they stay untouched.
-  const vaultId = tree.isError ? null : tree.data?.vaultId ?? null;
+  // A failed refresh retains the last successful tree. Only browser copies can use its id.
+  const lastVaultId = tree.data?.vaultId ?? null;
+  const vaultId = tree.isError ? null : lastVaultId;
   const [vaultView, setVaultView] = useState<VaultView | null>(null);
   const closeView = () => setVaultView(null);
   /** The More menu, or the button that takes its place while the vault cannot be read. */
   const moreButtonRef = useRef<HTMLButtonElement>(null);
-  const recoveryScope = useMemo<DraftRecoveryScope | null>(
-    () => (isGm && accountId !== null && vaultId ? { accountId, vaultId } : null),
-    [accountId, isGm, vaultId],
+  const checkpointScope = useMemo<DraftRecoveryScope | null>(
+    () => (isGm && accountId !== null && lastVaultId ? { accountId, vaultId: lastVaultId } : null),
+    [accountId, isGm, lastVaultId],
   );
+  const recoveryScope = tree.isError ? null : checkpointScope;
   /** The account and vault the state on the screen was made for. */
   const [owner, setOwner] = useState<DraftRecoveryScope | null>(null);
   const isOwn = owner !== null && owner.accountId === recoveryScope?.accountId && owner.vaultId === recoveryScope.vaultId;
@@ -398,7 +400,7 @@ export const Notes: FC = () => {
     subscribeToSessions,
     () => [...tabSessions.values()].some(session => session.getSnapshot().edit !== null),
   );
-  const recovery = useDraftRecovery(recoveryController, { scope: recoveryScope, tabSessions });
+  const recovery = useDraftRecovery(recoveryController, { scope: checkpointScope, currentVaultId: vaultId, tabSessions });
   const saving = useAutosave({
     tabSessions,
     shownTabIds: enabled ? panes.flatMap(({ activeTabId }) => activeTabId ?? []) : [],
@@ -1047,6 +1049,7 @@ export const Notes: FC = () => {
             )}
           >
             <p className={styles.error} role="alert">{tree.error.message}</p>
+            <p>Drafts kept in this browser stay here. When the same vault is available again, choose Retry to recover them.</p>
           </EmptyState>
         </div>
       </div>,

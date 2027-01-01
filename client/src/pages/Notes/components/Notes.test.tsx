@@ -1675,6 +1675,7 @@ test("References tells a failed check and another vault's answer apart, and chec
 });
 
 describe("Draft recovery", () => {
+  beforeEach(installLayoutApis);
   const finals = "Prep/Finals.md";
   const scopeOne: DraftRecoveryScope = { accountId: "1", vaultId: "fixture-vault" };
   const scopeTwo: DraftRecoveryScope = { accountId: "2", vaultId: "fixture-vault" };
@@ -2312,6 +2313,7 @@ describe("Draft recovery", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/The connected notes vault could not be verified right now/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled();
+    await typeNoteText(user, text, " Offline.", 16);
     fireEvent.click(screen.getByRole("button", { name: "Save and view" }));
     await user.click(text);
     await user.keyboard("{Control>}s{/Control}");
@@ -2319,7 +2321,7 @@ describe("Draft recovery", () => {
     expect(vaultState.saves).toEqual([]);
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     await user.click(screen.getByRole("button", { name: "Copy my text" }));
-    expect(writeText).toHaveBeenCalledWith("Vault A unsaved.");
+    expect(writeText).toHaveBeenCalledWith("Vault A unsaved. Offline.");
 
     // Recover into V2: saving stays blocked, V2's file stays untouched, and Discard in V2 keeps V1's stored record.
     treeOffline = false;
@@ -2332,8 +2334,9 @@ describe("Draft recovery", () => {
     expect(vaultState.files.get(finals)?.content).toBe("Saved text.");
 
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    expect(stored()).toMatchObject([{ path: finals, draft: "Vault A unsaved." }]);
+    expect(stored()).toMatchObject([{ path: finals, draft: "Vault A unsaved. Offline." }]);
 
+    expect(stored({ accountId: "1", vaultId: "vault-b" })).toEqual([]);
     // Returning to V1 re-enables saving for V1's session.
     vaultState.vaultId = "fixture-vault";
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -2562,14 +2565,35 @@ describe("Draft recovery", () => {
     await waitFor(() => expect(recoveryRegion()).toBeNull());
   });
 
-  test("When browser storage is full the editor and the workspace say so, the draft stays, and Save still works.", async () => {
-    const user = checkpointUser();
-    const vaultState = recoveryVault({ [finals]: "Before." });
+  function fillDraftStorage() {
     const setItem = Storage.prototype.setItem;
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
       if (key.startsWith("ttrpg:notes:draft:")) throw new DOMException("Storage is full", "QuotaExceededError");
       setItem.call(this, key, value);
     });
+  }
+
+  test("If storage fills up while the vault is offline, the editor warns the GM to copy the text.", async () => {
+    const user = checkpointUser();
+    recoveryVault({ [finals]: "Before." });
+    renderNotes(noteUrl(finals));
+    const text = await startEditing(user);
+    await typeNoteText(user, text, " One.", 7);
+    await passCheckpointDelay();
+    server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline")));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/The connected notes vault could not be verified/);
+    fillDraftStorage();
+    await typeNoteText(user, text, " Two.", 12);
+    await passCheckpointDelay();
+    expect(await screen.findByText(/No recovery copy.*browser storage is full/)).toHaveTextContent(/Copy my text/);
+    expect(stored()).toMatchObject([{ draft: "Before. One." }]);
+  });
+
+  test("When browser storage is full the editor and the workspace say so, the draft stays, and Save still works.", async () => {
+    const user = checkpointUser();
+    const vaultState = recoveryVault({ [finals]: "Before." });
+    fillDraftStorage();
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await typeNoteText(user, text, " Mine.", 7);
@@ -2772,7 +2796,7 @@ describe("Draft recovery", () => {
   test.each([
     ["another vault", () => recoveryVault({ [finals]: "Finals." }, "another-vault"), () => screen.findByRole("region", { name: "Vault notes" })],
     ["an unconfigured vault", () => recoveryVault({}, null), () => screen.findByText("NOTES_VAULT_DIR")],
-    ["a tree that failed to load", () => server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline"))), () => screen.findByText("Vault offline")],
+    ["a tree that failed to load", () => server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline"))), () => screen.findByText(/Drafts kept in this browser/)],
   ])("With %s, stored drafts stay untouched and are not offered.", async (_case, serve, ready) => {
     installCheckpointClock();
     seedDraft(finals, "Draft for the fixture vault.");
@@ -2785,7 +2809,7 @@ describe("Draft recovery", () => {
     expect(JSON.stringify(stored())).toBe(before);
   });
 
-  test("While a tree refresh fails, an open draft's stored copy stays as it was and no drafts are offered.", async () => {
+  test("While a tree refresh fails, typing and hiding the page update the open draft without offering stored drafts.", async () => {
     const user = checkpointUser();
     recoveryVault({ [finals]: "Before.", [overview]: "Overview." });
     seedDraft(overview, "An older draft.");
@@ -2795,16 +2819,18 @@ describe("Draft recovery", () => {
     await typeNoteText(user, text, " One.", 7);
     await passCheckpointDelay();
     expect(stored().find(record => record.path === finals)?.draft).toBe("Before. One.");
-    const before = JSON.stringify(stored());
 
     server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline")));
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(recoveryRegion()).toBeNull());
     await typeNoteText(user, text, " Two.", 12);
-    hidePage();
     await passCheckpointDelay();
-    expect(noteText(text)).toBe("Before. One. Two.");
-    expect(JSON.stringify(stored())).toBe(before);
+    expect(stored().find(record => record.path === finals)?.draft).toBe("Before. One. Two.");
+    await typeNoteText(user, text, " Three.", 17);
+    hidePage();
+    expect(stored().find(record => record.path === finals)?.draft).toBe("Before. One. Two. Three.");
+    expect(stored().find(record => record.path === overview)?.draft).toBe("An older draft.");
+    expect(recoveryRegion()).toBeNull();
   });
 
   describe("checkpoint timing", () => {

@@ -62,7 +62,8 @@ export type LeaveProtection = "recoverable" | "unprotected" | "unavailable";
 
 /** What an editor needs from recovery. */
 export interface DraftRecoveryEditorControl {
-  available: boolean;
+  /** Identifies local copies even while saves are blocked. */
+  checkpointVaultId: string | null;
   /** The vault the workspace shows now, or null while it is unknown. */
   currentVaultId: string | null;
   /**
@@ -543,8 +544,9 @@ export function createDraftRecoveryController(store: DraftRecoveryStore = draftR
 export type DraftRecoveryController = ReturnType<typeof createDraftRecoveryController>;
 
 interface DraftRecoveryOptions {
-  /** Null without a signed-in GM, or while the vault's id is unknown or the tree failed to load. */
+  /** Last known vault for this GM. Only local checkpoints may rely on a cached tree. */
   scope: DraftRecoveryScope | null;
+  currentVaultId: string | null;
   tabSessions: ReadonlyMap<string, NoteTabSession>;
 }
 
@@ -554,7 +556,7 @@ interface DraftRecoveryOptions {
  * controller is created by the caller once (`useState(createDraftRecoveryController)`), so the
  * workspace can ask it about leaving tabs before this hook runs.
  */
-export function useDraftRecovery(controller: DraftRecoveryController, { scope, tabSessions }: DraftRecoveryOptions) {
+export function useDraftRecovery(controller: DraftRecoveryController, { scope, currentVaultId, tabSessions }: DraftRecoveryOptions) {
   // The scope first, so drafts of a previous account are never written under the next one.
   useLayoutEffect(() => controller.setScope(scope), [controller, scope]);
   useLayoutEffect(() => controller.setSessions(tabSessions), [controller, tabSessions]);
@@ -580,12 +582,11 @@ export function useDraftRecovery(controller: DraftRecoveryController, { scope, t
     };
   }, [controller]);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
-  const currentVaultId = scope?.vaultId ?? null;
   const editorControl = useMemo<DraftRecoveryEditorControl>(() => ({
-    available: snapshot.available,
+    checkpointVaultId: scope?.vaultId ?? null,
     currentVaultId,
     beginSave: controller.beginSave,
     discard: controller.discardEdit,
-  }), [controller, currentVaultId, snapshot.available]);
-  return { snapshot, editorControl };
+  }), [controller, currentVaultId, scope]);
+  return { snapshot: currentVaultId ? snapshot : UNAVAILABLE, editorControl };
 }

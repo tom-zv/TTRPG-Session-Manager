@@ -294,7 +294,11 @@ export function NoteView({
   // A new edit belongs to the vault the workspace shows now.
   const recovery = useDraftRecoveryContext();
   const hasRecovery = recovery !== null;
-  const vaultId = recovery?.currentVaultId ?? null;
+  const startDraft = (file: NoteDTO) => {
+    const edit = startNoteEdit(file, recovery?.checkpointVaultId ?? null);
+    // A cached vault identifies the browser copy, but still needs a manual first save after reconnecting.
+    return recovery && !recovery.currentVaultId ? { ...edit, unconfirmed: true } : edit;
+  };
   const editable = useAuth().currentUser?.isGm === true;
   const [dialog, setDialog] = useState<DialogState | null>(null);
   /** Selected text being turned into a note link, with the version its offsets were read from. */
@@ -383,7 +387,7 @@ export function NoteView({
     const passage = bodyRef.current ? readerPassage(bodyRef.current) : null;
     // The button goes away; the text takes focus once it is there.
     titleRef.current?.focus();
-    const started = startNoteEdit(note.data, vaultId);
+    const started = startDraft(note.data);
     focusEditorFor.current = { id: started.id, passage };
     updateEdit(started);
   };
@@ -527,7 +531,7 @@ export function NoteView({
     const pendingIntent = pendingIntentFor("edit");
     if (pendingIntent?.kind !== "edit" || (!note.data && !note.isError)) return;
     if (note.data && !currentEdit) {
-      let started = startNoteEdit(note.data, vaultId);
+      let started = startDraft(note.data);
       if (pendingIntent.initialDraft && pendingIntent.initialDraft !== started.draft.saved) {
         started = {
           ...withDraft(started, { ...started.draft, draft: pendingIntent.initialDraft }),
@@ -674,7 +678,7 @@ export function NoteView({
 
   const historyBlocked = currentEdit?.restoreChecking
     ? "This draft is still being checked against the file on disk. Nothing can be restored until then."
-    : hasRecovery && currentEdit && currentEdit.vaultId !== null && currentEdit.vaultId !== vaultId
+    : hasRecovery && currentEdit && currentEdit.vaultId !== null && currentEdit.vaultId !== recovery.currentVaultId
       ? "This draft may belong to another vault, so nothing can be restored here."
       : null;
   const putInDraft = (content: string): boolean => {

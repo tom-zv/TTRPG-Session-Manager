@@ -1173,7 +1173,8 @@ describe("Changes on disk", () => {
     // The first draft was only waiting for the vault.
     await waitFor(() => expect(state.files.get(first)?.content).toBe("One. Kept."), { timeout: 3000 });
     await pass(2100);
-    expect(screen.getByText(/the vault is not known/)).toBeInTheDocument();
+    expect(state.files.get(second)?.content).toBe("Two.");
+    expect(screen.getByText(/waits for your first save/)).toBeInTheDocument();
     await act(async () => { fireEvent.keyDown(shownField(), { key: "s", ctrlKey: true }); });
     await waitFor(() => expect(state.files.get(second)?.content).toBe("Two. A"));
     await waitFor(() => expect(shownField()).toHaveAttribute("contenteditable", "true"));

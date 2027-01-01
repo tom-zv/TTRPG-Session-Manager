@@ -935,7 +935,9 @@ export function NoteEditor({
   const isLong = displayedText.length > COUNT_AT_ONCE;
   const settledText = useDebouncedValue(isLong ? displayedText : "", 300);
   const countedText = isLong ? settledText : displayedText;
-  const recoveryFailure = session.checkpoint.stored === session.revision ? null : session.checkpoint.failure;
+  const needsCopy = isDirty && session.checkpoint.stored !== session.revision;
+  const recoveryFailure = needsCopy ? session.checkpoint.failure : null;
+  const cannotCheckpoint = needsCopy && recovery !== null && recovery.checkpointVaultId !== session.vaultId;
 
   const stats = useMemo(() => {
     const lines = countedText ? countedText.split("\n").length : 0;
@@ -1725,7 +1727,7 @@ export function NoteEditor({
                   <FiAlertTriangle className={styles.problemIcon} aria-hidden="true" />
                   <p>
                     {vaultChanged
-                      ? "The notes vault changed since this draft was opened, so it cannot be saved here. Copy your text, or reload the note from the current vault. The draft stays recoverable for its own vault."
+                      ? "The notes vault changed since this draft was opened, so it cannot be saved here. Copy your text, or reload the note from the current vault."
                       : "The connected notes vault could not be verified right now, so saving is paused to protect your files. Refresh the vault or copy your text."}
                   </p>
                 </div>
@@ -1787,10 +1789,12 @@ export function NoteEditor({
               </div>
             )}
 
-            {recovery?.available && isDirty && recoveryFailure && (
+            {recovery && (recoveryFailure || cannotCheckpoint) && (
               <div className={styles.pasteCard} role="status">
-                No recovery copy of these changes could be kept: {recoveryProblemText(recoveryFailure.kind)}.
-                Your text is still here; save it to keep it.
+                {recoveryFailure
+                  ? `No recovery copy of these changes could be kept: ${recoveryProblemText(recoveryFailure.kind)}. `
+                  : "No recovery copy of these changes can be kept until the original vault reconnects. "}
+                {vaultBlocked ? "Use Copy my text to keep it somewhere safe." : "Your text is still here; save it to keep it."}
               </div>
             )}
 
@@ -1839,7 +1843,7 @@ export function NoteEditor({
             {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.words} {stats.words === 1 ? "word" : "words"}
           </span>
           <span role="status" className={styles.footerNote} title={pausedBy ?? undefined}>
-            {pausedBy !== null ? `Autosave paused: ${pausedBy}` : recovery?.available && isDirty && !recoveryFailure && session.checkpoint.stored !== null
+            {pausedBy !== null ? `Autosave paused: ${pausedBy}` : recovery?.checkpointVaultId && isDirty && !recoveryFailure && session.checkpoint.stored !== null
               ? "Recovery copy kept in this browser"
               : ""}
           </span>

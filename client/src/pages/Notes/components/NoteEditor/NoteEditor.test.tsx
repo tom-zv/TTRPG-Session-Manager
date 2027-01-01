@@ -975,7 +975,7 @@ test("Each draft change is a new revision of one draft id through remounts; Save
   const note: NoteDTO = { path, content: "One.", hash: "hash-1" };
   const finishSave = vi.fn();
   const control: DraftRecoveryEditorControl = {
-    available: true,
+    checkpointVaultId: null,
     currentVaultId: null,
     beginSave: vi.fn(() => finishSave),
     discard: vi.fn(),
