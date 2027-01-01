@@ -4,7 +4,6 @@ import { describe, expect, test } from 'vitest';
 import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
-import { dnd5ePool } from 'src/db.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld, type PinnedRecords } from '../../support/pinnedPcCatalog.js';
@@ -102,22 +101,54 @@ describe.skipIf(!existsSync(pinnedData))('an answer saved before a re-import', (
     expect(lines.filter(line => line.apply?.kind === 'feature' && !line.alreadyPresent)).toEqual([]);
   });
 
-  test('only records the import names as one another count as the same: no homebrew namesake, no record the GM edited', async () => {
+  // A feat held for the background stays whatever happened to the records since, also through the lines a player's
+  // own preview sends with Update.
+  test.each(['edited feat', 'edited background', 'deleted feat', 'hidden feat'].flatMap(harm => [
+    [harm, 'Rewarded', 'Lucky', 'wider, then normal', WIDER, NORMAL],
+    [harm, 'Ruined', 'Alert', 'normal, then wider', NORMAL, WIDER],
+  ] as const))('Update keeps the held feat after an %s: %s with %s, %s', async (harm, background, feat, _, first, then) => {
+    const app = await pinnedWorld({});
+    await app.load(backgrounds(), {}, first);
+    const option = await app.option('background', background);
+    const sheet = await app.read();
+    const build = { ...sheet.build, background: pcBuildOrigin(option) };
+    await app.saved([app.asks({ ...sheet, build }, option, [picks('branch.feats', ['feats-1', feat])])], { build });
+    const held = await app.read();
+    const feats = (from: PcSheet) => from.build.features.filter(entry => entry.category === 'feat').map(entry => [entry.name, entry.source.catalogId]);
+    const [[, heldId]] = feats(held) as [string, number][];
+
+    const edit = (id: number) => app.edit(id, { sections: [{ text: 'A house rule.' }] });
+    if (harm === 'edited feat') await edit(heldId);
+    if (harm === 'deleted feat') await app.remove(heldId).expect(204);
+    if (harm === 'hidden feat') await app.hide(heldId);
+    await app.load(backgrounds(), {}, then);
+    // An edit made before the import would keep the background's old choice: the GM edits the one the import wrote.
+    if (harm === 'edited background') await edit(option.id);
+
+    const offered = await app.detail(option.id, app.owner.token);
+    const keys = resolveAcquirePlan(offered, { build: held.build, entity: held.entity, characterLevel: 1 }).lines
+      .filter(line => line.apply?.kind === 'feature' && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await app.command({ kind: 'refreshOrigin', originRef: 'background', ...(keys.length ? { keys } : {}), expected: { build: held.revisions.build } }).expect(200);
+    const stored = (await app.stored())!.build;
+    expect(feats({ ...held, build: stored })).toEqual(feats(held));
+    expect(stored.background?.choices).toEqual(held.build.background?.choices);
+  });
+
+  test('only records the import names as one another are paired, and a player is not told of one the campaign hides', async () => {
     const app = await pinnedWorld({});
     await app.load(backgrounds(), {}, WIDER);
     await app.load(backgrounds(), {}, NORMAL);
-    const [rewarded, lucky] = [await app.option('background', 'Rewarded'), await app.option('feat', 'Lucky')];
+    const rewarded = await app.option('background', 'Rewarded');
     const homebrew = await app.create({ kind: 'feat', name: 'Lucky', description: 'Homebrew.' });
-    const printings = async () => (await app.detail(rewarded.id)).choices.flatMap(choice => 'options' in choice
+    const printings = async (token?: string) => (await app.detail(rewarded.id, token)).choices.flatMap(choice => 'options' in choice
       ? choice.options.filter(target => target.name === 'Lucky').map(target => target.printings ?? []) : []);
     const [paired] = await printings();
     expect(paired).toHaveLength(1);
     expect(paired).not.toContain(homebrew.id);
+    expect(await printings(app.owner.token)).toEqual([paired]);
 
-    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET locally_edited = 1 WHERE id = ?', [paired[0]]);
-    expect(await printings()).toEqual([[]]);
-    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET locally_edited = 0 WHERE id = ?', [paired[0]]);
-    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET locally_edited = 1 WHERE id = ?', [lucky.id]);
-    expect(await printings()).toEqual([[]]);
+    await app.hide(paired[0]);
+    expect(await printings(app.owner.token)).toEqual([[]]);
+    expect(await printings()).toEqual([paired]);
   });
 });

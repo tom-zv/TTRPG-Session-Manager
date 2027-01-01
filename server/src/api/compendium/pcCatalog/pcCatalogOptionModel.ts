@@ -455,16 +455,15 @@ async function withPrintedGrantKeys(executor: SqlExecutor, metadata: PcCatalogMe
 
 /**
  * For each of these feats and optional features, the ones the import names as its other printings: its `reprintedAs`, or
- * theirs. Never by name, and none where the GM edited either record or the option that asks (`ownerId`).
+ * theirs. Never by name. Edited, hidden and deleted records count: the pairing is what keeps a held one on Update.
  */
-export async function readPcPrintings(executor: SqlExecutor, ids: readonly number[], ownerId: number): Promise<Map<number, number[]>> {
+export async function readPcPrintings(executor: SqlExecutor, ids: readonly number[]): Promise<Map<number, number[]>> {
   if (!ids.length) return new Map();
   const read = async (where: string, values: (number | string)[]) => {
     const [rows] = await executor.execute<(RowDataPacket & { id: number; kind: PcCatalogKind; import_key: string; reprinted: unknown })[]>(
       `SELECT id, kind, import_key, upstream->'$.reprintedAs' AS reprinted FROM dnd5e.pc_catalog_options
-       WHERE kind IN ('feat', 'optionalFeature') AND import_key IS NOT NULL AND deleted_at IS NULL AND locally_edited = 0
-         AND NOT EXISTS (SELECT 1 FROM dnd5e.pc_catalog_options WHERE id = ? AND locally_edited = 1) AND (${where})`,
-      [ownerId, ...values],
+       WHERE kind IN ('feat', 'optionalFeature') AND import_key IS NOT NULL AND (${where})`,
+      values,
     );
     return rows.map(row => ({ id: row.id, key: row.import_key, reprints: reprintKeys(row.kind, row.reprinted) }));
   };
@@ -542,7 +541,16 @@ export async function readPcCatalogOption(
   const printings = await readPcPrintings(executor, [...new Set([...chosen].flatMap(position => {
     const target = targets.get(position);
     return target?.kind === "feat" || target?.kind === "optionalFeature" ? [target.id] : [];
-  }))], query.optionId);
+  }))]);
+  // A player is not told the ID of a record the campaign does not show; the server's own read holds them all.
+  if (!query.includeHidden) {
+    const shown = await readVisiblePcOptionIds({ campaignId: query.campaignId, optionIds: [...new Set([...printings.values()].flat())] }, executor);
+    for (const [id, others] of printings) {
+      const visible = others.filter(other => shown.has(other));
+      if (visible.length) printings.set(id, visible);
+      else printings.delete(id);
+    }
+  }
   return {
     ...projectPcCatalogIdentity(row),
     // The option's own parent, without the players' mark: a hidden parent hides this option from them too.

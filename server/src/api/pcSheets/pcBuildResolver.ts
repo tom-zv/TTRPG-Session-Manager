@@ -468,6 +468,17 @@ export class BuildResolver {
     return found;
   }
 
+  /** The player's option with each target's printings as the server knows them. Nothing else of the hidden read. */
+  private async withEveryPrinting(option: PcCatalogOptionDetail): Promise<PcCatalogOptionDetail> {
+    if (!option.choices.some(choice => "options" in choice)) return option;
+    const printings = new Map((await this.ownedDetail(option.id))?.choices.flatMap(choice => "options" in choice
+      ? choice.options.flatMap(target => target.printings ? [[target.id, target.printings] as const] : []) : []));
+    if (!printings.size) return option;
+    return { ...option, choices: option.choices.map(choice => "options" in choice
+      ? { ...choice, options: choice.options.map(target => printings.has(target.id) ? { ...target, printings: printings.get(target.id)! } : target) }
+      : choice) };
+  }
+
   /**
    * The option as a player reads it (`playerOptionRecord`), also for a GM: every text of it that a message says or the
    * sheet stores comes from here. A spell it does not name is said nowhere.
@@ -1152,7 +1163,7 @@ export class BuildResolver {
    * choice one that still fits the family (a 2024 style feat for the 2014 optional feature, and back). They stay.
    */
   private async reprintedPicks(
-    definition: PcCatalogChoice, ownerId: number, picks: readonly PcFeatureChoiceSelection[],
+    definition: PcCatalogChoice, picks: readonly PcFeatureChoiceSelection[],
   ): Promise<Set<PcFeatureChoiceSelection>> {
     const reprinted = new Set<PcFeatureChoiceSelection>();
     for (const pick of picks) {
@@ -1164,7 +1175,7 @@ export class BuildResolver {
         const family = { ...definition, filter: { families: definition.filter.families } };
         const held = await this.option(catalogId);
         if (!held || pcFitsFamily(family, held)) continue;
-        for (const id of (await readPcPrintings(this.connection, [catalogId], ownerId)).get(catalogId) ?? []) {
+        for (const id of (await readPcPrintings(this.connection, [catalogId])).get(catalogId) ?? []) {
           const other = await this.option(id);
           if (other && pcFitsFamily(family, other)) reprinted.add(pick);
         }
@@ -1266,7 +1277,7 @@ export class BuildResolver {
       const branch = definition && pcChoiceBranch(detail, definition);
       const inactive = branch && pcSelectedBranches(detail, stored).get(branch.groupId) !== branch.alternativeId;
       const judge = definition && await this.heldDefinition(definition, detail, judged);
-      const reprinted = definition ? await this.reprintedPicks(definition, detail.id, judged) : new Set<PcFeatureChoiceSelection>();
+      const reprinted = definition ? await this.reprintedPicks(definition, judged) : new Set<PcFeatureChoiceSelection>();
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
           const asked = selections.filter(selection => !reprinted.has(selection));
@@ -1569,7 +1580,8 @@ export class BuildResolver {
   ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
     const issue = (field: string, message: string) => buildIssue(path ? `${path}.${field}` : field, message);
     const { classId, featureId, keys } = request;
-    const option = await this.require(request.optionId, path ? `${path}.optionId` : "originRef");
+    // Every printing of a held feat counts as held, one the campaign hides too: it is not given a second time.
+    const option = await this.withEveryPrinting(await this.require(request.optionId, path ? `${path}.optionId` : "originRef"));
     let { build } = state;
     const entry = build.classes.find(candidate => candidate.id === classId);
     if (classId !== undefined && !entry) throw issue("classId", "Unknown class.");
