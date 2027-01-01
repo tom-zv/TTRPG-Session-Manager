@@ -93,6 +93,19 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     expect(await t.now()).toMatchObject({ tempHp: 18, marks: [applied(t.goblin, 480)], spent: [["Favored Enemy", 1], ["Level 3 spell slots", 2]] });
   });
 
+  test("a player can adopt an awarded but hidden Frozen Haunt without gaining catalog access", async () => {
+    const app = await winterHunt();
+    const t = await table(app);
+    const id = (await app.read()).build.features.find(row => row.name === HAUNT)!.source.catalogId!;
+    await app.hide(id);
+    const sheet = await app.read();
+    expect(sheet.featureCatalog?.[id]).toBeUndefined();
+    expect(sheet.winterWalker?.haunt).toBe(await haunt(app));
+    expect(await t.cast(withRoll(await t.free(), 6, { haunt: sheet.winterWalker!.haunt }))).toEqual({ success: true });
+    expect(await t.names()).toEqual([mark, HAUNT]);
+    expect((await app.read()).featureCatalog?.[id]).toBeUndefined();
+  });
+
   test("the cast alone starts Frozen Haunt and its two damage moments spend nothing more", async () => {
     const app = await winterHunt();
     const t = await table(app);

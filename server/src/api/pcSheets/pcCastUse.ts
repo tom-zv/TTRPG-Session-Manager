@@ -70,7 +70,8 @@ export async function payForCast(
     const pool = input.build.pools.find(row => row.id === input.winterWalker?.haunt);
     const id = pool?.source.catalogId;
     const feature = pool && input.build.features.find(row => row.source.catalogId === id && row.poolIds?.includes(pool.id));
-    const option = id && (await readPcCatalogLinks(db, [id], viewer)).rows[0];
+    // Only the locked award supplies this ID. Its rules still apply when hidden, without exposing the catalog link.
+    const option = feature && id && (await readPcCatalogLinks(db, [id], { ...viewer, isGm: true })).rows[0];
     const rules = feature && option && option.uses && castForm(input, feature, { id: option.id, revision: option.revision, uses: option.uses }, "huntersMark");
     if (!rules) throw new Error("Frozen Haunt is unavailable. Check its catalog entry or cast without the form.");
     form = { type: "apply", source: targetId, ...rules, targets: [{ instanceId: targetId }] };
