@@ -460,15 +460,15 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       break;
     // Font of Magic, XPHB p. 140, prints a lowest Sorcerer level per slot level. PHB p. 99, Flexible Casting, prints none.
     case "classFeature:font of magic|sorcerer|xphb|2|xphb":
-      metadata.slotConversion = { resourceKey: "sorcery-points", slot: "create", costs: slotCosts([2, 2], [3, 3], [5, 5], [6, 7], [7, 9]) };
+      metadata.slotConversion = { resourceKey: "sorcery-points", slot: "create", costs: slotCosts([2, 2], [3, 3], [5, 5], [6, 7], [7, 9]), takes: { slot: "bonus" } };
       break;
     case "classFeature:flexible casting|sorcerer|phb|2|phb":
-      metadata.slotConversion = { resourceKey: "sorcery-points", slot: "create", costs: slotCosts([2], [3], [5], [6], [7]) };
+      metadata.slotConversion = { resourceKey: "sorcery-points", slot: "create", costs: slotCosts([2], [3], [5], [6], [7]), takes: { slot: "bonus", points: "bonus" } };
       break;
     // UA Mystic p. 8, Arcane Dabbler: a slot for 2, 3, 5, 6 or 7 psi points, under the psi limit (5 at Mystic 5, 6 at 7,
     // 7 at 9, from the class table), until it is used or a Long Rest ends.
     case "subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass":
-      metadata.slotConversion = { resourceKey: "psi-points", slot: "create", costs: slotCosts([2], [3], [5], [6, 7], [7, 9]) };
+      metadata.slotConversion = { resourceKey: "psi-points", slot: "create", costs: slotCosts([2], [3], [5], [6, 7], [7, 9]), takes: { slot: "bonus" } };
       break;
     // AU p. 12: Focus brings back an expended slot, never an extra one. When it may stays in the text.
     case "subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au":

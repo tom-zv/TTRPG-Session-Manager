@@ -249,10 +249,12 @@ const DND5E_EVENT_AUTH_RULES = {
   useWizard: marksReaction,
   useCast: (context, event) => marksReaction(context, event) && (event.values.quarryId === undefined
     || context.state.entityStates.some(member => member.instanceId === event.values.quarryId && canBeQuarry(member, event.values.targetId))),
+  useTrade: marksReaction,
   moveMark: (context, event) => marksReaction(context, event) &&
     context.state.entityStates.some(member => member.instanceId === event.values.quarryId && canBeQuarry(member, event.values.targetId)),
-  // Never requested: the validator turns it away. A player's Undo checks what they did against the board before it.
+  // Neither is ever requested: the validator turns it away. A player's Undo checks what they did against the board before it.
   namedReaction: marksReaction,
+  sheetTrade: marksReaction,
 } satisfies DnD5eEventAuthRuleMap;
 
 export function authorizeDnD5eEvent(context: DnD5eAuthContext, event: DnD5eEncounterEvent): void {

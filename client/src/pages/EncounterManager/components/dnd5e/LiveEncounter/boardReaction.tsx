@@ -8,6 +8,7 @@ import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { spellTurn, flipSpend, inThisTurn, spendChoice, spendStatus, spentText, TURN_SLOT, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import type { PcTradeCommand } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { canBeQuarry, holdsMark, movableMark, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
@@ -27,6 +28,8 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   sendWizard?: (command: WizardLiveCommand) => Promise<UseAnswer>;
   /** `takes`: what the cast takes of the turn, sent with what the board shows of it. */
   sendCast?: (request: Omit<CastRequest, "spends">, takes: TurnKind | null | undefined) => Promise<UseAnswer>;
+  /** `takes`: what the player says it takes of the turn. */
+  sendTrade?: (command: PcTradeCommand, takes: TurnKind | null) => Promise<UseAnswer>;
   /** The mark of a quarry that fell. Absent also when the viewer is not shown that it fell. */
   markMove?: MovableMark & {
     from: string;
@@ -85,6 +88,8 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     sendWizard: mayMark ? command => uses.send("Wizard", id, command, encounter.version) : undefined,
     sendCast: mayMark ? (request, kind) => uses.send("the cast", id,
       { ...request, ...(kind && { spends: spendChoice(encounter, entity, kind) }) }, encounter.version) : undefined,
+    sendTrade: mayMark ? (command, kind) => uses.send("the trade", id,
+      { command, spends: kind && spendChoice(encounter, entity, kind) }, encounter.version) : undefined,
     markMove: movable && fallen && {
       ...movable, from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
       used: spentText(encounter, entity, "bonus"),

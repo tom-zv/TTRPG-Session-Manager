@@ -9,6 +9,7 @@ import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
+import { useTrade } from "./useTrade.js";
 import { usesLeft } from "./counterText.js";
 import { describeCounter } from "./ResourceCounter.js";
 import styles from "./CastPopover.module.css";
@@ -55,12 +56,13 @@ function ConvertPopover({ id, anchor, pool, onClose }: { id: string; anchor: HTM
 
   const conversion = pcSlotConversion(sheet.build, pool.id);
   const rows = conversionRows(sheet, pool.id);
+  const trades = { points: useTrade(command, rows.points[0]?.command), slot: useTrade(command, rows.slot[0]?.command) };
   const convert = async ({ command: request }: Row) => {
     const summary = (next: PcSheet) => [pool.id, request.slotPoolId].flatMap(poolId => {
       const now = next.calculated.pools.find(entry => entry.id === poolId);
       return now ? describeCounter(now.label, now) : [];
     }).join(" ");
-    const outcome = await command.submit(request, { describe: summary, current: summary });
+    const outcome = await trades[request.gain].submit(request, { describe: summary, current: summary });
     if (outcome?.kind !== "ok" || !mounted.current) return;
     onClose();
     anchor.focus();
@@ -68,6 +70,7 @@ function ConvertPopover({ id, anchor, pool, onClose }: { id: string; anchor: HTM
   const group = (gain: Conversion["gain"], title: string) => rows[gain].length > 0 && (
     <div role="group" aria-labelledby={`${labelId}-${gain}`} className={styles.choices}>
       <span id={`${labelId}-${gain}`} className={styles.useLabel}>{title}</span>
+      {trades[gain].control}
       {rows[gain].map(row => (
         <button
           key={row.command.slotPoolId}

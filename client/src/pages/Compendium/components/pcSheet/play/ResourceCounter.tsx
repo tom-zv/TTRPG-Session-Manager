@@ -7,6 +7,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { swallowOrphanedTyping } from "../ui/gmReader.js";
 import { useCommand } from "../useCommand.js";
+import { useTrade } from "./useTrade.js";
 import { counterText, usesLeft } from "./counterText.js";
 import { Tireless } from "./Tireless.js";
 import castStyles from "./CastPopover.module.css";
@@ -262,14 +263,17 @@ function ExchangeUse({ poolId, exchange }: { poolId: PcPoolId; exchange: Fighter
   const command = useCommand();
   const pool = sheet.calculated.pools.find(row => row.id === poolId);
   const payer = sheet.calculated.pools.find(row => row.id === exchange.payerId);
-  if (!pool || !payer) return null;
   const { build, play } = sheet.revisions;
+  const request = { kind: "exchangePool", poolId, payerId: exchange.payerId, expected: { build, play } } as const;
+  const trade = useTrade(command, request);
+  if (!pool || !payer) return null;
   return (
     <div>
       <Button size="sm" variant="ghost" className={castStyles.convert} disabled={command.locked || payer.current < exchange.amount || !pool.spent}
-        onClick={() => void command.submit({ kind: "exchangePool", poolId, payerId: payer.id, expected: { build, play } })}>
+        onClick={() => void trade.submit(request)}>
         {exchange.repeat ? "Use for" : "Restore for"} {exchange.amount} {exchange.cost}
       </Button>
+      {trade.control}
       <CommandNote command={command} />
     </div>
   );

@@ -27,11 +27,11 @@ function boardEffects(effects: EffectsState): EffectsState {
 export const playerState = ({ spends, effects, entityStates, ...state }: DnD5eEncounterState): DnD5eEncounterState =>
   ({ ...state, entityStates: entityStates.map(withoutTypedAc), ...(spends && { spends: withoutCounters(spends) }), ...(effects && { effects: boardEffects(effects) }) });
 
-/** The same operation when it holds nothing of that, so that everybody gets one message. */
+/** Without the trades on a sheet either, which are for whoever runs the character. The same operation when it holds nothing of that, so that everybody gets one message. */
 export function playerOperation(operation: EncounterOperation): EncounterOperation {
   let changed = false;
   const appliedEvents = (operation.appliedEvents as DnD5eEncounterEvent[]).flatMap((event): DnD5eEncounterEvent[] => {
-    if (event.type === "setArmorClass" || event.type === "setSpend" && isCounter(event.values.kind)) {
+    if (event.type === "setArmorClass" || event.type === "sheetTrade" || event.type === "setSpend" && isCounter(event.values.kind)) {
       changed = true;
       return [];
     }

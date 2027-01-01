@@ -14,6 +14,7 @@ import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/s
 
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { isPcTrade } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import { wizardBoardCommand } from "shared/domain/encounters/dnd5e/pcWizard/live.js";
 import { validatePcSheetCommand, validPcConditions, validReactionUse } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
@@ -383,6 +384,11 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         && checked.ok && (checked.value.kind === "cast" || (checked.value.kind === "castItem" && quarryId === undefined && replaces === undefined))
         && (quarryId === undefined || (rosterId(quarryId) && checked.value.kind === "cast" && !checked.value.noQuarry))
         && (spends === undefined || validSpendChoice(spends)) && validReplacement({ concentration: "replace", replaces });
+    }
+    case "useTrade": {
+      const checked = validatePcSheetCommand(values.command);
+      return Object.keys(e).length === 2 && Object.keys(values).length === 3 && rosterId(values.targetId) && checked.ok && isPcTrade(checked.value)
+        && (values.spends === null || validSpendChoice(values.spends));
     }
     case "moveMark":
       return Object.keys(e).length === 2 && Object.keys(values).length === 4 && rosterId(values.targetId) &&

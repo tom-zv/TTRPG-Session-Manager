@@ -7,6 +7,7 @@ import type { SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
 export type CastRequest = Omit<Extract<DnD5eEncounterEvent, { type: "useCast" }>["values"], "targetId">;
+export type TradeRequest = Omit<Extract<DnD5eEncounterEvent, { type: "useTrade" }>["values"], "targetId">;
 export type MarkMoveRequest = Omit<Extract<DnD5eEncounterEvent, { type: "moveMark" }>["values"], "targetId">;
 
 export class DnD5eCombatActions {
@@ -39,6 +40,10 @@ export class DnD5eCombatActions {
   /** Pays for a cast from the sheet or an item and marks what it takes of the turn, with Hunter's Mark on its quarry. */
   useCast = (targetId: number, cast: CastRequest, openingVersion: number): Promise<void> =>
     this.sendFrom({ type: "useCast", values: { targetId, ...cast } }, openingVersion);
+
+  /** Trades one counter of the sheet for another. `draftKey`: the same trade sent again after a lost answer counts once. */
+  useTrade = (targetId: number, trade: TradeRequest, openingVersion: number, draftKey: symbol): Promise<void> =>
+    this.sendFrom({ type: "useTrade", values: { targetId, ...trade } }, openingVersion, draftKey);
 
   /** Puts the mark that the caster already holds on another creature. Nothing is paid. */
   moveMark = (targetId: number, move: MarkMoveRequest, openingVersion: number): Promise<void> =>

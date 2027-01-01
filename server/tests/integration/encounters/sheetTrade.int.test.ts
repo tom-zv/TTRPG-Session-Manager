@@ -1,0 +1,197 @@
+import { expect, test } from "vitest";
+import type { PcPoolId, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcTradeCommand } from "shared/domain/encounters/dnd5e/pcTrade.js";
+import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { pcSlotConversionMark } from "shared/domain/encounters/dnd5e/pcSlotConversion.js";
+import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
+import { encounterRequest } from "../../fixtures/encounters.js";
+import { LIN, type SpellName, useTable } from "../../fixtures/useTable.js";
+import { rebuild } from "../../support/markedHunt.js";
+import { asToken } from "../../support/http.js";
+import { emitWithAck } from "../../support/socket.js";
+
+// Points for spell slots and back, in a running fight.
+
+const POINTS = "points" as PcPoolId;
+type Convert = Extract<PcTradeCommand, { kind: "convertSlot" }>;
+type Cast = Extract<PcSheetCommand, { kind: "cast" }>;
+
+/** Lin also has five points that make slots and come from them. Level 4 is above what her class reaches. */
+async function tradeTable() {
+  const t = await useTable();
+  await rebuild(t.lin, build => {
+    const classId = build.classes[0].id;
+    build.features.push({ id: "font" as never, name: "Font", classId, category: "class", choices: [], paragraphs: [], source: { name: "Font", applied: [
+      pcSlotConversionMark({ resourceKey: "points", slot: "create", costs: [2, 3, 5, 4].map(points => ({ points })), takes: { slot: "bonus" } })] } });
+    build.pools.push({ id: POINTS as never, label: "Points", capacity: 0, source: { name: "Cleric" }, resourceKey: "points",
+      scaling: { kind: "formula", by: "classLevel", factor: 1, classId }, recovery: [{ on: "long", kind: "all" }] });
+  });
+  const expected = async () => { const { build, play } = (await t.sheet()).revisions; return { build, play }; };
+  const make = async (level: number): Promise<Convert> => ({ kind: "convertSlot", poolId: POINTS, slotPoolId: `slot:${level}` as PcPoolId, gain: "slot", expected: await expected() });
+  const melt = async (level: number): Promise<Convert> => ({ ...await make(level), gain: "points" });
+  const request = async (command: PcTradeCommand, takes: TurnKind | null, targetId = LIN) => {
+    const state = await t.stored();
+    return encounterRequest([{ type: "useTrade", values: { targetId, command, spends: takes && spendChoice(state, await t.member(targetId), takes) } }],
+      { encounterId: t.encounterId, baseVersion: state.version });
+  };
+  const post = async (body: unknown, client: typeof t.player | typeof t.table = t.player) =>
+    await emitWithAck(client.socket, "encounter:request", body as never) as { success: boolean; error?: string };
+  const trade = async (command: PcTradeCommand, takes: TurnKind | null = null, client: typeof t.player | typeof t.table = t.player) => {
+    expect(await post(await request(command, takes), client)).toEqual({ success: true });
+    return (await t.entries(t.gm))[0].operationId;
+  };
+  const sheetCast = async (spellId: SpellName, level: number) => {
+    const state = await t.stored();
+    const command = { kind: "cast", sourceId: "cleric", spellId, payment: { kind: "slot", poolId: `slot:${level}` }, expected: await expected() } as unknown as Cast;
+    expect(await post(encounterRequest([{ type: "useCast", values: { targetId: LIN, command, spends: spendChoice(state, await t.member(LIN), "action") } }],
+      { encounterId: t.encounterId, baseVersion: state.version }))).toEqual({ success: true });
+    return (await t.entries(t.gm))[0].operationId;
+  };
+  const counter = (sheet: Awaited<ReturnType<typeof t.sheet>>, id: string) => {
+    const pool = sheet.calculated.pools.find(row => row.id === id);
+    return pool ? `${pool.current}/${pool.capacity}` : "none";
+  };
+  const stand = async (level: number) => { const sheet = await t.sheet(); return [counter(sheet, POINTS), counter(sheet, `slot:${level}`)]; };
+  const marks = async () => Object.entries((await t.stored()).spends ?? {}).map(([key, { on }]) => `${key.split(":")[2]}${on === undefined ? "" : `: ${on}`}`).sort();
+  /** Changes the stored counters as a rest or a hand outside the fight does. */
+  const adjust = async (change: (play: { spent: Record<string, number>; createdSlots?: Record<string, number> }) => void) => withTransaction(dnd5ePool, async db => {
+    const row = await readPcSheetRow(db, t.lin, true), play = structuredClone(row.play!);
+    change(play as never);
+    await storePcPlay(db, t.lin, play, { play: row.playRevision + 1, carry: row.carryRevision });
+  });
+  const rewind = async (operationId: string) => {
+    const { body } = await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/history/${operationId}/rewind-preview`), t.gm.token).expect(200);
+    return body as { ok: boolean; preview: never; outcomes?: { kind: string; before: unknown; after: unknown; kept?: boolean }[] };
+  };
+  return { ...t, make, melt, request, post, trade, sheetCast, stand, marks, adjust, rewind, expected };
+}
+
+test("cast, make a slot, cast with it: undone newest first, and never the slot before its cast", async () => {
+  const t = await tradeTable();
+  const first = await t.sheetCast("mend", 1);
+  const made = await t.trade(await t.make(1), "bonus");
+  expect([await t.stand(1), await t.marks()]).toEqual([["3/5", "4/5"], ["action: mend", "bonus"]]);
+  expect((await t.entry(made))!.summary).toBe("Used Font · Points × 2 for 1 level 1 slot");
+  const second = await t.sheetCast("mend", 1);
+  expect(await t.stand(1)).toEqual(["3/5", "3/5"]);
+
+  const refusal = await t.undo(made);
+  expect(refusal).toMatchObject({ ok: false, reason: "dependency", blocker: { operationId: second } });
+  expect(await t.undo(second)).toBe(true);
+  expect(await t.undo(made)).toBe(true);
+  expect([await t.stand(1), await t.marks()]).toEqual([["5/5", "3/4"], ["action: mend"]]);
+  // The cast after it used what was made, so it comes back after it.
+  expect(await t.undo(second)).toMatchObject({ ok: false });
+  expect(await t.undo(made)).toBe(true);
+  expect(await t.undo(second)).toBe(true);
+  expect([await t.stand(1), await t.marks()]).toEqual([["3/5", "3/5"], ["action: mend", "action: mend", "bonus"]]);
+
+  for (const operation of [second, made, first]) expect(await t.undo(operation)).toBe(true);
+  expect([await t.stand(1), await t.marks()]).toEqual([["5/5", "4/4"], []]);
+});
+
+test("a Rewind takes the cast, the slot and its cast along, and one Redo brings all three back, at a level the class has no slots of", async () => {
+  const t = await tradeTable();
+  const first = await t.sheetCast("mend", 1);
+  await t.trade(await t.make(4), "bonus");
+  await t.sheetCast("mend", 4);
+  expect(await t.stand(4)).toEqual(["1/5", "0/1"]);
+  const back = await t.rewind(first);
+  expect(back).toMatchObject({ ok: true });
+  expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+  expect([await t.stand(4), await t.stand(1), await t.marks()]).toEqual([["5/5", "none"], ["5/5", "4/4"], []]);
+  expect(await t.undo(first, true)).toBe(true);
+  expect([await t.stand(4), await t.stand(1), (await t.marks()).length]).toEqual([["1/5", "0/1"], ["1/5", "3/4"], 3]);
+});
+
+test("a slot into points marks nothing, is a record of its own, and goes back and forth", async () => {
+  const t = await tradeTable();
+  await t.trade(await t.make(2), "bonus");
+  const before = (await t.stored()).version;
+  const melted = await t.trade(await t.melt(2));
+  expect((await t.stored()).version).toBe(before + 1);
+  expect([await t.stand(2), await t.marks()]).toEqual([["4/5", "3/4"], ["bonus"]]);
+  expect((await t.entry(melted))!.use).toMatchObject({ name: "Font", costs: [{ kind: "slot", label: "level 2 slot", amount: 1 }], gained: [{ label: "Points", amount: 2 }], took: null });
+  for (const stand of [["2/5", "4/4"], ["4/5", "3/4"]]) {
+    expect(await t.undo(melted)).toBe(true);
+    expect(await t.stand(2)).toEqual(stand);
+  }
+});
+
+test("what a trade did is for the GM and its player, and it refuses nothing to the others", async () => {
+  const t = await tradeTable();
+  const sam = await t.join(t.sam);
+  const made = await t.trade(await t.make(1), "bonus");
+  const melted = await t.trade(await t.melt(1));
+  const byGm = await t.trade(await t.melt(2), null, t.table);
+  for (const operation of [made, melted, byGm]) {
+    expect(await t.entry(operation, t.gm)).toBeDefined();
+    expect(await t.entry(operation)).toBeDefined();
+    expect(await t.entry(operation, t.sam)).toBeUndefined();
+  }
+  // Only the GM takes back what the GM did.
+  expect((await t.entry(byGm))!.correction).toBeNull();
+  expect(await t.undo(byGm, true)).toBe(true);
+  expect(await t.undo(melted)).toBe(true);
+  await sam.waitForVersion((await t.stored()).version);
+  expect(JSON.parse(await t.historyText(t.sam, { mine: 0, undone: "show" }))).toMatchObject({ entries: [{ summary: "Combat started" }], undone: { count: 0, last: null } });
+  const told = JSON.stringify(sam.operations);
+  for (const word of ["Font", "Points", "sheetTrade", "slot:1"]) expect(told).not.toContain(word);
+  // The others may not trade for her, and a client never sends the record itself.
+  expect(await t.post(await t.request(await t.make(1), null), sam)).toMatchObject({ success: false });
+  expect(await t.post(encounterRequest([{ type: "sheetTrade", values: { targetId: LIN } }], { encounterId: t.encounterId, baseVersion: (await t.stored()).version }))).toMatchObject({ success: false });
+});
+
+test("a Rewind that took a trade along still tells the others what it did to the rest", async () => {
+  const t = await tradeTable();
+  const cast = await t.sheetCast("mend", 1);
+  await t.trade(await t.make(1), "bonus");
+  const back = await t.rewind(cast);
+  expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+  expect((JSON.parse(await t.historyText(t.sam)) as { entries: { summary: string }[] }).entries.map(row => row.summary)).toEqual(["Rewound actions", "Cast mend · 1 level 1 slot", "Combat started"]);
+});
+
+test("the same request twice trades once, also once it was undone, and another device's copy of it is refused", async () => {
+  const t = await tradeTable();
+  const command = await t.make(1);
+  const body = await t.request(command, "bonus"), copy = await t.request(command, null);
+  expect(await t.post(body)).toEqual({ success: true });
+  expect(await t.post(body)).toEqual({ success: true });
+  expect(await t.stand(1)).toEqual(["3/5", "5/5"]);
+  expect(await t.post(copy)).toMatchObject({ success: false });
+  const [{ operationId }] = await t.entries(t.gm);
+  expect(await t.undo(operationId)).toBe(true);
+  await t.post(body);
+  expect(await t.post(copy)).toMatchObject({ success: false });
+  expect([await t.stand(1), await t.marks()]).toEqual([["5/5", "4/4"], []]);
+});
+
+test.each(["long rest", "one counter by hand"])("after a %s the trade keeps what it did, alone and in a Rewind", async between => {
+  const t = await tradeTable();
+  const hit = await (async () => { await t.send({ type: "setTempHp", values: { targetId: LIN, tempHp: 5 } }); return (await t.entries(t.gm))[0].operationId; })();
+  const made = await t.trade(await t.make(1), "bonus");
+  await t.adjust(play => {
+    if (between === "long rest") { play.spent = {}; delete play.createdSlots; } else play.spent[POINTS] = 3;
+  });
+  const now = await t.stand(1);
+  expect(await t.undo(made)).toMatchObject({ ok: false, reason: "resource" });
+  const back = await t.rewind(hit);
+  expect(back).toMatchObject({ ok: true });
+  expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+  expect([await t.stand(1), await t.marks(), (await t.member(LIN)).tempHp]).toEqual([now, [], 0]);
+  // And the Redo of that leaves it out again.
+  expect(await t.undo(hit, true)).toBe(true);
+  expect([await t.stand(1), await t.marks(), (await t.member(LIN)).tempHp]).toEqual([now, ["bonus"], 5]);
+});
+
+test("the player says what it takes, and what they saw of that has to hold", async () => {
+  const t = await tradeTable();
+  const made = await t.trade(await t.make(1));
+  expect([await t.marks(), (await t.entry(made))!.use]).toEqual([[], expect.objectContaining({ took: null })]);
+  const late = await t.request(await t.make(1), "bonus");
+  await t.send({ type: "setSpend", values: { targetId: LIN, kind: "bonus", used: true, seen: spendChoice(await t.stored(), await t.member(LIN), "bonus").seen } });
+  expect(await t.post(late)).toMatchObject({ success: false, error: expect.stringMatching(/Nothing was spent/) });
+  await t.trade(await t.melt(1), "reaction");
+  expect(await t.marks()).toEqual(["bonus", "reaction"]);
+});

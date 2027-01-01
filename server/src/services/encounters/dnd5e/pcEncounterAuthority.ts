@@ -19,7 +19,7 @@ import { reverseReactionCasts, type ReactionCast } from "src/api/pcSheets/pcReac
 import { restoreCompanions, type ArtificerReaction } from "src/api/pcSheets/artificerReaction.js";
 import type { PaidReaction, PoolFact, PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import { setSpentCount } from "shared/domain/encounters/dnd5e/pcPoolCounts.js";
-import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
+import type { PcCondition, PcPoolId, PcSlotPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { isStable, type DnD5eEntityDetails, type DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { openingPartyPcs } from "shared/domain/encounters/dnd5e/events/modules/global.js";
@@ -294,6 +294,8 @@ export interface RestorePoolExtras {
   redo: boolean;
   artificer?: ArtificerReaction[];
   druid?: DruidChange["after"];
+  /** How many slots of each level the character has made. */
+  created?: ReadonlyMap<PcSlotPoolId, number>;
   wizard?: { casts?: ReactionCast[]; state?: Parameters<typeof restoreWizards>[1] };
 }
 
@@ -402,6 +404,15 @@ export class PcEncounterAuthority {
     play = restoreWizards(play, wizard?.state);
     play = restoreDruidState(play, druid);
     if (extras?.companionHidden !== undefined) play = extras.companionHidden ? hideCompanion(play) : showCompanion(play);
+    if (extras?.created) {
+      const { createdSlots, ...rest } = play;
+      const counts = { ...createdSlots };
+      for (const [poolId, count] of extras.created) {
+        if (count > 0) counts[poolId] = count;
+        else delete counts[poolId];
+      }
+      play = { ...rest, ...(Object.keys(counts).length && { createdSlots: counts }) };
+    }
     // A returned item charge is already in the inventory. The open sheets still have to hear of it.
     if (artificer?.some(use => use.charge)) this.written.add(entityId);
     if (!stands.size && play === current && !druid) return;

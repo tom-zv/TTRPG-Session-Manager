@@ -347,6 +347,7 @@ describe("catalog feature dice and awards", () => {
     const valid = (change: object) => validatePcCatalogOption({ ...option({ slotConversion: { ...rule, ...change } }), kind: "classFeature" }).ok;
     expect(valid({})).toBe(true);
     expect(valid({ slot: "recover" })).toBe(true);
+    expect([valid({ takes: { slot: "bonus" } }), valid({ takes: { points: "free" } })]).toEqual([true, false]);
     for (const change of [{ slot: "make" }, { resourceKey: "" }, { costs: [] }, { costs: Array(10).fill({ points: 2 }) }, { costs: [{ points: 0 }] },
       { costs: [{ points: 100 }] }, { costs: [{ points: 2, level: 21 }] }, { costs: [{ level: 2 }] }, { extra: 1 }]) expect(valid(change)).toBe(false);
   });

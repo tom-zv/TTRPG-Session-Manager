@@ -29,6 +29,7 @@ export class DnD5eEventProcessor {
     if (event.type === "useWizard") throw new Error("A Wizard action must be resolved by the server");
     if (event.type === "moveMark") throw new Error("Moving a mark must be resolved by the server");
     if (event.type === "useCast") throw new Error("A cast must be paid for by the server");
+    if (event.type === "useTrade") throw new Error("A trade must be paid for by the server");
     if (event.type === "useReaction") throw new Error("A named reaction must be paid for by the server");
     if (event.type === "useArtificer") throw new Error("An Artificer action must be resolved by the server");
     if (event.type === "useDruid") throw new Error("A Druid action must be resolved by the server");

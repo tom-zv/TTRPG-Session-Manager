@@ -1,4 +1,5 @@
 import type { spellTurn } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import type { PcTradeCommand } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import type { SpendSeen, TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
@@ -88,6 +89,8 @@ export type PcSheetAdapter = {
   wizardBoard?: boolean;
   /** The bound copy on this board: whom Hunter's Mark can be put on, and what a cast there ends. */
   markBoard?: PcMarkBoard;
+  /** Trades one counter for another on this board, with what that takes of the turn. Absent outside a running fight: a trade is then a plain command. */
+  trade?(command: PcTradeCommand, takes: TurnKind | null): Promise<PcCommandOutcome>;
   /** Takes a supported use to the running fight. Absent where the host knows of none, so the sheet offers no such action. */
   useInEncounter?: (pick: UsePick) => void;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */

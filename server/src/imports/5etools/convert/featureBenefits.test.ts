@@ -662,6 +662,11 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
       ["subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass", "psi-points", "create"],
       ["subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au", "focus-points", "recover"],
     ]);
+    // What each way takes of a turn, where the text says so.
+    expect(converting.flatMap(row => row.content.metadata.slotConversion!.takes ?? [])).toHaveLength(3);
+    const takes = (key: string) => rows.get(key)!.content.metadata.slotConversion!.takes;
+    expect([takes("classFeature:font of magic|sorcerer|xphb|2|xphb"), takes("classFeature:flexible casting|sorcerer|phb|2|phb")])
+      .toEqual([{ slot: "bonus" }, { slot: "bonus", points: "bonus" }]);
     const costs = (key: string) => rows.get(key)!.content.metadata.slotConversion!.costs.map((cost, index) => [index + 1, cost.points, ...(cost.level ? [cost.level] : [])]);
     const file = JSON.parse(readFileSync(join(data, "class/class-sorcerer.json"), "utf8")) as { classFeature: { name: string; source: string }[] };
     const table = (name: string, source: string) => {

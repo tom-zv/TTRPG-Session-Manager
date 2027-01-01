@@ -1,4 +1,5 @@
 import type { FighterUse } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
+import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
 import type { OwnChange } from "shared/domain/dnd5e/statChange.js";
 import type { SPELL_SCHOOLS, SpellCastingUnit } from "shared/domain/dnd5e/spell.js";
@@ -433,6 +434,8 @@ export interface PcCatalogSlotConversion {
   slot: "create" | "recover";
   /** The price of one slot, from slot level one. `level`: the lowest class level that may pay it. */
   costs: Array<{ points: number; level?: number }>;
+  /** What making a slot and making points take of a turn. Absent: nothing. */
+  takes?: { slot?: TurnKind; points?: TurnKind };
 }
 
 /** Scores that are all needed together. */

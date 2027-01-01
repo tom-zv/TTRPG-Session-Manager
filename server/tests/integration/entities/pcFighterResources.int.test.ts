@@ -70,20 +70,36 @@ test('Know Your Enemy gains its exchange only on Update and a repeated payment c
   expect((await made.read()).play.spent).toEqual({ [payerId]: 4 });
 });
 
-test('a bound sheet payment stays paid through Undo, Rewind and Redo of board actions', async () => {
+test('a trade in a fight is undone, redone and rewound with the board actions, and one on the sheet alone stays', async () => {
   const { made, ref, poolId, payerId, exchange, spend, records } = await battleMaster();
   await made.load(records);
   await made.command({ kind: 'refreshOrigin', originRef: ref, expected: { build: (await made.read()).revisions.build } }).expect(200);
-  const { board, encounterId } = await startFormCombat(made);
+  const { board, encounterId, owner } = await startFormCombat(made);
   const history = formHistory(made, board, encounterId);
   await board.send({ type: 'setCurrentHp', values: { targetId: 0, hp: 14 } });
   const hit = await history.latest();
   await spend(poolId, 1);
-  await exchange(await made.read()).expect(200);
-  expect(await history.latest()).toBe(hit);
-  for (const kind of ['undo', 'redo', 'rewind', 'redo'] as const) {
-    if (kind === 'rewind') await board.send({ type: 'setCurrentHp', values: { targetId: 0, hp: 12 } });
-    await history.reverse(hit, kind);
-    expect((await made.read()).play.spent).toEqual({ [payerId]: 1 });
+  const { build, play } = (await made.read()).revisions;
+  await owner.waitForVersion(board.state.version);
+  await owner.send({ type: 'useTrade', values: { targetId: 0, command: { kind: 'exchangePool', poolId, payerId, expected: { build, play } }, spends: null } }, owner.state.version);
+  const trade = await history.latest();
+  const spent = async () => (await made.read()).play.spent;
+  expect(trade).not.toBe(hit);
+  expect(await spent()).toEqual({ [payerId]: 1 });
+  for (const kind of ['undo', 'redo'] as const) {
+    await board.waitForVersion(owner.state.version);
+    await history.reverse(trade, kind);
+    expect(await spent()).toEqual(kind === 'undo' ? { [poolId]: 1 } : { [payerId]: 1 });
   }
+  await history.reverse(hit, 'rewind');
+  expect([await spent(), board.state.entityStates[0].currentHp === 14]).toEqual([{ [poolId]: 1 }, false]);
+  await history.reverse(hit, 'redo');
+  expect([await spent(), board.state.entityStates[0].currentHp]).toEqual([{ [payerId]: 1 }, 14]);
+
+  // Without the board it is the sheet's own, and a Rewind goes back past it.
+  await spend(poolId, 1);
+  await exchange(await made.read()).expect(200);
+  expect(await history.latest()).toBe(trade);
+  await history.reverse(hit, 'rewind');
+  expect(await spent()).toEqual({ [payerId]: 2 });
 });

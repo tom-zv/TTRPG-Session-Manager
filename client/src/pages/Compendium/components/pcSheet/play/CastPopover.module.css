@@ -106,6 +106,16 @@
   font-size: var(--fs-xs);
 }
 
+/* What a trade takes of the turn, in a fight alone. */
+.takes {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: 0 var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
 .empty {
   margin: 0;
   padding: 0 var(--spacing-xs);

@@ -165,13 +165,17 @@ function fixedCosts(sheet: PcSheet, entry: ActionEntry): string[] {
 export const reactionCostText = (cost: ReactionCost) => cost.kind === "freeUse" ? `${cost.amount} free ${cost.amount === 1 ? "use" : "uses"}`
   : cost.kind === "slot" ? `${cost.amount} ${cost.label}` : `${cost.label} × ${cost.amount}`;
 
+/** "1 level 2 slot", or for a trade "1 level 2 slot for Sorcery Points × 2". */
+const usePrice = ({ costs, gained }: Pick<ReactionUse, "costs" | "gained">) => gained?.length
+  ? [`${costs.map(reactionCostText).join(" and ")} for ${gained.map(reactionCostText).join(" and ")}`] : costs.map(reactionCostText);
+
 /** "1 level 1 slot · Reaction used": what a use took, beside its name. */
-export const reactionUseCost = ({ costs, override, spellRecall, took = "reaction" }: ReactionUse) =>
-  [...costs.map(reactionCostText), ...(spellRecall ? [pcRecallText(spellRecall)] : []), ...(override ? ["Reaction stayed used"] : took ? [`${spendLabel(took)} used`] : [])].join(" · ");
+export const reactionUseCost = ({ costs, gained, override, spellRecall, took = "reaction" }: ReactionUse) =>
+  [...usePrice({ costs, gained }), ...(spellRecall ? [pcRecallText(spellRecall)] : []), ...(override ? ["Reaction stayed used"] : took ? [`${spendLabel(took)} used`] : [])].join(" · ");
 
 /** "Cast Shield · 1 level 1 slot · Override": a named use for everyone who sees who made it. */
-export const reactionUseText = ({ name, spell, costs, override, spellRecall }: ReactionUse) =>
-  [`${spell ? "Cast" : "Used"} ${name}`, ...costs.map(reactionCostText), ...(spellRecall ? [pcRecallText(spellRecall)] : []), ...(override ? ["Override"] : [])].join(" · ");
+export const reactionUseText = ({ name, spell, costs, gained, override, spellRecall }: ReactionUse) =>
+  [`${spell ? "Cast" : "Used"} ${name}`, ...usePrice({ costs, gained }), ...(spellRecall ? [pcRecallText(spellRecall)] : []), ...(override ? ["Override"] : [])].join(" · ");
 
 export const isNamedReaction = (entry: ActionEntry) => entry.timing === "reaction";
 

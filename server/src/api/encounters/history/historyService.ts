@@ -8,6 +8,7 @@ import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
 } from "shared/DTO/encounterHistory.js";
 import { TURN_ADVANCED } from "shared/DTO/encounterHistory.js";
+import type { PcPoolId, PcSlotPoolId } from "shared/DTO/pcSheets/types.js";
 import type { CombatEventRecord } from "shared/DTO/combatStats.js";
 import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { type EncounterSchedule, type ScheduleCommand, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
@@ -15,7 +16,7 @@ import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js"
 import { reactionUseText } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import type { UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { isCounter, spendLabel } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import { hpDisplayFor, isVisibleTo, seesSpend } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, isVisibleTo, seesSpend } from "shared/domain/encounters/dnd5e/view.js";
 import { corePool, dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
@@ -33,7 +34,7 @@ import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInp
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { templatesBroughtBack } from "src/services/encounters/dnd5e/history/commitReversal.js";
 import { previewReversal, type ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
-import { isPrivate } from "src/services/encounters/dnd5e/history/privateWork.js";
+import { isPrivate, isTrade } from "src/services/encounters/dnd5e/history/privateWork.js";
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "../encounterModel.js";
 import { ENCOUNTER_NOT_FOUND } from "../encounterService.js";
@@ -100,6 +101,7 @@ async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, a
   const sheets = state.phase === "running" ? await paidSheets(db, scope, campaignId, history) : new Map<number, PoolStands>();
   context.mayReadCast = entityId => sheets.has(entityId);
   context.poolOf = (entityId, poolId) => sheets.has(entityId) ? sheets.get(entityId)!.pools.get(poolId) ?? null : undefined;
+  context.createdOf = (entityId, poolId) => sheets.has(entityId) ? sheets.get(entityId)!.creatable.get(poolId) ?? null : undefined;
   context.artificerOf = entityId => sheets.get(entityId)?.artificer;
   const events = (await combatEventsModel.listForHistory(encounterId, db)).map(toCombatEventRecord);
   return { state, context, events, sheets };
@@ -267,7 +269,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "updateEncounterSettings": if (gm) labels.add("Settings updated"); break;
       case "setHidden": if (gm) labels.add("Visibility updated"); break;
       // What a turn brought up for the GM must not change its row for anyone.
-      case "markSecondaryPc": case "seedPcVitals": case "remindersPlanned": case "remindersDue": break;
+      case "markSecondaryPc": case "seedPcVitals": case "remindersPlanned": case "remindersDue": case "sheetTrade": break;
       case "schedule":
         if (!gm) return null;
         labels.add([event.values.type === "done" ? "Reminder done" : "Schedule updated", reminderOf(event.values, action, schedule)].filter(Boolean).join(" · "));
@@ -306,7 +308,7 @@ function actionResults(action: ActionRecord, recorded: CombatEventRecord[], name
 }
 
 /** A reversal that would be accepted now. */
-type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "preview" | "targets" | "restored" | "pools" | "keptArtificer">;
+type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "preview" | "targets" | "restored" | "pools" | "created" | "keptArtificer">;
 
 /** What this viewer may read of the run. */
 interface Reading {
@@ -359,6 +361,14 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     });
     if (saves && action.actionUse && !secret && !exact) continue;
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
+    // What a character did with their own counters is for the GM and whoever runs them, whoever pressed it. A rewind across it is still told.
+    if (isTrade(action) && !viewer.isGm) {
+      const profile = action.sheetUse && profilesByTemplateId.get(action.sheetUse.entityId);
+      if (!profile || !controlsEntity(viewer, profile)) {
+        unsaid.add(operationId);
+        continue;
+      }
+    }
     const own = action.actorUserId === viewer.userId || action.actionUse?.approval?.requestedBy === viewer.userId;
     const summary = describe(action, viewer.isGm, exact, schedule, own, id => {
       const row = action.participants.find(entry => entry.instanceId === id);
@@ -416,26 +426,32 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     }
     return [...copies.values()];
   }
-  const poolsOf: Reading["poolsOf"] = ({ preview, targets, pools, keptArtificer }) => {
+  const poolsOf: Reading["poolsOf"] = ({ preview, targets, pools, created, keptArtificer }) => {
     // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
     const owners = new Map(targets.flatMap(({ sheetUse }): [number, number][] => sheetUse ? [[sheetUse.entityId, sheetUse.instanceId]] : []));
     for (const target of targets) for (const change of target.beasts ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.wizard ?? []) owners.set(change.entityId, change.instanceId);
     for (const target of targets) for (const change of target.druid ?? []) owners.set(change.entityId, change.instanceId);
+    const labelOf = (entityId: number, poolId: PcPoolId) => targets.flatMap(sheetPayments)
+      .flatMap(use => use.entityId === entityId ? use.pools : [])
+      .find(fact => fact.poolId === poolId)!.label;
     const left = ({ capacity }: { capacity: number }, used: number) => Math.max(0, capacity - used);
     const changed = [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
-      const pool = sheets.get(entityId)?.pools.get(poolId), instanceId = owners.get(entityId);
-      if (!pool || instanceId === undefined) return [];
-      return [{ instanceId, label: pool.label, before: left(pool, pool.spent), after: left(pool, spent) }];
+      const sheet = sheets.get(entityId), instanceId = owners.get(entityId);
+      if (!sheet || instanceId === undefined) return [];
+      // A made slot moves how many there are of its level, which can be none at all.
+      const level = poolId as PcSlotPoolId, slots = sheet.creatable.get(level), count = created.get(entityId)?.get(level);
+      const pool = sheet.pools.get(poolId) ?? (slots && count !== undefined ? { label: labelOf(entityId, poolId), capacity: 0, spent: slots.spent } : undefined);
+      if (!pool) return [];
+      const more = slots && count !== undefined ? count - slots.count : 0;
+      return [{ instanceId, label: pool.label, before: left(pool, pool.spent), after: left({ capacity: pool.capacity + more }, spent) }];
     }));
     const kept = (preview.kept ?? []).flatMap(({ entityId, poolId }): ReversedPool[] => {
       const stands = sheets.get(entityId), instanceId = owners.get(entityId);
       if (!stands || instanceId === undefined) return [];
       // One that is gone from the sheet has the name it was paid under.
       const pool = stands.pools.get(poolId);
-      const label = pool?.label ?? targets.flatMap(sheetPayments)
-        .flatMap(use => use.entityId === entityId ? use.pools : [])
-        .find(fact => fact.poolId === poolId)!.label;
+      const label = pool?.label ?? labelOf(entityId, poolId);
       const now = pool ? left(pool, pool.spent) : null;
       return [{ instanceId, label, before: now, after: now, kept: true }];
     });

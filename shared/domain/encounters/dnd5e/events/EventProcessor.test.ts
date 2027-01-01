@@ -376,6 +376,7 @@ test("An event targeting a missing entity throws before changing the encounter."
     setArmorClass: { type: 'setArmorClass', values: { targetId: 99, ac: 19 } },
     stabilize: { type: 'stabilize', values: { targetId: 99 } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
+    sheetTrade: { type: 'sheetTrade', values: { targetId: 99 } },
     setSpend: { type: 'setSpend', values: { targetId: 99, kind: 'action', used: true } },
     namedReaction: { type: 'namedReaction', values: { targetId: 99 } },
     moveToGrave: { type: 'moveToGrave', values: { targetId: 99 } },

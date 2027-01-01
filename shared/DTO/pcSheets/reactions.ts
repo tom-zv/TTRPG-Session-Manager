@@ -26,6 +26,8 @@ export interface ReactionUse {
   name: string;
   spell: boolean;
   costs: ReactionCost[];
+  /** What a trade gave for that. */
+  gained?: ReactionCost[];
   /** What a cast from the sheet took of the turn instead, or that it took nothing. Absent: the reaction. */
   took?: TurnKind | null;
   /** Public die result only. Local spell IDs and payment revisions stay on the sheet. */

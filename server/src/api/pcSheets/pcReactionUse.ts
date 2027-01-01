@@ -1,12 +1,13 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { ReactionCost, ReactionPayment, ReactionRequest, ReactionUse } from "shared/DTO/pcSheets/reactions.js";
 import type { Drake } from "shared/DTO/pcSheets/ranger.js";
-import type { PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcPoolId, PcSlotPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { acquiredFeatures, actionEntries, entrySpell, isNamedReaction, linkedPools, type ActionEntry } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { isResistance } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
 import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { INNERVATE_LABEL, INNERVATE_SLOT } from "shared/domain/encounters/dnd5e/pcDruid/innervate.js";
+import { pcCreatableLevels, pcCreatedSlots, pcSlotPoolId } from "shared/domain/encounters/dnd5e/pcSlotConversion.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import type { PcSheetRow } from "./pcSheetModel.js";
@@ -34,6 +35,8 @@ export interface PaidReaction {
   /** The spell without the caster's private options or their prices. */
   publicUse?: ReactionUse;
   pools: PoolFact[];
+  /** The made slots of one level, which a trade raised. `pools` has the pool of that level too, whether or not its count moved. */
+  created?: { poolId: PcSlotPoolId; before: number; after: number };
   artificer?: ArtificerReaction;
   cast?: ReactionCast;
   /** Reflexive Resistance: the drake it was used beside. Redo needs the same one alive. */
@@ -69,7 +72,7 @@ function commandFor(sheet: PcSheet, entry: ActionEntry, { payment, expected, art
   return { kind: "spendPool", poolId: payment.poolId, amount: 1, expected: revisions };
 }
 
-function costOf(pool: PcPoolView, amount: number, payment: ReactionPayment | undefined): ReactionCost {
+export function costOf(pool: PcPoolView, amount: number, payment?: ReactionPayment): ReactionCost {
   if (pool.kind === "slot") return { kind: "slot", label: `level ${pool.slotLevel} slot`, amount };
   if (pool.kind === "pact") return { kind: "slot", label: "Pact Magic slot", amount };
   // An item's own name is for those who may read the sheet.
@@ -146,7 +149,14 @@ export async function readPoolStands(connection: PoolConnection, entityId: numbe
     label: INNERVATE_LABEL, capacity: play.innervate.length,
     spent: pcPoolSpent(play.spent, INNERVATE_SLOT), at: spentAt[INNERVATE_SLOT] ?? null,
   });
+  // A slot of a level the class does not reach has no pool before it is made, nor after that is undone.
+  const made = pcCreatedSlots(sheet.build, sheet.play);
+  const creatable = new Map([...pcCreatableLevels(sheet.build)].map(level => {
+    const id = pcSlotPoolId(level);
+    return [id, { count: made.get(level) ?? 0, spent: pcPoolSpent(sheet.play.spent, id), at: spentAt[id] ?? null }] as const;
+  }));
   return {
+    creatable,
     artificer: { buildRevision, state: play?.artificer, items: sheet.inventory.items, attunementLimit: sheet.calculated.attunement.limit },
     pools,
   };

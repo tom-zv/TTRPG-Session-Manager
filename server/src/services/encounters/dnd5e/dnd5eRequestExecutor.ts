@@ -36,6 +36,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { holdsMark, movableMark, moveMark, recordMarkDrop, withoutLostMarks } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { readRelentlessHunters } from "./rangerFocus.js";
 import { payForCast } from "src/api/pcSheets/pcCastUse.js";
+import { payForTrade } from "src/api/pcSheets/pcTradeUse.js";
 import { payForWizard } from "src/api/pcSheets/pcWizardUse.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
 import { payForArtificer } from "src/api/pcSheets/pcArtificerUse.js";
@@ -294,7 +295,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         // Starts and counts begin again with a new fight, so these name the board they were opened on. The check
         // below then turns away one from before the current Start.
-        if (events.some(event => event.type === "setSpend" || event.type === "useReaction" || event.type === "useCast") &&
+        if (events.some(event => event.type === "setSpend" || event.type === "useReaction" || event.type === "useCast" || event.type === "useTrade") &&
             !(Number.isInteger(baseVersion) && baseVersion! <= this.state.version)) {
             throw new Error("Read the board again before marking or using this.");
         }
@@ -386,9 +387,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.pcAuthority = result.pcAuthority;
             return;
         }
-        const sheetUse = events.find(event => event.type === "useWizard" || event.type === "useCast" || event.type === "useDruid" || event.type === "useArtificer");
-        // A cast says itself what it rested on: the turn, and the concentration it ends.
-        if (sheetUse && (events.length !== 1 || !running || (sheetUse.type !== "useCast" && !await this.unchangedSince(baseVersion)))) {
+        const sheetUse = events.find(event => event.type === "useWizard" || event.type === "useCast" || event.type === "useTrade" || event.type === "useDruid" || event.type === "useArtificer");
+        // A cast says itself what it rested on: the turn, and the concentration it ends. So does a trade.
+        if (sheetUse && (events.length !== 1 || !running || (sheetUse.type !== "useCast" && sheetUse.type !== "useTrade" && !await this.unchangedSince(baseVersion)))) {
             throw new Error("Review the current board and submit this sheet action separately.");
         }
         const move = events.find(event => event.type === "moveMark");
@@ -442,7 +443,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "useReaction" || event.type === "moveMark") instanceIds.add(event.values.targetId);
-            if (event.type === "useWizard" || event.type === "useCast" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
+            if (event.type === "useWizard" || event.type === "useCast" || event.type === "useTrade" || event.type === "useDruid" || event.type === "useArtificer") instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "reviewDamage") {
                 const { source, recipients } = event.values;
@@ -533,9 +534,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                     rosterState(this.state).effects)
                 : sheetUse.type === "useCast"
                 ? await payForCast(this.transaction as PoolConnection, viewer, member, sheetUse.values, before, effects)
+                : sheetUse.type === "useTrade"
+                ? await payForTrade(this.transaction as PoolConnection, viewer, member, sheetUse.values, before)
                 : await payForArtificer(this.transaction as PoolConnection, viewer, member, sheetUse.values, before);
             if (paid.events.some(event => isEntityEvent(event) && spendsReaction(event))) this.checkPrintedReaction(member.instanceId);
             if (sheetUse.type === "useCast" && "takesConcentration" in paid && paid.spends) this.checkSpend(member.instanceId, paid.spends, sheetUse.values.spends);
+            // The player chose what it takes, so what they saw of that is all there is to check.
+            if (sheetUse.type === "useTrade" && sheetUse.values.spends) this.checkSpend(member.instanceId, sheetUse.values.spends.kind, sheetUse.values.spends);
             // A mark ends on its board, and only when the player saw that it does.
             if (sheetUse.type === "useCast" && "takesConcentration" in paid && paid.takesConcentration && !paid.effect && holdsMark(effects, held)) {
                 throw new Error("Concentration changed. Choose again.");
@@ -744,11 +749,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
-    /** Whether the board is the one of that version, apart from private work of the GM. */
+    /** Whether the board is the one of that version, apart from the GM's private work and trades on a sheet that marked nothing. */
     private async unchangedSince(version: number | undefined) {
         const passed = this.state.version - (version ?? NaN);
         if (version === undefined || passed === 0) return passed === 0;
-        if (!(passed > 0 && passed <= (this.state.schedule?.edits ?? 0)) || !this.transaction) return false;
+        if (!(passed > 0) || !this.transaction) return false;
         const run = await this.actionStore?.currentRun(this.state.id, this.transaction);
         const since = run ? await actionModel.listAfter(run, version, this.transaction) : [];
         return onlyPrivateSince(version, this.state.version, since);
@@ -811,7 +816,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
-        if (requested.type === "useWizard" || requested.type === "useCast" || requested.type === "useDruid" || requested.type === "useArtificer") {
+        if (requested.type === "useWizard" || requested.type === "useCast" || requested.type === "useTrade" || requested.type === "useDruid" || requested.type === "useArtificer") {
             if (!this.sheetEvents?.length && !this.castFollows.length) throw new Error("Missing live sheet payment");
             const applied = (this.sheetEvents ?? []).flatMap(event => this.applyRequested(event));
             for (const values of this.castFollows) {

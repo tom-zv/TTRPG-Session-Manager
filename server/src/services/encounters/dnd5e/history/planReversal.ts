@@ -7,7 +7,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { isFriend } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { controlsEntity, hpDisplayFor, isInPlay, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
-import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PcPoolId, PcSlotPoolId } from "shared/DTO/pcSheets/types.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { ArtificerStand } from "src/api/pcSheets/artificerReaction.js";
 import { planArtificerPayments } from "./artificerPayments.js";
@@ -41,6 +41,8 @@ export interface ReversalContext extends ActionRun {
   mayReadCast?: (entityId: number) => boolean;
   /** How a character's pool stands now. Null without such a pool, undefined when the viewer may not read the sheet. */
   poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
+  /** The slots of one level a character has made, and how that level stands. Null for a level that cannot be made, undefined as for `poolOf`. */
+  createdOf?: (entityId: number, poolId: PcSlotPoolId) => (PoolStand & { count: number }) | null | undefined;
   artificerOf?: (entityId: number) => ArtificerStand | undefined;
 }
 
@@ -58,7 +60,7 @@ function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
 }
 
 const reversible = new Set<DnD5eEncounterEvent["type"]>([
-  "damage", "heal", "setCurrentHp", "setHp", "setMaxHp", "setTempHp", "setDeathSaves", "stabilize", "setSpend", "namedReaction", "setConditions",
+  "damage", "heal", "setCurrentHp", "setHp", "setMaxHp", "setTempHp", "setDeathSaves", "stabilize", "setSpend", "namedReaction", "sheetTrade", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "setArmorClass", "updateEncounterSettings",
   "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
   "schedule", "remindersPlanned", "remindersDue",
@@ -273,7 +275,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const magic = planWizardChanges(context.wizards, ordered, replay);
   if (typeof magic === "string") return refuse(magic);
   if (!replay.resolve()) return refuse("resource");
-  const { pools, kept } = payments();
+  const { pools, kept, created } = payments();
   // A grouped correction must not separate a Use from its sheet change either.
   if (targets.some(({ actionUse, sheetUse }) => actionUse && sheetUse?.pools.some(pool =>
     kept.some(row => row.entityId === sheetUse.entityId && row.poolId === pool.poolId)))) return refuse("resource");
@@ -301,7 +303,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     ...(kept.length && { kept }),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
-  return { ok: true as const, preview, restore, pools, keptFields: replay.keptFields(), keptArtificer,
+  return { ok: true as const, preview, restore, pools, created, keptFields: replay.keptFields(), keptArtificer,
     beasts, druids, wizards, casts, statistics, targets, restored };
 }
 
@@ -310,8 +312,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
 export function previewReversal(context: ReversalContext, kind: ActionReversal["kind"], operationId: string) {
   const result = evaluate(context, kind, operationId);
   if (!result.ok) return result;
-  const { preview, targets, restored, pools, keptArtificer } = result;
-  return { ok: true as const, preview, targets, restored, pools, keptArtificer };
+  const { preview, targets, restored, pools, created, keptArtificer } = result;
+  return { ok: true as const, preview, targets, restored, pools, created, keptArtificer };
 }
 
 /** Recompute under the write locks. Never accept a patch or a partial suffix from the requester.

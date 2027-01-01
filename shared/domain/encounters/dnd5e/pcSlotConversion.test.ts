@@ -320,8 +320,11 @@ describe("created slots the build no longer supports", () => {
 
 test("a mark reads back as written, and a broken or repeated one as none", () => {
   const rule = { resourceKey: "focus-points", slot: "recover" as const, costs: [{ points: 2, level: 6 }, { points: 3 }] };
-  expect(pcSlotConversionOf({ applied: [pcSlotConversionMark(rule)] })).toEqual(rule);
-  for (const applied of [[], [mark("2014"), mark("2024")], ["effect.slotConversion=a:make:2"], ["effect.slotConversion=a:create:0"], ["effect.slotConversion=a:create:2@"]]) {
+  for (const takes of [undefined, { slot: "bonus" as const }, { points: "action" as const }, { slot: "bonus" as const, points: "bonus" as const }]) {
+    const told = { ...rule, ...(takes && { takes }) };
+    expect(pcSlotConversionOf({ applied: [pcSlotConversionMark(told)] })).toEqual(told);
+  }
+  for (const applied of [[], [mark("2014"), mark("2024")], ["effect.slotConversion=a:make:2"], ["effect.slotConversion=a:create:0"], ["effect.slotConversion=a:create:2@"], ["effect.slotConversion=a:create:2;slot=free"]]) {
     expect(pcSlotConversionOf({ applied })).toBeUndefined();
   }
 });

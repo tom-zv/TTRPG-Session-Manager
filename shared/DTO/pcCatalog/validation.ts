@@ -1,3 +1,4 @@
+import { TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { FIGHTER_USES } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
@@ -187,6 +188,7 @@ const metadata = object<PcCatalogMetadata>({
   pactWeaponAttacks: optional(integer(1, PC_ATTACKS_MAX)),
   slotConversion: optional(object({
     resourceKey: ruleId, slot: oneOf("create", "recover"), costs: list(object({ points: integer(1, 99), level: optional(level) }), 1, 9),
+    takes: optional(object({ slot: optional(oneOf(...TURN_KINDS)), points: optional(oneOf(...TURN_KINDS)) })),
   })),
   featSpellSlot: optional(object({ resourceKey: ruleId, family: ruleId })),
   spellUse: optional(object({ resourceKey: ruleId, castLevelAt: list(integer(1, 20), 1) })),

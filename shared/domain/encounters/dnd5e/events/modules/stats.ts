@@ -13,6 +13,8 @@ export const statHandlers = {
   namedReaction(state, entity, event): void {
     state.spends = spend(state, entity, "reaction", event.values.use?.name, event.values.levelled ? inThisTurn(rosterState(state), entity).lastStart : undefined);
   },
+  /** Its counters are on the sheet, and its mark is a `setSpend` of its own. */
+  sheetTrade(): void {},
   setConditions(state, entity, event): void {
     const board = rosterState(state);
     const effects = state.effects ?? normalizeEffects(board);

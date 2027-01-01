@@ -222,6 +222,81 @@ const castDialog = async (user: ReturnType<typeof userEvent.setup>, spell: strin
 };
 const asked = () => socket().emitsOf("encounter:request");
 
+describe("Trades on the board", () => {
+  /** Neris with one of four points spent that make slots, which takes a bonus action. */
+  const liveFont = () => {
+    const classId = NERIS_IDS.wizard, id = "sorcery" as PcManualPoolId;
+    const source = { name: "Font of Magic", applied: ["effect.slotConversion=sorcery-points:create:2,3@4,5@5;slot=bonus"] };
+    served = reprojectSheet(nerisVoss, { context: liveContext(),
+      build: { ...nerisVoss.build,
+        features: [...nerisVoss.build.features, { id: "font" as PcFeatureId, name: source.name, source, classId, category: "class", choices: [], paragraphs: [] }],
+        pools: [...nerisVoss.build.pools, { id, source, label: "Sorcery Points", capacity: 4, resourceKey: "sorcery-points",
+          scaling: { kind: "fixed", amount: 4, classId }, recovery: [{ on: "long", kind: "all" }] }] },
+      play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [id]: 1 } } });
+  };
+  const open = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole("button", { name: "Convert Sorcery Points and spell slots" }));
+    return within(screen.getByRole("dialog", { name: "Convert Sorcery Points" }));
+  };
+  const trades = () => asked().map(([request]) => (request as { requestId: string; requestedEvents: { type: string; values: { spends: { kind: string } | null; command: object } }[] }))
+    .map(({ requestId, requestedEvents: [{ type, values }] }) => ({ requestId, type, takes: values.spends?.kind ?? null, command: values.command }));
+
+  test.each([390, 1440])("go to the board with what each way takes of the turn, which the player can change, at %i px", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    liveFont();
+    joinState.spends = spend(joinState, joinState.entityStates[0], "bonus", "Lay on Hands");
+    const user = userEvent.setup();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const send = async (title: string, name: RegExp, pick?: string) => {
+      const dialog = await open(user), group = within(dialog.getByRole("group", { name: title }));
+      if (pick) await user.selectOptions(group.getByRole("combobox"), pick);
+      const said = group.queryByText("Bonus action already used: Lay on Hands") !== null;
+      await user.click(group.getByRole("button", { name }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Convert Sorcery Points" })).toBeNull());
+      return said;
+    };
+    expect(await send("Points to spell slot", /Extra level 1 slot/)).toBe(true);
+    expect(await send("Spell slot to points", /Level 1 slot/)).toBe(false);
+    expect(await send("Points to spell slot", /Extra level 1 slot/, "Nothing")).toBe(false);
+    expect(trades().map(({ type, takes, command }) => [type, takes, command])).toEqual([
+      ["useTrade", "bonus", expect.objectContaining({ kind: "convertSlot", gain: "slot", slotPoolId: "slot:1" })],
+      ["useTrade", null, expect.objectContaining({ gain: "points" })],
+      ["useTrade", null, expect.objectContaining({ gain: "slot" })],
+    ]);
+    expect(commands).toEqual([]);
+  });
+
+  test("the same trade pressed again after a lost answer is the same request, and a new one is not", async () => {
+    liveFont();
+    const user = userEvent.setup();
+    let answer: unknown;
+    socket().autoAck("encounter:request", () => answer);
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    const dialog = await open(user);
+    const press = () => user.click(screen.getByRole("button", { name: /Extra level 1 slot/ }));
+    const joins = socket().emitsOf("encounter:join").length;
+    await press();
+    expect(await screen.findByText(/No answer came for the trade/)).toBeVisible();
+    deliver(operation(5, [{ type: "setSpend", values: { targetId: 1, kind: "action", used: true } }]));
+    await waitFor(() => expect(socket().emitsOf("encounter:join").length).toBeGreaterThan(joins));
+    answer = { success: true };
+    await user.click(await dialog.findByRole("button", { name: /Refresh|Try again|Retry/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Extra level 1 slot/ })).not.toHaveAttribute("aria-disabled"));
+    await press();
+    await waitFor(() => expect(trades()).toHaveLength(2));
+    const [first, second] = trades();
+    expect(second).toEqual(first);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Convert Sorcery Points" })).toBeNull());
+    await open(user);
+    await press();
+    await waitFor(() => expect(trades()).toHaveLength(3));
+    expect(trades()[2].requestId).not.toBe(first.requestId);
+  });
+});
+
 describe("Hunter's Mark on the board", () => {
   test.each([390, 1440])("asks for a quarry the player can see before it takes a payment at %i px", async width => {
     installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});

@@ -97,6 +97,10 @@ export async function prepareReversal(
       const stands = sheets.get(entityId);
       return stands ? stands.pools.get(poolId) ?? null : undefined;
     },
+    createdOf: (entityId, poolId) => {
+      const stands = sheets.get(entityId);
+      return stands ? stands.creatable.get(poolId) ?? null : undefined;
+    },
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     viewer: { userId: user.id, isGm, isCurrentMember },
   }, expected);
@@ -126,8 +130,10 @@ export async function prepareReversal(
     const casts = plan.casts.get(entityId);
     const state = plan.wizards.get(entityId);
     if (companionHidden === undefined && !casts && !state && !stands && !reactions.length && !druid) continue;
+    const created = plan.created.get(entityId);
     pcAuthority.restorePools(entityId, stands ?? new Map(), {
       redo,
+      ...(created?.size && { created }),
       ...(reactions.length && { artificer: reactions }),
       ...((casts || state) && { wizard: { casts, state } }),
       ...(druid && { druid }),
