@@ -43,6 +43,9 @@ export const printedReactionKeys = (id: number) => [`linkEdit:armsOfHadar:${id}`
 /** Whether a creature is dead. Written only by what changes that, so nothing else about its state stands in a heal's way. */
 export const deadKey = (target: number) => `dead:${target}`;
 
+/** What takes part in a creature's maximum under one name, of which the strongest counts. */
+export const maximumKey = (target: number, name: string) => `linkEdit:maximum:${target}:${name}`;
+
 /** What an effect gives one creature against damage and conditions. Written when it starts to, read by whatever it lessened or kept
  * off. Its end writes nothing here, so an older hit stays free after that. */
 export const defendsKey = (recipientId: number) => `linkEdit:defends:${recipientId}`;

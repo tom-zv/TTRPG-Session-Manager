@@ -17,6 +17,13 @@ export const hitPointsNow = ({ instanceId, maxHp }: Member, effects: Effects): H
 
 export const fullHpNow = (member: Member, effects: Effects): number => hitPointsNow(member, effects).card.total;
 
+/** What takes part in a creature's maximum now, the losers of an equal name too. `name`: those that compete share it. */
+export const hitPointCandidates = (instanceId: number, effects: Effects) => (effects?.applications.filter(raises) ?? []).flatMap(app =>
+  changesNow({ applications: [app] }, instanceId).flatMap(({ id: name, rows }) => {
+    const own = rows.filter(isHitPointChange);
+    return own.length ? [{ app: app.id, name, rows: own }] : [];
+  }));
+
 type Living = Member & Pick<DnD5eEntityState, "currentHp" | "deathSaveFailures" | "exhaustion" | "inGrave">;
 
 /** What begins on them gives nothing back. */

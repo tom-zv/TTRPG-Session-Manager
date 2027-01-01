@@ -1,11 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { effectAnchors, replaceEffects } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { defenseText } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
-import { hitPointsNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
-import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { hitPointCandidates, hitPointsNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { buriedKey, buriedTurn, countsOf, passedTurns, previousCount, roundCursor, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -25,7 +24,7 @@ import type { PreparedDamage } from "../damageRequest.js";
 import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
-import { anchorKeys, boundaryKeys, deadKey, defendsKey, printedReactionKeys, restingOn, timingKey } from "./dependencyKeys.js";
+import { anchorKeys, boundaryKeys, deadKey, defendsKey, maximumKey, printedReactionKeys, restingOn, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   beasts?: NewAction["beasts"];
@@ -289,6 +288,28 @@ function linkKeys(app: EffectApplication, board: RosterState, write: Set<string>
   }
 }
 
+/** What an effect does to the maximum and to current Hit Points rests on everything that takes part with it. */
+function observeMaximums(members: readonly DnD5eEntityState[], before: EffectsState | undefined, after: EffectsState | undefined, read: Set<string>, write: Set<string>) {
+  for (const member of members) {
+    const id = member.instanceId;
+    // One that loses now may count once another is gone, so each of them is a step of its own. Another name adds to it, whatever these do.
+    const old = hitPointCandidates(id, before), now = hitPointCandidates(id, after);
+    for (const name of new Set([...old, ...now].map(row => row.name))) {
+      const under = (rows: typeof now) => rows.filter(row => row.name === name);
+      if (isDeepStrictEqual(under(old), under(now))) continue;
+      read.add(maximumKey(id, name));
+      write.add(maximumKey(id, name));
+    }
+    const was = hitPointsNow(member, before), is = hitPointsNow(member, after);
+    // The dead get nothing from it, so it rests on whether they were.
+    if (is.current > was.current) read.add(deadKey(id));
+    // What moves the maximum is a change of Hit Points, so a later hit or heal goes first.
+    if (was.card.total === is.card.total && was.current === is.current) continue;
+    read.add(`vitals:${id}`);
+    write.add(`vitals:${id}`);
+  }
+}
+
 /** Dependencies come from the steps, including reads that produced no net change.
  * Only the final difference is a restore patch. */
 function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, read: Set<string>, write: Set<string>) {
@@ -396,14 +417,6 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       for (const id of keys.fallenProne) write.add(`conditions:${id}`);
       for (const fact of state.effects?.legacy ?? []) {
         if (keys.legacy.includes(fact.id)) write.add(`conditions:${fact.instanceId}`);
-      }
-      // What moves the maximum is a change of Hit Points, so a later hit or heal goes first.
-      const now = state.effects ?? normalizeEffects(rosterState(state)), then = replaceEffects(now, keys, resolved, event.values.nextId);
-      for (const member of state.entityStates) {
-        const was = hitPointsNow(member, now), is = hitPointsNow(member, then);
-        if (was.card.total === is.card.total && was.current === is.current) continue;
-        read.add(`vitals:${member.instanceId}`);
-        write.add(`vitals:${member.instanceId}`);
       }
       const previous = (state.effects?.applications ?? []).filter(a => keys.applications.includes(a.id));
       for (const app of previous) {
@@ -728,6 +741,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // Replay edits members in place, while effects are replaced.
     const before = { ...board, entityStates: board.entityStates.map(row => ({ ...row })) };
     DnD5eEventProcessor.applyEvent(state, event);
+    if (before.effects !== state.effects) observeMaximums(state.entityStates, before.effects, state.effects, read, write);
     const opens = opensTurn(event, before, rosterState(state));
     if (opens) read.add("settings:automation");
     const placement = opens || (isPlacement(event) && event.type !== "startCombat") ? before : undefined;

@@ -3,6 +3,7 @@ import {
 } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { linkedDamage, linkedRecipients, settleDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -2604,4 +2605,74 @@ describe("Damage recorded for a turn", () => {
     game.redo(hit);
     expect(game.open()).toEqual([2]);
   });
+});
+
+/** Somebody at `currentHp` of 75, whom several can give the same thing. */
+function maximumTable(currentHp: number) {
+  const board = effectTable();
+  const { context, change, apply, preview, commit } = board;
+  Object.assign(context.state.entityStates[1], { maxHp: 75, currentHp });
+  const give = (amount: number, name = "Aid", instanceId = 1) => change({ ...apply, targets: [{ instanceId }],
+    preset: { name, changes: [{ kind: "add", to: "hpMax", amount, current: true }] } });
+  const end = (name = "Aid") => {
+    const { id, revision } = context.state.effects!.applications.find(app => app.snapshot.name === name)!;
+    return change({ type: "remove", applicationId: id, revision });
+  };
+  const hp = () => { const member = context.state.entityStates[1]; return [member.currentHp, fullHpNow(member, context.state.effects)]; };
+  const blockedBy = (kind: "undo" | "redo", action: ActionRecord, blocker: ActionRecord) =>
+    expect(previewReversal(context, kind, action.operationId)).toMatchObject({ ok: false, reason: "dependency", blockerId: blocker.operationId });
+  return { ...board, give, end, hp, blockedBy, undo: (action: ActionRecord) => commit(preview("undo", action)), redo: (action: ActionRecord) => commit(preview("redo", action)) };
+}
+
+test("the stronger of two Aids is undone after the weaker one, which counted for nothing beside it, and is redone before it", () => {
+  const { give, hp, blockedBy, undo, redo } = maximumTable(12);
+  const strong = give(10), weak = give(5);
+  expect(hp()).toEqual([22, 85]);
+  blockedBy("undo", strong, weak);
+  undo(weak);
+  undo(strong);
+  expect(hp()).toEqual([12, 75]);
+  blockedBy("redo", weak, strong);
+  redo(strong);
+  redo(weak);
+  expect(hp()).toEqual([22, 85]);
+});
+
+test("the weaker Aid that held the maximum when the stronger one ended is undone after that end", () => {
+  const { give, end, hp, blockedBy, undo, redo } = maximumTable(75);
+  give(10);
+  const weak = give(5), ended = end();
+  expect(hp()).toEqual([80, 80]);
+  blockedBy("undo", weak, ended);
+  undo(ended);
+  expect(hp()).toEqual([85, 85]);
+  undo(weak);
+  blockedBy("redo", ended, weak);
+  redo(weak);
+  redo(ended);
+  expect(hp()).toEqual([80, 80]);
+});
+
+test("a losing Aid stands in nobody's way but that of another Aid on the same creature", () => {
+  const { context, change, give, hp, undo } = maximumTable(12);
+  give(10);
+  const weak = give(5);
+  give(3, "Feast");
+  give(10, "Aid", 0);
+  const { id, revision } = context.state.effects!.applications[0];
+  change({ type: "edit", applicationId: id, revision, overrides: { duration: { kind: "rounds", count: 5, anchor: "source", boundary: "start" } } });
+  undo(weak);
+  expect(hp()).toEqual([25, 88]);
+});
+
+test("what made a creature too dead for Aid is undone after Aid", () => {
+  const { record, give, hp, blockedBy, undo } = maximumTable(0);
+  const death = record({ type: "effectChange", values: { kind: "exhaustion", affectedIds: [1], level: 6, references: [] } });
+  const aid = give(5);
+  expect(hp()).toEqual([0, 80]);
+  blockedBy("undo", death, aid);
+  undo(aid);
+  undo(death);
+  give(5);
+  expect(hp()).toEqual([5, 80]);
 });
