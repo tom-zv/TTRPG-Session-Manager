@@ -384,8 +384,8 @@ export function pcSlotFeatSpells(option: PcCatalogOptionDetail, context: PcAcqui
 }
 
 /** A book table, recovery or a book already held identifies a spellbook. */
-function keepsSpellbook(entry: PcClass, source: PcSpellSource): boolean {
-  return classCasting(entry).book !== undefined || source.ritualFromSpellbook === true || source.spells.some(spell => spell.inSpellbook)
+export function keepsSpellbook(entry: PcClass, source?: PcSpellSource): boolean {
+  return classCasting(entry).book !== undefined || source?.ritualFromSpellbook === true || source?.spells.some(spell => spell.inSpellbook)
     || hasArcaneRecovery(entry);
 }
 
