@@ -35,7 +35,7 @@ export async function castWorld({ file, subclass, spells, book = "XPHB", earlier
   const copy = (sheet: PcSheet, name: string, free = true) => copies(sheet, name).find(row => !!row.castTerms === free)!;
   const pool = (sheet: PcSheet, label: string) => sheet.calculated.pools.find(row => row.label === label)!;
   const printing = (name: string) => results.find(row => row.name === name)!.spellId!;
-  return { ...app, printing, levelUp: (level: number) => app.level(klass, level, own), copies, copy, pool, subclassOption: own };
+  return { ...app, printing, levelUp: (level: number) => app.level(klass, level, own), copies, copy, pool, classOption: klass };
 }
 export type CastWorld = Awaited<ReturnType<typeof castWorld>>;
 
@@ -73,9 +73,19 @@ export async function castFight(app: CastWorld) {
   };
   /** A use of a feature, paid from its pool. */
   const feature = async (name: string, options: { on?: number[]; gm?: boolean } = {}) => {
+    const { source, payment, records } = await asked(name);
+    return use(source, payment, records, options);
+  };
+  const asked = async (name: string) => {
     const sheet = await app.read(), found = heldUses(sheet).find(row => row.use.name === name)!, { feature: { id }, use: { key }, option } = found;
-    return use({ kind: "feature", featureId: id, use: key, option }, { kind: "pool", poolId: payerOf(sheet, found)!.id },
-      { options: [{ ...option, uses: sheet.featureCatalog?.[option.id]?.uses }] }, options);
+    return { source: { kind: "feature", featureId: id, use: key, option } as const, payment: { kind: "pool", poolId: payerOf(sheet, found)!.id } as const,
+      records: { options: [{ ...option, uses: sheet.featureCatalog?.[option.id]?.uses }] } };
+  };
+  /** A feature's use that casts a chosen spell. `blind`: sent by a client that checks nothing. */
+  const castBy = async (name: string, spellName: string, { blind = false, ...options }: { on?: number[]; gm?: boolean; blind?: boolean } = {}) => {
+    const { source, payment, records } = await asked(name), known = await spell(app.printing(spellName), app.gm.token), chosen = { ...source, spell: { id: known.id, revision: known.revision } };
+    if (!blind) return use(chosen, payment, { ...records, spell: known, lists: [app.classOption.id] }, options);
+    return board.send([await useEvent(board.encounterId, members[0], { source: chosen, payment })], undefined, options.gm) as Promise<{ success: boolean; error?: string }>;
   };
   /** The sheet's own Cast in this fight. */
   const sheetCast = async (name: string, kind: TurnKind, payment?: PcCastingPayment) => {
@@ -99,5 +109,5 @@ export async function castFight(app: CastWorld) {
     if (!correction?.ok) throw new Error(`no Undo: ${JSON.stringify(correction)}`);
     expect(await board.send([{ type: "history", values: correction.preview }], correction.preview.version, true)).toEqual({ success: true });
   };
-  return { ...board, members, spell, effects, held, bound, use, cast, feature, sheetCast, marks, lying, turnBack };
+  return { ...board, members, spell, effects, held, bound, use, cast, feature, castBy, sheetCast, marks, lying, turnBack };
 }

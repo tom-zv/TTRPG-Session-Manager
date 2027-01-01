@@ -26,6 +26,10 @@ const FLARE = "As a creature you see within 30 feet makes an attack roll: that r
 const oldFlare = (who: string) => `As a creature you see within 30 feet attacks ${who}: that roll has Disadvantage. Not if the attacker can't be Blinded.`;
 const flare = (note: string): FeatureUse => ({ key: "flare", name: "Warding Flare", ...own("warding-flare", "reaction"), note, steps: [] });
 
+const intervention = (more: Pick<FeatureUse, "key" | "replaces" | "note">, casts: Pick<NonNullable<FeatureUse["casts"]>, "also"> = {}): FeatureUse => ({
+  name: "Divine Intervention", ...own("divine-intervention", "action"), ...more, steps: [], casts: { upTo: 5, noReaction: true, ...casts, terms: { noMaterials: true } },
+});
+
 // ─── Channel Divinity ─────────────────────────────────────────────────────────
 
 const duplicity = (key: string, text: string, more: Pick<FeatureUse, "replaces" | "steps">): FeatureUse => ({
@@ -169,6 +173,10 @@ export const cleric: ClassUses = {
     { key: "spark-harm", name: "Divine Spark: harm", ...channel, note: "Somebody else within 30 feet whom you see.",
       steps: [saves("con", one, { kind: "damage", damageTypes: ["necrotic", "radiant"], amount: { printed: true }, half: true })] },
   ],
+  // XPHB p. 71. Any one spell of the list, so the Compendium is asked at the table and the sheet keeps no copy of it.
+  "classFeature:divine intervention|cleric|xphb|10|xphb": [intervention({ key: "intervene" })],
+  "classFeature:greater divine intervention|cleric|xphb|20|xphb": [intervention(
+    { key: "intervene-20", replaces: "intervene", note: "After Wish, it is not back before 2d4 Long Rests: mark those on the sheet." }, { also: ["Wish"] })],
   "classFeature:turn undead|cleric|xphb|2|xphb": [{
     key: "turn", name: "Turn Undead", ...channel, note: "Those you choose within 30 feet.",
     steps: [saves("wis", undead, effect)],

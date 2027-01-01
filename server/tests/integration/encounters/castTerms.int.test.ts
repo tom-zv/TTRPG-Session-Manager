@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
+import { asToken } from "../../support/http.js";
 import { castFight, castWorld } from "../../support/castTable.js";
 import { holdSpells, rebuild } from "../../support/markedHunt.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
@@ -112,5 +113,55 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     // The prepared one is still cast as the spell says.
     expect(await t.cast("Command", { on: [2], gm: true, free: false })).toEqual(SUCCESS);
     expect(await t.marks()).toEqual(["action: Command", "bonus: Command", "slot: Command"]);
+  });
+
+  test("Divine Intervention casts any spell of the Cleric's list within its limits, for the player and the GM", async () => {
+    const onList = ["Bless", "Hold Person", "Raise Dead", "Legend Lore", "Heal", "Shield"];
+    const app = await castWorld({ file: "cleric", subclass: "Life|XPHB", spells: [...onList, "Fireball", "Wish"] });
+    for (const name of onList) await asToken(app.http.put(`/api/dnd5e/spells/${app.printing(name)}/lists`), app.gm.token).send({ optionIds: [app.classOption.id] }).expect(200);
+    const sheet = await app.levelUp(10), left = async () => app.pool(await app.read(), "Divine Intervention").current;
+    expect(["Hold Person", "Raise Dead"].flatMap(name => app.copies(sheet, name))).toEqual([]);
+    const t = await castFight(app), by = (name: string, options?: Parameters<typeof t.castBy>[2]) => t.castBy("Divine Intervention", name, options);
+    const refused = async (name: string, error: RegExp, gm = false) => {
+      expect(await by(name, { blind: true, gm })).toEqual({ success: false, error: expect.stringMatching(error) as string });
+      expect([await left(), await t.marks()]).toEqual([1, []]);
+    };
+    for (const gm of [false, true]) {
+      await refused("Shield", /cast as a Reaction/, gm);
+      await refused("Heal", /level 6 spell/, gm);
+      await refused("Fireball", /not on the spell list/, gm);
+      await refused("Wish", /not on the spell list/, gm);
+    }
+
+    expect(await by("Bless", { on: [1] })).toEqual(SUCCESS);
+    const cast = [await t.lying(), await t.marks(), await left()];
+    expect(cast).toEqual([["Bless@1"], ["action: Bless"], 0]);
+    expect((await t.held()).applications).toHaveLength(1);
+    await t.turnBack();
+    expect([await t.lying(), await t.marks(), await left()]).toEqual([[], [], 1]);
+    await t.turnBack(true);
+    expect([await t.lying(), await t.marks(), await left()]).toEqual(cast);
+    expect(await by("Raise Dead", { blind: true })).toEqual({ success: false, error: expect.stringMatching(/no use of Divine Intervention left/) as string });
+    await t.turnBack();
+
+    // Ten minutes by itself. The save is against the DC of the Cleric's own spells.
+    expect(await by("Legend Lore")).toEqual(SUCCESS);
+    expect([await t.marks(), await left()]).toEqual([["action: Legend Lore"], 0]);
+    await t.turnBack();
+    expect(await by("Hold Person", { on: [2], gm: true })).toEqual(SUCCESS);
+    expect([await t.lying(), await t.marks(), await left()]).toEqual([["Hold Person@2"], ["action: Hold Person"], 0]);
+    await t.turnBack();
+
+    await asToken(app.http.put(`/api/dnd5e/spells/${app.printing("Bless")}/visibility`), app.gm.token).send({ scope: "library", hidden: true }).expect(200);
+    await refused("Bless", /changed in the Compendium/);
+  });
+
+  test("Greater Divine Intervention adds Wish to the same use", async () => {
+    const app = await castWorld({ file: "cleric", subclass: "Life|XPHB", spells: ["Raise Dead", "Wish", "Meteor Swarm"] });
+    const sheet = await app.levelUp(20), t = await castFight(app);
+    expect(sheet.calculated.pools.filter(({ label }) => /Divine Intervention/.test(label))).toHaveLength(1);
+    expect(await t.castBy("Divine Intervention", "Meteor Swarm", { blind: true })).toEqual({ success: false, error: expect.stringMatching(/not on the spell list/) as string });
+    expect(await t.castBy("Divine Intervention", "Wish")).toEqual(SUCCESS);
+    expect([await t.marks(), app.pool(await app.read(), "Divine Intervention").current]).toEqual([["action: Wish"], 0]);
   });
 });

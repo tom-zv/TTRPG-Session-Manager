@@ -14,7 +14,7 @@ import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcCond
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { castingFocus } from "shared/domain/encounters/dnd5e/artificer/casting.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { attackAddsOf, bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, usableRows, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { attackAddsOf, bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, lentSpell, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, usableRows, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
@@ -119,7 +119,11 @@ function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals"
 }
 
 /** The spell on the sheet that this is made with. What an effect keeps of it can name the spell alone, and the character can have it twice. */
-function copiesOf({ sheet, reasonsOf = sheet, pick }: FormProps, { owner, attackOf }: BoundUse) {
+function copiesOf({ sheet, reasonsOf = sheet, pick, records }: FormProps, { owner, attackOf }: BoundUse) {
+  if (pick.kind === "feature") {
+    const feature = pick.spell !== undefined && records.spell && sheet?.build.features.find(({ id }) => id === pick.featureId), copy = feature && lentSpell(sheet!, feature, records.spell!);
+    return copy ? [copy] : [];
+  }
   return reasonsOf?.calculated.spells.filter(row => pick.kind === "spell" ? row.sourceId === pick.sourceId && row.id === pick.entryId
     : pick.kind === "laterStep" && (attackOf !== undefined ? spellAttackId(row.sourceId, row.id) === attackOf : owner?.kind === "spell" && row.spellId === owner.id)) ?? [];
 }

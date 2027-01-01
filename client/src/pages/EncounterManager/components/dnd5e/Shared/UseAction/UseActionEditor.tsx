@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { castIssue } from "shared/domain/dnd5e/featureUse.js";
+import { castListOf, heldUses, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { listedSpell } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import type { ItemRecord } from "shared/domain/encounters/dnd5e/inventory.js";
 import { carriedSpell, carriedUses } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
@@ -10,6 +12,7 @@ import { useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQu
 import { useSpell } from "src/pages/Compendium/api/query/useSpellQueries.js";
 import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js";
 import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
+import { useSpellSearch } from "src/pages/Compendium/components/pcSheet/host/compendiumBindings.js";
 import { useSheetWatch } from "src/pages/Compendium/components/pcSheet/host/useSheetWatch.js";
 import { Button } from "src/components/Button/Button.js";
 import { getUseReceipt } from "../../../../api/dnd5e/encounters/historyApi.js";
@@ -17,8 +20,8 @@ import { useProposals, useSendProposal } from "../../../../api/dnd5e/encounters/
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
 import { Panel } from "./Panel.js";
-import { newDraft, recordOf, sourceOf, type ReadRecords, type UsePick } from "./useDraft.js";
-import { entriesOf, UsePicker } from "./UsePicker.js";
+import { newDraft, recordOf, sourceOf, type FeaturePick, type ReadRecords, type UsePick } from "./useDraft.js";
+import { entriesOf, SpellPicker, UsePicker } from "./UsePicker.js";
 import { UseForm } from "./UseForm.js";
 import s from "./UseAction.module.css";
 
@@ -88,14 +91,34 @@ function ItemSpellUse({ sheet, pick, ...props }: ActorProps & { sheet: PcSheet; 
   return <SpellUse {...props} sheet={sheet} pick={pick} item={item} spellId={spell?.spellId ?? (found?.name.toLowerCase() === spell?.name.toLowerCase() ? found?.id : undefined)} />;
 }
 
-function SpellUse({ sheet, pick, spellId, item, back, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; spellId: number | undefined; item?: ItemRecord; back?: () => void }) {
+function SpellUse({ sheet, pick, spellId, item, more, back, ...props }: ActorProps & { sheet?: PcSheet; pick: UsePick; spellId: number | undefined; item?: ItemRecord; more?: ReadRecords; back?: () => void }) {
   const { data, isError, isFetching, isFetchedAfterMount, refetch } = useSpell(spellId ?? null);
   // A cached spell can be older than the one the server checks the cast against.
   const linked = spellId !== undefined;
   useEffect(() => { if (linked && !isFetchedAfterMount) void refetch(); }, [linked, isFetchedAfterMount, refetch]);
   if (linked && isError && !isFetching) return <Failed {...props} retry={() => void refetch()}>Could not read the spell.</Failed>;
   if (linked && !isFetchedAfterMount) return <Notice {...props}><p role="status" className={s.line}>Reading the spell…</p></Notice>;
-  return <ReadUse {...props} sheet={sheet} pick={pick} noun="spell" records={{ spell: data ?? null, item }} back={back} />;
+  return <ReadUse {...props} sheet={sheet} pick={pick} noun="spell" records={{ ...more, spell: data ?? null, item }} back={back} />;
+}
+
+/** A use that casts any spell of its class's list: first the choice, from what this viewer may read in the Compendium, then the form on that spell. */
+function ListedCast({ held, pick, records, sheet, back, ...props }: ActorProps & { held: HeldUse; pick: FeaturePick; records: ReadRecords; sheet: PcSheet; back?: () => void }) {
+  const { targets } = props, casts = held.use.casts!, list = castListOf(sheet, held.feature);
+  const listed = useSpellSearch({ q: "", listOptionId: list, limit: Infinity }, { enabled: list !== undefined }), all = useSpellSearch({ q: "", limit: Infinity }, { enabled: !!casts.also });
+  if (list === undefined) return <Notice {...props}><p role="alert" className={s.line}>Choose the class that {held.use.name} follows on the sheet.</p></Notice>;
+  const waiting = [listed, ...casts.also ? [all] : []], failed = waiting.find(({ status }) => status === "error");
+  if (failed) return <Failed {...props} retry={() => failed.retry()}>Could not read the spell list.</Failed>;
+  if (waiting.some(({ status }) => status === "loading")) return <Notice {...props}><p role="status" className={s.line}>Reading the spell list…</p></Notice>;
+  const ids = new Set(listed.data?.map(({ id }) => id));
+  const { kind, featureId, use } = pick;
+  const choose = (spell?: number) => targets.editUse({ ...newDraft(), actor: targets.draft!.use!.actor, pick: { kind, featureId, use, ...(spell !== undefined && { spell }) } });
+  if (pick.spell !== undefined) return <SpellUse key={pick.spell} {...props} sheet={sheet} pick={pick} spellId={pick.spell} more={{ ...records, lists: ids.has(pick.spell) ? [list] : [] }} back={back && (() => choose())} />;
+  const spells = [...new Map([...listed.data ?? [], ...casts.also ? all.data ?? [] : []].map(spell => [spell.id, spell])).values()]
+    .filter(spell => !castIssue(casts, spell, ids.has(spell.id))).toSorted((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+  return <Notice {...props}>
+    <div className={s.heading}><h3>{held.use.name}</h3>{back && <Button variant="ghost" size="sm" onClick={back}>Change</Button>}</div>
+    {spells.length ? <SpellPicker spells={spells} choose={choose} /> : <p role="status" className={s.line}>No spell of this list is in the Compendium.</p>}
+  </Notice>;
 }
 
 /** The form on the spell, option, item or action as it is now, unless the draft was filled in on something else. */
@@ -135,7 +158,9 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   if (pick?.kind === "feature" && sheet) {
     // The sheet was read as this opened, and with it the options its features come from.
     const id = sheet.build.features.find(row => row.id === pick.featureId)?.source.catalogId;
-    return <ReadUse key={`${pick.featureId}:${pick.use}`} {...props} sheet={sheet} pick={pick} noun="feature" records={{ options: options(sheet, id) }} back={back} />;
+    const records = { options: options(sheet, id) }, held = heldUses(sheet).find(({ feature, use: { key } }) => feature.id === pick.featureId && key === pick.use);
+    if (held?.use.casts) return <ListedCast {...props} held={held} sheet={sheet} pick={pick} records={records} back={back} />;
+    return <ReadUse key={`${pick.featureId}:${pick.use}`} {...props} sheet={sheet} pick={pick} noun="feature" records={records} back={back} />;
   }
   if (pick) return <ReadUse key={JSON.stringify(pick)} {...props} sheet={sheet} pick={pick} noun="action" records={{}} back={back} />;
   return <Notice {...props}>

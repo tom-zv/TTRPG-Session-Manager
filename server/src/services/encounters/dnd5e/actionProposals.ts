@@ -32,7 +32,7 @@ export async function listProposals(db: SqlExecutor, run: ActionRun, viewer: PcS
 /** Only the revision of the spell or option may have advanced since, as a use on an older one could never be applied, and the extras of a feature. */
 const lineOf = ({ source }: UseIntent) => source.kind === "spell" ? { ...source, spell: source.spell?.id ?? null }
   : source.kind === "itemSpell" ? { ...source, spell: source.spell?.id ?? null, item: source.item.id }
-  : source.kind === "feature" ? { ...source, option: source.option.id, with: null } : source.kind === "item" ? { ...source, item: source.item?.id ?? null } : source;
+  : source.kind === "feature" ? { ...source, option: source.option.id, with: null, spell: source.spell?.id ?? null } : source.kind === "item" ? { ...source, item: source.item?.id ?? null } : source;
 const sameUse = (a: UseIntent, b: UseIntent) => sameJson(a.actor, b.actor) && sameJson(lineOf(a), lineOf(b));
 
 function checkRequester(state: DnD5eEncounterState, { actor }: UseIntent, profile: EntityCombatProfile | undefined, userId: number, revision: number) {

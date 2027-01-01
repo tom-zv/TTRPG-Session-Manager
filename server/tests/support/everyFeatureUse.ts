@@ -271,6 +271,11 @@ async function tryAll(app: Awaited<ReturnType<typeof importedClass>>, uses: read
             expect(offeredUses(sheet).some(main => main.use === held.use)).toBe(false);
             continue;
           }
+          if (held.use.casts) {
+            // castTerms.int casts it, as what happens is the chosen spell's.
+            expect(offeredUses(sheet).some(main => main.use === held.use)).toBe(true);
+            continue;
+          }
           const mains = held.use.with === undefined ? [held] : offeredUses(sheet).filter(main => extrasOf(sheet, main).some(extra => extra.feature.id === held.feature.id && extra.use.key === held.use.key));
           if (!mains.length) throw new Error(`not opened: the character has no use ${held.use.with} to choose it with`);
           for (const main of mains) await useAndUndo(t, main, main === held ? [] : [held]);

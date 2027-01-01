@@ -79,7 +79,7 @@ function useSpellList({ listOptionId: optionId, listOwners }: PcSpellSearch, ena
   });
 }
 
-function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): PcCatalogLoad<SpellSummary[]> {
+export function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): PcCatalogLoad<SpellSummary[]> {
   const index = useSpellIndex(options);
   const list = useSpellList(query, options?.enabled ?? true);
   const listed = list.data ? new Set(list.data) : undefined;

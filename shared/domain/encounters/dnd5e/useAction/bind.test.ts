@@ -13,7 +13,7 @@ import { calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.j
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
 import { classId as monkId, feature, held as monkOf, marked, sheetOf } from "../pcMonk/monk.testSupport.js";
-import { activeUse, bindCreature, creatureSource, bindLaterStep, bindUse, effectOf, heldUses, offeredUses, paymentOptions, type BoundUse } from "./bind.js";
+import { activeUse, bindCreature, creatureSource, bindLaterStep, bindUse, effectOf, heldUses, offeredUses, paymentOptions, type BoundUse, type UseRecords } from "./bind.js";
 import { isUseAnswers } from "./intent.js";
 import type { UseIntent } from "./types.js";
 
@@ -122,9 +122,11 @@ test("what a cast takes follows its casting time, and a ritual, a longer one, an
   expect(bindUse(wild, intent(wild, { kind: "cast", casting: { kind: "ritual" } }), {})).toMatchObject({ ok: true, use: { spends: null } });
 });
 
+/** A spell that only lies on its caster. */
+const printed = (name: string, level: number, castingTime: string, concentration: boolean, effect?: object) => ({ id: 9, revision: 1, name, source: "XPHB", level, castingTime, concentration,
+  cast: { steps: [{ targets: { who: "self" }, test: null, results: effect ? [{ on: "always", kind: "effect" }] : [] }], ...(effect && { effect }), note: "Ours." } }) as unknown as Spell;
+
 describe("a cast on other terms than the spell's own", () => {
-  const printed = (name: string, level: number, castingTime: string, concentration: boolean, effect?: object) => ({ id: 9, revision: 1, name, source: "XPHB", level, castingTime, concentration,
-    cast: { steps: [{ targets: { who: "self" }, test: null, results: effect ? [{ on: "always", kind: "effect" }] : [] }], ...(effect && { effect }), note: "Ours." } }) as unknown as Spell;
   const shield = printed("Shield of Faith", 1, "1 bonus action", true, { duration: { kind: "minutes", count: 10, anchor: "source", boundary: "start" } });
   /** The form's answer, with the sheet's own beside it. */
   const both = (sheet: PcSheet, casting: PcCastingPayment, spell: Spell) => {
@@ -167,6 +169,28 @@ describe("a cast on other terms than the spell's own", () => {
     expect(both(sheet, { kind: "atWill" }, printed("Command", 1, "1 action", false))).toMatchObject({ spends: "bonus", concentration: false, command: { payment: { kind: "atWill" } } });
     expect(actionEntries(sheet, []).find(entry => entry.kind === "spell")?.timing).toBe("bonus action");
   });
+});
+
+test("a feature casts a spell that is not on the sheet with the numbers of its class, for its own counter and an action", () => {
+  const sheet = pcCastingFixture("warGod"), { build } = sheet, option = { id: 20, revision: 4 };
+  const plea: FeatureUse = { key: "plea", name: "Plea", timing: "action", cost: { pool: "channel-divinity", amount: 1 }, note: "Once.", steps: [], casts: { upTo: 5, noReaction: true, terms: { noMaterials: true } } };
+  build.features[0].poolIds = [build.pools[0].id];
+  sheet.context.capabilities.commands.push("spendPool");
+  sheet.featureCatalog = { 20: { kind: "classFeature", origin: "imported", revision: 4, uses: [plea] } };
+  const hold = { ...printed("Hold Person", 2, "1 action", true), id: 31 };
+  const bind = (change: Partial<UseRecords> = {}, chosen: { id: number; revision: number } | undefined = { id: 31, revision: 1 }) => bindUse(sheet, { runId: "", actor, rows: [], totals: [], added: [], effect: null,
+    source: { kind: "feature", featureId: build.features[0].id, use: "plea", option, ...(chosen && { spell: chosen }) }, payment: { kind: "pool", poolId: build.pools[0].id } },
+  { options: [{ ...option, uses: [plea] }], spell: hold, lists: [10], ...change });
+  const own = sheet.calculated.spells[0];
+  expect(own.dc).toBeDefined();
+  expect(bind()).toMatchObject({ ok: true, use: { name: "Hold Person", owner: { kind: "spell", id: 31 }, level: 2, castLevel: 2, dc: own.dc, attack: own.attack, modifier: own.abilityModifier, concentration: true, spends: "action",
+    command: { kind: "spendPool", amount: 1 }, rules: { note: expect.stringMatching(/Takes an action\. Needs no Material components\. Once\.$/) as string } } });
+  expect(bind({ lists: [11] })).toMatchObject({ ok: false, message: expect.stringMatching(/not on the spell list/) as string });
+  expect(bind({ spell: null })).toMatchObject({ ok: false, message: expect.stringMatching(/changed in the Compendium/) as string });
+  expect(bind({}, { id: 31, revision: 2 }).ok).toBe(false);
+  // Only the spell says what happens, so without one there is nothing to send.
+  expect(bindUse(sheet, { runId: "", actor, rows: [], totals: [], added: [], effect: null, source: { kind: "feature", featureId: build.features[0].id, use: "plea", option },
+    payment: { kind: "pool", poolId: build.pools[0].id } }, { options: [{ ...option, uses: [plea] }] })).toMatchObject({ ok: false, message: "Choose the spell that Plea casts." });
 });
 
 test("a creature's action takes what its section says, and a later step what its moment says", () => {

@@ -19,7 +19,7 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityWithUses } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { readEntity, type EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
-import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
+import { fetchListOptionIds, fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { spellDbToDomain } from "src/api/compendium/spells/spellTransformer.js";
 import { itemPayment } from "src/api/pcSheets/itemPayments.js";
 import { huntersMarks } from "src/api/pcSheets/pcRangerMarkModel.js";
@@ -37,14 +37,20 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
 const refuse = (message: string) => new ConflictError(message);
 
+async function readSpell(db: PoolConnection, id: number, viewer: PcSheetViewer) {
+  const row = await fetchSpellById(db, id, viewer);
+  return row && spellDbToDomain(row.spell, row.tags, viewer);
+}
+
 /** The Compendium spell or options a source names, as this viewer may read it. */
 export async function readUseRecords(db: PoolConnection, viewer: PcSheetViewer, { source }: UseIntent): Promise<UseRecords> {
   if (source.kind === "feature") {
     const { rows } = await readPcCatalogLinks(db, [...new Set([source, ...source.with ?? []].map(({ option }) => option.id))], viewer);
-    return { options: rows.map(({ id, revision, uses }) => ({ id, revision, uses: uses ?? undefined })) };
+    const options = rows.map(({ id, revision, uses }) => ({ id, revision, uses: uses ?? undefined }));
+    return source.spell ? { options, spell: await readSpell(db, source.spell.id, viewer), lists: await fetchListOptionIds(db, viewer, { spellId: source.spell.id }) } : { options };
   }
-  const row = (source.kind === "spell" || source.kind === "creatureSpell" || source.kind === "itemSpell") && source.spell && await fetchSpellById(db, source.spell.id, viewer);
-  return { spell: row ? spellDbToDomain(row.spell, row.tags, viewer) : null };
+  const named = (source.kind === "spell" || source.kind === "creatureSpell" || source.kind === "itemSpell") && source.spell;
+  return { spell: named ? await readSpell(db, named.id, viewer) : null };
 }
 
 /** What on this board keeps the use whose later step an intent takes. */
@@ -252,7 +258,7 @@ export async function prepareActionUse(
   // Spell Recall can give the slot straight back. Anything else that costs nothing is not understood here.
   if ((costly && !costs.length && !recall?.retained) || inventory && !charge || result.currentHp !== locked.currentHp) throw refuse("Mark this on the sheet first. Then choose that it is already marked.");
   const sheetUse: SheetUse = { entityId: member.templateId, instanceId: member.instanceId, pools,
-    use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell" || intent.source.kind === "itemSpell", costs, ...publicRecall(cast) },
+    use: { name: plan.record.approval?.label ?? plan.record.label, spell: intent.source.kind === "spell" || intent.source.kind === "itemSpell" || intent.source.kind === "feature" && !!intent.source.spell, costs, ...publicRecall(cast) },
     ...(cast && { cast }), ...(charge && { artificer: { build: input.revisions.build, charge } }) };
   // What happens on the board can also end the caster's form, on the sheet this has just paid from.
   const boardConsequences = steps.length > 0 || !!intent.replaces;

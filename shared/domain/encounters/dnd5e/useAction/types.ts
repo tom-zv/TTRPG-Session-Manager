@@ -54,7 +54,9 @@ export type UseSource =
   /** `use`: the key among the uses of the catalog option behind the feature, as that option was read. */
   | { kind: "feature"; featureId: PcFeatureId; use: string; option: { id: number; revision: number };
     /** The extras chosen with it, in the order they are applied. */
-    with?: UseExtra[] }
+    with?: UseExtra[];
+    /** The spell chosen for a use that casts one (`casts`). */
+    spell?: { id: number; revision: number } }
   /** `use`: the key among the uses of the carried row, and the catalog item it was linked to, as that was read. Null for an elixir its Artificer made. */
   | { kind: "item"; rowId: PcInventoryRowId; use: string; item: ItemRecord | null }
   /** A spell that a carried item casts, at the price the item asks for it. `spell`: as for a spell of the sheet. */

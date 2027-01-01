@@ -1113,3 +1113,43 @@ test("an attack bonus against one target alone stands on its line, and for the s
   expect(form.getByRole("group", { name: "Orc 1" })).toHaveTextContent(more);
   expect(form.getByRole("group", { name: "Goblin" })).toHaveTextContent(own);
 });
+
+test("a use that casts any spell of a list offers what fits it, hands the chosen one to the form, and the GM reviews it the same way", async () => {
+  const made = trained([{ key: "plea", name: "Plea", timing: "action", cost: { pool: "breath", amount: 1 }, steps: [],
+    casts: { upTo: 3, noReaction: true, also: ["Giant Hand"], terms: { noMaterials: true } } }]);
+  const classes = made.build.classes.map(entry => ({ ...entry, origin: { ...entry.origin, catalogId: 50, choices: [] } }));
+  table.sheet = { ...reprojectSheet(made, { build: { ...made.build, classes, spellSources: [] } }), featureCatalog: made.featureCatalog };
+  const row = (name: string, more: object = {}) => ({ id: idOf(name), name, source: "XPHB", level: 1, school: "evocation", ritual: false, concentration: false, castingTime: "1 action", castingUnit: "action",
+    components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], origin: "imported", ...more });
+  const fire = row("Fireball", { level: 3 }), others = [row("Misty Step", { level: 2, castingTime: "1 bonus action" }), row("Giant Hand", { level: 5 })];
+  const listed = [fire, row("Cure Wounds", { castingTime: "1 reaction", castingUnit: "reaction" }), row("Starry Wisp", { level: 4 })];
+  server.use(http.get("/api/dnd5e/spells", ({ request }) => json({ spells: new URL(request.url).searchParams.has("listOptionId") ? listed : [...listed, ...others] })));
+
+  const player = open("desktop");
+  await player.user.click(await within(await screen.findByRole("dialog", { name: pc.name })).findByRole("button", { name: "Use" }));
+  await player.user.click(await screen.findByRole("button", { name: /^Plea/ }));
+  await player.user.type(await screen.findByRole("searchbox", { name: "Search spells" }), "a");
+  expect(screen.getAllByRole("button", { name: /Level \d/ }).map(button => button.textContent)).toEqual(["FireballLevel 3", "Giant HandLevel 5"]);
+  await player.user.click(screen.getByRole("button", { name: /^Fireball/ }));
+  let form = await formOf("Fireball");
+  expect(form.getByText(/Takes an action\. Needs no Material components\./)).toBeVisible();
+  // Back is the list, not the whole picker.
+  await player.user.click(form.getByRole("button", { name: "Back" }));
+  await player.user.click(await screen.findByRole("button", { name: /^Fireball/ }));
+  form = await formOf("Fireball");
+  await choose(player.user, form, "Goblin");
+  await type(player.user, form.getByRole("textbox", { name: "Fire damage" }), "29");
+  await player.user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(table.commands).toHaveLength(1));
+  const sent = table.commands[0] as Extract<(typeof table.commands)[number], { kind: "send" }>;
+  expect(sent.intent).toMatchObject({ source: { kind: "feature", featureId: "training", use: "plea", option: { id: 90, revision: 3 }, spell: { id: idOf("Fireball"), revision: 1 } },
+    payment: { kind: "pool", poolId: "breath" }, spends: { kind: "action" } });
+  player.view.unmount();
+
+  table.proposals = [fireball({}, { source: sent.intent.source, payment: sent.intent.payment })];
+  const gm = open("gm"), request = await review(gm.user);
+  await gm.user.click(mark(request, "Goblin", "Failed"));
+  await gm.user.click(request.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.source).toEqual(sent.intent.source);
+});

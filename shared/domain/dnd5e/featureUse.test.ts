@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { printedNeeds, termsOfUse, validateFeatureUses, type FeatureUse } from "./featureUse.js";
+import { castIssue, printedNeeds, termsOfUse, validateFeatureUses, type FeatureUse } from "./featureUse.js";
 import { validateSpellCast } from "./spellCast.js";
 
 const heal = { key: "mend", name: "Mend", timing: "bonus action", cost: { pool: "breath", amount: 2 }, endsConcentration: true,
@@ -114,4 +114,17 @@ test("its effect can be held by concentration, which an extra leaves to the use 
   const held = { key: "veil", name: "Veil", steps: leaves.steps, effect: { duration: { kind: "manual" } }, concentration: true } satisfies FeatureUse;
   expect([paths(held), termsOfUse(held)]).toEqual([[], ["Concentration"]]);
   expect(paths({ ...held, with: "turn" })).toEqual(["uses.0.concentration"]);
+});
+
+test("a use that casts a chosen spell leaves everything that happens to it, and keeps its limits beside it", () => {
+  const plea = { key: "plea", name: "Plea", timing: "action", cost: { pool: "plea", amount: 1 }, steps: [], casts: { upTo: 5, noReaction: true, also: ["Wish"], terms: { noMaterials: true } } } satisfies FeatureUse;
+  expect(paths(plea)).toEqual([]);
+  expect(termsOfUse(plea)).toEqual(["1 of plea", "casts a spell of its class up to level 5, no Reaction, or Wish"]);
+  expect(paths({ ...plea, steps: heal.steps })).toEqual(["uses.0.steps"]);
+  expect(paths({ ...plea, concentration: true })).toContain("uses.0.concentration");
+  expect(paths({ ...plea, casts: { ...plea.casts, terms: { takes: "action" } } })).toEqual(["uses.0.casts.terms.takes"]);
+  const asks = (name: string, level: number, castingUnit: string, listed: boolean) => castIssue(plea.casts, { name, level, castingUnit }, listed);
+  expect([asks("Raise Dead", 5, "hour", true), asks("Light", 0, "action", true), asks("Wish", 9, "action", false)]).toEqual([undefined, undefined, undefined]);
+  expect([asks("Heal", 6, "action", true), asks("Fireball", 3, "action", false), asks("Shield", 1, "reaction", true)]).toEqual([
+    "Heal is a level 6 spell. The limit is level 5.", "Fireball is not on the spell list of this class.", "Shield is cast as a Reaction, which this cannot do."]);
 });

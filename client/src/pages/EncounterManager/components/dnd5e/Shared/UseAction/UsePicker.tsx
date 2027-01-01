@@ -6,6 +6,7 @@ import { pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origi
 import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { offeredUses, payerOf, usableRows, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { spendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { Board } from "../Effects/useEffectPicker.js";
@@ -74,5 +75,18 @@ export function UsePicker({ entries, choose }: { entries: Entry[]; choose: (pick
       : <button key={"effect" in pick ? `effect-${pick.effect.id}` : JSON.stringify(pick)} type="button" className={s.choice} onClick={() => choose(pick)}>
       <span className={s.identity}><strong>{name}</strong>{detail && <span>{detail}</span>}</span></button>)}
     {!found.length && <p className={s.line}>{entries.length ? "No match." : "Nothing here can be used. Record it with Damage, Heal or Effect."}</p>}
+  </>;
+}
+
+/** The spells that a feature can cast. Of two printings each says its book. */
+export function SpellPicker({ spells, choose }: { spells: SpellSummary[]; choose: (id: number) => void }) {
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase(), found = spells.filter(({ name, aliases }) => [name, ...aliases].some(text => text.toLowerCase().includes(query)));
+  return <>
+    <div className={s.line}><input type="search" aria-label="Search spells" placeholder="Search" value={search} onChange={event => setSearch(event.target.value)} /></div>
+    {found.map(({ id, name, level, castingTime, concentration, source }) => <button key={id} type="button" className={s.choice} onClick={() => choose(id)}>
+      <span className={s.identity}><strong>{titleCase(name)}</strong><span>{[level ? `Level ${level}` : "Cantrip", /^1 action$/i.test(castingTime) ? undefined : castingTime, concentration && "Concentration",
+        spells.some(other => other.id !== id && other.name.toLowerCase() === name.toLowerCase()) && source].filter(Boolean).join(" · ")}</span></span></button>)}
+    {!found.length && <p role="status" className={s.line}>No spell matches.</p>}
   </>;
 }

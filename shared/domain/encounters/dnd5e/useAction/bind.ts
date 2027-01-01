@@ -1,8 +1,8 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
-import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSourceId, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
-import { needsClassLevel, printedNeeds, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
+import { castIssue, needsClassLevel, printedNeeds, type CastFromList, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { canonicalJson, sameJson } from "../../../sameJson.js";
@@ -21,7 +21,7 @@ import { castTermsOf, castTermsText, pcCastTiming } from "../pcCastingTime.js";
 import { pcMonk } from "../pcMonk/grants.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { sheetNumber, spellAttackId } from "../pcHits.js";
-import { previewPcSheetCommand } from "../pcResources.js";
+import { calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { answeredEffect, askedNumbers, heldEffect, plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
 import { PC_LIMITS } from "../pcSheet.js";
@@ -296,16 +296,48 @@ export function castForm(sheet: PcSheet, feature: PcFeature, option: UsesOption,
   return preset && active && { preset, active };
 }
 
-function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseIntent, options: readonly UsesOption[]): Binding {
-  const { payment } = intent, { with: chosen = [] } = source;
+const LENT = { source: "lent" as PcSpellSourceId, spell: "lent" as PcSpellId };
+
+/** A spell that is not on the sheet, as the class with this feature would cast it: with its ability and all that changes its DC and its attack. */
+export function lentSpell(sheet: PcSheet, { classId }: Pick<PcFeature, "classId">, { id: spellId, name, source, level }: Pick<Spell, "id" | "name" | "source" | "level">): PcSpellView | undefined {
+  const { build } = sheet, entry = build.classes.find(({ id }) => id === classId);
+  if (!entry) return undefined;
+  const own = build.spellSources.find(row => row.classId === classId && row.featureId === undefined) ?? { classId, origin: entry.origin };
+  const spells: PcSpell[] = [{ id: LENT.spell, spellId, name, source, level, availability: "alwaysPrepared" }];
+  return calculatePcSheetPreview({ ...sheet, build: { ...build, spellSources: [...build.spellSources, { ...own, id: LENT.source, spells }] } })
+    .spells.find(row => row.sourceId === LENT.source && row.id === LENT.spell);
+}
+
+/** The list that a use which casts a spell chooses from: that of the class with the feature. */
+export const castListOf = ({ build }: Pick<PcSheet, "build">, { classId }: Pick<PcFeature, "classId">) => build.classes.find(({ id }) => id === classId)?.origin?.catalogId;
+
+/** What the chosen spell makes of a use that casts one. Its limits are judged here, for the form and for the server. */
+function castChosen(sheet: PcSheet, { feature, use }: Pick<HeldUse, "feature" | "use">, casts: CastFromList, chosen: Source<"feature">["spell"], { spell, lists = [] }: UseRecords) {
+  if (!chosen) return refuse(`Choose the spell that ${use.name} casts.`);
+  if (!spell || spell.id !== chosen.id || spell.revision !== chosen.revision) return refuse("This spell changed in the Compendium. Open it again.");
+  const list = castListOf(sheet, feature), issue = castIssue(casts, spell, list !== undefined && lists.includes(list));
+  if (issue) return refuse(issue);
+  const copy = lentSpell(sheet, feature, spell);
+  if (!copy) return refuse(`${use.name} goes by a class. Choose the class it follows on the sheet.`);
+  const takes = use.timing === "action" || use.timing === "bonus action" ? use.timing : undefined, known = onTerms(spellUse(spell), { ...casts.terms, ...(takes && { takes }) }, false);
+  const note = [known.rules.note, use.note].filter(Boolean).join(" ");
+  return { ok: true, cast: { ...known, rules: { ...known.rules, ...(note && { note }) }, name: spell.name, level: spell.level, castLevel: spell.level,
+    modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack, ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy) }) } } as const;
+}
+
+function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseIntent, records: UseRecords): Binding {
+  const { options = [] } = records, { payment } = intent, { with: picked = [] } = source;
   const main = readUse(sheet, source, options);
   if (!main.ok) return main;
   const { use, print, owner } = main;
   if (use.onCast) return refuse("Choose this form when casting Hunter’s Mark on the encounter sheet.");
   if (use.with !== undefined) return refuse(`${use.name} goes with another use. Choose it there.`);
-  const rules: WholeRules = { ...main.rules, ...(use.cost?.per?.hp && { paidByContent: true }) }, parts: ExtraPart[] = [];
+  if (!use.casts && source.spell) return refuse(`${use.name} casts no spell.`);
+  const chosen = use.casts && castChosen(sheet, main, use.casts, source.spell, records);
+  if (chosen && !chosen.ok) return chosen;
+  const rules: WholeRules = { ...chosen ? chosen.cast.rules : main.rules, ...(use.cost?.per?.hp && { paidByContent: true }) }, parts: ExtraPart[] = [];
   const numbers = { dc: print.dc, attack: print.attack };
-  for (const pick of chosen) {
+  for (const pick of picked) {
     const extra = readUse(sheet, pick, options);
     if (!extra.ok) return extra;
     if (!isExtraOf(extra, main) || parts.some(part => part.owner.id === extra.owner.id && part.name === extra.use.name)) return refuse(`${extra.use.name} does not go with ${use.name}. Open it again.`);
@@ -344,6 +376,7 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
     level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
     spends: marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
     ...(use.limit && !marked && { limit: use.limitName ?? use.name }), ...(use.cost?.per && { cost: use.cost }),
+    ...(chosen && { ...chosen.cast, rules }),
   } };
 }
 
@@ -545,12 +578,14 @@ export interface UseRecords {
   spell?: Spell | null;
   /** Of the feature and of the extras chosen with it. */
   options?: readonly UsesOption[];
+  /** The class options with that spell on their list, for a use that casts one. */
+  lists?: readonly number[];
 }
 
 /** The same reading on both sides. */
-export function bindUse(sheet: PcSheet, intent: UseIntent, { spell = null, options = [] }: UseRecords): Binding {
-  const { source } = intent;
-  return answered(source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, options)
+export function bindUse(sheet: PcSheet, intent: UseIntent, records: UseRecords): Binding {
+  const { source } = intent, { spell = null } = records;
+  return answered(source.kind === "spell" ? bindSpell(sheet, source, intent, spell) : source.kind === "feature" ? bindFeature(sheet, source, intent, records)
     : source.kind === "item" ? bindItem(sheet, source, intent) : source.kind === "itemSpell" ? bindItemSpell(sheet, source, intent, spell)
     : refuse("Choose an action on the sheet."), intent);
 }

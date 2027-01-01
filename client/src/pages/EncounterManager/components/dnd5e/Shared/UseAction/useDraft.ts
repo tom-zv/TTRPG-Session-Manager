@@ -13,8 +13,11 @@ import { sameJson } from "shared/domain/sameJson.js";
 import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
 
+/** `spell`: the one chosen for a use that casts one, which the form waits for. */
+export type FeaturePick = Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with" | "spell"> & { spell?: number };
+
 /** What is used. The spell or option behind it is read when the form opens. */
-export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with">
+export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | FeaturePick
   | Omit<Extract<UseSource, { kind: "item" }>, "item"> | ItemCast | Omit<Extract<UseSource, { kind: "creatureSpell" }>, "spell" | "castLevel">
   | Omit<Extract<UseSource, { kind: "creatureAction" }>, "state"> | Extract<UseSource, { kind: "laterStep" }>;
 
@@ -394,23 +397,23 @@ export function sourceOf(pick: UsePick, { spell, options: [option] = [], item }:
     case "itemSpell": return { ...pick, item: item ?? known(undefined), spell: spell ? known(spell) : null };
     case "creatureSpell": return { ...pick, castLevel, spell: spell ? known(spell) : null };
     case "creatureAction": return creatureSource(actor, pick);
-    case "feature": return { ...pick, option: known(option) };
+    case "feature": { const { spell: chosen, ...use } = pick; return { ...use, option: known(option), ...(chosen !== undefined && { spell: known(spell ?? undefined) }) }; }
     case "item": return { ...pick, item: item ?? null };
     default: return pick;
   }
 }
 
-/** What a source was read from. For an item's spell that is both. A row of a stat block has no number of its own beside its state. */
+/** What a source was read from. For the spell of an item or a feature that is both. A row of a stat block has no number of its own beside its state. */
 export const recordOf = (source: UseSource): ItemRecord & { item?: ItemRecord } | null => source.kind === "spell" || source.kind === "creatureSpell" ? source.spell
   : source.kind === "itemSpell" ? { ...source.spell ?? { id: 0, revision: 0 }, item: source.item }
-  : source.kind === "feature" ? source.option : source.kind === "item" ? source.item : source.kind === "creatureAction" ? { id: 0, revision: source.state } : null;
+  : source.kind === "feature" ? source.spell ? { ...source.spell, item: source.option } : source.option : source.kind === "item" ? source.item : source.kind === "creatureAction" ? { id: 0, revision: source.state } : null;
 
 /** The same choice without the record it was read from. */
 function pickOf(source: UseSource): UsePick {
   switch (source.kind) {
     case "spell": return { kind: source.kind, sourceId: source.sourceId, entryId: source.entryId };
     case "itemSpell": return { kind: source.kind, rowId: source.rowId, name: source.name, ...(source.level !== undefined && { level: source.level }), payment: source.payment };
-    case "feature": return { kind: source.kind, featureId: source.featureId, use: source.use };
+    case "feature": return { kind: source.kind, featureId: source.featureId, use: source.use, ...(source.spell && { spell: source.spell.id }) };
     case "item": return { kind: source.kind, rowId: source.rowId, use: source.use };
     case "creatureAction": return { kind: source.kind, section: source.section, name: source.name };
     default: return source;

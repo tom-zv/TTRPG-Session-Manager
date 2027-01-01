@@ -209,10 +209,11 @@ describe("PC option import planning", () => {
     // XGE p. 9: one use for either spell, per Short or Long Rest, with no slot.
     expect(paid("subclass:ancestral guardian|barbarian|phb|xge")).toEqual(
       ["augury", "clairvoyance"].map(name => [name, "innate", 10, free("short", false, "consult-the-spirits")]));
-    // XGE p. 14 and XPHB p. 65: once per Long Rest. The 2024 Command is also always prepared, which is where its slots go.
-    expect(paid("subclass:glamour|bard|phb|xge")).toEqual([["command", "innate", 6, free("long", false)]]);
+    // XGE p. 14 and XPHB p. 65: as often as they like while the mantle stands, whose own use is counted elsewhere. The 2024 Command is also always prepared, which is where its slots go.
+    const mantled = { terms: { kind: "atWill" }, withSlot: false };
+    expect(paid("subclass:glamour|bard|phb|xge")).toEqual([["command", "innate", 6, mantled]]);
     expect(paid("subclass:glamour|bard|xphb|xphb")).toEqual([
-      ["command", "innate", 6, free("long", false)], ["charm person", "prepared", 3, undefined], ["command", "prepared", 6, undefined],
+      ["command", "innate", 6, mantled], ["charm person", "prepared", 3, undefined], ["command", "prepared", 6, undefined],
     ]);
     // MPMM p. 17: from character level 5, once per Long Rest or with slots. The cantrip is unchanged.
     expect(paid("lineage:earth|genasi|mpmm|mpmm")).toEqual([

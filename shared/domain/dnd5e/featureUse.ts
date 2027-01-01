@@ -1,4 +1,4 @@
-import type { PcCatalogBranch } from "../../DTO/pcCatalog/types.js";
+import type { PcCastTerms, PcCatalogBranch } from "../../DTO/pcCatalog/types.js";
 import type { PcTiming } from "../../DTO/pcSheets/types.js";
 import { at, list, object, oneOf, optional, when, whole, type Check } from "../shapeChecks.js";
 import type { WriteValidation } from "../writeValidation.js";
@@ -6,7 +6,8 @@ import { ADDED_NUMBERS, rulesFormat, type AddedNumber, type Amount, type Lasting
 
 /**
  * One thing a class, species or other feature lets its holder do: `uses` of a catalog option. It says what happens in the
- * format every use has, and beside it what it costs. A feature that lets somebody cast a spell grants that spell instead.
+ * format every use has, and beside it what it costs. A feature that lets somebody cast a spell grants that spell instead, unless
+ * the spell is anyone's choice from a whole list (`casts`).
  */
 export interface FeatureUse extends UseRules {
   /** Names the use within its option. */
@@ -36,6 +37,27 @@ export interface FeatureUse extends UseRules {
   /** The concentration its user holds ends, and nothing takes its place. */
   endsConcentration?: true;
   effect?: FeatureEffect;
+  /** A spell chosen as it is made, which then says everything that happens. */
+  casts?: CastFromList;
+}
+
+/** Any spell on the list of the class that holds the feature, prepared or not, at its own level. What the cast takes is the timing of the use. */
+export interface CastFromList {
+  upTo: number;
+  /** Not one that is cast as a Reaction. */
+  noReaction?: true;
+  /** Spells of any list and level beside those, by name. */
+  also?: string[];
+  terms?: Omit<PcCastTerms, "takes">;
+}
+
+/** Why a use cannot cast this spell. `listed`: whether it is on the list of the class. Asked by the list that is offered, the form and the server. */
+export function castIssue({ upTo, noReaction, also = [] }: CastFromList, spell: { name: string; level: number; castingUnit: string }, listed: boolean): string | undefined {
+  if (!also.some(name => name.toLowerCase() === spell.name.toLowerCase())) {
+    if (!listed) return `${spell.name} is not on the spell list of this class.`;
+    if (spell.level > upTo) return `${spell.name} is a level ${spell.level} spell. The limit is level ${upTo}.`;
+  }
+  return noReaction && spell.castingUnit === "reaction" ? `${spell.name} is cast as a Reaction, which this cannot do.` : undefined;
 }
 
 /** Taken from the feature's own counter of this `resourceKey`: a fixed amount, or so much for each Hit Point it restores and each condition it ends. */
@@ -46,7 +68,7 @@ export interface FeatureEffect extends LastingEffect {
   shows?: "printed";
 }
 
-export const FEATURE_USE_LIMITS = { uses: 20, key: 64, name: 80, amount: 99, times: 20 } as const;
+export const FEATURE_USE_LIMITS = { uses: 20, key: 64, name: 80, amount: 99, times: 20, note: 400 } as const;
 
 const times: Check = (value, path) => when(value === 0.5 || whole(2, FEATURE_USE_LIMITS.times)(value, path).length === 0, path, `Expected a half, or a whole number from 2 to ${FEATURE_USE_LIMITS.times}.`);
 const plus: Check = (value, path) => {
@@ -97,15 +119,24 @@ const extraAlone: Check = (value, path) => {
   ];
 };
 
+const casts = object({ upTo: whole(0, 9), noReaction: optional(oneOf(true)), also: optional(list(useText(FEATURE_USE_LIMITS.name), 1, FEATURE_USE_LIMITS.uses)),
+  terms: optional(object({ brief: optional(oneOf(true)), noMaterials: optional(oneOf(true)), note: optional(useText(FEATURE_USE_LIMITS.note)) })) });
+/** The spell has the steps, the effect and the concentration. */
+const castAlone: Check = (value, path) => {
+  const { steps, ...own } = value as unknown as FeatureUse;
+  return [...when(!steps.length, at(path, "steps"), "The spell says what happens."),
+    ...(["with", "effect", "concentration", "endsConcentration", "onCast"] as const).flatMap(field => when(own[field] === undefined, at(path, field), "The spell says this."))];
+};
+
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
   requiresFeature: optional(useText(FEATURE_USE_LIMITS.name)), requiresBook: optional(useText(FEATURE_USE_LIMITS.name)),
   onCast: optional(oneOf("huntersMark")), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
   cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
-  concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), ...fields,
+  concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), casts: optional(casts), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
   ...when(!value.requiresBook || !!value.requiresFeature, at(path, "requiresBook"), "Name the required feature too."),
-  ...value.with === undefined ? [] : extraAlone(value, path),
+  ...value.with === undefined ? [] : extraAlone(value, path), ...value.casts === undefined ? [] : castAlone(value, path),
   ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);
 
 const uses: Check = (value, path) => {
@@ -122,10 +153,11 @@ export function validateFeatureUses(input: unknown, path = ""): WriteValidation<
 }
 
 /** What a use costs, how often it can be made and which other it belongs to, in a few words. */
-export function termsOfUse({ cost, limit, concentration, with: main, replaces, requiresFeature, requiresBook }: FeatureUse): string[] {
+export function termsOfUse({ cost, limit, concentration, with: main, replaces, requiresFeature, requiresBook, casts: cast }: FeatureUse): string[] {
   const words = (key: string) => key.replaceAll("-", " ");
   const each = [cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
   return [...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [],
+    ...cast ? [`casts a spell of its class up to level ${cast.upTo}${cast.noReaction ? ", no Reaction" : ""}${cast.also ? `, or ${cast.also.join(", ")}` : ""}`] : [],
     ...requiresFeature ? [`requires ${requiresFeature}${requiresBook ? ` (${requiresBook})` : ""}`] : [],
     ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];
 }
