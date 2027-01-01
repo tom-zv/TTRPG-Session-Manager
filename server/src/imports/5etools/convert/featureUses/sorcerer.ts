@@ -1,13 +1,13 @@
-import { grantSpeed, speedLimit, ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
+import { rollBonus, grantSpeed, speedLimit, ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { bond, one, type ClassUses } from "./shared.js";
+import { bond, one, spend, type ClassUses } from "./shared.js";
 
 const innate = (key: string, name: string, cost: FeatureUse["cost"], text: string, note?: string): FeatureUse => ({
   key, name, timing: "bonus action", cost, ...(note && { note }), steps: [gives(self, effect)],
-  effect: { duration: minutes(1), ...remind(`The save DC of Sorcerer spells is 1 higher, and their attack rolls have Advantage.${text}`) },
+  effect: { duration: minutes(1), ...change(rollBonus("dc", 1, { only: { purpose: "spell" } })), ...remind(`Sorcerer spell attacks have Advantage.${text}`) },
 });
 const adaptation = (key: string, name: string, text: string) => ({ key, name, rules: remind(text) });
 /** What a row of the table leaves on somebody. A row that only does something at once, or casts a spell, stands on the card. */
@@ -128,6 +128,28 @@ const OLD_SURGE: FeatureUse[] = [
 ];
 
 export const sorcerer: ClassUses = {
+  "subclassFeature:bend luck|sorcerer|phb|wild|phb|6|phb": [
+    spend("bend-luck", "Bend Luck", "sorcery-points", "reaction", "Just after another creature you see rolls a check, save or attack, add or subtract 1d4.", 2),
+  ],
+  "subclassFeature:bend luck|sorcerer|xphb|wild magic|xphb|6|xphb": [
+    spend("bend-luck", "Bend Luck", "sorcery-points", "reaction", "Just after another creature you see rolls a check, save or attack, add or subtract 1d4."),
+  ],
+  "subclassFeature:restore balance|sorcerer|phb|clockwork soul|tce|1|tce": [
+    spend("restore-balance", "Restore Balance", "restore-balance", "reaction", "Cancel Advantage and Disadvantage before a d20 roll you see within 60 feet."),
+  ],
+  "subclassFeature:restore balance|sorcerer|xphb|clockwork|xphb|3|xphb": [
+    spend("restore-balance", "Restore Balance", "restore-balance", "reaction", "Cancel Advantage and Disadvantage before a d20 roll you see within 60 feet."),
+  ],
+  "subclassFeature:favored by the gods|sorcerer|phb|divine soul|xge|1|xge": [
+    spend("favored-by-the-gods", "Favored by the Gods", "favored-by-the-gods", undefined, "Add 2d4 after missing an attack or failing a save."),
+  ],
+  "subclassFeature:strength of the grave|sorcerer|phb|shadow|xge|1|xge": [
+    spend("strength-of-the-grave", "Strength of the Grave", "strength-of-the-grave", undefined, "At 0 HP from a noncritical hit or other damage except Radiant. Spend only on a successful Charisma save against 5 plus damage and stay at 1 HP."),
+  ],
+  "subclassFeature:waxing and waning|sorcerer|phb|lunar|dsotdq|6|dsotdq": [
+    spend("waxing-and-waning", "Waxing and Waning", "sorcery-points", "bonus action", "Switch lunar phases. Change the phase separately on the sheet."),
+  ],
+
   "subclassFeature:telepathic speech|sorcerer|xphb|aberrant|xphb|3|xphb": telepathy(),
   "subclassFeature:telepathic speech|sorcerer|phb|aberrant mind|tce|1|tce": telepathy({ endsWhen: ["sourceIncapacitated", "sourceDead"] }),
   "classFeature:innate sorcery|sorcerer|xphb|1|xphb": [innate("innate", "Innate Sorcery", { pool: "innate-sorcery", amount: 1 }, "")],

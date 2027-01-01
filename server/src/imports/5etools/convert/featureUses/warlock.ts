@@ -1,7 +1,7 @@
 import { pace, grantSpeed, speedLimit, ANY_DAMAGE, change, defend, extra, impose, manual, minutes, next, remind, WEAPON_DAMAGE } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { bond, HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
+import { bond, HALF_LEVEL, LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 const STEP = "As you cast Misty Step. One Step of the Fey each time.";
 const LEFT = `${STEP} Whoever is within 5 feet of the space you left`;
@@ -60,6 +60,13 @@ const olderDread = (key: string, more: Parameters<typeof defend>[0] = {}, replac
 const DREAD_HIT = "Once per turn, when it hits with an attack roll, it can force a save against fear.";
 
 export const warlock: ClassUses = {
+  "subclassFeature:beguiling defenses|warlock|xphb|archfey|xphb|10|xphb": [
+    spend("beguiling-defenses", "Beguiling Defenses", "beguiling-defenses", "reaction", "Halve damage from a hit you see. The attacker can be made to save on Wisdom or take that much Psychic damage. A Pact Magic slot restores the use."),
+  ],
+  "subclassFeature:entropic ward|warlock|phb|great old one|phb|6|phb": [
+    spend("entropic-ward", "Entropic Ward", "entropic-ward", "reaction", "Give an attack against you Disadvantage. On a miss gain Advantage on your next attack against that attacker through your next turn."),
+  ],
+
   "subclassFeature:steps of the fey|warlock|xphb|archfey|xphb|3|xphb": [
     { key: "refreshing-step", name: "Refreshing Step", note: `${STEP} You or somebody you see within 10 feet.`,
       steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 1, sides: 10 } } })] },
@@ -114,7 +121,7 @@ export const warlock: ClassUses = {
 
   "subclassFeature:dark one's blessing|warlock|phb|fiend|phb|1|phb": blessing("As you bring an enemy to 0 Hit Points."),
   "subclassFeature:hurl through hell|warlock|phb|fiend|phb|14|phb": [{
-    key: "hurl", name: "Hurl Through Hell", cost: { pool: "hurl-through-hell", amount: 1 }, note: "The creature you hit with an attack. It is gone until the end of your next turn.",
+    key: "hurl", name: "Hurl Through Hell", cost: { pool: "hurl-through-hell", amount: 1 }, note: "The creature you hit with an attack. Apply the damage when it returns at the end of your next turn.",
     steps: [gives(one, { kind: "damage", if: "it is no Fiend", damageTypes: ["psychic"], amount: { dice: { base: 10, sides: 10 } } }, effect)],
     effect: { duration: next("source", "end"), ...remind("Gone from the fight. Comes back to its space, or the nearest free one.") },
   }],

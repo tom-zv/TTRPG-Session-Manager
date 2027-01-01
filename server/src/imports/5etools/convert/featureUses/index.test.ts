@@ -278,11 +278,31 @@ test.each([["PHB", 10], ["XPHB", 60]] as const)("older Valor keeps the %s Bard's
     applied: [pcFeatureValueMark({ kind: "dice", by: "characterLevel", steps: [{ level: 1, count: 1, faces: 8 }] })] };
   build.features.push({ ...feature, id: "die" as PcFeatureId, source: { name: "Bardic Inspiration", catalogId: 21, book }, poolIds: [build.pools[0].id] });
   build.pools[0].resourceKey = "bardic-inspiration";
+  build.spellSources = [];
+  sheet.context.capabilities.commands.push("spendPool");
+  build.classes[0].origin.name = "Bard";
   sheet.calculated = calculatePcSheet(sheet.entity, build, sheet.play);
   sheet.featureCatalog = { 20: { kind: "subclassFeature", origin: "imported", revision: 1, uses: metadata.uses } };
   const offered = offeredUses(sheet);
   expect(offered).toHaveLength(1);
   const bound = bindUse(sheet, { ...baseIntent, source: { kind: "feature", featureId: feature.id, use: offered[0].use.key, option },
     payment: { kind: "pool", poolId: build.pools[0].id } }, { options: [{ ...option, uses: metadata.uses }] });
+  if (!bound.ok) throw new Error(bound.message);
   expect(bound).toMatchObject({ ok: true, use: { rules: { effect: { duration: { kind: "minutes", count } } } } });
+});
+
+test("a Sorcerer spell binds at DC 14 during Innate Sorcery and 13 once it ends", () => {
+  const sheet = pcCastingFixture("shadow"), { entity, build, play } = sheet;
+  entity.abilityScores.cha = 14;
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("classFeature:innate sorcery|sorcerer|xphb|1|xphb", metadata);
+  const [{ name, effect }] = metadata.uses!;
+  for (const running of [true, false]) {
+    const changes = running ? [{ id: "innate", source: name, rows: effect!.changes! }] : [];
+    sheet.calculated = calculatePcSheet(entity, build, play, [], { board: { changes } });
+    const [spell] = sheet.calculated.spells;
+    const bound = bindUse(sheet, { ...baseIntent, source: { kind: "spell", sourceId: spell.sourceId, entryId: spell.id, spell: null },
+      payment: { kind: "cast", casting: paymentOptions(sheet, spell)[0].casting } }, {});
+    expect(bound).toMatchObject({ ok: true, use: { dc: running ? 14 : 13 } });
+  }
 });
