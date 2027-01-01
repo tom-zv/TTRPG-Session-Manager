@@ -24,6 +24,8 @@ export type UseOwner = {
 
 /** A use as it was made, for its later steps. An edit of its owner or the sheet never reaches it. */
 export interface ActiveUse {
+  /** Chosen at casting. A later entrant never inherits the choice. */
+  heightened?: number[];
   owner: UseOwner;
   rules: UseRules;
   /** A creature made it, by an action or a spell. What it does later is the GM's to know, also once that creature has left. */
@@ -43,6 +45,8 @@ export interface ActiveUse {
 }
 
 export interface EffectRecipient {
+  /** Repeat saves against this casting have Disadvantage. */
+  heightened?: true;
   readonly id: number;
   instanceId: number;
   /** At Start, wait for both participants to enter play. Parking a live effect only freezes it. */

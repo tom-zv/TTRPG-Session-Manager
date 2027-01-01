@@ -91,7 +91,14 @@ export type UsePayment =
 /** `landed`: a hit, a failed save, or HP at or under the limit. */
 export type UseOutcome = "landed" | "critical" | "resisted";
 
+export type TargetMark = "heightened" | "careful";
+export type RollMode = "higher" | "lower";
+
 export interface UseRow {
+  /** Chosen at casting, never a save outcome. */
+  mark?: TargetMark;
+  /** A GM's additional reason for Advantage or Disadvantage. Omitted for normal. */
+  mode?: RollMode;
   /** Index in the cast's steps. */
   step: number;
   target: UseMember;

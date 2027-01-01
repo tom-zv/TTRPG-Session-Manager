@@ -33,7 +33,7 @@ export interface HeldConcentration {
 }
 
 export type EffectChange =
-  | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"]; cast?: EffectApplication["cast"]; active?: EffectApplication["active"];
+  | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"]; cast?: EffectApplication["cast"]; active?: EffectApplication["active"]; heightened?: number[];
       /** The part of a spell that `preset` is. Its name already says so. */
       part?: EffectSnapshot["variant"]; variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
       replaces?: HeldConcentration; endsWith?: number; useId?: number;
@@ -476,7 +476,8 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }), ...(cast && { cast }), ...(active && { active }), ...(endsWith !== undefined && { endsWith }), ...(useId !== undefined && { useId }),
       snapshot: base.value, clock: null,
       ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
-      recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId, ...(target.attack !== undefined && { attack: target.attack }), ...(target.item !== undefined && { item: target.item }),
+      recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,
+        ...(change.heightened?.includes(target.instanceId) && { heightened: true as const }), ...(target.attack !== undefined && { attack: target.attack }), ...(target.item !== undefined && { item: target.item }),
         overrides: structuredClone(definedOverrides(target.overrides ?? {})) })),
     };
     dropSourceTiming(app, overrides);

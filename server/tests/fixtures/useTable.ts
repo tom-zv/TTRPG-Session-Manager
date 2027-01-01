@@ -41,6 +41,10 @@ const SPELLS = {
   ] } },
   courage: { level: 1, concentration: true, cast: { steps: [{ targets: { ...some, count: { base: 3 } }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, reminders: [{ context: "active", text: "Stands firm." }] } } },
+  hold: { level: 2, concentration: true, cast: { steps: [{ targets: some, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, conditions: [{ name: "paralyzed" }], saves: [
+      { ability: "wis", anchor: "target", boundary: "end", dc: { kind: "sourceDC" }, onSuccess: "endRecipient", onFailure: "continue" },
+    ] } } },
   grip: { level: 2, concentration: true, cast: { steps: [{ targets: some, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, conditions: [{ name: "paralyzed" }] } } },
   shell: { level: 1, cast: { steps: [{ targets: some, test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 8 } } }] }] } },
@@ -77,6 +81,8 @@ const hits: UseStep["results"] = [{ on: "always", kind: "damage", damageTypes: [
 /** The uses of one feature of our own, one for each way a feature is paid, rolled and left. Its card shows 1d10 + the Cleric level and a DC. */
 const USES = {
   quick: { name: "Quickened Spell", onCast: { group: "metamagic", takes: "bonus action" }, limit: "turn", cost: { pool: "breath", amount: 2 }, steps: [] },
+  heightened: { name: "Heightened Spell", onCast: { group: "metamagic", change: "heightened" }, cost: { pool: "breath", amount: 2 }, steps: [] },
+  careful: { name: "Careful Spell", onCast: { group: "metamagic", change: "careful" }, cost: { pool: "breath", amount: 1 }, steps: [] },
   subtle: { name: "Subtle Spell", onCast: { group: "metamagic" }, cost: { pool: "breath", amount: 1 }, steps: [] },
   mend: { name: "Second Wind", timing: "bonus action", cost: { pool: "breath", amount: 1 },
     steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },

@@ -4,6 +4,7 @@ import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/da
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
@@ -867,4 +868,101 @@ test("a feature that takes concentration ends what its user held, and is given u
   expect(await names()).toEqual([["Mantle", true]]);
   await t.accept(t.cast("courage", { rows: [t.row(LIN)], effect: { kind: "own" }, replaces: await t.held() }));
   expect(await names()).toEqual([["courage", true]]);
+});
+
+function optionOn(t: Table, cast: UseActionRequest, use: "careful" | "heightened" | "subtle") {
+  const held = t.use(use).intent.source;
+  if (held.kind !== "feature" || cast.intent.source.kind !== "spell") throw new Error("Expected a cast and a feature");
+  cast.intent.source.with = [{ featureId: held.featureId, option: held.option, use }];
+}
+
+test("only a held, ticked target option can be sent, and only changed targets lose the GM's rulings", async () => {
+  const t = await useTable();
+  const cast = t.cast("burst", { rows: [t.row(CAPTAIN, undefined, { mark: "heightened" }), t.row(ORIN), t.row(LIN)] });
+  const { useId, controllerRevision, intent } = cast;
+  const send = (rows = intent.rows, revision = 0) => t.propose({ kind: "send", useId, controllerRevision, revision, turn: null, intent: { ...intent, rows } });
+  await send().expect(409);
+  optionOn(t, cast, "subtle");
+  await send().expect(409);
+  optionOn(t, cast, "heightened");
+  const [chosen] = intent.rows;
+  await send([{ ...chosen, outcome: "landed" }]).expect(400);
+  await send([{ ...chosen, mode: "higher" }]).expect(400);
+  await send([{ ...chosen, step: 1 }]).expect(409);
+  await send([{ ...chosen, target: { ...chosen.target, instanceId: 99 } }]).expect(409);
+  await send().expect(200);
+  const kept = t.row(LIN, "landed", { mode: "higher", finalDamage: 5 });
+  const review = { rows: [t.row(CAPTAIN, "landed", { mode: "higher" }), t.row(ORIN, "resisted"), kept], totals: [], effect: null, added: [] };
+  await t.propose({ kind: "return", useId, revision: 1, note: "Check targets.", review }, t.gm).expect(200);
+  const rows = [t.row(CAPTAIN), t.row(ORIN, undefined, { mark: "heightened" }), t.row(LIN)];
+  await send(rows, 2).expect(200);
+  expect((await t.pending(t.gm))[0].review?.rows).toEqual([rows[0], rows[1], kept]);
+  expect((await t.pending())[0]).not.toHaveProperty("review");
+  expect(await t.pending(t.sam)).toEqual([]);
+  expect(await t.left("breath")).toBe(4);
+});
+
+test("a Heightened Hold Person keeps the choice for repeat saves, private through Undo and Redo", async () => {
+  const t = await useTable();
+  await t.send({ type: "setHidden", values: { targetId: CAPTAIN, hidden: true } });
+  const other = await t.join(t.sam);
+  const hold = t.cast("hold", { rows: [t.row(CAPTAIN, "landed", { mark: "heightened" }), t.row(ORIN, "landed")],
+    effect: { kind: "own" }, spends: await taking(t, "action") }, { saveDc: 11 });
+  optionOn(t, hold, "heightened");
+  const operation = await t.accept(hold, t.table);
+  const standing = async () => {
+    const state = await t.stored(), due = pendingForTurn(rosterState(state));
+    await other.waitForVersion(state.version);
+    expect(JSON.stringify(other.state.effects)).not.toContain("heightened");
+    return [await t.left("slot:2"), await t.left("breath"), (await marks(t)).length, due.map(row => row.instanceId),
+      state.effects?.applications.flatMap(app => app.recipients.map(row => [row.instanceId, !!row.heightened]))];
+  };
+  const held = [2, 2, 1, [CAPTAIN], [[CAPTAIN, true], [ORIN, false]]];
+  expect(await standing()).toEqual(held);
+  expect(JSON.stringify(await t.entry(operation, t.sam)) ?? "").not.toMatch(/Captain|Heightened|hold/);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await standing()).toEqual([3, 4, 0, [], []]);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await standing()).toEqual(held);
+  const first = await t.stored();
+  for (let turn = 0; turn < first.initiativeOrder.length; turn++) {
+    const due = pendingForTurn(rosterState(await t.stored()));
+    await t.advance(due.map(({ id, revision }) => ({ pendingId: id, revision, outcome: "failure" })));
+  }
+  const again = await t.stored();
+  const [second] = pendingForTurn(rosterState(again));
+  expect(second.instanceId).toBe(CAPTAIN);
+  expect(again.effects?.applications[0].recipients.find(row => row.id === second.recipientId)?.heightened).toBe(true);
+});
+
+test("Careful Fireball spares an ally while other saves take half or full, reversed with the price", async () => {
+  const t = await useTable();
+  const read = async () => [await t.left("slot:3"), await t.left("breath"), ...await Promise.all([ORIN, LIN, CAPTAIN].map(async id => (await t.member(id)).currentHp))];
+  const before = await read();
+  const burst = t.cast("burst", { rows: [t.row(ORIN, "resisted", { mark: "careful" }), t.row(LIN, "resisted"), t.row(CAPTAIN, "landed")],
+    totals: [{ step: 0, result: 0, amount: 9 }] }, { saveDc: 11, defenses: t.plain([0, LIN], [0, CAPTAIN]) });
+  optionOn(t, burst, "careful");
+  const operation = await t.accept(burst, t.table);
+  const after = [1, 3, before[2], before[3] - 4, before[4] - 9];
+  expect(await read()).toEqual(after);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await read()).toEqual(before);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await read()).toEqual(after);
+});
+
+test("an area remembers the Heightened creature without applying the area to it or letting a later entrant claim the mark", async () => {
+  const t = await useTable();
+  const cast = t.cast("guard", { rows: [t.row(LIN), t.row(CAPTAIN, undefined, { step: 2, mark: "heightened" })], effect: { kind: "own" } });
+  optionOn(t, cast, "heightened");
+  await t.accept(cast, t.table);
+  const [{ id: applicationId, recipients, active, snapshot }] = (await t.stored()).effects!.applications;
+  expect(recipients.map(row => row.instanceId)).toEqual([LIN]);
+  expect(active?.heightened).toEqual([CAPTAIN]);
+  expect(snapshot.reminders?.some(row => row.text.includes("Heightened"))).toBe(true);
+  const later = t.request({ source: { kind: "laterStep", applicationId, moment: "enters" }, payment: { kind: "none" },
+    rows: [t.row(ORIN, undefined, { step: 1, mark: "heightened" })] });
+  await t.propose({ kind: "send", revision: 0, turn: null, ...later }).expect(409);
+  const player = await t.join(t.sam);
+  expect(player.state.effects?.applications[0].active).not.toHaveProperty("heightened");
 });

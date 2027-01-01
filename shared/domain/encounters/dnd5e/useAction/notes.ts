@@ -113,6 +113,10 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
     ...(!actor || !acts ? [] : actor.vitals && actor.vitals !== "up" ? [{ text: `${actor.name} is at 0 HP and cannot act.` }]
       : actor.incapacitated ? [{ text: `${actor.name} is Incapacitated and cannot act.` }] : []),
     ...(use.turnSlot && slotUsed ? [{ text: `${slotUsed}.` }] : []),
+    ...(use.rules.marks ?? []).flatMap(({ mark, name, limit }) => {
+      const count = unique(intent.rows.filter(row => row.mark === mark).map(row => row.target.instanceId)).length;
+      return count > limit ? [{ text: `${name}: ${count} chosen, normally up to ${limit}.` }] : [];
+    }),
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
     ...(attacks ? active(intent.actor.instanceId) : []),
     ...untargeted.map((step): UseNote => ({ step, text: `No targets for the ${stepName(use.rules.steps[step])}.` })),

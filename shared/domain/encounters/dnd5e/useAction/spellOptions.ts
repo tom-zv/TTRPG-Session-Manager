@@ -3,6 +3,7 @@ import { TRANSMUTABLE, type PcCastOption } from "../../../../DTO/pcSheets/types.
 import type { Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
 import type { LastingRules, UseRules } from "../../../dnd5e/useRules.js";
+import { variantsOf, type WholeRules } from "./resolve.js";
 import type { CastChoice, SelectedOption } from "./castOptions.js";
 
 const gainsCreature = (rules: UseRules) => rules.steps.some(({ targets }) =>
@@ -49,11 +50,10 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
 export const effectiveLevel = (spell: Spell | undefined, level: number, options: SelectedOption[] = []) =>
   spell && options.some(row => row.rule.change === "twin") && gainsCreature(spell.cast) ? level + 1 : level;
 
-function changeEffect<T extends LastingRules>(effect: T, extend: boolean, swap: PcCastOption["swap"], variant = false): T {
+function changeEffect<T extends LastingRules>(effect: T, extend: boolean, swap: PcCastOption["swap"], lines: string[]): T {
   const { changes, duration } = effect;
   return { ...effect, ...(extend && duration && { duration: extended(duration) }),
-    ...(swap && (!variant || effect.reminders) && { reminders: [...effect.reminders ?? [],
-      { context: "active", text: `Transmuted: ${swap.from} → ${swap.to}` }] }),
+    ...(lines.length && { reminders: [...effect.reminders ?? [], ...lines.map(text => ({ context: "active" as const, text }))] }),
     ...(swap && changes && { changes: changes.map(change => change.kind !== "add" || change.to !== "damage" ? change : {
       ...change, ...(change.type?.toLowerCase() === swap.from && { type: swap.to }),
       ...(change.types && { types: replace(change.types, swap) }),
@@ -64,18 +64,39 @@ const replace = (types: string[], { from, to }: NonNullable<PcCastOption["swap"]
   [...new Set(types.map(type => type.toLowerCase() === from ? to : type))];
 
 /** Apply once, before the steps are resolved or frozen for a later use. Never mutate a catalog spell. */
-export function changedRules(rules: UseRules, options: SelectedOption[] = []): UseRules {
+export function changedRules(rules: UseRules, options: SelectedOption[] = [], charisma = 0): WholeRules {
   if (!options.length) return rules;
   const has = (change: CastChoice["rule"]["change"]) => options.some(row => row.rule.change === change);
   const swap = options.find(row => row.rule.change === "transmute")?.pick.swap;
   const extend = has("extend"), second = has("secondTarget");
   const { effect } = rules;
-  return { ...rules, steps: rules.steps.map(step => {
+  const saves = rules.steps.some(step => step.test?.kind === "save") || effect?.saves?.length || effect?.variants?.some(part => part.rules.saves?.length);
+  const marks = !saves ? [] : options.flatMap(({ name, rule: { change } }): NonNullable<WholeRules["marks"]> =>
+    change === "heightened" || change === "careful" ? [{ name, mark: change, limit: change === "heightened" ? 1 : Math.max(1, charisma) }] : []);
+  const steps = rules.steps.map(step => {
     const { targets } = step;
     return { ...step, ...(second && targets.who === "creatures" && targets.count && { targets: {
       ...targets, count: { ...targets.count, base: targets.count.base + 1 },
     } }), ...(swap && { results: step.results.map(result => result.kind === "damage"
       ? { ...result, damageTypes: replace(result.damageTypes, swap) } : result) }) };
-  }), ...(effect && { effect: { ...changeEffect(effect, extend, swap),
-    ...(effect.variants && { variants: effect.variants.map(part => ({ ...part, rules: changeEffect(part.rules, extend, swap, true) })) }) } }) };
+  });
+  const laterSave = steps.some(step => step.test?.kind === "save" && step.when?.some(when => when !== "cast"));
+  const area = has("heightened") && laterSave;
+  // Some areas start on the caster alone. Give the chosen creature a row without applying the area to it now.
+  const choose = area && !steps.some(step => step.targets.who !== "self" && (!step.when || step.when.includes("cast")));
+  if (choose) steps.push({ targets: { who: "creatures", count: null }, test: null, results: [] });
+  const lines = [
+    ...(swap ? [`Transmuted: ${swap.from} → ${swap.to}`] : []),
+    ...(area ? ["Heightened: Disadvantage on saves only for the creature chosen at casting. No change to checks or other creatures."] : []),
+  ];
+  // Adding a reminder to an otherwise empty base would make it another selectable variant.
+  const bare = variantsOf(rules)?.itself === false;
+  return { ...rules, steps, ...(choose && { markStep: steps.length - 1 }), ...(marks.length && { marks }),
+    ...(effect && { effect: {
+      ...changeEffect(effect, extend, swap, bare ? [] : lines),
+      ...(effect.variants && { variants: effect.variants.map(part => ({ ...part,
+        rules: changeEffect(part.rules, extend, swap, bare || part.rules.reminders ? lines : []),
+      })) }),
+    } }),
+  };
 }

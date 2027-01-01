@@ -313,3 +313,27 @@ test("an added effect that says nothing itself asks for its variant, and one tha
   expect([openFor(bare, { kind: "own" }), openFor(bare, { kind: "own", variant: null })]).toEqual(Array(2).fill([{ kind: "variant", step: 1 }]));
   expect([openFor(bare, { kind: "own", variant: "archer" }), openFor(bare, { kind: "conditions", conditions: ["prone"] }), openFor(speaks, { kind: "own" }), openFor(effect, { kind: "own" })]).toEqual([[], [], [], []]);
 });
+
+test("Careful changes neither an ordinary save for no damage nor the GM's override", () => {
+  const rules: WholeRules = { steps: [{ ...area, results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 6 } } }] }],
+    marks: [{ mark: "careful", name: "Careful Spell", limit: 1 }] };
+  const use = intent({ rows: [friend, foe].map(target => ({ step: 0, target, mark: "careful", outcome: "resisted" })),
+    totals: [{ step: 0, result: 0, amount: 7 }] });
+  use.rows[1].results = [{ result: 0, applies: true }];
+  const { steps } = rowsOf(rules, use);
+  expect(steps[0].rows.map(row => row.damage)).toEqual([[], [{ damageType: "cold", amount: 7 }]]);
+  expect(useNotes({ ...scale(), name: "Frost", rules, concentration: false, command: null, spends: null }, use, steps, []))
+    .toContainEqual({ text: expect.stringMatching(/Careful Spell.*2.*1/) });
+  expect(resolveUse(rules, { ...use, actor: friend }).ok).toBe(false);
+});
+
+test("only the enabled target mark travels, and the GM still has to answer a Careful save", () => {
+  const rules: WholeRules = { steps: [area], effect, marks: [{ mark: "careful", name: "Careful Spell", limit: 1 }] };
+  const use = intent({ rows: [{ step: 0, target: friend, mark: "careful" }], totals: [{ step: 0, result: 0, amount: 17 }] });
+  expect(resolveUse({ ...rules, marks: undefined }, use).ok).toBe(false);
+  expect(playerMaySend(rules, use)).toBe(true);
+  expect(rowsOf(rules, use).open).toContainEqual({ kind: "outcome", step: 0, row: 0 });
+  use.rows[0].outcome = "resisted";
+  expect(playerMaySend(rules, use)).toBe(false);
+  expect(rowsOf(rules, use).steps[0].rows[0].damage).toEqual([]);
+});

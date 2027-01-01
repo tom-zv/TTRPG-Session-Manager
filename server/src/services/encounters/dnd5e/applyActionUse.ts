@@ -201,7 +201,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const next = now.nextId;
     const useOfThis = extra === undefined ? useId() : undefined;
     const swaps = replacing && !!preset.concentration && !follows;
-    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), targets: reached, ...(swaps && { concentration: "replace" as const }), ...(endsWith !== undefined && { endsWith }), ...(useOfThis !== undefined && { useId: useOfThis }),
+    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }),
+      ...(use.heightened && { heightened: use.heightened }), targets: reached, ...(swaps && { concentration: "replace" as const }), ...(endsWith !== undefined && { endsWith }), ...(useOfThis !== undefined && { useId: useOfThis }),
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, dc === undefined ? {} : { sourceDC: dc }));

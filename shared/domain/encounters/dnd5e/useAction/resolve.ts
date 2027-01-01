@@ -4,11 +4,15 @@ import { LATER_MOMENTS } from "../../../dnd5e/useRules.js";
 import type { UseOwner } from "../combat/effectsState.js";
 import type { DnD5eEntityState } from "../entity.js";
 import { publicIdentityOf, type IdentityProfile } from "../publicIdentity.js";
-import type { AddedResult, EffectPick, TypedAmount, UseEffect, UseIntent, UseMember, UseOutcome, UseRow, UseSource } from "./types.js";
+import type { AddedResult, EffectPick, TargetMark, TypedAmount, UseEffect, UseIntent, UseMember, UseOutcome, UseRow, UseSource } from "./types.js";
 
 /** The rules of a use together with those of the extras chosen for it, whose steps follow its own. */
 export interface WholeRules extends UseRules {
   extras?: ExtraPart[];
+  /** A choice of creature for an area that asks its first save only later. */
+  markStep?: number;
+  /** Only on a cast bound to the chosen, held options. Never on a later step. */
+  marks?: { mark: TargetMark; name: string; limit: number }[];
   /** The healing that the use itself asks for is what is paid for, so an amount that was left empty is none. */
   paidByContent?: true;
 }
@@ -74,9 +78,14 @@ const MISFIT = { ok: false, message: "The action does not fit this use. Open it 
 const takesAmount = ({ kind }: UseResult) => kind === "damage" || kind === "heal" || kind === "tempHp";
 const unique = (rows: readonly unknown[]) => new Set(rows).size === rows.length;
 
-function fitsRow(rules: UseRules, { actor }: UseIntent, { step: index, target, outcome, results = [], extra = [] }: UseRow) {
+/** Careful is for other creatures making the initial save. Heightened may first matter later. */
+export const canMark = (step: UseStep, mark: TargetMark, self: boolean) =>
+  mark === "careful" ? !self && step.test?.kind === "save" : step.targets.who !== "self";
+
+function fitsRow(rules: WholeRules, { actor }: UseIntent, { step: index, target, mark, mode, outcome, results = [], extra = [] }: UseRow) {
   const step = rules.steps.at(index);
-  return !!step && (step.targets.who !== "self" || target.instanceId === actor.instanceId) &&
+  return !!step && (!mark || rules.marks?.some(option => option.mark === mark) && canMark(step, mark, target.instanceId === actor.instanceId)) &&
+    (!mode || step.test?.kind === "attack" || step.test?.kind === "save") && (step.targets.who !== "self" || target.instanceId === actor.instanceId) &&
     (outcome === undefined || (step.test !== null && (outcome !== "critical" || step.test.kind === "attack"))) &&
     extra.every(({ result }) => result === undefined || step.results.at(result)?.kind === "damage") &&
     unique(results.map(row => row.result)) && results.every(({ result, amount, damageType, replace, ends }) => {
@@ -111,6 +120,11 @@ const fitsExtra = (rules: WholeRules, rows: readonly UseRow[]) => rows.every(row
 function fits(rules: WholeRules, intent: UseIntent) {
   const { rows, totals, effect, added, source } = intent;
   const steps = stepsOf(rules, source);
+  const marked = new Map<number, TargetMark>();
+  for (const { target, mark } of rows) if (mark) {
+    if (marked.has(target.instanceId) && marked.get(target.instanceId) !== mark) return false;
+    marked.set(target.instanceId, mark);
+  }
   return rows.every(({ step }) => steps.includes(step)) && rows.every(row => fitsRow(rules, intent, row)) && unique(totals.map(({ step, result }) => `${step}:${result}`)) &&
     totals.every(({ step, result, damageType }) => {
       const found = rules.steps.at(step)?.results.at(result);
@@ -127,8 +141,11 @@ const halves = (result: UseResult, outcome?: UseOutcome) => result.kind === "dam
 /** Whether the outcome allows the result. One with a condition still waits for the table's word. */
 export const allows = (result: UseResult, outcome?: UseOutcome) => reaches(result, outcome) || halves(result, outcome);
 /** Whether a target gets the result. `own` is the table's word: over the outcome's, or for a result with a condition that it is met. */
-export const gets = (result: UseResult, outcome?: UseOutcome, own?: boolean) =>
-  result.if === undefined ? own ?? allows(result, outcome) : own === true && allows(result, outcome);
+export const gets = (result: UseResult, outcome?: UseOutcome, own?: boolean, mark?: TargetMark) => {
+  if (result.if === undefined && own !== undefined) return own;
+  if (mark === "careful" && halves(result, outcome)) return false;
+  return (result.if === undefined || own === true) && allows(result, outcome);
+};
 
 /** Whether everything in a step takes more than the outcome. Whom it is for then follows from nothing on the board. */
 export const isConditional = ({ results }: UseStep) => results.length > 0 && results.every(result => result.if !== undefined);
@@ -187,7 +204,7 @@ function resolveRow(intent: UseIntent, rules: WholeRules, step: UseStep, row: Us
   for (const [result, entry] of step.results.entries()) {
     const own = row.results?.find(found => found.result === result);
     const total = intent.totals.find(found => found.step === row.step && found.result === result);
-    if (!gets(entry, outcome, own?.applies)) continue;
+    if (!gets(entry, outcome, own?.applies, row.mark)) continue;
     const forced = own?.applies === true && entry.if === undefined;
     const halved = halves(entry, outcome) && !forced;
     // A shared amount is divided by the table, so its total belongs to nobody.
@@ -284,9 +301,9 @@ export function appliesDirectly({ steps: rules }: UseRules, steps: readonly Reso
 }
 
 /** A player enters what they rolled. Saves, HP and rulings on them, also for a single result, are the GM's. */
-export const playerMaySend = ({ steps }: UseRules, { rows, added }: UseIntent) => added.every(entry => entry.kind !== "damage" || entry.finalDamage === undefined) && rows.every(({ step, outcome, results = [], finalDamage }) => {
+export const playerMaySend = ({ steps }: UseRules, { rows, added }: UseIntent) => added.every(entry => entry.kind !== "damage" || entry.finalDamage === undefined) && rows.every(({ step, outcome, results = [], finalDamage, mode }) => {
   const rule = steps.at(step);
-  if (finalDamage !== undefined) return false;
+  if (finalDamage !== undefined || mode !== undefined) return false;
   if (!rule?.test) return outcome === undefined;
   return rule.test.kind === "attack" || (outcome === undefined &&
     results.every(({ result, applies }) => applies === undefined || rule.results.at(result)?.on === "always"));

@@ -68,6 +68,8 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   if (intent.runId !== run.runId) throw unavailable();
   const [profile] = await getCombatProfiles([intent.actor.templateId], db);
   checkRequester(state, intent, profile, viewer.userId, controllerRevision);
+  if (intent.rows.some(({ mark, target }) => mark && !state.entityStates.some(member =>
+    member.instanceId === target.instanceId && member.templateId === target.templateId && isInPlay(member)))) throw unavailable();
   const use = await bindLive(db, state, viewer, intent);
   checkFit(use, intent);
   if (!playerMaySend(use.rules, intent)) throw new ValidationError("Send the action without results of saves or HP. The GM records those.");

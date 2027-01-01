@@ -45,7 +45,7 @@ export interface FeatureUse extends UseRules {
 export interface CastOption {
   spells?: string[];
   group?: "metamagic";
-  change?: "twin" | "extend" | "transmute" | "secondTarget";
+  change?: "twin" | "extend" | "transmute" | "secondTarget" | "heightened" | "careful";
   beside?: true;
   takes?: "bonus action";
 }
@@ -141,7 +141,7 @@ const castAlone: Check = (value, path) => {
 
 const castOption = object({
   spells: optional(list(useText(FEATURE_USE_LIMITS.name), 1)), group: optional(oneOf("metamagic")),
-  change: optional(oneOf("twin", "extend", "transmute", "secondTarget")),
+  change: optional(oneOf("twin", "extend", "transmute", "secondTarget", "heightened", "careful")),
   beside: optional(oneOf(true)), takes: optional(oneOf("bonus action")),
 });
 const onCast: Check = (value, path) => value === "huntersMark" ? [] : castOption(value, path);

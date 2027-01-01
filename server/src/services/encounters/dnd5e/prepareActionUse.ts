@@ -13,7 +13,7 @@ import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { bindCreatureUse, bindLaterStep, bindUse, effectOf, unpricedIssue, type Binding, type BoundUse, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
-import { appliesDirectly, isFriend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { appliesDirectly, isFriend, playerMaySend, resolveUse, type OpenAnswer, type ResolvedStep } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UseActionRequest, UseIntent, UseMember } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { ConflictError } from "src/api/HttpErrors.js";
@@ -199,7 +199,7 @@ export async function prepareActionUse(
     checkSteps(state, resolved.steps, resolved.use, intent);
     const friend = ({ instanceId, templateId }: UseMember) => isFriend(state.entityStates.find(row => row.instanceId === instanceId)!, profiles.get(templateId));
     const own = ({ templateId }: UseMember) => !!profiles.get(templateId)?.controllerUserIds.includes(viewer.userId);
-    if (!viewer.isGm && !appliesDirectly(resolved.use.rules, resolved.steps, intent.actor, friend, own)) throw refuse("The GM resolves this action.");
+    if (!viewer.isGm && (!playerMaySend(resolved.use.rules, intent) || !appliesDirectly(resolved.use.rules, resolved.steps, intent.actor, friend, own))) throw refuse("The GM resolves this action.");
     // Pact slots can change level while keeping the same pool ID.
     if (approval && resolved.use.castLevel !== approval.castLevel) throw refuse("The chosen slot changed. Send it back for the player to choose again.");
     return resolved;

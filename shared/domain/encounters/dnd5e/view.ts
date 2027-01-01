@@ -173,19 +173,24 @@ export function withoutCreature(text: string, creatures: readonly string[]): str
 }
 
 /**
- * The same without what a creature's action or spell could still do and says of its end, which is for the GM alone. Every list
- * stays, also when it is empty, so that the parts of one operation still fit each other. The same object when there is nothing to cut.
+ * Omit a creature's later steps and end notices, and the GM's Heightened target IDs. Keep every list, even when empty,
+ * so that the parts of an operation still fit each other. Return the same object when there is nothing to cut.
  */
 export function withoutCreatureUses<T extends Pick<EffectsState, "applications" | "followUps">>(effects: T): T {
   const ofCreature = ({ active }: Pick<EffectApplication, "active">) => !!active?.byCreature;
   const { applications, followUps } = effects;
-  if (!applications.some(ofCreature) && !followUps?.some(ofCreature)) return effects;
+  const privateUse = (row: Pick<EffectApplication, "active">) => ofCreature(row) || !!row.active?.heightened;
+  const marked = (app: EffectApplication) => app.recipients.some(row => row.heightened);
+  if (!applications.some(app => privateUse(app) || marked(app)) && !followUps?.some(privateUse)) return effects;
+  const publicUse = ({ heightened: _chosen, ...use }: NonNullable<EffectApplication["active"]>) => use;
   return { ...effects, applications: applications.map(app => {
-    if (!ofCreature(app)) return app;
+    if (!privateUse(app) && !marked(app)) return app;
     const rest = { ...app };
-    delete rest.active;
+    if (ofCreature(app)) delete rest.active;
+    else if (app.active?.heightened) rest.active = publicUse(app.active);
+    if (marked(app)) rest.recipients = app.recipients.map(({ heightened: _chosen, ...row }) => row);
     return rest;
-  }), ...(followUps && { followUps: followUps.filter(row => !ofCreature(row)) }) };
+  }), ...(followUps && { followUps: followUps.filter(row => !ofCreature(row)).map(row => row.active.heightened ? { ...row, active: publicUse(row.active) } : row) }) };
 }
 
 /**

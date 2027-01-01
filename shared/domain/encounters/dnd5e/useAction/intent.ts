@@ -53,6 +53,7 @@ const payment = variants("kind", {
 
 const step = whole(0, 20);
 const row = object({
+  mark: optional(oneOf("heightened", "careful")), mode: optional(oneOf("higher", "lower")),
   step, target: member, outcome: optional(oneOf("landed", "critical", "resisted")), attack: optional(text(200)), item: optional(whole(1, ID)),
   results: optional(list(object({
     result: step, amount: optional(amount), damageType: optional(damageType), applies: optional(oneOf(true, false)), replace: flag, ends: optional(list(object({ ...pick, conditions: optional(list(oneOf(...STANDARD_CONDITIONS), 1)) }), 0)),

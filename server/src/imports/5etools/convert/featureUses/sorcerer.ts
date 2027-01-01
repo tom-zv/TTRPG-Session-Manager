@@ -129,7 +129,7 @@ const OLD_SURGE: FeatureUse[] = [
 ];
 
 /** Only the revised printings change a cast. A legacy option keeps its own instructions and price. */
-const metamagic = (name: string, price: number | "level", note: string, action?: "bonus action" | "twin" | "extend" | "transmute"): FeatureUse[] => [{
+const metamagic = (name: string, price: number | "level", note: string, action?: "bonus action" | "twin" | "extend" | "transmute" | "heightened" | "careful"): FeatureUse[] => [{
   key: name.toLowerCase(), name: name + " Spell", steps: [], note,
   onCast: { group: "metamagic", ...((name === "Empowered" || name === "Seeking") && { beside: true }), ...(action === "bonus action" ? { takes: action } : action && { change: action }) },
   cost: { pool: "sorcery-points", ...price === "level" ? { per: { level: 1 } } : { amount: price } },
@@ -143,7 +143,7 @@ const transmuted = "Swap one damage type throughout the spell. Choose from acid,
 const careful = "Choose other creatures up to your Charisma modifier (minimum one). They succeed on the save.";
 
 export const sorcerer: ClassUses = {
-  "optionalFeature:careful spell|xphb": metamagic("Careful", 1, careful + " Where a save halves damage, they take none."),
+  "optionalFeature:careful spell|xphb": metamagic("Careful", 1, careful + " Where a save halves damage, they take none.", "careful"),
   "optionalFeature:careful spell|phb": metamagic("Careful", 1, careful + " Apply any damage for a success."),
   "optionalFeature:distant spell|xphb": metamagic("Distant", 1, distant),
   "optionalFeature:distant spell|phb": metamagic("Distant", 1, distant),
@@ -151,7 +151,7 @@ export const sorcerer: ClassUses = {
   "optionalFeature:empowered spell|phb": metamagic("Empowered", 1, empowered),
   "optionalFeature:extended spell|xphb": metamagic("Extended", 1, "Double a duration of at least a minute, up to 24 hours. Advantage on saves to maintain this spell’s Concentration.", "extend"),
   "optionalFeature:extended spell|phb": metamagic("Extended", 1, "Double a duration of at least a minute, up to 24 hours."),
-  "optionalFeature:heightened spell|xphb": metamagic("Heightened", 2, "Choose one target now. It has Disadvantage on every save against this casting."),
+  "optionalFeature:heightened spell|xphb": metamagic("Heightened", 2, "Choose one target now. It has Disadvantage on every save against this casting.", "heightened"),
   "optionalFeature:heightened spell|phb": metamagic("Heightened", 3, "One target has Disadvantage on its first save against this casting."),
   "optionalFeature:quickened spell|xphb": metamagic("Quickened", 2, "An action becomes a Bonus Action. No other spell of level 1 or higher this turn, even without a slot.", "bonus action"),
   "optionalFeature:quickened spell|phb": metamagic("Quickened", 2, "Use a Bonus Action instead of an action. The only other spell this turn is a cantrip taking an action."),

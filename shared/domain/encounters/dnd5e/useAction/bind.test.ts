@@ -1,4 +1,5 @@
 import { castOptionsOf, type CastChoice } from "./castOptions.js";
+import { variantsOf } from "./resolve.js";
 import { extended, spellOptions } from "./spellOptions.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
@@ -504,6 +505,13 @@ test("a higher effect level, longer clock and one substituted type last for ever
   const active = activeUse(bound.use);
   expect(active).toMatchObject({ castLevel: 3, paidLevel: 2, rules: { effect: { duration: { count: 960 } } } });
   expect(active?.rules.effect?.reminders?.map(line => line.text)).toEqual(["More fire next turn.", "Transmuted: fire → acid"]);
+  const variants = structuredClone(printed);
+  delete variants.cast.effect!.reminders;
+  variants.cast.effect!.variants = [{ key: "flame", name: "Flame", rules: {} }];
+  const alternate = bindUse(sheet, cast, { spell: variants });
+  if (!alternate.ok) throw new Error(alternate.message);
+  expect(variantsOf(alternate.use.rules)?.itself).toBe(false);
+  expect(effectOf(alternate.use, "flame")?.reminders?.map(line => line.text)).toEqual(["Transmuted: fire → acid"]);
   const next = bindLaterStep({ active, source: actor.instanceId }, { ...cast, payment: { kind: "none" }, source: { kind: "laterStep", applicationId: 1, moment: "enters" } });
   expect(next).toMatchObject({ ok: true, use: { castLevel: 3, paidLevel: 2, command: null, rules: { steps: [{ results: [{ damageTypes: ["acid", "cold"] }] }] } } });
   expect(printed.cast.steps[0].results[0]).toMatchObject({ damageTypes: ["fire", "cold"] });
