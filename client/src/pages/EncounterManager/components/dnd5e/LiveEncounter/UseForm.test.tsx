@@ -65,6 +65,19 @@ test("a rolled die for Armor Class is one field, which may stay empty", async ()
   expect(used()[0].intent).toMatchObject({ typed: { "the d6": 4 }, effect: { kind: "own" } });
 });
 
+test("Unsettling Words asks for the die and shows what it takes away", async () => {
+  table.sheet = trained([{ key: "unsettle", name: "Unsettling Words", steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, changes: [{ kind: "add", to: "save", amount: { ask: "the Bardic Inspiration roll", subtract: true }, when: "on the next save" }] } }]);
+  const { user } = open("gm");
+  const form = await useSpell(user, "Unsettling Words", "gm");
+  await choose(user, form, "Orc");
+  await type(user, form.getByRole("textbox", { name: "The Bardic Inspiration roll" }), "4");
+  expect(form.getByText(/−4.*on the next save/)).toBeVisible();
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.typed).toEqual({ "the Bardic Inspiration roll": 4 });
+});
+
 test("Misty Step is a slot and Apply, and a higher slot is one choice", async () => {
   const { user } = open("phone");
   const form = await useSpell(user, "Misty Step");

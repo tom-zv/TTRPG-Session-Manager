@@ -1,5 +1,5 @@
 import { once, settledAmount } from "./reasons.js";
-import { hitLimitText, isHitChange, type AttackKind, type ChangeDice, type HitAmount, type HitChange, type HitLimits, type StatChange } from "./statChange.js";
+import { askedText, hitLimitText, isHitChange, type AttackKind, type ChangeDice, type HitAmount, type HitChange, type HitLimits, type StatChange } from "./statChange.js";
 import type { AddedNumber } from "./useRules.js";
 
 // The one place that adds up what an attack rolls and deals, for one attack at a time. The sheet, the board and the use form
@@ -133,7 +133,7 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
       }
       const key = `${name}#${copy}.${index}`;
       const when = [
-        amount === undefined && typeof row.amount === "object" && "ask" in row.amount && `plus ${row.amount.ask}`,
+        amount === undefined && typeof row.amount === "object" && "ask" in row.amount && askedText(row.amount),
         reach === "unknown" && hitLimitText(open), reason.on && target === undefined && `against ${reason.on.name}`, row.when,
       ].filter(Boolean).join(", ");
       if (amount === 0) continue;

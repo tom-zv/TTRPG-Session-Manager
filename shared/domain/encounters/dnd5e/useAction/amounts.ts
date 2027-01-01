@@ -3,7 +3,7 @@ import { settledHit } from "../../../dnd5e/hitNumbers.js";
 import { settledAmount } from "../../../dnd5e/reasons.js";
 import { printedAmount } from "../pcFeatureValues.js";
 import { withAmounts } from "../../../dnd5e/settledEffect.js";
-import { isArmorChange, isHitChange, isRollChange, type StatChange } from "../../../dnd5e/statChange.js";
+import { isArmorChange, isHitChange, isRollChange, type AskedAmount, type StatChange } from "../../../dnd5e/statChange.js";
 import type { AddedNumber, Amount, Growing, LastingEffect, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
@@ -49,8 +49,8 @@ export function plainAmount({ printed, plus, atLeast, ...own }: Amount, { dice: 
   return { ...own, ...(dice && { dice }), ...((flat || own.flat || !dice) && { flat: { base: flat } }) };
 }
 
-/** The words of a number that somebody types for this use: "the Superiority Die". */
-const askedBy = (row: StatChange) => "amount" in row && typeof row.amount === "object" && "ask" in row.amount ? row.amount.ask : undefined;
+/** A number that somebody types for this use: "the Superiority Die". */
+const askedBy = (row: StatChange): AskedAmount | undefined => "amount" in row && typeof row.amount === "object" && "ask" in row.amount ? row.amount : undefined;
 
 /** With the numbers of its holder filled in, so that it stays as it was made. What nobody knows is still asked for. */
 export const heldEffect = (effect: LastingEffect, { dice: card, number }: HolderNumbers): LastingEffect => withAmounts(effect, row => {
@@ -61,11 +61,16 @@ export const heldEffect = (effect: LastingEffect, { dice: card, number }: Holder
 
 /** With what was typed for it. Left empty it stays a line for the table to judge. */
 export const answeredEffect = (effect: LastingEffect, typed: Readonly<Record<string, number>>): LastingEffect =>
-  withAmounts(effect, row => typed[askedBy(row) ?? ""]);
+  withAmounts(effect, row => {
+    const asked = askedBy(row);
+    if (!asked) return;
+    const amount = typed[asked.ask];
+    return amount !== undefined && asked.subtract ? -amount : amount;
+  });
 
 /** What an effect asks somebody to type. */
 export const askedNumbers = (effect: LastingEffect | undefined): string[] =>
-  [...new Set([effect, ...(effect?.variants ?? []).map(({ rules }) => rules)].flatMap(rules => rules?.changes ?? []).flatMap(row => askedBy(row) ?? []))];
+  [...new Set([effect, ...(effect?.variants ?? []).map(({ rules }) => rules)].flatMap(rules => rules?.changes ?? []).flatMap(row => askedBy(row)?.ask ?? []))];
 
 /** What to roll. A critical hit doubles the dice and nothing else. */
 export function diceOf({ dice, flat, modifier }: Amount, scale: UseScale, critical = false): Dice {

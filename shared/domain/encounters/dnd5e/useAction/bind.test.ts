@@ -213,6 +213,7 @@ describe("an amount that follows its holder", () => {
     expect([left({ of: "wis" }), left({ of: "proficiency" }), left({ of: "cha", atLeast: 1 })].map(({ changes }) => changes)).toEqual([[add(3)], [add(3)], [add(1)]]);
     expect(left({ of: "int" }).changes).toEqual([]);
     const die = { ask: "the d6" };
+    expect(left({ ...die, subtract: true }, { "the d6": 4 }).changes).toEqual([add(-4)]);
     expect(left(die)).toEqual({ asks: ["the d6"], changes: [add(die)] });
     expect(left(die, { "the d6": 5, "another die": 2 })).toEqual({ asks: ["the d6"], changes: [add(5)] });
   });

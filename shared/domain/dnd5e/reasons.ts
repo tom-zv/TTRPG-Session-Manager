@@ -1,6 +1,8 @@
+import type { AskedAmount } from "./statChange.js";
+
 // What the functions that add up a number from its reasons have in common.
 
-type PlainAmount<Of> = number | { of: Of; times?: number; atLeast?: 1 } | { ask: string };
+type PlainAmount<Of> = number | { of: Of; times?: number; atLeast?: 1 } | AskedAmount;
 
 /** Undefined while somebody still has to type it. */
 export function settledAmount<Of extends string>(amount: PlainAmount<Of>, number: (of: Of) => number): number | undefined {

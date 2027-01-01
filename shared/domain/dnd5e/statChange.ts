@@ -17,8 +17,9 @@ export interface DefenseChange {
 export const WORN_NEEDS = ["noArmor", "noArmorOrShield", "noShield", "armor", "heavyArmor", "notHeavyArmor"] as const;
 export type WornNeed = typeof WORN_NEEDS[number];
 
+export type AskedAmount = { ask: string; subtract?: true };
 /** A plain number, a number of whoever it belongs to, or one that somebody types. */
-export type ChangeAmount = number | HolderAmount | { ask: string };
+export type ChangeAmount = number | HolderAmount | AskedAmount;
 export type HolderAmount = { of: Exclude<AddedNumber["of"], "classLevel">; times?: number; atLeast?: 1 };
 
 export type ArmorAdd = {
@@ -45,7 +46,7 @@ export interface ChangeDice { count: number; sides: number }
 export const GROWS_BY = ["slot", "classLevel"] as const;
 /** From each level of the slot or the class on, lowest first. */
 export type GrowingAmount = { by: typeof GROWS_BY[number]; steps: [from: number, amount: number | ChangeDice][] };
-export type HitAmount = number | { ask: string } | AddedNumber & { atLeast?: 1 } | ChangeDice | GrowingAmount
+export type HitAmount = number | AskedAmount | AddedNumber & { atLeast?: 1 } | ChangeDice | GrowingAmount
   /** What the card of its feature shows. */
   | { printed: true };
 
@@ -126,7 +127,7 @@ const someOf = (values: readonly unknown[], list: unknown, min = 1) => Array.isA
 
 function validAmount(value: unknown, numbers = NUMBERS): boolean {
   if (!isRow(value)) return whole(value, -STAT_CHANGE_LIMITS.amount, STAT_CHANGE_LIMITS.amount) && value !== 0;
-  if ("ask" in value) return only(value, "ask") && isText(value.ask);
+  if ("ask" in value) return only(value, "ask", "subtract") && isText(value.ask) && oneOf([true], value.subtract);
   return only(value, "of", "times", "atLeast") && numbers.includes(value.of) && oneOf([1], value.atLeast)
     && (value.times === undefined || value.times === 0.5 || whole(value.times, 2, STAT_CHANGE_LIMITS.times));
 }
@@ -236,9 +237,11 @@ export const WORN_TEXT: Record<WornNeed, string> = {
 };
 const ABILITY_SHORT: Record<string, string> = { str: "Str", dex: "Dex", con: "Con", int: "Int", wis: "Wis", cha: "Cha" };
 
+export const askedText = ({ ask, subtract }: AskedAmount) => `${subtract ? "minus" : "plus"} ${ask}`;
+
 export function amountText(amount: ChangeAmount): string {
   if (typeof amount === "number") return amount < 0 ? `−${-amount}` : `+${amount}`;
-  if ("ask" in amount) return `+ ${amount.ask}`;
+  if ("ask" in amount) return `${amount.subtract ? "−" : "+"} ${amount.ask}`;
   return holderText(amount, NUMBER_NAMES[amount.of]);
 }
 const holderText = ({ times = 1, atLeast }: Omit<HolderAmount, "of">, name: string) =>

@@ -10,6 +10,9 @@ import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
 import { keptOff } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { answeredEffect } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import { rollNumber, withCalls } from "shared/domain/dnd5e/rollNumbers.js";
+import { isRollChange, validStatChanges } from "shared/domain/dnd5e/statChange.js";
 import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { FEATURE_USE_KEYS, featureUseGrants } from "./index.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "../pc-catalog-converter.js";
@@ -100,6 +103,20 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
     });
     expect(problems).toEqual([]);
   });
+});
+
+test("Unsettling Words takes the rolled amount off the next save, or leaves a minus for the table", () => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("subclassFeature:unsettling words|bard|phb|eloquence|tce|3|tce", metadata);
+  const [{ name, effect }] = metadata.uses!;
+  expect(validStatChanges(effect!.changes)).toBe(true);
+  const save = (typed: Record<string, number>) => rollNumber(2, { to: "save" },
+    [{ source: name, rows: answeredEffect(effect!, typed).changes!.filter(isRollChange) }]);
+  expect(save({}).calls[0].when).toBe("− the Bardic Inspiration roll, on the next save");
+  const card = save({ "the Bardic Inspiration roll": 4 });
+  expect(card.calls[0].amount).toBe(-4);
+  expect(card.total).toBe(2);
+  expect(withCalls(card, [card.calls[0].key]).total).toBe(-2);
 });
 
 test("Focused Strike leaves its Disadvantage on a target that cannot be Stunned, and says it once on any other", () => {

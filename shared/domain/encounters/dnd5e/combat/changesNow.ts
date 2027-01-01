@@ -19,7 +19,7 @@ interface Reading {
 const asStored: NonNullable<Reading["readerOf"]> = app => ({ name: app.snapshot.name, text: stored => stored });
 
 const shown = (row: StatChange, text: (stored: string) => string): StatChange => row.kind !== "add" ? row : {
-  ...row, ...(row.when && { when: text(row.when) }), ...(typeof row.amount === "object" && "ask" in row.amount && { amount: { ask: text(row.amount.ask) } }),
+  ...row, ...(row.when && { when: text(row.when) }), ...(typeof row.amount === "object" && "ask" in row.amount && { amount: { ...row.amount, ask: text(row.amount.ask) } }),
 };
 
 /** Two creatures can give the same thing, and two printings or another part of it are still the same. The name follows that of its giver, and the part follows the name. */

@@ -230,7 +230,7 @@ export const bard: ClassUses = {
 
   "subclassFeature:unsettling words|bard|phb|eloquence|tce|3|tce": [{
     key: "unsettle", name: "Unsettling Words", timing: "bonus action", cost: inspired, note: "A creature you see within 60 feet.", steps: [gives(one, effect)],
-    effect: { duration: next("source", "start"), shows: "printed", ...change(rollBonus("save", { ask: "minus the Bardic Inspiration roll" }, { when: "on the next save" })), ...remind("End after the next save.") },
+    effect: { duration: next("source", "start"), shows: "printed", ...change(rollBonus("save", { ask: "the Bardic Inspiration roll", subtract: true }, { when: "on the next save" })), ...remind("End after the next save.") },
   }],
   "subclassFeature:universal speech|bard|phb|eloquence|tce|6|tce": [{
     key: "speech", name: "Universal Speech", timing: "action", cost: { pool: "universal-speech", amount: 1 },

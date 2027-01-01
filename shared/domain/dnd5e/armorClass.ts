@@ -1,5 +1,5 @@
 import { once, settledAmount } from "./reasons.js";
-import { isArmorChange, WORN_TEXT, type ArmorAdd, type ArmorBase, type HolderAmount, type StatChange, type WornNeed } from "./statChange.js";
+import { askedText, isArmorChange, WORN_TEXT, type ArmorAdd, type ArmorBase, type HolderAmount, type StatChange, type WornNeed } from "./statChange.js";
 
 // The one place that adds up Armor Class. Each thing that changes it is a reason with rows. The sheet, the board and the
 // stat block say what their reasons are and never add anything themselves.
@@ -108,7 +108,7 @@ export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQues
         bases.push({ reason, row, total: row.base + Math.min(abilities, row.dexCap ?? Infinity) });
       } else if (row.when !== undefined || settledAmount(row.amount, number) === undefined) {
         const amount = settledAmount(row.amount, number);
-        const asked = typeof row.amount === "object" && "ask" in row.amount ? `plus ${row.amount.ask}` : undefined;
+        const asked = typeof row.amount === "object" && "ask" in row.amount ? askedText(row.amount) : undefined;
         calls.push({ source: reason.source, ...(amount !== undefined && { amount }), when: [asked, row.when].filter(Boolean).join(", ") });
         use(reason, row);
       } else {
