@@ -47,7 +47,7 @@ test("one press takes the exact cost, marks the reaction and records one action,
   const [use] = mira.operations;
   expect(mira.operations).toHaveLength(1);
   // The whole of what every client at the table is sent.
-  expect(use.appliedEvents).toEqual([{ type: "namedReaction", values: { targetId: LIN,
+  expect(use.appliedEvents).toEqual([{ type: "namedReaction", values: { targetId: LIN, levelled: true,
     use: { name: "Shield", spell: true, costs: [{ kind: "slot", label: "level 1 slot", amount: 1 }] } } }]);
   await vi.waitFor(() => expect(signals).toEqual([{ reason: "sheet" }]));
 
@@ -220,7 +220,8 @@ test("a hidden character's use tells the table no name, and no stamp or count re
   await t.send({ type: "setHidden", values: { targetId: LIN, hidden: true } });
   const rows = (await t.entries(t.sam)).length;
   expect(await t.use(t.table)).toEqual({ success: true });
-  await vi.waitFor(() => expect(sam.operations.at(-1)!.appliedEvents).toEqual([{ type: "namedReaction", values: { targetId: LIN } }]));
+  // That it was a spell of level 1 or higher stays on the board for Quickened Spell, as a spent slot does. No screen shows it.
+  await vi.waitFor(() => expect(sam.operations.at(-1)!.appliedEvents).toEqual([{ type: "namedReaction", values: { targetId: LIN, levelled: true } }]));
   expect(await t.entries(t.sam)).toHaveLength(rows);
   expect((await t.entries(t.gm))[0].summary).toBe("Cast Shield · 1 level 1 slot");
   expect((await t.rawPlay()).spentAt).toEqual({ "slot:1": (await t.sheet()).revisions.play });
