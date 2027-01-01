@@ -11,6 +11,8 @@ import { asToken, createHttpAgent } from '../../support/http.js';
 
 test('only a GM sees the complete set age and the latest failed attempt, cleared on recovery', async () => {
   const tmp = await fs.mkdtemp(path.join(tmpdir(), 'ttrpg-backup-status-'));
+  const originalReport = serverConfig.backupCopyStatusFile;
+  serverConfig.backupCopyStatusFile = path.join(tmp, 'missing.json');
   const original = serverConfig.automaticBackupDir;
   const directory = path.join(tmp, 'auto');
   serverConfig.automaticBackupDir = directory;
@@ -45,6 +47,7 @@ test('only a GM sees the complete set age and the latest failed attempt, cleared
     expect(old.completeAgeMs).toBeGreaterThanOrEqual(age);
     expect(old.completeAgeMs).toBeLessThan(age + 60_000);
     expect(old.lastFailure).toEqual(failure.lastFailure);
+    expect(old.copyWarning).toMatch(/Could not check/);
     expect(old.inspectionWarning).toMatch(/future/);
     await fs.rm(future);
 
@@ -69,6 +72,7 @@ test('only a GM sees the complete set age and the latest failed attempt, cleared
     await fs.writeFile(small, 'schema only\n-- Dump completed\n');
     expect((await status()).sizeWarning).toMatch(/under half.*backup just before the drop is protected/);
   } finally {
+    serverConfig.backupCopyStatusFile = originalReport;
     serverConfig.automaticBackupDir = original;
     await fs.rm(tmp, { recursive: true, force: true });
   }

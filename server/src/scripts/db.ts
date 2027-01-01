@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import type { DatabaseConfig } from 'src/config/server-config.js';
 import { backupStatus } from 'src/services/dataBackup/backupSets.js';
+import { copyWarning } from 'src/services/dataBackup/copyWarning.js';
 import { testDatabaseEnv } from '../../tests/support/env.js';
 import {
   applyCreateScripts, backupDir, createScriptTables, createScriptsHash, readTestSchemaHash,
@@ -62,7 +63,11 @@ async function run(options: DbOptions, config: DatabaseConfig): Promise<void> {
     switch (options.command) {
       case 'status':
         await status(connection, options.schemas);
-        if (!options.test) console.log(await backupStatus(path.join(fileURLToPath(backupDir), 'auto')));
+        if (!options.test) {
+          console.log(await backupStatus(path.join(fileURLToPath(backupDir), 'auto')));
+          const warning = await copyWarning(serverConfig.backupCopyStatusFile);
+          if (warning) console.log(warning);
+        }
         return;
       case 'create': return await create(connection, options);
       case 'reset': return await reset(connection, config, options);

@@ -103,6 +103,13 @@ describe("Home backup warning", () => {
     expect(await screen.findByText(/No complete database backup was found.*Disk full/)).toBeVisible();
   });
 
+  test("an overdue copy alone warns and its external reason stays plain text", async () => {
+    const copyWarning = "Backups have not been copied off this server for 5 days. Last attempt failed: <b>Offline</b>";
+    server.use(http.get("/api/backups/status", () => json({ completeAgeMs: 0, copyWarning })));
+    renderHome();
+    expect(await screen.findByText(copyWarning)).toBeVisible();
+  });
+
   test("a sharp size drop warns even with a fresh complete backup", async () => {
     server.use(http.get("/api/backups/status", () => json({
       completeAgeMs: 0, lastFailure: null, sizeWarning: "The newest backup is under half the size of the one before.",

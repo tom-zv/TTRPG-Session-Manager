@@ -53,6 +53,7 @@ export interface ServerConfig {
   appPublicUrl: string | null;
   rootDir: string;
   automaticBackupDir: string;
+  backupCopyStatusFile: string | null;
   /** Library root: every library path helper, multer and static `/audio` read it from here. */
   publicDir: string;
   /** Always `publicDir/audio`: file rows store paths relative to `publicDir` that start with `audio/`. */
@@ -88,6 +89,7 @@ const getServerConfig = (): ServerConfig => {
     appPublicUrl: resolveAppPublicUrl(),
     rootDir,
     automaticBackupDir: path.join(rootDir, 'db', 'backups', 'auto'),
+    backupCopyStatusFile: process.env.DB_BACKUP_COPY_STATUS_FILE?.trim() || null,
     publicDir,
     audioDir: path.join(publicDir, 'audio'),
   };

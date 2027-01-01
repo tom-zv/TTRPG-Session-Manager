@@ -34,7 +34,7 @@ export const handlers = [
     return HttpResponse.json({ results: refs.map(ref => ({ ref: { ...ref }, entity: null })) });
   }),
   http.get("/api/users/me/preferences", () => HttpResponse.json({ preferences: {} })),
-  http.get("/api/backups/status", () => HttpResponse.json({ completeAgeMs: 0, inspectionWarning: null, sizeWarning: null, lastFailure: null } satisfies BackupStatusDTO)),
+  http.get("/api/backups/status", () => HttpResponse.json({ completeAgeMs: 0, inspectionWarning: null, sizeWarning: null, copyWarning: null, lastFailure: null } satisfies BackupStatusDTO)),
   http.get("/api/notes/backups", () => HttpResponse.json({
     vaultId: "fixture-vault", vaultAvailable: true, location: "unset", locationProblem: null,
     running: null, dailyFailure: null, storedBytes: 0, backups: [],

@@ -105,13 +105,14 @@ function BackupWarning({ userId }: { userId: number }) {
   });
   if (query.isError) return <div role="status" className={styles.backupWarning}>Could not check database backups.</div>;
   if (!query.data || !isFreshRead(query)) return null;
-  const { completeAgeMs, lastFailure, inspectionWarning, sizeWarning } = query.data;
+  const { completeAgeMs, lastFailure, inspectionWarning, sizeWarning, copyWarning } = query.data;
   const overdue = completeAgeMs === null ? !!lastFailure : completeAgeMs > 2 * DAY_MS;
-  if (!overdue && !sizeWarning && !inspectionWarning) return null;
+  if (!overdue && !sizeWarning && !inspectionWarning && !copyWarning) return null;
   return (
     <div role="status" className={styles.backupWarning}>
       {inspectionWarning && <div>{inspectionWarning}</div>}
       {sizeWarning && <div>{sizeWarning}</div>}
+      {copyWarning && <div>{copyWarning}</div>}
       {overdue && (
         <div>
           {completeAgeMs === null
