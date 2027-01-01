@@ -226,7 +226,7 @@
 0209	S	has:details.mastery:1.883071f4~mastery vex	yes
 0210	S	d:damage	1d8 piercing
 0211	M				audit cross-check, not one stored fact
-@base:ring mail|xphb	63178141
+@base:ring mail|xphb	c3551eb6
 0212	S	v:name	ring mail
 0213	S	d:cite	xphb 219
 0214	S	v:category	heavy armor
@@ -300,7 +300,7 @@
 0277	B	pin	as printed	with the record	not-kept-on-purpose
 0278	D	t:20.87b47eb0~your constitution is	yes	no	Expected book wording or units differ from or exceed raw evidence
 0279	M				audit cross-check, not one stored fact
-@named:ashen band of endless destruction|icc	c968aa4a
+@named:ashen band of endless destruction|icc	00764f02
 0280	S	v:name	ashen band of endless destruction
 0281	S	d:cite	icc 71
 0282	S	v:category	ring
@@ -313,7 +313,7 @@
 0289	S	t:33.9510b3d3~this thick metal	yes
 0290	S	t:71.310e804a~while wearing this	yes
 0291	M				no stored effect says this; it is description prose
-@named:ashen band of endless might|icc	18e6f565
+@named:ashen band of endless might|icc	469c6a00
 0292	S	v:name	ashen band of endless might
 0293	S	d:cite	icc 71
 0294	S	v:category	ring
@@ -443,7 +443,7 @@
 0411	S	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link
 0412	M				audit cross-check, not one stored fact
 0413	S	t:25.d50e0d6e~when you've used	yes
-@named:boots of striding and springing|xdmg	bb1ea20a
+@named:boots of striding and springing|xdmg	f7177fb1
 0414	S	v:name	boots of striding and springing
 0415	S	d:cite	xdmg 240
 0416	S	v:category	wondrous item
@@ -524,7 +524,7 @@
 0486	M				paraphrase
 0487	M				audit cross-check, not one stored fact
 0488	M				paraphrase
-@named:claws of the umber hulk|pota	7a22fa97
+@named:claws of the umber hulk|pota	7eae21dd
 0489	S	v:name	claws of the umber hulk
 0490	S	d:cite	pota 222
 0491	B	t:6.564544eb~also printed in	yes	no	not-kept-on-purpose
@@ -539,7 +539,7 @@
 0500	S	r:creature:2.3ed0b98a:mm:2.2a7249ac~creature umber hulk's	link
 0501	M				no selector
 0502	S	t:27.4e1fd31c~while wearing both	yes
-@named:cloak of the manta ray|xdmg	4279fd4e
+@named:cloak of the manta ray|xdmg	bbb0b643
 0503	S	v:name	cloak of the manta ray
 0504	S	d:cite	xdmg 245
 0505	S	v:category	wondrous item
@@ -890,7 +890,7 @@
 0845	S	r:spell:1.cacaf64c:phb:1.cacaf64c~spell divination	link
 0846	S	r:spell:3.0b678393:phb:3.0b678393~spell contact other plane	link
 0847	S	r:creature:2.998cf90d:llk:2.998cf90d~creature mary greymalkin	link
-@named:diamond staff|au	c6ad3408
+@named:diamond staff|au	ed76eb4a
 0848	S	v:name	diamond staff
 0849	S	d:cite	au 118
 0850	M				summary of the header; no stored field holds it
@@ -904,7 +904,7 @@
 0858	S	has:details.mastery:1.4d9aba87~mastery topple	yes
 0859	S	d:damage	1d6 bludgeoning
 0860	S	d:versatile	1d8 bludgeoning
-0861	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+0861	S	ef:kind=add,to=attack,amount=3;kind=add,to=damage,amount=3~+3 bonus to	yes
 0862	S	v:details.charges	20
 0863	S	d:recharge	1d6 + 4 dawn
 0864	S	t:18.e5be9a24~the staff emits	yes
@@ -984,7 +984,7 @@
 0934	S	v:weightLb	5
 0935	S	v:valueCp	25000
 0936	M				paraphrase
-@named:grovelthrash (exalted)|egw	784537a2
+@named:grovelthrash (exalted)|egw	85bc99cf
 0937	S	v:name	grovelthrash exalted
 0938	S	d:cite	egw 275
 0939	S	v:category	melee weapon
@@ -998,7 +998,7 @@
 0947	S	d:count:details.properties	2
 0948	S	d:damage	1d8 bludgeoning
 0949	S	d:versatile	1d10 bludgeoning
-0950	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+0950	S	ef:kind=add,to=attack,amount=3;kind=add,to=damage,amount=3~+3 bonus to	yes
 0951	M				no stored effect says this; it is description prose
 0952	S	ef:kind=spell,name=earthquake,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=meld into stone,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=stone shape,cost.kind=perrest,cost.uses=1,cost.rest=dawn~spells daily 1	yes
 0953	M				flag or grant kept only in description prose
@@ -1034,7 +1034,7 @@
 0983	S	r:spell:3.0a6aa2fe:phb:3.0a6aa2fe~spell meld into stone	link
 0984	S	r:spell:2.ac0902cb:phb:2.ac0902cb~spell stone shape	link
 0985	M				no stored effect says this; it is description prose
-@named:hazirawn|hotdq	ead548a9
+@named:hazirawn|hotdq	75bbb466
 0986	S	v:name	hazirawn
 0987	S	d:cite	hotdq 94
 0988	B	t:6.28786487~also printed in	yes	no	not-kept-on-purpose
@@ -1048,7 +1048,7 @@
 0996	S	has:details.properties:2.043d2653~two handed	yes
 0997	S	d:count:details.properties	2
 0998	S	d:damage	2d6 slashing
-0999	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+0999	S	ef:kind=add,to=attack,amount=1;kind=add,to=damage,amount=1~+1 bonus to	yes
 1000	S	v:details.charges	4
 1001	S	d:recharge	1d4 midnight
 1002	S	ef:kind=spell,name=detect evil and good,cost.kind=charges,cost.amount=1;kind=spell,name=detect magic,cost.kind=charges,cost.amount=1~spells charges 1	yes
@@ -1132,13 +1132,13 @@
 1077	S	r:item:3.42bdbe88:dmg:3.42bdbe88~item wand of polymorph	link
 1078	S	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link
 1079	S	t:28.0b6b7174~the cauldron is	yes
-@named:ioun stone of vitality|imr	33b594aa
+@named:ioun stone of vitality|imr	83bba3c8
 1080	S	v:name	ioun stone of vitality
 1081	S	d:cite	imr 94
 1082	S	v:category	wondrous item
 1083	S	v:rarity	very rare
 1084	S	d:attunement	requires attunement
-1085	S	ef:kind=saves~death saves only	no
+1085	S	ef:kind=add,to=save,amount=1,only.purpose=death~death saves only	yes
 1086	S	t:6.c86dbe17+6.bf26d550~an ioun stone	yes
 1087	S	t:81.51435c21~when you use	yes
 1088	S	t:6.d87eb438+6.596c33eb~a stone has	yes
@@ -1232,7 +1232,7 @@
 1171	S	r:action:1.b7d5b751:xphb:1.b7d5b751~action utilize	link
 1172	S	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link
 1173	M				audit cross-check, not one stored fact
-@named:jewel of three prayers (exalted)|crcotn	9e1878f2
+@named:jewel of three prayers (exalted)|crcotn	60a74f72
 1174	S	v:name	jewel of three prayers exalted
 1175	S	d:cite	crcotn 213
 1176	S	v:category	wondrous item
@@ -1279,7 +1279,7 @@
 1217	S	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link
 1218	S	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link
 1219	D	t:15.2a41c396~exalted +3 ac	yes	no	Expected book wording or units differ from or exceed raw evidence
-@named:judgment armor|wow	1a357888
+@named:judgment armor|wow	987fc631
 1220	S	v:name	judgment armor
 1221	S	d:cite	wow 110
 1222	S	v:category	heavy armor
@@ -1413,7 +1413,7 @@
 1346	S	t:17.8e6defb5~a map or	yes
 1347	S	r:item:4.4be12a61:xphb:4.4be12a61~item map or scroll	link
 1348	M				audit cross-check, not one stored fact
-@named:orb of skoraeus|bgg	d9049713
+@named:orb of skoraeus|bgg	f38c6079
 1349	S	v:name	orb of skoraeus
 1350	S	d:cite	bgg 114
 1351	S	v:category	wondrous item
@@ -1474,7 +1474,7 @@
 1403	M				paraphrase
 1404	S	t:6.bf7d2139+7.bf6fa523~a pouch holds	yes
 1405	M				audit cross-check, not one stored fact
-@named:powered armor|llk	74c39dd9
+@named:powered armor|llk	32cc913e
 1406	S	v:name	powered armor
 1407	S	d:cite	llk 56
 1408	S	v:category	heavy armor
@@ -1571,7 +1571,7 @@
 1495	S	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link
 1496	S	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link
 1497	S	t:29.8e5489f6~as a magic	yes
-@named:serpent scale armor|cm	ab0c469a
+@named:serpent scale armor|cm	6b3f9c50
 1498	S	v:name	serpent scale armor
 1499	S	d:cite	cm 98
 1500	S	v:category	medium armor
@@ -1583,7 +1583,7 @@
 1506	S	t:44.86876745~this suit of	yes
 1507	S	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link
 1508	M				summary of the armor; no stored field holds it
-@named:shalamayne|wow	a60743f1
+@named:shalamayne|wow	9e836df7
 1509	S	v:name	shalamayne
 1510	S	d:cite	wow 112
 1511	S	v:category	melee weapon
@@ -1598,7 +1598,7 @@
 1520	S	has:details.mastery:1.9086d046~mastery graze	yes
 1521	S	has:details.mastery:1.d21c8c8b~mastery sap	yes
 1522	S	d:damage	2d6 slashing
-1523	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+1523	S	ef:kind=add,to=attack,amount=3;kind=add,to=damage,amount=3~+3 bonus to	yes
 1524	S	t:55.16319723~when dragon magic	yes
 1525	S	t:6.f5ca8ed8+6.ddeb42a4~the jailer one	yes
 1526	S	t:6.84c3d93e+6.641b9feb~you gain a	yes
@@ -1623,7 +1623,7 @@
 1545	B	r:table:5.3eee7fe0:xdmg:2.05c3e212~table minor beneficial	link	words only	the app has no link of this kind
 1546	B	r:table:5.f6d68c2c:xdmg:2.9e28def6~table major beneficial	link	words only	the app has no link of this kind
 1547	M				no selector
-@named:shield of the silver dragon|cos	f9ac7c54
+@named:shield of the silver dragon|cos	82ccbb53
 1548	S	v:name	shield of the silver dragon
 1549	S	d:cite	cos 68
 1550	M				summary of the name; no stored field holds it
@@ -1686,7 +1686,7 @@
 1603	S	v:valueCp	100000
 1604	S	t:11.b0a139c5~objects viewed through	yes
 1605	M				audit cross-check, not one stored fact
-@named:stone of good luck|xdmg	c036bf74
+@named:stone of good luck|xdmg	e8265248
 1606	S	v:name	stone of good luck
 1607	S	d:cite	xdmg 312
 1608	M				summary of the name; no stored field holds it
@@ -1698,7 +1698,7 @@
 1614	B	pin	as printed	with the record	not-kept-on-purpose
 1615	S	t:19.4c900a19~while this polished	yes
 1616	M				audit cross-check, not one stored fact
-@named:sword of zariel|bgdia	8317afc1
+@named:sword of zariel|bgdia	a81cd6c5
 1617	S	v:name	sword of zariel
 1618	S	d:cite	bgdia 226
 1619	S	v:category	melee weapon
@@ -1784,7 +1784,7 @@
 1697	S	v:category	wondrous item
 1698	S	v:rarity	artifact
 1699	S	d:attunement	requires attunement
-1700	S	ef:kind=attack~random attack result	no
+1700	S	ef:kind=add,to=attack~random attack result	no
 1701	S	ef:kind=defense,mode=resist~random resistance	no
 1702	S	ef:kind=defense,mode=immune~random immunity	no
 1703	S	ef:kind=defense,mode=vulnerable~random vulnerability	no
@@ -1954,7 +1954,7 @@
 1864	S	r:race:1.3c3b0308:oga:1.3c3b0308~race grung	link
 1865	B	r:book:3.71083f29:oga:3.71083f29~book one grung above	link	words only	the app has no link of this kind
 1866	B	r:language:2.d529dcb6:phb:2.d529dcb6~language thieves' cant	link	words only	the app has no link of this kind
-@named:witchlight vane|wbtw	80143582
+@named:witchlight vane|wbtw	4af36456
 1867	S	v:name	witchlight vane
 1868	S	d:cite	wbtw 27
 1869	M				judge and record disagree: the stored base is the other printing
@@ -1962,7 +1962,7 @@
 1871	S	v:rarity	legendary
 1872	S	d:attunement	requires attunement by a mister light or his handpicked successor
 1873	S	v:weightLb	3
-1874	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+1874	S	ef:kind=add,to=attack,amount=3;kind=add,to=damage,amount=3~+3 bonus to	yes
 1875	M				cannot see conditional-effect
 1876	S	ef:kind=defense,mode=conditionImmune,value=blinded;kind=defense,mode=conditionImmune,value=deafened;kind=defense,mode=conditionImmune,value=petrified;kind=defense,mode=conditionImmune,value=stunned~condition immunity blinded	yes
 1877	M				no stored effect says this; it is description prose
@@ -2064,13 +2064,13 @@
 1967	S	r:spell:2.0f6703d7:xphb:2.0f6703d7~spell remove curse	link
 1968	S	r:variantrule:1.afe4cf71:xphb:1.afe4cf71~variantrule vulnerability	link
 1969	M				audit cross-check, not one stored fact
-@family:ascendant wave-swept weapon|au	5cb04cad
+@family:ascendant wave-swept weapon|au	aedfbc34
 1970	S	v:name	ascendant wave swept weapon
 1971	S	d:cite	au 129
 1972	S	v:rarity	very rare
 1973	S	d:attunement	requires attunement
 1974	M				summary of the property; no stored field holds it
-1975	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+1975	S	ef:kind=add,to=attack,amount=3;kind=add,to=damage,amount=3~+3 bonus to	yes
 1976	S	t:26.9df4f255~the wavelike etchings	yes
 1977	S	ef:kind=gives,to=speed,mode=fly,amount=30~fly speed 30	yes
 1978	S	ef:kind=gives,to=speed,mode=swim,amount=30~swim speed 30	yes
@@ -2089,12 +2089,12 @@
 1991	S	r:variantrule:2.8dd5a465:xphb:2.8dd5a465~variantrule dim light	link
 1992	S	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link
 1993	S	r:variantrule:2.1cdf7599:xphb:2.1cdf7599~variantrule fly speed	link
-@family:bloodshed blade|bgg	55fac778
+@family:bloodshed blade|bgg	0e0c2cc7
 1994	S	v:name	bloodshed blade
 1995	S	d:cite	bgg 111
 1996	S	v:rarity	very rare
 1997	S	d:attunement	requires attunement
-1998	S	ef:kind=attack,damageBonus=1~+1 bonus to	yes
+1998	S	ef:kind=add,to=damage,amount=1~+1 bonus to	yes
 1999	M				eligibility rules are stored in another form, not as these words
 2000	M				no selector
 2001	S	t:6.a86d2932+6.4b3fa3a9~the hilt of	yes
@@ -2103,7 +2103,7 @@
 2004	S	t:6.a39ddd65+6.76c820b6~if this attack	yes
 2005	S	t:6.27d62c89+6.eccb2d2d~once the rune	yes
 2006	S	hc:78c38c13~invoking the rune	yes
-@family:bow of conflagration|bmt	a3260175
+@family:bow of conflagration|bmt	ce44d7f6
 2007	S	v:name	bow of conflagration
 2008	S	d:cite	bmt 66
 2009	S	v:rarity	rare
@@ -2120,12 +2120,12 @@
 2019	M				eligibility rules are stored in another form, not as these words
 2020	M				no selector
 2021	S	t:8.9cc8f4e9~you can doff	yes
-@family:demonbone polearm|coa	10bc1346
+@family:demonbone polearm|coa	03919f72
 2022	S	v:name	demonbone polearm
 2023	S	d:cite	coa 268
 2024	S	v:rarity	very rare
 2025	S	d:attunement	requires attunement
-2026	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2026	S	ef:kind=add,to=attack,amount=2;kind=add,to=damage,amount=2~+2 bonus to	yes
 2027	M				flag or grant kept only in description prose
 2028	M				eligibility rules are stored in another form, not as these words
 2029	M				no selector
@@ -2140,19 +2140,19 @@
 2038	S	r:spell:2.0f6703d7:phb:2.0f6703d7~spell remove curse	link
 2039	B	r:adventure:3.c8477a52:coa:3.c8477a52~adventure infernal item corruption	link	words only	the app has no link of this kind
 2040	M				no stored effect says this; it is description prose
-@family:dragonlance|ftd	a62f5619
+@family:dragonlance|ftd	fe234ec0
 2041	S	v:name	dragonlance
 2042	S	d:cite	ftd 23
 2043	B	t:6.c8439462~also printed in	yes	no	not-kept-on-purpose
 2044	S	v:rarity	legendary
 2045	S	d:attunement	requires attunement
-2046	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+2046	S	ef:kind=add,to=attack,amount=3;kind=add,to=damage,amount=3~+3 bonus to	yes
 2047	M				eligibility rules are stored in another form, not as these words
 2048	M				no selector
 2049	S	t:6.d43db163+6.753dcb27~a dragonlance is	yes
 2050	S	t:6.84c3d93e+6.786cfb81~you gain a	yes
 2051	S	t:41.42f63af3~when you hit	yes
-@family:efreeti chain|xdmg	401348cf
+@family:efreeti chain|xdmg	0464676d
 2052	S	v:name	efreeti chain
 2053	S	d:cite	xdmg 257
 2054	S	v:rarity	legendary
@@ -2166,7 +2166,7 @@
 2062	S	t:39.02c00e50~while wearing this	yes
 2063	S	r:variantrule:2.a15812c4:xphb:2.a15812c4~variantrule armor class	link
 2064	S	r:variantrule:1.66200697:xphb:1.66200697~variantrule immunity	link
-@family:elven chain|xdmg	4515d482
+@family:elven chain|xdmg	3889b268
 2065	S	v:name	elven chain
 2066	S	d:cite	xdmg 257
 2067	S	v:rarity	rare
@@ -2193,11 +2193,11 @@
 2087	S	t:13.1485cb97~the spell's saving	yes
 2088	M				no selector
 2089	M				no stored effect says this; it is description prose
-@family:forcebreaker weapon|bmt	a7fa3365
+@family:forcebreaker weapon|bmt	c5e076cc
 2090	S	v:name	forcebreaker weapon
 2091	S	d:cite	bmt 67
 2092	S	v:rarity	very rare
-2093	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2093	S	ef:kind=add,to=attack,amount=2;kind=add,to=damage,amount=2~+2 bonus to	yes
 2094	M				eligibility rules are stored in another form, not as these words
 2095	M				no selector
 2096	S	t:6.b239ddb3+6.786cfb81~you gain a	yes
@@ -2209,7 +2209,7 @@
 2101	S	d:cite	xdmg 265
 2102	S	v:rarity	legendary
 2103	S	d:attunement	requires attunement
-2104	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2104	S	ef:kind=add,to=attack,amount=1;kind=add,to=damage,amount=1~+1 bonus to	yes
 2105	S	v:details.charges	5
 2106	S	d:recharge	1d4 + 1 dawn
 2107	S	t:23.56244e75~the strength score	yes
@@ -2232,7 +2232,7 @@
 2124	S	r:item:4.7f09a6ad:xdmg:4.7f09a6ad~item gauntlets of ogre	link
 2125	M				audit cross-check, not one stored fact
 2126	M				no stored effect says this; it is description prose
-@family:imbued wood (fernian ash)|erlw	c2011367
+@family:imbued wood (fernian ash)|erlw	52e3ef59
 2127	S	v:name	imbued wood fernian ash
 2128	S	d:cite	erlw 277
 2129	M				summary of the header; no stored field holds it
@@ -2244,12 +2244,12 @@
 2135	M				no selector
 2136	S	t:6.c3fc7560+6.1448b97e~an imbued wood	yes
 2137	S	t:27.3c49c55f~when you cast	yes
-@family:luck blade|xdmg	0f81759b
+@family:luck blade|xdmg	f45a0eca
 2138	S	v:name	luck blade
 2139	S	d:cite	xdmg 275
 2140	S	v:rarity	legendary
 2141	S	d:attunement	requires attunement
-2142	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2142	S	ef:kind=add,to=attack,amount=1;kind=add,to=damage,amount=1~+1 bonus to	yes
 2143	S	t:5.5847de10~+1 bonus to	yes
 2144	S	v:details.charges	1d3
 2145	S	ef:kind=spell,name=wish,cost.kind=charges,cost.amount=1~spells charges 1	yes
@@ -2274,7 +2274,7 @@
 2163	M				no selector
 2164	S	t:74.b4f6e8e2~any nonmagical suit	yes
 2165	S	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link
-@family:mithral +1 armor|ai	2552feb2
+@family:mithral +1 armor|ai	5d7a0e34
 2166	S	v:name	mithral +1 armor
 2167	S	d:cite	ai 156
 2168	S	v:rarity	rare
@@ -2292,7 +2292,7 @@
 2179	S	d:cite	xdmg 279
 2180	S	v:rarity	legendary
 2181	S	d:attunement	requires attunement by a creature of the weapon's choice
-2182	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2182	S	ef:kind=add,to=attack,amount=1;kind=add,to=damage,amount=1~+1 bonus to	yes
 2183	M				flag or grant kept only in description prose
 2184	B	pin	as printed	with the record	not-kept-on-purpose
 2185	M				eligibility rules are stored in another form, not as these words
@@ -2324,19 +2324,19 @@
 2211	S	r:creature:1.3a43c561:xmm:1.3a43c561~creature shadow	link
 2212	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
 2213	M				no passage can be tied to the statement
-@family:repeating shot|efa	474001c1
+@family:repeating shot|efa	e168b1ee
 2214	S	v:name	repeating shot
 2215	S	d:cite	efa 112
 2216	S	v:rarity	uncommon
 2217	S	d:attunement	requires attunement
-2218	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2218	S	ef:kind=add,to=attack,amount=1;kind=add,to=damage,amount=1~+1 bonus to	yes
 2219	B	pin	as printed	with the record	not-kept-on-purpose
 2220	M				eligibility rules are stored in another form, not as these words
 2221	M				no selector
 2222	S	t:6.7b0cc1ba+6.9e440962~this magic weapon	yes
 2223	S	t:42.f5c8fe86~if the weapon	yes
 2224	S	r:itemproperty:1.4d31d1bd:xphb:1.68cc88b7~itemproperty loading	link
-@family:ruidium armor|crcotn	4c8dde23
+@family:ruidium armor|crcotn	8be257bf
 2225	S	v:name	ruidium armor
 2226	S	d:cite	crcotn 215
 2227	S	v:rarity	very rare
@@ -2358,7 +2358,7 @@
 2243	S	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link
 2244	S	r:item:2.ece4c072:dmg:2.ece4c072~item +1 armor	link
 2245	M				no passage can be tied to the statement
-@family:starshot crossbow|bmt	6344aa76
+@family:starshot crossbow|bmt	5e6e28bd
 2246	S	v:name	starshot crossbow
 2247	S	d:cite	bmt 38
 2248	S	v:rarity	rare
@@ -2377,12 +2377,12 @@
 2261	M				no selector
 2262	S	t:6.5bc6fce6+6.f9ff0674~until the end	yes
 2263	S	hc:86713f71~constellations	yes
-@family:stygian spear|coa	c1c22294
+@family:stygian spear|coa	3a25aad3
 2264	S	v:name	stygian spear
 2265	S	d:cite	coa 270
 2266	S	v:rarity	very rare
 2267	S	d:attunement	requires attunement
-2268	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2268	S	ef:kind=add,to=attack,amount=2;kind=add,to=damage,amount=2~+2 bonus to	yes
 2269	M				flag or grant kept only in description prose
 2270	M				eligibility rules are stored in another form, not as these words
 2271	M				no selector
@@ -2394,11 +2394,11 @@
 2277	S	hc:8d4041f5+0e08f30e~curse	yes
 2278	S	r:spell:2.0f6703d7:phb:2.0f6703d7~spell remove curse	link
 2279	B	r:adventure:3.c8477a52:coa:3.c8477a52~adventure infernal item corruption	link	words only	the app has no link of this kind
-@family:vicious +1 weapon|ai	a47c4c34
+@family:vicious +1 weapon|ai	4d0fa581
 2280	S	v:name	vicious +1 weapon
 2281	S	d:cite	ai 149
 2282	M				summary of the rarity; no stored field holds it
-2283	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2283	S	ef:kind=add,to=attack,amount=1;kind=add,to=damage,amount=1~+1 bonus to	yes
 2284	M				eligibility rules are stored in another form, not as these words
 2285	M				eligibility rules are stored in another form, not as these words
 2286	M				no selector
@@ -2410,7 +2410,7 @@
 2292	M				paraphrase; no passage of the book can be picked for it mechanically
 2293	M				no selector
 2294	D	pin	as printed	with the record	Expected book wording or units differ from or exceed raw evidence
-@specific:armor of acid resistance|xdmg>scale mail|xphb	099a0817
+@specific:armor of acid resistance|xdmg>scale mail|xphb	ae208ef3
 2295	S	v:name	scale mail of acid resistance
 2296	S	d:cite	xdmg 231
 2297	S	v:category	medium armor
@@ -2553,7 +2553,7 @@
 2429	M				no selector
 2430	M				no selector
 2431	M				no stored effect says this; it is description prose
-@specific:feywrought armor|bmt>hide armor|xphb	2e00fd50
+@specific:feywrought armor|bmt>hide armor|xphb	59e70f62
 2432	S	v:name	feywrought hide armor
 2433	S	d:cite	bmt 67
 2434	S	v:category	medium armor
@@ -2596,7 +2596,7 @@
 2470	S	r:creature:1.2ea29719:mm:1.2ea29719~creature lemure	link
 2471	M				no selector
 2472	M				no stored effect says this; it is description prose
-@specific:holy avenger|xdmg>rapier|xphb	5eaf5858
+@specific:holy avenger|xdmg>rapier|xphb	248eafad
 2473	S	v:name	holy avenger rapier
 2474	S	d:cite	xdmg 269
 2475	S	v:category	melee weapon
@@ -2609,7 +2609,7 @@
 2482	S	d:count:details.properties	1
 2483	S	has:details.mastery:1.883071f4~mastery vex	yes
 2484	S	d:damage	1d8 piercing
-2485	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+2485	S	ef:kind=add,to=attack,amount=3;kind=add,to=damage,amount=3~+3 bonus to	yes
 2486	B	pin	as printed	with the record	not-kept-on-purpose
 2487	B	pin	as printed	with the record	not-kept-on-purpose
 2488	M				no selector
@@ -2620,7 +2620,7 @@
 2493	S	r:variantrule:1.08986d6a:xphb:1.08986d6a~variantrule advantage	link
 2494	M				no selector
 2495	M				audit cross-check, not one stored fact
-@specific:mariner's armor|xdmg>breastplate|xphb	3b7aa86e
+@specific:mariner's armor|xdmg>breastplate|xphb	6cf70856
 2496	S	v:name	mariner's breastplate
 2497	S	d:cite	xdmg 278
 2498	S	v:category	medium armor
@@ -2638,7 +2638,7 @@
 2510	S	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link
 2511	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
 2512	M				no selector
-@specific:mariner's armor|xdmg>chain mail|xphb	1b2e2d45
+@specific:mariner's armor|xdmg>chain mail|xphb	c80972ac
 2513	S	v:name	mariner's chain mail
 2514	S	d:cite	xdmg 278
 2515	S	v:category	heavy armor
@@ -2657,7 +2657,7 @@
 2528	S	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link
 2529	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
 2530	M				no selector
-@specific:mariner's armor|xdmg>chain shirt|xphb	596c8080
+@specific:mariner's armor|xdmg>chain shirt|xphb	795ea63e
 2531	S	v:name	mariner's chain shirt
 2532	S	d:cite	xdmg 278
 2533	S	v:category	medium armor
@@ -2675,7 +2675,7 @@
 2545	S	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link
 2546	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
 2547	M				no selector
-@specific:nine lives stealer|xdmg>handaxe|xphb	9d8cf730
+@specific:nine lives stealer|xdmg>handaxe|xphb	3f0386a6
 2548	S	v:name	nine lives stealer handaxe
 2549	S	d:cite	xdmg 281
 2550	S	v:category	melee weapon
@@ -2690,7 +2690,7 @@
 2559	S	has:details.mastery:1.883071f4~mastery vex	yes
 2560	S	v:details.range	20 60
 2561	S	d:damage	1d6 slashing
-2562	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2562	S	ef:kind=add,to=attack,amount=2;kind=add,to=damage,amount=2~+2 bonus to	yes
 2563	S	v:details.charges	1d8 + 1
 2564	B	pin	as printed	with the record	not-kept-on-purpose
 2565	M				no selector
@@ -2700,7 +2700,7 @@
 2569	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
 2570	M				no selector
 2571	M				audit cross-check, not one stored fact
-@specific:stirring dragon's wrath weapon|ftd>musket|xphb	65cb9cd5
+@specific:stirring dragon's wrath weapon|ftd>musket|xphb	7dc45e93
 2572	S	v:name	stirring dragon's wrath musket
 2573	S	d:cite	ftd 25
 2574	S	v:category	ranged weapon
@@ -2718,14 +2718,14 @@
 2586	S	v:details.range	40 120
 2587	M				no selector
 2588	S	d:damage	1d12 piercing
-2589	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2589	S	ef:kind=add,to=attack,amount=1;kind=add,to=damage,amount=1~+1 bonus to	yes
 2590	M				no selector
 2591	S	t:6.d3b707a7+6.943229aa~this weapon is	yes
 2592	S	t:35.b335b456~whenever you roll	yes
 2593	S	t:33.1344760f~you gain a	yes
 2594	M				no selector
 2595	M				no selector
-@specific:tramontane armor|au>scale mail|xphb	8a6a8a02
+@specific:tramontane armor|au>scale mail|xphb	f13ec153
 2596	S	v:name	tramontane scale mail
 2597	S	d:cite	au 124
 2598	S	v:category	medium armor
@@ -2751,7 +2751,7 @@
 2618	S	r:condition:1.d7f6d900:xphb:1.d7f6d900~condition grappled	link
 2619	M				no selector
 2620	M				summary of the armor; no stored field holds it
-@specific:wakened dragon's wrath weapon|ftd>quarterstaff|xphb	b3addf60
+@specific:wakened dragon's wrath weapon|ftd>quarterstaff|xphb	4fc82bb2
 2621	S	v:name	wakened dragon's wrath quarterstaff
 2622	S	d:cite	ftd 25
 2623	S	v:category	melee weapon
@@ -2765,7 +2765,7 @@
 2631	S	has:details.mastery:1.4d9aba87~mastery topple	yes
 2632	S	d:damage	1d6 bludgeoning
 2633	S	d:versatile	1d8 bludgeoning
-2634	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2634	S	ef:kind=add,to=attack,amount=2;kind=add,to=damage,amount=2~+2 bonus to	yes
 2635	M				no selector
 2636	S	t:6.d3b707a7+6.943229aa~this weapon is	yes
 2637	S	t:35.b335b456~whenever you roll	yes

@@ -312,7 +312,7 @@
 0297	S	rf:1.83765cc0:1.83765cc0~thaumaturge	link
 0298	M				no selector
 0299	S	hd:48c32e8a~divine order	yes
-@subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge	0c1fc647
+@subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge	c7d81a12
 0300	S	t:6.cad48e94+6.bec97bec~starting at 6th	yes
 0301	S	li:2	yes
 0302	M				number not held: a stated number can change and the row still passes
@@ -407,7 +407,7 @@
 0384	S	t:49.deb5a399~you learn how	yes
 0385	M				no selector
 0386	S	hd:bd509a22~runic juggernaut	yes
-@subclassFeature:elegant courtier|fighter|phb|samurai|xge|7|xge	78b2c71f
+@subclassFeature:elegant courtier|fighter|phb|samurai|xge|7|xge	d84138e0
 0387	S	t:6.42c2434e+6.b9ed3317~starting at 7th	yes
 0388	S	t:7.456de464+6.96ae233f~your self control	yes
 0389	M				no selector
