@@ -99,10 +99,12 @@ const Check = ({ label, checked, onChange }: { label: string; checked: boolean; 
  * Everything a person sets about one change to a number. The row itself is edited, so what has no field
  * here stays. The finished line stands below, as it is read at the table.
  */
-export function ChangeFields({ row, host, issues, defenses, change }: {
+export function ChangeFields({ row, host, issues, defenses, damageToo, change }: {
   row: ChangeDraft; host: ChangeHost; issues: readonly ChangeIssue[]; change: (row: ChangeDraft) => void;
   /** The damage types and conditions of a GM's own list, where a defense may name them. */
   defenses?: { types: Options; conditions: Options };
+  /** Where a new attack bonus can make one for its damage as well. */
+  damageToo?: { on: boolean; set: (on: boolean) => void };
 }) {
   const target = targetOf(row), how = howOf(row), ways = howOptions(row), kind = amountKind(row.amount);
   const set = (patch: Record<string, unknown>) => change(edited(row, patch));
@@ -156,11 +158,12 @@ export function ChangeFields({ row, host, issues, defenses, change }: {
         <input {...props} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text} value={String(row.when ?? "")} onChange={event => set({ when: event.target.value || undefined })}
           onBlur={event => set({ when: event.target.value.trim() || undefined })} />}</Field>}
     </div>
-    {(asked && target !== "hpMax" || row.kind === "gives" && row.mode === "fly" || (target === "ac" || target === "save") && adds || hit && (host.caster || row.of !== undefined) || target === "hpMax") && <div className={styles.checks}>
+    {(asked && target !== "hpMax" || row.kind === "gives" && row.mode === "fly" || (target === "ac" || target === "save") && adds || hit && (host.caster || row.of !== undefined || damageToo) || target === "hpMax") && <div className={styles.checks}>
       {asked && target !== "hpMax" && <Check label="Taken away, not added" checked={!!asked.subtract} onChange={on => set({ amount: { ask: asked.ask, ...(on && { subtract: true }) } })} />}
       {row.kind === "gives" && row.mode === "fly" && <Check label="Can hover" checked={!!row.hover} onChange={on => set({ hover: on || undefined })} />}
       {(target === "ac" || target === "save") && adds && <Check label="Counts as cover" checked={!!row.group} onChange={on => set({ group: on ? "cover" : undefined })} />}
       {hit && (host.caster || row.of !== undefined) && <Check label="For whoever put it there, against the one who has it" checked={row.of === "caster"} onChange={on => set({ of: on ? "caster" : undefined })} />}
+      {target === "attack" && damageToo && <Check label="The same for its damage" checked={damageToo.on} onChange={damageToo.set} />}
       {target === "hpMax" && <Check label="Current Hit Points rise too" checked={!!row.current} onChange={on => set({ current: on || undefined })} />}
     </div>}
     {row.when ? <p className={styles.hint}>A condition in words is shown beside the number. The table decides, so it is not added by itself.</p> : null}

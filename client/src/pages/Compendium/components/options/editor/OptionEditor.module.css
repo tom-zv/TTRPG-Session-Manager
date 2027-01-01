@@ -61,6 +61,12 @@
   white-space: nowrap;
 }
 
+.change {
+  display: flex;
+  gap: 0.35rem;
+  align-items: baseline;
+}
+
 .rule {
   display: inline-flex;
   flex-wrap: wrap;

@@ -24,7 +24,6 @@ import {
   type EffectForm,
   type EffectFormKind,
 } from "./model/effects.js";
-import browser from "../../browser/Browser.module.css";
 import styles from "../Items.module.css";
 import effectStyles from "./Effects.module.css";
 
@@ -211,16 +210,9 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
         )}
       </Field>
       {form.kind === "change" ? (
-        <>
-          <ChangeFields row={form.row} host={host} issues={issues} change={row => set({ row })}
-            defenses={{ types: byLabel("damageType"), conditions: byLabel("condition") }} />
-          {existing === undefined && form.row.to === "attack" && (
-            <label className={browser.toggle}>
-              <input type="checkbox" checked={form.damageToo} onChange={event => set({ damageToo: event.target.checked })} />
-              The same for its damage
-            </label>
-          )}
-        </>
+        <ChangeFields row={form.row} host={host} issues={issues} change={row => set({ row })}
+          damageToo={existing ? undefined : { on: form.damageToo, set: damageToo => set({ damageToo }) }}
+          defenses={{ types: byLabel("damageType"), conditions: byLabel("condition") }} />
       ) : <OwnFields form={form} errors={errors} set={set} onEscape={() => edit.close(true)} />}
       <Field label="Counts">
         {id => (

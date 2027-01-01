@@ -24,11 +24,11 @@ export const SUPERIORITY_DICE = "superiority-dice";
 
 const RULE_FIELDS = [
   "hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "proficiencies",
-  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources", "featureDice", "consumes", "uses",
+  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources", "featureDice", "changes", "consumes", "uses",
 ] as const;
 export type RuleField = typeof RULE_FIELDS[number];
 
-const FEATURE_RULES: readonly RuleField[] = ["proficiencies", "abilityIncreases", "speeds", "senses", "spellSuggestions", "resources", "uses"];
+const FEATURE_RULES: readonly RuleField[] = ["proficiencies", "abilityIncreases", "speeds", "senses", "spellSuggestions", "changes", "resources", "uses"];
 const KIND_RULES: Record<PcCatalogKind, readonly RuleField[]> = {
   class: ["hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "equipmentSuggestions", "spellcasting", "resources"],
   subclass: ["proficiencies", "spellcasting", "spellSuggestions", "resources"],

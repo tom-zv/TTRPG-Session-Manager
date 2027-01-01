@@ -12,6 +12,7 @@ import {
   sizeTokens, SPEEDS, SUPERIORITY_DICE, SUBCLASS_ENTRY_LEVEL, suggestionLens, textField, withField, type ProficiencyList, type RuleField,
 } from "./model/optionFields.js";
 import { AbilityToggles, Group, Line } from "./EditorParts.js";
+import { ChangesFields } from "./ChangesFields.js";
 import { useOptionEdit } from "./OptionEditContext.js";
 import { FeatureDiceFields } from "./FeatureDiceFields.js";
 import { ResourceFields } from "./ResourceFields.js";
@@ -45,6 +46,7 @@ export function RulesFields() {
       {has("equipmentSuggestions") && <Suggestions list="equipmentSuggestions" legend="Suggested equipment" noun="Equipment" />}
       {has("spellcasting") && <SpellcastingFields />}
       {has("spellSuggestions") && <Suggestions list="spellSuggestions" legend="Spells it gives" noun="Spell" />}
+      {has("changes") && <ChangesFields />}
       {has("featureDice") && <FeatureDiceFields />}
       {has("resources") && <ResourceFields />}
       {has("uses") && <UsesFields />}

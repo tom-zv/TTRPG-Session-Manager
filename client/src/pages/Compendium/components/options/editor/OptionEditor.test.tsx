@@ -791,3 +791,30 @@ describe("Option editor URL", () => {
     expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
   });
 });
+
+test("a feature's own changes are read, edited with the answer they belong to, and added for both rolls", async () => {
+  const changes = [{ row: { kind: "add", to: "ac", amount: 1, needs: "armor" }, branch: { groupId: "style", alternativeId: "guard" } }] as const;
+  const warden = runeWarden();
+  const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...warden, metadata: { ...warden.metadata, changes: [...changes],
+    groups: [{ id: "style", label: "Style", alternatives: [{ id: "guard", label: "Guard" }, { id: "blade", label: "Blade" }] }] } });
+  const own = group("Changes to its owner's numbers");
+  await user.click(own.getByRole("button", { name: "Edit Change, AC +1 while wearing armor (with Guard)" }));
+  const amount = screen.getByRole("textbox", { name: "Number" });
+  await user.clear(amount);
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(amount).toHaveAccessibleDescription(/whole number/);
+  await user.type(amount, "2");
+  await user.click(screen.getByRole("button", { name: "Done" }));
+
+  await user.click(own.getByRole("button", { name: "+ change" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "What changes" }), "Attack rolls");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Only with" }), "Unarmed Strikes");
+  await user.click(screen.getByRole("checkbox", { name: "The same for its damage" }));
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await save(user);
+  await waitFor(() => expect(catalog.calls.updates).toHaveLength(1));
+  expect(catalog.calls.updates[0].input.metadata?.changes).toEqual([
+    { row: { ...changes[0].row, amount: 2 }, branch: changes[0].branch },
+    { row: { kind: "add", to: "attack", amount: 1, only: { with: ["unarmed"] } } }, { row: { kind: "add", to: "damage", amount: 1, only: { with: ["unarmed"] } } },
+  ]);
+});
