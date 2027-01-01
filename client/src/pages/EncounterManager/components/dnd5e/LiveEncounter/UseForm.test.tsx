@@ -966,3 +966,60 @@ test("an effect on a weapon is sent with the attack and the item that it is now"
   await waitFor(() => expect(used()).toHaveLength(1));
   expect(used()[0].intent.rows).toMatchObject([{ target: copy(PC), attack: "item:blade", item: 77 }]);
 });
+
+const answered = (from: string, more: object) => ({ damageType: null, amount: 4, from, ...more });
+test("an answered addition waits while the damage that it was added to is taken off, and comes back with it, for its player and in a request", async () => {
+  table.sheet = changed(affinity);
+  const player = open("phone");
+  const own = await useSpell(player.user, "Hailstorm");
+  await choose(player.user, own, "Orc");
+  await type(player.user, own.getByRole("textbox", { name: "Bludgeoning damage" }), "10");
+  await type(player.user, own.getByRole("textbox", { name: "Cold damage" }), "12");
+  await player.user.click(own.getByRole("checkbox", { name: /Elemental Affinity/ }));
+  await player.user.selectOptions(own.getByRole("combobox", { name: "Elemental Affinity type for Orc" }), "cold");
+  await send(player.user, own);
+  const intent = await sentIntent();
+  expect(intent.rows[0].extra).toEqual([answered("affinity#0.0", { damageType: "cold", result: 1 })]);
+  player.view.unmount();
+
+  table.proposals = [fireball({ name: "Hailstorm", castLevel: 4 }, intent)];
+  const { user } = open("gm");
+  const form = await review(user, "Hailstorm");
+  await user.click(mark(form, "Orc", "Failed"));
+  const orc = form.getByRole("group", { name: "Orc" });
+  await waitFor(() => expect(orc).toHaveTextContent(/26 damage/));
+  await user.click(form.getByRole("button", { name: "Adjust Orc" }));
+  const cold = form.getByRole("checkbox", { name: "Cold damage applies" });
+  await user.click(cold);
+  await waitFor(() => expect(orc).toHaveTextContent(/10 damage/));
+  expect(orc).toHaveTextContent(/Cold · not counted/);
+  // What is typed while it waits is still for the cold.
+  const line = form.getByRole("textbox", { name: "Elemental Affinity for Orc" });
+  await user.clear(line);
+  await type(user, line, "5");
+  await waitFor(() => expect(orc).toHaveTextContent(/10 damage/));
+  await user.click(cold);
+  await waitFor(() => expect(orc).toHaveTextContent(/27 damage/));
+  await user.click(cold);
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.rows[0]).not.toHaveProperty("extra");
+});
+
+test("an answer without its type is still asked for it once its reason has gone", async () => {
+  table.sheet = changed({ source: "Minor Elementals", id: "effect:minor", rows: [{ kind: "add", to: "damage", amount: { count: 2, sides: 8 }, types: ["cold", "fire"], only: { with: ["spell"] } }] });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Starry Wisp");
+  await choose(user, form, "Orc");
+  await user.click(mark(form, "Orc", "Hit"));
+  await type(user, form.getByRole("textbox", { name: "Radiant damage for Orc" }), "7");
+  await type(user, form.getByRole("textbox", { name: "Minor Elementals for Orc" }), "8");
+  table.sheet = sheet;
+  act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
+  const which = await form.findByRole("combobox", { name: "No longer in use type for Orc" });
+  expect(form.getByRole("button", { name: /^(Apply|Send to GM)$/ })).toBeDisabled();
+  expect(within(which).getAllByRole("option").map(option => option.textContent)).toEqual(["Type…", "Cold", "Fire"]);
+  await user.selectOptions(which, "cold");
+  await send(user, form);
+  expect((await sentIntent()).rows[0].extra).toEqual([{ damageType: "cold", amount: 8, from: "effect:minor#0.0", result: 0 }]);
+});

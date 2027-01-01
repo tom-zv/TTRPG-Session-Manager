@@ -214,7 +214,7 @@ export function useForm(props: FormProps) {
   const namedFor = ({ step, target }: RowDraft) => {
     const { counts, calls } = (hitter && hitsOfUse(rules.steps[step], hitter, { target, deals: rules.steps[step].results.flatMap((result, at): DealtResult[] =>
       result.kind === "damage" ? [{ result: at, type: result.damageTypes.length === 1 ? result.damageTypes[0] : undefined }] : []) }))?.damage ?? { counts: [], calls: [] };
-    return new Set([...counts, ...calls].map(({ key }) => key));
+    return new Map([...counts, ...calls].map(({ key, source }) => [key, source]));
   };
   const extrasFor = (row: RowDraft) => readyExtras({ ready: row.ready, outcome: markOf(row) }, { counts: hitsOn(row)?.damage.counts ?? [], deals: dealsOn(row), named: namedFor(row), fresh: !proposal });
   /** An effect on a weapon reaches this row, and somebody has to say which one it is. */
@@ -425,7 +425,7 @@ export function useForm(props: FormProps) {
       ?? ([...unique(holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held)))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
     addedIndex: addedStep(rules),
-    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, hitsOn, extrasFor, asksWeapon, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
+    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, dealsOn, hitsOn, extrasFor, asksWeapon, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
     mayMark: (row: RowDraft) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), outcome: "landed" }] }),
     mayOverrule: (row: RowDraft, result: number) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), results: [{ result, applies: true }] }] }),
     rulingOf: (row: RowDraft) => ruled.rowRuling(filledIn.rowDrafts.indexOf(row)),

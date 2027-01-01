@@ -18,7 +18,7 @@ import { lowers } from "shared/domain/encounters/dnd5e/useAction/hits.js";
 import { isPcUnarmedStrike } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import { hitAmountText } from "shared/domain/dnd5e/statChange.js";
 import { attackText, hitCallText, typeText } from "src/pages/Compendium/components/ArmorCard/HitCard.js";
-import { hasAmount, rolls, takesExtra, tickedOf, unique, type AmountDraft, type RowDraft } from "./useDraft.js";
+import { hasAmount, resultOf, rolls, takesExtra, tickedOf, unique, type AmountDraft, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
@@ -87,9 +87,10 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const calls = [...(attack && !outcome ? untold?.attack.calls ?? [] : []).map(call => ({ ...call, text: hitCallText(call, "to hit") })),
     ...(hurts && (outcome || !test || !form.mayMark(row)) ? untold?.damage.calls ?? [] : []).map(call => ({ ...call, text: hitCallText(call, typeText(call) ?? "damage") }))];
   const changeReady = (key: string, patch: Partial<AmountDraft>) => {
-    const { text, damageType, result } = { ...ready.find(part => part.key === key)!, ...patch };
+    const { text, damageType, types, result: held } = { ...ready.find(part => part.key === key)!, ...patch };
+    const result = resultOf(form.dealsOn(row), damageType) ?? held;
     // While the field is empty nothing but the tick holds its line.
-    change({ ready: { ...row.ready, [key]: { text, damageType, result } }, ticked: unique([...row.ticked ?? [], key]) });
+    change({ ready: { ...row.ready, [key]: { text, damageType, result, types } }, ticked: unique([...row.ticked ?? [], key]) });
   };
   /** Taken back by hand, the answer goes with it. */
   const tick = (key: string, on: boolean) => {
@@ -176,7 +177,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       </div>;
     })}
     {ready.map(part => <AmountLine key={part.key} label={part.source} name={`${part.source} for ${name}`} value={part.text} change={text => changeReady(part.key, { text })}
-      note={[!part.types && (part.damageType ?? part.like) && titleCase(part.damageType ?? part.like!), !part.text && "left out while empty"].filter(Boolean).join(" · ") || undefined}
+      note={[!part.types && (part.damageType ?? part.like) && titleCase(part.damageType ?? part.like!), !part.text && "left out while empty", part.off && "not counted without the damage it was added to"].filter(Boolean).join(" · ") || undefined}
       dice={part.dice && !form.waits ? { ...part.dice, text: `${part.dice.count}d${part.dice.sides}`, flat: 0, min: part.dice.count, max: part.dice.count * part.dice.sides } : undefined}>
       {part.types && <TypeSelect name={`${part.source} type for ${name}`} types={part.types} value={part.damageType} change={damageType => changeReady(part.key, { damageType })} />}
     </AmountLine>)}

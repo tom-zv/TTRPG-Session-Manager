@@ -24,8 +24,8 @@ export type ReadRecords = UseRecords & { item?: ItemRecord | null };
 /** Amounts stay as typed until they are sent. */
 export interface AmountDraft { text: string; damageType?: string }
 
-/** `result`: what it was sent with, for when its reason is gone. */
-export interface ReadyDraft extends AmountDraft { result?: number }
+/** What it was an answer to: the damage result that it adds to, and the types that were on offer. Both stay when that result or the reason is gone. */
+export interface ReadyDraft extends AmountDraft { result?: number; types?: string[] }
 
 /** The GM's word on the damage, and the damage and defenses it was given on. On anything else it says nothing. */
 export interface Ruling { text: string; on?: string }
@@ -131,9 +131,13 @@ export const unique = <T,>(values: readonly T[]) => [...new Set(values)];
 const isBlank = ({ outcome, results, extra, ready, ticked, attack, ruling }: RowDraft) => !outcome && !results && !extra && !ready && !ticked && !attack && !ruling;
 
 /** One extra that a reason names. `text`: what was rolled, or its plain number until somebody says otherwise. */
-export interface ReadyExtra extends ReadyDraft { key: string; source: string; dice?: { count: number; sides: number }; types?: string[];
+export interface ReadyExtra extends ReadyDraft { key: string; source: string; dice?: { count: number; sides: number };
   /** The type of the damage that it adds to, where it has none of its own. */
-  like?: string }
+  like?: string;
+  /** The row does not get the damage that it was added to, so it is neither counted nor sent. */
+  off?: true }
+
+const GONE = "No longer in use";
 
 /** The lines of a row that count: those ticked, and those with an answer. */
 export const tickedOf = ({ ticked = [], ready = {} }: Pick<RowDraft, "ticked" | "ready">): ReadonlySet<string> =>
@@ -141,19 +145,30 @@ export const tickedOf = ({ ticked = [], ready = {} }: Pick<RowDraft, "ticked" | 
 
 /**
  * `fresh`: nobody else filled this in, so a plain number counts without an answer. `named`: every line that the reasons have for
- * this row, whether or not it counts now. An answer that none of them names had a reason once. It is still shown and sent.
+ * this row, with its source, whether or not it counts now. An answer that none of them names had a reason once. It is still
+ * shown and sent. An answer stays with the damage it was given for, so without that damage it waits.
  */
 export function readyExtras({ ready = {}, outcome }: Pick<RowDraft, "ready" | "outcome">, { counts, deals, named, fresh }: {
-  counts: readonly UseCount[]; deals: readonly DealtResult[]; named: ReadonlySet<string>; fresh: boolean;
+  counts: readonly UseCount[]; deals: readonly DealtResult[]; named: ReadonlyMap<string, string>; fresh: boolean;
 }): ReadyExtra[] {
+  const isOff = (result: number | undefined): { off?: true } => result !== undefined && !deals.some(deal => deal.result === result) ? { off: true } : {};
   const now = counts.filter(count => !lowers(count)).map(({ key, source, amount, type, types, dealt }): ReadyExtra => {
-    const { text = typeof amount === "number" && fresh ? String(amount) : "", damageType: chosen } = ready[key] ?? {};
-    const damageType = type ?? (types?.includes(chosen ?? "") ? chosen : undefined), { result } = deals.find(deal => damageType && deal.type === damageType) ?? dealt ?? {};
-    return { key, source, text, ...(damageType && { damageType }), ...(types && { types }), ...(result !== undefined && { result }), ...(!type && !types && dealt?.type && { like: dealt.type }),
+    const { text = typeof amount === "number" && fresh ? String(amount) : "", damageType: chosen, result: given, types: offered } = ready[key] ?? {};
+    // Until somebody has chosen among several types, it goes with what there is now.
+    const permitted = types ?? (!type && chosen ? offered : undefined), known = type ?? (chosen && (permitted ? permitted.includes(chosen) : resultOf(deals, chosen) !== undefined) ? chosen : undefined);
+    const result = resultOf(deals, known) ?? (chosen || !offered ? given : undefined) ?? dealt?.result;
+    const off = isOff(result), damageType = known ?? (off.off && chosen);
+    return { key, source, text, ...(damageType && { damageType }), ...(permitted && { types: permitted }), ...(result !== undefined && { result }), ...off, ...(!off.off && !type && !types && dealt?.type && { like: dealt.type }),
       ...(typeof amount !== "number" && { dice: { count: amount.count * (outcome === "critical" ? 2 : 1), sides: amount.sides } }) };
   });
-  return [...now, ...Object.entries(ready).flatMap(([key, entry]) => entry.text && !named.has(key) ? [{ key, source: "No longer in use", ...entry }] : [])];
+  return [...now, ...Object.entries(ready).flatMap(([key, entry]): ReadyExtra[] => {
+    const source = named.get(key), result = resultOf(deals, entry.damageType) ?? entry.result, off = isOff(result);
+    return !entry.text || now.some(part => part.key === key) || source !== undefined && !off.off ? [] : [{ key, source: source ?? GONE, ...entry, result, ...off }];
+  })];
 }
+
+/** The damage of a type that a row gets. */
+export const resultOf = (deals: readonly DealtResult[], damageType: string | undefined) => damageType === undefined ? undefined : deals.find(({ type }) => type === damageType)?.result;
 
 /** The rows of one step for those chosen. Whoever stays keeps their answers, and spare darts or rays go around. */
 function rowsFor(step: number, rows: RowDraft[], ids: number[], repeats: { limit: number; filled?: number } | undefined): RowDraft[] {
@@ -334,8 +349,9 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
       return Object.keys(answer).length ? [{ result, ...answer }] : [];
     });
     const extra = takesExtra(rules.steps[row.step], outcome) ? [...extrasFor(row), ...row.extra ?? []].flatMap((part: AmountDraft & Partial<ReadyExtra>) => {
+      if (part.off) return [];
       const value = amount(part.text);
-      if (value && part.types && !part.damageType) problem ??= `Choose the damage type of ${part.source}.`;
+      if (value && part.types && !part.damageType) problem ??= part.source === GONE ? "Choose the damage type of the line that is no longer in use." : `Choose the damage type of ${part.source}.`;
       return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value, ...(part.key !== undefined && { from: part.key }), ...(part.result !== undefined && { result: part.result }) }];
     }) : undefined;
     return { step: row.step, target: memberOf(row.target)!, ...(outcome && { outcome }), ...(row.attack && asksWeapon(row) && { attack: row.attack, ...(row.item !== undefined && { item: row.item }) }), ...(results.length && { results }), ...(extra?.length && { extra }) };
