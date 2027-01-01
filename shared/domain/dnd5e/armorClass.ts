@@ -1,4 +1,5 @@
-import { isArmorChange, WORN_TEXT, type ArmorAdd, type ArmorBase, type ChangeAmount, type HolderAmount, type StatChange, type WornNeed } from "./statChange.js";
+import { once, settledAmount } from "./reasons.js";
+import { isArmorChange, WORN_TEXT, type ArmorAdd, type ArmorBase, type HolderAmount, type StatChange, type WornNeed } from "./statChange.js";
 
 // The one place that adds up Armor Class. Each thing that changes it is a reason with rows. The sheet, the board and the
 // stat block say what their reasons are and never add anything themselves.
@@ -76,13 +77,6 @@ export function wornMeets(need: WornNeed | undefined, { armor, shield }: ArmorWo
   }
 }
 
-/** Undefined while somebody still has to type it. */
-export function settledAmount(amount: ChangeAmount, number: ArmorQuestion["number"]): number | undefined {
-  if (typeof amount === "number") return amount;
-  if ("ask" in amount) return undefined;
-  return Math.max(amount.atLeast ?? -Infinity, Math.floor(number(amount.of) * (amount.times ?? 1)));
-}
-
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
 interface Part { reason: ArmorReason; rows: ArmorAdd[]; amount: number }
@@ -127,7 +121,11 @@ export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQues
   // What worn armor adds belongs to its own offer. Everything else is added to whichever base is used.
   const ofArmor = parts.filter(({ reason }) => reason.worn === "armor");
   const magic = (reason: ArmorReason) => sum(ofArmor.filter(part => part.reason === reason).map(part => part.amount));
-  const added = once(parts.filter(({ reason }) => reason.worn !== "armor"), lose);
+  const gives = ({ reason, amount }: Part) => reason.worn !== "shield" || amount > 0;
+  for (const part of parts) if (!gives(part)) lose(part.reason, "gives nothing");
+  // One of a group, one shield, and each thing once.
+  const added = once(parts.filter(part => part.reason.worn !== "armor" && gives(part)),
+    ({ reason, rows }) => rows[0].group ?? reason.worn ?? (reason.id === undefined ? rows : `id:${reason.id}`), ({ amount }) => amount, ({ reason }, why) => lose(reason, why));
 
   // A typed total holds what the sheet adds already, so only whole totals can be compared.
   const onSheet = sum(added.filter(({ reason }) => !reason.running).map(({ amount }) => amount));
@@ -168,21 +166,4 @@ export function armorClass({ own, reasons, worn, number, typed = {} }: ArmorQues
   const { fight } = typed;
   const card: StatCard = { total: fight ?? total, base: { source: base.source, total: base.total }, counts, calls, lost, ...(fight !== undefined && { typed: fight, calculated: total }) };
   return { card, used };
-}
-
-/** The same thing counts once, the stronger. Different things all count. One shield, and one that gives nothing is none. */
-function once(parts: readonly Part[], lose: (reason: ArmorReason, why: string) => void): Part[] {
-  const best = new Map<unknown, Part>();
-  for (const part of parts) {
-    const { reason, rows, amount } = part;
-    const key = rows[0].group ?? reason.worn ?? (reason.id === undefined ? part : `id:${reason.id}`);
-    const had = best.get(key);
-    if (reason.worn === "shield" && amount <= 0) lose(reason, "gives nothing");
-    else if (!had) best.set(key, part);
-    else if (Math.abs(amount) > Math.abs(had.amount)) {
-      lose(had.reason, "a stronger one counts");
-      best.set(key, part);
-    } else lose(reason, had.amount === amount ? "counts once" : "a stronger one counts");
-  }
-  return [...best.values()];
 }

@@ -1,6 +1,6 @@
 import { MAX_WHOLE } from "../../../shapeChecks.js";
-import { settledAmount } from "../../../dnd5e/armorClass.js";
-import { STAT_CHANGE_LIMITS, type StatChange } from "../../../dnd5e/statChange.js";
+import { settledAmount } from "../../../dnd5e/reasons.js";
+import { isArmorChange, STAT_CHANGE_LIMITS, type StatChange } from "../../../dnd5e/statChange.js";
 import type { AddedNumber, Amount, Growing, LastingEffect, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
@@ -60,7 +60,7 @@ function withAmounts(effect: LastingEffect, settle: (row: StatChange) => number 
 
 /** With the numbers of its holder filled in, so that it stays as it was made. What nobody knows is still asked for. */
 export const heldEffect = (effect: LastingEffect, number: HolderNumbers["number"]): LastingEffect =>
-  withAmounts(effect, row => row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined);
+  withAmounts(effect, row => isArmorChange(row) && row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined);
 
 /** With what was typed for it. Left empty it stays a line for the table to judge. */
 export const answeredEffect = (effect: LastingEffect, typed: Readonly<Record<string, number>>): LastingEffect =>

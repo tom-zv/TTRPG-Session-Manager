@@ -1,0 +1,149 @@
+import { once, settledAmount } from "./reasons.js";
+import { hitLimitText, isHitChange, type AttackKind, type ChangeDice, type HitAmount, type HitChange, type HitLimits, type StatChange } from "./statChange.js";
+import type { AddedNumber } from "./useRules.js";
+
+// The one place that adds up what an attack rolls and deals, for one attack at a time. The sheet, the board and the use form
+// say what their reasons are and never add anything themselves.
+
+/** What the amounts of a reason are worked out from. */
+export interface HitHolder {
+  /** In the class that holds the feature. */
+  classLevel?: number;
+  /** The level of the slot that it was cast with. */
+  slot?: number;
+  /** What the card of the feature shows. */
+  printed?: number | ChangeDice;
+}
+
+/** Something that changes attacks now. An item that is not in use or an effect that has ended is not one. */
+export interface HitReason extends HitHolder {
+  /** As the reader may see it. */
+  source: string;
+  /** What counts once: the spell, the feature, the item. Absent: every reason counts beside the others. */
+  id?: string;
+  rows: readonly StatChange[];
+  /** The attack that "this weapon" means. Absent: nobody has picked one. */
+  attack?: string;
+  /** The board adds it. A number typed on the attack does not stand for it. */
+  running?: true;
+  /** An effect that the attacker put on somebody else. Only its rows for the caster count. Without a name the reader may not know of it. */
+  on?: { id: number; name?: string };
+}
+
+export interface HitQuestion {
+  attack: {
+    id: string;
+    /** What it is made with. Several: one of them, and nobody knows which. */
+    with: readonly AttackKind[];
+    /** The same for the ability that it uses. */
+    abilities: readonly NonNullable<HitLimits["abilities"]>[number][];
+    /** Typed by somebody, so it holds what the sheet knows. */
+    typed?: true;
+  };
+  reasons: readonly HitReason[];
+  number: (of: AddedNumber["of"]) => number;
+  /** Whom it is made against, where that is known. */
+  target?: number;
+  /** The quiet lines that count this time, by `key`. */
+  ticked?: ReadonlySet<string>;
+}
+
+export interface HitCount { source: string; amount: number | ChangeDice; type?: string; types?: string[] }
+/** Only the table can say whether it counts. Without an amount somebody still has to name it. */
+export interface HitCall extends Partial<HitCount> { key: string; source: string; when: string }
+interface HitReasons { counts: HitCount[]; calls: HitCall[]; lost: { source: string; why: string }[] }
+export interface AttackCard extends HitReasons { total: number; dice: ChangeDice[] }
+/** `types`: whoever rolls it chooses one. */
+export interface DamagePart { dice: ChangeDice[]; flat: number; type?: string; types?: string[] }
+export interface DamageCard extends HitReasons { parts: DamagePart[] }
+
+/** A number or dice. Undefined while somebody still has to type it, or where its holder has no such number. */
+export function settledHit(amount: HitAmount, number: HitQuestion["number"], { classLevel, slot, printed }: HitHolder): number | ChangeDice | undefined {
+  if (typeof amount === "number" || "ask" in amount || "of" in amount) return settledAmount(amount, of => of === "classLevel" ? classLevel ?? number(of) : number(of));
+  if ("count" in amount) return amount;
+  if ("printed" in amount) return printed;
+  const level = amount.by === "slot" ? slot : classLevel;
+  return level === undefined ? undefined : amount.steps.filter(([from]) => from <= level).at(-1)?.[1];
+}
+
+const isSpell = (kind: AttackKind) => kind === "spell" || kind === "meleeSpell" || kind === "rangedSpell";
+const isWeapon = (kind: AttackKind) => kind === "meleeWeapon" || kind === "rangedWeapon";
+type Answer = "yes" | "no" | "unknown";
+function among<T>(may: readonly T[], fits: (value: T) => boolean): Answer {
+  const some = may.some(fits);
+  return some && may.every(fits) ? "yes" : some ? "unknown" : "no";
+}
+
+/** Does the row speak about this attack? */
+function reaches({ with: kinds, abilities, types }: HitLimits, reason: HitReason, { id, ...attack }: HitQuestion["attack"], deals: readonly (string | undefined)[]): Answer {
+  const answers: Answer[] = [];
+  if (kinds) {
+    const listed = among(attack.with, kind => kinds.includes(kind) || kinds.includes("spell") && isSpell(kind));
+    const own = !kinds.includes("this") ? "no" : reason.attack !== undefined ? reason.attack === id ? "yes" : "no" : attack.with.some(isWeapon) ? "unknown" : "no";
+    answers.push(listed === "yes" || own === "yes" ? "yes" : listed === "no" && own === "no" ? "no" : "unknown");
+  }
+  if (abilities) answers.push(among(attack.abilities, ability => abilities.includes(ability)));
+  if (types) answers.push(deals.some(type => type && types.includes(type)) ? "yes" : deals.every(type => type) ? "no" : "unknown");
+  return answers.includes("no") ? "no" : answers.includes("unknown") ? "unknown" : "yes";
+}
+
+/** Dice weigh their average. */
+const weight = (amount: number | ChangeDice) => typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2;
+const isNumber = (amount: number | ChangeDice): amount is number => typeof amount === "number";
+const isDice = (amount: number | ChangeDice): amount is ChangeDice => typeof amount !== "number";
+const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+
+interface Counted { row: HitChange; amount: number | ChangeDice }
+interface Part { reason: HitReason; rows: Counted[] }
+
+function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, ticked }: HitQuestion, deals: readonly (string | undefined)[]) {
+  const calls: HitCall[] = [], lost: HitReasons["lost"] = [], parts: Part[] = [];
+  for (const reason of reasons) {
+    const counted: Counted[] = [];
+    for (const [index, row] of reason.rows.entries()) {
+      if (!isHitChange(row) || row.to !== to || (row.of === "caster") !== (reason.on !== undefined)) continue;
+      // Somebody who may not know of the target gets no line about it, and a line about one target is none about another.
+      if (reason.on && reason.on.id !== target && (target !== undefined || reason.on.name === undefined)) continue;
+      const reach = reaches(row.only ?? {}, reason, attack, deals);
+      if (reach === "no") continue;
+      if (attack.typed && !reason.running) {
+        if (!lost.some(({ source }) => source === reason.source)) lost.push({ source: reason.source, why: "the typed number stands for it" });
+        continue;
+      }
+      const amount = settledHit(row.amount, number, reason), key = `${reason.id ?? reason.source}#${reasons.indexOf(reason)}.${index}`;
+      const when = [
+        amount === undefined && typeof row.amount === "object" && "ask" in row.amount && `plus ${row.amount.ask}`,
+        reach === "unknown" && hitLimitText(row.only!), reason.on && target === undefined && `against ${reason.on.name}`, row.when,
+      ].filter(Boolean).join(", ");
+      if (amount === 0) continue;
+      if (amount !== undefined && (!when || ticked?.has(key))) counted.push({ row, amount });
+      else calls.push({ key, source: reason.source, ...(amount !== undefined && { amount }), ...typesOf(row), when: when || "its number is not known" });
+    }
+    if (counted.length) parts.push({ reason, rows: counted });
+  }
+  const counts = once(parts, ({ reason, rows }) => reason.id ?? rows, ({ rows }) => sum(rows.map(({ amount }) => weight(amount))),
+    ({ reason: { source } }, why) => lost.push({ source, why }));
+  return { calls, lost, rows: counts.flatMap(({ rows }) => rows),
+    counts: counts.flatMap(({ reason: { source }, rows }) => rows.map(({ row, amount }): HitCount => ({ source, amount, ...typesOf(row) }))) };
+}
+const typesOf = ({ type, types }: HitChange) => ({ ...(type && { type }), ...(types && { types }) });
+
+/** `own`: what the attack has without any reason, or the number that was typed on it. */
+export function attackNumber(own: number, question: HitQuestion): AttackCard {
+  const { rows, ...reasons } = reasonsFor("attack", question, []);
+  const amounts = rows.map(({ amount }) => amount);
+  return { total: own + sum(amounts.filter(isNumber)), dice: amounts.filter(isDice), ...reasons };
+}
+
+/** `own`: what the attack deals without any reason. Damage of a type that it deals already joins that part. */
+export function damageNumbers(own: readonly DamagePart[], question: HitQuestion): DamageCard {
+  const { rows, ...reasons } = reasonsFor("damage", question, own.map(({ type }) => type));
+  const parts = own.map(part => ({ ...part, dice: [...part.dice] }));
+  for (const { row: { type, types, only }, amount } of rows) {
+    let part = types ? undefined : type ? parts.find(part => part.type === type) : parts.find(part => part.type && only?.types?.includes(part.type)) ?? parts[0];
+    if (!part) parts.push(part = { dice: [], flat: 0, ...(type && { type }), ...(types && { types }) });
+    if (isNumber(amount)) part.flat += amount;
+    else part.dice.push(amount);
+  }
+  return { parts, ...reasons };
+}

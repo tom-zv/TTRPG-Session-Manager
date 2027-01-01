@@ -2,6 +2,8 @@ import { BUILT_IN_VOCABULARY } from "../../DTO/dnd5eLibrary/types.js";
 import { isStandardCondition } from "./effects/conditionRules.js";
 import type { AddedNumber } from "./useRules.js";
 
+const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
+
 export const DEFENSE_MODES = ["resist", "immune", "vulnerable", "conditionImmune"] as const;
 
 /** A defense that something gives its bearer. `value` is a damage type, or with `conditionImmune` a condition. */
@@ -34,17 +36,47 @@ export type ArmorChange =
   /** Lifts a lower total, after everything is added. */
   | { kind: "atLeast"; to: "ac"; amount: number };
 
+/** What an attack or a damage roll is made with. A spell attack is a `spell` too, which also names damage without an attack. */
+export const ATTACK_KINDS = ["meleeWeapon", "rangedWeapon", "unarmed", "meleeSpell", "rangedSpell", "spell"] as const;
+export type AttackKind = typeof ATTACK_KINDS[number];
+/** With a negative `count` they are taken away. */
+export interface ChangeDice { count: number; sides: number }
+export const GROWS_BY = ["slot", "classLevel"] as const;
+/** From each level of the slot or the class on, lowest first. */
+export type GrowingAmount = { by: typeof GROWS_BY[number]; steps: [from: number, amount: number | ChangeDice][] };
+export type HitAmount = number | { ask: string } | AddedNumber & { atLeast?: 1 } | ChangeDice | GrowingAmount
+  /** What the card of its feature shows. */
+  | { printed: true };
+
+/** Any one of each list is enough. `this`: the weapon it belongs to, or the one that was picked for it. */
+export interface HitLimits {
+  with?: (AttackKind | "this")[];
+  abilities?: typeof ABILITIES[number][];
+  /** A damage type that the roll deals anyway. */
+  types?: string[];
+}
+export type HitChange = {
+  kind: "add"; to: "attack" | "damage"; amount: HitAmount;
+  /** Damage of this type, or of one of these. Without either it is more of what the attack deals. */
+  type?: string; types?: string[];
+  only?: HitLimits;
+  /** Only the table can judge it. */
+  when?: string;
+  /** For whoever put it there, against the creature that has it. */
+  of?: "caster";
+};
+
 /** What something changes about the creature that has it, for as long as it counts there. */
-export type StatChange = DefenseChange | ArmorChange;
+export type StatChange = DefenseChange | ArmorChange | HitChange;
 
 export const isDefenseChange = (row: { kind: string }): row is DefenseChange => row.kind === "defense";
 export const isArmorChange = (row: { kind: string; to?: unknown }): row is ArmorChange => row.to === "ac";
+export const isHitChange = (row: { kind: string; to?: unknown }): row is HitChange => row.to === "attack" || row.to === "damage";
 
 export const DAMAGE_TYPE_NAMES: readonly string[] = BUILT_IN_VOCABULARY.damageType;
 
-export const STAT_CHANGE_LIMITS = { amount: 30, base: 99, text: 100, times: 20 } as const;
+export const STAT_CHANGE_LIMITS = { amount: 30, base: 99, text: 100, times: 20, dice: 20 } as const;
 
-const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 const NUMBERS: readonly unknown[] = ["proficiency", ...ABILITIES];
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -54,10 +86,13 @@ const whole = (value: unknown, min: number, max: number) => Number.isInteger(val
 const isText = (value: unknown) => typeof value === "string" && value !== "" && value.length <= STAT_CHANGE_LIMITS.text && value === value.trim() && !value.includes("|");
 const oneOf = (values: readonly unknown[], value: unknown) => value === undefined || values.includes(value);
 
-function validAmount(value: unknown): boolean {
+const someOf = (values: readonly unknown[], list: unknown, min = 1) => Array.isArray(list) && list.length >= min
+  && new Set(list).size === list.length && list.every(value => values.includes(value));
+
+function validAmount(value: unknown, numbers = NUMBERS): boolean {
   if (!isRow(value)) return whole(value, -STAT_CHANGE_LIMITS.amount, STAT_CHANGE_LIMITS.amount) && value !== 0;
   if ("ask" in value) return only(value, "ask") && isText(value.ask);
-  return only(value, "of", "times", "atLeast") && NUMBERS.includes(value.of) && oneOf([1], value.atLeast)
+  return only(value, "of", "times", "atLeast") && numbers.includes(value.of) && oneOf([1], value.atLeast)
     && (value.times === undefined || value.times === 0.5 || whole(value.times, 2, STAT_CHANGE_LIMITS.times));
 }
 
@@ -75,6 +110,35 @@ export function validArmorChange(row: unknown): row is ArmorChange {
   }
 }
 
+const validDice = (value: unknown) => isRow(value) && only(value, "count", "sides") && value.count !== 0
+  && whole(value.count, -STAT_CHANGE_LIMITS.dice, STAT_CHANGE_LIMITS.dice) && [4, 6, 8, 10, 12, 20].includes(value.sides as number);
+
+function validHitAmount(value: unknown): boolean {
+  if (!isRow(value)) return validAmount(value);
+  if ("count" in value) return validDice(value);
+  if ("printed" in value) return only(value, "printed") && value.printed === true;
+  if (!("by" in value)) return validAmount(value, [...NUMBERS, "classLevel"]);
+  if (!only(value, "by", "steps") || !GROWS_BY.some(by => by === value.by) || !Array.isArray(value.steps) || !value.steps.length) return false;
+  let before = 0;
+  return value.steps.every((step: unknown) => {
+    if (!Array.isArray(step) || step.length !== 2 || !whole(step[0], before + 1, value.by === "slot" ? 9 : 20)) return false;
+    before = step[0] as number;
+    return isRow(step[1]) ? validDice(step[1]) : validAmount(step[1]);
+  });
+}
+
+export function validHitChange(row: unknown): row is HitChange {
+  if (!isRow(row) || row.kind !== "add" || !only(row, "kind", "to", "amount", "type", "types", "only", "when", "of")) return false;
+  const damage = row.to === "damage", limits = row.only;
+  if (!damage && (row.to !== "attack" || row.type !== undefined || row.types !== undefined)) return false;
+  return validHitAmount(row.amount) && oneOf(DAMAGE_TYPE_NAMES, row.type)
+    && (row.types === undefined || row.type === undefined && someOf(DAMAGE_TYPE_NAMES, row.types, 2))
+    && (row.when === undefined || isText(row.when)) && oneOf(["caster"], row.of)
+    && (limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "with", "abilities", ...damage ? ["types"] : [])
+      && (!("with" in limits) || someOf(["this", ...ATTACK_KINDS], limits.with)) && (!("abilities" in limits) || someOf(ABILITIES, limits.abilities))
+      && (!("types" in limits) || someOf(DAMAGE_TYPE_NAMES, limits.types)));
+}
+
 function validDefense(row: unknown): row is DefenseChange {
   if (!isRow(row) || row.kind !== "defense" || !only(row, "kind", "mode", "value")) return false;
   const { mode, value } = row;
@@ -87,7 +151,7 @@ export function validStatChanges(input: unknown): input is StatChange[] {
   if (!Array.isArray(input)) return false;
   const seen = new Set<string>();
   return Array.from(input as unknown[]).every(row => {
-    if (!validDefense(row) && !validArmorChange(row)) return false;
+    if (!validDefense(row) && !validArmorChange(row) && !validHitChange(row)) return false;
     const key = isDefenseChange(row) ? `${row.mode}:${row.value}` : JSON.stringify(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
     return !seen.has(key) && !!seen.add(key);
   });
@@ -119,8 +183,39 @@ const ABILITY_SHORT: Record<string, string> = { str: "Str", dex: "Dex", con: "Co
 export function amountText(amount: ChangeAmount): string {
   if (typeof amount === "number") return amount < 0 ? `−${-amount}` : `+${amount}`;
   if ("ask" in amount) return `+ ${amount.ask}`;
-  const { of, times = 1, atLeast } = amount;
-  return `+ ${times === 0.5 ? "half " : times > 1 ? `${times} × ` : ""}${NUMBER_NAMES[of]}${atLeast ? ` (at least ${atLeast})` : ""}`;
+  return holderText(amount, NUMBER_NAMES[amount.of]);
+}
+const holderText = ({ times = 1, atLeast }: Omit<HolderAmount, "of">, name: string) =>
+  `+ ${times === 0.5 ? "half " : times > 1 ? `${times} × ` : ""}${name}${atLeast ? ` (at least ${atLeast})` : ""}`;
+
+/** "+1d6", "−1d4", "+1d4 (+1d6 from level 11)". */
+export function hitAmountText(amount: HitAmount): string {
+  if (typeof amount === "number" || "ask" in amount) return amountText(amount);
+  if ("count" in amount) return `${amount.count < 0 ? "−" : "+"}${Math.abs(amount.count)}d${amount.sides}`;
+  if ("printed" in amount) return "+ the number of its feature";
+  if ("of" in amount) return amount.of === "classLevel" ? holderText(amount, "class level") : amountText({ ...amount, of: amount.of });
+  const [[, first], ...later] = amount.steps;
+  const from = amount.by === "slot" ? "from a slot of level" : "from level";
+  return `${hitAmountText(first)}${later.length ? ` (${later.map(([level, more]) => `${hitAmountText(more)} ${from} ${level}`).join(", ")})` : ""}`;
+}
+
+const or = new Intl.ListFormat("en", { type: "disjunction" });
+const KIND_TEXT: Record<AttackKind | "this", string> = {
+  this: "this weapon", meleeWeapon: "a melee weapon", rangedWeapon: "a ranged weapon", unarmed: "an Unarmed Strike",
+  meleeSpell: "a melee spell attack", rangedSpell: "a ranged spell attack", spell: "a spell",
+};
+const typeNames = (types: readonly string[]) => or.format(types.map(capitalize));
+
+/** "with this weapon", "with a melee weapon using Strength". */
+export const hitLimitText = ({ with: kinds, abilities, types }: HitLimits): string => [
+  kinds && `with ${or.format(kinds.map(kind => KIND_TEXT[kind]))}`, abilities && `using ${or.format(abilities.map(ability => NUMBER_NAMES[ability].split(" ")[0]))}`,
+  types && `that deals ${typeNames(types)}`,
+].filter(Boolean).join(" ");
+
+/** "Attack +1 with this weapon", "Damage +2d6 Fire with this weapon, while ablaze". */
+export function hitChangeText({ to, amount, type, types, only: limits, when, of }: HitChange): string {
+  return [`${to === "attack" ? "Attack" : "Damage"} ${hitAmountText(amount)}`, type ? capitalize(type) : types && typeNames(types), limits && hitLimitText(limits),
+    of && "for the caster"].filter(Boolean).join(" ") + (when ? `, ${when}` : "");
 }
 
 /** "AC +2", "AC 13 + Dex without armor", "AC at least 17". */
@@ -137,7 +232,7 @@ export function armorChangeText(row: ArmorChange, name = "AC"): string {
 /** One phrase for each kind of change: "AC +2", "Resistance to Cold and Fire damage", "Immunity to Frightened". */
 export function statChangeTexts(changes: readonly StatChange[] = []): string[] {
   const defenses = changes.filter(isDefenseChange);
-  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...DEFENSE_MODES.flatMap(mode => {
+  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...DEFENSE_MODES.flatMap(mode => {
     const values = defenses.filter(row => row.mode === mode).map(row => row.value);
     if (!values.length) return [];
     return `${WORDS[mode]} ${mode === "conditionImmune" ? and.format(values.map(capitalize)) : damageText(values)}`;
