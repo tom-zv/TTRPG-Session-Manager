@@ -22,3 +22,7 @@ export const bond = (key: string, name: string, user: string, more: Partial<NonN
 
 /** The price and the timing of an ordinary Channel Divinity. */
 export const channel = { timing: "action", cost: { pool: "channel-divinity", amount: 1 } } as const;
+
+/** The table resolves the roll or movement. Only the payment and turn mark go in the history. */
+export const spend = (key: string, name: string, pool: string, timing: FeatureUse["timing"], note: string, amount = 1): FeatureUse =>
+  ({ key, name, cost: { pool, amount }, ...(timing && { timing }), note, steps: [] });

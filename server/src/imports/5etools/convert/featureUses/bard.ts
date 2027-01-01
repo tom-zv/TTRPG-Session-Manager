@@ -3,7 +3,7 @@ import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRul
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, type ClassUses } from "./shared.js";
+import { one, spend, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -46,15 +46,15 @@ const rolls = (count: number, type: string, more: Partial<Extract<UseResult, { k
 const ROLL_EACH = "Roll the die once for each damage row.";
 
 /** A spirit that is channeled, or a tale that was rolled, is let loose with an action. */
-const spirit = (key: string, name: string, more: Pick<FeatureUse, "steps"> & { note?: string; effect?: Effect; cost?: FeatureUse["cost"] }): FeatureUse => ({
+const spirit = (key: string, name: string, more: Pick<FeatureUse, "steps"> & { note?: string; effect?: Effect }): FeatureUse => ({
   key, name, timing: "action", ...more,
 });
 const CHANNELED = "The spirit you channel. Somebody within 30 feet whom you see.";
 const channeled = (key: string, name: string, more: Parameters<typeof spirit>[2]): FeatureUse =>
   spirit(key, `Spirit: ${name}`, { note: CHANNELED, ...more });
-/** The die that a tale costs is paid as it is told. */
+/** The die was spent when the tale was rolled. */
 const tale = (key: string, name: string, more: Parameters<typeof spirit>[2], note = ""): FeatureUse =>
-  spirit(key, `Tale: ${name}`, { cost: inspired, ...more, note: `The tale you rolled. Within 30 feet, you too.${note && ` ${note}`} If you marked its die as you rolled it, choose Already marked.` });
+  spirit(key, `Tale: ${name}`, { ...more, note: `The tale you rolled. Within 30 feet, you too.${note && ` ${note}`}` });
 
 /** Whoever hits the one under it in melee is hurt. */
 const avenging = (duration: Effect["duration"]): Pick<FeatureUse, "steps" | "effect"> => ({
@@ -67,6 +67,7 @@ const toAngelCure: StandardCondition[] = ["blinded", "deafened", "paralyzed", "p
 const toPriestCure: StandardCondition[] = ["blinded", "charmed", "deafened", "paralyzed", "poisoned", "stunned"];
 
 const SPIRITS: FeatureUse[] = [
+  spend("controlled", "Controlled Channeling", inspired.pool, "bonus action", "Choose a spirit within your die’s range. For a random spirit give Bardic Inspiration instead. At Bard 14 roll twice and choose, doubles allow any spirit."),
   channeled("beloved", "Beloved", { steps: [gives(one, { kind: "heal", amount: plusCha })] }),
   channeled("sharpshooter", "Sharpshooter", { steps: [gives(one, { kind: "damage", damageTypes: ["force"], amount: plusCha })] }),
   channeled("avenger", "Avenger", avenging(next("source", "end"))),
@@ -99,6 +100,7 @@ const SPIRITS: FeatureUse[] = [
 ];
 
 const TALES: FeatureUse[] = [
+  spend("roll-tale", "Roll a Tale", inspired.pool, "bonus action", "Hold your Spiritual Focus and roll for a tale. At Bard 14 roll twice and choose, doubles allow any tale."),
   tale("animal", "Clever Animal", {
     steps: [gives(one, effect)], effect: { duration: minutes(10), shows: "printed", ...remind("One extra die on Intelligence, Wisdom and Charisma checks.") },
   }),
@@ -152,7 +154,34 @@ const FREE_FLOURISH = "A d6 in place of a Bardic Inspiration die. One flourish p
 
 const bardicReminder = { duration: manual, shows: "printed" } as const;
 
+const MOBILE = "On a weapon hit in your Attack action, add the roll to damage and push up to 5 feet plus the roll. Mark a Reaction separately if you follow.";
+
 export const bard: ClassUses = {
+  "subclassFeature:cutting words|bard|xphb|lore|xphb|3|xphb": [
+    spend("cutting", "Cutting Words", inspired.pool, "reaction", "Subtract the die from damage or a successful check or attack by a creature you see within 60 feet."),
+  ],
+  "subclassFeature:cutting words|bard|phb|lore|phb|3|phb": [
+    spend("cutting", "Cutting Words", inspired.pool, "reaction", "Subtract the die from a check, attack or damage before the outcome. Within sight and 60 feet, able to hear you and not immune to charm."),
+  ],
+  "subclassFeature:peerless skill|bard|xphb|lore|xphb|14|xphb": [
+    spend("peerless", "Peerless Skill", inspired.pool, undefined, "Add the die to a failed check or attack. Undo if it still fails."),
+  ],
+  "subclassFeature:peerless skill|bard|phb|lore|phb|14|phb": [
+    spend("peerless", "Peerless Skill", inspired.pool, undefined, "Add the die to your check before you learn the outcome."),
+  ],
+  "subclassFeature:inspiring movement|bard|xphb|dance|xphb|6|xphb": [
+    spend("movement", "Inspiring Movement", inspired.pool, "reaction", "When a visible enemy ends its turn within 5 feet, move half Speed. An ally within 30 feet can do likewise as a Reaction. Neither provokes."),
+  ],
+  "subclassFeature:tandem footwork|bard|xphb|dance|xphb|6|xphb": [
+    spend("tandem", "Tandem Footwork", inspired.pool, undefined, "At Initiative unless Incapacitated. Add the die for yourself and allies within 30 feet who see or hear you."),
+  ],
+  "subclassFeature:psychic blades|bard|phb|whispers|xge|3|xge": [
+    { ...spend("blades", "Psychic Blades", inspired.pool, undefined, "Once a round on your turn. Add the card’s Psychic damage to a weapon hit."), limit: "turn" },
+  ],
+  "subclassFeature:mantle of whispers|bard|phb|whispers|xge|6|xge": [
+    spend("whispers", "Mantle of Whispers", "mantle-of-whispers", "reaction", "Capture the shadow of a Humanoid dying within 30 feet. Spend an action later to wear it."),
+  ],
+  "subclassFeature:mobile flourish|bard|phb|swords|xge|3|xge": [flourish("mobile", "Mobile Flourish", MOBILE, { steps: [] })],
   "classFeature:bardic inspiration|bard|xphb|1|xphb": [inspire(60, INSPIRED, "Roll the die after a failed D20 Test and add it. End this once it is rolled.")],
   "classFeature:bardic inspiration|bard|phb|1|phb": [inspire(10, OLD_INSPIRED, "Add the die to one check, attack roll or save before its outcome is told. End this once it is rolled.")],
   "classFeature:countercharm|bard|phb|6|phb": [{
@@ -252,6 +281,7 @@ export const bard: ClassUses = {
       steps: [gives(some, { kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: die })],
     })],
   "subclassFeature:master's flourish|bard|phb|swords|xge|14|xge": [
+    { key: "mobile-free", name: "Mobile Flourish: d6", limit: "turn", limitName: "Blade Flourish", note: `${FREE_FLOURISH} ${MOBILE}`, steps: [] },
     { key: "defensive-free", name: "Defensive Flourish: d6", limit: "turn", limitName: "Blade Flourish", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The d6 goes into that damage too.`,
       steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(ac({ ask: "the d6" })) } },
     { key: "slashing-free", name: "Slashing Flourish: d6", limit: "turn", limitName: "Blade Flourish", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The target's own d6 goes into that damage. These are others you see within 5 feet of you, hurt by the same roll of the weapon's damage type.`,
