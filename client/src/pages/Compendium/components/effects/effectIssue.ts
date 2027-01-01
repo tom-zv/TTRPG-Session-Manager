@@ -1,10 +1,12 @@
 import type { EffectPreset } from "shared/DTO/effects/types.js";
+import { UNFINISHED_CHANGE } from "../changes/ChangesField.js";
 import { validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 
 const ISSUES: Record<string, string> = {
   name: "Enter a name.",
   duration: "Enter how long it lasts, as a whole number.",
   reminders: "Write each reminder's text, or remove the reminder.",
+  changes: UNFINISHED_CHANGE,
   saves: "Give each save a whole-number DC, or another source for it.",
 };
 

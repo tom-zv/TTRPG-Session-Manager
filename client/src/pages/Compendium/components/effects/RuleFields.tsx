@@ -2,13 +2,13 @@ import { FiTrash2 } from "react-icons/fi";
 import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import {
-  armorChangeText, DAMAGE_TYPE_NAMES, DEFENSE_MODES, hitChangeText, isArmorChange, isDefenseChange, isHitChange, STAT_CHANGE_LIMITS, statChangeTexts, type ArmorChange, type DefenseChange, type HitChange,
-} from "shared/domain/dnd5e/statChange.js";
+import { CHANGE_HOSTS } from "shared/domain/dnd5e/changeForm.js";
+import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { capitalize } from "src/utils/text.js";
+import { ChangesField } from "../changes/ChangesField.js";
 import { replaceAt } from "./effectDraft.js";
 import { dcText, durationText, ENDINGS, REMINDER_TIMES, SAVE_FAILURE, SAVE_SUCCESS } from "./effectText.js";
 import { changeDuration, NEW_SAVE } from "./trackingRules.js";
@@ -138,62 +138,6 @@ function RuleGroup({ title, hint, field, rules, base, issue, change, children }:
   </section>;
 }
 
-const MODES: Record<DefenseChange["mode"], string> = {
-  resist: "Resistance to", immune: "Immunity to", vulnerable: "Vulnerability to", conditionImmune: "Immunity to the condition",
-};
-
-/** One line for each defense. The next one is offered with what is not named yet. */
-function DefenseFields({ changes, change }: { changes: DefenseChange[]; change: (changes: DefenseChange[]) => void }) {
-  const valuesOf = (mode: DefenseChange["mode"]) => mode === "conditionImmune" ? STANDARD_CONDITIONS : DAMAGE_TYPE_NAMES;
-  const free = (mode: DefenseChange["mode"], own?: string) => valuesOf(mode).filter(value =>
-    value === own || !changes.some(row => row.mode === mode && row.value === value));
-  const next = DEFENSE_MODES.map(mode => ({ mode, value: free(mode).at(0) })).find(row => row.value !== undefined);
-  return <>
-    {changes.length > 0 && <ul className={styles.entries}>
-      {changes.map((row, i) => <li key={i} className={styles.entry}>
-        <div className={styles.sentence}>
-          <Choice label="Defense" value={row.mode} onChange={mode => {
-            const values = free(mode), value = values.find(name => name === row.value) ?? values.at(0);
-            if (value !== undefined) change(replaceAt(changes, i, { ...row, mode, value }));
-          }} options={MODES} />
-          <Choice label="Against" value={row.value} options={Object.fromEntries(free(row.mode, row.value).map(value => [value, capitalize(value)]))}
-            onChange={value => change(replaceAt(changes, i, { ...row, value }))} />
-        </div>
-        <Remove label="Remove defense" onClick={() => change(changes.filter((_, index) => index !== i))} />
-      </li>)}
-    </ul>}
-    {next?.value !== undefined && <Button size="sm" onClick={() => change([...changes, { kind: "defense", mode: next.mode, value: next.value! }])}>Add defense</Button>}
-  </>;
-}
-
-/** Each change of Armor Class. A plain number and its condition can be typed, any other row is only read or removed. */
-function ArmorFields({ changes, change }: { changes: ArmorChange[]; change: (changes: ArmorChange[]) => void }) {
-  return <>
-    {changes.length > 0 && <ul className={styles.entries}>
-      {changes.map((row, i) => <li key={i} className={styles.entry}>
-        {row.kind === "add" && typeof row.amount === "number" ? <div className={styles.sentence}>
-          AC <Slot label="Change of AC"><input type="number" required className={styles.number} min={-STAT_CHANGE_LIMITS.amount} max={STAT_CHANGE_LIMITS.amount}
-            value={row.amount || ""} onChange={e => change(replaceAt(changes, i, { ...row, amount: Number(e.target.value) }))} /></Slot>
-          when <Slot label="Only when"><input value={row.when ?? ""} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text}
-            onChange={e => change(replaceAt(changes, i, { ...row, when: e.target.value || undefined }))} /></Slot>
-        </div> : <div className={styles.sentence}>{armorChangeText(row)}</div>}
-        <Remove label="Remove change of AC" onClick={() => change(changes.filter((_, index) => index !== i))} />
-      </li>)}
-    </ul>}
-    <Button size="sm" onClick={() => change([...changes, { kind: "add", to: "ac", amount: 1 }])}>Add change of AC</Button>
-  </>;
-}
-
-/** What it changes about attacks and damage is read or removed here. */
-function HitFields({ changes, change }: { changes: HitChange[]; change: (changes: HitChange[]) => void }) {
-  return changes.length > 0 && <ul className={styles.entries}>
-    {changes.map((row, i) => <li key={i} className={styles.entry}>
-      <div className={styles.sentence}>{hitChangeText(row)}</div>
-      <Remove label={`Remove change of ${row.to}`} onClick={() => change(changes.filter((_, index) => index !== i))} />
-    </li>)}
-  </ul>;
-}
-
 /** `owner`: what a use leaves. It needs no reference, and a feature’s takes no concentration, which a variant of any other can switch off. */
 export function RuleFields({ rules, change, base, owner, issue }: {
   rules: EffectRules; change: Change; base?: EffectRules; owner?: RulesOwner; issue?: RuleIssue;
@@ -264,10 +208,8 @@ export function RuleFields({ rules, change, base, owner, issue }: {
       </div>)}
     </RuleGroup>
 
-    <RuleGroup {...group} title="Armor Class, attacks and defenses" field="changes" hint="Counted for each target while the effect lasts">
-      <ArmorFields changes={changes.filter(isArmorChange)} change={next => change({ changes: list([...next, ...changes.filter(row => !isArmorChange(row))]) })} />
-      <HitFields changes={changes.filter(isHitChange)} change={next => change({ changes: list([...changes.filter(isArmorChange), ...next, ...changes.filter(row => !isArmorChange(row) && !isHitChange(row))]) })} />
-      <DefenseFields changes={changes.filter(isDefenseChange)} change={next => change({ changes: list([...changes.filter(row => !isDefenseChange(row)), ...next]) })} />
+    <RuleGroup {...group} title="Changes" field="changes" hint="Numbers and defenses, counted for each target while the effect lasts">
+      <ChangesField rows={changes} host={CHANGE_HOSTS[owner ?? "effect"]} change={next => change({ changes: list(next) })} />
     </RuleGroup>
 
     <section className={styles.rule}>

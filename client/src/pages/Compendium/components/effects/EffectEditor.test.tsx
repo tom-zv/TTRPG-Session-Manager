@@ -323,3 +323,48 @@ test("a rule left unfinished in a variant that is not on screen stops the save a
     { key: "w", name: "Long", rules: {} },
   ] } }]);
 });
+
+test("every change to a number is listed as the table reads it, and one is made, limited and saved", async () => {
+  const changes = [{ kind: "add", to: "save", amount: 1, rule: "aura" }, { kind: "add", to: "hpMax", amount: 5 }, { kind: "add", to: "speed", amount: 10 }] as const;
+  let current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [...changes] } };
+  const writes: { patch: { changes: unknown[] } }[] = [];
+  server.use(http.put(`${base}/7`, async ({ request }) => {
+    const body = await request.json() as typeof writes[number];
+    writes.push(body);
+    current = { ...current, revision: 2 };
+    return json(current);
+  }));
+  const user = open(() => current);
+  // A click lands on the divider of the panels here, so the field is focused by itself.
+  const typeIn = (label: string, text: string) => {
+    screen.getByLabelText(label).focus();
+    return user.keyboard(text);
+  };
+  await user.click(await button("Edit effect"));
+  for (const text of ["+1 to saving throws", "Hit Point maximum +5", "Speed +10 ft"]) expect(screen.getByRole("button", { name: `Edit ${text}` })).toBeVisible();
+
+  // A limit that has no field stays, and the person is told.
+  await user.click(screen.getByRole("button", { name: "Edit +1 to saving throws" }));
+  expect(screen.getByText(/They stay as they are/)).toBeVisible();
+  await user.clear(screen.getByLabelText("Number or dice"));
+  await user.click(await button("Save effect"));
+  expect(screen.getAllByRole("alert").map(alert => alert.textContent)).toContain("Finish each change to a number, or remove it.");
+  expect(screen.getByLabelText("Number or dice")).toHaveAccessibleDescription(/whole number from −30 to 30/);
+  await typeIn("Number or dice", "-1d4");
+  await user.click(screen.getByRole("button", { name: "Close" }));
+
+  await user.click(await button("Add a change"));
+  await user.selectOptions(screen.getByLabelText("What changes"), "Damage");
+  await user.clear(screen.getByLabelText("Number or dice"));
+  await typeIn("Number or dice", "1d6");
+  await user.selectOptions(screen.getByLabelText("Damage type"), "Cold");
+  await typeIn("Only when, in your own words", "against Fiends");
+  await user.selectOptions(screen.getByLabelText("Only with"), "melee weapons");
+  expect(screen.getByRole("button", { name: "Edit Damage +1d6 Cold with a melee weapon, against Fiends" })).toBeVisible();
+  await user.click(await button("Save effect"));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].patch.changes).toEqual([
+    { ...changes[0], amount: { count: -1, sides: 4 } }, changes[1], changes[2],
+    { kind: "add", to: "damage", amount: { count: 1, sides: 6 }, type: "cold", when: "against Fiends", only: { with: ["meleeWeapon"] } },
+  ]);
+});

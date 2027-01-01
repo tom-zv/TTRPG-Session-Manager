@@ -1,0 +1,147 @@
+/* One change to a number: its fields, and the list of them. It stands in the library's cards, in a popover and on the board. */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: 0.6rem 0.75rem;
+  align-items: start;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.picks select {
+  flex: 1 1 6rem;
+}
+
+.pick {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--selected-border);
+  border-radius: var(--radius-pill);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  border: none;
+  align-items: flex-start;
+}
+
+.step {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.field .amount {
+  max-width: 9rem;
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+.issue {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+/* The finished line, as it stands at the table. */
+.line {
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  border-left: 3px solid var(--selected-border);
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.toggle {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.toggle:hover,
+.toggle:focus-visible,
+.toggle[aria-expanded="true"] {
+  border-color: var(--selected-border);
+}
+
+@media (pointer: coarse) {
+  .pick,
+  .toggle {
+    min-height: 44px;
+  }
+}
