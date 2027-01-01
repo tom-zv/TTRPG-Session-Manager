@@ -57,7 +57,7 @@ export default defineConfig({
   },
   server: {
     host: process.env.TTRPG_DEV_HOST || true,
-    strictPort: true,
+    strictPort: !!process.env.TTRPG_DEV_HOST,
     port: 5173,
     allowedHosts: ['.ts.net'],
     proxy: {
