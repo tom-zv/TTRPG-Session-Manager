@@ -1,4 +1,4 @@
-import { change, defend, extra, manual, minutes, remind } from "../effectRules.js";
+import { change, defend, extra, manual, maximum, minutes, remind } from "../effectRules.js";
 import { DAMAGE_TYPE_NAMES } from "shared/domain/dnd5e/statChange.js";
 import { always, creatures, damage, dice, effect, halved, heal, on, only, save, tempHp, affected } from "../spellRule.js";
 import { asSpell, bonusAction, day, drunk, hour, lasts, part, plus, target, use, usesOne, type ItemUses } from "./shared.js";
@@ -54,6 +54,7 @@ export const potions: ItemUses = {
     use("Pour it out", { timing: "action", ...usesOne, steps: [always({ who: "self" }, effect("always"))],
       effect: lasts(minutes(480), "A 10-foot square as if by Grease: Difficult Terrain, and a Dexterity save or Prone on entering it or ending a turn there.") }),
   ],
+  "named:flask of the titans|wow": [use("Drink", drunk({ duration: hour, ...change(maximum(30)) }))],
   "named:perfume of bewitching|xdmg": [use("Apply", { timing: "action", ...usesOne, steps: [always({ who: "self" }, effect("always"))],
     effect: lasts(hour, "Advantage on Deception and Persuasion checks to influence a creature within 5 feet of you.") })],
 };

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { rollBonus, ac, allBut, ANY_DAMAGE, change, defend, enchanted, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, toHit, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { rollBonus, ac, allBut, ANY_DAMAGE, change, defend, enchanted, extra, growing, HANDS, impose, manual, maximum, MELEE, minutes, next, remind, repeat, toHit, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
@@ -18,12 +18,7 @@ const HEX = change(extra("1d6", "necrotic", { of: "caster" }));
 /** The revised book by printed name. A spell without a row leaves only what its text says. */
 export const SPELL_RULES: Record<string, SpellRule> = {
   "Aid": {
-    steps: {
-      page: 239,
-      from: [always(creatures(3), effect("always"))],
-      to: [always(creatures(3), { on: "always", kind: "heal", amount: { flat: { base: 5, perLevel: 5 } } }, effect("always"))],
-    },
-    effect: { duration: minutes(480), afterwards: "What Aid added goes from both its current Hit Points and its maximum, unless that was put right already.", ...remind("Raises the Hit Point maximum by the same amount.") },
+    effect: { duration: minutes(480), ...change(maximum(growing("slot", ...Array.from({ length: 8 }, (_, at): [number, number] => [at + 2, 5 * (at + 1)])))) },
   },
   "Alarm": {
     effect: { duration: minutes(480), ...remind("Record the perimeter, exempt creatures and alert method.") },
@@ -916,7 +911,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [held],
       to: [always(creatures(12), effect("always"))],
     },
-    effect: { duration: minutes(1440), ...defend({ resist: ["poison"], conditionImmune: ["frightened", "poisoned"] }), ...remind("After the hour-long meal: +2d10 maximum HP and that many HP.") },
+    effect: { duration: minutes(1440), ...defend({ resist: ["poison"], conditionImmune: ["frightened", "poisoned"] }, maximum({ ask: "2d10" })), ...remind("Begins after the hour-long meal.") },
   },
   "Heroism": {
     steps: {

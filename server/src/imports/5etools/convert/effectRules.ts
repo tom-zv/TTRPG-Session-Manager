@@ -1,6 +1,6 @@
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type AttackKind, type DefenseChange, type GrowingAmount, type HitAmount, type HitChange, type RollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type AttackKind, type DefenseChange, type GrowingAmount, type HitAmount, type HitChange, type HitPointChange, type RollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 
 export function minutes(count: number): EffectDuration {
   return { kind: "minutes", count, anchor: "source", boundary: "start" };
@@ -52,6 +52,8 @@ const changed = (to: HitChange["to"], amount: string | number | HitAmount, type:
 export const toHit = (amount: string | number | HitAmount, more?: HitMore) => changed("attack", amount, undefined, more);
 /** What it adds to damage rolls. Several types: one of them. None: more of what the attack deals. */
 export const extra = (amount: string | number | HitAmount, type?: string | readonly string[], more?: HitMore) => changed("damage", amount, type, more);
+/** The Hit Point maximum, and current Hit Points with it unless the text leaves them alone. */
+export const maximum = (amount: HitPointChange["amount"], current = true): HitPointChange => ({ kind: "add", to: "hpMax", amount, ...(current && { current: true }) });
 /** The same number on both, for one weapon. */
 export const enchanted = (amount: number | HitAmount) => [toHit(amount, { with: ["this"] }), extra(amount, undefined, { with: ["this"] })];
 export const growing = (by: GrowingAmount["by"], ...steps: [from: number, amount: string | number][]): GrowingAmount =>

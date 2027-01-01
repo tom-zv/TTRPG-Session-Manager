@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
+import { spellEffectPreset } from "shared/domain/dnd5e/spellEffect.js";
+import { isHitPointChange } from "shared/domain/dnd5e/statChange.js";
 import { validateSpellCast } from "shared/domain/dnd5e/spellCast.js";
 import { diceOf, grown } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -52,10 +54,20 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
   });
 
   test("a correction covers its spell, and none whose text prints another amount", () => {
-    const aid = printed.get("Aid|XPHB")!;
-    const heals = (spell: Record<string, unknown>) => spellCastOf(spell).steps[0].results.some(({ kind }) => kind === "heal");
-    expect(heals(aid)).toBe(true);
-    expect(heals({ ...aid, entries: JSON.parse(JSON.stringify(aid.entries).replaceAll(/\b5\b/g, "7")) as unknown })).toBe(false);
+    const celestial = printed.get("Conjure Celestial|XPHB")!;
+    const heals = (spell: Record<string, unknown>) => spellCastOf(spell).steps.some(({ results }) => results.some(({ kind }) => kind === "heal"));
+    expect(heals(celestial)).toBe(true);
+    expect(heals({ ...celestial, entries: JSON.parse(JSON.stringify(celestial.entries).replaceAll("4d12", "5d12")) as unknown })).toBe(false);
+  });
+
+  test("Aid and its kind change the Hit Point maximum by rows, with no healing of their own", () => {
+    const rows = (name: string, source = "XPHB", castLevel?: number) => {
+      const preset = spellEffectPreset({ name, level: 2, concentration: false, cast: spellCastOf(printed.get(`${name}|${source}`)!) }, { castLevel })!;
+      return [preset, ...preset.variants?.map(({ rules }) => rules) ?? []].flatMap(({ changes }) => changes?.filter(isHitPointChange) ?? []);
+    };
+    expect([2, 3, 9].map(slot => rows("Aid", "XPHB", slot))).toEqual([5, 10, 40].map(amount => [{ kind: "add", to: "hpMax", amount, current: true }]));
+    expect(spellCastOf(printed.get("Aid|XPHB")!).steps.flatMap(({ results }) => results.map(({ kind }) => kind))).toEqual(["effect"]);
+    expect(rows("Heroes' Feast")).toEqual([{ kind: "add", to: "hpMax", amount: { ask: "2d10" }, current: true }]);
   });
 
   // The caster picks which of the two rolls grows: the row takes the cold one.

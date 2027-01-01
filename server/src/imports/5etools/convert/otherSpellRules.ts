@@ -1,4 +1,4 @@
-import { cover, rollBonus, ac, allBut, ANY_DAMAGE, change, defend, extra, growing, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { cover, rollBonus, ac, allBut, ANY_DAMAGE, change, defend, extra, growing, impose, manual, maximum, MELEE, minutes, next, remind, repeat, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,
@@ -1596,7 +1596,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       variants: [
         { name: "Devourer", rules: { ...remind("On Force damage rolls, dice that show 1 or 2 count as 3.") } },
         { name: "Havoc", rules: change(extra("1d6", "fire", { with: ["meleeWeapon"] })) },
-        { name: "Vengeance", rules: { ...change(ac(2)), ...remind("Hit Point maximum and HP +5; take them back at the end.") } },
+        { name: "Vengeance", rules: change(ac(2), maximum(5)) },
       ],
     },
     "Moonfire": {
@@ -1751,7 +1751,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "A failure also lifts the creature 10 feet, to the top of the area, and it falls.",
     },
     "Vampiric Blood": {
-      effect: { duration: minutes(1), ...remind("Hit Point maximum +10. Whenever you regain HP, regain 1d6 more, plus 1d6 per slot level above 1.") },
+      effect: { duration: minutes(1), ...change(maximum(10, false)), ...remind("Whenever you regain HP, regain 1d6 more, plus 1d6 per slot level above 1.") },
     },
     "Void Eruption": {
       steps: {

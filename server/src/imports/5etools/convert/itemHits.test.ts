@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import { isHitChange, isSpellAttackBonus, validStatChanges, type HitAmount } from "shared/domain/dnd5e/statChange.js";
 import { buildItemImportPlan, type ItemImportRecord } from "./item-converter.js";
-import { itemRolls } from "./itemRolls.js";
+import { itemMaximums, itemRolls } from "./itemRolls.js";
 import { itemHits, itemHitTexts } from "./itemHits.js";
 import { createSourceFilter } from "./source-filter.js";
 
@@ -33,9 +33,9 @@ describe.skipIf(!existsSync(join(data, "items.json")))("against the text of the 
   const textOf = ({ details }: ItemImportRecord) => (details.description ?? "").replace(/\{@\w+ ([^}|]*)[^}]*\}/g, "$1");
   const byKey = () => new Map(records().map(record => [record.importKey, record]));
 
-  test("the reviewed saves, checks, DCs and initiatives survive the import once", () => {
+  test("the reviewed saves, checks, DCs, initiatives and Hit Point maximums survive the import once", () => {
     const known = new Map(imported(true).map(record => [record.importKey, record]));
-    for (const [key, rows] of itemRolls) {
+    for (const [key, rows] of [...itemRolls, ...itemMaximums]) {
       const effects = known.get(key)?.details.effects ?? [];
       for (const row of rows) {
         const matches = effects.filter(effect => {

@@ -1,5 +1,13 @@
-import type { RollChange } from "shared/domain/dnd5e/statChange.js";
-import { rollBonus } from "./effectRules.js";
+import type { HitPointChange, RollChange } from "shared/domain/dnd5e/statChange.js";
+import { maximum, rollBonus } from "./effectRules.js";
+
+/** Hit Points that only the text of an item adds to the maximum. They count as long as the item is worn or attuned. */
+export const itemMaximums: ReadonlyMap<string, HitPointChange[]> = new Map([
+  ["family:armor of safeguarding|bgg", [maximum(10, false), maximum({ of: "level" }, false)]],
+  ["family:berserker axe|dmg", [maximum({ of: "level" }, false)]],
+  ["family:berserker axe|xdmg", [maximum({ of: "level" }, false)]],
+  ["named:tloques' berserker battleaxe|tftyp", [maximum({ of: "level" }, false)]],
+]);
 
 type ItemRoll = RollChange & { requires?: "carried" };
 type Limits = NonNullable<RollChange["only"]>;
