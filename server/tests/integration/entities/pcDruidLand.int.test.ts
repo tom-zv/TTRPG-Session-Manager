@@ -5,7 +5,7 @@ import type { PcDruidLand } from 'shared/DTO/pcSheets/druid.js';
 import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { dnd5ePool } from 'src/db.js';
-import { ID } from '../../support/pcAcquireSetup.js';
+import { ID, previewClassRules } from '../../support/pcAcquireSetup.js';
 import { pinnedClasses, pinnedData, pinnedWorld, picks } from '../../support/pinnedPcCatalog.js';
 
 async function world(book: 'XPHB' | 'WoW', base: 'XPHB' | 'WoW', level = 10) {
@@ -25,7 +25,7 @@ async function world(book: 'XPHB' | 'WoW', base: 'XPHB' | 'WoW', level = 10) {
   body.build.classes[0].origin = pcBuildOrigin(druid);
   body.build.classes[0].subclass = pcBuildOrigin(land);
   const select = picks('branch.spell-package', ['spells-named-arid-land', 'Arid Land']);
-  const request = app.asks({ ...sheet, build: body.build }, land, [select]);
+  const request = app.asks({ ...sheet, build: previewClassRules(body.build, druid) }, land, [select]);
   await app.save({ ...body, acquire: [...body.acquire, request] }).expect(200);
   const rest = (before: PcSheet, druidLand: PcDruidLand) =>
     app.command({ kind: 'rest', expected: before.revisions, rest: { kind: 'long', completed: true, druidLand } });

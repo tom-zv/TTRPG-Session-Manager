@@ -28,7 +28,10 @@ async function world() {
     spells: [{ id: entry.id, spellId: await app.createSpell(`Spell ${entry.id}`, false, 1, false, 'XPHB', [entry.id]), availability: 'alwaysPrepared',
       name: `Spell ${entry.id}`, source: 'XPHB', level: 1 }],
   })));
-  await app.save({ expectedRevision: 0, build: { ...build, classes, spellSources, startingClassId: classes[0].id,
+  const acquire = classes.map(({ id, origin }) => ({
+    optionId: origin.catalogId, classId: id, keys: [`${origin.catalogId}:classRules:class`],
+  }));
+  await app.save({ expectedRevision: 0, acquire, build: { ...build, classes, spellSources, startingClassId: classes[0].id,
     levels: classes.map((row, i) => ({ level: i + 1, classId: row.id, spells: [] })) } }).expect(200);
   const wear = async (stowed?: string) => {
     await app.replaceInventory(carried.map(row => row.name === stowed ? { ...row, equipped: false } : row));

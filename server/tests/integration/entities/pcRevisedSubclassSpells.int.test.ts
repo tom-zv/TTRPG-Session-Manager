@@ -9,7 +9,7 @@ import { dnd5ePool } from 'src/db.js';
 import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import type { FiveEToolsSpell } from 'src/imports/5etools/convert/spell-converter.js';
 import { asToken } from '../../support/http.js';
-import { ID } from '../../support/pcAcquireSetup.js';
+import { ID, previewClassRules } from '../../support/pcAcquireSetup.js';
 import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 type Book = 'PHB' | 'XPHB';
@@ -40,10 +40,11 @@ async function world(book: Book | 'WoW' = 'XPHB', choice = 'Spores|TCE') {
     const fall = choice === 'Oathbreaker|DMG' && level >= 3 && !sheet.build.classes[0]?.subclass;
     if (fall) next.build.story = { ...next.build.story, alignment: 'Neutral Evil' };
     const projected = await app.detail(option.id, app.owner.token);
-    const { lines } = resolveAcquirePlan(projected, { build: next.build, classId: ID, characterLevel: level });
+    const build = sheet.build.classes.length ? next.build : previewClassRules(next.build, parent);
+    const { lines } = resolveAcquirePlan(projected, { build, classId: ID, characterLevel: level });
     // A GM can see the unredacted option, but the player's campaign determines what they can receive.
     return { labels: lines.filter(line => line.kind === 'spell').map(line => line.label),
-      body: { ...next, ...(fall && { paladinOath: { kind: 'fall', approved: true } }), acquire: level < 3 ? next.acquire : [...next.acquire, app.asks({ ...sheet, build: next.build }, option)] } };
+      body: { ...next, ...(fall && { paladinOath: { kind: 'fall', approved: true } }), acquire: level < 3 ? next.acquire : [...next.acquire, app.asks({ ...sheet, build }, option)] } };
   };
   const level = async (n = 3) => {
     const response = await app.save((await draft(n)).body);

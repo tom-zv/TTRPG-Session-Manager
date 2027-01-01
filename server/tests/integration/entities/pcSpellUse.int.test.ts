@@ -131,7 +131,7 @@ describe.skipIf(!existsSync(pinnedData))('Genie Magic lists its spells', () => {
     const taken = await made.take();
     const build = { ...taken.build,
       startingClassId: ID,
-      classes: [{ id: ID, origin: { name: 'Wizard' }, level: 1, hitDie: 6 as const }],
+      classes: [{ id: ID, origin: { name: 'Wizard' }, level: 1, hitDie: 6 as const, rulesClass: 'wizard' as const }],
       levels: [{ level: 1, classId: ID, spells: [] }],
       spellSources: [...taken.build.spellSources, { id: 'book' as const, classId: ID, origin: { name: 'Wizard' }, ritualFromSpellbook: true,
         spells: [{ id: 'own-detect' as const, name: 'Detect Magic', level: 1, ritual: true, availability: 'preparable' as const, inSpellbook: true }] }],

@@ -17,6 +17,7 @@ import { startFormCombat } from '../../support/checkLiveForm.js';
 import { asOlderServer } from '../../support/olderWithdrawals.js';
 import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
 import { emitWithAck, startSocketServer, waitForEvent } from '../../support/socket.js';
+import { previewClassRules } from '../../support/pcAcquireSetup.js';
 import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 async function importedDruid() {
@@ -137,7 +138,7 @@ describe.skipIf(!existsSync(pinnedData))('Druid acquired from the pinned class f
     const next = app.levelTo(before, druid, 6);
     next.build.classes[0].origin = pcBuildOrigin(druid);
     next.build.classes[0].subclass = pcBuildOrigin(stars);
-    const held = await app.saved([...next.acquire, app.asks({ ...before, build: next.build }, stars)], { build: next.build });
+    const held = await app.saved([...next.acquire, app.asks({ ...before, build: previewClassRules(next.build, druid) }, stars)], { build: next.build });
     const grants = (sheet: PcSheet) => sheet.calculated.spells.filter(row => row.druidGrant === 'circle');
     expect(grants(held).map(entry => entry.name).sort()).toEqual(['Guidance', 'Guiding Bolt']);
     const bolt = grants(held).find(row => row.level === 1)!;

@@ -4,6 +4,7 @@ import type { SpellCastingUnit, SpellCreateRequest, Spell } from 'shared/domain/
 import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { isPcOriginText } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { withRules } from 'shared/domain/encounters/dnd5e/pcAcquire/casting.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from './factories.js';
@@ -94,3 +95,9 @@ export const levelTo = (sheet: PcSheet, option: PcCatalogOptionDetail, level: nu
     .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
   return { expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, classId: ID, classLevel: level, keys }] };
 };
+
+/** Later offers in the same save see the class rules already taken in the preview. */
+export function previewClassRules(build: PcBuild, option: PcCatalogOptionDetail): PcBuild {
+  return { ...build, classes: build.classes.map(entry => entry.origin.catalogId === option.id
+    ? withRules(entry, 'spellcasting', option.metadata.spellcasting, option.metadata) : entry) };
+}

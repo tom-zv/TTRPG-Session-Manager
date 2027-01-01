@@ -19,7 +19,7 @@ import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
-import { ID, classRules, setup } from '../../support/pcAcquireSetup.js';
+import { ID, classRules, previewClassRules, setup } from '../../support/pcAcquireSetup.js';
 
 describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
   const oldPick = 'spells-1-innate-3-1';
@@ -706,7 +706,7 @@ describe('catalog spell grants', () => {
       return request;
     };
     const three = at(3);
-    const keys = resolveAcquirePlan(fey, { build: three.build, classId: ID, characterLevel: 3 }).lines.filter(line => line.apply).map(line => line.key);
+    const keys = resolveAcquirePlan(fey, { build: previewClassRules(three.build, warlock), classId: ID, characterLevel: 3 }).lines.filter(line => line.apply).map(line => line.key);
     const award = { optionId: fey.id, classId: ID, keys };
     const two = at(2);
     await save({ ...two, acquire: [...two.acquire, award] }).expect(400);
@@ -762,7 +762,7 @@ describe('catalog spell grants', () => {
     } })).id);
     const six = levelTo(await read(), sorcerer, 6);
     six.build.classes[0].subclass = pcBuildOrigin(shadow);
-    const keys = resolveAcquirePlan(shadow, { build: six.build, classId: ID, characterLevel: 6 }).lines.filter(line => line.apply).map(line => line.key);
+    const keys = resolveAcquirePlan(shadow, { build: previewClassRules(six.build, sorcerer), classId: ID, characterLevel: 6 }).lines.filter(line => line.apply).map(line => line.key);
     const request = { ...six, acquire: [...six.acquire, { optionId: shadow.id, classId: ID, keys }] };
     // The spell is not in the Compendium yet: no copy and no payment, only the points of the class.
     const without = (await save(request).expect(200)).body as PcSheet;
@@ -1126,8 +1126,9 @@ describe('reviewed free casts and the Crown of Spellfire use', () => {
     const start = async (cls: PcCatalogOptionDetail, level: number, subclass?: PcCatalogOptionDetail, ...more: PcCatalogOptionDetail[]) => {
       const request = made.levelTo(await made.read(), cls, level);
       if (subclass) request.build.classes[0].subclass = pcBuildOrigin(subclass);
-      const acquire = [...request.acquire, ...(subclass ? [take(subclass, request.build, level, undefined, ID)] : []),
-        ...more.map(row => take(row, request.build, level, undefined, ID))];
+      const preview = previewClassRules(request.build, cls);
+      const acquire = [...request.acquire, ...(subclass ? [take(subclass, preview, level, undefined, ID)] : []),
+        ...more.map(row => take(row, preview, level, undefined, ID))];
       return (await made.save({ ...request, acquire }).expect(200)).body as PcSheet;
     };
     return { ...made, load, option, printings, run, spell, castBody, free, rest, refresh, undo, take, start };

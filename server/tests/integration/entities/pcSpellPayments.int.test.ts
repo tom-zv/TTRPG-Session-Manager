@@ -12,7 +12,7 @@ import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImpo
 import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
-import { ID, setup } from '../../support/pcAcquireSetup.js';
+import { ID, previewClassRules, setup } from '../../support/pcAcquireSetup.js';
 
 // Records shaped like the pinned ones. `old` is what the importer made of them before: a resource name no rule
 // expects leaves a class list to the ordinary walker, and a lineage without its slot sentence takes no slot.
@@ -171,7 +171,7 @@ describe('granted spells pay the printed way', () => {
     const [bard, moon] = [await option('Bard'), await option('College of the Moon')];
     const request = levelTo(await read(), bard, 6);
     request.build.classes[0].subclass = pcBuildOrigin(moon);
-    let sheet = (await save({ ...request, acquire: [...request.acquire, { optionId: moon.id, classId: ID, keys: lines(moon, request.build, 6, ID) }] })
+    let sheet = (await save({ ...request, acquire: [...request.acquire, { optionId: moon.id, classId: ID, keys: lines(moon, previewClassRules(request.build, bard), 6, ID) }] })
       .expect(200)).body as PcSheet;
     sheet = (await save({ build: withOwnCopy(sheet.build, 'Moonbeam', 2), expectedRevision: sheet.revisions.build }).expect(200)).body as PcSheet;
     sheet = await run(castBody(sheet, 'Moonbeam'));

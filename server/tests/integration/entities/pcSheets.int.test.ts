@@ -14,6 +14,7 @@ import { PASSIVE_PERCEPTION_SAVES } from 'shared/domain/encounters/dnd5e/passive
 import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
 import { PC_ARMOR_FORMULAS } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { previewClassRules } from '../../support/pcAcquireSetup.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire/background.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
@@ -1690,9 +1691,10 @@ describe('spell payments through the locked sheet', () => {
       classes: [{ id: classId, origin: pcBuildOrigin(parent), subclass: pcBuildOrigin(subclass), level, hitDie: hitDie[name] }],
       levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId, spells: [] })),
     };
+    const preview = previewClassRules(build, parent);
     const acquire = [parent, subclass].map(option => ({
       optionId: option.id, classId, classLevel: level,
-      keys: resolveAcquirePlan(option, { build, entity: start.entity, classId, characterLevel: level }).lines
+      keys: resolveAcquirePlan(option, { build: option === parent ? build : preview, entity: start.entity, classId, characterLevel: level }).lines
         .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
     }));
     const granted = (await saveBuild(gm.token, { build, expectedRevision: start.revisions.build, acquire }).expect(200)).body as PcSheet;

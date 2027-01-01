@@ -17,7 +17,7 @@ describe.skipIf(!existsSync(pinnedData))('receiving Innervate on another casterâ
       id: name, name, spellId: await app.createSpell(name, false, 1, false, 'XPHB', ['Wizard']),
       source: 'XPHB', level: 1, availability: index ? 'preparable' : 'alwaysPrepared',
     })));
-    await app.save({ expectedRevision: 0, build: { ...build, startingClassId: classId,
+    await app.save({ expectedRevision: 0, acquire: [{ optionId: wizard.id, classId, keys: [`${wizard.id}:classRules:class`] }], build: { ...build, startingClassId: classId,
       classes: [{ id: classId, origin: pcBuildOrigin(wizard), hitDie: 6, level: 5 }],
       levels: Array.from({ length: 5 }, (_, i) => ({ level: i + 1, classId, spells: [] })),
       spellSources: [{ id: classId, classId, origin: { name: 'Wizard' }, ability: 'int', spells }],

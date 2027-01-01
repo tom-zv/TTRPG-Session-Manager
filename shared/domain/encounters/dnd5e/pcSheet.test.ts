@@ -961,7 +961,8 @@ test("nothing is prepared before the class has slots or cantrips, and at least o
 
 // PHB invocations such as Thief of Five Fates print no ability of their own: the Warlock casts them with Charisma.
 test("a spell of a feature's own source takes the casting ability of the feature's class", () => {
-  const warlock = pcClass("Warlock", 2);
+  const warlock = pcClass("Warlock", 2, "pact");
+  warlock.rulesClass = "warlock";
   const feature = (classId?: PcClass["id"]): PcFeature => ({
     id: "invocation" as PcFeature["id"], name: "Invocation", category: "class", choices: [], paragraphs: [], ...(classId ? { classId } : {}),
     source: { name: "Invocation" },

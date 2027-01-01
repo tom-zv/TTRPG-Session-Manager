@@ -5,7 +5,7 @@ import type { PcAcquireRequest, PcSheet, PcSpellId, PcSpellSourceId } from "shar
 import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildSpellClassLookup, buildSpellListLookup } from "src/imports/5etools/convert/spell-converter.js";
-import { ID } from "../../support/pcAcquireSetup.js";
+import { ID, previewClassRules } from "../../support/pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
 function fromBook(book: string, file: string, field: string, ...names: string[]) {
@@ -108,7 +108,7 @@ describe.skipIf(!existsSync(pinnedData))("Imported cantrip grants", () => {
     const { build, acquire } = app.levelTo(start, druid, 3);
     build.classes[0].origin = pcBuildOrigin(druid);
     build.classes[0].subclass = pcBuildOrigin(sea);
-    const sheet = await app.saved([...acquire, app.asks({ ...start, build }, sea)], { build });
+    const sheet = await app.saved([...acquire, app.asks({ ...start, build: previewClassRules(build, druid) }, sea)], { build });
     const source = sheet.build.spellSources.find(row => row.classId === ID)!;
     const shatter = sheet.calculated.spells.find(row => row.spellId === id("Shatter"))!;
     expect(shatter).toMatchObject({ sourceId: source.id, ability: "wis", druidGrant: "circle", prepared: true });
