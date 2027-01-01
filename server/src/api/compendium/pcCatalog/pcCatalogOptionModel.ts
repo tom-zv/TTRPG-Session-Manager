@@ -567,6 +567,8 @@ interface OptionStateRow extends RowDataPacket {
   id: number;
   revision: number;
   deleted: number;
+  casting: number;
+  recovery: number;
 }
 
 /** Which of these options the query's viewer may read: one statement, the same root rule as readPcCatalogOption. */
@@ -584,12 +586,15 @@ export async function readVisiblePcOptionIds(
 }
 
 /** The current revision and deletion of the options a character links, whatever their visibility. */
-export async function readPcCatalogOptionStates(ids: number[], executor: SqlExecutor = dnd5ePool): Promise<Map<number, { revision: number; deleted: boolean }>> {
+export async function readPcCatalogOptionStates(ids: number[], executor: SqlExecutor = dnd5ePool): Promise<Map<number, { revision: number; deleted: boolean; casting: boolean; recovery: boolean }>> {
   if (ids.length === 0) return new Map();
   const [rows] = await executor.execute<OptionStateRow[]>(
-    `SELECT id, revision, deleted_at IS NOT NULL AS deleted FROM dnd5e.pc_catalog_options WHERE id IN (${ids.map(() => "?").join(", ")})`, ids,
+    `SELECT id, revision, deleted_at IS NOT NULL AS deleted,
+       JSON_CONTAINS_PATH(content, 'one', '$.metadata.spellcasting') AS casting,
+       JSON_UNQUOTE(JSON_EXTRACT(content, '$.metadata.arcaneRecovery')) = 'true' AS recovery
+     FROM dnd5e.pc_catalog_options WHERE id IN (${ids.map(() => "?").join(", ")})`, ids,
   );
-  return new Map(rows.map(row => [row.id, { revision: row.revision, deleted: Boolean(row.deleted) }]));
+  return new Map(rows.map(row => [row.id, { revision: row.revision, deleted: Boolean(row.deleted), casting: Boolean(row.casting), recovery: Boolean(row.recovery) }]));
 }
 
 export function findAssignablePcOption(

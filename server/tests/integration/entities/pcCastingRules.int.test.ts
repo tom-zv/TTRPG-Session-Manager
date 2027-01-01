@@ -56,6 +56,7 @@ test("a bare Wizard link grants nothing until the character takes the option's c
   const { build } = app.levelTo(await app.read(), wizard, 3);
   await app.save({ expectedRevision: 0, build }).expect(200);
   const bare = await app.read();
+  expect(bare.catalogStates?.[`class:${ID}`]).toBe("current");
   expect(bare.calculated.pools.map(pool => pool.kind)).toEqual(["hitDie"]);
   await app.edit(wizard.id, { name: "Renamed", metadata: {
     spellcasting: { progression: "pact", preparation: "known", ability: "cha" },
@@ -66,4 +67,27 @@ test("a bare Wizard link grants nothing until the character takes the option's c
   const changed = await app.read();
   expect(changed.build.classes[0].origin.name).toBe("Renamed");
   expect(changed.calculated.pools).toMatchObject([{ kind: "hitDie" }, { kind: "pact", capacity: 2, slotLevel: 2 }]);
+});
+
+test.each(["class", "subclass"] as const)("Update restores missing %s casting even when the option has not changed", async kind => {
+  const app = await setup();
+  const metadata = { spellcasting: { progression: "third", preparation: "known", ability: "int" } } as const;
+  const parent = await app.create({ kind: "class", name: "Guard", description: "Guard.", ...(kind === "class" && { metadata }) });
+  const { build } = app.levelTo(await app.read(), parent, 3);
+  const option = kind === "class" ? parent : await app.create({
+    kind: "subclass", name: "Warden", parentId: parent.id, description: "Warden.", metadata,
+  });
+  if (kind === "subclass") build.classes[0].subclass = pcBuildOrigin(option);
+  await app.save({ expectedRevision: 0, build }).expect(200);
+  const bare = await app.read();
+  const originRef = `${kind}:${ID}` as const;
+  expect(bare.calculated.pools.map(pool => pool.kind)).toEqual(["hitDie"]);
+  expect(bare.catalogStates?.[originRef]).toBe("changed");
+  await app.hide(option.id);
+  expect((await app.read()).catalogStates?.[originRef]).toBe("current");
+  await app.hide(option.id, false);
+  await app.command({ kind: "refreshOrigin", originRef, expected: { build: bare.revisions.build } }).expect(200);
+  const repaired = await app.read();
+  expect(repaired.calculated.pools).toContainEqual(expect.objectContaining({ kind: "slot", slotLevel: 1, capacity: 2 }));
+  expect(repaired.catalogStates?.[originRef]).toBe("current");
 });

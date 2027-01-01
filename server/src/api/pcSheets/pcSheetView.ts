@@ -24,6 +24,7 @@ import { markUnpublished } from "./pcSpellPrintings.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { PC_CHANGE_MARK, pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { hasRules } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcSelectedLineages } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { isPcOriginText, parsePcOriginRef, pcBuildOrigins, pcReachedLevel } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { isPcUnsentMark, PC_AWARD_MARK, PC_IMPROVEMENT_MARK, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf, pcTurnedDownOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
@@ -234,7 +235,17 @@ async function catalogStates(
     // The entry with the species' or background's own text follows that origin, which is the one to review.
     if (texts.has(ref)) return [ref, "current"];
     if (!option || option.deleted) return [ref, "removed"];
-    const changed = scope.options.has(origin.catalogId!) && origin.catalogRevision !== undefined && origin.catalogRevision !== option.revision;
+    if (!scope.options.has(origin.catalogId!)) return [ref, "current"];
+    // A bare link can already have today's revision. Only offer rules that refreshOrigin will install.
+    const { kind, id } = parsePcOriginRef(ref);
+    if (kind === "class" || kind === "subclass") {
+      const entry = build!.classes.find(candidate => candidate.id === id)!;
+      const missing = kind === "class"
+        ? (option.casting && !entry.rules?.spellcasting) || (option.recovery && !entry.rules?.arcaneRecovery)
+        : option.casting && !hasRules(entry, "subclassSpellcasting", undefined);
+      if (missing) return [ref, "changed"];
+    }
+    const changed = origin.catalogRevision !== undefined && origin.catalogRevision !== option.revision;
     return [ref, changed || offers.has(ref) ? "changed" : "current"];
   }));
 }
